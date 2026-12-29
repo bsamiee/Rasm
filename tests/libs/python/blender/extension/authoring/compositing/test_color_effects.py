@@ -117,7 +117,7 @@ def test_exposures_add_up_by_opacity_and_reach_the_sharpening_before_them(shown:
     camera_scene.frame_start, camera_scene.frame_end = 1, 3
     for entry in (Entry(Exposure(stops=1.0)), Entry(Exposure(stops=2.0), blend=Blend(opacity=0.5)), Entry(Exposure(stops=4.0), enables=frozenset({Enabled.PREVIEW}))):
         settled(effects.place(entry))
-    assert settled(gain(shown.sampler.addon, camera_scene)) == pytest.approx(log2(5.0), abs=1e-5)
+    assert settled(gain(shown.addon, camera_scene)) == pytest.approx(log2(5.0), abs=1e-5)
     later = settled(settled(effects.place(Entry(Sharpen()))).input(LATER.key))
     assert settled(sample(later, "value", (1.0, 2.0, 3.0))).tolist() == pytest.approx([5.0] * 3, abs=1e-5)
 

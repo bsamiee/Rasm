@@ -1,6 +1,6 @@
 """Effects several scenes take from one of them, each scene keeping what was changed in it alone."""
 
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Hashable, Iterator, Mapping
 from contextlib import ExitStack
 from functools import partial
 from types import GenericAlias
@@ -16,15 +16,16 @@ from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorEffect, Entry
 from rasm.compositing.effects.locks import ENTRY_LOCKS
 from rasm.compositing.panels.layer_stack import LayerStackEditor
-from rasm.compositing.stacks.layers import filled, LayerStack, structure, TITLE, values
+from rasm.compositing.stacks.layers import LayerStack, TITLE
 from rasm.compositing.stacks.looks import keep_look, LastLook, Look, SceneLook
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.settings.contents import EditorSettings
-from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.faults import accumulated, combined, completed, keyed, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.transactions import commit
 from rasm.render.compositor_effects import Enabled
+from rasm.render.sets.locks import Locks
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -39,7 +40,7 @@ class EffectCopy(msgspec.Struct, frozen=True, kw_only=True):
     kept: tuple[Name, ...] = ()
 
 
-class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+class SharedEffects(msgspec.Struct, frozen=True, kw_only=True):
     """Copies the effects of one scene to others, leaving alone what was changed in each of them since its last copy.
 
     A scene remembers the effects it last took. A value it still holds as taken follows the source, and any other is its own.
@@ -74,13 +75,17 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         picked = self.editor.looking.read(addon, scene).map(lambda pick: (pick.look, pick.strength))
         return combined(SceneLook.read(self.editor.commands.on(addon, scene)), picked).outcome
 
-    def remember(self, addon: Addon, scene: bpy.types.Scene, held: Held, /) -> Outcome[None]:
-        """Keeps what a scene took."""
-        return self.stored(addon).write(scene, (Look.of(held[0]), held[1]))
+    def remembered(self, addon: Addon, source: bpy.types.Scene | Held, targets: tuple[bpy.types.Scene, ...]) -> Outcome[None]:
+        """Records a scene or captured finish as the baseline for every copy that took it."""
+        if not targets:
+            return Ok(None)
+        snapshot = self.read(addon, source) if isinstance(source, bpy.types.Scene) else Ok(source)
 
-    def remembered(self, addon: Addon, source: bpy.types.Scene, target: bpy.types.Scene) -> Outcome[None]:
-        """Counts what a scene holds as taken from `source`, for a copy of the whole scene, which brings its effects along."""
-        return self.read(addon, source).bind(partial(self.remember, addon, target))
+        def stored(held: Held) -> Outcome[None]:
+            storage, value = self.stored(addon), (Look.of(held[0]), held[1])
+            return accumulated(storage.write(scene, value) for scene in targets).map(lambda _: None)
+
+        return snapshot.bind(stored)
 
     # --- [COPIES]
 
@@ -125,12 +130,16 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 before, theirs, own = taken[0], supplied[0], current[0]
                 layers = joined_stack(catalog, before.stack, theirs.stack, own.stack) if taken[1] == current[1] else Ok(own.stack)
                 shared = ((name, before.effects.get(name, own.effects[name]), entry, own.effects[name]) for name, entry in theirs.effects.items() if name in own.effects)
-                entries = accumulated(joined_entry(catalog, prior, entry, mine).map(lambda found, name=name: (name, found)) for name, prior, entry, mine in shared)
-                return combined(entries.map(dict[Name, Entry]), layers).bind(lambda effects, stack: self._written(addon, target, taken, supplied, current, SceneLook(effects=effects, stack=stack)))
+                entries = keyed((name, joined_entry(catalog, prior, entry, mine)) for name, prior, entry, mine in shared)
+                return combined(entries, layers).bind(lambda effects, stack: self._written(addon, target, taken, supplied, current, SceneLook(effects=effects, stack=stack)))
 
-            return combined(self.read(addon, target), self.taken(addon, target)).bind(joined)
+            return combined(self.read(addon, target), self.taken(addon, target) if keep_changes else Ok(NOTHING)).bind(joined)
 
-        return tuple(self.read(addon, source).bind(partial(onto, target=target)) for target in targets if target != source)
+        others = tuple(target for target in targets if target != source)
+        if not others:
+            return ()
+        snapshot = self.read(addon, source)
+        return tuple(snapshot.bind(partial(onto, target=target)) for target in others)
 
     def _written(self, addon: Addon, scene: bpy.types.Scene, taken: Held, held: Held, current: Held, shared: SceneLook, /) -> Outcome[EffectCopy]:
         effects, stacks = self.editor.commands.on(addon, scene), self.editor.stacks(addon, scene)
@@ -139,8 +148,9 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         following = {name: shared.effects.get(name, entry) for name, entry in theirs.effects.items() if name in own or name not in before.effects}
         arranged = tuple(filter(following.__contains__, own)) == tuple(filter(following.__contains__, before.effects))
         recipe = following if arranged else {name: following[name] for name in dict.fromkeys((*own, *following)) if name in following}
-        enables = joined_flags(before.enables, theirs.enables, mine.enables) if shown == picked else mine.enables
-        look, came = (wanted, theirs.last) if shown == picked else (shown, mine.last)
+        following_look = shown == picked
+        enables = joined_flags(before.enables, theirs.enables, mine.enables) if following_look else mine.enables
+        look, came = (wanted, theirs.last) if following_look else (shown, mine.last)
         protected = {*came.brought, *came.aside}
         leaving = tuple(
             name
@@ -149,27 +159,28 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
         back = {name: flags for name, flags in mine.last.aside.items() if name in own and name not in recipe and name not in leaving and own[name].enables == frozenset()}
         flags = {**back, **{name: frozenset[Enabled]() for name in came.aside if name in own and name not in recipe}}
-        switches = {name: msgspec.structs.replace(entry, enables=flags[name]) for name, entry in own.items() if name in flags and shown == picked and flags[name] != entry.enables}
-        rewritten = any(value != own.get(name) for name, value in recipe.items()) or tuple(filter(own.__contains__, recipe)) != tuple(filter(recipe.__contains__, own))
-        restacked = stack is not None and (stack != mine.stack or enables != mine.enables)
+        switches = {name: msgspec.structs.replace(entry, enables=flags[name]) for name, entry in own.items() if following_look and name in flags and flags[name] != entry.enables}
+
+        def edits(locks: Locks) -> Iterator[Outcome[bool | None]]:
+            if tuple(recipe.items()) != tuple((name, entry) for name, entry in own.items() if name in recipe):
+                yield effects.write(recipe, locks=locks.held, scope=rollback)
+            if stack is not None and (stack != mine.stack or enables != mine.enables):
+                yield stacks.write(stack, enables=enables, scope=rollback)
+            yield keep_look(effects, came, scope=rollback)
+            if switches:
+                yield effects.write(switches, locks=locks.held, scope=rollback)
+            yield came.arranged(effects, rollback)
+
         locks = ENTRY_LOCKS.read(addon, scene)
         dropped = locks.map(lambda held: tuple(name for name in leaving if not held.of(name)))
         with ExitStack() as rollback:
-            wrote = (
-                locks
-                .bind(lambda held: effects.write(recipe, locks=held.held, scope=rollback) if rewritten else Ok(False))
-                .bind(lambda _: stacks.write(stack, enables=enables, scope=rollback) if stack is not None and restacked else Ok(False))
-                .bind(lambda _: keep_look(effects, came, scope=rollback))
-                .bind(lambda _: locks.bind(lambda held: effects.write(switches, locks=held.held, scope=rollback) if switches else Ok(False)))
-                .bind(lambda switched: came.arranged(effects, rollback).map(lambda moved: switched or moved))
-            )
-            placed = commit(wrote, rollback)
+            placed = commit(locks.bind(lambda held: completed(edits(held))).map(any), rollback)
         kept = (*(name for name, value in recipe.items() if value != theirs.effects[name]), *((TITLE,) if stack is not None and theirs.stack is not None and stack != theirs.stack else ()))
         return (
             placed
             .bind(lambda moved: dropped.bind(effects.clear).map(lambda gone: moved or gone))
             .bind(lambda changed: Ok(changed) if look == shown else self.editor.pick(addon, scene, *look).map(lambda picked: picked or changed))
-            .bind(lambda changed: self.remember(addon, scene, held).map(lambda _: EffectCopy(changed=rewritten or changed or restacked, kept=kept)))
+            .bind(lambda changed: self.remembered(addon, held, (scene,)).map(lambda _: EffectCopy(changed=changed, kept=kept)))
         )
 
 
@@ -178,13 +189,14 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 def followed[K: Hashable, V](taken: Mapping[K, V], source: Mapping[K, V], own: Mapping[K, V], /) -> dict[K, V]:
     """Joins two later states of one mapping: keys `own` still holds as taken go as they are in `source`, and every other stays."""
-    return {key: held[key] for key in dict.fromkeys((*source, *own)) for held in (source if (key in own) == (key in taken) and (key not in own or own[key] == taken[key]) else own,) if key in held}
+    absent = object()
+    return {key: held[key] for key in dict.fromkeys((*source, *own)) if key in (held := source if own.get(key, absent) == taken.get(key, absent) else own)}
 
 
-def joined_flags(taken: Iterable[Enabled] | None, source: Iterable[Enabled] | None, own: Iterable[Enabled] | None, /) -> frozenset[Enabled]:
+def joined_flags(taken: frozenset[Enabled] | None, source: frozenset[Enabled] | None, own: frozenset[Enabled] | None, /) -> frozenset[Enabled]:
     """Joins two later states of the evaluations that run an effect, one by one."""
-    states = (frozenset(Enabled if state is None else state) for state in (taken, source, own))
-    return frozenset(flag for flag, enabled in followed(*({flag: flag in state for flag in Enabled} for state in states)).items() if enabled)
+    before, incoming, current = (frozenset(Enabled) if state is None else state for state in (taken, source, own))
+    return (incoming - (before - current)) | (current - before)
 
 
 def joined_entry(catalog: EffectCatalog, taken: Entry, source: Entry, own: Entry, /) -> Outcome[Entry]:
@@ -193,7 +205,8 @@ def joined_entry(catalog: EffectCatalog, taken: Entry, source: Entry, own: Entry
         return Ok(source if own == taken else own)
 
     def joined(effect: CompositorEffect) -> Outcome[Entry]:
-        shape = effect.structure(source if effect.structure(own) == effect.structure(taken) else own)
+        current = effect.structure(own)
+        shape = effect.structure(source) if current == effect.structure(taken) else current
         held = effect.filled(shape, followed(*(effect.values(state) for state in (taken, source, own))))
         return held.map(lambda entry: msgspec.structs.replace(entry, enables=joined_flags(taken.enables, source.enables, own.enables)))
 
@@ -210,9 +223,9 @@ def joined_stack(catalog: EffectCatalog, taken: LayerStack | None, source: Layer
 
     def joined(shapes: tuple[LayerStack, ...], held: tuple[Mapping[Identifier, Value | EditorSettings], ...]) -> Outcome[LayerStack]:
         before, theirs, ours = shapes
-        return filled(theirs if ours == before else ours, followed(*held), catalog)
+        return (theirs if ours == before else ours).filled(followed(*held), catalog)
 
-    return combined(accumulated(structure(state, catalog) for state in states), accumulated(values(state, catalog) for state in states)).bind(joined)
+    return combined(accumulated(state.structure(catalog) for state in states), accumulated(state.values(catalog) for state in states)).bind(joined)
 
 
 def matching(source: SceneLook, own: SceneLook, /) -> SceneLook:

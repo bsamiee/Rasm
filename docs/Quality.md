@@ -229,8 +229,10 @@ VS Code uses [SchemaStore’s clangd schema](https://json.schemastore.org/clangd
 
 ## [05]-[RUNNERS]
 
-`hk` checks the files Git reports changed, and Nx runs project targets over declared inputs and the project graph:
-- Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets inside projects
+`hk check` repairs and checks changed files or the paths you select. Use `--check` to run the check commands alone and `--why` to explain selection without running them. Nx runs project targets over declared inputs and the project graph.
+
+- Standalone programs can require their own environment and type checks in hk
+- Nx `check` targets own diagnostics that need a project's type information, built dependencies, package archives or graph
 - Oxlint and Stylelint repair selected files. `nx check` covers project inputs, compiler diagnostics and the declarations that packages publish
 - SwiftLint disables linting while correcting. Its read-only step runs after SwiftLint corrections and Swift formatting
 
@@ -244,7 +246,7 @@ Steps of `.config/hk.pkl` share one form:
 - `java` compiles into a temporary folder it removes, and `pmd` reads types from those classes once the sources compile
 - `java` fails on any compiler output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
 - `uv-lock-scripts` syncs each selected script once with `--locked` before `mypy` and `refurb`. `ty` reads the frozen lock
-- `depends` orders fixers alone, as a check-only step waits for each fixer of its files without it
+- Check-only steps wait for fixes to their files automatically. Use `depends` for other prerequisites, including shared setup and fixer order
 - Group steps by the packages they use in `web` and `python`. Ogden sends only the groups missing their tools to a sandbox in one command
 - Macs, sandbox workers, machines without Navgan and calls with `NAVGAN=1` run the selected steps locally. Use `dev-setup` before a Mac checkout's first run
 - Before Oxlint, hk sends the selected paths to [Nx](Nx.md#05-code_generation) with `nx affected -t typegen --stdin`

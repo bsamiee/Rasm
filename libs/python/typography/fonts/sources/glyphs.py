@@ -17,7 +17,7 @@ lazy from fontTools.unicodedata import script
 
 from rasm.fonts.faces import Face, OrnamentFace
 from rasm.fonts.opentype import FontInfo, OpenTypeFont, VerticalMetrics
-from rasm.fonts.sources.lookups import Lookup
+from rasm.fonts.sources.lookups import ChainedSubstitution, Lookup, Substitution
 from rasm.fonts.sources.names import Form, GlyphName
 from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.fonts.scripts.joining import cursive
@@ -172,6 +172,11 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     info: FontInfo
     metrics: VerticalMetrics
     lookups: tuple[Lookup, ...] = ()
+
+    @cached_property
+    def substitutions(self) -> tuple[Substitution, ...]:
+        """Direct and contextual substitutions in lookup order."""
+        return tuple(*((lookup,) if isinstance(lookup, Substitution) else lookup.substitutions) for lookup in self.lookups if isinstance(lookup, (Substitution, ChainedSubstitution)))
 
     @cached_property
     def named(self) -> frozendict[str, Glyph]:

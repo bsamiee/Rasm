@@ -1,13 +1,13 @@
 """What a built font is checked for, and the shaping of it a person approved, in the JSON Fontspector and fontbakery read."""
 
 from collections.abc import Callable, Collection, Iterable, Iterator
-from dataclasses import dataclass
-from enum import auto, StrEnum
+from enum import auto
 from functools import cache, cached_property, partial, reduce
 import sys
 from typing import override, Self
+lazy from bisect import bisect_right
 lazy from heapq import nlargest
-lazy from itertools import combinations, pairwise, product, zip_longest
+lazy from itertools import accumulate, combinations, islice, pairwise, zip_longest
 lazy import math
 lazy from operator import gt, lt
 lazy from pathlib import Path
@@ -24,6 +24,7 @@ lazy import ots
 lazy from pathops import PathOpsError
 lazy import shapely
 
+from rasm.records.structs import FieldEnum
 lazy from rasm.fonts.corpora import Corpus, mark_runs
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.drawing.lines import grown, stands_clear
@@ -32,71 +33,14 @@ lazy from rasm.fonts.opentype import OpenTypeFont, PositionedGlyph
 lazy from rasm.fonts.scripts.joining import JoiningType
 lazy from rasm.fonts.sources.glyphs import Glyph, Side
 lazy from rasm.fonts.sources.lookups import native_layout, subtables
-lazy from rasm.fonts.sources.names import GlyphName
+lazy from rasm.fonts.sources.names import GlyphName, JOINER
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.records.iterables import grouped, reachable
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_DOTS = (0.25, 3.5)
-
-_JOINER = "\N{ZERO WIDTH JOINER}"
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 # --- [FINDINGS]
-
-
-class Check(StrEnum):
-    """Checks of a font, each measured by the face's own proportions.
-
-    Attributes:
-        SHAPING: Every approved text shapes as approved and to no forbidden glyph.
-        MISSING_GLYPHS: No text shapes to the missing glyph.
-        CHARACTERS: Every required character is mapped, and no unexpected one is.
-        MARK_CLEARANCE: Marks stand clear of every glyph but their own letter, and dots of every other letter.
-        MARK_DISTANCE: Marks a word moves off their seats stand near what keeps them from there.
-        LETTER_CLEARANCE: Letters that do not join stand clear of each other.
-        MARK_SIDE: Marks under a letter sit under the baseline.
-        MARK_LINE: Single marks over one letter share one foot line.
-        LIGATURES: Ligatures fill enough of their letters' area and of their advance.
-        JOIN_KERNING: Kerning moves no two joined letters.
-        JOINS: Joins composited glyph by glyph look as dense as the joined outline.
-        DIGITS: No two digits of one language look alike.
-        LINE_METRICS: The line height is inside its band, and the Windows metrics cover every glyph and text.
-        DOTS: Every letter form keeps its original's dots and hamzas.
-        SANITIZER: The OpenType Sanitizer browsers run accepts the font.
-        FONTSPECTOR: Fontspector's Universal profile passes the font beside its family, through the `fontspector` program on `PATH`.
-    """
-
-    SHAPING = auto()
-    MISSING_GLYPHS = auto()
-    CHARACTERS = auto()
-    MARK_CLEARANCE = auto()
-    MARK_DISTANCE = auto()
-    LETTER_CLEARANCE = auto()
-    MARK_SIDE = auto()
-    MARK_LINE = auto()
-    LIGATURES = auto()
-    JOIN_KERNING = auto()
-    JOINS = auto()
-    DIGITS = auto()
-    LINE_METRICS = auto()
-    DOTS = auto()
-    SANITIZER = auto()
-    FONTSPECTOR = auto()
-
-    @classmethod
-    def of(cls, face: Face | OrnamentFace, /) -> tuple[Check, ...]:
-        """Returns the checks a face's drawing can pass: an ornament face holds no letters, letters drawn as rings or in pieces composite no solid join, and slanted letters or ones drawn in pieces lose the original's dot shapes."""
-        match face:
-            case Face(effects=effects, dotted=dotted, italic_angle=angle):
-                solid = all(effect.solid for effect in effects)
-                left_out = {*(() if solid else (cls.JOINS,)), *(() if solid and dotted is not None and not angle else (cls.DOTS,))}
-                return tuple(check for check in cls if check not in left_out)
-            case OrnamentFace():
-                return cls.CHARACTERS, cls.LINE_METRICS, cls.SANITIZER, cls.FONTSPECTOR
 
 
 class Finding(msgspec.Struct, frozen=True, kw_only=True):
@@ -152,7 +96,7 @@ class ShapingTests(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True
         """Records how a font shapes every corpus line under each corpus language, its missing glyph forbidden."""
         return cls(
             configuration=ShapingConfiguration(forbidden_glyphs=font.order[:1]),
-            tests=tuple(ShapingTest(input=line, expectation=font.shaped(line, language=language).serialized, language=language) for line, language in product(corpus.lines, corpus.languages)),
+            tests=tuple(ShapingTest(input=line, expectation=font.shaped(line, language=language).serialized, language=language) for line, language in corpus.runs(corpus.lines)),
         )
 
     @classmethod
@@ -189,9 +133,12 @@ class ShapingTests(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True
 
 def _by_word(text: str, serialized: str, /) -> dict[tuple[int, str], tuple[str, ...]]:
     """Glyphs of a serialized run by the word their cluster starts in, a space with the word before it."""
-    words = tuple((len(text[: found.start()].encode()), found[0]) for found in re.finditer(r"\S+", text))
+    parts = re.findall(r"\s+|\S+", text)
+    offsets = accumulate((len(part.encode()) for part in parts), initial=0)
+    words = ((0, text), *((offset, part) for offset, part in zip(offsets, parts, strict=False) if not part.isspace()))
+    starts = tuple(offset for offset, _ in words)
     clusters = ((int(cluster[1]) if (cluster := re.search(r"=(\d+)", glyph)) else 0, glyph) for glyph in serialized.split("|"))
-    return grouped((max((word for word in words if word[0] <= cluster), default=(0, text)), glyph) for cluster, glyph in clusters)
+    return grouped((words[bisect_right(starts, cluster) - 1], glyph) for cluster, glyph in clusters)
 
 
 # --- [SUBJECTS]
@@ -216,11 +163,11 @@ class _Report(msgspec.Struct, frozen=True, kw_only=True):
     results: frozendict[str, frozendict[str, tuple[_Checked, ...]]]
 
 
-@dataclass(frozen=True, kw_only=True)
-class _Letters:
+class _Letters(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Glyphs of a font parted into bodies and dots, none apart where its letters are drawn in pieces."""
 
     font: OpenTypeFont
+    limits: tuple[float, float]
     pieced: bool = False
 
     @cached_property
@@ -230,12 +177,11 @@ class _Letters:
 
     @cached_property
     def split(self) -> Callable[[str], tuple[Outline, tuple[Outline, ...]]]:
-        """Body of a glyph and its dots and hamzas, a piece over 3.5 nuqtas a split body part and one under a quarter a fragment."""
-        return cache(lambda name: measures.dotted(Glyph(name=GlyphName.parse(name), advance=self.font.tables["hmtx"][name][0], outline=self.font.outline(name)), self.nuqta, _DOTS))
+        """Body of a glyph and its dots and hamzas, a piece past the upper limit a split body part and one below the lower limit a fragment."""
+        return cache(lambda name: measures.dotted(Glyph(name=GlyphName.parse(name), advance=self.font.tables["hmtx"][name][0], outline=self.font.outline(name)), self.nuqta, self.limits))
 
 
-@dataclass(frozen=True, kw_only=True)
-class _Subject:
+class _Subject(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Font under check with what it is checked against and the readings its checks share."""
 
     font: OpenTypeFont
@@ -248,47 +194,10 @@ class _Subject:
     @cached_property
     def letters(self) -> _Letters:
         """Letters of the font."""
-        return _Letters(font=self.font, pieced=isinstance(self.face, OrnamentFace) or self.face.dotted is None)
-
-    def lines(self, *texts: tuple[str, ...]) -> Iterator[tuple[str, str | None]]:
-        """Each text once under each language of the corpus."""
-        return ((text, language) for text in dict.fromkeys(*kind for kind in texts) for language in self.face.coverage.corpus.languages)
+        return _Letters(font=self.font, limits=self.face.proportions.dot_limits, pieced=isinstance(self.face, OrnamentFace) or self.face.dotted is None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def checked(
-    font: OpenTypeFont,
-    face: Face | OrnamentFace,
-    /,
-    *,
-    original: OpenTypeFont,
-    approved: ShapingTests | None = None,
-    family: Collection[OpenTypeFont] = (),
-    checks: Collection[Check] = tuple(Check),
-    shapers: tuple[str, ...] = ("ot", *(("coretext",) if sys.platform == "darwin" else ())),
-) -> Outcome[tuple[Finding, ...]]:
-    """Runs the checks a face can pass on a font built for it and collects what each finds.
-
-    What a check needs and lacks is a finding of its own: approved shaping, a shaper HarfBuzz was built without, the `fontspector` program. Leave the check out of `checks` to do without it.
-
-    Args:
-        font: Built font.
-        face: Face the font was built to, whose texts it is shaped with.
-        original: Font the face was built from.
-        approved: Approved shaping.
-        family: Other fonts of the family, which Fontspector reads beside it.
-        checks: Checks to run, every one that applies to the face by default.
-        shapers: HarfBuzz shapers `Check.MISSING_GLYPHS` shapes under.
-
-    Returns:
-        Ok(findings) in `Check` order, empty for a font that passes, `FAILED` for an outline skia-pathops refuses.
-    """
-    subject = _Subject(font=font, face=face, original=original, approved=approved, family=family, shapers=shapers)
-    return catch(tuple[Finding, ...], exception=PathOpsError)(
-        Finding(check=check, subject=where, measured=measured, bound=bound, text=text) for check in Check.of(face) if check in checks for where, measured, bound, text in _MEASURES[check](subject)
-    ).map_error(partial(Fault.of, Reason.FAILED, face.postscript))
 
 
 # --- [TEXT]
@@ -302,7 +211,7 @@ def _shaping(subject: _Subject, /) -> Iterable[_Breach]:
 
 def _missing_glyphs(subject: _Subject, /) -> Iterable[_Breach]:
     """Characters of each text that shape to the missing glyph under each shaper and language, a shaper HarfBuzz lacks its own finding."""
-    font = subject.font
+    font, corpus = subject.font, subject.face.coverage.corpus
 
     def missing(text: str, language: str | None, shaper: str, /) -> Iterable[_Breach]:
         try:
@@ -312,7 +221,7 @@ def _missing_glyphs(subject: _Subject, /) -> Iterable[_Breach]:
         lost = (text.encode()[glyph.cluster :].decode()[0] for glyph in run.glyphs if glyph.name == font.order[0])
         return ((f"U+{ord(character):04X} under {shaper} {language or 'dflt'}", "no glyph", "a glyph", text) for character in lost)
 
-    return dict.fromkeys(row for shaper in subject.shapers for text, language in subject.lines(subject.face.coverage.corpus.lines) for row in missing(text, language, shaper))
+    return dict.fromkeys(row for shaper in subject.shapers for text, language in corpus.runs(corpus.lines) for row in missing(text, language, shaper))
 
 
 def _characters(subject: _Subject, /) -> Iterable[_Breach]:
@@ -350,33 +259,28 @@ def _mark_clearance(subject: _Subject, /) -> Iterable[_Breach]:
 
 def _mark_distance(subject: _Subject, /) -> Iterable[_Breach]:
     """How far each mark of a word could go back toward the height its letter alone seats it at, without the other marks of a ligature, and still keep the clearance off every other glyph."""
-    font, proportions = subject.font, subject.face.proportions
-    clearance, bound, grain = (share * font.upem for share in (proportions.clearance, proportions.mark_distance, 0.005))
+    font, proportions, corpus = subject.font, subject.face.proportions, subject.face.coverage.corpus
+    clearance, bound, grain = (share * font.upem for share in (proportions.clearance, proportions.mark_distance, proportions.mark_step))
     around = cache(lambda name: grown((font.outline(name).region,), clearance - 1))
-    alone = cache(lambda text, language: tuple(_marked(font, text, language))[:1])
+    alone = cache(lambda text, language: tuple(islice(_marked(font, text, language), 1)))
 
     def seats(letters: tuple[PositionedGlyph, ...], typed: str, language: str | None, /) -> Iterator[float]:
         """Height each mark stands at over its letter alone, none where the font draws the letter otherwise then."""
         form, parts = GlyphName.parse(letters[0].name).form, tuple(mark_runs(typed))
         texts = ("".join(part for other, (carried, part) in enumerate(parts) if other == place or not carried) for place, (marked, _) in enumerate(parts) if marked)
-        return (
-            mark.y - held[0].y
-            for text in texts
-            for held, marks, _ in alone(f"{_JOINER * form.right}{text}{_JOINER * form.left}", language)
-            if [glyph.name for glyph in held] == [glyph.name for glyph in letters]
-            for mark in marks
-        )
+        return (mark.y - held[0].y for text in texts for held, marks, _ in alone(form.opened(text), language) if [glyph.name for glyph in held] == [glyph.name for glyph in letters] for mark in marks)
 
     def free(glyph: PositionedGlyph, away: float, others: Iterable[PositionedGlyph], /) -> float:
         """Way back that is clear, of the distance a glyph stands from its seat."""
-        ways = numpy.append(numpy.arange(grain, abs(away), grain), abs(away))
+        grid = numpy.arange(0, abs(away), grain)
+        ways = numpy.append(grid[1:], abs(away))
         moves = numpy.column_stack((numpy.full_like(ways, glyph.x), glyph.y - math.copysign(1.0, away) * ways))
         clear = numpy.logical_and.reduce([stands_clear(font.outline(glyph.name).region, around(other.name), numpy.array(((other.x, other.y),)), moves)[0] for other in others])
-        return float(ways[-1] if clear.all() else ways[clear.argmin()] - grain)
+        return float(ways[-1] if clear.all() else grid[clear.argmin()])
 
     return _worst(
         (mark.name, back, bound, text)
-        for text, language in subject.lines(subject.face.coverage.corpus.word_runs)
+        for text, language in corpus.runs(corpus.word_runs)
         for letters, marks, typed in _marked(font, text, language)
         for held in (tuple(seats(letters, typed, language)),)
         if len(held) == len(marks)
@@ -395,7 +299,7 @@ def _letter_clearance(subject: _Subject, /) -> Iterable[_Breach]:
 
     return _worst(
         (f"{a.name} {b.name}", distance, clearance, text)
-        for text, language in subject.lines(corpus.plain, corpus.marked, corpus.words, corpus.zwnj)
+        for text, language in corpus.runs(corpus.plain, corpus.marked, corpus.words, corpus.zwnj)
         for a, b in pairwise(glyph for glyph, _ in font.inked(text, language) if glyph.name not in font.marks)
         if not _joined(a.name, b.name) and (distance := apart(a.name, b.name, b.x - a.x, b.y - a.y)) < clearance
     )
@@ -406,13 +310,10 @@ def _letter_clearance(subject: _Subject, /) -> Iterable[_Breach]:
 
 def _mark_side(subject: _Subject, /) -> Iterable[_Breach]:
     """Top of each mark under a letter or ligature, held at the baseline."""
-    font = subject.font
+    font, corpus = subject.font, subject.face.coverage.corpus
     below = frozenset(name for name in font.marks if (codes := GlyphName.parse(name).codes) and Side.of(codes[0]) is Side.BELOW)
     return _worst(
-        (glyph.name, box.ymax, 0.0, text)
-        for text, language in subject.lines(subject.face.coverage.corpus.matrix, subject.face.coverage.corpus.ligatures)
-        for glyph, box in font.inked(text, language)
-        if glyph.name in below and box.ymax > 0
+        (glyph.name, box.ymax, 0.0, text) for text, language in corpus.runs(corpus.matrix, corpus.ligatures) for glyph, box in font.inked(text, language) if glyph.name in below and box.ymax > 0
     )
 
 
@@ -442,7 +343,7 @@ def _join_kerning(subject: _Subject, /) -> Iterable[_Breach]:
 
     return dict.fromkeys(
         (pair, on - off, 0.0, text)
-        for text, language in subject.lines(corpus.plain, corpus.marked, corpus.zwnj, corpus.words)
+        for text, language in corpus.runs(corpus.plain, corpus.marked, corpus.zwnj, corpus.words)
         for (pair, on), (_, off) in zip(steps(text, language, frozendict()), steps(text, language, frozendict(kern=False)), strict=False)
         if on != off
     )
@@ -521,7 +422,7 @@ def _digits(subject: _Subject, /) -> Iterable[_Breach]:
 def _dots(subject: _Subject, /) -> Iterable[_Breach]:
     """Pieces apart from the body of each letter form both fonts draw, paired in size order, held where either of a pair is a dot or hamza: one the other font lacks, one paired with a piece outside the dot sizes, or one of another elongation, told as each dot's length over its width."""
     font, original, corpus, factor = subject.font, subject.original, subject.face.coverage.corpus, subject.face.proportions.dot_elongation
-    low, high = _DOTS[0] / factor, _DOTS[1] * factor
+    low, high = subject.letters.limits[0] / factor, subject.letters.limits[1] * factor
     pairs = dict.fromkeys(
         (name, former)
         for code in corpus.letters
@@ -538,7 +439,7 @@ def _dots(subject: _Subject, /) -> Iterable[_Breach]:
     def told(pieces: tuple[tuple[float, float, bool], ...], /) -> str:
         return " ".join(f"{elongation:.2f}" for _, elongation, dot in pieces if dot) or "no dot"
 
-    built, previous = (cache(partial(shapes, letters)) for letters in (subject.letters, _Letters(font=original)))
+    built, previous = (cache(partial(shapes, letters)) for letters in (subject.letters, _Letters(font=original, limits=subject.letters.limits)))
     return (
         (name, measured, bound, None)
         for name, former in pairs
@@ -561,7 +462,7 @@ def _line_metrics(subject: _Subject, /) -> Iterable[_Breach]:
     low, high = (share * font.upem for share in (subject.face.proportions.line_height if isinstance(subject.face, Face) else (original.metrics.line_height / original.upem,) * 2))
     extents = (
         *((f" of {name}", None, box) for name in font.order if (box := font.outline(name).bounds)),
-        *(("", text, box) for text, language in subject.lines(corpus.lines, corpus.matrix) if (box := font.ink_bounds(text, language))),
+        *(("", text, box) for text, language in corpus.runs(corpus.lines, corpus.matrix) if (box := font.ink_bounds(text, language))),
     )
     over = ((f"win ascent{glyph}", metrics.win_ascent, box.ymax, text) for glyph, text, box in extents if box.ymax > metrics.win_ascent)
     under = ((f"win descent{glyph}", metrics.win_descent, -box.ymin, text) for glyph, text, box in extents if -box.ymin > metrics.win_descent)
@@ -615,12 +516,11 @@ def _worst(rows: Iterable[tuple[str, float, float, str]], /) -> Iterator[_Breach
 
 def _marked(font: OpenTypeFont, text: str, language: str | None, /) -> Iterator[tuple[tuple[PositionedGlyph, ...], tuple[PositionedGlyph, ...], str]]:
     """Glyphs of each letter or ligature of a right-to-left text that carries marks, its marks in the order they are typed, and the characters of both."""
-    glyphs, typed = tuple(glyph for glyph, _ in font.inked(text, language))[::-1], text.encode()
-    starts = sorted({glyph.cluster for glyph in glyphs if glyph.name not in font.marks})
-    for start, end in pairwise((*starts, len(typed))):
-        letters, marks = (tuple(glyph for glyph in glyphs if start <= glyph.cluster < end and (glyph.name in font.marks) is carried) for carried in (False, True))
-        if marks:
-            yield letters, marks, typed[start:end].decode()
+    glyphs, typed = tuple(glyph for glyph, _ in reversed(font.inked(text, language))), text.encode()
+    letters = grouped((glyph.cluster, glyph) for glyph in glyphs if glyph.name not in font.marks)
+    starts = sorted(letters)
+    marks = grouped((bisect_right(starts, glyph.cluster), glyph) for glyph in glyphs if glyph.name in font.marks)
+    return ((letters[start], marks[index], typed[start:end].decode()) for index, (start, end) in enumerate(pairwise((*starts, len(typed))), 1) if index in marks)
 
 
 def _joined(left: str, right: str, /) -> bool:
@@ -631,31 +531,97 @@ def _joined(left: str, right: str, /) -> bool:
 
 def _letter(font: OpenTypeFont, form: str, language: str | None, /) -> str:
     """Drawn glyph the letter of a form run shapes to, the joiners before it and the marks after it passed over."""
-    cluster = len(form.encode()) - len(form.lstrip(_JOINER).encode())
+    cluster = len(form.encode()) - len(form.lstrip(JOINER).encode())
     found = max((glyph for glyph, _ in font.inked(form, language) if glyph.cluster <= cluster and glyph.name not in font.marks), key=lambda glyph: glyph.cluster, default=None)
     return font.order[0] if found is None else found.name
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_MEASURES = frozendict[Check, Callable[[_Subject], Iterable[_Breach]]]({
-    Check.SHAPING: _shaping,
-    Check.MISSING_GLYPHS: _missing_glyphs,
-    Check.CHARACTERS: _characters,
-    Check.MARK_CLEARANCE: _mark_clearance,
-    Check.MARK_DISTANCE: _mark_distance,
-    Check.LETTER_CLEARANCE: _letter_clearance,
-    Check.MARK_SIDE: _mark_side,
-    Check.MARK_LINE: _mark_line,
-    Check.LIGATURES: _ligatures,
-    Check.JOIN_KERNING: _join_kerning,
-    Check.JOINS: _joins,
-    Check.DIGITS: _digits,
-    Check.LINE_METRICS: _line_metrics,
-    Check.DOTS: _dots,
-    Check.SANITIZER: _sanitizer,
-    Check.FONTSPECTOR: _fontspector,
-})
+
+class Check(FieldEnum):
+    """Checks of a font, each measured by the face's own proportions.
+
+    Attributes:
+        SHAPING: Every approved text shapes as approved and to no forbidden glyph.
+        MISSING_GLYPHS: No text shapes to the missing glyph.
+        CHARACTERS: Every required character is mapped, and no unexpected one is.
+        MARK_CLEARANCE: Marks stand clear of every glyph but their own letter, and dots of every other letter.
+        MARK_DISTANCE: Marks a word moves off their seats stand near what keeps them from there.
+        LETTER_CLEARANCE: Letters that do not join stand clear of each other.
+        MARK_SIDE: Marks under a letter sit under the baseline.
+        MARK_LINE: Single marks over one letter share one foot line.
+        LIGATURES: Ligatures fill enough of their letters' area and of their advance.
+        JOIN_KERNING: Kerning moves no two joined letters.
+        JOINS: Joins composited glyph by glyph look as dense as the joined outline.
+        DIGITS: No two digits of one language look alike.
+        LINE_METRICS: The line height is inside its band, and the Windows metrics cover every glyph and text.
+        DOTS: Every letter form keeps its original's dots and hamzas.
+        SANITIZER: The OpenType Sanitizer browsers run accepts the font.
+        FONTSPECTOR: Fontspector's Universal profile passes the font beside its family, through the `fontspector` program on `PATH`.
+    """
+
+    SHAPING = auto(), _shaping
+    MISSING_GLYPHS = auto(), _missing_glyphs
+    CHARACTERS = auto(), _characters
+    MARK_CLEARANCE = auto(), _mark_clearance
+    MARK_DISTANCE = auto(), _mark_distance
+    LETTER_CLEARANCE = auto(), _letter_clearance
+    MARK_SIDE = auto(), _mark_side
+    MARK_LINE = auto(), _mark_line
+    LIGATURES = auto(), _ligatures
+    JOIN_KERNING = auto(), _join_kerning
+    JOINS = auto(), _joins
+    DIGITS = auto(), _digits
+    LINE_METRICS = auto(), _line_metrics
+    DOTS = auto(), _dots
+    SANITIZER = auto(), _sanitizer
+    FONTSPECTOR = auto(), _fontspector
+
+    measure: Callable[[_Subject], Iterable[_Breach]]
+
+    @classmethod
+    def of(cls, face: Face | OrnamentFace, /) -> tuple[Check, ...]:
+        """Returns the checks a face's drawing can pass: an ornament face holds no letters, letters drawn as rings or in pieces composite no solid join, and slanted letters or ones drawn in pieces lose the original's dot shapes."""
+        match face:
+            case Face(effects=effects, dotted=dotted, italic_angle=angle):
+                solid = all(effect.solid for effect in effects)
+                return tuple(check for check in cls if (check is not cls.JOINS or solid) and (check is not cls.DOTS or (solid and dotted is not None and not angle)))
+            case OrnamentFace():
+                return cls.CHARACTERS, cls.LINE_METRICS, cls.SANITIZER, cls.FONTSPECTOR
+
+
+def checked(
+    font: OpenTypeFont,
+    face: Face | OrnamentFace,
+    /,
+    *,
+    original: OpenTypeFont,
+    approved: ShapingTests | None = None,
+    family: Collection[OpenTypeFont] = (),
+    checks: Collection[Check] = tuple(Check),
+    shapers: tuple[str, ...] = ("ot", *(("coretext",) if sys.platform == "darwin" else ())),
+) -> Outcome[tuple[Finding, ...]]:
+    """Runs the checks a face can pass on a font built for it and collects what each finds.
+
+    What a check needs and lacks is a finding of its own: approved shaping, a shaper HarfBuzz was built without, the `fontspector` program. Leave the check out of `checks` to do without it.
+
+    Args:
+        font: Built font.
+        face: Face the font was built to, whose texts it is shaped with.
+        original: Font the face was built from.
+        approved: Approved shaping.
+        family: Other fonts of the family, which Fontspector reads beside it.
+        checks: Checks to run, every one that applies to the face by default.
+        shapers: HarfBuzz shapers `Check.MISSING_GLYPHS` shapes under.
+
+    Returns:
+        Ok(findings) in `Check` order, empty for a font that passes, `FAILED` for an outline skia-pathops refuses.
+    """
+    subject = _Subject(font=font, face=face, original=original, approved=approved, family=family, shapers=shapers)
+    return catch(tuple[Finding, ...], exception=PathOpsError)(
+        Finding(check=check, subject=where, measured=measured, bound=bound, text=text) for check in Check.of(face) if check in checks for where, measured, bound, text in check.measure(subject)
+    ).map_error(partial(Fault.of, Reason.FAILED, face.postscript))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

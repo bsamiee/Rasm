@@ -130,14 +130,16 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
         Yields:
             The nearest body of each size, coarsest first.
         """
-        for index in range(self.halvings + 1):
-            diameter, stream = self.size * 0.5**index, seed + 13.0 * index
-            site = _strewn(place, diameter * 1.25, stream)
-            radius = math("MINIMUM", diameter * 0.5 * mix(site.marks["Green"], 0.5, 1.0), site.reach)
+        for diameter, stream in _scales(self.size, seed, self.halvings):
+            pitch, shift = diameter * 1.25, _elsewhere(stream)
+            center, cells, sample = _cell(place, pitch, shift)
+            marks, offset = center.at("Color", bpy.types.NodeSocketColor), (sample - center) * pitch
+            reach = msgspec.structs.replace(cells, feature="N_SPHERE_RADIUS").node(sample, socket="Radius") * pitch
+            radius = math("MINIMUM", diameter * 0.5 * mix(marks["Green"], 0.5, 1.0), reach)
             outline = ruggedness(place, diameter, seed=stream, octaves=2.0) * self.raggedness * radius
-            crowded = math("EXPONENT", (ruggedness(site.place, self.cluster, seed=seed, octaves=2.0) - self.gathering * 0.5) * self.gathering)
-            present = site.marks["Red"] < crowded * self.share * (10.0 / (self.halvings + 1))
-            yield Body(shade=site.marks["Blue"], offset=site.offset, radius=radius, inside=mix(present, radius * -1.0, radius + outline - vector_math("LENGTH", site.offset)))
+            crowded = math("EXPONENT", (ruggedness((center - shift) * pitch, self.cluster, seed=seed, octaves=2.0) - self.gathering * 0.5) * self.gathering)
+            present = marks["Red"] < crowded * self.share * (10.0 / (self.halvings + 1))
+            yield Body(shade=marks["Blue"], offset=offset, radius=radius, inside=mix(present, radius * -1.0, radius + outline - vector_math("LENGTH", offset)))
 
     def cover(self, place: Expr, seed: Input[float], width: Input[float], /) -> tuple[Expr, Expr, Expr]:
         """Joins the bodies of every size, the first size a point meets hiding the finer ones.
@@ -147,15 +149,6 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
         """
         cover, rise, shade = stacked(((body.cover(width), body.dome * body.radius, body.shade) for body in self.strewn(place, seed)), (0.0, 0.5))
         return cover, rise, shade
-
-
-class _Site(msgspec.Struct, frozen=True, kw_only=True):
-    """Strewn place nearest to a point: its three draws, the way from it, half the way to the next one, and where it lies in stock."""
-
-    marks: Expr
-    offset: Expr
-    reach: Expr
-    place: Expr
 
 
 # --- [GROWTH]
@@ -179,28 +172,19 @@ class Fronts(msgspec.Struct, frozen=True, kw_only=True):
             Years since the first of them passed a point, below 0 where it has yet to come.
         """
 
-        def reached(index: int, /) -> Expr:
-            pitch, stream = self.spacing * 0.5**index, seed + 13.0 * index
-            site = _strewn(place, pitch, stream)
-            distance = vector_math("LENGTH", site.offset)
+        def reached(index: int, pitch: Input[float], stream: Input[float], /) -> Expr:
+            center, _, sample = _cell(place, pitch, _elsewhere(stream))
+            marks, distance = center.at("Color", bpy.types.NodeSocketColor), vector_math("LENGTH", (sample - center) * pitch)
             own = 1.0 - profile(distance / pitch, (0.25, 0.6))
-            wait = mix(own, 1.0, site.marks["Red"] * 2.0) * (self.delay * (1.0 + index))
-            pace = rate * self.speed * 0.5**index * math("POWER", 2.0, mix(own, 0.0, (site.marks["Green"] - 0.5) * 2.0) * self.variety)
+            wait = mix(own, 1.0, marks["Red"] * 2.0) * (self.delay * (1.0 + index))
+            pace = rate * self.speed * 0.5**index * math("POWER", 2.0, mix(own, 0.0, (marks["Green"] - 0.5) * 2.0) * self.variety)
             frayed = 1.0 + ruggedness(place, pitch, 0.6, seed=stream) * self.raggedness * 0.35
             return age - wait - distance * math("MAXIMUM", frayed, 0.05) / pace
 
-        return math("MAXIMUM", reached(0), reached(1))
+        return math("MAXIMUM", *(reached(index, pitch, stream) for index, (pitch, stream) in enumerate(_scales(self.spacing, seed, 1))))
 
 
 # --- [LINES]
-
-
-class Strand(msgspec.Struct, frozen=True, kw_only=True):
-    """Mark drawn along a line: its three draws, its pressure from 0 at its sides and ends to 1, and its section from side to side, -1 to 1."""
-
-    marks: Expr
-    pressure: Expr
-    across: Expr
 
 
 class Strokes(msgspec.Struct, frozen=True, kw_only=True):
@@ -213,25 +197,25 @@ class Strokes(msgspec.Struct, frozen=True, kw_only=True):
     stray: Annotated[Length, msgspec.Meta(description="Distance one bends from its line")] = 0.002
     halvings: Annotated[int, Fixed] = 1
 
-    def drawn(self, place: Expr, seed: Input[float], /) -> Iterator[Strand]:
+    def drawn(self, place: Expr, seed: Input[float], /) -> Iterator[tuple[Expr, Expr, Expr]]:
         """Strews marks along X, each with its own place, length, breadth and pressure.
 
         Yields:
-            The nearest mark of each breadth, widest first.
+            The draws, pressure and signed distance across the nearest mark of each breadth, widest first.
         """
         wandered = place + combine_xyz(y=ruggedness(place * (0.25, 1.0, 1.0), self.length, seed=seed, octaves=2.0) * self.stray)
-        for index in range(self.halvings + 1):
-            lane, stream = self.width * (3.0 * 0.5**index), seed + 13.0 * index
-            row = math("FLOOR", wandered["Y"] / lane)
+        for lane, stream in _scales(self.width * 3.0, seed, self.halvings):
+            height = wandered["Y"] / lane
+            row = math("FLOOR", height)
             shifted = wandered["X"] / (self.length * 1.5) + WhiteNoise().node(combine_xyz(row, stream))
             cell = math("FLOOR", shifted)
             marks = draws(combine_xyz(cell, row), stream)
             reach, breadth = mix(marks["Red"], 0.14, 0.46), mix(marks["Green"], 0.08, 0.17)
             along = (math("FRACT", shifted) - 0.5) / reach
-            across = (math("FRACT", wandered["Y"] / lane) - mix(marks["Blue"], 0.2, 0.8)) / breadth
+            across = (math("FRACT", height) - mix(marks["Blue"], 0.2, 0.8)) / breadth
             present = draws(combine_xyz(cell, row), stream + 1.0)["Red"] < self.share * 3.0
             pressure = positive(1.0 - across * across) * positive(1.0 - along * along) * present
-            yield Strand(marks=marks, pressure=pressure, across=clamp(across, -1.0, 1.0))
+            yield marks, pressure, clamp(across, -1.0, 1.0)
 
 
 class Courses(msgspec.Struct, frozen=True, kw_only=True):
@@ -326,23 +310,22 @@ def allotted[R: msgspec.Struct](rank: Expr, members: tuple[R, ...], /) -> tuple[
 # --- [BODIES]
 
 
-def _strewn(position: Expr, pitch: Input[float], seed: Input[float], /) -> _Site:
-    """Finds the nearest of the places strewn a pitch apart."""
-    shift = _elsewhere(seed)
-    sample, cells = position / pitch + shift, Voronoi(scale=1.0, randomness=1.0)
-    center = cells.node(sample, socket="Position", socket_type=bpy.types.NodeSocketVector)
-    reach = msgspec.structs.replace(cells, feature="N_SPHERE_RADIUS").node(sample, socket="Radius")
-    return _Site(marks=center.at("Color", bpy.types.NodeSocketColor), offset=(sample - center) * pitch, reach=reach * pitch, place=(center - shift) * pitch)
+def _scales(size: Input[float], seed: Input[float], halvings: int, /) -> Iterator[tuple[Input[float], Input[float]]]:
+    """Successively finer sizes and their independent random streams."""
+    return ((size * 0.5**index, seed + 13.0 * index) for index in range(halvings + 1))
+
+
+def _cell(position: Expr, pitch: Input[float], shift: Expr, /, *, randomness: float = 1.0) -> tuple[Expr, Voronoi, Expr]:
+    """Nearest center, the field it belongs to and the sample in cell coordinates."""
+    sample, cells = position / pitch + shift, Voronoi(scale=1.0, randomness=randomness)
+    return cells.node(sample, socket="Position", socket_type=bpy.types.NodeSocketVector), cells, sample
 
 
 def packed(position: Expr, size: Input[float], volume: Input[float], /, *, film: Input[float], roundness: Input[float] = 0.5, halvings: int = 2, seed: Input[float] = 0.0) -> Iterator[Body]:
     """Packs bodies until only a film parts them, from the coarsest size down, each finer size filling the places the coarser ones left."""
     held = (1.0 - math("POWER", math("SUBTRACT", 1.0, volume, clamp=True), 1.0 / (halvings + 1))) * 1.25
-    for index in range(halvings + 1):
-        pitch, stream = size * 0.5**index, seed + 13.0 * index
-        sample = position / pitch + _elsewhere(stream)
-        cells = Voronoi(scale=1.0, randomness=0.9)
-        center = cells.node(sample, socket="Position", socket_type=bpy.types.NodeSocketVector)
+    for pitch, stream in _scales(size, seed, halvings):
+        center, cells, sample = _cell(position, pitch, _elsewhere(stream), randomness=0.9)
         marks, offset = center.at("Color", bpy.types.NodeSocketColor), sample - center
         wall = msgspec.structs.replace(cells, feature="DISTANCE_TO_EDGE").node(sample, socket="Distance") - film / pitch * 0.5
         rounded = mix(roundness, 1.1, 0.56) - vector_math("LENGTH", offset)

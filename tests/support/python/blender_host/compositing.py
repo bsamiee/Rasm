@@ -1,6 +1,6 @@
 """Compositor effects placed on a scene and the pixels they give, for suites naming this module in `pytest_plugins`."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 import sys
 from types import MappingProxyType
@@ -38,53 +38,52 @@ class EffectPlacement(msgspec.Struct, frozen=True):
         """Find the effects of a scene."""
         return self.commands.on(self.addon, scene)
 
+    def effect[R: CompositorRecord](self, kind: type[R], /) -> CompositorEffect[R]:
+        """Find the declaration for a record in the extension's own catalog."""
+        return settled(self.commands.catalog.find(self.extension.vendored(kind)))
+
     def held(self, entry: bpy.types.SceneCompositorEffect, /) -> PlacedEffect:
         """Find what a scene effect runs."""
         scene = entry.id_data
         assert isinstance(scene, bpy.types.Scene)
         return settled(self.on(scene).find(entry.name))
 
-    def __call__(self, scene: bpy.types.Scene, effect: CompositorEffect, /, *, values: Mapping[Identifier, Value] | None = None) -> bpy.types.SceneCompositorEffect:
+    def __call__(self, scene: bpy.types.Scene, effect: CompositorEffect | type[CompositorRecord], /, *, values: Mapping[Identifier, Value] | None = None) -> bpy.types.SceneCompositorEffect:
         """Place an effect holding what the scene gives it, then set input `values` by key."""
-        placed = settled(self.on(scene).place(self.extension.vendored(Entry)(settled(effect.seeded(scene)))))
+        declaration = self.effect(effect) if isinstance(effect, type) else effect
+        placed = settled(self.on(scene).place(self.extension.vendored(Entry)(settled(declaration.seeded(scene)))))
         if values is not None:
             settled(placed.enter(values))
         assert isinstance(placed.owner, bpy.types.SceneCompositorEffect)
         return placed.owner
 
 
-class PreviewSampler(msgspec.Struct, frozen=True):
-    """Reads what compositor entries make of a plane of pixels, on the compositor device of its scene."""
+class EffectPreview(msgspec.Struct, frozen=True):
+    """Reads what compositor entries or effect records make of a plane of pixels on the scene's compositor device."""
 
     addon: Addon
     scene: bpy.types.Scene
     preview: PreviewScene
 
-    def __call__(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], /, *, viewpoint: CameraPose | bpy.types.Object = CameraPose.TOP) -> NDArray[numpy.float32]:
+    def sample(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], /, *, viewpoint: CameraPose | bpy.types.Object = CameraPose.TOP) -> NDArray[numpy.float32]:
         """Pass a plane through entries, seen from above or by a camera of the scene."""
         return settled(self.preview.sampled(self.addon, self.scene, entries, numpy.ascontiguousarray(plane, dtype=numpy.float32), viewpoint=viewpoint))
-
-
-class EffectPreview(msgspec.Struct, frozen=True):
-    """Shows what records of effects do to a plane of pixels, with no extension that offers them."""
-
-    sampler: PreviewSampler
 
     def offering(self, *records: type[CompositorRecord]) -> SceneEffects:
         """Find the effects of the scene, by a catalog of what the modules of these records make of them, in this order."""
         found = (held for record in records for held in vars(sys.modules[record.__module__]).values() if isinstance(held, CompositorEffect) and held.record is record)
-        return SceneEffects(self.sampler.scene, EffectCatalog(phases=(Phase(key="shown", members=tuple(found)),)), self.sampler.addon.manifest.id)
+        return SceneEffects(self.scene, EffectCatalog(phases=(Phase(key="shown", members=tuple(found)),)), self.addon.manifest.id)
 
     def __call__(
         self, plane: NDArray[numpy.float32], /, *records: CompositorRecord, viewpoint: CameraPose | bpy.types.Object = CameraPose.TOP, hidden: Mapping[Identifier, Value] = MappingProxyType({})
     ) -> NDArray[numpy.float32]:
         """Pass a plane through effects in the order given, which the scene has for as long. `hidden` enters inputs of the last one that no record shows."""
-        scene, effects = self.sampler.scene, self.offering(*dict.fromkeys(type(record) for record in records))
-        scene.render.resolution_y, scene.render.resolution_x = plane.shape[:2]
+        effects = self.offering(*dict.fromkeys(type(record) for record in records))
+        self.scene.render.resolution_y, self.scene.render.resolution_x = plane.shape[:2]
         with ExitStack() as scope:
             *_, last = [settled(effects.place(Entry(record), scope=scope)) for record in records]
             settled(last.enter(hidden, scope=scope))
-            return self.sampler(tuple(scene.compositor_effects), plane, viewpoint=viewpoint)
+            return self.sample(tuple(self.scene.compositor_effects), plane, viewpoint=viewpoint)
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -94,15 +93,15 @@ class EffectPreview(msgspec.Struct, frozen=True):
 def shown(registered: Registered, camera_scene: bpy.types.Scene) -> EffectPreview:
     """Show what effects do to a plane, seen by the preview of an extension that registers nothing else."""
     preview = PreviewScene()
-    return EffectPreview(PreviewSampler(registered((preview,)), camera_scene, preview))
+    return EffectPreview(registered((preview,)), camera_scene, preview)
 
 
 @pytest.fixture
-def sampler(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -> PreviewSampler:
+def sampler(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -> Callable[[tuple[bpy.types.SceneCompositorEffect, ...], NDArray[numpy.float32]], NDArray[numpy.float32]]:
     """Read pixels through effects of the extension, by the preview it bundles."""
-    return PreviewSampler(addon, camera_scene, extension.vendored(PreviewScene)())
+    return EffectPreview(addon, camera_scene, extension.vendored(PreviewScene)()).sample
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EffectPlacement", "EffectPreview", "PreviewSampler"]
+__all__ = ["EffectPlacement", "EffectPreview"]

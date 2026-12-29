@@ -88,21 +88,23 @@ class Geometry(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """
         names, kinds = None if attributes is None else tuple(attributes), tuple(components)
 
-        def component(held: bpy.types.GeometrySet, kind: str, /) -> GeometryComponent | None:
+        def component(held: bpy.types.GeometrySet, kind: "rna_enums.GeometryComponentTypeItems", /) -> GeometryComponent | None:
+            owner: bpy.types.Mesh | bpy.types.Curves | bpy.types.PointCloud | None
+            offsets = None
             match kind:
-                case "MESH" if (mesh := held.mesh_base if base_mesh else held.mesh) is not None:
-                    offsets = numpy.append(member_values(mesh, "polygons", "loop_start", numpy.int32), numpy.int32(len(mesh.loops)))
-                    return GeometryComponent(attributes=AttributeColumn.of(mesh, names), offsets=offsets, materials=_materials(mesh.materials))
-                case "CURVE" if (curves := held.curves) is not None:
-                    offsets = member_values(curves, "curve_offset_data", "value", numpy.int32)
-                    return GeometryComponent(attributes=AttributeColumn.of(curves, names), offsets=offsets, materials=_materials(curves.materials))
-                case "POINTCLOUD" if (cloud := held.pointcloud) is not None:
-                    return GeometryComponent(attributes=AttributeColumn.of(cloud, names), materials=_materials(cloud.materials))
+                case "MESH" if (owner := held.mesh_base if base_mesh else held.mesh) is not None:
+                    offsets = numpy.append(member_values(owner, "polygons", "loop_start", numpy.int32), numpy.int32(len(owner.loops)))
+                case "CURVE" if (owner := held.curves) is not None:
+                    offsets = member_values(owner, "curve_offset_data", "value", numpy.int32)
+                case "POINTCLOUD" if (owner := held.pointcloud) is not None:
+                    pass
                 case "INSTANCES" if references := held.instance_references():
                     chosen = None if names is None else (*names, "instance_transform", ".reference_index")
                     return GeometryComponent(attributes=AttributeColumn.of(held.instances_pointcloud(), chosen), references=tuple(map(referenced, references)))
                 case _:
                     return None
+            materials = tuple(IdReference.of(material) if material is not None else None for material in owner.materials)
+            return GeometryComponent(attributes=AttributeColumn.of(owner, names), offsets=offsets, materials=materials)
 
         def referenced(value: bpy.types.GeometrySet | bpy.types.Object | bpy.types.Collection | None, /) -> "Geometry | IdReference[bpy.types.Object] | IdReference[bpy.types.Collection] | None":
             match value:
@@ -133,7 +135,7 @@ class Geometry(ArrayRecord, frozen=True, kw_only=True, eq=False):
             return
         local, rows = (numpy.asarray(held.attributes[name].values) for name in ("instance_transform", ".reference_index"))
         for index, reference in enumerate(held.references):
-            placed = (at[:, None] @ local[rows == index][None]).reshape(-1, 4, 4)
+            placed = (at[:, None] @ local[rows == index][None]).reshape(-1, *at.shape[-2:])
             match reference:
                 case Geometry():
                     yield from reference.realized(placed)
@@ -144,13 +146,6 @@ class Geometry(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [COPIES]
-
-
-def _materials(slots: bpy.types.IDMaterials, /) -> tuple[IdReference[bpy.types.Material] | None, ...]:
-    return tuple(IdReference.of(material) if material is not None else None for material in slots)
-
 
 # --- [QUERIES]
 
@@ -211,7 +206,7 @@ def bound_corners(items: Iterable[bpy.types.Object], depsgraph: bpy.types.Depsgr
     corners = numpy.asarray([held for held in (*(held for held, _ in alone), *made) if held], dtype=numpy.float64).reshape(-1, 8, 3)
     placed = numpy.asarray([matrix for held, matrix in alone if held], dtype=numpy.float64).reshape(-1, 4, 4)
     matrices = numpy.concatenate((placed, member_values(depsgraph, "object_instances", "matrix_world", numpy.float64)[drawn])) if drawn.any() else placed
-    return (corners @ matrices[:, :3, :3].transpose(0, 2, 1) + matrices[:, None, :3, 3]).reshape(-1, 3)
+    return (corners @ matrices[:, :-1, :-1].mT + matrices[:, None, :-1, -1]).reshape(-1, corners.shape[-1])
 
 
 def _has_points(item: bpy.types.Object, /) -> bool:

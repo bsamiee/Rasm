@@ -55,8 +55,9 @@ class Estimate[T](msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @staticmethod
     def of(replicates: NDArray[numpy.float32 | numpy.float64], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
         """Returns the mean over a stack of independent replicates, which it keeps, and the standard error of that mean."""
-        value, spread = replicates.mean(axis=0, dtype=numpy.float64), replicates.std(axis=0, dtype=numpy.float64, ddof=1)
-        return Estimate(value=numpy.asarray(value), standard_error=numpy.asarray(spread / math.sqrt(len(replicates))), precision=precision, replicates=replicates.astype(numpy.float64, copy=False))
+        value = replicates.mean(axis=0, dtype=numpy.float64, keepdims=True)
+        spread = replicates.std(axis=0, dtype=numpy.float64, ddof=1, mean=value)
+        return Estimate(value=numpy.asarray(value[0]), standard_error=numpy.asarray(spread / math.sqrt(len(replicates))), precision=precision, replicates=replicates.astype(numpy.float64, copy=False))
 
     @staticmethod
     def gathered(replicates: Iterable[Outcome[NDArray[numpy.float64]]], precision: Precision) -> "Outcome[Estimate[NDArray[numpy.float64]]]":
@@ -100,8 +101,10 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
     def covering(self, bounds: Rectangle) -> NDArray[numpy.int64]:
         """Returns cells with discs able to intersect global bounds, rows bottom first."""
         radius = self.size / 2.0
-        columns = numpy.arange(math.floor(bounds.left / self.spacing - radius) - 1, math.floor(bounds.right / self.spacing + radius) + 1, dtype=numpy.int64)
-        rows = numpy.arange(math.floor(bounds.bottom / self.spacing - radius) - 1, math.floor(bounds.top / self.spacing + radius) + 1, dtype=numpy.int64)
+        columns, rows = (
+            numpy.arange(math.floor(low / self.spacing - radius) - 1, math.floor(high / self.spacing + radius) + 1, dtype=numpy.int64)
+            for low, high in ((bounds.left, bounds.right), (bounds.bottom, bounds.top))
+        )
         return numpy.stack(numpy.broadcast_arrays(columns, rows[:, None]), axis=-1).reshape(-1, 2)
 
     def occupied(self, cells: NDArray[numpy.int64], stream: int) -> tuple[NDArray[numpy.int64], NDArray[numpy.float64]]:
@@ -140,7 +143,7 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
             offsets = (radii[:, None] * radial)[..., None] * numpy.stack((numpy.cos(angle), numpy.sin(angle)), axis=-1)
             columns, bottom_rows = numpy.moveaxis(numpy.floor((centers[:, None] + offsets - origin) / step).astype(numpy.intp), -1, 0)
             inside = numpy.nonzero((columns >= 0) & (columns < width) & (bottom_rows >= 0) & (bottom_rows < height))
-            bins = (height - 1 - bottom_rows[inside]) * width + columns[inside]
+            bins = numpy.ravel_multi_index((height - 1 - bottom_rows[inside], columns[inside]), raster.shape)
             mass = area[inside[0]] / net.shape[1]
             if self.softness:
                 mass = mass * smoothstep(numpy.minimum((1.0 - radial[inside]) / self.softness, 1.0))

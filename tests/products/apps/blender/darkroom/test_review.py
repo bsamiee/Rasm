@@ -1,5 +1,6 @@
 """Pictures Darkroom's Image Editor reads its scopes and comparisons from, and the exposure its meter sets."""
 
+from contextlib import ExitStack
 from pathlib import Path
 
 import bpy
@@ -8,10 +9,13 @@ import PyOpenColorIO
 import pytest
 
 from rasm.addons.addon import Addon
+from rasm.addons.screens.areas import AreaQuery
 from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import assign, emission_plane, use_cycles
+from rasm.compositing.effects.color.exposure import Exposure, gain, LocalExposure
+from rasm.compositing.effects.color.tone import KhronosPBRNeutral
 from rasm.datablocks.operators import call_operator
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Reason
@@ -25,7 +29,7 @@ from rasm.testing.outcomes import refused, settled
 
 
 def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
-    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_directory: Path
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_directory: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A stop more in a second slot clips blue there and nothing in the first, with the history off as well. A changed exposure of the view brightens a frame already read and asks for no other. Before its effects the picture is as bright as with them."""
     review, chain = extension.module("review"), extension.module("catalog").effect_chain
@@ -44,8 +48,8 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
     manager = bpy.context.window_manager
     assert manager is not None
     (window,) = (window for window in manager.windows if window.scene == camera_scene)
-    area = max(window.screen.areas, key=lambda entry: entry.width * entry.height)
-    area.type = "IMAGE_EDITOR"
+    area = settled(AreaQuery().largest((window,))).area
+    monkeypatch.setattr(area, "type", "IMAGE_EDITOR")
     editor = area.spaces.active
     assert isinstance(editor, bpy.types.SpaceImageEditor)
 
@@ -69,7 +73,7 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
         editor.image, slots = image, image.render_slots
         first = slots.active_index
         slots.active = slots.new(name="Brighter")
-        place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").exposure, values={"stops": 1.0})
+        place_effect(camera_scene, Exposure, values={"stops": 1.0})
         rendered()
         holds(1.0, 100.0)
         slots.active_index = first
@@ -84,8 +88,12 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
         camera_scene.view_settings.exposure = 0.0
 
         settings = settled(extension.module("rasm.render.execution.slots").RENDER_HISTORY.read(addon))
-        capacity, settings.capacity = settings.capacity, 0
-        try:
+        with ExitStack() as disabled:
+            if settings.is_property_set("capacity", ghost=False):
+                disabled.callback(setattr, settings, "capacity", settings.capacity)
+            else:
+                disabled.callback(settings.property_unset, "capacity")
+            settings.capacity = 0
             rendered()
             holds(1.0, 100.0)
 
@@ -95,20 +103,18 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
             before = settled(settled(history.earlier(addon, bpy.context, (source, frame))).formed(frame)).pixels
             after = settled(frame.shown(settled(frames.view(bpy.context)))).pixels
             assert_pixels_close(before[..., :3], after[..., :3], atol=2e-2, label="before effects")
-        finally:
-            settings.capacity = capacity
     assert settled(history.view(addon, camera_scene)).exposure == pytest.approx(1.0, abs=1e-5)
 
 
 def test_the_meter_brings_the_picture_to_middle_gray_and_follows_readings_that_agree(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Without an exposure it refuses. A picture 1.75 stops under takes those and the half stop asked for. After that a reading counts once a second agrees and it is off by more than the band, and goes half the way."""
-    meter, color = extension.module("review").meter, extension.module("rasm.compositing.effects.color.exposure")
-    fault, *_ = refused(call_operator(addon.name(bpy.types.Operator, meter.metering.key), {}), Reason.FAILED, cause=RuntimeError)
+    meter, measured = extension.module("review").meter, extension.vendored(gain)
+    fault, *_ = refused(call_operator(meter.metering.idname(addon), {}), Reason.FAILED, cause=RuntimeError)
     assert "Exposure" in str(fault.cause)
 
-    exposed = place_effect(camera_scene, color.exposure, values={"stops": 0.0})
-    toned = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.tone").neutral)
-    place_effect(camera_scene, color.local_exposure)
+    exposed = place_effect(camera_scene, Exposure, values={"stops": 0.0})
+    toned = place_effect(camera_scene, KhronosPBRNeutral)
+    place_effect(camera_scene, LocalExposure)
     assert meter.chain.steps(addon, camera_scene).entries == (toned,)
 
     settings = settled(meter.attachment.read(addon, camera_scene))
@@ -116,13 +122,12 @@ def test_the_meter_brings_the_picture_to_middle_gray_and_follows_readings_that_a
     level = 0.18 * 2.0**-1.75
     dark = numpy.full((8, 8, 4), (level, level, level, 1.0), dtype=numpy.float32)
     settled(meter.metered(addon, place_effect.held(exposed), extension.vendored(ImageFile)(pixels=dark, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)))
-    assert settled(color.gain(addon, camera_scene)) == pytest.approx(2.25, abs=1e-4)
+    assert settled(measured(addon, camera_scene)) == pytest.approx(2.25, abs=1e-4)
 
     settings.use_follow, settings.follow.band, settings.follow.speed = True, 0.2, 0.5
 
     def read(stops: float) -> float:
         settled(meter.recorded(addon, camera_scene, settings, extension.vendored(Reading)(stops=stops, setup=(), state=(stops,))))
-        gain: float = settled(color.gain(addon, camera_scene, enabled=extension.vendored(Enabled).PREVIEW))
-        return gain
+        return settled(measured(addon, camera_scene, enabled=extension.vendored(Enabled).PREVIEW))
 
     assert [read(stops) for stops in (2.35, 2.35, 3.25, 3.25)] == pytest.approx([2.25, 2.25, 2.25, 2.75], abs=1e-4)

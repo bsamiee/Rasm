@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from functools import partial
 import math
-from typing import Literal, Self
+from typing import Self
 
 import bpy
 from bpy_extras.view3d_utils import location_3d_to_region_2d
@@ -25,12 +25,12 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
 
     world_from_camera: tuple[tuple[float, ...], ...]
     clip_from_camera: tuple[tuple[float, ...], ...]
-    kind: Literal["PERSP", "ORTHO"]
+    perspective: bool
 
     @classmethod
     def from_matrices(cls, world_from_camera: Matrix, clip_from_camera: Matrix, /, *, perspective: bool) -> Self:
         """Copies camera or viewport matrices into a linear projection."""
-        return cls(world_from_camera=_rows(world_from_camera), clip_from_camera=_rows(clip_from_camera), kind="PERSP" if perspective else "ORTHO")
+        return cls(world_from_camera=_rows(world_from_camera), clip_from_camera=_rows(clip_from_camera), perspective=perspective)
 
     @classmethod
     def of(
@@ -109,7 +109,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
     def cropped(self, bounds: Rectangle, /) -> Self:
         """Fills the raster with the given normalized left, bottom, right, and top bounds."""
         left, bottom, right, top = bounds.left, bounds.bottom, bounds.right, bounds.top
-        sx, sy = 1.0 / max(right - left, 1e-4), 1.0 / max(top - bottom, 1e-4)
+        sx, sy = (1.0 / max(span, 1e-4) for span in bounds.size)
         viewport = Matrix(((sx, 0.0, 0.0, sx * (1.0 - left - right)), (0.0, sy, 0.0, sy * (1.0 - bottom - top)), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
         return msgspec.structs.replace(self, clip_from_camera=_rows(viewport @ self.matrix))
 
@@ -133,7 +133,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
         def projected(inverse: Matrix, /) -> tuple[Vector, ...]:
             pose = self.pose
             plane = (inverse @ Vector((2.0 * x - 1.0, 2.0 * y - 1.0, -1.0, 1.0)) for x, y in samples)
-            return tuple(pose @ Vector((point.x * scale, point.y * scale, -depth)) for point in plane for scale in (-depth / point.z if self.kind == "PERSP" else 1.0 / point.w,))
+            return tuple(pose @ Vector((point.x * scale, point.y * scale, -depth)) for point in plane for scale in (-depth / point.z if self.perspective else 1.0 / point.w,))
 
         return (
             Ok(depth)

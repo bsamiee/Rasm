@@ -23,6 +23,7 @@ lazy import ctypes
 lazy from datetime import datetime
 lazy import errno
 lazy import fcntl
+lazy from fractions import Fraction
 lazy import hashlib
 lazy import heapq
 lazy from itertools import accumulate, batched, chain, repeat
@@ -35,6 +36,7 @@ lazy import time
 
 import anyio
 from cyclopts import App, Parameter
+from cyclopts.types import PositiveInt
 from expression.extra.result import catch
 import msgspec
 lazy from expression import Error, fst, NOTHING, Ok, Option, snd, Some
@@ -42,15 +44,11 @@ lazy from expression.collections import Map, Seq, seq
 lazy from more_itertools import map_reduce, partition, peekable
 lazy import xxhash
 
-match sys.platform:
-    case "darwin":
-        pass
-    case _:
-        raise SystemExit("APFS storage inspection requires macOS")
+if sys.platform != "darwin":
+    raise SystemExit("APFS storage inspection requires macOS")
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_TOP, _WORKERS = 40, 4
 _TREE_REQUEST = struct.pack("<HHIIIII", 5, 0, 0xA2060401, 0, 0x4, 0x7, 0x1308)
 _NAME, _OBJECT, _FILE = map(struct.Struct, ("<I16xIIiI", "<q8xIIQ", "<IqqqQQI"))
 _CLONE_ID, _PRIVATE_SIZE = 0x100, 0x8
@@ -80,24 +78,24 @@ class _Policy(IntEnum):
 
 
 class _Bytes(int):
+    _prefixes = "KMGTPE"
+
     @classmethod
     def parse(cls, raw: str, /) -> _Bytes:
-        match re.fullmatch(r"\s*(\d*\.?\d+)\s*(?:([kmgtpe])(ib|b)?|b)?\s*", raw, re.IGNORECASE):
-            case re.Match() as hit:
-                scalar, prefix, unit = hit.groups()
-            case None:
-                raise ValueError(f"invalid byte size: {raw!r}")
-        scale = (1024 if unit and len(unit) == 2 else 1000) ** ("kmgtpe".index(prefix.lower()) + 1) if prefix else 1
-        whole, _, fraction = scalar.partition(".")
-        match catch(int, exception=ValueError)(whole + fraction):
-            case Ok(value):
-                return cls(value * scale // 10 ** len(fraction))
-            case Error():
-                raise ValueError(f"byte size overflow: {raw!r}") from None
+        hit = re.fullmatch(rf"\s*(\d*\.?\d+)\s*(?:([{cls._prefixes}])(ib|b)?|b)?\s*", raw, re.IGNORECASE)
+        if hit is None:
+            raise ValueError(f"invalid byte size: {raw!r}")
+        power = cls._prefixes.index(hit[2].upper()) + 1 if hit[2] else 0
+        base = 1024 if (hit[3] or "").lower() == "ib" else 1000
+        try:
+            return cls(Fraction(hit[1]) * base**power)
+        except ValueError as error:
+            raise ValueError(f"byte size overflow: {raw!r}") from error
 
     @override
     def __str__(self) -> str:
-        return f"{self / (1 << (s * 10)):.1f}{('B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB')[s]}" if (s := min(max(abs(self).bit_length() - 1, 0) // 10, 6)) else f"{self:d}B"
+        power = min(max(self.bit_length() - 1, 0) // 10, len(self._prefixes))
+        return f"{self / (1 << (power * 10)):.1f}{self._prefixes[power - 1]}iB" if power else f"{self:d}B"
 
 
 _HEAD = _Bytes(1 << 20)
@@ -147,7 +145,7 @@ class _File(msgspec.Struct, frozen=True, gc=False):
 
     @property
     def stream(self) -> tuple[bool, int]:
-        return (True, self.clone) if self.clone else (False, self.fileid)
+        return bool(self.clone), self.clone or self.fileid
 
     @property
     def usage(self) -> tuple[int, ...]:
@@ -161,6 +159,24 @@ class _File(msgspec.Struct, frozen=True, gc=False):
             self.regular and not self.logical,
             self.broken,
         )
+
+    def matches(self, current: os.stat_result, /) -> bool:
+        return (
+            stat.S_ISREG(current.st_mode)
+            and current.st_ino == self.fileid
+            and current.st_nlink == self.links
+            and current.st_mtime_ns // 10**9 == self.modified
+            and not current.st_flags & stat.SF_DATALESS
+        )
+
+    def sampled[T](self, read: Callable[[int], T], /) -> T | None:
+        try:
+            with _opened(self.path) as descriptor:
+                before = os.fstat(descriptor)
+                value = read(descriptor) if self.matches(before) else None
+                return value if _revision(os.fstat(descriptor)) == _revision(before) else None
+        except OSError:
+            return None
 
 
 class _Folder(msgspec.Struct, frozen=True, gc=False):
@@ -177,20 +193,15 @@ class _Folder(msgspec.Struct, frozen=True, gc=False):
 
 
 def _checked(result: int, /) -> int:
-    match result:
-        case unsuccessful if unsuccessful < 0:
-            code = ctypes.get_errno()
-            raise OSError(code, os.strerror(code))
-        case _:
-            return result
+    if result < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    return result
 
 
-def _require(*conditions: tuple[bool, str]) -> None:
-    match tuple(message for held, message in conditions if not held):
-        case (message, *_):
-            raise OSError(message)
-        case _:
-            return
+def _require(message: str, /, *, condition: bool) -> None:
+    if not condition:
+        raise OSError(message)
 
 
 @cache
@@ -224,7 +235,7 @@ def _opened(path: str, directory: int | None = None, flags: int = _READ_FLAGS, /
 # --- [TRAVERSAL]
 
 
-async def _walk(root: str, floor: int, /) -> tuple[_Folder, ...]:
+async def _walk(root: str, floor: int, limiter: anyio.CapacityLimiter, /) -> tuple[_Folder, ...]:
     pending, bulk = Queue[str](), _libc().getattrlistbulk
     pending.put(root)
 
@@ -237,18 +248,14 @@ async def _walk(root: str, floor: int, /) -> tuple[_Folder, ...]:
 
         def decoded(position: int, /) -> _File | str | tuple[str, int] | None:
             _, extended_attributes, error, offset, name_length = _NAME.unpack_from(view, position)
-            match error:
-                case 0:
-                    attributes = position + _NAME.size
-                case _:
-                    return named(position, offset, name_length), int(error)
+            if error:
+                return named(position, offset, name_length), int(error)
+            attributes = position + _NAME.size
             modified, mode, flags, fileid = _OBJECT.unpack_from(view, attributes)
             data = attributes + _OBJECT.size
-            match stat.S_ISDIR(mode):
-                case True:
-                    return None if int.from_bytes(view[data : data + 4], "little") & 0x3 else named(position, offset, name_length)
-                case False:
-                    links, logical, allocated, private, clone, extended, refcount = _FILE.unpack_from(view, data)
+            if stat.S_ISDIR(mode):
+                return None if int.from_bytes(view[data : data + 4], "little") & 0x3 else named(position, offset, name_length)
+            links, logical, allocated, private, clone, extended, refcount = _FILE.unpack_from(view, data)
             clone = clone if extended_attributes & _CLONE_ID else 0
             own = max(private, allocated * bool(not extended_attributes & _PRIVATE_SIZE or (flags & stat.UF_COMPRESSED and not extended & _Flag.SHARES_ALL_BLOCKS)))
             symlink, regular = stat.S_ISLNK(mode), stat.S_ISREG(mode)
@@ -274,7 +281,7 @@ async def _walk(root: str, floor: int, /) -> tuple[_Folder, ...]:
             with ExitStack() as opened:
                 entries = (
                     catch(opened.enter_context, exception=OSError)(_opened(path, None, _READ_FLAGS | os.O_DIRECTORY))
-                    .map(lambda descriptor: tuple(chain.from_iterable(Seq.unfold(batch, descriptor))))
+                    .map(lambda descriptor: tuple(*rows for rows in Seq.unfold(batch, descriptor)))
                     .default_with(lambda error: ((path, error.errno),))
                 )
             files = tuple(entry for entry in entries if isinstance(entry, _File))
@@ -307,8 +314,8 @@ async def _walk(root: str, floor: int, /) -> tuple[_Folder, ...]:
             walking.callback(pending.shutdown, immediate=True)
             await anyio.to_thread.run_sync(pending.join)
 
-    visited, _ = await anyio.gather(anyio.amap(lambda _: anyio.to_thread.run_sync(worker), range(_WORKERS)), joined())
-    return tuple(chain.from_iterable(visited))
+    visited, _ = await anyio.gather(anyio.amap(lambda _: anyio.to_thread.run_sync(worker, limiter=limiter), range(int(limiter.total_tokens))), joined())
+    return tuple(*batch for batch in visited)
 
 
 # --- [DUPLICATES]
@@ -318,29 +325,8 @@ def _redundant(group: tuple[_File, ...], /) -> int:
     return sum((allocated := {item.stream: item.allocated for item in group}).values()) - max(allocated.values())
 
 
-def _matches(entry: _File, current: os.stat_result, /) -> bool:
-    return (
-        stat.S_ISREG(current.st_mode)
-        and current.st_ino == entry.fileid
-        and current.st_nlink == entry.links
-        and current.st_mtime_ns // 10**9 == entry.modified
-        and not current.st_flags & stat.SF_DATALESS
-    )
-
-
 def _revision(current: os.stat_result, /) -> tuple[int, int, int, int, int]:
     return current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns
-
-
-def _stable[T](read: Callable[[int], T], entry: _File, /) -> T | None:
-    @catch(exception=OSError)
-    def sampled() -> T | None:
-        with _opened(entry.path) as descriptor:
-            before = os.fstat(descriptor)
-            value = read(descriptor) if _matches(entry, before) else None
-            return value if _revision(os.fstat(descriptor)) == _revision(before) else None
-
-    return sampled().default_value(None)
 
 
 def _same_attribute(left: int, right: int, name: bytes, /) -> bool:
@@ -379,7 +365,7 @@ def _confirmed(group: tuple[_File, ...], /) -> tuple[tuple[_File, ...], ...]:
     def selected(pending: tuple[_File, ...], /) -> Option[tuple[tuple[_File, ...], tuple[_File, ...]]]:
         match pending:
             case (first, *rest):
-                compared = _stable(lambda source: tuple((entry, _stable(partial(_equal, source), entry)) for entry in rest), first)
+                compared = first.sampled(lambda source: tuple((entry, entry.sampled(partial(_equal, source))) for entry in rest))
                 return Some(((), tuple(rest)) if compared is None else ((first, *(entry for entry, equal in compared if equal is True)), tuple(entry for entry, equal in compared if equal is False)))
             case _:
                 return NOTHING
@@ -387,7 +373,7 @@ def _confirmed(group: tuple[_File, ...], /) -> tuple[tuple[_File, ...], ...]:
     return tuple(matching for matching in Seq.unfold(selected, group) if len({item.stream for item in matching}) > 1)
 
 
-async def _duplicates(files: Iterable[_File], /) -> tuple[tuple[tuple[_File, ...], ...], int]:
+async def _duplicates(files: Iterable[_File], limiter: anyio.CapacityLimiter, /) -> tuple[tuple[tuple[_File, ...], ...], int]:
     def grouped[T](items: Iterable[_File], key: Callable[[_File], T], /) -> tuple[tuple[_File, ...], ...]:
         return tuple(tuple(sorted(group, key=lambda item: item.path)) for group in map_reduce(items, keyfunc=key).values() if len({item.stream for item in group}) > 1)
 
@@ -397,14 +383,13 @@ async def _duplicates(files: Iterable[_File], /) -> tuple[tuple[tuple[_File, ...
                 return hashlib.file_digest(stream, xxhash.xxh3_128).digest() if head is None else xxhash.xxh3_128(stream.read(head)).digest()
 
         def digest(stream: tuple[bool, int], entries: Sequence[_File], /) -> tuple[tuple[bool, int], bytes]:
-            return stream, next(filter(None, (_stable(hashed, item) for item in entries)), b"")
+            return stream, next(filter(None, (item.sampled(hashed) for item in entries)), b"")
 
         streams = map_reduce(chain.from_iterable(groups), keyfunc=lambda item: item.stream)
         digests = dict(await anyio.amap(lambda grouped: anyio.to_thread.run_sync(digest, *grouped, limiter=limiter), streams.items()))
-        readable = (item for item in chain.from_iterable(groups) if digests[item.stream])
+        readable = (*items for stream, items in streams.items() if digests[stream])
         return grouped(readable, lambda item: (item.logical, digests[item.stream])), sum(not digest for digest in digests.values())
 
-    limiter = anyio.CapacityLimiter(_WORKERS)
     candidates = grouped((item for item in files if item.regular and item.logical and not item.flags & _Flag.DATALESS), lambda item: item.logical)
     leading, head_unread = await refined(_HEAD, candidates)
     short, long = partition(lambda group: group[0].logical > _HEAD, leading)
@@ -518,7 +503,7 @@ def _clone_file(kept: _File, item: _File, /) -> None:
     with _opened(kept.path) as source, _opened(item.parent, None, _READ_FLAGS | os.O_DIRECTORY) as parent, _opened(name, parent) as original:
         fcntl.flock(original, fcntl.LOCK_EX | fcntl.LOCK_NB)
         before, source_info = os.fstat(original), os.fstat(source)
-        _require((_matches(kept, source_info) and _matches(item, before) and not (before.st_flags | source_info.st_flags) & _HELD_FLAGS, "clone source or destination changed since the walk"))
+        _require("clone source or destination changed since the walk", condition=kept.matches(source_info) and item.matches(before) and not (before.st_flags | source_info.st_flags) & _HELD_FLAGS)
         stage = f".clone-{secrets.token_hex(16)}"
         os.mkdir(stage, 0o700, dir_fd=parent)
 
@@ -531,21 +516,21 @@ def _clone_file(kept: _File, item: _File, /) -> None:
                 _checked(libc.fclonefileat(source, directory, b"file", 0))
                 discard.callback(_discard_stage, directory, os.stat("file", dir_fd=directory, follow_symlinks=False))
                 staged = discard.enter_context(_opened("file", directory, os.O_RDWR | os.O_NOFOLLOW_ANY))
-                _require((_equal(staged, original), "clone source and destination differ"))
+                _require("clone source and destination differ", condition=_equal(staged, original))
                 birth = _birth(original)
                 _checked(libc.fcopyfile(original, staged, None, _COPYFILE_METADATA))
                 times = birth + struct.pack("<qqqq", *divmod(before.st_mtime_ns, 10**9), *divmod(before.st_atime_ns, 10**9))
                 _checked(libc.fsetattrlist(staged, _TIMES_REQUEST, times, len(times), 0))
-                _require((
-                    fields(before) == fields(os.fstat(staged))
+                _require(
+                    "clone could not preserve destination metadata",
+                    condition=fields(before) == fields(os.fstat(staged))
                     and birth == _birth(staged)
                     and _acl(original) == _acl(staged)
                     and (attributes := _attributes(original)) == _attributes(staged)
                     and all(_same_attribute(original, staged, attribute) for attribute in attributes),
-                    "clone could not preserve destination metadata",
-                ))
+                )
                 restored, current = os.fstat(staged), os.stat(name, dir_fd=parent, follow_symlinks=False)
-                _require((_revision(current) == _revision(before) and current.st_nlink == 1, "clone destination changed during preparation"))
+                _require("clone destination changed during preparation", condition=_revision(current) == _revision(before) and current.st_nlink == 1)
                 _checked(libc.renameatx_np(directory, b"file", parent, encoded, _RENAME_SWAP))
                 match os.stat("file", dir_fd=directory, follow_symlinks=False), os.stat(name, dir_fd=parent, follow_symlinks=False):
                     case displaced, _ if _revision(displaced)[:-1] == _revision(before)[:-1] and displaced.st_nlink == 1:
@@ -571,24 +556,35 @@ app = App(help=__doc__)
 
 
 @app.default
-async def usage(target: Path = Path("/System/Volumes/Data"), floor: Annotated[_Bytes, Parameter(converter=lambda _, tokens: _Bytes.parse(tokens[0].value))] = _HEAD, /, *, clone: bool = False) -> int:
+async def usage(
+    target: Path = Path("/System/Volumes/Data"),
+    floor: Annotated[_Bytes, Parameter(converter=lambda _, tokens: _Bytes.parse(tokens[0].value))] = _HEAD,
+    /,
+    *,
+    clone: bool = False,
+    top: PositiveInt = 40,
+    workers: PositiveInt = 4,
+) -> int:
     """Report a tree, or clone its duplicates on APFS.
 
     Args:
         target: Folder to walk.
         floor: Smallest file of the files and duplicates rows and of a clone.
         clone: Clone single-link copies outside hidden, Library, and package folders from one kept file.
+        top: Maximum entries per report section.
+        workers: Concurrent folders or file streams.
 
     Returns:
         1 when the target or a clone was refused, else 0.
     """
     seq.iter(lambda policy: _libc().setiopolicy_np(policy, 0, 1))(_Policy)
     root, started = str(await anyio.Path(target).resolve()), time.monotonic()
-    folders = await _walk(root, floor)
+    limiter = anyio.CapacityLimiter(workers)
+    folders = await _walk(root, floor, limiter)
     seconds = time.monotonic() - started
     linked = map_reduce(sorted(chain.from_iterable(folder.linked for folder in folders), key=lambda item: (item.fileid, item.path)), keyfunc=lambda item: item.fileid)
     files = (*chain.from_iterable(folder.files for folder in folders), *(first for first, *_ in linked.values() if first.size >= floor))
-    groups, unread = await _duplicates(files)
+    groups, unread = await _duplicates(files, limiter)
     refused, relative = sorted(chain.from_iterable(folder.refused for folder in folders)), partial(os.path.relpath, start=root)
     status = int(any(path == root for path, _ in refused))
     if clone:
@@ -630,7 +626,7 @@ async def usage(target: Path = Path("/System/Volumes/Data"), floor: Annotated[_B
 
     def ranked(measure: Callable[[_Usage], int], /) -> tuple[tuple[str, _Usage], ...]:
         scores = ((score, f.path) for f in folders if f.path != root for score in (measure(totals[f.path]) - max((measure(totals[p]) for p in f.subfolders), default=0),) if score > 0)
-        return tuple((p, totals[p]) for p in sorted(p for _, p in heapq.nlargest(_TOP, scores)))
+        return tuple((p, totals[p]) for p in sorted(p for _, p in heapq.nlargest(top, scores)))
 
     whole = totals[root]
     physical = whole.private + unplaced
@@ -658,19 +654,19 @@ async def usage(target: Path = Path("/System/Volumes/Data"), floor: Annotated[_B
             (_row("volume:", used=_Bytes(used), gap=_Bytes(used - physical)),) if length >= 12 and used > 0 else (),
             _section(
                 _row(f"refused: {len(refused)}", **codes, rerun=f"`{shlex.join(('sudo', '-H', sys.executable, *sys.argv))}`" if codes["EACCES"] else ""),
-                (_row(f"  {relative(path)}", code=errno.errorcode.get(code, str(code))) for path, code in refused[:_TOP]),
+                (_row(f"  {relative(path)}", code=errno.errorcode.get(code, str(code))) for path, code in refused[:top]),
             ),
             _section(f"folders: {len(top_folders)} of {len(folders)}", (_row(f"  {relative(path)}", usage) for path, usage in top_folders)),
             _section(
-                f"files: {min(_TOP, len(files))} of {whole.files}",
+                f"files: {min(top, len(files))} of {whole.files}",
                 (
                     _row(f"  {relative(f.path)}", f, modified=f"{datetime.fromtimestamp(f.modified).astimezone():%F}", flags=",".join(f"{fl.name}".lower() for fl in _Flag(f.flags)))
-                    for f in heapq.nlargest(_TOP, files, key=lambda f: f.allocated)
+                    for f in heapq.nlargest(top, files, key=lambda f: f.allocated)
                 ),
             ),
             _section(
-                _row(f"duplicates: {min(_TOP, len(groups))} of {len(groups)}", redundant=_Bytes(sum(map(_redundant, groups))), floor=floor),
-                chain.from_iterable(_duplicate_rows(group, relative) for group in groups[:_TOP]),
+                _row(f"duplicates: {min(top, len(groups))} of {len(groups)}", redundant=_Bytes(sum(map(_redundant, groups))), floor=floor),
+                chain.from_iterable(_duplicate_rows(group, relative) for group in groups[:top]),
             ),
             _section(
                 _row(f"litter: {len(litter)} of {len(folders)}", empty_files=whole.empty_files, empty_folders=whole.empty_folders, broken_links=whole.broken_links),

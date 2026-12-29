@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from expression import Ok
-import portalocker
+import portalocker.portalocker
 import pytest
 
 from rasm.records.faults import Reason
@@ -23,13 +23,13 @@ def test_with_lock_asks_again_where_the_drive_answers_a_waiting_lock_at_once(tmp
         if refusals:
             raise portalocker.AlreadyLocked(refusals.pop())
 
-    monkeypatch.setattr("portalocker.portalocker.LOCKER", (lock, lambda *_: None))
+    monkeypatch.setattr(portalocker.portalocker, "LOCKER", (lock, lambda *_: None))
     assert settled(with_lock(tmp_path / "held", lambda: Ok(len(refusals)))) == 0
 
 
 def test_with_lock_excludes_threads_where_the_drive_grants_one_process_two_locks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """SMB drives of macOS give a second exclusive lock to the process that holds the first, so threads exclude each other without the drive."""
-    monkeypatch.setattr("portalocker.portalocker.LOCKER", (lambda *_: None, lambda *_: None))
+    monkeypatch.setattr(portalocker.portalocker, "LOCKER", (lambda *_: None, lambda *_: None))
     path = tmp_path / "held"
     nested = with_lock(path, lambda: with_lock(path, lambda: Ok("second"), timeout=timedelta()))
     refused(nested, Reason.LOCKED, subject=str(path))

@@ -24,7 +24,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.pixels import read_pixels
 from rasm.nodes.trees.keys import runtime_properties
 from rasm.nodes.trees.links import endpoints, interface_of
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import accumulated, keyed, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped, reachable
 from rasm.render.compositor_effects import Enabled
@@ -157,7 +157,7 @@ def _reached(
 ) -> Outcome[Mapping[Reached, ContentHash | None]]:
     """Returns the hash of everything subjects reach, themselves among it, `None` for what nobody can tell. `shown` says of a subject and one it refers to whether the second counts there."""
     found = reachable(seeds, lambda subject: read(subject).map(lambda held: tuple(filter(partial(shown, subject), held.refers))).default_value(()))
-    return accumulated(read(subject).map(lambda held, subject=subject: (subject, held.digest if held.complete else None)) for subject in found).map(dict[Reached, ContentHash | None])
+    return keyed((subject, read(subject).map(lambda held: held.digest if held.complete else None)) for subject in found)
 
 
 def _by_name(found: Mapping[Reached, ContentHash | None], /) -> Mapping[str, str | None]:

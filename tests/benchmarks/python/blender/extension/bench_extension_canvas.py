@@ -1,5 +1,7 @@
 """Redraw a vectorscope over an Image Editor, as every move of the picture under it asks for."""
 
+from functools import partial
+
 import msgspec
 import numpy
 import PyOpenColorIO
@@ -33,17 +35,12 @@ def test_vectorscope_redrawn(benchmark: BenchmarkFixture, window: Window, monkey
     surface = Offscreen(width=region.width, height=region.height)
 
     with surface.opened() as target, pixel_projection(settled(target)) as framebuffer, canvas.drawn(), depth_tested("NONE"):
-
-        def clear() -> None:
-            framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0))
-
-        def submitted() -> None:
-            framebuffer.read_color(0, 0, 1, 1, 4, 0, "UBYTE")
-
+        clear = partial(framebuffer.clear, color=(0.0, 0.0, 0.0, 0.0))
+        submitted = partial(framebuffer.read_color, 0, 0, 1, 1, 4, 0, "UBYTE")
         clear()
         rings.drawn(canvas)
         untraced = settled(read_pixels(bounds))
-        drawn = benchmark.pedantic(lambda: chart.drawn(canvas), setup=clear, teardown=submitted, rounds=120, warmup_rounds=4)
+        drawn = benchmark.pedantic(partial(chart.drawn, canvas), setup=clear, teardown=submitted, rounds=120, warmup_rounds=4)
         shown = settled(read_pixels(bounds))
 
     assert drawn is not None

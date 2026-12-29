@@ -1,6 +1,8 @@
 """What an add-on registers from this package."""
 
+from collections.abc import Callable
 from functools import cached_property
+from pathlib import Path
 
 import msgspec
 
@@ -22,20 +24,19 @@ class ConfigCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def installing(self) -> Operator:
         """Command installing the configuration."""
-        return Operator(run=self.install_config, options=frozenset())
+        return self._command(self.config.install, "install_config", "Install extension view transforms read on restart", "Installed")
 
     @cached_property
     def removing(self) -> Operator:
         """Command restoring the configuration the first installation replaced."""
-        return Operator(run=self.remove_config, options=frozenset())
+        return self._command(self.config.restore, "remove_config", "Restore the color configuration the first installation replaced, read on restart", "Restored")
 
-    def install_config(self, call: Call) -> Outcome[Finished]:
-        """Install extension view transforms read on restart."""
-        return self.config.install(call.addon.manifest.id).map(lambda path: Finished(reports=(("INFO", f"Installed {path}, restart Blender to read it"),)))
+    @staticmethod
+    def _command(change: Callable[[str], Outcome[Path]], key: str, description: str, action: str) -> Operator:
+        def run(call: Call) -> Outcome[Finished]:
+            return change(call.addon.manifest.id).map(lambda path: Finished(reports=(("INFO", f"{action} {path}, restart Blender to read it"),)))
 
-    def remove_config(self, call: Call) -> Outcome[Finished]:
-        """Restore the color configuration the first installation replaced, read on restart."""
-        return self.config.restore(call.addon.manifest.id).map(lambda path: Finished(reports=(("INFO", f"Restored {path}, restart Blender to read it"),)))
+        return Operator(key=key, description=description, run=run, options=frozenset())
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns both commands."""

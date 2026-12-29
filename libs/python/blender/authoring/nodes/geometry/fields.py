@@ -10,7 +10,7 @@ import numpy
 
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.values import Expr, Input, socket_type_of, vector_math
-from rasm.nodes.expressions.zones import closure_zone, InputRecord, itemized, items, mapped, projected
+from rasm.nodes.expressions.zones import closure_zone, InputRecord, mapped, Ports
 from rasm.nodes.interfaces.items import ItemCollection, SocketItems
 from rasm.nodes.interfaces.socket_types import base_socket
 
@@ -81,33 +81,33 @@ POSITION: Final = named_attribute("position", bpy.types.NodeSocketVector)
 
 def capture_attribute[S: InputRecord](geometry: Input, domain: "rna_enums.AttributeDomainItems", fields: S, /, *, selection: Input = True) -> tuple[Expr, S]:
     """Evaluates a record or mapping of fields on a geometry domain and returns the geometry and anonymous attributes."""
-    section, given = ItemCollection.CAPTURE, (("Geometry", geometry), ("Selection", selection))
-    held = itemized(Expr(kind=bpy.types.GeometryNodeCaptureAttribute, inputs=given, members={"domain": domain}, socket="Geometry", socket_type=bpy.types.NodeSocketGeometry), section, fields)
-    return held, projected(fields, held, section, lambda _: "FIELD")
+    ports = Ports(ItemCollection.CAPTURE, fields)
+    node = Expr.of(bpy.types.GeometryNodeCaptureAttribute, inputs={"Geometry": geometry, "Selection": selection}, domain=domain, socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
+    held = ports.attached(node)
+    return held, ports.read(held, lambda _: "FIELD")
 
 
 # --- [EVALUATION]
 
 
-def field_to_list[S: InputRecord](count: Input, fields: S, /) -> S:
-    """Evaluates a record of indexed fields as lists of one length."""
-    section = ItemCollection.LIST
-    return projected(fields, itemized(Expr(kind=bpy.types.GeometryNodeFieldToList, inputs=(("Count", count),)), section, fields), section, lambda _: "LIST")
+def collect_fields[S: InputRecord](fields: S, extent: Input, /, *, structure: Literal["LIST", "GRID"]) -> S:
+    """Evaluates fields over a list of the given length or the active voxels of a topology grid."""
+    section, node = (
+        (ItemCollection.LIST, Expr(kind=bpy.types.GeometryNodeFieldToList, inputs=(("Count", extent),)))
+        if structure == "LIST"
+        else (ItemCollection.GRID, Expr.of(bpy.types.GeometryNodeFieldToGrid, extent))
+    )
+    ports = Ports(section, fields)
+    return ports.read(ports.attached(node), lambda _: structure)
 
 
 def closure_to_list[S: InputRecord](count: Input, body: Callable[[Expr], S], /) -> S:
     """Evaluates a body once per index as lists, where its terms need more than a field can hold."""
-    section = ItemCollection.LIST
     closure = closure_zone({"Index": INDEX.at(0, structure_type="SINGLE")}, lambda held: body(held["Index"]))
-    evaluated = (msgspec.structs.replace(item, structure_type="SINGLE") if item.structure_type == "AUTO" else item for item in items(section, closure.results))
-    node = Expr(kind=bpy.types.GeometryNodeClosureToList, inputs=(("Count", count), ("Closure", closure.value)), content=SocketItems.of(section, evaluated))
-    return projected(closure.results, node, section, lambda _: "LIST")
-
-
-def field_to_grid[S: InputRecord](topology: Input, fields: S, /) -> S:
-    """Evaluates a record of fields over an existing grid's active voxels."""
-    section = ItemCollection.GRID
-    return projected(fields, itemized(Expr.of(bpy.types.GeometryNodeFieldToGrid, topology), section, fields), section, lambda _: "GRID")
+    ports = Ports(ItemCollection.LIST, closure.results)
+    evaluated = (msgspec.structs.replace(item, structure_type="SINGLE") if item.structure_type == "AUTO" else item for item, _ in ports.terms)
+    node = Expr(kind=bpy.types.GeometryNodeClosureToList, inputs=(("Count", count), ("Closure", closure.value)), content=SocketItems.of(ports.section, evaluated))
+    return ports.read(node, lambda _: "LIST")
 
 
 # --- [MESHES]
@@ -178,9 +178,8 @@ __all__ = [
     "EdgeFaces",
     "capture_attribute",
     "closure_to_list",
+    "collect_fields",
     "face_corner_sum",
-    "field_to_grid",
-    "field_to_list",
     "named_attribute",
     "next_edge_value",
     "object_geometry",

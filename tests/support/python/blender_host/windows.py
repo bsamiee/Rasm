@@ -31,9 +31,9 @@ class Window:
 
     def area(self, space_type: str = "VIEW_3D", /) -> tuple[bpy.types.Area, bpy.types.Region]:
         """Return the first editor of a type and the region holding its content."""
-        shown = tuple((area, region) for area in self.native.screen.areas if area.type == space_type for region in area.regions if region.type == "WINDOW")
-        assert shown, f"The window shows no {space_type}"
-        return shown[0]
+        shown = next(((area, region) for area in self.native.screen.areas if area.type == space_type for region in area.regions if region.type == "WINDOW"), None)
+        assert shown is not None, f"The window shows no {space_type}"
+        return shown
 
     def sidebar(self, tab: str, space_type: str = "VIEW_3D", /) -> bpy.types.Region:
         """Open a tab in the sidebar of the first editor of a type, which knows its tabs once it is drawn."""

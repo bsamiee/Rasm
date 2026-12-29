@@ -9,7 +9,7 @@ import os
 from queue import SimpleQueue
 import threading
 import time
-from typing import Final, IO
+from typing import Final
 
 from expression import Option
 from expression.collections import seq
@@ -38,19 +38,19 @@ class FinishedTask(Case, frozen=True, kw_only=True):
     elapsed: timedelta
     files: tuple[str, ...] = ()
 
-    @classmethod
-    def read(cls, line: bytes, /) -> Option["FinishedTask"]:
+    @staticmethod
+    def read(line: bytes, /) -> Option["FinishedTask"]:
         """Reads a line of worker output, `NOTHING` for one a renderer printed."""
-        return catch(FINISHED_DECODER.decode, exception=msgspec.DecodeError)(line).to_option()
+        return catch(_FINISHED_DECODER.decode, exception=msgspec.DecodeError)(line).to_option()
 
     def report(self) -> None:
         """Writes the report to standard output in one call, on a line of its own amid text the renderer has buffered."""
         os.write(1, b"\n" + msgspec.json.encode(self) + b"\n")
 
 
-BATCH_DECODER: Final = msgspec.json.Decoder(Batch)
-FINISHED_DECODER: Final = msgspec.json.Decoder(FinishedTask)
-TASK_DECODER: Final = msgspec.json.Decoder[Task | None](Task | None)
+_BATCH_DECODER: Final = msgspec.json.Decoder(Batch)
+_FINISHED_DECODER: Final = msgspec.json.Decoder(FinishedTask)
+_TASK_DECODER: Final = msgspec.json.Decoder[Task | None](Task | None)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -66,25 +66,25 @@ def receive_batch(opened: Callable[[Batch], Outcome[Callable[[Task], Outcome[tup
     Returns:
         Ok once this machine has no task of the job left, or the first fault. End the process with status 1 on a fault, as a supervisor starts one that ended with any other status again.
     """
+    source = BufferedReader(FileIO(0, closefd=False))
     tasks = SimpleQueue[Task | None]()
 
-    def received(source: IO[bytes]) -> None:
+    def received() -> None:
         with ExitStack() as scope:
             scope.callback(os._exit, 1)
             scope.callback(signal_group, os.getpid(), force=True)
-            seq.iter(lambda line: tasks.put(TASK_DECODER.decode(line)))(source)
+            seq.iter(lambda line: tasks.put(_TASK_DECODER.decode(line)))(source)
 
     def started(batch: Batch) -> Outcome[Callable[[Task], Outcome[tuple[str, ...]]]]:
-        threading.Thread(target=received, args=(source,), daemon=True).start()
+        threading.Thread(target=received, daemon=True).start()
         return opened(batch)
 
     def finished(render: Callable[[Task], Outcome[tuple[str, ...]]], task: Task) -> Outcome[None]:
         begun = time.monotonic()
         return render(task).map(lambda files: FinishedTask(task=task, elapsed=timedelta(seconds=time.monotonic() - begun), files=files).report())
 
-    source = BufferedReader(FileIO(0, closefd=False))
     return (
-        catch(BATCH_DECODER.decode, exception=msgspec.DecodeError)(source.readline())
+        catch(_BATCH_DECODER.decode, exception=msgspec.DecodeError)(source.readline())
         .map_error(partial(Fault.of, Reason.INVALID, "worker batch"))
         .bind(started)
         .bind(lambda render: completed(map(partial(finished, render), iter(tasks.get, None))))

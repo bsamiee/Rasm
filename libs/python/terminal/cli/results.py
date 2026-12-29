@@ -28,6 +28,7 @@ from rasm.records.faults import Fault, Faults, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+_JSON: Final = msgspec.json.Encoder(enc_hook=str)
 _STATUSES: Final[Mapping[StrEnum, int]] = MappingProxyType({
     Reason.UNMET: 1,
     Reason.OUTSIDE: sysexits.EX_DATAERR,
@@ -47,21 +48,24 @@ class Output:
     Attributes:
         form: Form of a result, text on a terminal and JSON lines elsewhere when `None`.
         reported: Called with each fault written.
-        faults: Faults written, in the order they came.
+        faults: Number of faults written.
+        first: First reported fault, which decides the exit status and the span's error.
         refusal: Error standard output refused a result with, after which it takes none.
     """
 
     form: Format | None = None
     reported: Callable[[Fault], None] = lambda _: None
-    faults: list[Fault] = field(default_factory=list)
-    refusal: OSError | None = None
-    _lines: tuple[int, tuple[int, ...], Sequence[int | None]] = field(default=(0, (), ()), init=False)
+    faults: int = field(default=0, init=False)
+    first: Fault | None = field(default=None, init=False)
+    refusal: OSError | None = field(default=None, init=False)
+    _lines: tuple[int, bytes | tuple[bytes, ...], Sequence[int | None]] = field(default=(0, b"", ()), init=False)
 
     @property
     def written(self) -> int:
         """Results standard output took whole, counted from the bytes it took, so an interrupt finds the count right wherever it lands."""
-        before, lengths, taken = self._lines
-        return before + bisect_right(tuple(accumulate(lengths)), sum(filter(None, taken)))
+        before, lines, taken = self._lines
+        size = sum(filter(None, taken))
+        return before + (lines.count(b"\n", 0, size) if isinstance(lines, bytes) else bisect_right(tuple(accumulate(map(len, lines))), size))
 
     def deliver(self, returned: object, /, *, backend: str) -> int:
         """Writes what a command returned, each item when it arrives, until standard output refuses one.
@@ -86,7 +90,9 @@ class Output:
                 if sys.stderr is not None:
                     _refused(sys.stderr, "".join(f"{message}\n" for message in distinct).encode(sys.stderr.encoding, "backslashreplace"), [])
             finally:
-                self.faults.extend(distinct.values())
+                if self.first is None:
+                    self.first = faults[0]
+                self.faults += len(distinct)
                 for fault in distinct.values():
                     self.reported(fault)
 
@@ -100,8 +106,8 @@ class Output:
                 return 128 + 13
             case OSError():
                 reason: StrEnum = Reason.UNWRITABLE
-            case None if self.faults:
-                reason = self.faults[0].reason
+            case None if self.first is not None:
+                reason = self.first.reason
             case None:
                 return stated
         return statuses.get(reason, _STATUSES.get(reason, sysexits.EX_SOFTWARE))
@@ -147,9 +153,12 @@ class Output:
         values = tuple(value for item in items if not isinstance(item, Error) and (value := item.ok if isinstance(item, Ok) else item) is not None)
         if values and sys.stdout is not None:
             lines, taken = self._encoded(values, sys.stdout), list[int | None]()
-            self._lines = self.written, tuple(map(len, lines)), taken
-            self.refusal = _refused(sys.stdout, b"".join(lines), taken)
-            if self.refusal is not None and not isinstance(self.refusal, BrokenPipeError):
+            before = self.written
+            self._lines = before, lines, taken
+            self.refusal = _refused(sys.stdout, lines if isinstance(lines, bytes) else b"".join(lines), taken)
+            if self.refusal is None:
+                self._lines = before + len(values), b"", ()
+            elif not isinstance(self.refusal, BrokenPipeError):
                 self.report(Fault.of(Reason.UNWRITABLE, "standard output", self.refusal))
         for item in items:
             match item:
@@ -161,16 +170,14 @@ class Output:
                     pass
         return self.refusal is None
 
-    def _encoded(self, values: tuple[object, ...], stream: TextIO, /) -> list[bytes]:
-        """Returns the line of each value, with an escape for each character the terminal has no code for and each byte of a file name that is no UTF-8."""
-        match self.form or (Format.TEXT if stream.isatty() else Format.JSONL):
-            case Format.TEXT:
-                return [f"{value}\n".encode(stream.encoding, "backslashreplace") for value in values]
-            case Format.JSONL:
-                try:
-                    return msgspec.json.Encoder(enc_hook=str).encode_lines(values).splitlines(keepends=True)
-                except UnicodeEncodeError:
-                    return [f"{json.dumps(msgspec.to_builtins(value, enc_hook=str))}\n".encode() for value in values]  # ruff: ignore[banned-api]
+    def _encoded(self, values: tuple[object, ...], stream: TextIO, /) -> bytes | tuple[bytes, ...]:
+        """Returns one JSON-lines buffer, or separate text results whose contents can themselves hold line breaks."""
+        if self.form is Format.TEXT or (self.form is None and stream.isatty()):
+            return tuple(f"{value}\n".encode(stream.encoding, "backslashreplace") for value in values)
+        try:
+            return _JSON.encode_lines(values)
+        except UnicodeEncodeError:
+            return b"".join(f"{json.dumps(msgspec.to_builtins(value, enc_hook=str))}\n".encode() for value in values)  # ruff: ignore[banned-api]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -192,9 +199,12 @@ def _refused(stream: TextIO, lines: bytes, taken: list[int | None], /) -> OSErro
             for flush in (stream.buffer.flush, stream.flush):
                 while _blocked(flush):
                     select.select((), (stream,), ())
-            while left := lines[sum(filter(None, taken)) :]:
+            left = memoryview(lines)
+            while left:
                 taken.extend(map(unbuffered.write, (left,)))
-                if taken[-1] is None:
+                if (written := taken[-1]) is not None and written > 0:
+                    left = left[written:]
+                else:
                     select.select((), (stream,), ())
         except OSError as error:
             with Path(os.devnull).open("wb") as discarded:

@@ -134,7 +134,7 @@ def temporal_layers(scene: bpy.types.Scene, scope: JobScope, frames: Frames, /) 
         return isinstance(optics, bpy.types.Camera) and (optics.type == "ORTHO" or (optics.type == "PERSP" and not (spherical and optics.stereo.use_spherical_stereo)))
 
     return (
-        view_cameras(scene, cameras)
+        Ok(view_cameras(scene, cameras))
         .filter_with(
             lambda views: bool(names) and len(names) == len(cameras) and all(map(supported, dict.fromkeys(views.values() if views else cameras))),
             partial(Fault.of, Reason.OUTSIDE, scene, member="temporal perspective or orthographic camera"),

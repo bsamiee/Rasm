@@ -12,7 +12,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz, Expr, Input, math, SCALAR_OPERANDS
+from rasm.nodes.expressions.values import BLENDS, broadcast, combine_color, combine_xyz, Expr, Input, math, SCALAR_OPERANDS
 from rasm.records.fields import Identifier
 from rasm.records.iterables import reachable
 
@@ -79,14 +79,15 @@ def substituted(expr: Expr, held: Expr, value: Input, suffix: Identifier, /) -> 
         terms = (term for address, term in node.inputs if isinstance(term, Expr) and followed(node, address))
         return () if node is held else (*terms, *filter(None, (node.paired,)))
 
-    order = tuple(TopologicalSorter({node: sources(node) for node in reachable((expr,), sources)}).static_order())
+    predecessors = {node: sources(node) for node in reachable((expr,), sources)}
+    order = tuple(TopologicalSorter(predecessors).static_order())
 
     def reached(seeds: frozenset[Expr]) -> frozenset[Expr]:
         """Nodes that read a seed. A zone one of them ends is reached as a whole."""
 
         @cache
         def reads(node: Expr) -> bool:
-            return node in seeds or any(map(reads, sources(node)))
+            return node in seeds or any(map(reads, predecessors[node]))
 
         found = frozenset(filter(reads, order))
         zones = {node.paired.region for node in found if node.paired is not None}
@@ -150,11 +151,11 @@ def shorter(expr: Expr, operands: Inputs, /, *, shader: bool) -> Input:
         case bpy.types.ShaderNodeMix, "MIX", (int() | float() as factor, int() | float() | tuple() as a, int() | float() | tuple() as b) if 0.0 <= factor <= 1.0:
             first, second = map(components, (a, b))
             return constant(first + factor * (second - first), shape)
-        case bpy.types.ShaderNodeMix, "MIX" | "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE" | "LIGHTEN" | "DARKEN", (factor, a, b) if uniform(factor) == 0.0 and spare(b, shader=shader):
+        case bpy.types.ShaderNodeMix, blend, (factor, a, b) if (blend == "MIX" or blend in BLENDS.values()) and uniform(factor) == 0.0 and spare(b, shader=shader):
             return a
         case bpy.types.ShaderNodeMix, "MIX", (factor, a, b) if uniform(factor) == 1.0 and spare(a, shader=shader):
             return b
-        case bpy.types.ShaderNodeMix, "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE" | "LIGHTEN" | "DARKEN" as blend, (factor, a, b) if uniform(factor) == 1.0:
+        case bpy.types.ShaderNodeMix, blend, (factor, a, b) if blend in BLENDS.values() and uniform(factor) == 1.0:
             found = computed(blend, shape, a, b, shader=shader)
             return found if shader or found is a else None
         case bpy.types.ShaderNodeMix, "MULTIPLY" | "DIVIDE", (factor, a, b) if uniform(a) == 0.0 and spare(factor, shader=shader) and spare(b, shader=shader):
@@ -226,11 +227,7 @@ def constant(lanes: NDArray[numpy.float32 | numpy.bool], shape: type[bpy.types.N
 
 def spare(term: Input, /, *, shader: bool) -> bool:
     """Whether a result may leave an operand out. Outside shader trees a connected one also gives it its canvas, grid or list."""
-    match term:
-        case Expr(structure_type=structure):
-            return shader or structure == "SINGLE"
-        case _:
-            return True
+    return shader or not isinstance(term, Expr) or term.structure_type == "SINGLE"
 
 
 def fitted(found: Input, shape: type[bpy.types.NodeSocket] | None, /) -> Input:

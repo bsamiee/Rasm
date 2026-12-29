@@ -43,13 +43,13 @@ def render_views(render: bpy.types.RenderSettings) -> tuple[bpy.types.SceneRende
     return tuple(view for view in (render.views if render.views_format == "MULTIVIEW" else render.stereo_views) if view.use) if render.use_multiview else ()
 
 
-def view_cameras(scene: bpy.types.Scene, cameras: tuple[bpy.types.Object, ...]) -> Outcome[dict[tuple[bpy.types.Object, bpy.types.SceneRenderView], bpy.types.Object]]:
+def view_cameras(scene: bpy.types.Scene, cameras: tuple[bpy.types.Object, ...]) -> dict[tuple[bpy.types.Object, bpy.types.SceneRenderView], bpy.types.Object]:
     """Returns native cameras keyed by supplied camera and active view without calling `layer.update()`."""
     render = scene.render
     views = render_views(render)
     selected = {(camera, view): camera for camera in cameras for view in views}
     if not selected or render.views_format != "MULTIVIEW":
-        return Ok(selected)
+        return selected
     capacity = Descriptor.of(bpy.types.SceneRenderView, "camera_suffix", bpy.types.StringProperty).prop.length_max - 1
     suffixes = sorted((view.camera_suffix.encode() for view in render.views), key=len, reverse=True)
     outputs = tuple((view, view.camera_suffix.encode()) for view in views)
@@ -64,20 +64,18 @@ def view_cameras(scene: bpy.types.Scene, cameras: tuple[bpy.types.Object, ...]) 
     }
     wanted = frozenset(requests.values())
     matches = dict(reversed(tuple((key, item) for layer in scene.view_layers for item in layer.objects if (key := item.name.encode()) in wanted))) if wanted else {}
-    return Ok(selected | {eye: matches[name] for eye, name in requests.items() if name in matches})
+    return selected | {eye: matches[name] for eye, name in requests.items() if name in matches}
 
 
 def render_cameras(scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Camera, ...]]:
     """Returns scene and frame-ordered marker camera data, including active view cameras once each."""
     bases = tuple(dict.fromkeys(item for item in (scene.camera, *(marker.camera for marker in sorted(scene.timeline_markers, key=lambda marker: marker.frame))) if item is not None))
 
-    def selected(views: dict[tuple[bpy.types.Object, bpy.types.SceneRenderView], bpy.types.Object]) -> Outcome[tuple[bpy.types.Camera, ...]]:
-        cameras = (item.data for item in bases if isinstance(item.data, bpy.types.Camera))
-        return accumulated(typed(bpy.types.Camera, (view.name, item.name), item.data) for (base, view), item in views.items() if item != base).map(
-            lambda matched: tuple(dict.fromkeys((*cameras, *matched)))
-        )
-
-    return view_cameras(scene, bases).bind(selected)
+    cameras = (item.data for item in bases if isinstance(item.data, bpy.types.Camera))
+    views = view_cameras(scene, bases)
+    return accumulated(typed(bpy.types.Camera, (view.name, item.name), item.data) for (base, view), item in views.items() if item != base).map(
+        lambda matched: tuple(dict.fromkeys((*cameras, *matched)))
+    )
 
 
 def camera_type(*accepted: str) -> Equals:
@@ -150,14 +148,11 @@ def fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, n
     backward = numpy.asarray(frame.transposed()[2].xyz, dtype=numpy.float64)
     clearance = float(numpy.nextafter(numpy.float32(nearest), numpy.float32(numpy.inf)))
     distance = max(0.0, clearance - float(axial_depths(view, points).min()))
-    match distance:
-        case 0.0:
-            return pose
-        case _:
-            translated = numpy.asarray(location, numpy.float64) + backward * (distance / float(axis @ backward))
-            outward = numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))
-            pose.translation = Vector(numpy.where(axis == 0.0, translated, outward).tolist())
-            return pose
+    if distance:
+        translated = numpy.asarray(location, numpy.float64) + backward * (distance / float(axis @ backward))
+        outward = numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))
+        pose.translation = Vector(numpy.where(axis == 0.0, translated, outward).tolist())
+    return pose
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

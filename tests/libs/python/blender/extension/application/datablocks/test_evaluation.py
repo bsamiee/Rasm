@@ -1,8 +1,5 @@
 """ID lifetime and mesh evaluation through native scene updates."""
 
-from collections.abc import Callable
-from pathlib import Path
-
 import bpy
 from expression import NOTHING, Ok, Some
 from mathutils import Vector
@@ -10,6 +7,7 @@ import pytest
 
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.blender_host.addons import Registered
+from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import ObjectInstances
 from rasm.datablocks.evaluation.geometry import evaluated_mesh, surface_hit
@@ -60,14 +58,14 @@ def test_id_reference_survives_undo_and_expires_on_embedded_tree_removal(cube: b
     refused(tree_reference.resolve(), Reason.ABSENT)
 
 
-def test_idname_distinguishes_local_and_linked_blocks(detached_library: Callable[[], Path]) -> None:
+def test_idname_distinguishes_local_and_linked_blocks(blend_file: BlendFile) -> None:
     """`IdName.resolve` separates local `(name, None)` from linked `(name, filepath)` and refuses a wrong kind or a missing name."""
     local = bpy.data.worlds.new("SharedName")
     local_id = IdName.of(local)
     refused(local_id.resolve(bpy.types.Mesh), Reason.ABSENT)
 
     local.use_fake_user = True
-    library = detached_library()
+    library = blend_file.detach()
     fresh_local = bpy.data.worlds.new(local_id.name)
     assert bpy.ops.wm.link(directory=f"{library}/World/", filename=local_id.name) == {"FINISHED"}
     linked = bpy.data.worlds[local_id.name, str(library)]
@@ -77,10 +75,10 @@ def test_idname_distinguishes_local_and_linked_blocks(detached_library: Callable
     assert local_id != IdName.of(linked)
 
 
-def test_a_linked_reference_names_the_same_block_after_its_library_loads_again(detached_library: Callable[[], Path]) -> None:
+def test_a_linked_reference_names_the_same_block_after_its_library_loads_again(blend_file: BlendFile) -> None:
     """Blender gives a linked data-block a new `session_uid` at each load of its library, and frees the old one."""
     bpy.data.worlds.new("Dusk").use_fake_user = True
-    path = detached_library()
+    path = blend_file.detach()
     assert bpy.ops.wm.link(directory=f"{path}/World/", filename="Dusk") == {"FINISHED"}
     linked = bpy.data.worlds["Dusk", str(path)]
     linked.use_fake_user = True

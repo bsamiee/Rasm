@@ -7,7 +7,6 @@ from datetime import date
 from difflib import get_close_matches
 from enum import StrEnum
 from functools import singledispatch
-from itertools import chain
 import os
 import reprlib
 from string import Formatter
@@ -135,18 +134,14 @@ def completed[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
 
 def accumulated[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
     """Reads every result, keeping every fault in input order."""
-    held = tuple(results)
-    match tuple(chain.from_iterable(result.error for result in held if isinstance(result, Error))):
-        case (first, *rest):
-            return Error((first, *rest))
-        case _:
-            return Ok(tuple(result.ok for result in held if isinstance(result, Ok)))
+    remaining = iter(results)
+    return completed(remaining).map_error(lambda faults: (faults[0], *faults[1:], *(fault for result in remaining if isinstance(result, Error) for fault in result.error)))
 
 
 def keyed[K, V](results: Iterable[tuple[K, Outcome[V]]], /) -> Outcome[dict[K, V]]:
     """Reads the result of each key, keeping every fault in input order. A repeated key takes its last value."""
-    held = tuple(results)
-    return accumulated(result for _, result in held).map(lambda values: dict(zip((key for key, _ in held), values, strict=True)))
+    pairs = accumulated(result.map(lambda value, key=key: (key, value)) for key, result in results)
+    return pairs if isinstance(pairs, Error) else Ok(dict(pairs.ok))
 
 
 @overload
@@ -179,13 +174,14 @@ def present(subject: object, member: object, value: object, /) -> Outcome[object
             return Ok(value)
 
 
-def named[T](subject: object, name: str, held: Mapping[str, T], /) -> Outcome[T]:
-    """Returns the entry of a name, `ABSENT` fault listing the names there are, the nearest of them where they are many."""
+def named[T](subject: object, name: str, held: Mapping[str, T], /, *, suggestions: int = 5) -> Outcome[T]:
+    """Returns the named entry or an `ABSENT` fault listing the alternatives. Beyond twice the suggestion count only the closest names appear, and zero omits them."""
     if name in held:
         return Ok(held[name])
-    near = get_close_matches(name, held, n=5, cutoff=0.0)
-    names = f"Nearest: {', '.join(near)}" if len(held) > 2 * len(near) else f"Fits: {', '.join(held)}"
-    return Error(Fault.of(Reason.ABSENT, subject, names if held else None, member=name))
+    names = None
+    if held and suggestions > 0:
+        names = f"Nearest: {', '.join(get_close_matches(name, held, n=suggestions, cutoff=0.0))}" if len(held) > 2 * suggestions else f"Fits: {', '.join(held)}"
+    return Error(Fault.of(Reason.ABSENT, subject, names, member=name))
 
 
 def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:

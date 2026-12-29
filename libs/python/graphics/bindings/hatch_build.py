@@ -32,6 +32,8 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
     A project that builds `<project>-processor` where there is no Metal has that packed as its library.
     """
 
+    _scratch: TemporaryDirectory[str] | None = None
+
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
         """Packages the libraries built for this platform as its wheel, and the listing alone in anything that fits every platform.
@@ -73,6 +75,12 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         if native and version == "standard":
             build_data.update(pure_python=False, tag=f"py3-none-{self._system(system, machine, map(Path, placed))}")
 
+    @override
+    def finalize(self, version: str, build_data: dict[str, object], artifact_path: str) -> None:
+        """Release the generated listing once Hatch has included it in the distribution."""
+        if self._scratch is not None:
+            self._scratch.cleanup()
+
     @property
     def _folder(self) -> Path:
         return Path(self.config.get("folder", "."))
@@ -84,15 +92,14 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
     @staticmethod
     def _system(system: str, machine: str, files: Iterable[Path], /) -> str:
         """Names the oldest system the libraries load on, by the deployment target of their build on macOS and by the symbols they read on Linux."""
-        match system, os.environ.get("MACOSX_DEPLOYMENT_TARGET", "").split("."):
-            case "darwin", [str(major), *rest] if major:
-                return next(mac_platforms((int(major), int(rest[0]) if rest else 0)))
-            case "darwin", _:
-                return next(mac_platforms())
-            case "linux", _:
-                versions = {(int(major), int(minor)) for file in files if file.suffix == ".so" for major, minor in re.findall(rb"GLIBC_(\d+)\.(\d+)", file.read_bytes())}
-                return "_".join(("manylinux", *map(str, max(versions | {(2, 17)})), machine))
-            case "win32", _:
+        match system:
+            case "darwin":
+                major, minor, *_ = (os.environ.get("MACOSX_DEPLOYMENT_TARGET", "") + ".0").split(".")
+                return next(mac_platforms((int(major), int(minor)) if major else None, arch=machine))
+            case "linux":
+                versions = ((int(major), int(minor)) for file in files if file.suffix == ".so" for major, minor in re.findall(rb"GLIBC_(\d+)\.(\d+)", file.read_bytes()))
+                return "_".join(("manylinux", *map(str, max(versions, default=(2, 17))), machine))
+            case "win32":
                 return f"win_{machine}"
             case _:
                 return re.sub(r"\W", "_", sysconfig.get_platform())

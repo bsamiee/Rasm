@@ -9,30 +9,32 @@
 """Build AskUserQuestion inputs from a YAML or JSON spec."""
 
 from enum import StrEnum
-from functools import cache, partial, reduce
+from functools import partial, reduce
 import os
 from pathlib import Path
 import sys
-from typing import Annotated, get_args, Self
+from typing import Annotated, get_args, override, Self
 lazy from bisect import bisect_left
 lazy from collections import Counter
-lazy from collections.abc import Callable, Iterable, Iterator, Sequence
+lazy from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 lazy import difflib
 lazy from itertools import accumulate, batched, groupby, islice, pairwise, starmap
 lazy import re
 lazy import shlex
 lazy import subprocess
+lazy from types import NoneType
 
 from cyclopts import App
 from cyclopts.types import StdioPath
 from expression import Error, fst, Ok, Result, snd
 from expression.extra.result import catch
 import msgspec
+import pyromark
+from yaml.constructor import BaseConstructor
 lazy import networkx
 lazy import psutil
 lazy from pygments.lexers import find_lexer_class_for_filename
 lazy from pygments.lexers.markup import MarkdownLexer
-lazy import pyromark
 lazy import regex
 lazy import unidiff
 lazy import wcwidth
@@ -49,12 +51,13 @@ _NEXT = "More options"
 _PICK = "Let me pick"
 _DIFF = ("diff", "--no-color", "--no-ext-diff")
 _EMOJI_PATTERN = r"\p{Emoji_Presentation}|\ufe0f"
+_MARKDOWN = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_STRIKETHROUGH
 
-_REVIEW: frozendict[str, frozendict[str, str]] = frozendict({
-    "diff": frozendict({"Apply edit": "Writes the change", "Leave as is": "Changes nothing"}),
-    "git": frozendict({"Keep": "Leaves the commits as they are", "Revert": "Stages the reverse of the range for a commit"}),
-    "file": frozendict({"Save": "Writes the file", "Skip": "Writes nothing"}),
-    "": frozendict({"Accept": "Uses the content as shown", "Reject": "Drops the content"}),
+_REVIEW: frozendict[str, tuple[tuple[str, str], tuple[str, str]]] = frozendict({
+    "diff": (("Apply edit", "Writes the change"), ("Leave as is", "Changes nothing")),
+    "git": (("Keep", "Leaves the commits as they are"), ("Revert", "Stages the reverse of the range for a commit")),
+    "file": (("Save", "Writes the file"), ("Skip", "Writes nothing")),
+    "text": (("Accept", "Uses the content as shown"), ("Reject", "Drops the content")),
 })
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -66,6 +69,21 @@ type _Lines = Annotated[frozendict[str, str], msgspec.Meta(min_length=2)]
 type _NonEmptyFacts = Annotated[frozendict[str, str], msgspec.Meta(min_length=1)]
 
 # --- [SPECS]
+
+
+class _Spec(BaseConstructor):
+    @classmethod
+    def read(cls, source: str, /) -> object:
+        node = yaml.compose(source, Loader=CBaseLoader)
+        value: object = cls().construct_document(node) if node is not None else None
+        return value
+
+    @override
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Hashable, object]:
+        fields = super().construct_mapping(node, deep=deep)
+        if len(fields) != len(node.value):
+            raise yaml.YAMLError(f"duplicate key {_repeated(key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode))!r}")
+        return fields
 
 
 class _Show(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -87,11 +105,8 @@ class _Decide(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
     show: _Show | None = None
 
     def __post_init__(self) -> None:
-        match tuple(dict.fromkeys(frozenset(facts) for _, facts, _ in self.options.values())):
-            case () | (_,):
-                return
-            case _:
-                raise ValueError(f"facts_keys, {', '.join(f'{name} {_quoted(" ".join(facts))}' for name, (_, facts, _) in self.options.items())}")
+        if len({frozenset(facts) for _, facts, _ in self.options.values()}) > 1:
+            raise ValueError(f"facts_keys, {', '.join(f'{name} {_quoted(" ".join(facts))}' for name, (_, facts, _) in self.options.items())}")
 
 
 class _Select(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -131,11 +146,41 @@ class _Changes(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=
     group: bool = False
 
     def __post_init__(self) -> None:
-        match self.into, self.range:
-            case (None, _) | (_, None):
-                return
-            case _:
-                raise ValueError("into_range")
+        if self.into is not None and self.range is not None:
+            raise ValueError("into_range")
+
+    def decision(self, ends: tuple[str] | tuple[str, str], reverse: Callable[[tuple[str, ...]], str] | None, change: _Change, path: str, /) -> tuple[str, _Offer, _Offer]:
+        subject, tree = f"{self.noun} {path}", self.changes / path
+        if reverse is not None:
+            operation = {_Change.ADDED: "new", _Change.MODIFIED: "the edit to", _Change.DELETED: "the deletion of"}[change]
+            keep, (revert, _) = _REVIEW["git"]
+            return (
+                f"Keep {operation} {subject} from {self.range}?",
+                _Offer(*keep, recommended=True),
+                _Offer(revert, "Stages the reverse of this file's changes for a commit", runs=reverse((f":(literal){path}",))),
+            )
+        git = ("git", "-C", str(self.changes), "--literal-pathspecs")
+        target = (self.into or self.changes) / path
+        match self.into, change:
+            case Path(), _Change.ADDED:
+                save, skip = _REVIEW["file"]
+                mkdir = () if target.parent.is_dir() else (shlex.join(("mkdir", "-p", "--", str(target.parent))),)
+                command = " && ".join((*mkdir, shlex.join(("cp", "--", str(tree), str(target)))))
+                return f"Save new {subject}?", _Offer(*save, recommended=True, runs=command), _Offer(*skip)
+            case Path() as into, _Change.MODIFIED:
+                apply, leave = _REVIEW["diff"]
+                command = f"{shlex.join((*git, *_DIFF, '--relative', '--end-of-options', *ends, '--', path))} | {shlex.join(('git', '-C', str(into), 'apply'))}"
+                return f"Apply this edit to {subject}?", _Offer(*apply, recommended=True, runs=command), _Offer(*leave)
+            case Path(), _Change.DELETED:
+                return f"Delete {subject}?", _Offer("Delete", "Deletes the file", recommended=True, runs=shlex.join(("rm", "--", str(target)))), _Offer("Keep", "Keeps the file")
+            case None, _Change.ADDED:
+                command = f"{shlex.join((*git, 'rm', '-q', '--cached', '--ignore-unmatch', '--', path))} && {shlex.join(('rm', '-f', '--', str(tree)))}"
+                return f"Keep new {subject}?", _Offer("Keep", "Keeps the new file", recommended=True), _Offer("Undo", "Deletes the file", runs=command)
+            case None, _:
+                command = shlex.join((*git, "restore", f"--source={ends[0]}", "--staged", "--worktree", "--", path))
+                if change is _Change.DELETED:
+                    return f"Keep {subject} deleted?", _Offer("Delete", "Leaves the file deleted", recommended=True), _Offer("Restore", "Restores the file", runs=command)
+                return f"Keep this edit to {subject}?", _Offer("Keep", "Keeps the edit", recommended=True), _Offer("Undo", "Restores the file as of the base", runs=command)
 
 
 type _Ask = _Decide | _Select | _Consent | _Review | _Changes
@@ -156,24 +201,6 @@ class _Change(StrEnum):
     MODIFIED = "M"
     DELETED = "D"
 
-
-_VERDICTS: frozendict[tuple[bool, bool], frozendict[_Change, tuple[str, tuple[str, str], tuple[str, str]]]] = frozendict({
-    (True, False): frozendict({
-        _Change.ADDED: ("Save new {noun} {path}?", ("Save", "Writes the file"), ("Skip", "Writes nothing")),
-        _Change.MODIFIED: ("Apply this edit to {noun} {path}?", ("Apply edit", "Writes the change"), ("Leave as is", "Changes nothing")),
-        _Change.DELETED: ("Delete {noun} {path}?", ("Delete", "Deletes the file"), ("Keep", "Keeps the file")),
-    }),
-    (False, False): frozendict({
-        _Change.ADDED: ("Keep new {noun} {path}?", ("Keep", "Keeps the new file"), ("Undo", "Deletes the file")),
-        _Change.MODIFIED: ("Keep this edit to {noun} {path}?", ("Keep", "Keeps the edit"), ("Undo", "Restores the file as of the base")),
-        _Change.DELETED: ("Keep {noun} {path} deleted?", ("Delete", "Leaves the file deleted"), ("Restore", "Restores the file")),
-    }),
-    (False, True): frozendict({
-        _Change.ADDED: ("Keep new {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file's removal for a commit")),
-        _Change.MODIFIED: ("Keep the edit to {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file as of the base for a commit")),
-        _Change.DELETED: ("Keep the deletion of {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file's return for a commit")),
-    }),
-})
 
 # --- [CARDS]
 
@@ -272,26 +299,24 @@ class _Document(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class _Box(msgspec.Struct, frozen=True, gc=False):
-    previews: bool
-    webview: bool
+    entrypoint: str
     columns: int = sys.maxsize
     lines: int = sys.maxsize
-    entrypoint: str = ""
 
     @classmethod
     def of(cls, *, plain: bool) -> Self:
-        host = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or "cli"
-        match plain, host:
-            case False, "cli":
-                try:
-                    with Path(next(p for proc in psutil.Process().parents() if isinstance(p := proc.as_dict(("terminal",))["terminal"], str) and p)).open("rb", buffering=0) as tty:
-                        columns, lines = os.get_terminal_size(tty.fileno())
-                except StopIteration, OSError, psutil.Error:
-                    columns = lines = sys.maxsize
-                return cls(previews=True, webview=False, columns=columns, lines=lines, entrypoint=host)
-            case _:
-                visible = not plain and host == "claude-vscode"
-                return cls(previews=visible, webview=visible, entrypoint=host)
+        host = "" if plain else os.environ.get("CLAUDE_CODE_ENTRYPOINT") or "cli"
+        if host != "cli":
+            return cls(host)
+        try:
+            with Path(next(p for proc in psutil.Process().parents() if isinstance(p := proc.as_dict(("terminal",))["terminal"], str) and p)).open("rb", buffering=0) as tty:
+                return cls(host, *os.get_terminal_size(tty.fileno()))
+        except StopIteration, OSError, psutil.Error:
+            return cls(host)
+
+    @property
+    def previews(self) -> bool:
+        return self.entrypoint in {"cli", "claude-vscode"}
 
     @property
     def width(self) -> int:
@@ -312,12 +337,6 @@ class _Box(msgspec.Struct, frozen=True, gc=False):
 # --- [TEXT]
 
 
-@cache
-def _md_options(*, document: bool = False) -> pyromark.Options:
-    base = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_STRIKETHROUGH
-    return base | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS | pyromark.Options.ENABLE_WIKILINKS if document else base
-
-
 def _clean(text: str, /) -> str:
     return regex.sub(
         r"[[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]--[\n\t\u200c-\u200f\u061c\ufe00-\ufe0e\u180b-\u180f]]",
@@ -333,7 +352,7 @@ def _units(text: str, /) -> int:
 
 def _flat(text: str, /, *, squash: bool = False) -> str:
     source = _clean(text).expandtabs() if squash else text
-    events = iter(pyromark.events(f"\x01{source.replace('\n', ' ')}", options=_md_options()))
+    events = pyromark.events(f"\x01{source.replace('\n', ' ')}", options=_MARKDOWN)
     close = {"End": "Link"}
 
     def rendered(event: object, /) -> str:
@@ -382,7 +401,7 @@ def _fences(markdown: str, /) -> dict[int, str | None]:
 
     return {
         n: None if n in {start, end - 1} else info
-        for event, rng in pyromark.events_with_range(markdown, options=_md_options())
+        for event, rng in pyromark.events_with_range(markdown, options=_MARKDOWN)
         if (info := fenced(event)) is not None
         for start, end in ((bisect_left(newline, rng["start"]), bisect_left(newline, rng["end"] - raw.endswith(b"\n", rng["start"], rng["end"])) + 1),)
         for n in range(start, end)
@@ -400,11 +419,10 @@ def _height(line: str, width: int, /) -> int:
         index, word = entry
         rows, used = placed(state, 1) if index else state
         size = wcwidth.width(word)
-        return (
-            (placed((rows, used), size) if used and size else (rows, used + size))
-            if size <= width
-            else reduce(placed, map(wcwidth.width, word), (rows + 1, 0) if (size - 1) // width < 1 + (size - (width - used) - 1) // width else (rows, used))
-        )
+        if size <= width:
+            return placed((rows, used), size)
+        start = (rows + 1, 0) if (size - 1) // width < (size + used - 1) // width else (rows, used)
+        return reduce(placed, map(wcwidth.width, wcwidth.iter_graphemes(word)), start)
 
     return fst(reduce(wrapped, enumerate(line.split(" ")), (1, 0)))
 
@@ -417,31 +435,6 @@ def _extent(markdown: str, width: int, /) -> tuple[int, int]:
 
 
 # --- [PARSING]
-
-
-def _yaml(node: str | yaml.Node | None, /) -> object:
-    match yaml.compose(node, Loader=CBaseLoader) if isinstance(node, str) else node:
-        case yaml.ScalarNode(value=value):
-            return value
-        case yaml.SequenceNode(value=items):
-            return [_yaml(item) for item in items]
-        case yaml.MappingNode(value=pairs):
-
-            def key(node: yaml.Node, /) -> str:
-                match _yaml(node):
-                    case str(name):
-                        return name
-                    case invalid:
-                        raise yaml.YAMLError(f"unhashable key {invalid!r}")
-
-            names = tuple(key(key_node) for key_node, _ in pairs)
-            match _repeated(names):
-                case str(duplicate):
-                    raise yaml.YAMLError(f"duplicate key {duplicate!r}")
-                case None:
-                    return {name: _yaml(value_node) for name, (_, value_node) in zip(names, pairs, strict=True)}
-        case _:
-            return None
 
 
 def _line(text: object, /, *, limit: int = 0, label: bool = False, fact: bool = False) -> str:
@@ -511,7 +504,7 @@ def _ask(item: object, /) -> _Ask:
     match item:
         case dict() if (key := next((k for k in _FORMS if k in item), None)) is not None:
             model = _FORMS[key]
-            nullable = {"when", "show", "actions", "range", "into"} | (set() if model is _Consent else {"recommended"})
+            nullable = {field.name for field in msgspec.structs.fields(model) if NoneType in get_args(field.type)}
             rules: dict[str, Callable[[object], object]] = (
                 dict.fromkeys((*_FORMS, "noun"), _line)
                 | dict.fromkeys(("action", "safe", "actions"), lines)
@@ -683,7 +676,7 @@ def _decoded(path: Path, source: tuple[str, str], raw: bytes, /) -> _Document | 
                         return "", "", False
 
             raw_utf8 = text.encode("utf-8")
-            ranged = tuple(pyromark.events_with_range(text, options=_md_options(document=True)))
+            ranged = tuple(pyromark.events_with_range(text, options=_MARKDOWN | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS | pyromark.Options.ENABLE_WIKILINKS))
             events = tuple(event for event, _ in ranged)
             depth = accumulate((("Start" in event) - ("End" in event) if isinstance(event, dict) else 0 for event in events), initial=0)
             addressed = tuple(map(destinations, events))
@@ -694,7 +687,7 @@ def _decoded(path: Path, source: tuple[str, str], raw: bytes, /) -> _Document | 
             return _Document(
                 path=path,
                 body=_Cut(pieces=pieces, noun="blocks", source=source),
-                leaves=tuple(_leaves(_yaml(meta))),
+                leaves=tuple(_leaves(_Spec.read(meta))),
                 paths=frozenset(target for target, _, _ in addressed if target),
                 names=frozenset(name for _, name, _ in addressed if name),
             )
@@ -729,7 +722,7 @@ def _shown(show: _Show | None, box: _Box, /) -> tuple[_Block, ...]:
                     case _:
                         return ""
 
-            match hit[0] if (hit := regex.search(_EMOJI_PATTERN, source)) is not None else next((kind for event in pyromark.events(source, options=_md_options()) if (kind := prohibited(event))), ""):
+            match hit[0] if (hit := regex.search(_EMOJI_PATTERN, source)) is not None else next((kind for event in pyromark.events(source, options=_MARKDOWN) if (kind := prohibited(event))), ""):
                 case "":
                     return (source,)
                 case banned:
@@ -770,27 +763,18 @@ def _shown(show: _Show | None, box: _Box, /) -> tuple[_Block, ...]:
 # --- [CHANGES]
 
 
-def _commands(ask: _Changes, ends: tuple[str] | tuple[str, str], change: _Change, path: str, /) -> tuple[str, str]:
-    tree, base = ask.changes / path, ("git", "-C", str(ask.changes))
-    mk = () if (d := (ask.into / path).parent if ask.into is not None else tree.parent).is_dir() else (shlex.join(("mkdir", "-p", "--", str(d))),)
-    match ask.into, change, ends:
-        case Path() as into, _Change.ADDED, _:
-            return " && ".join((*mk, shlex.join(("cp", "--", str(tree), str(into / path))))), ""
-        case Path() as into, _Change.MODIFIED, _:
-            return f"{shlex.join((*base, *_DIFF, '--relative', '--end-of-options', *ends, '--', path))} | {shlex.join(('git', '-C', str(into), 'apply'))}", ""
-        case Path() as into, _Change.DELETED, _:
-            return shlex.join(("rm", "--", str(into / path))), ""
-        case None, _Change.ADDED, _:
-            return "", f"{shlex.join((*base, 'rm', '-q', '--cached', '--ignore-unmatch', '--', path))} && {shlex.join(('rm', '-f', '--', str(tree)))}"
-        case _, _, (start, *_):
-            return "", " && ".join((*mk, f"{shlex.join((*base, 'show', f'{start}:./{path}'))} > {shlex.quote(str(tree))}", shlex.join((*base, "add", "--", path))))
+def _reversal(repo: Path, ends: tuple[str, ...], /) -> Callable[[tuple[str, ...]], str]:
+    diff = ("git", "-C", str(repo), *_DIFF, "--binary", "--end-of-options", *ends, "--")
+    apply = shlex.join(("git", "-C", _git(repo, "rev-parse", "--show-toplevel").strip(), "apply", "-R", "--index"))
+    return lambda paths: f"{shlex.join((*diff, *paths))} | {apply}"
 
 
-def _together(ask: _Changes, ends: tuple[str] | tuple[str, str], members: tuple[_Document, ...], /) -> tuple[_Asked, ...]:
+def _together(ask: _Changes, decision: Callable[[_Change, str], tuple[str, _Offer, _Offer]], members: tuple[_Document, ...], /) -> tuple[_Asked, ...]:
     hub, *_ = (doc.path.as_posix() for doc in members)
     files = f"{len(members)} new {f'{ask.noun} files' if ask.noun != 'file' else 'files'}"
-    linked, (_, (approve, _), (decline, _)) = f"{files} linked by {hub}", _VERDICTS[ask.into is not None, ask.range is not None][_Change.ADDED]
-    commands = tuple(_commands(ask, ends, _Change.ADDED, doc.path.as_posix()) for doc in members)
+    choices = tuple(decision(_Change.ADDED, doc.path.as_posix()) for doc in members)
+    linked, approve, decline = f"{files} linked by {hub}", choices[0][1].name, choices[0][2].name
+    commands = tuple((yes.runs, no.runs) for _, yes, no in choices)
     approving, declining = (" && ".join(filter(None, runs)) for runs in zip(*commands, strict=True))
     offers = (
         _Offer(f"{approve} all", f"{approve}s all {len(members)} files", recommended=True, runs=approving),
@@ -819,13 +803,7 @@ def _blob(out: bytes, held: tuple[int, bytes], spec: str, /) -> tuple[int, bytes
 
 def _forms(asked: Iterable[_Asked], /) -> tuple[frozenset[str], tuple[str, ...]]:
     rows = tuple(
-        row
-        for step in asked
-        for offer in step.offers
-        for block in (*offer.show, *_Rows.fields(offer.facts), *step.shared)
-        if isinstance(block, _Rows)
-        for _, section in block.sections
-        for row in section
+        row for step in asked for blocks in (*(offer.blocks for offer in step.offers), step.shared) for block in blocks if isinstance(block, _Rows) for _, section in block.sections for row in section
     )
     keys = dict.fromkeys(key for key, _ in rows if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", key))
     values = {key: (value, hit[0]) for key, value in reversed(rows) if key not in keys and (hit := re.search(r"(?i)\bon|off|true|false|yes|no\b|[;#\"']", value))}
@@ -868,7 +846,7 @@ def _cards(asked: _Asked, code: frozenset[str], box: _Box, /) -> tuple[str, tupl
             shared, cuts = _fit(asked.shared, code, _PREVIEW_UNITS - max((_units(fst(_drawn(bs, code, sys.maxsize))) + 2 for bs in owns), default=0)) if asked.shared else ("", ())
             fitted = tuple(_fit(bs, code, _PREVIEW_UNITS - _units(shared) - 2 * bool(shared)) for bs in owns)
             cards = tuple(
-                card if not box.webview or re.search(r"(?m)^ {0,3}`{3,}[^`]*$", card) else "\n\n".join(filter(None, (_fenced("text", (_flat(h, squash=True),)), r.lstrip("\n"))))
+                card if box.entrypoint != "claude-vscode" or re.search(r"(?m)^ {0,3}`{3,}[^`]*$", card) else "\n\n".join(filter(None, (_fenced("text", (_flat(h, squash=True),)), r.lstrip("\n"))))
                 for text, _ in fitted
                 for card in ("\n\n".join(filter(None, (text, shared))),)
                 for h, _, r in (card.partition("\n"),)
@@ -898,41 +876,25 @@ def _repeated(items: Iterable[str], /) -> str | None:
 
 
 def _requests(box: _Box, source: str, /) -> tuple[tuple[dict[str, object], ...], tuple[str, ...]]:
-    items = msgspec.convert(_yaml(source), Annotated[tuple[object, ...], msgspec.Meta(min_length=1)])
+    items = msgspec.convert(_Spec.read(source), Annotated[tuple[object, ...], msgspec.Meta(min_length=1)])
     made = _accepted(
         catch(_asked, exception=_RefusedError)(box, ask).map_error(lambda error: error.faults)
         for ask in _accepted(catch(_ask, exception=ValueError)(item).map_error(lambda error: (((), str(error)),)) for item in items)
     )
-    drafts = tuple((after, why, tuple((step, _cards(step, code, box)) for step in batch)) for after, batch in _batches(made) for code, why in (_forms(batch),))
-    shown = tuple((step.header, cards) for *_, carded in drafts for step, (_, cards, _, _) in carded)
-    calls = tuple((after, why, tuple(_wire(box, step, cards, multi=len(steps) > 1) for step, cards in steps)) for after, why, steps in drafts)
+    batches = tuple(_batches(made))
+    if (question := _repeated(step.question for _, batch in batches for step in batch)) is not None:
+        raise _RefusedError("question_repeated", question=question)
+    if (header := next(filter(None, (_repeated(step.header for step in batch) for _, batch in batches)), None)) is not None:
+        raise _RefusedError("header_repeated", header=header)
+    calls = tuple((after, why, tuple(_wire(box, step, code, multi=len(batch) > 1) for step in batch)) for after, batch in batches for code, why in (_forms(batch),))
     titles = {question: str(wire["question"]).partition("\n")[0] for _, _, batch in calls for question, wire, _ in batch}
-    match (
-        _repeated(step.question for *_, carded in drafts for step, _ in carded),
-        next((header for *_, carded in drafts if (header := _repeated(step.header for step, _ in carded)) is not None), None),
-        next((header for header, cards in shown if any(regex.search(r"… \[\+\d+ graphemes\]|\p{M}{9,}", card) is not None for card in cards)), None),
-        next(((header, most) for header, cards in shown if (most := max(map(_units, cards), default=0)) > _PREVIEW_UNITS), None),
-    ):
-        case str(question), _, _, _:
-            raise _RefusedError("question_repeated", question=question)
-        case None, str(header), _, _:
-            raise _RefusedError("header_repeated", header=header)
-        case None, None, str(header), _:
-            raise _RefusedError("preview_withheld", header=header)
-        case None, None, None, (header, most):
-            raise _RefusedError("preview_units", header=header, units=most, limit=_PREVIEW_UNITS, route="artifact page the question links")
-        case _:
-            return tuple({"questions": [wire for _, wire, _ in batch]} for _, _, batch in calls), (
-                *(
-                    *(
-                        *(f"call {index}: after {_quoted(titles[question])} answers {_quoted(label)}" for question, label in ((after,) if after is not None else ())),
-                        *why,
-                        *(line for _, _, held in batch for line in held),
-                    )
-                    for index, (after, why, batch) in enumerate(calls, 1)
-                ),
-                *(line for built in made for line in built.notes),
-            )
+    return tuple({"questions": [wire for _, wire, _ in batch]} for _, _, batch in calls), (
+        *(
+            *(*((f"call {index}: after {_quoted(titles[after[0]])} answers {_quoted(after[1])}",) if after else ()), *why, *(*held for _, _, held in batch))
+            for index, (after, why, batch) in enumerate(calls, 1)
+        ),
+        *(*built.notes for built in made),
+    )
 
 
 def _asked(box: _Box, ask: _Ask, /) -> _Built:
@@ -940,6 +902,7 @@ def _asked(box: _Box, ask: _Ask, /) -> _Built:
     match ask:
         case _Changes():
             ends = _ends(ask.changes, ask.range)
+            decision = partial(ask.decision, ends, _reversal(ask.changes, ends) if ask.range is not None else None)
             tip = ends[-1] if len(ends) > 1 else None
             status = _git(ask.changes, "diff", "--name-status", "-z", "--no-renames", "--relative", "--diff-filter=AMTD", "--end-of-options", *ends, "--", *ask.paths).split("\0")
             untracked = _git(ask.changes, "ls-files", "-z", "--others", "--exclude-standard", "--", *ask.paths).split("\0") if ask.range is None else ()
@@ -973,7 +936,7 @@ def _asked(box: _Box, ask: _Ask, /) -> _Built:
                 (members, steps, cuts[0] if cuts else box.hidden(question, max((fst(_extent(card, box.width)) for card in cards), default=0), multi=len(files) > 1)[1])
                 for component in sorted(sorted(c, key=lambda n: (-graph.out_degree[n], -graph.in_degree[n], added[n].path)) for c in components)
                 for members in (tuple(added[n] for n in component),)
-                for steps in (_together(ask, ends, members),)
+                for steps in (_together(ask, decision, members),)
                 for asked in (steps[0],)
                 for question, cards, cuts, _ in (_cards(asked, fst(_forms((asked,))), box),)
             )
@@ -982,7 +945,13 @@ def _asked(box: _Box, ask: _Ask, /) -> _Built:
             loose = sorted(((ch, d) for ch, d in files if d.path not in grouped), key=lambda item: (tuple(_Change).index(fst(item)), snd(item).path))
             modified = tuple(d.path.as_posix() for ch, d in loose if ch is _Change.MODIFIED)
             patches = (
-                {f.path: f for f in unidiff.PatchSet(_clean(_git(ask.changes, "-c", "core.quotepath=false", *_DIFF, "--unified=1", "--relative", "--end-of-options", *ends, "--", *modified))) if f}
+                {
+                    f.path: f
+                    for f in unidiff.PatchSet(
+                        _clean(_git(ask.changes, "-c", "core.quotepath=false", "--literal-pathspecs", *_DIFF, "--unified=1", "--relative", "--end-of-options", *ends, "--", *modified))
+                    )
+                    if f
+                }
                 if modified
                 else {}
             )
@@ -991,12 +960,10 @@ def _asked(box: _Box, ask: _Ask, /) -> _Built:
 
             def checked(header: str, change: _Change, doc: _Document, /) -> _Asked:
                 path, rows = doc.path.as_posix(), _Rows.fields(doc.rows(ask.keys))
-                ask_text, (approve, does), (decline, undone) = _VERDICTS[ask.into is not None, ask.range is not None][change]
-                approving, declining = _commands(ask, ends, change, path)
+                question, approve, decline = decision(change, path)
                 cmd, head = shlex.join(("git", "diff", *(end[:9] for end in ends), "--", path)), f"{_spanned(path)} · {'new' if change is _Change.ADDED else 'deleted'} {ask.noun}"
                 shared = (*rows, *_patched((patches[path],) if path in patches else (), (cmd, cmd), box)) if change is _Change.MODIFIED else (head, *rows, doc.body)
-                offers = (_Offer(approve, does, recommended=True, runs=approving), _Offer(decline, undone, runs=declining))
-                return _Asked(question=ask_text.format(noun=ask.noun, path=path, range=ask.range), header=header, offers=offers, shared=shared)
+                return _Asked(question=question, header=header, offers=(approve, decline), shared=shared)
 
             return _Built(
                 (
@@ -1020,16 +987,16 @@ def _asked(box: _Box, ask: _Ask, /) -> _Built:
             offers = starmap(_Offer, (ask.action | ask.safe).items())
             recommended, shared = ask.recommended, (*_Rows.fields(tuple(facts.items())), *_shown(ask.show, box))
         case _Review(review=question, show=show):
-            choices = ask.actions or _REVIEW.get(next(k for k in show.__struct_fields__ if getattr(show, k) is not None), _REVIEW[""])
-            match ask.actions, show.git:
-                case None, (repo, revision, pathspec):
-                    diff = ("git", "-C", str(repo), *_DIFF, "--binary", "--end-of-options", *_ends(repo, revision), "--", *pathspec)
-                    apply = ("git", "-C", _git(repo, "rev-parse", "--show-toplevel").strip(), "apply", "-R", "--index")
-                    runs = f"{shlex.join(diff)} | {shlex.join(apply)}"
-                case _:
-                    runs = ""
-            offers = (_Offer(k, does, runs=runs if index else "") for index, (k, does) in enumerate(choices.items()))
-            recommended, shared = ask.recommended or next(iter(choices)), _shown(show, box)
+            if ask.actions is not None:
+                choices = tuple(starmap(_Offer, ask.actions.items()))
+            else:
+                accept, reject = _REVIEW.get(next(k for k in show.__struct_fields__ if getattr(show, k) is not None), _REVIEW["text"])
+                runs = ""
+                if show.git is not None:
+                    repo, revision, pathspec = show.git
+                    runs = _reversal(repo, _ends(repo, revision))(pathspec)
+                choices = (_Offer(*accept), _Offer(*reject, runs=runs))
+            offers, recommended, shared = choices, ask.recommended or choices[0].name, _shown(show, box)
     return _Built(_paged(question, ask.header, recommended, offers, shared), ask.header, ask.when)
 
 
@@ -1078,8 +1045,12 @@ def _batches(built: tuple[_Built, ...], /) -> Iterator[tuple[tuple[str, str] | N
     return ((gate, batch) for gate, group in groupby(sorted(steps, key=lambda step: order[step[0]]), key=fst) for batch in batched(map(snd, group), _OPTIONS))
 
 
-def _wire(box: _Box, step: _Asked, carded: tuple[str, tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]], /, *, multi: bool) -> tuple[str, dict[str, object], tuple[str, ...]]:
-    question, cards, cuts, owned = carded
+def _wire(box: _Box, step: _Asked, code: frozenset[str], /, *, multi: bool) -> tuple[str, dict[str, object], tuple[str, ...]]:
+    question, cards, cuts, owned = _cards(step, code, box)
+    if any(regex.search(r"… \[\+\d+ graphemes\]|\p{M}{9,}", card) is not None for card in cards):
+        raise _RefusedError("preview_withheld", header=step.header)
+    if (most := max(map(_units, cards), default=0)) > _PREVIEW_UNITS:
+        raise _RefusedError("preview_units", header=step.header, units=most, limit=_PREVIEW_UNITS, route="artifact page the question links")
     extents = tuple(_extent(card, box.width) for card in cards)
     tallest = max(map(fst, extents), default=0)
     first = box.hidden(question, tallest, multi=multi)
@@ -1130,7 +1101,7 @@ def ask(spec: StdioPath, /, *, plain: bool = False) -> int:
     except (OSError, yaml.YAMLError, msgspec.ValidationError, RecursionError) as error:
         sys.stderr.write(f"ask: refused\n  spec: {type(error).__name__}, {' '.join(str(error).split())}\n")
         return 1
-    sys.stdout.buffer.writelines(msgspec.json.encode(call) + b"\n" for call in calls)
+    sys.stdout.buffer.write(msgspec.json.Encoder().encode_lines(calls))
     notes = rows if box.previews else (*rows, f"previews: none, {'flag --plain' if plain else f'host {box.entrypoint}'}")
     sys.stderr.writelines(() if (len(calls), notes) == (1, ()) else (f"ask: calls {len(calls)}\n", *(f"  {row}\n" for row in notes)))
     return 0

@@ -13,12 +13,11 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.lifetimes import Handlers
-from rasm.addons.settings.definitions import group_targets, property_definitions
+from rasm.addons.settings.definitions import group_definitions
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.evaluation.updates import subscribe_rna
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.records.faults import Fault, Outcome
-from rasm.records.iterables import reachable
 
 if TYPE_CHECKING:
     from rasm.addons.settings.attachments import Attachment
@@ -43,8 +42,9 @@ class Handler(msgspec.Struct, frozen=True, eq=False):
         body = self.body
         if not _takes_objects(body):
             raise TypeError(body)
-        parameters = tuple(parameter for parameter in inspect.signature(body).parameters.values() if parameter.kind in {parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD})
-        taken = None if any(parameter.kind is parameter.VAR_POSITIONAL for parameter in inspect.signature(body).parameters.values()) else len(parameters)
+        signature = inspect.signature(body).parameters.values()
+        parameters = tuple(parameter for parameter in signature if parameter.kind in {parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD})
+        taken = None if any(parameter.kind is parameter.VAR_POSITIONAL for parameter in signature) else len(parameters)
         required = sum(parameter.default is parameter.empty for parameter in parameters)
 
         def called(*arguments: object) -> Outcome[None]:
@@ -82,7 +82,7 @@ class Subscription(msgspec.Struct, frozen=True):
         if self.names is not None:
             return tuple((owner, name) for name in self.names)
         if issubclass(owner, bpy.types.PropertyGroup):
-            return tuple((group, name) for group in reachable((owner,), group_targets) for name in property_definitions(group))
+            return tuple((group, name) for group, fields in group_definitions(owner).items() for name in fields)
         return tuple((owner, prop.identifier) for prop in rna_definition(owner).properties if prop.identifier != "rna_type")
 
     @contextmanager

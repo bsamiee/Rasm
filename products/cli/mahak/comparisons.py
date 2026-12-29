@@ -1,6 +1,6 @@
 """Matched evidence, blind trials and measurements for a single comparison."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 import copy
 from enum import auto, StrEnum
 from functools import cached_property, partial, reduce
@@ -15,7 +15,7 @@ import numpy
 
 from rasm.mahak.rubric.attributes import CONTEST_PAIRS, MAX_TRIALS
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import read_frame, visit_frames
+from rasm.mahak.subjects.captures import ImageCodes, read_clip
 from rasm.mahak.subjects.sources import Anchor, Evidence, Provenance
 from rasm.mahak.views.frames import Factor, Frame, Side
 from rasm.mahak.views.lights import Light
@@ -23,6 +23,7 @@ from rasm.mahak.views.matching import align_frame_pair, Coverage, crop_view_alik
 from rasm.mahak.views.shots import Channel, CROP_SIZE, WHOLE_SIZE
 from rasm.rasters.analysis.texture import Measure, relative_differences, Texture
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf
+from rasm.rasters.files.clips import Crop, read_crops
 from rasm.records.faults import completed, Fault, keyed, Outcome, Reason
 from rasm.records.files import read_with, RecordFile
 from rasm.records.hashes import content_hash
@@ -176,9 +177,10 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         fresh = reduce(lambda held, shown: held if held & shown else held | shown, tests, frozenset[tuple[Side, str]]())
         return len(fresh) // len(Side)
 
-    def source_path(self, frame: Frame, /) -> Path:
-        """Local file shared by all crops and moments of a source."""
-        return Path(self.rasters[frame.source])
+    def visit_frames[T](self, frames: Iterable[Frame], use: Callable[[int, ImageCodes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
+        """Stream display-coded crops in source groups and return results in the requested order."""
+        parts = (Crop(path=Path(self.rasters[frame.source]), picture=frame.index, region=frame.source_bounds, size=frame.size, gain=frame.gain, gray=frame.gray) for frame in frames)
+        return read_crops(parts, use, clip=read_clip)
 
     def rng(self, purpose: str, /) -> numpy.random.Generator:
         """Deterministic random stream keyed by study, seed, candidate identity, and `purpose`."""
@@ -194,8 +196,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
             for side, own in sides.items()
             for frame, _ in own.frames
         )
-        doubled = len(frames) - len({frame.file for frame in frames})
-        if doubled:
+        if doubled := len(frames) - len({frame.file for frame in frames}):
             return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
         indexed = copy.replace(self, rasters=whole.rasters)
         beside = Matching.of(frames, indexed.file_stems)
@@ -225,8 +226,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
             pairs = tuple((copy.replace(own, gain=gains.get(own.source_key, 1.0)), other) for own, other in self.matching.pairs)
             return copy.replace(self, matching=copy.replace(self.matching, pairs=pairs))
 
-        frames = ((frame, self.source_path(frame)) for pair in unlit for frame in pair)
-        return visit_frames(frames, lambda _, codes: Ok(float(linear[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))).map(apply_gains)
+        return self.visit_frames(chain.from_iterable(unlit), lambda _, codes: Ok(float(linear[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))).map(apply_gains)
 
     def measure_textures(self) -> "Comparison":
         """Computes relative texture metrics over shared flat material crops, recording failures in `omitted`."""
@@ -237,10 +237,10 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         pairs = tuple(cut for cut in chain((pair for pair in flat if pair[0].crop), *squares) if min(frame.resolution for frame in cut) >= 64)
 
         def load_texture(frame: Frame, /) -> Outcome[Texture]:
-            source = self.source_path(frame)
+            source = Path(self.rasters[frame.source])
             files = {channel: source.with_name(f"{channel}.npy") for channel in Channel}
             if frame.bounds is not None or not files[Channel.COLOR].is_file():
-                return read_frame(frame, source).map(lambda codes: Texture.of(srgb_eotf(codes / 255.0)))
+                return self.visit_frames((frame,), lambda _, codes: Ok(Texture.of(srgb_eotf(codes / 255.0)))).map(lambda held: held[0])
             planes = keyed((channel, read_with(partial(numpy.load, mmap_mode="r"), file)) for channel, file in files.items() if file.is_file())
             return planes.map(lambda held: Texture.of(held[Channel.COLOR], roughness=held.get(Channel.ROUGHNESS), height=held.get(Channel.HEIGHT)))
 

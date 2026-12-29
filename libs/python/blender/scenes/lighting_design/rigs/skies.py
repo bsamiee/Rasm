@@ -1,6 +1,6 @@
 """What surrounds a rig: an overcast sky, a clear one with its sun and a photographed one, each by the light it puts on level ground, and a room."""
 
-from functools import reduce
+from functools import cached_property, reduce
 import math
 from pathlib import Path
 from typing import Annotated, ClassVar, Final
@@ -14,7 +14,7 @@ import PyOpenColorIO
 from rasm.lighting_design.looks import laid
 from rasm.lighting_design.rigs.emitters import Angle, PLACES, SHARES
 from rasm.rasters.arithmetic import ARRAYS, Elementwise, Namespace, smoothstep
-from rasm.rasters.camera.panoramas import Equirectangular, FisheyeEquidistant, FisheyeEquisolid, MirrorBall
+from rasm.rasters.camera.panoramas import Equirectangular, Fisheye, MirrorBall
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB, Rgb, WhitePoint
 from rasm.rasters.color.processors import luma, space_processor
 from rasm.rasters.files.buffers import fitted
@@ -44,7 +44,7 @@ _KNOTS: Final = (numpy.array(_DAYLIGHT.elevations), numpy.array(_DAYLIGHT.depths
 _LIGHT: Final = numpy.log(numpy.array((_DAYLIGHT.sun, _DAYLIGHT.sky))).reshape(2, len(_DAYLIGHT.elevations), len(_DAYLIGHT.depths), 3)
 
 type Haze = Annotated[float, msgspec.Meta(ge=0.0, le=1.5)]
-type Projection = Equirectangular | MirrorBall | FisheyeEquidistant | FisheyeEquisolid
+type Projection = Equirectangular | MirrorBall | Fisheye
 
 
 class OvercastSky(Case, frozen=True, kw_only=True):
@@ -76,7 +76,7 @@ class OvercastSky(Case, frozen=True, kw_only=True):
         return self.horizon + (1.0 - self.horizon) * ns.exp2(0.54 * math.log2(math.e) * (1.0 - 1.0 / rise))
 
 
-class ClearSky(Case, frozen=True, kw_only=True):
+class ClearSky(Case, frozen=True, kw_only=True, dict=True):
     """Scattered light of a sun, `stops` the exposure it alone gives a level card against the rig's, `haze` the optical depth of dust and mist straight up, 0.02 on a high mountain, 0.15 on a summer day and 0.45 over a city, and `altitude` meters above the sea.
 
     `ground` is the share of the light on level ground that comes back from below, that of its sun too, of which `sunlit` is the share that arrives there over that of the sky. Where it is left out, the light of the horizon goes on.
@@ -91,12 +91,14 @@ class ClearSky(Case, frozen=True, kw_only=True):
     color: Rgb = (1.0, 1.0, 1.0)
     stops: Finite = 0.0
 
-    @property
+    @cached_property
     def light(self) -> NDArray[numpy.float64]:
         """Lux by primary of linear Rec.709, of the sun on a card facing it and of the sky alone on a level one, as rows. The sky fades under the horizon as dusk does, down to a sun at -6 degrees."""
         depth, sunk = _DAYLIGHT.clear + self.haze - _DAYLIGHT.thinning * self.altitude, max(-math.degrees(self.sun.elevation), 0.0)
         across, down = (numpy.array([numpy.interp(at, knots, hat) for hat in numpy.eye(knots.size)]) for at, knots in zip((self.sun.elevation, depth), _KNOTS, strict=True))
-        return numpy.asarray(numpy.exp(numpy.einsum("i,j,kijl->kl", across, down, _LIGHT) - [[0.0], [0.6 * sunk**1.2]]), dtype=numpy.float64)
+        light = numpy.asarray(numpy.exp(numpy.einsum("i,j,kijl->kl", across, down, _LIGHT) - [[0.0], [0.6 * sunk**1.2]]), dtype=numpy.float64)
+        light.setflags(write=False)
+        return light
 
     @property
     def level(self) -> float:

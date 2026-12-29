@@ -31,12 +31,12 @@ from rasm.materials.designs.nodes import GroupNode, MaterialDesignSlot, StageNod
 from rasm.materials.designs.sources import Receiver
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.nodes.trees.editing import select_node
-from rasm.records.faults import combined, Fault, Outcome, present, Reason
+from rasm.records.faults import combined, Fault, named, Outcome, present, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Listing, Role, stated
+from rasm.textures.materials.listing import Listing, Role, SlotKind, stated
 from rasm.textures.materials.programs import Tile
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -103,21 +103,17 @@ def _offered(*, surfaces: bool) -> tuple[tuple[str, str], ...]:
 
 
 def _layable(context: bpy.types.Context, /) -> tuple[tuple[str, str], ...]:
-    own = _tree(context).default_value(None)
+    own = MaterialDesign.tree_of(context).default_value(None)
     trees = ((tree.name_full, "This File" if tree.library is None else tree.library.name) for tree in design_trees() if own is None or not tree.lays(own))
     return (*trees, *((name, "Library") for name in offered_listing().map(lambda listing: tuple(listing.chains)).default_value(())))
 
 
 def _fields(context: bpy.types.Context, /) -> tuple[tuple[str, str], ...]:
-    held = (node for tree in _tree(context).to_option().to_list() for node in tree.nodes if isinstance(node, StageNode) and node.role is Role.FIELD)
+    held = (node for tree in MaterialDesign.tree_of(context).to_option().to_list() for node in tree.nodes if isinstance(node, StageNode) and node.role is Role.FIELD)
     return (*((node.name, node.label or label(node.stage)) for node in held), *_offered(surfaces=False))
 
 
 # --- [LOOKUP]
-
-
-def _tree(context: bpy.types.Context, /) -> Outcome[DesignTree]:
-    return MaterialDesign.active(context).bind(lambda design: design.required)
 
 
 def _staged(call: Call[StepChoice], /) -> Outcome[tuple[DesignTree, StageNode | GroupNode]]:
@@ -128,7 +124,7 @@ def _staged(call: Call[StepChoice], /) -> Outcome[tuple[DesignTree, StageNode | 
         node = tree.nodes.get(name)
         return Ok((tree, node)) if isinstance(node, StageNode | GroupNode) else Error(Fault.of(Reason.ABSENT, tree, member=name))
 
-    return _tree(call.context).bind(lambda tree: tree.editable).bind(found)
+    return MaterialDesign.tree_of(call.context).bind(lambda tree: tree.editable).bind(found)
 
 
 def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
@@ -138,12 +134,12 @@ def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
         with ExitStack() as scope:
             return commit(DesignTree.new(name, scope).bind(lambda tree: MaterialDesign.place(receiver, tree).map(lambda _: tree)), scope)
 
-    return _tree(context).map(lambda tree: tree.editable).default_with(lambda _: active_item(context).bind(started))
+    return MaterialDesign.tree_of(context).map(lambda tree: tree.editable).default_with(lambda _: active_item(context).bind(started))
 
 
 def _known(name: str, /) -> Outcome[str]:
     """Checks that the listing has a stage or field."""
-    return offered_listing().bind(lambda listing: Ok(name).filter_with(listing.stages.__contains__, lambda missing: Fault.of(Reason.ABSENT, "listing", member=missing)))
+    return offered_listing().bind(lambda listing: named("listing", name, listing.stages)).map(lambda stage: stage.name)
 
 
 # --- [STEPS]
@@ -159,8 +155,7 @@ def add_design_step(call: Call[StageChoice]) -> Outcome[OperatorResult]:
     def opened(library: MaterialLibrary, /) -> Outcome[DesignTree]:
         chain = library.listing.chains[form.step]
         held = {"formed": chain} if isinstance(chain, list) else {"formed": stated(chain, "stages"), "fields": stated(chain, "fields") or {}}
-        with ExitStack() as scope:
-            return commit(Design.read(library, held).bind(lambda read: DesignTree.new(form.step, scope).bind(lambda tree: tree.place(read).map(lambda _: tree))), scope)
+        return Design.read(library, held).bind(lambda read: DesignTree.new(form.step, design=read))
 
     def added(laid: DesignTree | None, tree: DesignTree, /) -> Outcome[OperatorResult]:
         after = tree.nodes.get(form.after)
@@ -177,13 +172,13 @@ def add_design_step(call: Call[StageChoice]) -> Outcome[OperatorResult]:
 @Operator.of(condition=ACTIVE_OBJECT & Offered(), icon="DUPLICATE")
 def vary_material_design(call: Call) -> Outcome[OperatorResult]:
     """Gives the active object a material of its own over the design it wears, to change on this object alone while the rest follows the design."""
-    return active_item(call.context).bind(lambda item: MaterialDesign.active(call.context).bind(lambda design: design.vary(item))).map(lambda _: Finished())
+    return combined(MaterialDesign.of(call.context), active_item(call.context)).bind(MaterialDesign.vary).map(lambda _: Finished())
 
 
 @Operator.of(StepChoice, icon="X")
-def remove_design_stage(call: Call[StepChoice]) -> Outcome[OperatorResult]:
+def remove_design_stage(call: Call[StepChoice]) -> Outcome[None]:
     """Removes a step, what stood before it feeding what came after."""
-    return _staged(call).bind(lambda found: found[0].remove(found[1])).map(lambda _: Finished())
+    return _staged(call).bind(lambda found: DesignTree.remove(*found))
 
 
 @Operator.of(StepChoice, icon="SORTSIZE")
@@ -193,16 +188,16 @@ def move_design_stage(call: Call[StepChoice]) -> Outcome[OperatorResult]:
 
 
 @Operator.of(StepChoice, icon="MOD_DISPLACE")
-def measure_design_relief(call: Call[StepChoice]) -> Outcome[OperatorResult]:
+def measure_design_relief(call: Call[StepChoice]) -> Outcome[None]:
     """Measures the relief just after this step, and forms the remaining steps above it."""
-    return _staged(call).map(lambda found: found[0].measure_after(found[1])).map(lambda _: Finished())
+    return _staged(call).map(lambda found: DesignTree.measure_after(*found))
 
 
 # --- [FIELDS]
 
 
 @Operator.of(StepChoice, invoke=Popup.dialog(), icon="DRIVER")
-def follow_design_field(call: Call[StepChoice]) -> Outcome[OperatorResult]:
+def follow_design_field(call: Call[StepChoice]) -> Outcome[None]:
     """Lets a control follow a field of the design, or a new one added beside it."""
     form = call.properties
 
@@ -211,24 +206,19 @@ def follow_design_field(call: Call[StepChoice]) -> Outcome[OperatorResult]:
         field = Ok(held) if isinstance(held, StageNode) else _known(name).map(lambda _: tree.add(name, base))
         return field.bind(lambda source: tree.follow(node, form.control, source))
 
-    return _staged(call).bind(lambda found: followed(*found)).map(lambda _: Finished())
+    return _staged(call).bind(lambda found: followed(*found))
 
 
 @Operator.of(StepChoice, icon="UNLINKED")
-def release_design_control(call: Call[StepChoice]) -> Outcome[OperatorResult]:
+def release_design_control(call: Call[StepChoice]) -> Outcome[None]:
     """Returns a control to its own value and takes its socket off the node."""
-    return _staged(call).bind(lambda found: found[0].release(found[1], call.properties.control)).map(lambda _: Finished())
+    return _staged(call).bind(lambda found: DesignTree.release(*found, call.properties.control))
 
 
 @Operator.of(StepChoice, icon="NODE_SEL")
 def show_design_control(call: Call[StepChoice]) -> Outcome[OperatorResult]:
     """Gives a control a socket on its node, to drag a link from a field onto."""
-
-    def shown(node: StageNode | GroupNode, /) -> Outcome[object]:
-        held = node.socket(call.properties.control) if isinstance(node, StageNode) else None
-        return present(node, call.properties.control, held)
-
-    return _staged(call).bind(lambda found: shown(found[1])).map(lambda _: Finished())
+    return _staged(call).bind(lambda found: DesignTree.inlet(found[1], call.properties.control)).map(lambda _: Finished())
 
 
 @Operator.of(StepChoice, condition=ACTIVE_OBJECT & Offered(), icon="BRUSH_DATA")
@@ -237,7 +227,7 @@ def paint_design_picture(call: Call[StepChoice]) -> Outcome[OperatorResult]:
     path, tools = call.properties.control, call.context.tool_settings
 
     def painted(tree: DesignTree, node: StageNode | GroupNode, receiver: bpy.types.Object, /) -> Outcome[str]:
-        slot, mesh = next((held for held in node.pictures if held.name == path), None) if isinstance(node, StageNode) else None, receiver.data
+        slot, mesh = node.sources(SlotKind.PICTURE).get(path) if isinstance(node, StageNode) else None, receiver.data
         if slot is None or not isinstance(mesh, bpy.types.Mesh) or tools is None:
             return Error(Fault.of(Reason.ABSENT, node, member=path) if slot is None else Fault.of(Reason.ABSENT, receiver, member="mesh to paint on"))
         if slot.image is not None and not slot.attribute:
@@ -285,7 +275,7 @@ def mark_design_edges(call: Call[StepChoice]) -> Outcome[OperatorResult]:
                 elements.foreach_set("select", chosen)
 
     def marked(tree: DesignTree, node: StageNode | GroupNode, receiver: bpy.types.Object, settings: bpy.types.ToolSettings, /) -> Outcome[object]:
-        slot, mesh = next((held for held in node.strokes if held.name == path), None) if isinstance(node, StageNode) else None, receiver.data
+        slot, mesh = node.sources(SlotKind.ROWS).get(path) if isinstance(node, StageNode) else None, receiver.data
         if slot is None or not isinstance(mesh, bpy.types.Mesh):
             return Error(Fault.of(Reason.ABSENT, node, member=path) if slot is None else Fault.of(Reason.ABSENT, receiver, member="mesh whose edges can be marked"))
         if receiver.mode != "EDIT":
@@ -315,9 +305,9 @@ def enter_design_group(call: Call) -> None:
 
 
 @Operator.of(condition=Offered(), icon="NODETREE")
-def edit_material_design(call: Call) -> Outcome[OperatorResult]:
+def edit_material_design(call: Call) -> Outcome[None]:
     """Shows the nodes of the active material's design in the largest node editor, or in the largest editor where none is open."""
-    return _tree(call.context).bind(lambda tree: _opened(call.context, tree)).map(lambda _: Finished())
+    return MaterialDesign.tree_of(call.context).bind(partial(_opened, call.context))
 
 
 def _opened(context: bpy.types.Context, tree: DesignTree, node: StageNode | None = None, /) -> Outcome[None]:
@@ -417,7 +407,7 @@ def save_material_design(call: Call) -> Outcome[OperatorResult]:
         worn = next((item for item in items if item is not None and held in worn_designs(item)), None)
         return held.required.bind(lambda tree: tree.design(library, None if worn is None else Receiver.filed(worn)))
 
-    design = combined(LIBRARY[call.addon](), MaterialDesign.active(context)).bind(filed)
+    design = combined(LIBRARY[call.addon](), MaterialDesign.of(context)).bind(filed)
     return design.bind(lambda found: found.write(call.paths[0])).map(lambda path: Finished.wrote((path,)))
 
 

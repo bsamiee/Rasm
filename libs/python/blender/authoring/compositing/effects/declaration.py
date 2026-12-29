@@ -3,6 +3,7 @@
 from abc import abstractmethod
 from collections.abc import Callable, Mapping
 from enum import auto, Enum, StrEnum
+from functools import cached_property
 import inspect
 from types import MappingProxyType
 from typing import Final, final, override, Self, TYPE_CHECKING, TypeGuard
@@ -139,11 +140,11 @@ class CompositorRecord(Case, frozen=True, kw_only=True):
 
     @abstractmethod
     def graph(self, inputs: "GraphInputs", /) -> Outcome[Expr | ResultOverBase]:
-        """Builds the result from the entering picture, each control of this record reading its socket."""
+        """Builds the result from the entering picture and the record's control sockets."""
 
 
 class PassThrough(CompositorRecord, frozen=True, kw_only=True):
-    """Compositor effect that leaves the picture as it is."""
+    """Effect that preserves the entering picture."""
 
     @override
     def graph(self, inputs: "GraphInputs", /) -> Outcome[Expr | ResultOverBase]:
@@ -186,25 +187,31 @@ class LightTermEffect(CompositorRecord, frozen=True, kw_only=True):
 
 
 @final
-class Entry[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_record": "record"}):
+class Entry[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, omit_defaults=True):
     """Effect with all of its values: the controls, the blend of its result, and the evaluations that run it.
 
     `None` for the blend or the evaluations leaves what an effect already has, and takes the effect's own for a new one.
     """
 
-    _record: R
+    record: Final[R]
     blend: Blend | None = None
     enables: frozenset[Enabled] | None = None
     key: str = ""
 
-    @property
-    def record(self) -> R:
-        """Controls of the effect."""
-        return self._record
+    def with_controls(self, values: Mapping[Identifier, object], /) -> Self:
+        """Substitutes control values or socket expressions in both the effect and its blend."""
+        if not values:
+            return self
+        blend = None if self.blend is None else replace_controls(self.blend, values, Entry.blend)
+        return msgspec.structs.replace(self, record=replace_controls(self.record, values), blend=blend)
+
+    def enabled(self, flag: Enabled, /) -> bool:
+        """Whether the entry allows the evaluation, leaving every evaluation available when unspecified."""
+        return self.enables is None or flag in self.enables
 
     def duplicated(self) -> Self:
         """Returns the effect as a copy beside it takes it."""
-        return msgspec.structs.replace(self, _record=self._record.duplicated())
+        return msgspec.structs.replace(self, record=self.record.duplicated())
 
     def mixed(self, share: float, /) -> Self:
         """Returns the effect at a share of its opacity."""
@@ -254,11 +261,8 @@ class Start(msgspec.Struct, frozen=True, kw_only=True):
     synonyms: tuple[str, ...] = ()
 
 
-FROM_RECORD: Final = Interface()
-
-
 @final
-class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
+class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, dict=True):
     """Offers a record class as an effect an artist can place and edit.
 
     The record states the group: its sockets, panels, ranges and defaults. The rest says how the
@@ -267,7 +271,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     """
 
     _record: type[R]
-    interface: Interface = FROM_RECORD
+    layout: Interface | None = None
     mix: Mix = Mix.INPUT
     pointwise: bool = False
     scale: EffectScale = EffectScale.BROAD
@@ -285,23 +289,19 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     registers: tuple[Declaration, ...] = ()
 
     def __post_init__(self) -> None:
-        """Reads the interface from the record unless one is stated, the key of the main control from its field path, and the range it usually covers from its field."""
-        if self.interface is FROM_RECORD and self.default is not None:
-            msgspec.structs.force_setattr(self, "interface", controlled(self.default))
+        """Reads the key of the main control from its field path and its usual range from the field."""
         if isinstance(self.main, tuple):
             msgspec.structs.force_setattr(self, "main", item_key(*self.main))
-        if self.usual is None and self.default is not None:
-            metadata = (
-                entry for key, part in controls(self.default) if key == self.main for _, entries in value_types(part.annotation) for entry in reversed(entries) if isinstance(entry, msgspec.Meta)
-            )
+        if self.usual is None and self.main is not None and (record := self.default) is not None:
+            metadata = (entry for key, part in controls(record) if key == self.main for _, entries in value_types(part.annotation) for entry in reversed(entries) if isinstance(entry, msgspec.Meta))
             msgspec.structs.force_setattr(self, "usual", next((extra["usual"] for entry in metadata if (extra := entry.extra) is not None and "usual" in extra), None))
 
     @property
     def record(self) -> type[R]:
-        """Record class of the effect's controls."""
+        """Type of the controls accepted by this effect."""
         return self._record
 
-    @property
+    @cached_property
     def kind(self) -> Identifier:
         """Key of the record class, which names groups and commands."""
         return item_key(self.record)
@@ -321,7 +321,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         """Groups of the effect, each used by one entry alone."""
         return Ownership(kind=bpy.types.CompositorNodeTree, key=self.kind, persistence=Persistence.USED, single=False)
 
-    @property
+    @cached_property
     def hidden(self) -> tuple[Socket, ...]:
         """Inputs the scene writes and no panel shows."""
         return tuple(msgspec.structs.replace(socket, hide_in_modifier=True) for part in self.derives for socket in part.sockets)
@@ -332,6 +332,13 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     def default(self) -> R | None:
         """Record at its class defaults, `None` for a class only a scene or a file can fill."""
         return None if any(field.required for field in msgspec.structs.fields(self.record)) else self.record()
+
+    @cached_property
+    def interface(self) -> Interface:
+        """Controls a new effect shows before receiving a scene or file."""
+        if self.layout is not None:
+            return self.layout
+        return Interface() if (record := self.default) is None else controlled(record)
 
     def seeded(self, scene: bpy.types.Scene, start: Start | None = None, /) -> Outcome[R]:
         """Returns the record a new effect begins with, at one of its starts where one is given."""
@@ -348,8 +355,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
     def interface_of(self, entry: Entry[CompositorRecord], /) -> Interface:
         """Inputs of the group an entry needs: its controls, the hidden inputs, and the blend where the result mixes."""
-        shared = FROM_RECORD if self.default is None else controlled(self.default)
-        shown = controlled(entry.record) if self.interface == shared else self.interface
+        shown = self.layout if self.layout is not None else controlled(entry.record)
         mixing = () if self.mix is Mix.REPLACE else (InterfacePanel.of(item_key(Entry.blend), Blend() if entry.blend is None else entry.blend),)
         return msgspec.structs.replace(shown, inputs=(*shown.inputs, *self.hidden), panels=(*shown.panels, *mixing))
 
@@ -366,8 +372,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             TypeError: The function picks something that has no input.
         """
         keys = {key: key for key in self.controls(entry)}
-        blend = None if entry.blend is None else replace_controls(entry.blend, keys, Entry.blend)
-        picked = control(Entry(replace_controls(entry.record, keys), blend=blend))
+        picked = control(entry.with_controls(keys))
         if not isinstance(picked, str) or picked not in keys:
             raise TypeError(f"{self.title} has no input for {picked!r}")
         return picked
@@ -381,12 +386,14 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             if socket is not None and (isinstance(part.value, EditorSettings) or socket.default_value is not None)
         }
 
+    @cached_property
+    def _defaults(self) -> Mapping[Identifier, object]:
+        return {} if (record := self.default) is None else MappingProxyType({key: part.value for key, part in self.controls(Entry(record)).items()})
+
     def structure[T: CompositorRecord](self, entry: Entry[T], /) -> Entry[T]:
         """Returns the entry with every control at its default, which leaves what shapes the group: fixed fields, and which masks there are."""
-        plain = Entry(entry.record)
-        defaults = {} if self.default is None else {key: part.value for key, part in self.controls(Entry(self.default)).items()}
         masks = () if entry.blend is None else tuple(BlendMask(key=mask.key) for mask in entry.blend.masks)
-        return Entry(replace_controls(plain.record, defaults), blend=Blend(masks=masks), key=entry.key)
+        return Entry(replace_controls(entry.record, self._defaults), blend=Blend(masks=masks), key=entry.key)
 
     @staticmethod
     def filled[T: CompositorRecord](structure: Entry[T], values: Mapping[Identifier, Value | EditorSettings], /) -> Outcome[Entry[T]]:
@@ -395,7 +402,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         plain = {key: value for key, value in values.items() if not isinstance(value, EditorSettings)}
         blend = Blend() if structure.blend is None else structure.blend
         return decode_controls(structure.record, plain).bind(
-            lambda record: decode_controls(blend, plain, Entry.blend).map(lambda mixing: Entry(replace_controls(record, drawn), blend=replace_controls(mixing, drawn, Entry.blend), key=structure.key))
+            lambda record: decode_controls(blend, plain, Entry.blend).map(lambda mixing: Entry(record, blend=mixing, key=structure.key).with_controls(drawn))
         )
 
 

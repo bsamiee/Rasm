@@ -19,7 +19,7 @@ def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path) -> No
     """Read the queue and its run and forecast 48 shots of 120 frames, a third finished, a third begun and a third waiting."""
     shots, count, camera = 48, 120, JobCamera(camera="Camera")
     start, step = 1001, 2
-    frames = tuple(range(start, start + count * step, step))
+    frames = Frames(start=start, end=start + (count - 1) * step, step=step)
     samples = tuple(16 << (shot % 3) for shot in range(shots))
     queue = RenderQueue(
         jobs=tuple(
@@ -30,7 +30,7 @@ def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path) -> No
                 engine="CYCLES",
                 samples=samples[index],
                 pixels=(1920, 1080),
-                frames=Frames(start=start, end=frames[-1], step=step),
+                frames=frames,
                 camera=camera,
                 output_root=f"/show/renders/shot_{index:04d}",
                 outputs={},
@@ -44,7 +44,7 @@ def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path) -> No
     completed = (count,) * (shots // 3) + (count // 2,) * (shots // 3) + (0,) * (shots // 3)
     finished = {
         queue.keys[shot]: tuple(
-            Rendered(frame=frame, tile=None, elapsed=datetime.timedelta(seconds=samples[shot] + 45 * (index == 0)), machine="render-01") for index, frame in enumerate(frames[:done])
+            Rendered(frame=frame, tile=None, elapsed=datetime.timedelta(seconds=samples[shot] + 45 * (index == 0)), machine="render-01") for index, frame in enumerate(frames.numbers[:done])
         )
         for shot, done in enumerate(completed)
         if done
@@ -59,8 +59,8 @@ def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path) -> No
         return watched.progress.remaining(watched.queue), finish
 
     remaining, finish = benchmark(poll)
-    expected = tuple(Task(job=queue.keys[shot], frame=frame) for shot, done in enumerate(completed) for frame in frames[done:])
-    left = datetime.timedelta(seconds=sum(samples[queue.keys.index(task.job)] for task in expected))
+    expected = tuple(Task(job=queue.keys[shot], frame=frame) for shot, done in enumerate(completed) for frame in frames.numbers[done:])
+    left = datetime.timedelta(seconds=sum((count - done) * cost for done, cost in zip(completed, samples, strict=True)))
     assert remaining == expected
     assert abs(finish - now - left) < datetime.timedelta(milliseconds=1)
     benchmark.extra_info.update(digest=digest_bytes(msgspec.json.encode(remaining)), **traced(poll))

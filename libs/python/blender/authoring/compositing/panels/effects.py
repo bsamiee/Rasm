@@ -30,7 +30,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.nodes.interfaces.panels import InterfacePanel
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
-from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.faults import accumulated, combined, keyed, Outcome
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, Enabled
 
@@ -59,7 +59,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def parts(self, addon: Addon, *, include_inputs: bool) -> Outcome[Draw[BpyStruct]]:
         """Realizes each offered effect's controls, including direct socket inputs when the stock list is absent."""
 
-        def body(row: CompositorEffect) -> Outcome[tuple[Identifier, Draw[BpyStruct]]]:
+        def body(row: CompositorEffect) -> Outcome[Draw[BpyStruct]]:
             settings = tuple(item for held in row.registers if isinstance(held, Attachment) and held.owner is bpy.types.Scene for item in properties(held))
             wheels = tuple(
                 panel
@@ -69,9 +69,9 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 if hue.source.is_none() and luma.source.is_none() and hue.base is bpy.types.NodeSocketColor and luma.base is bpy.types.NodeSocketFloat
             )
             controls = partial(effect_inputs, wheels, include_inputs=include_inputs)
-            return Layout(controls, partial(self.fielded, row), *settings, *row.rows).drawn(addon).map(lambda draw: (row.kind, draw))
+            return Layout(controls, partial(self.fielded, row), *settings, *row.rows).drawn(addon)
 
-        return accumulated(map(body, self.commands.catalog.effects)).map(lambda found: partial(self.shown, dict(found)))
+        return keyed((row.kind, body(row)) for row in self.commands.catalog.effects).map(lambda found: partial(self.shown, found))
 
     def fielded(self, row: CompositorEffect, layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon) -> None:
         """Draws the fields of the entry that take no socket."""

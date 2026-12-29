@@ -74,9 +74,10 @@ def application(module: str, /, *, statuses: Mapping[StrEnum, int] = MappingProx
         App whose every attribute can still be set.
     """
     loaded = sys.modules.get(module)
-    spec = getattr(loaded, "__spec__", None) if module == "__main__" else None
-    path = module if module != "__main__" else Path(sys.argv[0]).stem if spec is None else spec.name
-    script = next((point for point in entry_points(group="console_scripts") if point.module == path), None)
+    path = module
+    if module == "__main__":
+        path = loaded.__spec__.name if loaded is not None and loaded.__spec__ is not None else Path(sys.argv[0]).stem
+    script = next(iter(entry_points(group="console_scripts", module=path)), None)
     distribution = None if script is None else script.dist
     name = next((part for part in reversed(path.split(".")) if part not in {"cli", "__main__"}), path) if script is None else script.name
     app = App(
@@ -171,14 +172,11 @@ def _run(app: App, packages: tuple[str, ...], tokens: tuple[str, ...], settings:
             case _:
                 status, cut = sysexits.EX_SOFTWARE, type(ended).__name__
 
-        match output.faults:
-            case [first, *rest] if cut is None:
-                record_faults(span, (first, *rest))
-            case _ if cut is not None and not isinstance(ended, Exception):
-                span.set_status(trace.StatusCode.ERROR, cut)
-            case _:
-                pass
-        log.log(logging.INFO if cut is None else logging.WARNING, "Command ended", status=status, results=output.written, faults=len(output.faults), **({} if cut is None else {"stopped_by": cut}))
+        if cut is None and output.first is not None:
+            record_faults(span, (output.first,))
+        elif cut is not None and not isinstance(ended, Exception):
+            span.set_status(trace.StatusCode.ERROR, cut)
+        log.log(logging.INFO if cut is None else logging.WARNING, "Command ended", status=status, results=output.written, faults=output.faults, **({} if cut is None else {"stopped_by": cut}))
         if ended is not None and interrupt is None and not isinstance(ended, Exception):
             raise ended
         return status

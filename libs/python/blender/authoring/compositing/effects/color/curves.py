@@ -29,9 +29,10 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 # --- [VALUES] ---------------------------------------------------------------------------
 
 STRAIGHT: Final = ((0.0, 0.0), (1.0, 1.0))
-HUE_CURVE: Final = CurvePoints(maps=(tuple((index / 6.0, 0.5) for index in range(7)),), clip=(0.0, 0.0, 1.0, 1.0), handle="AUTO", clipped=True, extend="HORIZONTAL")
+HUE_STEPS: Final = 6
+RED: Final = 1.0 / HUE_STEPS
 LEVEL_CURVE: Final = CurvePoints(maps=(((0.0, 0.5), (1.0, 0.5)),), clip=(0.0, 0.0, 1.0, 1.0), handle="AUTO", clipped=True, extend="HORIZONTAL")
-RED: Final = 1.0 / 6.0
+HUE_CURVE: Final = msgspec.structs.replace(LEVEL_CURVE, maps=(tuple((index / HUE_STEPS, 0.5) for index in range(HUE_STEPS + 1)),))
 TONES: Final = 16.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -135,8 +136,8 @@ def add_hue_points(effect: PlacedEffect[HueCurves], file: ImageFile, /) -> Outco
         hues = tuple((turn + step) % 1.0 for step in (-RED / 2.0, 0.0, RED / 2.0))
         by_hue = (HueCurves.hue_vs_hue, HueCurves.hue_vs_saturation, HueCurves.hue_vs_luminance)
         by_tone, by_saturation = (HueCurves.luminance_vs_saturation, HueCurves.luminance_vs_luminance), (HueCurves.saturation_vs_saturation, HueCurves.saturation_vs_luminance)
-        rows = {field: (places,) for fields, places in ((by_hue, hues), (by_tone, (tone,)), (by_saturation, (min(saturation, 1.0),))) for field in fields}
-        return mark_curves(effect.owner, effect.namespace, {item_key(field): places for field, places in rows.items()})
+        groups = ((by_hue, hues), (by_tone, (tone,)), (by_saturation, (min(saturation, 1.0),)))
+        return mark_curves(effect.owner, effect.namespace, {item_key(field): (places,) for fields, places in groups for field in fields})
 
     def located(light: NDArray[numpy.float32], gray: NDArray[numpy.float32]) -> Outcome[bool]:
         return combined(converted(raw, PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_RGB_TO_HSY_LIN), light), converted(raw, lin_to_log(), gray)).bind(placed)

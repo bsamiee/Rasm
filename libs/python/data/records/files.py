@@ -1,13 +1,13 @@
 """Record files, and file operations that finish whole or leave the path as it was, on local and network drives."""
 
-__lazy_modules__ = ("tenacity", "rasm.records.locks")
+__lazy_modules__ = ("tenacity",)
 
 from collections.abc import Callable, Iterable
 from contextlib import ExitStack
 from datetime import timedelta
 import errno
 from functools import partial
-from itertools import starmap, takewhile
+from itertools import chain, starmap, takewhile
 import os
 from pathlib import Path
 import shutil
@@ -23,21 +23,16 @@ from expression import Error, identity, NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-from tenacity import retry_if_exception, retry_if_result, Retrying, stop_before_delay, wait_exponential_jitter
+from tenacity import retry_if_exception, retry_if_result, Retrying, stop_before_delay, wait_exponential_jitter, wait_random_exponential
 
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.locks import with_lock
+from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.records.locks import LOCK_WAIT, with_lock
 
 if sys.platform == "darwin":
     import fcntl
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_NO_FULL_SYNC: Final = frozenset((errno.ENOTSUP, errno.ENOTTY, errno.EINVAL))
-_NO_FOLDER_SYNC: Final = frozenset((errno.EINVAL, errno.EBADF, errno.ENOTSUP))
-_NO_HARD_LINK: Final = frozenset((errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS, errno.EMLINK))
-_HELD_OPEN: Final = frozenset((errno.EBUSY, errno.EACCES))
-_DRIVE_AWAY: Final = frozenset((errno.EIO, errno.ENXIO, errno.ENODEV, errno.ESTALE, errno.ENOTCONN, errno.EHOSTDOWN, errno.EHOSTUNREACH, errno.ENETDOWN, errno.ENETUNREACH))
 _READER_WAIT: Final = timedelta(seconds=1)
 _REMOVED: Final = ".removed-"
 
@@ -68,7 +63,7 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Ok(record), `UNREADABLE` fault for a missing or unreadable file, `INVALID` for a refused decode.
         """
-        return read_bytes(self.path).bind(self._decoded)
+        return self._content().bind(self._decoded)
 
     def found(self) -> Outcome[Option[T]]:
         """Decodes and validates the record a present file holds.
@@ -76,7 +71,7 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Ok(Some(record)), Ok(NOTHING) for a missing or empty file, `UNREADABLE` fault for an unreadable one, `INVALID` for a refused decode.
         """
-        return self._content().bind(lambda content: self._decoded(content).map(Some) if content else Ok(NOTHING))
+        return self._content(missing_ok=True).bind(lambda content: self._decoded(content).map(Some) if content else Ok(NOTHING))
 
     def write(self, value: T, *, overwrite: bool = True, timeout: timedelta = _READER_WAIT) -> Outcome[Path]:
         """Writes the record through one atomic replacement, the JSON and TOML defaults in sorted key order.
@@ -91,7 +86,7 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
         """
         return atomic_write(self.path, self._encoded(value), overwrite=overwrite, timeout=timeout)
 
-    def update(self, change: Callable[[T], Outcome[T]], *, initial: T | None = None, timeout: timedelta = timedelta(seconds=30)) -> Outcome[Update[T]]:
+    def update(self, change: Callable[[T], Outcome[T]], *, initial: T | None = None, timeout: timedelta = LOCK_WAIT) -> Outcome[Update[T]]:
         """Reads the record, changes it and writes it back before another process or thread updates the same file, so no change is lost.
 
         A hidden lock file stays beside the record. The update starts over once a network drive that went away is back,
@@ -107,6 +102,7 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
             Ok(record before and after), the faults of the read, change or write, or a `LOCKED` fault when the wait for other updates ends first.
         """
         started = time.monotonic()
+        lock = self.path.with_name(f".{self.path.name}.lock")
         sent: tuple[bytes, Update[T]] | None = None
 
         def left() -> timedelta:
@@ -134,20 +130,21 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
                     return Ok(refused)
 
         def attempt() -> Outcome[Outcome[Update[T]]]:
-            read, present = (partial(read_bytes, self.path), read_with(Path.stat, self.path)) if initial is None else (self._content, Ok(None))
-            return present.bind(lambda _: with_lock(self.path.with_name(f".{self.path.name}.lock"), lambda: read().bind(changed), timeout=left()))
+            if initial is None and isinstance(present := read_with(Path.stat, self.path), Error):
+                return present
+            return with_lock(lock, lambda: self._content(missing_ok=initial is not None).bind(changed), timeout=left())
 
         return Retrying(
             retry=retry_if_result(_interrupted),
             stop=stop_before_delay(timeout),
-            wait=wait_exponential_jitter(multiplier=0.05, max=1.0, jitter=0.05),
+            wait=wait_exponential_jitter(multiplier=0.05, max=_READER_WAIT, jitter=0.05),
             retry_error_callback=lambda state: state.outcome and state.outcome.result(),
         )(attempt).bind(identity)
 
-    def _content(self) -> Outcome[bytes]:
-        """Reads the file, a missing one as empty. An empty file holds no record, as a claim of the path a crash cut short leaves one."""
-        match read_bytes(self.path):
-            case Error((Fault(cause=FileNotFoundError()),)):
+    def _content(self, *, missing_ok: bool = False) -> Outcome[bytes]:
+        """Reads the file, treating an absent one as empty when the caller accepts missing records."""
+        match read_with(Path.read_bytes, self.path):
+            case Error((Fault(cause=FileNotFoundError()),)) if missing_ok:
                 return Ok(b"")
             case content:
                 return content
@@ -163,11 +160,9 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
         return catch(decode, exception=msgspec.DecodeError)(content).map_error(partial(Fault.of, Reason.INVALID, self.path))
 
     def _encoded(self, value: T) -> bytes:
-        match self.encoder:
-            case None:
-                return (msgspec.toml.encode if self.path.suffix.casefold() == ".toml" else msgspec.json.encode)(value, order="deterministic")
-            case encoder:
-                return encoder(value)
+        if self.encoder is not None:
+            return self.encoder(value)
+        return (msgspec.toml.encode if self.path.suffix.casefold() == ".toml" else msgspec.json.encode)(value, order="deterministic")
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -179,11 +174,6 @@ def read_with[T](read: Callable[[Path], T], path: Path, /) -> Outcome[T]:
     """Runs a reader on a file or folder, once more where an NFS drive reports that another machine replaced the one it had opened, `UNREADABLE` fault for a failed read."""
     attempt = catch(read, exception=OSError)
     return attempt(path).or_else_with(lambda refused: attempt(path) if refused.errno == errno.ESTALE else Error(refused)).map_error(partial(Fault.of, Reason.UNREADABLE, path))
-
-
-def read_bytes(path: Path, /) -> Outcome[bytes]:
-    """Reads a file, `UNREADABLE` fault for a failed read."""
-    return read_with(Path.read_bytes, path)
 
 
 def atomic_write(path: Path, write: bytes | Callable[[Path], Outcome[object]], /, *, overwrite: bool = True, timeout: timedelta = _READER_WAIT) -> Outcome[Path]:
@@ -208,13 +198,13 @@ def _written(path: Path, write: bytes | Callable[[Path], Outcome[object]], place
         _create_folder(path.parent)
         with _hidden_folder(path.parent) as folder:
             stage = Path(folder, path.name)
-            match Ok(stage.write_bytes(write)) if isinstance(write, bytes) else write(stage):
-                case Error() as refused:
-                    return refused
-                case Ok():
-                    _sync_tree(stage)
-                    place(stage, path)
-                    return Ok(path)
+            if isinstance(write, bytes):
+                stage.write_bytes(write)
+            elif isinstance(refused := write(stage), Error):
+                return refused
+            _sync_tree(stage)
+            place(stage, path)
+            return Ok(path)
     except OSError as cause:
         return Error(Fault.of(Reason.UNWRITABLE, path, cause))
 
@@ -225,7 +215,7 @@ def _interrupted(outcome: Outcome[object], /) -> bool:
         case Error((Fault(cause=ConnectionError() | TimeoutError()), *_)) | Error((Fault(reason=Reason.UNWRITABLE, cause=FileExistsError() | FileNotFoundError()), *_)):
             return True
         case Error((Fault(cause=OSError(errno=code)), *_)):
-            return code in _DRIVE_AWAY
+            return code in {errno.EIO, errno.ENXIO, errno.ENODEV, errno.ESTALE, errno.ENOTCONN, errno.EHOSTDOWN, errno.EHOSTUNREACH, errno.ENETDOWN, errno.ENETUNREACH}
         case _:
             return False
 
@@ -249,16 +239,16 @@ def _replace(stage: Path, path: Path, /, *, timeout: timedelta) -> None:
 def _rename(source: Path, target: Path, /, *, timeout: timedelta = _READER_WAIT) -> None:
     """Renames onto a target, tried again while a reader holds it open. A rename that arrived counts as done where a network drive lost the answer."""
     entry = source.lstat()
-    held = retry_if_exception(lambda refused: isinstance(refused, OSError) and refused.errno in _HELD_OPEN)
+    held = retry_if_exception(lambda refused: isinstance(refused, OSError) and refused.errno in {errno.EBUSY, errno.EACCES})
     try:
-        Retrying(retry=held, stop=stop_before_delay(timeout), wait=wait_exponential_jitter(multiplier=0.01, max=0.2, jitter=0.01), reraise=True)(source.replace, target)
+        Retrying(retry=held, stop=stop_before_delay(timeout), wait=wait_random_exponential(multiplier=0.01, max=min(timeout, _READER_WAIT)), reraise=True)(source.replace, target)
     except OSError:
         if not catch(target.lstat, exception=OSError)().map(partial(os.path.samestat, entry)).default_value(value=False):
             raise
 
 
 def _sync_tree(path: Path, /) -> None:
-    seq.iter(_sync)(entry for entry in (path, *path.rglob("*")) if not entry.is_symlink())
+    seq.iter(_sync)(entry for entry in chain((path,), path.rglob("*")) if not entry.is_symlink())
 
 
 def _sync(path: Path, /) -> None:
@@ -270,7 +260,7 @@ def _sync(path: Path, /) -> None:
     try:
         _sync_descriptor(descriptor)
     except OSError as refused:
-        if stat.S_ISREG(kind) or refused.errno not in _NO_FOLDER_SYNC:
+        if stat.S_ISREG(kind) or refused.errno not in {errno.EINVAL, errno.EBADF, errno.ENOTSUP}:
             raise
     finally:
         os.close(descriptor)
@@ -282,7 +272,7 @@ def _sync_descriptor(descriptor: int, /) -> None:
         try:
             fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)
         except OSError as refused:
-            if refused.errno not in _NO_FULL_SYNC:
+            if refused.errno not in {errno.ENOTSUP, errno.ENOTTY, errno.EINVAL}:
                 raise
         else:
             return
@@ -316,7 +306,7 @@ def remove_folder(path: Path, /) -> Outcome[Path]:
     """Removes a folder with everything in it, an absent one already removed. It leaves its path at once, before its files go, and files an earlier removal beside it left when it was cut short go too. One of those that cannot go stays for the next removal."""
 
     def remove(path: Path) -> None:
-        if path.is_dir():
+        if path.is_dir(follow_symlinks=False):
             removed = path.with_name(f"{_REMOVED}{uuid4().hex}")
             _rename(path, removed)
             shutil.rmtree(removed)
@@ -383,17 +373,17 @@ def _claim(create: Callable[[Path], object], release: Callable[[Path], object], 
 
 def _link(source: Path, target: Path, /) -> None:
     """Gives a file a second name at a free path, then takes away the first. A second name that came counts where a network drive lost the answer."""
-    names = source.lstat().st_nlink
+    entry = source.lstat()
     try:
-        if source.is_symlink():
+        if stat.S_ISLNK(entry.st_mode):
             target.symlink_to(source.readlink())
         else:
             target.hardlink_to(source)
     except OSError as refused:
-        if refused.errno in _NO_HARD_LINK:
+        if refused.errno in {errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS, errno.EMLINK}:
             _claim(partial(Path.touch, exist_ok=False), Path.unlink, source, target)
             return
-        if source.lstat().st_nlink == names:
+        if source.lstat().st_nlink <= entry.st_nlink or not os.path.samestat(entry, target.lstat()):
             raise
     with ExitStack() as undo:
         undo.callback(target.unlink)
@@ -404,22 +394,18 @@ def _link(source: Path, target: Path, /) -> None:
 def copy_files(pairs: Iterable[tuple[Path, Path]], /) -> Outcome[tuple[Path, ...]]:
     """Copies whole files in source and target order, merging directories with the destination's permissions."""
 
-    def copy(source: Path, target: Path) -> None:
-        if target.exists() and target.samefile(source):
-            return
-        if source.is_dir():
-            _create_folder(target)
-            seq.iter(lambda child: copy(child, target / child.name))(source.iterdir())
-            return
-        match atomic_write(target, lambda stage: Ok(shutil.copy2(source, stage))):
-            case Error((Fault(cause=OSError() as cause), *_)):
-                raise cause
-            case Error((fault, *_)):
-                raise OSError(str(fault))
-            case Ok():
-                return
+    def copy(source: Path, target: Path) -> Outcome[Path]:
+        try:
+            if target.exists() and target.samefile(source):
+                return Ok(target)
+            if source.is_dir():
+                _create_folder(target)
+                return completed(copy(child, target / child.name) for child in source.iterdir()).map(lambda _: target)
+            return atomic_write(target, lambda stage: Ok(shutil.copy2(source, stage)))
+        except OSError as cause:
+            return Error(Fault.of(Reason.UNWRITABLE, target, cause))
 
-    return accumulated(starmap(lambda source, target: _changed(partial(copy, source), target), sorted(frozenset(pairs))))
+    return accumulated(starmap(copy, sorted(frozenset(pairs))))
 
 
 # --- [PATHS]
@@ -438,4 +424,4 @@ def nearest_folder(path: Path, /) -> Path:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RecordFile", "Update", "atomic_write", "copy_files", "make_folder", "mirror_path", "move", "nearest_folder", "read_bytes", "read_with", "remove_file", "remove_folder"]
+__all__ = ["RecordFile", "Update", "atomic_write", "copy_files", "make_folder", "mirror_path", "move", "nearest_folder", "read_with", "remove_file", "remove_folder"]

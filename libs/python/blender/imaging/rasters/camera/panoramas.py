@@ -35,12 +35,6 @@ class Panorama(Case, frozen=True, kw_only=True):
         return OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Black
 
 
-class Fisheye(Panorama, frozen=True, kw_only=True):
-    """Projection onto centered image circle."""
-
-    field_of_view: Positive = math.pi
-
-
 class Rectilinear(Panorama, frozen=True, kw_only=True):
     """Pinhole projection of a perspective camera."""
 
@@ -54,6 +48,11 @@ class Rectilinear(Panorama, frozen=True, kw_only=True):
         width = 2.0 * math.tan(self.field_of_view / 2.0)
         return width, width / self.aspect
 
+    def plane[V: Elementwise](self, s: V, t: V, /) -> tuple[V, V]:
+        """Returns the position on the shifted frame at unit depth."""
+        width, height = self.sides
+        return (s + (self.shift[0] - 0.5)) * width, (t + (self.shift[1] - 0.5)) * height
+
     def to_image[V: Elementwise, B](self, ray: Ray[V], ns: Namespace[V, B]) -> ImagePoint[V]:
         """Projects rays to frame, zero coverage at and behind camera."""
         x, y, z, coverage = ray
@@ -64,11 +63,11 @@ class Rectilinear(Panorama, frozen=True, kw_only=True):
     def to_ray[V: Elementwise, B](self, point: ImagePoint[V], ns: Namespace[V, B]) -> Ray[V]:
         """Lifts frame positions to unit rays."""
         s, t, coverage = point
-        return (*_normalized(ns, *_lens_plane(self, s, t), -1.0), coverage)
+        return (*_normalized(ns, *self.plane(s, t), -1.0), coverage)
 
     def falloff[V: Elementwise](self, point: ImagePoint[V]) -> V:
         """Returns natural illumination falloff, the fourth power of the chief ray cosine, at frame positions."""
-        across, up = _lens_plane(self, point[0], point[1])
+        across, up = self.plane(point[0], point[1])
         cosine_squared = 1.0 / (across * across + up * up + 1.0)
         return cosine_squared * cosine_squared
 
@@ -185,55 +184,57 @@ class MirrorBall(Panorama, frozen=True, kw_only=True):
         return normal * across * -2.0, normal * up * -2.0, normal * normal * -2.0 + 1.0, ns.where(ns.greater_equal(rest, 0.0), coverage, 0.0)
 
 
-class FisheyeEquidistant(Fisheye, frozen=True, kw_only=True):
-    """Fisheye with radius proportional to view axis angle."""
-
-    def to_image[V: Elementwise, B](self, ray: Ray[V], ns: Namespace[V, B]) -> ImagePoint[V]:
-        """Maps rays to image circle, zero coverage past half field of view."""
-        x, y, z, coverage = ray
-        radial = ns.hypot(x, y)
-        angle, off = ns.atan2(radial, ns.negative(z)), ns.greater(radial, 0.0)
-        reach = angle / self.field_of_view
-        held = ns.where(ns.logical_and(ns.less_equal(angle, self.field_of_view / 2.0), ns.logical_or(off, ns.less(z, 0.0))), coverage, 0.0)
-        return over(ns, x, radial, off) * reach + 0.5, over(ns, y, radial, off) * reach + 0.5, held
-
-    def to_ray[V: Elementwise, B](self, point: ImagePoint[V], ns: Namespace[V, B]) -> Ray[V]:
-        """Lifts positions to unit rays, zero coverage outside image circle."""
-        s, t, coverage = point
-        across, up = s * 2.0 - 1.0, t * 2.0 - 1.0
-        radial = ns.hypot(across, up)
-        angle = radial * (self.field_of_view / 2.0)
-        return _fisheye_ray(across, up, radial, angle, ns.where(ns.less_equal(radial, 1.0), coverage, 0.0), ns)
-
-
-class FisheyeEquisolid(Fisheye, frozen=True, kw_only=True):
-    """Fisheye with equisolid image radius on physical sensor."""
+class Equisolid(msgspec.Struct, frozen=True, kw_only=True):
+    """Physical focal length and sensor dimensions for an equisolid fisheye."""
 
     lens: Positive = 0.0105
     sensor: tuple[Positive, Positive] = (0.036, 0.024)
 
+
+class Fisheye(Panorama, frozen=True, kw_only=True):
+    """Fisheye with equidistant radius by default or an equisolid projection on a physical sensor."""
+
+    field_of_view: Positive = math.pi
+    equisolid: Equisolid | None = None
+
     @property
     def radius(self) -> float:
-        """Image circle radius on sensor at field of view."""
-        return 2.0 * self.lens * math.sin(self.field_of_view / 4.0)
+        """Image circle radius on the sensor or in frame shares."""
+        return 0.5 if self.equisolid is None else 2.0 * self.equisolid.lens * math.sin(self.field_of_view / 4.0)
 
     def to_image[V: Elementwise, B](self, ray: Ray[V], ns: Namespace[V, B]) -> ImagePoint[V]:
-        """Maps rays to sensor, zero coverage outside image circle."""
+        """Projects rays to the sensor, zero coverage outside the image circle."""
         x, y, z, coverage = ray
         radial = ns.hypot(x, y)
-        off = ns.greater(radial, 0.0)
-        reach = ns.sin(ns.atan2(radial, ns.negative(z)) / 2.0) * (2.0 * self.lens)
-        held = ns.where(ns.logical_and(ns.less_equal(reach, self.radius), ns.logical_or(off, ns.less(z, 0.0))), coverage, 0.0)
-        return reach * over(ns, x, radial, off) / self.sensor[0] + 0.5, reach * over(ns, y, radial, off) / self.sensor[1] + 0.5, held
+        angle, off = ns.atan2(radial, ns.negative(z)), ns.greater(radial, 0.0)
+        across, up = over(ns, x, radial, off), over(ns, y, radial, off)
+        match self.equisolid:
+            case None:
+                reach = angle / self.field_of_view
+                s, t, inside = across * reach, up * reach, ns.less_equal(angle, self.field_of_view / 2.0)
+            case Equisolid(lens=lens, sensor=sensor):
+                width, height = sensor
+                reach = ns.sin(angle / 2.0) * (2.0 * lens)
+                s, t, inside = reach * across / width, reach * up / height, ns.less_equal(reach, self.radius)
+        return s + 0.5, t + 0.5, ns.where(ns.logical_and(inside, ns.logical_or(off, ns.less(z, 0.0))), coverage, 0.0)
 
     def to_ray[V: Elementwise, B](self, point: ImagePoint[V], ns: Namespace[V, B]) -> Ray[V]:
-        """Lifts sensor positions to rays, zero coverage outside image circle."""
+        """Lifts positions to unit rays, zero coverage outside the image circle."""
         s, t, coverage = point
-        across, up = (s - 0.5) * self.sensor[0], (t - 0.5) * self.sensor[1]
-        radial = ns.hypot(across, up)
-        outside = ns.greater(radial, self.radius)
-        angle = ns.where(outside, 0.0, ns.asin(ns.minimum(radial / (2.0 * self.lens), 1.0)) * 2.0)
-        return _fisheye_ray(across, up, radial, angle, ns.where(outside, 0.0, coverage), ns)
+        match self.equisolid:
+            case None:
+                x, y = s * 2.0 - 1.0, t * 2.0 - 1.0
+                radius = ns.hypot(x, y)
+                angle, held = radius * (self.field_of_view / 2.0), ns.where(ns.less_equal(radius, 1.0), coverage, 0.0)
+            case Equisolid(lens=lens, sensor=sensor):
+                width, height = sensor
+                x, y = (s - 0.5) * width, (t - 0.5) * height
+                radius = ns.hypot(x, y)
+                outside = ns.greater(radius, self.radius)
+                angle = ns.where(outside, 0.0, ns.asin(ns.minimum(radius / (2.0 * lens), 1.0)) * 2.0)
+                held = ns.where(outside, 0.0, coverage)
+        off, radial = ns.greater(radius, 0.0), ns.sin(angle)
+        return over(ns, x, radius, off) * radial, over(ns, y, radius, off) * radial, ns.negative(ns.cos(angle)), held
 
 
 class Stereographic(Panorama, frozen=True, kw_only=True):
@@ -312,7 +313,7 @@ class Panini(Panorama, frozen=True, kw_only=True):
         return ns.where(ahead, x, 0.0), ns.where(ahead, y, 0.0), ns.where(ahead, z, 0.0), ns.where(ahead, coverage, 0.0)
 
 
-type Panoramas = Rectilinear | Equirectangular | EquiangularCubemapFace | CentralCylindrical | MirrorBall | FisheyeEquidistant | FisheyeEquisolid | Stereographic | Panini
+type Panoramas = Rectilinear | Equirectangular | EquiangularCubemapFace | CentralCylindrical | MirrorBall | Fisheye | Stereographic | Panini
 
 
 class Camera(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -330,7 +331,7 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def to_world(self, screen: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Lifts s, t, and camera-space depth to world points in meters."""
         s, t, depth = numpy.moveaxis(screen[..., :3], -1, 0)
-        across, up = _lens_plane(self.lens, s, t)
+        across, up = self.lens.plane(s, t)
         return self.placement.apply(numpy.stack((across * depth, up * depth, -depth), axis=-1))
 
 
@@ -404,17 +405,6 @@ def shares(aspect: float) -> tuple[float, float]:
     return aspect / greater, 1.0 / greater
 
 
-def _lens_plane[V: Elementwise](lens: Rectilinear, s: V, t: V) -> tuple[V, V]:
-    width, height = lens.sides
-    return (s + (lens.shift[0] - 0.5)) * width, (t + (lens.shift[1] - 0.5)) * height
-
-
-def _fisheye_ray[V: Elementwise, B](x: V, y: V, radius: V, angle: V, coverage: V, ns: Namespace[V, B]) -> Ray[V]:
-    off_axis = ns.greater(radius, 0.0)
-    radial = ns.sin(angle)
-    return over(ns, x, radius, off_axis) * radial, over(ns, y, radius, off_axis) * radial, ns.negative(ns.cos(angle)), coverage
-
-
 def _within_frame[V: Elementwise, B](ns: Namespace[V, B], across: V, up: V) -> B:
     return ns.less_equal(ns.maximum(ns.abs(across), ns.abs(up)), 0.5 + 4.0 * math.ulp(1.0))
 
@@ -465,9 +455,8 @@ __all__ = [
     "CentralCylindrical",
     "EquiangularCubemapFace",
     "Equirectangular",
+    "Equisolid",
     "Fisheye",
-    "FisheyeEquidistant",
-    "FisheyeEquisolid",
     "ImagePoint",
     "MirrorBall",
     "Panini",

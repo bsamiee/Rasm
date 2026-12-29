@@ -21,6 +21,7 @@ from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, I
 from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Finite, Unit
+from rasm.records.iterables import grouped
 from rasm.records.names import words
 from rasm.textures.materials.texture_sets import texture_files, TextureFile, upright
 
@@ -66,9 +67,9 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
         """
 
         def bound(told: Mapping[Path, TextureFile | None], /) -> Outcome[tuple[Self, tuple[Path, ...]]]:
-            groups = {file: tuple(path for path, held in told.items() if held == file) for file in dict.fromkeys(told.values()) if file is not None}
-            rows = accumulated(combined(upright(held[0], file), udim_path(*held)).map(lambda layout, source: (layout, source)) for file, held in groups.items())
-            return rows.map(lambda pairs: (cls(maps=dict(pairs)), tuple(path for path, file in told.items() if file is None)))
+            groups = grouped((file, path) for path, file in told.items())
+            rows = accumulated(combined(upright(held[0], file), udim_path(*held)).outcome for file, held in groups.items() if file is not None)
+            return rows.map(lambda pairs: (cls(maps=dict(pairs)), groups.get(None, ())))
 
         return texture_files(paths, names=names).bind(bound)
 

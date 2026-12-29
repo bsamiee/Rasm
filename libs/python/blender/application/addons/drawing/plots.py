@@ -1,8 +1,7 @@
 """Plots of data over an editor, with grid lines, labels and the point nearest the pointer."""
 
-from collections.abc import Iterator
 from functools import cached_property
-from itertools import chain
+from itertools import product
 from typing import ClassVar
 
 from expression import NOTHING, Option, Some
@@ -62,13 +61,7 @@ class Plot(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @cached_property
     def _rules(self) -> tuple[Geometry, ...]:
-        (left, right), (low, high) = self.x, self.y
-
-        def segments(grid: GridLines) -> Iterator[tuple[float, float]]:
-            yield from chain.from_iterable(((x, low), (x, high)) for x in grid.x)
-            yield from chain.from_iterable(((left, y), (right, y)) for y in grid.y)
-
-        return tuple(Geometry.of("LINES", tuple(segments(grid)), grid.color) for grid in self.grids)
+        return tuple(Geometry.of("LINES", (*product(grid.x, self.y), *((x, y) for y in grid.y for x in self.x)), grid.color) for grid in self.grids)
 
     def bounds(self, canvas: Canvas) -> Rect:
         """Returns where the plot goes in an editor, shrunk in proportion to fit the visible part."""

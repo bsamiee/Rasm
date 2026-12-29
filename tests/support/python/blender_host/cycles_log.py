@@ -1,7 +1,8 @@
 """Render times and device memory from what Cycles logs under `--log cycles,render`."""
 
-from itertools import chain, pairwise
+from collections.abc import Iterator
 import re
+from typing import Self
 
 import msgspec
 
@@ -23,31 +24,26 @@ class CyclesMetrics(msgspec.Struct, frozen=True, kw_only=True):
     render_sample_ns: int | None = None
     render_peak_bytes: int | None = None
 
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def parse_cycles_log(log: str, /) -> tuple[CyclesMetrics, ...]:
-    """Read each view layer Cycles rendered to its end, whose render time is the last message about it."""
-    messages = tuple(_MARGIN.sub("\n", message) for message in _MESSAGE.findall(log))
-    ends = (at for at, message in enumerate(messages, start=1) if message.startswith(_RENDER_TIME))
-    return tuple(chain.from_iterable(_rendered(messages[start:end]) for start, end in pairwise((0, *ends))))
-
-
-def _rendered(messages: tuple[str, ...], /) -> tuple[CyclesMetrics, ...]:
-    """Read one view layer from its last start on, or nothing where it was cancelled or failed."""
-    layer = messages[max((at for at, message in enumerate(messages) if message.startswith("Start rendering: ")), default=0) :]
-    states = tuple(message for message in layer if message.startswith("Fra: "))
-    if "Rendering was canceled." in layer or not all(state.endswith("| Finished") for state in states[-1:]):
-        return ()
-    samples = _SAMPLE_TIME.findall(next((message for message in reversed(layer) if message.startswith("Full path tracing report:")), ""))
-    return (
-        CyclesMetrics(
-            render_ns=round(float(layer[-1].removeprefix(_RENDER_TIME)) * 10**9),
-            render_sample_ns=round(float(samples[-1]) * 10**9) if samples else None,
-            render_peak_bytes=max((int(size) * 2**20 for state in states for size in _DEVICE_MEMORY.findall(state)), default=None),
-        ),
-    )
+    @classmethod
+    def read(cls, log: str, /) -> Iterator[Self]:
+        """Read each completed layer from its last start to its render time, dropping cancelled or failed work."""
+        layer: list[str] = []
+        for match in _MESSAGE.finditer(log):
+            message = _MARGIN.sub("\n", match[1])
+            if message.startswith("Start rendering: "):
+                layer.clear()
+            if not message.startswith(_RENDER_TIME):
+                layer.append(message)
+                continue
+            states = tuple(line for line in layer if line.startswith("Fra: "))
+            if "Rendering was canceled." not in layer and (not states or states[-1].endswith("| Finished")):
+                samples = _SAMPLE_TIME.findall(next((line for line in reversed(layer) if line.startswith("Full path tracing report:")), ""))
+                yield cls(
+                    render_ns=round(float(message.removeprefix(_RENDER_TIME)) * 10**9),
+                    render_sample_ns=round(float(samples[-1]) * 10**9) if samples else None,
+                    render_peak_bytes=max((int(size) * 2**20 for state in states for size in _DEVICE_MEMORY.findall(state)), default=None),
+                )
+            layer.clear()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

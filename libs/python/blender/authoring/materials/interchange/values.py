@@ -37,7 +37,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.interchange.nodes import COMPOSITES, fractal, Operation, OPERATIONS, SETTLED
+from rasm.materials.interchange.nodes import CHANNELS, COMPOSITES, fractal, Operation, OPERATIONS, SETTLED
 from rasm.materials.interchange.trees import (
     carried,
     CARRIERS,
@@ -62,7 +62,7 @@ from rasm.materials.surfaces.inputs import arithmetic, lanes, product, value_or
 from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
 from rasm.nodes.expressions.simplification import simplified, substituted
-from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz, Component, Expr, Input, math, mix, socket_type_of, vector_math, vector_rotate
+from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz, Expr, Input, math, mix, socket_type_of, vector_math, vector_rotate
 from rasm.nodes.geometry.fields import shader_attribute
 from rasm.nodes.settings.images import FileImage
 from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
@@ -79,7 +79,6 @@ SLOPE_GAIN: Final = 16.0
 """Height per texture repeat that `heighttonormal` divides out."""
 CLOSURES: Final = frozenset((BSDF_TYPE_STRING, EDF_TYPE_STRING, VDF_TYPE_STRING, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING, DISPLACEMENT_SHADER_TYPE_STRING))
 """MaterialX types that hold shading in place of a value."""
-_CHANNELS: Final[tuple[Component, ...]] = ("Red", "Green", "Blue")
 SPACES: Final[Mapping[str, str]] = MappingProxyType({
     "srgb_rec709_scene": "srgb_texture",
     REC709_SCENE: "lin_rec709",
@@ -234,16 +233,16 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
         @cache
         def replaced(term: Expr, kind: str, cause: str, /) -> Feed | None:
             """Stands an image or the socket's own value in for a term, which a record keeps as the node it was unless that shows a file."""
-            tap, place = live.taps[term], live.place(term)
-            if (file := frame.baked(tap.source, kind)) is None:
-                stand = None if tap.target.hide_value else typed_value(tap.target)
+            (outlet, inlet), place = live.taps[term], live.place(term)
+            if (file := frame.baked(outlet, kind)) is None:
+                stand = None if inlet.hide_value else typed_value(inlet)
                 held = None if stand is None else constant_operand(stand, kind)
-                frame.told(place, f"its link to {tap.target.name}", cause, TextureReason.OMITTED)
+                frame.told(place, f"its link to {inlet.name}", cause, TextureReason.OMITTED)
             else:
                 source = Stated(file, space="lin_rec709" if kind == "color3" else "")
                 held = node("image", kind if kind in {"float", "color3"} else "vector3", place, file=source, texcoord=chart(""), uaddressmode="clamp", vaddressmode="clamp")
                 stand = Link(held.getName())
-                frame.told(place, tap.source.name, cause, TextureReason.BAKED)
+                frame.told(place, outlet.name, cause, TextureReason.BAKED)
             if term.kind in _HOLDING:
                 written[term.occurrence, str(term.socket)] = stand
             return held
@@ -262,7 +261,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
                     kind = SOCKET_KINDS[expr.socket_type]
                     return node("constant", kind, label, value=constant_operand(settings[OUTPUT_VALUE], kind))
                 case bpy.types.ShaderNodeSeparateColor if settings["mode"] == "HSV":
-                    return node("extract", "float", label, **{"in": node("rgbtohsv", "color3", label, **{"in": value(row[0], "color3")})}, index=_CHANNELS.index(str(expr.socket)))
+                    return node("extract", "float", label, **{"in": node("rgbtohsv", "color3", label, **{"in": value(row[0], "color3")})}, index=CHANNELS.index(str(expr.socket)))
                 case bpy.types.ShaderNodeCombineColor if settings["mode"] == "HSV":
                     given = {f"in{index}": value(term, "float") for index, term in enumerate(row[:3], 1)}
                     return node("hsvtorgb", "color3", label, **{"in": node("combine3", "color3", label, **given)})
@@ -311,7 +310,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
                     pass
             if (operation := next((held for held in OPERATIONS if held.matches(expr)), None)) is None:
                 return defined_node(expr, terms, label)
-            made = node(operation.category, operation.returns, label, **operation.fixed, **{name: value(term, kind) for name, term, kind in operation.read(row)})
+            made = node(operation.category, operation.returns, label, **operation.fixed, **{name: value(term, kind) for (name, kind), term in zip(operation.ports, row, strict=False)})
             gain = 1.0 if frame.scene_meters is None or (operation.category, operation.fixed.get("space")) != ("position", "world") else frame.scene_meters / frame.meters_per_unit
             return made if gain == 1.0 else node("multiply", "vector3", "position_in_units", in1=made, in2=gain)
 
@@ -598,9 +597,19 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Counts the lanes of an input, none for one the node lacks."""
         return component_count(self.kinds.get(name, ""))
 
-    def named(self, /, **ports: str) -> dict[str, Input]:
+    def matches(self, operation: Operation, /) -> bool:
+        """Matches Blender sockets to this node, allowing Vector Math two or three lanes."""
+        vector = operation.kind is bpy.types.ShaderNodeVectorMath
+        return (
+            self.category == operation.category
+            and (self.kind == operation.returns or (vector and operation.returns == "vector3" and component_count(self.kind) in {2, 3}))
+            and all(self.width(name) in {2, 3} if vector and shape == "vector3" else self.width(name) == component_count(shape) for name, shape in operation.ports)
+            and all(self.terms.get(name) == value for name, value in operation.fixed.items())
+        )
+
+    def named(self, /, *names: str, **ports: str) -> dict[str, Input]:
         """Reads the terms a model states as they are, by the names it gives them."""
-        return {term: self.controls[port] for term, port in ports.items()}
+        return {name: self.controls[name] for name in names} | {term: self.controls[port] for term, port in ports.items()}
 
     def told(self, member: str, cause: str, reason: TextureReason = TextureReason.APPROXIMATED, /) -> None:
         """Reports what Blender cannot hold of it."""
@@ -768,7 +777,7 @@ def sampled_image(node: ReadNode, /) -> PortValue:
     texture = image_texture(
         picture, uv_frame("")[0] if coordinates.term is None else coordinates.term, members={"extension": ADDRESS_MODES[across][0], "interpolation": IMAGE_INTERPOLATION[str(node.terms["filtertype"])]}
     )
-    channels = (*(texture[name] for name in _CHANNELS), texture.at("Alpha"))[:width]
+    channels = (*(texture[name] for name in CHANNELS), texture.at("Alpha"))[:width]
     return PortValue(texture, channels) if width > 2 else packed(channels)
 
 
@@ -840,7 +849,7 @@ def noise(node: ReadNode, /) -> PortValue | None:
         return PortValue(raised(made, 0))
     node.told("the colors of its noise", "Its channels after the first follow another pattern")
     colors = made.at("Color", bpy.types.NodeSocketColor)
-    return packed(tuple(raised(colors[channel], index if node.width("amplitude") > 1 else 0) for index, channel in enumerate(_CHANNELS[:size])), color=node.is_colored)
+    return packed(tuple(raised(colors[channel], index if node.width("amplitude") > 1 else 0) for index, channel in enumerate(CHANNELS[:size])), color=node.is_colored)
 
 
 def position(node: ReadNode, /) -> PortValue | None:
@@ -951,28 +960,19 @@ def calculated(node: ReadNode, /) -> PortValue:
             return picked
         case "rgbtohsv", _:
             source = Expr.of(bpy.types.ShaderNodeSeparateColor, terms["in"], members={"mode": "HSV"})
-            return packed(tuple(source.at(name, bpy.types.NodeSocketFloat) for name in _CHANNELS), color=True)
+            return packed(tuple(source.at(name, bpy.types.NodeSocketFloat) for name in CHANNELS), color=True)
         case "hsvtorgb", _:
             return PortValue(Expr.of(bpy.types.ShaderNodeCombineColor, *map(inputs["in"].channel, range(3)), members={"mode": "HSV"}, socket_type=bpy.types.NodeSocketColor))
         case _:
             pass
-    if (row := next((row for row in OPERATIONS if _answers(row, node)), None)) is not None:
-        given = (node.controls[name] for name in row.ports if name in terms)
+    if (row := next(filter(node.matches, OPERATIONS), None)) is not None:
+        given = (node.controls[name] for name, _ in row.ports if name in terms)
         operands = (broadcast(term, bpy.types.NodeSocketVector) if isinstance(term, tuple) and row.returns == "vector3" else term for term in given)
         return PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=SOCKET_TYPES[row.returns]))
     if size < 2:
         raise MaterialXError(category, kind, "Blender has no node like it")
     lanes = ({name: PortValue(held.channel(index)) if node.width(name) > 1 else held for name, held in inputs.items()} for index in range(size))
     return packed(tuple(calculated(replace(node, kind="float", inputs=lane, kinds=dict.fromkeys(lane, "float"))).channel(0) for lane in lanes), color=node.is_colored)
-
-
-def _answers(row: Operation, node: ReadNode, /) -> bool:
-    """Whether a row computes a node and reads its inputs, Vector Math taking two or three channels alike."""
-    loose = {2, 3} if row.kind is bpy.types.ShaderNodeVectorMath else {3}
-    if row.category != node.category or (row.returns != node.kind and not (row.returns == "vector3" and len(loose) > 1 and component_count(node.kind) in loose)):
-        return False
-    wanted = {name: loose if kind == "vector3" else {component_count(kind)} for name, _, kind in row.read(tuple(node.terms.get(name) for name in row.ports))}
-    return all(node.width(name) in counts for name, counts in wanted.items()) and all(node.terms.get(name) == value for name, value in row.fixed.items())
 
 
 def compared(node: ReadNode, /) -> PortValue | None:
@@ -991,13 +991,10 @@ def compared(node: ReadNode, /) -> PortValue | None:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 READERS: Final[Mapping[str, Callable[[ReadNode], PortValue | None]]] = MappingProxyType({
-    "fractal2d": noise,
-    "fractal3d": noise,
+    **dict.fromkeys(("fractal2d", "fractal3d", "noise2d", "noise3d"), noise),
     "geompropvalue": attribute,
     "heighttonormal": height_field,
     "image": sampled_image,
-    "noise2d": noise,
-    "noise3d": noise,
     "normalmap": normal_vector,
     "place2d": placed_2d,
     "position": position,

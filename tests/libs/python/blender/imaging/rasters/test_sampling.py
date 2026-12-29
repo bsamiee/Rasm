@@ -33,7 +33,7 @@ def test_precision_estimate_and_footprints_match_analytic_integrals() -> None:
     assert estimate.replicates is None
     numpy.testing.assert_allclose(estimate.value[..., 0], -5.0, atol=1e-12)
     numpy.testing.assert_allclose(estimate.standard_error[..., 0], 0.0, atol=1e-12)
-    centers = raster.centers
+    centers = raster.grid()
     numpy.testing.assert_allclose(estimate.value[..., 1], 1.5 * centers[..., 0] - 0.5 * centers[..., 1] + 4.0, atol=1e-2)
 
 

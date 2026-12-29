@@ -1,12 +1,9 @@
-"""Linked geometry and a library of another file, for cases that need either."""
+"""Geometry linked to the scene under test."""
 
 from collections.abc import Callable
-from pathlib import Path
 
 import bpy
 import pytest
-
-from rasm.blender_host.plugin import BlendFile
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -25,15 +22,3 @@ def linked(scene: bpy.types.Scene) -> Callable[[bpy.types.Mesh | bpy.types.Curve
         return obj
 
     return place
-
-
-@pytest.fixture
-def detached_library(blend_file: BlendFile) -> Callable[[], Path]:
-    """Save the source library and start a fresh Main database for importing it."""
-
-    def detach() -> Path:
-        blend_file.save()
-        bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
-        return blend_file.path
-
-    return detach

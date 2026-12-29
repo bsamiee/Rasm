@@ -28,7 +28,7 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.color.processors import converted
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.files.buffers import Depth, premultiplied, rgba, unassociated
+from rasm.rasters.files.buffers import Depth, premultiplied, rgba
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Outcome
 from rasm.render.previews.feeds import PictureFeed
@@ -75,12 +75,8 @@ class Proof(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def delivered(formed: ImageFile, space: str) -> Outcome[Self]:
             def stored(plane: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-                match depth:
-                    case Depth.UINT8 | Depth.UINT16:
-                        levels = numpy.float32(2.0**depth.bits - 1.0)
-                        return premultiplied(numpy.rint(numpy.clip(unassociated(plane), 0.0, 1.0) * levels) / levels)
-                    case Depth.HALF | Depth.FLOAT:
-                        return plane
+                codes = depth.coded(plane, straight=False)
+                return plane if codes is plane else premultiplied(codes.astype(numpy.float32) / numpy.float32(2**depth.bits - 1))
 
             def compared(pixels: NDArray[numpy.float32]) -> Self:
                 changed = numpy.asarray((numpy.abs(pixels[..., :3] - formed.pixels[..., :3]) > visible).any(axis=-1), dtype=numpy.bool)
@@ -91,9 +87,6 @@ class Proof(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return file.bind(partial(convert, PyOpenColorIO.ColorSpaceTransform(src=space, dst=formed.colorspace))).map(compared)
 
         return combined(frame.shown(view), DisplayView.encoding(frame.config, display)).bind(delivered)
-
-
-type Delivery = tuple[FrameSource, DisplayView, str, Depth]
 
 
 class SoftProof(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -109,28 +102,24 @@ class SoftProof(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     warning: Color = (1.0, 0.0, 1.0, 0.75)
 
     @cached_property
-    def proofs(self) -> PictureFeed[Place, Delivery, Proof]:
+    def proofs(self) -> PictureFeed[Place, tuple[FrameSource, tuple[DisplayView, str, Depth]], Proof]:
         """Proofs by the picture on screen, where its scene proofs."""
 
-        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, _frame: Frame) -> Outcome[Delivery | None]:
-            def stated(scene: bpy.types.Scene, held: Destination) -> Outcome[Delivery | None]:
+        def asked(addon: Addon, editor: bpy.types.Context) -> Outcome[tuple[DisplayView, str, Depth] | None]:
+            def stated(scene: bpy.types.Scene, held: Destination) -> Outcome[tuple[DisplayView, str, Depth] | None]:
                 if not held.shown:
                     return Ok(None)
                 wanted = Ok(Some((held.display, Depth[held.depth]))) if self.destination is None else self.destination(addon, scene)
 
-                def joined(view: DisplayView, found: Option[tuple[str, Depth]]) -> Delivery:
+                def joined(view: DisplayView, found: Option[tuple[str, Depth]]) -> tuple[DisplayView, str, Depth]:
                     display, depth = found.default_value(("", Depth.UINT8))
-                    return source, view, display or scene.display_settings.display_device, depth
+                    return view, display or scene.display_settings.display_device, depth
 
                 return combined(self.frames.view(editor), wanted).map(joined)
 
             return combined(context_member(editor, bpy.types.Scene), DESTINATION.read(addon, editor)).bind(stated)
 
-        def proofed(addon: Addon, delivery: Delivery) -> Outcome[Proof]:
-            source, view, display, depth = delivery
-            return self.frames.read(addon, source).bind(lambda frame: Proof.of(frame, view, display, depth))
-
-        return self.frames.feed(asked, proofed)
+        return self.frames.projected(asked, lambda frame, delivery: Proof.of(frame, *delivery))
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
@@ -168,7 +157,7 @@ class SoftProof(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         refused = Ok(None) if self.destination is None else scene.bind(partial(self.destination, addon))
         faults = next((held.error for held in (*proof.to_list(), refused, *frame.to_list()) if isinstance(held, Error)), None)
         match place.bind(partial(self.proofs.asked, addon)), proof:
-            case Some((_, _, display, _)), Some(Ok(made)):
+            case Some((_, (_, display, _))), Some(Ok(made)):
                 return (f"{made.share:.1f}% of the picture changes in {display}",)
             case _ if faults is not None:
                 return tuple((fault.message, "ERROR") for fault in faults)

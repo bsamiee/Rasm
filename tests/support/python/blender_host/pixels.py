@@ -11,6 +11,14 @@ import OpenImageIO
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def solid_frame(shape: int | tuple[int, int], /, *color: float) -> NDArray[numpy.float32]:
+    """Fill a square or a (height, width) frame with gray, RGB or RGBA, opaque when alpha is omitted."""
+    size = (shape, shape) if isinstance(shape, int) else shape
+    frame = numpy.empty((*size, 4), dtype=numpy.float32)
+    frame[..., :3], frame[..., 3:] = color[:3], color[3:] or (1.0,)
+    return frame
+
+
 def read_exr(path: Path, /, *, part: int = 0) -> NDArray[numpy.float32]:
     """Read one part of an OpenEXR file, which holds scene-linear values as they are.
 
@@ -40,7 +48,8 @@ def assert_pixels_close(
     assert actual is not expected, f"{label}: an image was compared with itself"
     try:
         assert actual.shape == expected.shape, f"{label}: {actual.shape} pixels against {expected.shape}"
-        assert numpy.isfinite(actual).all(), f"{label}: {numpy.count_nonzero(~numpy.isfinite(actual))} values are not finite"
+        finite = numpy.count_nonzero(numpy.isfinite(actual))
+        assert finite == actual.size, f"{label}: {actual.size - finite} values are not finite"
         numpy.testing.assert_allclose(actual, expected, rtol=rtol, atol=atol, err_msg=label)
     except AssertionError as difference:
         if artifacts is not None:
@@ -52,4 +61,4 @@ def assert_pixels_close(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["assert_pixels_close", "read_exr"]
+__all__ = ["assert_pixels_close", "read_exr", "solid_frame"]

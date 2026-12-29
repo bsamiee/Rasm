@@ -35,7 +35,7 @@ from structlog.dev import ConsoleRenderer
 from structlog.stdlib import add_log_level, BoundLogger, ExtraAdder, LoggerFactory, ProcessorFormatter
 
 from rasm.telemetry.crashes import captured
-from rasm.telemetry.logs import formatter, leveled, logger, PROCESSORS, unhandled
+from rasm.telemetry.logs import leveled, logger, PROCESSORS, unhandled
 from rasm.telemetry.package import service_resource
 from rasm.telemetry.settings import LogSettings
 
@@ -119,13 +119,13 @@ def _providers(
                 log_record_processors=log_record_processors,
             )
         else:
-            trace.set_tracer_provider(TracerProvider(resource=resource))
+            trace.set_tracer_provider(TracerProvider(resource=resource, shutdown_on_exit=False))
     finally:
         if propagate.get_global_textmap() is not propagator:
             stack.callback(propagate.set_global_textmap, propagator)
         if diagnostic.level != level:
             stack.callback(diagnostic.setLevel, level)
-        installed = (read() for read, before in zip(readers, previous, strict=True) if read() is not before)
+        installed = (provider for read, before in zip(readers, previous, strict=True) if (provider := read()) is not before)
         stack.callback(_shutdown, shutdown_timeout, *(provider.shutdown for provider in installed if isinstance(provider, TracerProvider | MeterProvider | LoggerProvider)))
     return export and (bool(exported) or _stated("OTEL_METRICS_EXPORTER") not in {"", "none"} or bool(_stated(OTEL_CONFIG_FILE)))
 
@@ -181,8 +181,9 @@ def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: 
             root.addHandler(handler)
             stack.callback(root.removeHandler, handler)
 
-        entries = settings.handler(sink / f"{service}.log" if isinstance(sink, Path) else sink, service=service, version=version)
-        entries.setFormatter(formatter(service=service, version=version, export=lambda record: None if sdk.filter(record) else get_logger(record.name)))
+        entries = settings.handler(
+            sink / f"{service}.log" if isinstance(sink, Path) else sink, service=service, version=version, export=lambda record: None if sdk.filter(record) else get_logger(record.name)
+        )
         entries.addFilter(lambda record: not sdk.filter(record) or not next(sites[record.name, record.pathname, record.lineno]))
         attach(entries)
         if isinstance(sink, Path) and (stderr := sys.stderr) is not None and stderr.isatty():

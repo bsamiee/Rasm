@@ -5,7 +5,7 @@ from functools import partial
 from typing import Annotated, Literal, Self, TYPE_CHECKING
 
 import bpy
-from expression import Ok, Option, option
+from expression import Ok, Option
 from expression.collections import seq
 import msgspec
 
@@ -13,7 +13,6 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Body, Call, Draw, Flags
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.ids.scopes import Scope
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member, rna_definition
@@ -131,33 +130,46 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
 
     def classed[F: bpy.types.PropertyGroup](self, body: Body[F], base: type[bpy.types.Operator], /) -> Declarations:
         """Derive the operator class that opens the popup."""
+        addon, definition = body.addon, body.definition
+        declared = frozenset(base.__annotations__)
+        flag = self.flag(definition.key)
 
         def draw(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
-            seq.iter(lambda layout: self._drawn(body, layout, operator, context))(option.of_optional(operator.layout).to_list())
+            if (layout := operator.layout) is None:
+                return
+            properties = body.properties(operator)
+            layout.use_property_split = True
+            text = addon.log.to_option(stated(self.message, self._call(addon, operator, context))).default_value("")
+            seq.iter(lambda line: layout.label_multiline(text=line, icon=self.icon))(text.splitlines())
+            if definition.draw is not None:
+                definition.draw(layout, context, properties, addon)
+            else:
+                shown = self.fields if self.fields is not None else (prop.identifier for prop in rna_definition(properties).properties if prop.identifier in declared and not prop.is_hidden)
+                seq.iter(lambda name: layout.prop(properties, name))(shown)
+            if self.suppressible and _declared(addon, flag).is_some():
+                layout.prop(properties, "suppress")
 
         def opened(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[Flags]:
-            return self.opening(self._call(body.addon, operator, context), operator, event)
+            return self.opening(self._call(addon, operator, context), operator, event)
 
         options = (base.bl_options - {"UNDO_GROUPED"}) | {"UNDO"} if self.undo else base.bl_options
         members = {"bl_options": options, **({"draw": draw} if self.message or self.fields is not None or self.suppressible else {})}
         if not self.suppressible:
             return (body.derived(base, {**members, "invoke": body.invoking(opened)}),)
 
-        flag = self.flag(body.definition.key)
-
         def answered(operator: _Suppressing, context: bpy.types.Context, result: OperatorResult) -> OperatorResult:
             """Turns the dialog off once the operator ran with the box ticked."""
             if not operator.suppress or not isinstance(result, Finished):
                 return result
             preferences = context_member(context, bpy.types.Preferences)
-            silenced = _declared(body.addon, flag).map(lambda held: write(held, {flag: False}).bind(lambda _: preferences.bind(lambda owner: write(owner, {"is_dirty": True}))))
+            silenced = _declared(addon, flag).map(lambda held: write(held, {flag: False}).bind(lambda _: preferences.bind(lambda owner: write(owner, {"is_dirty": True}))))
             return msgspec.structs.replace(result, skipped=(*result.skipped, *silenced.bind(lambda written: written.swap().to_option()).default_value(())))
 
         def execute(operator: _Suppressing, context: bpy.types.Context) -> Flags:
             return body.finished(operator, body.performed(operator, context).map(partial(answered, operator, context)))
 
         def asked(operator: _Suppressing, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[Flags]:
-            asking = _declared(body.addon, flag).map(lambda held: bool(getattr(held, flag))).default_value(value=True)
+            asking = _declared(addon, flag).map(lambda held: bool(getattr(held, flag))).default_value(value=True)
             return opened(operator, context, event) if asking else Ok(execute(operator, context))
 
         return (body.derived(base, {**members, "execute": execute, "invoke": body.invoking(asked)}, _Suppressing),)
@@ -165,21 +177,6 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
     @staticmethod
     def _call(addon: Addon, operator: bpy.types.Operator, context: bpy.types.Context, /) -> Call[T]:
         return Call(addon=addon, context=context, properties=Body[T].properties(operator), options=operator.options)
-
-    def _drawn[F: bpy.types.PropertyGroup](self, body: Body[F], layout: bpy.types.UILayout, operator: bpy.types.Operator, context: bpy.types.Context, /) -> None:
-        addon, properties = body.addon, body.properties(operator)
-        layout.use_property_split = True
-        text = addon.log.to_option(stated(self.message, self._call(addon, operator, context))).default_value("")
-        seq.iter(lambda line: layout.label_multiline(text=line, icon=self.icon))(text.splitlines())
-        if (draw := body.definition.draw) is not None:
-            draw(layout, context, properties, addon)
-        else:
-            form = body.definition.form
-            declared = property_definitions(form) if form is not None else {}
-            shown = self.fields if self.fields is not None else (prop.identifier for prop in rna_definition(properties).properties if prop.identifier in declared and not prop.is_hidden)
-            seq.iter(lambda name: layout.prop(properties, name))(shown)
-        if self.suppressible and _declared(addon, self.flag(body.definition.key)).is_some():
-            layout.prop(properties, "suppress")
 
 
 class ScopeForm(bpy.types.PropertyGroup):
@@ -189,11 +186,12 @@ class ScopeForm(bpy.types.PropertyGroup):
     """
 
     @staticmethod
-    def choice(default: type[Scope]) -> bpy.props._PropertyDeferred:
+    def choice(default: type[Scope] | None = None) -> bpy.props._PropertyDeferred:
         """Return the scope setting with its first choice."""
-        return bpy.props.EnumProperty(name="Scope", description="Owners the operator reaches", items=enum_items(Scope), default=default.__struct_config__.tag)
+        items = enum_items(Scope)
+        return bpy.props.EnumProperty(name="Scope", description="Owners the operator reaches", items=items, default=items[0][0] if default is None else default.__struct_config__.tag)
 
-    scope: Annotated[str, bpy.props.EnumProperty(name="Scope", description="Owners the operator reaches", items=enum_items(Scope))]
+    scope: Annotated[str, choice()]
     collection: Annotated[str, bpy.props.StringProperty(name="Collection", description="Collection whose objects a collection scope reaches")]
 
     @staticmethod

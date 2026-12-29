@@ -8,7 +8,6 @@ from typing import Annotated, Final, Literal
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
-from mathutils import Matrix
 import msgspec
 import numpy
 import PyOpenColorIO
@@ -43,10 +42,10 @@ from rasm.image_data.color import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings
-from rasm.lighting_design.references.setups import DISTRIBUTIONS, fitted_lighting, GELS
+from rasm.lighting_design.references import DISTRIBUTIONS, GELS, ReferenceLighting
 from rasm.lighting_design.rigs.emitters import Light
 from rasm.lighting_design.rigs.placement import Matched, Rig
-from rasm.lighting_design.rigs.stated import read_rig, RIGS, StatedRig
+from rasm.lighting_design.rigs.stated import RIGS, StatedRig
 from rasm.lights.emitters import eevee_omissions
 from rasm.lights.placement import match_rig, place_rig, remove_rig, RIG_EMPTY, rig_frame, RIG_OWNERSHIPS, RigAxes, RigFocus, StandingRig
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
@@ -82,6 +81,24 @@ class RigState(msgspec.Struct, frozen=True, kw_only=True):
 
     rig: Rig | Matched = Rig()
     reference: StatedRig = RIGS["Softbox"]
+
+    @staticmethod
+    def store(addon: Addon, /) -> "RecordProperty[RigState]":
+        """Returns the property a rig keeps its settings in."""
+        return RecordProperty.of(addon.manifest.id, "rig_state", msgspec.msgpack.Decoder(RigState))
+
+    @classmethod
+    def read(cls, addon: Addon, holder: bpy.types.Object, /) -> "Outcome[RigState]":
+        """Reads saved settings or the initial state of a new rig."""
+        return cls.store(addon).read(holder).map(lambda found: found.default_with(cls))
+
+    def resolved(self, reference: bpy.types.Image | None, /) -> Outcome[Rig]:
+        """Returns the stated lamps or those a matched rig takes from its reference image."""
+        match self.rig:
+            case Rig() as stated:
+                return Ok(stated)
+            case Matched() as matched:
+                return present("Matched rig", "reference image", reference).bind(partial(match_rig, matched))
 
 
 class RigPick(bpy.types.PropertyGroup):
@@ -172,32 +189,14 @@ def rig_target(addon: Addon, item: bpy.types.Object) -> Outcome[bpy.types.Object
     return RIG_EMPTY.tag(addon.manifest.id, item).map(lambda mark: typed(bpy.types.Object, f"{item!r}.target", mark.source)).default_value(Ok(item))
 
 
-def active_rig(view_layer: bpy.types.ViewLayer, addon: Addon) -> Outcome[bpy.types.Object]:
+def active_rig(addon: Addon, context: bpy.types.Context) -> Outcome[bpy.types.Object]:
     """Find the active rig or the one serving the current object."""
-    return active_object(view_layer).map(
-        lambda item: RIG_EMPTY.tag(addon.manifest.id, item).map(lambda _: item).or_else_with(lambda: RIG_EMPTY.find(addon.manifest.id, source=item)).default_value(item)
+    namespace = addon.manifest.id
+    return (
+        context_member(context, bpy.types.ViewLayer)
+        .bind(active_object)
+        .map(lambda item: item if RIG_EMPTY.tag(namespace, item).is_some() else RIG_EMPTY.find(namespace, source=item).default_value(item))
     )
-
-
-def rig_store(addon: Addon) -> RecordProperty[RigState]:
-    """Returns the property a rig keeps its settings in."""
-    return RecordProperty.of(addon.manifest.id, "rig_state", msgspec.msgpack.Decoder(RigState))
-
-
-def rig_state(addon: Addon, holder: bpy.types.Object) -> Outcome[RigState]:
-    """Reads the settings a rig keeps, the default ones where it keeps none."""
-    return rig_store(addon).read(holder).map(lambda found: found.default_with(RigState))
-
-
-def stated_rig(state: RigState, reference: bpy.types.Image | None) -> Outcome[Rig]:
-    """Returns the lamps a rig states, or those a matched rig takes from its reference image."""
-    match state.rig, reference:
-        case Rig() as stated, _:
-            return Ok(stated)
-        case Matched() as matched, bpy.types.Image():
-            return match_rig(matched, reference)
-        case _:
-            return Error(Fault.of(Reason.ABSENT, "Matched rig", member="reference image"))
 
 
 # --- [PLACEMENT]
@@ -212,26 +211,21 @@ def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Obj
         members = (target, *descendants(target, layer))
         view = region.view_rotation if isinstance(region, bpy.types.RegionView3D) else None
 
-        def frame(rig: Rig, depsgraph: bpy.types.Depsgraph) -> Outcome[tuple[Matrix, float]]:
-            return rig_frame(depsgraph, members, target=target, focus=RigFocus(setup.focus), bone=setup.bone, axes=RigAxes(setup.axes), upright=rig.outdoors, view=view)
-
-        def stand(rig: Rig, at: tuple[Matrix, float]) -> Outcome[StandingRig]:
-            pose, radius = at
-            return place_rig(scene, rig, namespace=namespace, target=target, radius=radius, pose=pose, receivers=members if setup.linked else None, center=existing.to_optional(), scope=rollback)
-
         def keep(standing: StandingRig) -> Outcome[tuple[bpy.types.Object, ...]]:
             if existing.is_some():
                 return Ok(standing.lights)
             copied = Snapshot.capture(setup).bind(lambda values: values.apply(attached.struct(standing.center)).outcome)
-            return copied.bind(lambda _: rig_store(addon).write(standing.center, state)).map(lambda _: standing.lights)
+            return copied.bind(lambda _: RigState.store(addon).write(standing.center, state)).map(lambda _: standing.lights)
 
         def lit(rig: Rig, depsgraph: bpy.types.Depsgraph) -> Outcome[tuple[tuple[bpy.types.Object, Light], ...]]:
-            return frame(rig, depsgraph).bind(partial(stand, rig)).bind(keep).map(lambda lights: tuple(zip(lights, rig.lights, strict=True)))
+            frame = rig_frame(depsgraph, members, target=target, focus=RigFocus(setup.focus), bone=setup.bone, axes=RigAxes(setup.axes), upright=rig.outdoors, view=view)
+            stand = partial(place_rig, scene, rig, namespace=namespace, target=target, receivers=members if setup.linked else None, center=existing.to_optional(), scope=rollback)
+            return frame.bind(lambda at: stand(pose=at[0], radius=at[1])).bind(keep).map(lambda lights: tuple(zip(lights, rig.lights, strict=True)))
 
-        return combined(stated_rig(state, setup.reference).map(lambda rig: rig.turned(0.0, side=-1 if setup.mirrored else 1)), evaluated_depsgraph(layer)).bind(lit)
+        return combined(state.resolved(setup.reference).map(lambda rig: rig.turned(0.0, side=-1 if setup.mirrored else 1)), evaluated_depsgraph(layer)).bind(lit)
 
     with ExitStack() as rollback:
-        return commit(combined(context_member(context, bpy.types.Scene), context_member(context, bpy.types.ViewLayer), RIG_SETTINGS.bound(addon), rig_state(addon, source)).bind(place), rollback)
+        return commit(combined(context_member(context, bpy.types.Scene), context_member(context, bpy.types.ViewLayer), RIG_SETTINGS.bound(addon), RigState.read(addon, source)).bind(place), rollback)
 
 
 def refresh_rig(rig: IdReference[bpy.types.Object], addon: Addon) -> Outcome[Option[str]]:
@@ -257,8 +251,8 @@ def refresh_rig(rig: IdReference[bpy.types.Object], addon: Addon) -> Outcome[Opt
 
 def change_rig(addon: Addon, context: bpy.types.Context, change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Finished]:
     """Writes the state a change derives from the resolved rig's setup and state."""
-    found = context_member(context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, addon))
-    changed = found.bind(lambda rig: combined(RIG_SETTINGS.read(addon, rig), rig_state(addon, rig)).bind(partial(change, rig)).bind(lambda state: rig_store(addon).write(rig, state)))
+    found = active_rig(addon, context)
+    changed = found.bind(lambda rig: combined(RIG_SETTINGS.read(addon, rig), RigState.read(addon, rig)).bind(partial(change, rig)).bind(lambda state: RigState.store(addon).write(rig, state)))
     return changed.map(lambda _: Finished())
 
 
@@ -290,12 +284,12 @@ def write_reference(addon: Addon, context: bpy.types.Context, lighting: Callable
 def read_photograph(image: bpy.types.Image | None, lamps: int) -> Outcome[StatedRig]:
     """Finds the rig with the light of the picture a rig reads."""
     read = present("Rig", "reference image", image).bind(lambda held: read_image(held, PyOpenColorIO.GetCurrentConfig(), working=REC709_SCENE))
-    return read.bind(lambda file: fitted_lighting(file.rgba(), lamps=lamps)).map(StatedRig.of)
+    return read.bind(lambda file: ReferenceLighting.fitted(file.rgba(), lamps=lamps)).map(StatedRig.of)
 
 
 def active_reference(addon: Addon, context: bpy.types.Context) -> Outcome[StatedRig]:
     """Reads the rig whose light the reference of the resolved rig shows."""
-    return context_member(context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, addon)).bind(lambda rig: rig_state(addon, rig)).map(lambda state: state.reference)
+    return active_rig(addon, context).bind(lambda rig: RigState.read(addon, rig)).map(lambda state: state.reference)
 
 
 # --- [COMMANDS]
@@ -312,7 +306,7 @@ def rig_place(call: Call) -> Outcome[Finished]:
 
     def placed(target: bpy.types.Object) -> Outcome[Finished]:
         existing = RIG_EMPTY.find(call.addon.manifest.id, source=target)
-        store, holder = rig_store(call.addon), existing.default_value(target)
+        store, holder = RigState.store(call.addon), existing.default_value(target)
         readable = store.read(holder).is_ok()
         notes = () if readable else (("WARNING", "The settings of the rig could not be read, so it starts from the default ones"),)
         return (
@@ -334,14 +328,14 @@ def rig_pick(call: Call[RigPick]) -> Outcome[Finished]:
 @Operator.of()
 def rig_arrange(call: Call) -> Outcome[Finished]:
     """Replaces the resolved rig's match to its reference with the lamps the match gives."""
-    return change_rig(call.addon, call.context, lambda _rig, setup, state: stated_rig(state, setup.reference).map(lambda rig: msgspec.structs.replace(state, rig=rig)))
+    return change_rig(call.addon, call.context, lambda _rig, setup, state: state.resolved(setup.reference).map(lambda rig: msgspec.structs.replace(state, rig=rig)))
 
 
 @Operator.of()
 def rig_remove(call: Call) -> Outcome[Finished]:
     """Removes the resolved rig's lights, empty, and collection."""
     namespace = call.addon.manifest.id
-    found = context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, call.addon))
+    found = active_rig(call.addon, call.context)
     owned = found.filter_with(lambda rig: RIG_EMPTY.tag(namespace, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=RIG_EMPTY.key))
     removed = combined(owned, context_member(call.context, bpy.types.Scene)).bind(lambda rig, scene: remove_rig(scene, namespace=namespace, center=rig))
     purged = removed.bind(lambda count: REFERENCE_IMAGE.remove(namespace, unused=True).map(lambda more: count + more))
@@ -381,7 +375,7 @@ def rig_reference_apply(call: Call) -> Outcome[Finished]:
 RIG_SETTINGS: Final[Attachment[RigSetup]] = Attachment(key="rig", form=RigSetup, owner=bpy.types.Object, update=reconciling(bpy.types.Object, refresh_rig))
 
 REFERENCE_SETUPS: Final = PresetList(
-    preset=Preset(key="reference_lighting", decoder=lambda path: read_rig(path).map(lambda named: named[1]), stock=RIGS),
+    preset=Preset(key="reference_lighting", decoder=lambda path: StatedRig.read(path).map(lambda named: named[1]), stock=RIGS),
     current=active_reference,
     apply=lambda addon, context, lighting: write_reference(addon, context, lambda _setup, _state: Ok(lighting)),
 )
@@ -389,4 +383,4 @@ REFERENCE_SETUPS: Final = PresetList(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["REFERENCE_IMAGE", "REFERENCE_SETUPS", "RIG_SETTINGS", "LightRig", "RigState", "rig_state"]
+__all__ = ["REFERENCE_IMAGE", "REFERENCE_SETUPS", "RIG_SETTINGS", "LightRig", "RigState"]

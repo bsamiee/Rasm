@@ -10,7 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.mahak.rendering.drawings import MapSetDrawing, Report
+from rasm.mahak.rendering.drawings import Report
 from rasm.mahak.rendering.meshes import Extent, GRID_CELLS, specimen_mesh, SurfaceMesh
 from rasm.mahak.views.regions import SurfaceRegion
 from rasm.mahak.views.shots import Channel, Form
@@ -146,7 +146,7 @@ def procedural_surface(evaluator: SurfaceLibrary | Program, region: SurfaceRegio
         back=back,
         shape=region.texels,
         covered=region.size,
-        plots={Channel.COLOR: "color", Channel.ROUGHNESS: "joined_roughness", Channel.HEIGHT: "coat_height"},
+        plots={channel: channel.procedural for channel in Channel},
         baked=bake,
         coarse=rough,
         report=lambda maps, limits: Report(faults=tuple(_surface_faults(maps, tuple(limits))), motion=measure_motion() if first.is_clip and first.index in {None, 0} else {}),
@@ -168,7 +168,7 @@ def mapped_surface(files: Iterable[Path], spans: tuple[float, float, float], /, 
         shape=(columns, rows),
         covered=(across, down),
         tiled=tiled,
-        plots={channel: name for channel, name in MapSetDrawing.plots if name in maps.values},
+        plots={channel: channel.texture for channel in Channel if channel.texture in maps.values},
         baked=lambda area, _: maps.window(area),
         coarse=sample_coarse,
     )

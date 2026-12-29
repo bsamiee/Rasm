@@ -16,8 +16,7 @@ from refurb_taraz.symbols import classed, fullname, typed
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _CONSUMED = (*MATERIALIZED, "set(source)", "{*source}", "frozenset(source)", "collections.deque(source)", "collections.deque(source, maxlen=size)")
-_OUTCOMES = frozenset(map(fullname, (expression.Some, expression.Nothing, expression.Ok, expression.Error)))
-_ABSENT = fullname(expression.Nothing)
+_OUTCOMES = frozenset(map(fullname, (expression.Some, expression.Ok, expression.Error)))
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
@@ -62,16 +61,7 @@ class ErrorDiscardedIteration(Rule):
             for found, value in discarded
             for source in (captured(value, *_CONSUMED),)
             for kind in (typed(value),)
-            for kinds in (
-                frozenset(
-                    outcome
-                    for member in (map(get_proper_type, flatten_nested_unions([kind])) if isinstance(kind, Type) else ())
-                    if isinstance(member, Instance)
-                    for outcome in _OUTCOMES
-                    if member.type.has_base(outcome)
-                ),
-            )
-            for held in (bool(kinds - {_ABSENT}),)
+            for held in (isinstance(kind, Type) and any(isinstance(member, Instance) and any(map(member.type.has_base, _OUTCOMES)) for member in map(get_proper_type, flatten_nested_unions([kind]))),)
             if held
             or isinstance(value, ConditionalExpr | ListComprehension | SetComprehension | DictionaryComprehension)
             or (isinstance(value, OpExpr) and value.op in {"and", "or"})

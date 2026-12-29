@@ -19,11 +19,12 @@ from rasm.mahak.subjects.captures import Capture, CAPTURE_MANIFEST, Entry, load_
 from rasm.mahak.subjects.designs import DESIGN_STAGES, MaterialDesign
 from rasm.mahak.subjects.maps import recognize_maps, SOURCE_MANIFEST
 from rasm.mahak.subjects.sources import Lookup, Place, portable_path, Provenance, Subject
+from rasm.mahak.views.frames import Side
 from rasm.records.faults import converted_value, Fault, Faults, keyed, named, Outcome, Reason
-from rasm.records.files import read_bytes
+from rasm.records.files import read_with
 from rasm.records.iterables import grouped
 from rasm.records.structs import layered
-from rasm.textures.materials.designs import Design, Variant
+from rasm.textures.materials.designs import Design, Reference
 from rasm.textures.materials.library import MaterialLibrary
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -65,6 +66,30 @@ class Catalog(Lookup, frozen=True, kw_only=True):
             case several:
                 return Error(Fault.of(Reason.OUTSIDE, word, f"{len(several)} subjects", member="one subject"))
 
+    def sides(self, subject: Subject, reference: str | None, /) -> Outcome[tuple[Medium, Mapping[Side, Subject]]]:
+        """Resolve a candidate and its optional reference under one shared medium."""
+        near = copy.replace(self, medium=subject.medium, width=subject.width or self.width)
+        beside: Outcome[Subject | None]
+        match reference, subject.reference:
+            case str(word), _:
+                beside = near.resolve(word)
+            case None, "":
+                beside = Ok(None)
+            case None, word:
+                beside = copy.replace(near, folder=subject.folder).resolve(word).map_error(partial(scope_faults, subject.name))
+
+        def paired(other: Subject | None, /) -> Outcome[tuple[Medium, Mapping[Side, Subject]]]:
+            shared = subject.medium or (None if other is None else other.medium)
+            if shared is None:
+                asked = "; ".join(f"`{medium}` for {medium.lead.removeprefix('Judge ').partition(',')[0].rstrip('.')}" for medium in Medium)
+                return Error(Fault.of(Reason.UNMET, subject.name, f"Name what both are graded as: {asked}", member="--medium"))
+            if other is not None and other.medium not in {None, shared}:
+                return Error(Fault.of(Reason.INVALID, subject.name, f"It is a {shared} and its reference a {other.medium}"))
+            candidate = Ok(subject) if subject.medium is shared else copy.replace(self, medium=shared).resolve(subject.word)
+            return candidate.map(lambda own: (shared, {Side.CANDIDATE: own} if other is None else {Side.CANDIDATE: own, Side.REFERENCE: other}))
+
+        return beside.bind(paired)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -74,7 +99,7 @@ def _recognize(catalog: Catalog, place: Place, /) -> tuple[Outcome[Subject], ...
         return (_material(copy.replace(catalog, folder=place.path.parent), place.path, place).map(lambda subject: copy.replace(subject, name=place.path.stem)),)
     manifests = (path for path in (place.path, place.path / COMPARISON_LIST, place.path / CAPTURE_MANIFEST) if path.is_file() and not media_files((path,)))
     if (path := next(manifests, None)) is not None:
-        return _entries(catalog, read_bytes(path), copy.replace(place, path=path))
+        return _entries(catalog, read_with(Path.read_bytes, path), copy.replace(place, path=path))
     if media := media_files(place.files):
         if place.path.is_dir():
             return recognize_maps(catalog, place, media) or (load_captures(catalog, place, (Capture(),)),)
@@ -161,11 +186,9 @@ def _material(catalog: Catalog, document: Path | Mapping[str, object], place: Pl
     def load_variant(library: MaterialLibrary, name: str, /) -> Outcome[tuple[str, Design]]:
         own = variants.get(name, document)
         read = Design.read(library, own, folder=catalog.folder)
-        selected: dict[str, str] = {}
-        if name:
-            read, selected = read.bind(lambda design: design.edited({"": Variant(name)})), {"variant": name}
-        written = own.name if isinstance(own, Path) else msgspec.json.encode({**own, **selected}).decode()
-        return read.map(lambda design: (written, design))
+        chosen = read.bind(lambda design: design.edited({"": Reference("variant", name)})) if name else read
+        written = own.name if isinstance(own, Path) else msgspec.json.encode({**own, **({"variant": name} if name else {})}).decode()
+        return chosen.map(lambda design: (written, design))
 
     names = {name: name for name in variants} if variants and not place.said else {"": place.said}
     pieces = catalog.materials().bind(lambda library: keyed((title, load_variant(library, name)) for title, name in names.items()))

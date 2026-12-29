@@ -1,7 +1,7 @@
 """`rasm.fonts.sources.outlines`: what a build and its checks measure and redraw on the curves of a real Naskh, each round on outlines with nothing measured yet."""
 
 from functools import reduce
-from itertools import chain, pairwise, starmap
+from itertools import pairwise, starmap
 import math
 
 import msgspec
@@ -69,7 +69,7 @@ def test_outline_union(benchmark: BenchmarkFixture, lines: tuple[tuple[Outline, 
 
     edges = tuple(edge for outline in benchmark(run) if (box := outline.bounds) is not None for edge in msgspec.structs.astuple(box))
     extents = (reduce(Box.__or__, (box for outline in line if (box := outline.bounds) is not None)) for line in lines)
-    assert edges == pytest.approx(tuple(chain.from_iterable(map(msgspec.structs.astuple, extents))), abs=0.5)
+    assert edges == pytest.approx(tuple(*msgspec.structs.astuple(box) for box in extents), abs=0.5)
     benchmark.extra_info |= {"digest": _digest(edges), **counted(run, calls=2), **traced(run)}
 
 
@@ -87,7 +87,7 @@ def test_outline_groups(benchmark: BenchmarkFixture, naskh: OpenTypeFont) -> Non
 
 def test_outline_gap(benchmark: BenchmarkFixture, lines: tuple[tuple[Outline, ...], ...]) -> None:
     """Measures the gap between neighbors on each line, no less than their extents leave and no deeper than half of what these share."""
-    pairs = tuple(chain.from_iterable(map(pairwise, lines)))
+    pairs = tuple(*pairwise(line) for line in lines)
 
     def run() -> tuple[float, ...]:
         return tuple(starmap(Outline.gap, map(_fresh, pairs)))

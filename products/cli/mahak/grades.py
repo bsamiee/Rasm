@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 import copy
 from datetime import datetime
+from enum import auto, StrEnum
 from functools import cached_property
 from itertools import chain, combinations, starmap
 import math
@@ -20,23 +21,21 @@ from scipy import stats
 from rasm.mahak.comparisons import Compared, Comparison, Role
 from rasm.mahak.judging.judges import Judgment
 from rasm.mahak.judging.questions import active_messages, Defect, Difference, rubric_digest
-from rasm.mahak.rubric.attributes import Attribute, Discrimination, HALF_STEP_LIMIT
+from rasm.mahak.rubric.attributes import Attribute, ATTRIBUTE_FLOOR, Discrimination, HALF_STEP_LIMIT, PASS_GRADE
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import ImageCodes, read_frame
+from rasm.mahak.subjects.captures import ImageCodes
 from rasm.mahak.subjects.sources import Anchor, Provenance
 from rasm.mahak.views.frames import Factor, Frame, Side
 from rasm.mahak.views.matching import CLIP_RUN, format_attributes
 from rasm.mahak.views.shots import CROP_SIZE
 from rasm.rasters.files.images import write_codes
-from rasm.records.faults import accumulated, completed, Outcome
+from rasm.records.faults import accumulated, Outcome
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
-from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_PASS_GRADE: Final = 9.5
 _CONFIDENCE: Final = 0.95
 _MIN_PREFERENCE_SHARE: Final = 0.75
 
@@ -101,8 +100,8 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             model=model,
             originals=frozenset(anchor.original for anchor, _ in rated),
             attributes=frozenset(item for _, given in rated for item in given),
-            kept=_Share.from_specimens([score >= _PASS_GRADE for anchor, score in ladder if anchor.difference == 0.0] for ladder in ladders),
-            withheld=_Share.from_specimens([score < _PASS_GRADE for anchor, score in ladder if anchor.difference >= 4.0] for ladder in ladders),
+            kept=_Share.from_specimens([score >= PASS_GRADE for anchor, score in ladder if anchor.difference == 0.0] for ladder in ladders),
+            withheld=_Share.from_specimens([score < PASS_GRADE for anchor, score in ladder if anchor.difference >= 4.0] for ladder in ladders),
             ordered=_Share.from_specimens(
                 [((finer > coarser) + (finer >= coarser)) / 2.0 for (less, finer), (more, coarser) in combinations(ladder, 2) if less.loss == more.loss and more.difference - less.difference >= 1.0]
                 for ladder in ladders
@@ -113,7 +112,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def _doubts(self) -> tuple[str, ...]:
-        claims = ((self.kept, f"gives untouched originals {_PASS_GRADE:g}"), (self.withheld, f"withholds {_PASS_GRADE:g} from a plain loss"), (self.ordered, "puts losses in the order of their size"))
+        claims = ((self.kept, f"gives untouched originals {PASS_GRADE:g}"), (self.withheld, f"withholds {PASS_GRADE:g} from a plain loss"), (self.ordered, "puts losses in the order of their size"))
         return active_messages((share.lower_bound <= 0.5, f"{claim} in only {share}") for share, claim in claims)
 
     @cached_property
@@ -162,13 +161,11 @@ class _Finding(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         return f"{', '.join((held.attribute.label, defect.severity, *size.to_list(), blind))}: {loss}\n    {place} x {x:.0f} y {y:.0f} of {self.source}"
 
 
-class _State(FieldEnum):
-    UNUSABLE = "unusable", "unusable"
-    CAPPED = "capped", "capped"
-    PROVISIONAL = "provisional", "still needs"
-    OPEN = "open", "open"
-
-    lead: str
+class _State(StrEnum):
+    UNUSABLE = auto()
+    CAPPED = auto()
+    PROVISIONAL = auto()
+    OPEN = auto()
 
 
 class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
@@ -246,7 +243,7 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
             (own.of, f"wanted in {own}, {_contest_summary(self, self.wanted)}"),
             *((True, str(finding)) for finding in self.findings[:1]),
             (len(self.findings) > 1, f"{len(self.findings) - 1} more in {self.folder}/defects"),
-            *((True, f"{state.lead}: {reason}") for state in _State for reason in self.reasons.get(state, ())),
+            *((True, f"{'still needs' if state is _State.PROVISIONAL else state}: {reason}") for state in _State for reason in self.reasons.get(state, ())),
         )
         return "\n  ".join(active_messages(rows))
 
@@ -260,19 +257,24 @@ class _ListedGrade(Grade, frozen=True, kw_only=True, omit_defaults=True):
 # --- [DECISION]
 
 
-class Decision(msgspec.Struct, frozen=True, kw_only=True):
+class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """One decision shares its judge selection, scores and margin across all verdict rules."""
 
     comparison: Comparison
     judges: Mapping[str, Judgment]
+    counted: Mapping[str, Judgment]
     history: tuple[Grade, ...] = ()
+    excluded: Mapping[str, str] = {}
+    calibrations: Mapping[str, Calibration] = {}
+    gaps: Mapping[str, tuple[str, ...]] = {}
+    doubted: frozenset[str] = frozenset()
 
-    def grade(self, at: datetime, /) -> Grade:
-        """An anchor measures all complete judgments. Only a candidate can earn a pass."""
-        comparison, judges = self.comparison, self.judges
+    @classmethod
+    def of(cls, comparison: Comparison, judges: Mapping[str, Judgment], history: tuple[Grade, ...] = (), /) -> Self:
+        """Anchors count all complete judgments. Candidates use settled judges when enough qualify."""
         complete = {name: judgment for name, judgment in judges.items() if not judgment.lacking}
         if comparison.anchor is not None:
-            return _Panel(comparison=comparison, judges=judges, counted=complete).verdict(at, samples=frozenset(frame.source for frame in comparison.frames))
+            return cls(comparison=comparison, judges=judges, counted=complete)
         seated = tuple(complete.items())
         shown = Counter(pair.role for pair in comparison.pairs)
         doubted = frozenset.intersection(*(judgment.invented for judgment in complete.values())) if len(complete) > 1 else frozenset[str]()
@@ -284,22 +286,15 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True):
             yield invented, f"saw a made picture in {invented} of {shown[Role.REFERENCE]} pairs of real ones"
 
         excluded = {judge: "; ".join(reasons) for nth, (judge, judgment) in enumerate(seated) if (reasons := active_messages(check_controls(nth, judgment)))}
-        scales = self._scales()
-        eligible = tuple(name for name in complete if name not in excluded)
-        missing = dict.fromkeys(eligible, (f"has no settled scale for {comparison.medium}",))
-        gaps = {**missing, **{name: scales[name].gaps_for(complete[name]) for name in eligible if name in scales}}
+        scales = cls._scales(comparison, judges, history)
+        missing = (f"has no settled scale for {comparison.medium}",)
+        gaps = {name: scales[name].gaps_for(judgment) if name in scales else missing for name, judgment in seated if name not in excluded}
         settled = tuple(judge for judge, causes in gaps.items() if not causes)
-        counted = {judge: judges[judge] for judge in (settled if len(settled) >= comparison.medium.judges else eligible)}
-        panel = _Panel(comparison=comparison, judges=judges, counted=counted, excluded=excluded, calibrations=scales, gaps=gaps, doubted=doubted)
-        grade = panel.verdict(at, claims=chain(panel.requirements(), self._history_constraints()))
-        complete_scale = grade.attributes.keys() == set(Attribute) and min(grade.attributes.values()) >= 9.3
-        stands = not any(said for state, said in grade.reasons.items() if state is not _State.OPEN)
-        passed = stands and complete_scale and option.of_optional(grade.overall).default_value(0.0) >= _PASS_GRADE
-        return copy.replace(grade, passed=passed, findings=panel.findings(grade.attributes))
+        counted = {judge: judges[judge] for judge in (settled if len(settled) >= comparison.medium.judges else gaps)}
+        return cls(comparison=comparison, judges=judges, counted=counted, history=history, excluded=excluded, calibrations=scales, gaps=gaps, doubted=doubted)
 
-    def _scales(self) -> Mapping[str, Calibration]:
-        own, judges, history = self.comparison, self.judges, self.history
-
+    @staticmethod
+    def _scales(own: Comparison, judges: Mapping[str, Judgment], history: tuple[Grade, ...], /) -> Mapping[str, Calibration]:
         def specimen_tokens(*texts: str) -> frozenset[str]:
             link, said = r"\w+://[^\s,]+", tuple(text.strip().casefold() for text in texts if text.strip())
             addresses = tuple(address.rstrip("/") for text in said for address in re.findall(link, text))
@@ -330,17 +325,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True):
         )
         yield from active_messages(((gone, f"{', '.join(gone)} graded this study before and has to stay in it"),))
         latest = {(held.study, held.seed): held.overall for held in alike if held.overall is not None}
-        yield from (f"study {study} gave the same pictures {before:.1f} at seed {seed}" for (study, seed), before in latest.items() if before < _PASS_GRADE and (study, seed) != (own.study, own.seed))
-
-
-class _Panel(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    comparison: Comparison
-    judges: Mapping[str, Judgment]
-    counted: Mapping[str, Judgment]
-    excluded: Mapping[str, str] = {}
-    calibrations: Mapping[str, Calibration] = {}
-    gaps: Mapping[str, tuple[str, ...]] = {}
-    doubted: frozenset[str] = frozenset()
+        yield from (f"study {study} gave the same pictures {before:.1f} at seed {seed}" for (study, seed), before in latest.items() if before < PASS_GRADE and (study, seed) != (own.study, own.seed))
 
     # --- [EVIDENCE]
 
@@ -389,7 +374,7 @@ class _Panel(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [RULES]
 
-    def _provisional_reasons(self, score: float, claims: Iterable[str], /) -> Iterator[str]:
+    def _provisional_reasons(self, score: float, /) -> Iterator[str]:
         comparison, surest = self.comparison, score - (self._margin or 0.0)
         for judge, judgment in self.judges.items():
             given, asked = judgment.usage.questions, judgment.usage.questions + judgment.lacking
@@ -402,10 +387,12 @@ class _Panel(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         yield from comparison.missing_requirements
         moved = ((name, comparison.motion.get(name, 0.0) / limit) for name, limit in (("drift", 0.03), ("flicker", 0.01)))
         yield from (f"{name} {times:.1f} times its limit" for name, times in moved if times > 1.0)
-        yield from claims
-        yield from active_messages(((score >= _PASS_GRADE and surest <= HALF_STEP_LIMIT, f"spread of the judges reaches {surest:.1f}"),))
+        if comparison.anchor is None:
+            yield from self._requirements()
+            yield from self._history_constraints()
+        yield from active_messages(((score >= PASS_GRADE and surest <= HALF_STEP_LIMIT, f"spread of the judges reaches {surest:.1f}"),))
 
-    def requirements(self) -> Iterator[str]:
+    def _requirements(self) -> Iterator[str]:
         comparison, judges, least, controls = self.comparison, len(self.counted), self.comparison.medium.judges, sum(pair.role is Role.REFERENCE for pair in self.comparison.pairs)
         real, settled, (untold, wanted, _) = comparison.reference_provenance.route.recorded, comparison.coverage.settled, self._trials
         few = tuple(item for item in settled if judges >= least > len(self._attribute_scores.get(item, ())))
@@ -441,7 +428,7 @@ class _Panel(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [GRADE]
 
-    def findings(self, grades: Mapping[Attribute, float], /) -> tuple[_Finding, ...]:
+    def _findings(self, grades: Mapping[Attribute, float], /) -> tuple[_Finding, ...]:
         comparison, opposite = self.comparison, grouped((own.file, other) for own, other in self.comparison.matching.pairs)
         found = sorted(
             ((judge, held) for judge, judgment in self.counted.items() for held in judgment.differences),
@@ -458,7 +445,7 @@ class _Panel(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 gap = numpy.full((parts[0].rows, 16, 3), 128, numpy.uint8)
                 return numpy.hstack((numpy.where(ring[..., None], numpy.array((255, 0, 255), numpy.uint8), shown[0]), *chain.from_iterable((gap, codes) for codes in shown[1:])))
 
-            return completed(read_frame(part, comparison.source_path(part)) for part in parts).map(composite).bind(lambda codes: write_codes(target, codes))
+            return comparison.visit_frames(parts, lambda _, codes: Ok(codes)).map(composite).bind(lambda codes: write_codes(target, codes))
 
         def locate_finding(judge: str, held: Difference, /) -> _Finding:
             frame, defect = comparison.pictures[held.defect.picture], held.defect
@@ -471,7 +458,7 @@ class _Panel(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 foreseen=tuple(dict.fromkeys(other for other, mark in alike if mark.overlaps(defect, comparison.pictures))),
                 checked=self.counted[judge].looked,
                 millimeters=None if frame.pitch is None or Factor.WIDTH in frame.estimated else 1000.0 * frame.pitch * defect.across,
-                source=str(comparison.source_path(frame)),
+                source=comparison.rasters[frame.source],
                 source_pixel=frame.source_pixel(defect.x, defect.y),
                 position=frame.position(defect.x + 0.5, defect.y + 0.5),
                 crop=crop.map(str).default_value(""),
@@ -480,16 +467,14 @@ class _Panel(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         worst = grouped((held.attribute, (judge, held)) for judge, held in found).values()
         return tuple(starmap(locate_finding, chain.from_iterable(rows[:CLIP_RUN] for rows in worst)))
 
-    def verdict(self, at: datetime, /, *, samples: frozenset[str] = frozenset(), claims: Iterable[str] = ()) -> Grade:
+    def grade(self, at: datetime, /) -> Grade:
+        """Only a candidate can earn a pass. Open notes leave the verdict unchanged."""
         comparison, grades = self.comparison, {item: statistics.median_low(scores) for item, scores in self._attribute_scores.items()}
+        anchor = comparison.anchor is not None
         hidden, wanted, caps = self._trials
         score = min((_overall_score(grades.values()), *caps.values()))
-        reasons = {
-            _State.UNUSABLE: comparison.faults,
-            _State.CAPPED: tuple(caps),
-            _State.PROVISIONAL: tuple(self._provisional_reasons(score, claims)),
-            _State.OPEN: active_messages(self._open_notes()),
-        }
+        reasons = {_State.UNUSABLE: comparison.faults, _State.CAPPED: tuple(caps), _State.PROVISIONAL: tuple(self._provisional_reasons(score)), _State.OPEN: active_messages(self._open_notes())}
+        stands = not any(said for state, said in reasons.items() if state is not _State.OPEN)
         return Grade(
             **{name: getattr(comparison, name) for name in Compared.__struct_fields__},
             at=at,
@@ -497,7 +482,9 @@ class _Panel(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             route=" / ".join(f"{side} {origin.route}" for side, origin in comparison.origins.items()),
             folder=str(comparison.folder),
             scope=comparison.coverage.scope,
-            samples=samples,
+            samples=frozenset(frame.source for frame in comparison.frames) if anchor else frozenset(),
+            passed=not anchor and stands and score >= PASS_GRADE and all(grades.get(item, 0.0) >= ATTRIBUTE_FLOOR for item in Attribute),
+            findings=() if anchor else self._findings(grades),
             calibrations=self.calibrations,
             attributes=grades,
             overall=score if grades else None,

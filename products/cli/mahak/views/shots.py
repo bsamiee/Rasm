@@ -1,5 +1,7 @@
 """Standard camera views, channels, forms, and resolutions across media."""
 
+from enum import auto
+from functools import partial
 from itertools import product
 import math
 from typing import Final
@@ -13,8 +15,8 @@ from rasm.records.structs import FieldEnum
 # --- [VALUES] ---------------------------------------------------------------------------
 
 STILL_SIZE: Final = 3840
-WHOLE_SIZE: Final = 1920
-CROP_SIZE: Final = 960
+WHOLE_SIZE: Final = STILL_SIZE // 2
+CROP_SIZE: Final = WHOLE_SIZE // 2
 SCALE_SPAN: Final = math.sqrt(10.0)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -23,8 +25,8 @@ SCALE_SPAN: Final = math.sqrt(10.0)
 class Form(FieldEnum):
     """Subject geometry before the camera and camera standoff distance as a multiple of longer extent."""
 
-    PANEL = "panel", 8.0
-    OBJECT = "object", 3.0
+    PANEL = auto(), 8.0
+    OBJECT = auto(), 3.0
 
     distance_factor: float
 
@@ -32,10 +34,12 @@ class Form(FieldEnum):
 class Channel(FieldEnum):
     """Unlit texture map channel and the attributes it informs."""
 
-    COLOR = "color", (Attribute.COLOR, Attribute.FORMATION)
-    ROUGHNESS = "roughness", (Attribute.SHINE, Attribute.FORMATION)
-    HEIGHT = "height", (Attribute.RELIEF, Attribute.FORMATION)
+    COLOR = auto(), "base_color", "color", (Attribute.COLOR, Attribute.FORMATION)
+    ROUGHNESS = auto(), "specular_roughness", "joined_roughness", (Attribute.SHINE, Attribute.FORMATION)
+    HEIGHT = auto(), "height", "coat_height", (Attribute.RELIEF, Attribute.FORMATION)
 
+    texture: str
+    procedural: str
     attributes: tuple[Attribute, ...]
 
 
@@ -63,57 +67,44 @@ class Shot(msgspec.Struct, frozen=True, kw_only=True, rename={"end_width_ratio":
         return bool(self.lights) and self.elevation in {90.0, None}
 
 
+_DETAIL: Final = partial(Shot, pixels=(CROP_SIZE, CROP_SIZE))
+_SCENE: Final = partial(Shot, elevation=None, form=None, settings=("",))
+_VIDEO: Final = partial(_SCENE, pixels=(STILL_SIZE, STILL_SIZE * 9 // 16))
+_SURFACE: Final = Attribute.COLOR, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.VARIETY, Attribute.HISTORY, Attribute.BEAUTY
+_TEXTURE: Final = Attribute.RELIEF, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.DETAIL
+
+
 class View(FieldEnum):
     """Standard evaluation view with the attributes it tests and its shot specification."""
 
-    WALL = "wall", (Attribute.VARIETY, Attribute.BEAUTY), Shot(width=4.0, lights=(Light.OVERCAST, Light.SUN))
-    ARM = (
-        "arm",
-        (Attribute.COLOR, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.VARIETY, Attribute.HISTORY, Attribute.BEAUTY),
-        Shot(width=1.0, lights=(Light.OVERCAST, Light.SUN, Light.TRANSMITTED)),
-    )
-    HAND = (
-        "hand",
-        (Attribute.COLOR, Attribute.RELIEF, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.DETAIL, Attribute.HISTORY),
-        Shot(width=0.1, lights=(Light.OVERCAST, Light.RAKING, Light.TRANSMITTED)),
-    )
-    LOUPE = "loupe", (Attribute.RELIEF, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.DETAIL), Shot(width=0.01, lights=(Light.OVERCAST, Light.RAKING, Light.TRANSMITTED))
-    MICROSCOPE = "microscope", (Attribute.DETAIL,), Shot(width=0.001, lights=(Light.OVERCAST, Light.RAKING), pixels=(STILL_SIZE // 2, STILL_SIZE // 2))
-    GRAZING = "grazing", (Attribute.RELIEF, Attribute.SHINE, Attribute.LIGHT_WITHIN, Attribute.HISTORY), Shot(width=1.0, elevation=15.0, lights=(Light.STUDIO, Light.SUN), mirrored=True)
+    WALL = auto(), (Attribute.VARIETY, Attribute.BEAUTY), Shot(width=4.0, lights=(Light.OVERCAST, Light.SUN))
+    ARM = auto(), _SURFACE, Shot(width=1.0, lights=(Light.OVERCAST, Light.SUN, Light.TRANSMITTED))
+    HAND = auto(), (Attribute.COLOR, *_TEXTURE, Attribute.HISTORY), Shot(width=0.1, lights=(Light.OVERCAST, Light.RAKING, Light.TRANSMITTED))
+    LOUPE = auto(), _TEXTURE, Shot(width=0.01, lights=(Light.OVERCAST, Light.RAKING, Light.TRANSMITTED))
+    MICROSCOPE = auto(), (Attribute.DETAIL,), Shot(width=0.001, lights=(Light.OVERCAST, Light.RAKING), pixels=(WHOLE_SIZE, WHOLE_SIZE))
+    GRAZING = auto(), (Attribute.RELIEF, Attribute.SHINE, Attribute.LIGHT_WITHIN, Attribute.HISTORY), Shot(width=1.0, elevation=15.0, lights=(Light.STUDIO, Light.SUN), mirrored=True)
     OBJECT = (
-        "object",
+        auto(),
         (Attribute.RELIEF, Attribute.SHINE, Attribute.LIGHT_WITHIN, Attribute.BEAUTY),
         Shot(width=0.1, elevation=35.0, form=Form.OBJECT, lights=(Light.STUDIO, Light.SUN, Light.DUSK, Light.TRANSMITTED)),
     )
-    MOVING_LIGHT = (
-        "moving-light",
-        (Attribute.SHINE, Attribute.MOTION, Attribute.HISTORY),
-        Shot(width=0.1, lights=(Light.RAKING,), seconds=6.0, rate=60.0, light_sweep_deg=360.0, pixels=(CROP_SIZE, CROP_SIZE)),
-    )
-    APPROACH = "approach", (Attribute.MOTION,), Shot(width=4.0, lights=(Light.SUN,), seconds=6.0, rate=60.0, end_width_ratio=0.025, pixels=(CROP_SIZE, CROP_SIZE))
-    SAMPLES = "samples", (Attribute.VARIETY,), Shot(width=1.0, lights=(Light.OVERCAST,), places=4, pixels=(CROP_SIZE, CROP_SIZE))
-    MAPS = "maps", (Attribute.COLOR, Attribute.RELIEF, Attribute.SHINE, Attribute.FORMATION), Shot(width=1.0, channels=tuple(Channel), pixels=(CROP_SIZE, CROP_SIZE))
+    MOVING_LIGHT = "moving-light", (Attribute.SHINE, Attribute.MOTION, Attribute.HISTORY), _DETAIL(width=0.1, lights=(Light.RAKING,), seconds=6.0, rate=60.0, light_sweep_deg=360.0)
+    APPROACH = auto(), (Attribute.MOTION,), _DETAIL(width=4.0, lights=(Light.SUN,), seconds=6.0, rate=60.0, end_width_ratio=0.025)
+    SAMPLES = auto(), (Attribute.VARIETY,), _DETAIL(width=1.0, lights=(Light.OVERCAST,), places=4)
+    MAPS = auto(), tuple(item for item in Attribute if any(item in channel.attributes for channel in Channel)), _DETAIL(width=1.0, channels=tuple(Channel))
 
-    SHEET = "sheet", (Attribute.COLOR, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.VARIETY, Attribute.HISTORY, Attribute.BEAUTY), Shot(sheet_repeats=1, lights=(Light.OVERCAST,))
-    TILTED = "tilted", (Attribute.RELIEF, Attribute.SHINE, Attribute.MOTION), Shot(width=0.1, elevation=35.0, lights=(Light.STUDIO,), mirrored=True)
-    REPEAT = "repeat", (Attribute.FORMATION, Attribute.VARIETY, Attribute.BEAUTY), Shot(sheet_repeats=3, lights=(Light.OVERCAST,))
+    SHEET = auto(), _SURFACE, Shot(sheet_repeats=1, lights=(Light.OVERCAST,))
+    TILTED = auto(), (Attribute.RELIEF, Attribute.SHINE, Attribute.MOTION), Shot(width=0.1, elevation=35.0, lights=(Light.STUDIO,), mirrored=True)
+    REPEAT = auto(), (Attribute.FORMATION, Attribute.VARIETY, Attribute.BEAUTY), Shot(sheet_repeats=3, lights=(Light.OVERCAST,))
 
-    CAMERA_PATH = "camera-path", tuple(Attribute), Shot(elevation=None, form=None, settings=("",), seconds=10.0, rate=24.0)
-    ESTABLISHING = (
-        "establishing",
-        (Attribute.COLOR, Attribute.RELIEF, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.VARIETY, Attribute.HISTORY, Attribute.BEAUTY),
-        Shot(elevation=None, form=None, settings=("",), places=2),
-    )
-    SUBJECT = "subject", tuple(attribute for attribute in Attribute if attribute is not Attribute.MOTION), Shot(elevation=None, form=None, settings=("",), places=3)
-    CLOSE = (
-        "close",
-        (Attribute.COLOR, Attribute.RELIEF, Attribute.SHINE, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.DETAIL, Attribute.HISTORY),
-        Shot(width=0.1, elevation=None, form=None, settings=("",), places=3),
-    )
+    CAMERA_PATH = "camera-path", tuple(Attribute), _SCENE(seconds=10.0, rate=24.0)
+    ESTABLISHING = auto(), tuple(item for item in Attribute if item is Attribute.RELIEF or item in _SURFACE), _SCENE(places=2)
+    SUBJECT = auto(), tuple(attribute for attribute in Attribute if attribute is not Attribute.MOTION), _SCENE(places=3)
+    CLOSE = auto(), tuple(item for item in Attribute if item not in {Attribute.VARIETY, Attribute.MOTION, Attribute.BEAUTY}), _SCENE(width=0.1, places=3)
 
-    TAKE = "take", tuple(Attribute), Shot(elevation=None, form=None, settings=("skin", "gray-ramp", "point-light", "moving-edge"), seconds=8.0, rate=24.0, pixels=(STILL_SIZE, 2160))
-    RUN = "run", tuple(Attribute), Shot(elevation=None, form=None, settings=("black", "gray", "white", "plate"), rate=60.0, pixels=(STILL_SIZE, 2160))
-    STATES = "states", tuple(Attribute), Shot(elevation=None, form=None, settings=tuple(map("-".join, product(("light", "dark"), ("plain", "busy"), ("1x", "2x", "3x")))), rate=60.0)
+    TAKE = auto(), tuple(Attribute), _VIDEO(settings=("skin", "gray-ramp", "point-light", "moving-edge"), seconds=8.0, rate=24.0)
+    RUN = auto(), tuple(Attribute), _VIDEO(settings=("black", "gray", "white", "plate"), rate=60.0)
+    STATES = auto(), tuple(Attribute), _SCENE(settings=tuple(map("-".join, product(("light", "dark"), ("plain", "busy"), ("1x", "2x", "3x")))), rate=60.0)
 
     attributes: tuple[Attribute, ...]
     shot: Shot

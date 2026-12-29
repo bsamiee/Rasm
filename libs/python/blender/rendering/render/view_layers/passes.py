@@ -1,6 +1,5 @@
 """Passes of a view layer: which there are, what a picture needs of them, turning them on, and the names Cryptomatte passes hold."""
 
-from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 import enum
@@ -11,10 +10,9 @@ from typing import Final, Self
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 import msgspec
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -28,9 +26,9 @@ from rasm.nodes.trees.links import links_of, nested, socket_at
 from rasm.rasters.files.cryptomatte import Matte
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
-from rasm.records.iterables import reachable
+from rasm.records.iterables import grouped, reachable
 from rasm.records.names import label
-from rasm.records.transactions import commit
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.view_layers.selection import layer_of, rendered_layers, rendered_objects
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -178,9 +176,8 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @functools.cached_property
     def families(self) -> Mapping[Family, Mapping[LightSlot, frozenset[Descriptor]]]:
         """Direct, indirect, and color flags by family across RNA owners."""
-        grouped: defaultdict[str, list[Descriptor]] = defaultdict(list)
-        seq.iter(lambda row: grouped[row[1].prop.identifier].append(row[1]))(self.every)
-        return {family: {slot: frozenset(grouped[f"use_pass_{family.name.lower()}_{slot}"]) for slot in LightSlot} for family in Family}
+        flags = grouped((flag.prop.identifier, flag) for _, flag in self.every)
+        return {family: {slot: frozenset(flags.get(f"use_pass_{family.name.lower()}_{slot}", ())) for slot in LightSlot} for family in Family}
 
     @functools.cached_property
     def lobes(self) -> frozenset[Descriptor]:
@@ -226,16 +223,14 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
         stored = (flag for _, flag in PassFlags.of().every if flag.prop.identifier.startswith("denoising_store_"))
         return cls(passes=frozenset(flag.path for flag in stored if motion or flag.prop.identifier == "denoising_store_passes"))
 
-    @property
-    def accepted(self) -> frozenset[str]:
+    def accepted(self, groups: Mapping[str, str], /) -> frozenset[str]:
         """Engines that can meet the request, none stated when any can."""
-        engines = _engine_groups()
-        owners = frozenset(engines.get(path.partition(".")[0], "") for path in self.passes)
+        owners = frozenset(groups.get(path.partition(".")[0], "") for path in self.passes)
         return self.engines or (frozenset() if "" in owners else owners)
 
-    def written_by(self, engine: str) -> frozenset[str]:
+    def written_by(self, engine: str, /, *, groups: Mapping[str, str] | None = None) -> frozenset[str]:
         """Returns the passes turned on while an engine renders."""
-        engines = _engine_groups()
+        engines = _engine_groups() if groups is None else groups
         return frozenset(path for path in self.passes if engines.get(path.partition(".")[0], engine) == engine)
 
 
@@ -277,15 +272,17 @@ def enable_passes(scene: bpy.types.Scene, requests: Iterable[PassRequest], /, *,
         Nothing, or the fault of an engine that cannot meet a request, a layer that is not there, or a path that names no pass.
     """
     wanted = tuple(requests)
-    engine = scene.render.engine
+    engine, groups = scene.render.engine, _engine_groups()
 
     def resolved(request: PassRequest) -> Outcome[dict[bpy.types.ViewLayer, frozenset[str]]]:
-        met = Equals(descriptor=ENGINE, accepted=tuple(sorted(request.accepted))).check(bpy.context, scene) if request.accepted else Ok(None)
+        accepted = tuple(sorted(request.accepted(groups)))
+        met = Equals(descriptor=ENGINE, accepted=accepted).check(bpy.context, scene) if accepted else Ok(None)
         layers = Ok(rendered_layers(scene)) if request.layer is None else layer_of(scene, request.layer).map(lambda layer: (layer,))
-        return combined(met, layers).map(lambda _, held: dict.fromkeys(held, request.written_by(engine)))
+        return combined(met, layers).map(lambda _, held: dict.fromkeys(held, request.written_by(engine, groups=groups)))
 
     def enabled(found: tuple[dict[bpy.types.ViewLayer, frozenset[str]], ...]) -> Outcome[None]:
-        flags = ((layer, dict.fromkeys(sorted(frozenset[str]().union(*(held.get(layer, ()) for held in found))), True)) for layer in dict.fromkeys(chain.from_iterable(found)))
+        passes = grouped(pair for held in found for pair in held.items())
+        flags = ((layer, dict.fromkeys(sorted(frozenset(chain.from_iterable(rows))), True)) for layer, rows in passes.items())
         precision = ((scene, {"render.compositor_precision": "FULL"}),) if any(request.precise for request in wanted) else ()
         with ExitStack() as rollback:
             return commit(accumulated(write(owner, values, scope=rollback) for owner, values in (*flags, *precision) if values).map(lambda _: None), rollback, scope)
@@ -309,16 +306,14 @@ def add_used_passes(scene: bpy.types.Scene, /, *, layers: Iterable[bpy.types.Vie
     with ExitStack() as rollback:
 
         def register(layer: bpy.types.ViewLayer, name: str, kind: str) -> Outcome[None]:
-            def added() -> bpy.types.AOV:
-                aov = layer.aovs.add()
-                rollback.callback(layer.aovs.remove, aov)
-                return aov
-
-            aov = option.of_optional(layer.aovs.get(name)).default_with(added)
-            return (
-                write(aov, {"name": name, "type": kind}, scope=rollback)
-                .filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(BlenderReason.TAKEN, name, member=aov.name))
-                .map(lambda _: None)
+            existing = layer.aovs.get(name)
+            chosen = Ok(existing) if existing is not None else remove_on_exit(rollback, layer.aovs.remove, bpy_call(layer.aovs, layer.aovs.add))
+            return chosen.bind(
+                lambda aov: (
+                    write(aov, {"name": name, "type": kind}, scope=rollback)
+                    .filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(BlenderReason.TAKEN, name, member=aov.name))
+                    .map(lambda _: None)
+                )
             )
 
         def update(layer: bpy.types.ViewLayer) -> Outcome[None]:

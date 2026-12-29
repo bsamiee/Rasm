@@ -13,7 +13,7 @@ import shlex
 import sys
 from typing import Annotated, override, Self
 
-from anyio import functools, to_thread
+from anyio import CancelScope, functools, to_thread
 from cyclopts import Parameter
 from cyclopts.types import PositiveFloat
 from expression import Error, identity, Ok
@@ -24,7 +24,7 @@ from rasm.cli.folders import Folders
 from rasm.cli.tasks import finished, gathered
 from rasm.mahak.comparisons import Comparison
 from rasm.mahak.grades import Calibration, Decision, Grade
-from rasm.mahak.judging.judges import consult_judges, Judge, Judgment, panel, Provider, Usage
+from rasm.mahak.judging.judges import consult_judges, FolderJudge, Judge, Judgment, panel, Provider, Usage
 from rasm.mahak.judging.questions import active_messages, questions, Session
 from rasm.mahak.options import ConfiguredPath, Machines, Selection, Sources
 from rasm.mahak.planning import ComparisonPlan, content_digest
@@ -139,10 +139,9 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
     async def plan(self, save: Callable[[_Study], Outcome[object]], /) -> tuple[tuple[_StudyItem, ...], tuple[Faults, ...]]:
         settings, words = self.study.settings, self.study.candidates
 
-        def remember(revision: str, /) -> Outcome[object]:
-            return save(copy.replace(self.study, materials=revision))
-
-        with self.study.sources.open_catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate, materials=self.study.materials, remember=remember) as catalog:
+        with self.study.sources.open_catalog(
+            self.cache, medium=settings.medium, width=settings.width, rate=settings.rate, materials=self.study.materials, remember=lambda revision: save(copy.replace(self.study, materials=revision))
+        ) as catalog:
             read = await gathered(*(to_thread.run_sync(catalog.resolve_all, word) for word in words))
 
             def plan_subject(subject: Subject, /) -> Outcome[_StudyItem]:
@@ -180,11 +179,7 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
         return self.item(held or plan, plan.descriptions, captured=sum(len(own.frames) for own in plan.captured.values()))
 
     def item(self, source: Comparison | ComparisonPlan, described: Mapping[Side, str], /, *, captured: int = 0) -> _StudyItem:
-        match source:
-            case ComparisonPlan(comparison=shown, drawings=drawings):
-                drawn = sum(len(region.frames) for _, _, regions in drawings for region in regions)
-            case Comparison():
-                shown, drawn = source, 0
+        shown, drawings = (source.comparison, source.drawings) if isinstance(source, ComparisonPlan) else (source, ())
         asked, independent = questions(shown), len({judge.model.casefold() for judge in self.judges})
         left, unable = self.pending_usage(asked)
         few = 0 < independent < shown.medium.judges, f"{shown.medium.judges} judges, each a person or a model of its own, and {independent} named"
@@ -194,7 +189,7 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
             candidate=described[Side.CANDIDATE],
             reference=described.get(Side.REFERENCE, ""),
             captured=captured,
-            drawn=drawn,
+            drawn=sum(len(region.frames) for _, _, regions in drawings for region in regions),
             pairs=shown.pair_labels,
             judges=left,
             each=Usage.from_sessions(asked),
@@ -220,24 +215,20 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
     # --- [GRADES]
 
     async def grade(self, step: _StudyItem, /) -> Outcome[Grade]:
-        async def judge_and_record(own: Comparison, sessions: tuple[Session, ...] = (), /) -> Outcome[Grade]:
-            judgments = await consult_judges(own, self.judges, sessions)
-            return await to_thread.run_sync(self.record_grade, own, judgments)
-
-        match step.source:
-            case Comparison() as saved:
-                return await judge_and_record(saved, step.sessions)
-            case ComparisonPlan() as plan:
-                ready = await plan.render(self.machine)
-                return await ready.abind(judge_and_record)
+        source = step.source
+        prepared, ready = (step.sessions, Ok(source)) if isinstance(source, Comparison) else ((), await source.render(self.machine))
+        if isinstance(ready, Error):
+            return ready
+        judgments = await consult_judges(ready.ok, self.judges, prepared)
+        return await to_thread.run_sync(self.record_grade, ready.ok, judgments)
 
     def record_grade(self, comparison: Comparison, judges: Mapping[str, Judgment], /) -> Outcome[Grade]:
-        own = Decision(comparison=comparison, judges=judges, history=self.history).grade(datetime.now(UTC))
+        own = Decision.of(comparison, judges, self.history).grade(datetime.now(UTC))
         match next((grade for grade in reversed(self.history) if (grade.study, grade.digest) == (own.study, own.digest)), None):
             case Grade(at=at) as earlier if earlier == copy.replace(own, at=at):
                 return Ok(earlier)
             case _:
-                line = msgspec.json.encode(own) + b"\n"
+                line = msgspec.json.Encoder().encode_lines((own,))
                 files = (RecordFile(path=path, decoder=bytes, encoder=bytes) for path in dict.fromkeys(self.records))
                 return completed(file.update(lambda held: Ok(held + line), initial=b"") for file in files).map(lambda _: own)
 
@@ -327,19 +318,23 @@ async def compare(
     async def run_step(step: _StudyItem, /) -> tuple[str, Outcome[Grade]]:
         return step.plan.subject, (await _isolate_comparison(step.plan.subject, partial(run.grade, step))).map_error(halted)
 
-    ended: list[tuple[str, Outcome[Grade]]] = []
-    scope = AsyncExitStack()
+    pending: list[tuple[str, bool]] = []
+    workers = AsyncExitStack()
     try:
-        await scope.enter_async_context(clients)
-        results = await scope.enter_async_context(finished(partial(run_step, step) for step in steps))
+        results = await workers.enter_async_context(finished(partial(run_step, step) for step in steps))
         async for name, outcome in results:
-            ended.append((name, outcome))
+            if isinstance(outcome, Error) or any(judgment.lacking for judgment in outcome.ok.judges.values()):
+                pending.append((name, isinstance(outcome, Error)))
             yield outcome
     finally:
-        await scope.aclose()
-    left = [name for name, outcome in ended if isinstance(outcome, Error) or any(judgment.lacking for judgment in outcome.ok.judges.values())]
-    if not refused and all(isinstance(outcome, Ok) for _, outcome in ended):
-        for cleared in await gathered(*(to_thread.run_sync(judge.prune_pending) for judge in run.judges)):
+        try:
+            await workers.aclose()
+        finally:
+            with CancelScope(shield=True):
+                await clients.aclose()
+    left = tuple(name for name, _ in pending)
+    if not refused and not any(failed for _, failed in pending):
+        for cleared in await gathered(*(to_thread.run_sync(judge.prune_pending) for judge in run.judges if isinstance(judge, FolderJudge))):
             if isinstance(cleared, Error):
                 yield cleared
     ends = (left, f"`mahak --study {call}` goes on with {', '.join(left)}"), (steps and not run.judges, f"`mahak --study {call} --judge NAME` has it judged")

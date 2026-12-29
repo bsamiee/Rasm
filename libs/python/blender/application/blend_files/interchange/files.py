@@ -96,6 +96,14 @@ class HandlerSettings(msgspec.Struct, frozen=True, kw_only=True):
     filepath: str
     properties: Mapping[str, Value] = MappingProxyType({})
 
+    def apply[T: (bpy.types.CollectionImport, bpy.types.CollectionExport)](self, item: T, /) -> Outcome[T]:
+        """Writes the operator's options and file together, leaving both in place on a fault."""
+        group = item.import_properties if isinstance(item, bpy.types.CollectionImport) else item.export_properties
+        with ExitStack() as changes:
+            found = present(item, self.handler, group)
+            written = found.bind(lambda held: write(held, self.properties, scope=changes)) if self.properties else Ok(None)
+            return commit(written.bind(lambda _: write(item, {"filepath": self.filepath}, scope=changes)).map(lambda _: item), changes)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -171,7 +179,7 @@ def configure_exporters(collection: bpy.types.Collection, exporters: Mapping[str
             return call_operator(bpy.ops.collection.exporter_add, {"name": settings.handler}, override=bpy.context.temp_override(collection=collection), accept=frozenset({"FINISHED"}))
 
         made = storable(name_field, name).bind(requested).map(lambda _: held[-1])
-        return remove_on_exit(rollback, held.remove, made).bind(lambda row: _configured(row, settings).map(lambda _: row))
+        return remove_on_exit(rollback, held.remove, made).bind(settings.apply)
 
     def replaced(rows: tuple[bpy.types.CollectionExport, ...]) -> None:
         seq.iter(held.remove)(earlier)
@@ -242,7 +250,7 @@ def configure_importer(collection: bpy.types.Collection, settings: HandlerSettin
                     rollback.callback(lambda: unwrap(run(bpy.ops.collection.importer_remove, owner)) if owner.importer is not None else None)
                 added = run(bpy.ops.collection.importer_add, owner, name=settings.handler)
                 found = added.bind(lambda _: present(owner, "importer", owner.importer))
-                return commit(found.bind(lambda item: _configured(item, settings).map(lambda _: item)), rollback)
+                return commit(found.bind(settings.apply), rollback)
 
         def replaced(_: Faults) -> Outcome[bpy.types.CollectionImport]:
             """Proves the settings on a collection of their own before the present importer goes."""
@@ -254,15 +262,6 @@ def configure_importer(collection: bpy.types.Collection, settings: HandlerSettin
         return configured(collection).or_else_with(replaced) if replace and collection.importer is not None else configured(collection)
 
     return _scene_layer(view_layer).bind(lambda held: within(*held))
-
-
-def _configured(item: bpy.types.CollectionImport | bpy.types.CollectionExport, settings: HandlerSettings, /) -> Outcome[object]:
-    """Writes the operator's options, then the file, both or neither."""
-    group = item.import_properties if isinstance(item, bpy.types.CollectionImport) else item.export_properties
-    with ExitStack() as changes:
-        found = present(item, settings.handler, group)
-        written = found.bind(lambda held: write(held, settings.properties, scope=changes)) if settings.properties else Ok(None)
-        return commit(written.bind(lambda _: write(item, {"filepath": settings.filepath}, scope=changes)), changes)
 
 
 # --- [WRITING]

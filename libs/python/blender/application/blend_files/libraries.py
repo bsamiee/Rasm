@@ -6,10 +6,10 @@ from functools import partial
 from itertools import starmap
 from pathlib import Path
 from types import MappingProxyType
-from typing import Protocol, Self, TypedDict, TypeIs, Unpack
+from typing import overload, Protocol, Self, TypedDict, TypeIs, Unpack
 
 import bpy
-from expression import Error, Ok
+from expression import Error, identity, Ok
 import msgspec
 
 from rasm.datablocks.errors import bpy_call
@@ -157,29 +157,28 @@ def _is_library_context(value: object, /) -> TypeIs[AbstractContextManager[tuple
 # --- [OVERRIDES]
 
 
-def create_override[T: bpy.types.ID](block: T, /, *, remap_local_usages: bool = False) -> Outcome[T]:
-    """Overrides one linked data-block. `remap_local_usages` points local users of the linked one at the override."""
-    return _created(block, lambda linked: linked.override_create(remap_local_usages=remap_local_usages))
+@overload
+def create_override[T: bpy.types.ID](block: T, /, *, remap_local_usages: bool = False) -> Outcome[T]: ...
+@overload
+def create_override[T: bpy.types.ID](block: T, view_layer: bpy.types.ViewLayer, /, *, reference: bpy.types.ID | None = None, do_fully_editable: bool = False) -> Outcome[T]: ...
+def create_override[T: bpy.types.ID](
+    block: T, view_layer: bpy.types.ViewLayer | None = None, /, *, remap_local_usages: bool = False, reference: bpy.types.ID | None = None, do_fully_editable: bool = False
+) -> Outcome[T]:
+    """Overrides a linked data-block, optionally remapping its local users. A view layer places the whole hierarchy there, beside `reference` when given."""
 
-
-def create_override_hierarchy[T: bpy.types.ID](block: T, view_layer: bpy.types.ViewLayer, /, *, reference: bpy.types.ID | None = None, do_fully_editable: bool = False) -> Outcome[T]:
-    """Overrides a linked object or collection with what it depends on and places it in a view layer, beside `reference` when given."""
-    scene = present(view_layer, "scene", owning_id(view_layer, bpy.types.Scene))
-    return scene.bind(lambda held: _created(block, lambda linked: linked.override_hierarchy_create(held, view_layer, reference=reference, do_fully_editable=do_fully_editable)))
-
-
-def _created[T: bpy.types.ID](block: T, override: Callable[[bpy.types.ID], bpy.types.ID | None], /) -> Outcome[T]:
-    """Gives an indirect link a local user until the override holds it, as Blender overrides direct links alone."""
-
-    def create() -> bpy.types.ID | None:
+    def create() -> Outcome[bpy.types.ID | None]:
+        """Gives an indirect link a local user until the override holds it, as Blender overrides direct links alone."""
         with ExitStack() as scope:
             if block.is_library_indirect and not block.is_missing:
                 user = bpy.data.collections.new(block.name)
                 scope.callback(bpy.data.collections.remove, user)
                 user["reference"] = block
-            return override(block)
+            if view_layer is None:
+                return Ok(block.override_create(remap_local_usages=remap_local_usages))
+            scene = present(view_layer, "scene", owning_id(view_layer, bpy.types.Scene))
+            return scene.map(lambda held: block.override_hierarchy_create(held, view_layer, reference=reference, do_fully_editable=do_fully_editable))
 
-    return bpy_call(block, create).bind(lambda made: Ok(made) if isinstance(made, type(block)) else Error(Fault.of(Reason.ABSENT, block, member="library override")))
+    return bpy_call(block, create).bind(identity).bind(lambda result: Ok(result) if isinstance(result, type(block)) else Error(Fault.of(Reason.ABSENT, block, member="library override")))
 
 
 def overridden_properties(block: bpy.types.ID, /) -> Outcome[tuple[Descriptor[bpy.types.Property], ...]]:
@@ -225,4 +224,4 @@ def _override(block: bpy.types.ID, /) -> Outcome[bpy.types.IDOverrideLibrary]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LibraryContents", "LibraryFile", "OverrideResync", "create_override", "create_override_hierarchy", "overridden_properties", "resync_overrides"]
+__all__ = ["LibraryContents", "LibraryFile", "OverrideResync", "create_override", "overridden_properties", "resync_overrides"]

@@ -95,9 +95,13 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     pinned: tuple[Pinned, ...] = ()
 
     @cached_property
+    def _slots(self) -> tuple[tuple[Phase, tuple[CompositorEffect, ...], bool], ...]:
+        return tuple((phase, rank, isinstance(member, tuple)) for phase in self.phases for member, rank in zip(phase.members, phase.ranked, strict=True))
+
+    @cached_property
     def effects(self) -> tuple[CompositorEffect, ...]:
         """Every effect in processing order."""
-        return tuple(effect for phase in self.phases for rank in phase.ranked for effect in rank)
+        return tuple(effect for _, rank, _ in self._slots for effect in rank)
 
     @cached_property
     def keyed(self) -> Mapping[Identifier, CompositorEffect]:
@@ -106,8 +110,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def _ranks(self) -> Mapping[Identifier, tuple[int, Phase, bool]]:
-        slots = ((phase, member, effects) for phase in self.phases for member, effects in zip(phase.members, phase.ranked, strict=True))
-        return MappingProxyType({effect.kind: (index, phase, isinstance(member, tuple)) for index, (phase, member, effects) in enumerate(slots) for effect in effects})
+        return MappingProxyType({effect.kind: (index, phase, exclusive) for index, (phase, rank, exclusive) in enumerate(self._slots) for effect in rank})
 
     def rank[R: CompositorRecord](self, effect: CompositorEffect[R], /) -> int:
         """Place of an effect in processing order, one number for effects that take turns."""
@@ -199,7 +202,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def _scene_linear(self) -> frozenset[Identifier]:
         phases = () if self.closing is None else self.phases[: self.phases.index(self.phase(self.closing))]
-        return frozenset(effect.kind for phase in phases for rank in phase.ranked for effect in rank)
+        return frozenset(effect.kind for phase, rank, _ in self._slots if phase in phases for effect in rank)
 
     def used(self, scene: bpy.types.Scene, namespace: str, /) -> tuple[CompositorEffect, ...]:
         """Returns the kinds of effect a scene runs, inside its layer stacks as well."""
@@ -321,20 +324,21 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
         """
 
         def placed(effect: CompositorEffect[R], rollback: ExitStack) -> Outcome[PlacedEffect[R]]:
-            rivals = (held for held in self._slotted if self.catalog.exclusive(effect) and self.catalog.rank(held.effect) == self.catalog.rank(effect))
-            rival = next(rivals, None)
+            rank = self.catalog.rank(effect)
+            rival = next((held for held in self._slotted if self.catalog.rank(held.effect) == rank), None) if self.catalog.exclusive(effect) else None
+            same = self._held(effect, rival.owner) if rival is not None and rival.effect.kind == effect.kind else None
             if rival is None:
-                index = self.catalog.position(self._order, effect)
-                order = (*self._order[:index], effect.kind, *self._order[index:])
-                return self.catalog.check_order(order, effect.title).bind(lambda _: self._added(effect, entry, index, name, rollback))
-            if rival.effect.kind == effect.kind:
-                same = self._held(effect, rival.owner)
-                return same.write(entry, scope=scope).map(lambda _: same)
-            return self._replaced(rival, effect, entry, name, scope)
+                before = self._order
+                index = self.catalog.position(before, effect)
+                order = (*before[:index], effect.kind, *before[index:])
+                made = self.catalog.check_order(order, effect.title).bind(lambda _: self._added(effect, entry, index, name, rollback))
+            else:
+                made = self._replaced(rival, effect, entry, name, scope) if same is None else same.write(entry, scope=rollback).map(lambda _: same)
+            settled = commit(made.bind(lambda held: self.settle(scope=rollback).map(lambda _: held)), rollback, scope)
+            return settled if same is None else settled.bind(lambda held: held.pruned(scope=scope))
 
         with ExitStack() as rollback:
-            made = self.catalog.find(type(entry.record)).bind(lambda effect: placed(effect, rollback))
-            return commit(made.bind(lambda held: self.settle(scope=rollback).map(lambda _: held)), rollback, scope)
+            return self.catalog.find(type(entry.record)).bind(lambda effect: placed(effect, rollback))
 
     def _replaced[R: CompositorRecord](self, rival: PlacedEffect, effect: CompositorEffect[R], entry: Entry[R], name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]:
         def inherited(prior: Entry) -> Entry[R]:
@@ -353,14 +357,7 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
     def change[R: CompositorRecord](self, effect: CompositorEffect[R], edit: Callable[[R], Outcome[R]], /, *, scope: ExitStack | None = None) -> Outcome[PlacedEffect[R]]:
         """Edits the first effect of a kind as it is now, or places one from its first values where there is none."""
         held = next(iter(self.entries(effect)), None)
-        if held is not None:
-            return held.change(edit, scope=scope).map(lambda _: held)
-
-        def placed(record: R) -> Outcome[PlacedEffect[R]]:
-            entry: Entry[R] = Entry(record)
-            return self.place(entry, scope=scope)
-
-        return effect.seeded(self.scene).bind(edit).bind(placed)
+        return held.change(edit, scope=scope).map(lambda _: held) if held is not None else effect.seeded(self.scene).bind(edit).bind(lambda record: self.place(Entry(record), scope=scope))
 
     def move(self, name: str, toward: Toward | None = None, /) -> Outcome[bool]:
         """Moves an effect one step, or to its place in the processing order, answering whether it sat elsewhere."""
@@ -500,9 +497,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
         """Puts the effects of these names in this order into the places they hold together, every other staying where it is."""
         effects = self.scene.compositor_effects
         before = tuple(effect.name for effect in effects)
-        ordered = iter(desired)
-        names = frozenset(desired)
-        target = tuple(next(ordered) if name in names else name for name in before)
+        target = _ordered(before, desired)
         rollback.callback(lambda: accumulated(move_effect(self.scene, effects[name], index) for index, name in enumerate(before) if name in effects))
         return completed(move_effect(self.scene, effects[name], index) for index, name in enumerate(target)).map(lambda _: None)
 
@@ -590,6 +585,13 @@ def _offers[R: CompositorRecord](effect: CompositorEffect, kind: type[R], /) -> 
     return effect.record is kind
 
 
+def _ordered(current: Iterable[Name], desired: Iterable[Name], /) -> tuple[Name, ...]:
+    """Reorders the named slots together, leaving the others in place."""
+    names = dict.fromkeys(desired)
+    ordered = iter(names)
+    return tuple(next(ordered) if name in names else name for name in current)
+
+
 def merged(current: Mapping[Name, Entry], recipe: Mapping[Name, Entry], locks: Mapping[Name, frozenset[str]] = MappingProxyType({}), /) -> dict[Name, Entry]:
     """Returns the effects a sparse recipe leaves, in the order it gives those it names.
 
@@ -605,9 +607,8 @@ def merged(current: Mapping[Name, Entry], recipe: Mapping[Name, Entry], locks: M
         return Entry(record, blend=blend, enables=enables, key=entry.key)
 
     changed = {name: kept(current[name], entry, paths) if name in current else entry for name, entry in recipe.items() for paths in (locks.get(name, frozenset()),) if "" not in paths}
-    ordered = iter(tuple(name for name in changed if name in current))
-    arranged = tuple(next(ordered) if name in changed else name for name in current)
-    return {name: changed[name] if name in changed else current[name] for name in arranged} | {name: entry for name, entry in changed.items() if name not in current}
+    arranged = _ordered(current, (name for name in changed if name in current))
+    return {name: current[name] for name in arranged} | changed
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

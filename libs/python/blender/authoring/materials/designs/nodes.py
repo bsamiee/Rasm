@@ -121,18 +121,14 @@ class StagedTree(Listed, bpy.types.NodeTree):
 
 
 class MaterialDesignValues(bpy.types.PropertyGroup):
-    """Values of controls, each a property under the path of the control."""
-
-
-class MaterialDesignPoint(bpy.types.PropertyGroup):
-    """Point of an answer, `at` in the unit of the field and `value` in the unit of the control."""
+    """Custom properties for controls and the coordinates of their response curves."""
 
 
 class Answering(Listed):
     """Points and choices that turn what a field gives into what a control takes."""
 
     name: str
-    knots: Annotated[PropertyCollection[MaterialDesignPoint], bpy.props.CollectionProperty(type=MaterialDesignPoint, name="Points")]
+    knots: Annotated[PropertyCollection[MaterialDesignValues], bpy.props.CollectionProperty(type=MaterialDesignValues, name="Points")]
     points: Annotated[
         int,
         bpy.props.IntProperty(
@@ -192,7 +188,7 @@ class Answering(Listed):
     def begin(self) -> None:
         """Starts an empty answer with two points across the usual range, each lane of a wide control reading the same lane of the field."""
         if not len(self.knots):
-            wide = self.measured is not None and self.measured[0].lanes > 1
+            wide = (measured := self.measured) is not None and measured[0].lanes > 1
             self.respond({name: next((case.name for case in control.cases if wide and case.name == "each"), control.cases[0].name) for name, control in self.choices.items()})
             self.resize(2)
 
@@ -200,7 +196,7 @@ class Answering(Listed):
         """Drops the last points or adds some: the first two at the ends of the usual range, each further one in the widest gap on the line that runs there, so nothing moves until somebody drags it."""
         for index in reversed(range(count, len(self.knots))):
             self.knots.remove(index)
-        control = None if self.measured is None else self.measured[0]
+        control = None if (measured := self.measured) is None else measured[0]
         least, most = (0.0, 1.0) if control is None else (control.usual_least or 0.0, 1.0 if control.usual_most is None else control.usual_most)
         for placed in range(len(self.knots), count):
             if placed < 2:
@@ -229,21 +225,23 @@ class Answering(Listed):
             row.prop(knot, '["value"]', text="")
 
 
+def _refreshed(slot: object, _context: bpy.types.Context) -> None:
+    node = None if _WRITING.get() else _stage_of(slot)
+    if node is not None:
+        node.refresh()
+
+
 class MaterialDesignSlot(Answering, DraftSlot, bpy.types.PropertyGroup):
     """What a stage holds at a path beside its controls: a record inside it, a list, a picture, the lines of a draft, or its answer to a quantity it works out itself."""
 
-    title: Annotated[str, bpy.props.StringProperty(name="Name", update=lambda slot, _context: _refreshed(slot))]
-    base: Annotated[str, bpy.props.StringProperty(name="Preset", search=lambda slot, _context, _text: _presets(_stage_of(slot), slot.name), update=lambda slot, _context: _refreshed(slot))]
+    title: Annotated[str, bpy.props.StringProperty(name="Name", update=_refreshed)]
+    base: Annotated[str, bpy.props.StringProperty(name="Preset", search=lambda slot, _context, _text: _presets(_stage_of(slot), slot.name), update=_refreshed)]
     source: Annotated[str, bpy.props.StringProperty(name="Source")]
-    size: Annotated[int, bpy.props.IntProperty(name="Entries", min=0, soft_max=16, update=lambda slot, _context: _refreshed(slot))]
+    size: Annotated[int, bpy.props.IntProperty(name="Entries", min=0, soft_max=16, update=_refreshed)]
     drawn: Annotated[
         bpy.types.Object | None,
         bpy.props.PointerProperty(
-            name="Strokes",
-            description="Curve or Grease Pencil object drawn over the surface",
-            type=bpy.types.Object,
-            poll=lambda _slot, item: isinstance(item.data, DRAWN),
-            update=lambda slot, _context: _refreshed(slot),
+            name="Strokes", description="Curve or Grease Pencil object drawn over the surface", type=bpy.types.Object, poll=lambda _slot, item: isinstance(item.data, DRAWN), update=_refreshed
         ),
     ]
     relative: Annotated[
@@ -255,7 +253,7 @@ class MaterialDesignSlot(Answering, DraftSlot, bpy.types.PropertyGroup):
             name="Marked Edges",
             description="Attribute that marks edges of the mesh for the strokes to run along, in place of a drawn curve. An object without it keeps the controls that follow the strokes at their own values",
             search=lambda _slot, context, _text: _marks(context),
-            update=lambda slot, _context: _refreshed(slot),
+            update=_refreshed,
         ),
     ]
     width: Annotated[float, bpy.props.FloatProperty(name="Width", description="Width of the stroke along marked edges, a bare line at 0", min=0.0, soft_max=0.5, subtype="DISTANCE")]
@@ -265,13 +263,11 @@ class MaterialDesignSlot(Answering, DraftSlot, bpy.types.PropertyGroup):
             name="Free Ends", description="Length left free at both ends of a run of edges, first at the one toward the lower X, Y or Z", size=2, min=0.0, soft_max=1.0, unit="LENGTH"
         ),
     ]
-    image: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(name="Image", type=bpy.types.Image, update=lambda slot, _context: _refreshed(slot))]
+    image: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(name="Image", type=bpy.types.Image, update=_refreshed)]
     attribute: Annotated[
         str,
         bpy.props.StringProperty(
-            name="Attribute",
-            description="Attribute painted on the mesh, read in place of the image. An object without it keeps the controls that follow it at their own values",
-            update=lambda slot, _context: _refreshed(slot),
+            name="Attribute", description="Attribute painted on the mesh, read in place of the image. An object without it keeps the controls that follow it at their own values", update=_refreshed
         ),
     ]
 
@@ -462,7 +458,7 @@ class StageNode(DesignNode, bpy.types.Node):
     @property
     def role(self) -> Role | None:
         """What the node does to a surface, or that controls follow it."""
-        return None if self.listed is None else self.listed.role
+        return None if (stage := self.listed) is None else stage.role
 
     @property
     def outline(self) -> Step:
@@ -491,17 +487,10 @@ class StageNode(DesignNode, bpy.types.Node):
         control = self.outline.controls.get("value") if self.stage == CONSTANT else None
         return None if control is None or "value" not in self.controls else control_value(self.controls, "value", control, self.unit)
 
-    @property
-    def pictures(self) -> tuple[MaterialDesignSlot, ...]:
-        """Slots that show an image or a painted attribute."""
+    def sources(self, kind: SlotKind | None = None, /) -> dict[str, MaterialDesignSlot]:
+        """Picture and stroke slots by path, optionally limited to one kind."""
         held = self.outline.slots
-        return tuple(slot for slot in self.slots if slot.name in held and held[slot.name].kind is SlotKind.PICTURE)
-
-    @property
-    def strokes(self) -> tuple[MaterialDesignSlot, ...]:
-        """Lists of places along strokes, which drawn curves or marked edges fill."""
-        held = self.outline.slots
-        return tuple(slot for slot in self.slots if slot.name in held and held[slot.name].part == WAYPOINT)
+        return {slot.name: slot for slot in self.slots if (place := held.get(slot.name)) is not None and (place.kind is SlotKind.PICTURE or place.part == WAYPOINT) and kind in {None, place.kind}}
 
     @property
     def pointers(self) -> dict[str, Pointer]:
@@ -590,8 +579,8 @@ class StageNode(DesignNode, bpy.types.Node):
                 slot.show(pointers.get(slot.name))
                 slot.respond(responses.get(slot.name, {}))
             seq.iter(self.controls.pop)(frozenset(self.controls.keys()).difference(held.controls))
+            shown = plain if self.stage == CONSTANT else identity
             for path, control in held.controls.items():
-                shown = plain if self.stage == CONSTANT else identity
                 usual = shown(step.standard.get(path, control.unstated))
                 value = shown(own(path, usual))
                 hold(self.controls, path, control, value, usual if not isinstance(authored, list) or path in authored else value, self.unit)
@@ -639,11 +628,13 @@ class StageNode(DesignNode, bpy.types.Node):
             drawn = (path for path in drawings.difference(renewed) if any(own in self.controls and own.startswith(path) for own in mine))
             kept, replaced = (*drawn, *(path.removesuffix("base") for path in mine if whole and path.endswith(".base"))), tuple(drawings.intersection(renewed))
             own = {path: value for path, value in held.items() if path.startswith(kept) or (path in mine and not (path in self.controls and path.startswith(replaced)))}
-            brought = {path: answer for path, answer in follows.items() if linked.union(own).isdisjoint({path, path.rpartition("[")[0]})}
+            protected = linked.union(own)
+            brought = {path: answer for path, answer in follows.items() if protected.isdisjoint({path, path.rpartition("[")[0]})}
             fresh = ((path, value) for path, value in _stated(Step(place="", stage=stage, document=after)) if not path.startswith(kept) and (path in brought or path not in follows))
             rows = (*brought.items(), *own.items(), *fresh, *entries)
         else:
-            rows = (*((path, held) for path, held in self.stated() if self.settled == self._signature or path not in self.controls or not is_usual(self.controls, path)), *entries)
+            settled = self.settled == self._signature
+            rows = (*((path, held) for path, held in self.stated() if settled or path not in self.controls or not is_usual(self.controls, path)), *entries)
         authored = [path for path in self.outline.controls if not is_usual(self.controls, path)]
         document = {"stage": stage.name, "base": self.base, "source": self.source, "stated": authored, **nested_record((path_steps(path), held) for path, held in rows)}
         self.write(Step(place="", stage=stage, document=document), self.pointers if prior is stage else {})
@@ -657,10 +648,11 @@ class StageNode(DesignNode, bpy.types.Node):
         if stage is None:
             return
         drawn = {f"{place}.{name}": held for name, held in change(before).document(lettered=not before.raised.any()).items()}
-        rows = (*((path, held) for path, held in self.stated() if not path.startswith(tuple(drawn))), *drawn.items(), *self.entries(tuple(drawn)))
+        paths = tuple(drawn)
+        rows = (*((path, held) for path, held in self.stated() if not path.startswith(paths)), *drawn.items(), *self.entries(paths))
         document = {"stage": stage.name, "base": self.base, "source": self.source, **nested_record((path_steps(path), held) for path, held in rows)}
         controls = Step(place="", stage=stage, document=document).controls
-        authored = [path for path in controls if path.startswith(tuple(drawn)) or not is_usual(self.controls, path)]
+        authored = [path for path in controls if path.startswith(paths) or not is_usual(self.controls, path)]
         self.write(Step(place="", stage=stage, document={**document, "stated": authored}), self.pointers)
         self.tree.update()
 
@@ -701,8 +693,7 @@ class StageNode(DesignNode, bpy.types.Node):
                 given = text.holds[source]
                 if link is not None and isinstance(field := link.from_node, StageNode) and isinstance(given, Step) and field.gives(given) and sum(other.from_node == field for other in links) == 1:
                     held[source] = field
-        for path in (path for path, source in (row for place in text.wiring.steps for row in text.wiring.sources[place].items()) if source in held):
-            self.drop_socket(path)
+        seq.iter(self.drop_socket)(path for place in text.wiring.steps for path, source in text.wiring.sources[place].items() if source in held)
         seq.iter(self.tree.nodes.remove)(tuple(field for field in held.values() if field != self))
 
     def gives(self, step: Step, /) -> bool:
@@ -724,9 +715,10 @@ class StageNode(DesignNode, bpy.types.Node):
 
     def arrange(self, shown: Iterable[str] = (), /) -> None:
         """Brings the sockets to what the stage takes and gives. A control has one once it is shown, and one for each channel where one of those is."""
-        stage, held = self.listed, self.outline
+        stage = self.listed
         if stage is None:
             return
+        held = self._sized(stage)
         present = {*shown, *(socket.identifier for socket in self.inputs if isinstance(socket, ControlSocket))}
         apart = frozenset(path.rpartition("[")[0] for path in present if path not in held.controls and path not in held.slots)
         slots = ((path, slot, {SlotKind.FIELD: FieldSocket, SlotKind.SURFACE: SurfaceSocket}.get(slot.kind)) for path, slot in held.slots.items())
@@ -783,8 +775,9 @@ class StageNode(DesignNode, bpy.types.Node):
 
     def drop_socket(self, path: str, /, *, lanes: bool = False) -> None:
         """Removes the socket of a control with those of its channels, so that it holds its own value, or those of the channels alone."""
-        held = tuple(socket for socket in self.inputs if isinstance(socket, ControlSocket))
-        seq.iter(self.inputs.remove)(tuple(socket for socket in held if socket.identifier.startswith(f"{path}[") or (socket.identifier == path and not lanes)))
+        seq.iter(self.inputs.remove)(
+            tuple(socket for socket in self.inputs if isinstance(socket, ControlSocket) and (socket.identifier.startswith(f"{path}[") or (socket.identifier == path and not lanes)))
+        )
 
     # --- [INTERFACE]
 
@@ -795,13 +788,13 @@ class StageNode(DesignNode, bpy.types.Node):
 
     @override
     def draw_label(self) -> str:
-        return (self.listed.title if self.listed is not None else "") or label(self.stage) or self.bl_label
+        return (stage.title if (stage := self.listed) is not None else "") or label(self.stage) or self.bl_label
 
     @override
     def draw_buttons(self, context: bpy.types.Context, layout: bpy.types.UILayout) -> None:
         layout.prop(self, "base", text="")
-        seq.iter(lambda slot: slot.draw_picture(layout, context))(self.pictures)
-        seq.iter(lambda slot: slot.draw_strokes(layout))(self.strokes)
+        seq.iter(lambda slot: slot.draw_picture(layout, context))(self.sources(SlotKind.PICTURE).values())
+        seq.iter(lambda slot: slot.draw_strokes(layout))(self.sources(SlotKind.ROWS).values())
         if self.role is Role.FIELD:
             layout.prop(self, "label", text="", icon="GROUP", placeholder="Name to share it")
             shown = {socket.identifier for socket in self.inputs}
@@ -820,10 +813,10 @@ class StageNode(DesignNode, bpy.types.Node):
         else:
             layout.label(text=text, translate=False)
 
-    def draw_controls(self, context: bpy.types.Context, layout: bpy.types.UILayout, beside: Callable[[bpy.types.UILayout, str], None] = lambda _layout, _path: None, /) -> None:
+    def draw_controls(self, context: bpy.types.Context, layout: bpy.types.UILayout, beside: Callable[[bpy.types.UILayout, str, SlotKind | None], None] = lambda _layout, _path, _kind: None, /) -> None:
         """Draws everything the stage holds, a record in a panel of its own, `beside` adding buttons to each control that can follow a field, each picture and each list of strokes."""
         held, sockets = self.outline, {socket.identifier: socket for socket in self.inputs if isinstance(socket, FieldSocket)}
-        slots, strokes = {slot.name: slot for slot in self.slots}, frozenset(slot.name for slot in self.strokes)
+        slots = {slot.name: slot for slot in self.slots}
         fields = {link.to_socket.identifier: link.from_node for link in self.tree.links if link.to_node == self and link.to_socket is not None}
         named = frozenset(control.entries for control in held.controls.values() if control.entries)
         steps = (tuple(re.finditer(r"[^.\[\]]+|\[\d+\]", path)) for path in (*held.slots, *held.controls))
@@ -839,7 +832,7 @@ class StageNode(DesignNode, bpy.types.Node):
             if listed is None or listed.varies:
                 if isinstance(socket, ControlSocket) and listed is not None and listed.lanes > 1:
                     row.prop(socket, "split", text="", icon="MOD_EXPLODE")
-                beside(row, path)
+                beside(row, path, None)
             if isinstance(socket, ControlSocket) and path in fields:
                 socket.draw_answer(within.column(align=True))
             if apart:
@@ -851,10 +844,11 @@ class StageNode(DesignNode, bpy.types.Node):
             title = title or (str(int(path.rpartition("[")[2].removesuffix("]")) + 1) if path.endswith("]") else label(path.rpartition(".")[2]))
             if slot is not None and place is not None and place.kind is SlotKind.PICTURE:
                 slot.draw_picture(within, context)
-                beside(within, path)
-            elif slot is not None and path in strokes:
+                beside(within, path, place.kind)
+            elif slot is not None and place is not None and place.part == WAYPOINT:
                 slot.draw_strokes(within)
-                beside(within, path)
+                if slot.drawn is None:
+                    beside(within, path, place.kind)
             elif path in held.controls or (place is not None and place.kind in {SlotKind.GUIDE, SlotKind.FIELD}):
                 control(within, path, title)
             elif slot is not None and path.endswith("]") and len(children) == 1 and children[0] in held.controls:
@@ -865,18 +859,19 @@ class StageNode(DesignNode, bpy.types.Node):
             elif path in held.parts or children or (place is not None and place.kind in {SlotKind.ROWS, SlotKind.RESPONSE}):
                 header, body = within.panel(f"{self.name}.{path}", default_closed=True)
                 header.label(text=title, translate=False)
-                if body is not None and slot is not None and place is not None:
+                if body is None:
+                    return
+                if slot is not None and place is not None:
                     if place.kind is SlotKind.RESPONSE:
                         slot.draw_answer(body)
                     else:
                         body.prop(slot, "size")
-                elif body is not None and slot is not None:
+                elif slot is not None:
                     seq.iter(lambda name: body.prop(slot, name))(("title", "base"))
                 drafted = path in held.parts and held.parts[path].name == DRAFT
-                if body is not None and drafted:
+                if drafted:
                     draw_draft(body, context, slots, Draft.read(self.controls, path), path)
-                if body is not None:
-                    seq.iter(lambda inner: entry(body, inner))(inner for inner in children if not drafted or inner not in held.controls)
+                seq.iter(lambda inner: entry(body, inner))(inner for inner in children if not drafted or inner not in held.controls)
 
         layout.use_property_split = True
         if self.role is Role.FIELD:
@@ -1028,12 +1023,6 @@ def _stage_of(part: object, /) -> StageNode | None:
     """Finds the stage node a socket or a property group belongs to."""
     owners = (part.node,) if isinstance(part, bpy.types.NodeSocket) else reversed(part.rna_ancestors()) if isinstance(part, bpy.types.PropertyGroup) else ()
     return next((owner for owner in owners if isinstance(owner, StageNode)), None)
-
-
-def _refreshed(slot: MaterialDesignSlot, /) -> None:
-    node = None if _WRITING.get() else _stage_of(slot)
-    if node is not None:
-        node.refresh()
 
 
 def _marks(context: bpy.types.Context, /) -> tuple[str, ...]:

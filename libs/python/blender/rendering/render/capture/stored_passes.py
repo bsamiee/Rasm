@@ -26,13 +26,13 @@ from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
 from rasm.records.files import make_folder, remove_file
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.progress import continued, each
 from rasm.render.cameras import render_views
 from rasm.render.capture.slots import private_slot
-from rasm.render.execution.render import framed_region, render_scope, render_steps, RenderCall, rendered_scenes, RenderSteps, run_render_steps
+from rasm.render.execution.render import framed_region, NATIVE_RENDERER, render_scope, RenderCall, rendered_scenes, RenderSteps, run_render_steps
 from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile
 from rasm.render.formats import OutputFormat
 from rasm.render.resolution.framing import Framing, pixel_region
@@ -194,10 +194,10 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
     layers, key = stored_layers(_layer_names(scene), tiles), content_hash(StoredPasses, *(tile.file.path.name for tile in tiles)).hex()
     size, folder, views = _area(tiles), tiles[0].file.path.parent, tuple(view.name for view in render_views(scene.render)) or ("",)
 
-    def finished(layer: bpy.types.ViewLayer) -> Outcome[tuple[str, LayerPasses]]:
+    def finished(layer: bpy.types.ViewLayer) -> Outcome[LayerPasses]:
         held = layers[layer.name]
         if not _joins(scene, layer):
-            return Ok((layer.name, held))
+            return Ok(held)
 
         def cleaned(view: str) -> Outcome[StoredTile]:
             target = folder / f"{frame}_denoised_{content_hash(str, layer.name, view).hex()}-{key}.exr"
@@ -208,15 +208,15 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
 
             return (Ok(target) if target.is_file() else denoised()).bind(Multilayer.read).map(lambda file: StoredTile(file=file, view=view))
 
-        def replaced(files: tuple[StoredTile, ...]) -> tuple[str, LayerPasses]:
+        def replaced(files: tuple[StoredTile, ...]) -> LayerPasses:
             stores = _cycles(layer, "denoising_store_passes")
             kept = held if stores else msgspec.structs.replace(held, passes=tuple(item for item in held.passes if not item.name.startswith("Denoising ")))
             pictures = stored_layers((layer.name,), files)[layer.name]
-            return layer.name, kept.with_color(partial(pictures.tiles, (COLOR_PASS.name,)), original=NOISY_PASS if stores else None)
+            return kept.with_color(partial(pictures.tiles, (COLOR_PASS.name,)), original=NOISY_PASS if stores else None)
 
         return accumulated(map(cleaned, views)).map(replaced)
 
-    return accumulated(map(finished, rendered_layers(scene))).map(dict[str, LayerPasses])
+    return keyed((layer.name, finished(layer)) for layer in rendered_layers(scene))
 
 
 @contextmanager
@@ -315,7 +315,7 @@ def capture_passes(
                 .bind(lambda _: Ok(None) if region is None else framed_region(scope, settings, region, crop=True))
                 .bind(lambda _: write(settings.image_settings, OutputFormat.lossless(space.getName(), layered=True).values, scope=scope))
             )
-            files = yield from continued(ready, lambda _: render_steps(scene, call, namespace=__name__))
+            files = yield from continued(ready, lambda _: NATIVE_RENDERER.steps(scene, call, namespace=__name__))
             return files.bind(lambda written: Ok(path) if written else Error(Fault.of(Reason.FAILED, scene, path, member="a file of the render")))
 
     chosen = Ok(rendered_layers(scene)) if layers is None else accumulated(layer_of(scene, name) for name in layers)

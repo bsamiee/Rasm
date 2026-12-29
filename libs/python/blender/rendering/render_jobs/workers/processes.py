@@ -32,12 +32,13 @@ from rasm.render_jobs.errors import JobReason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-UNNAMED: Final = re.compile(r"[^A-Z0-9_]|^(?=[0-9]|$)")
+_GRACE: Final = 0.25
+_UNNAMED: Final = re.compile(r"[^A-Z0-9_]|^(?=[0-9]|$)")
 
-DONE: Final = ".done"
-SCRIPT: Final = f"""set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; trap 'exit 1' HUP INT TERM; cd "$job"; tar -xzf -; : >{DONE}; tar -czf - {DONE}
+_DONE: Final = ".done"
+_SCRIPT: Final = f"""set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; trap 'exit 1' HUP INT TERM; cd "$job"; tar -xzf -; : >{_DONE}; tar -czf - {_DONE}
 {{{{ set +e; {{program}} </dev/null; echo $? >.status; }}}} | while IFS= read -r line; do
-if [ -e "$line" ]; then tar -czf - -- "$line" {DONE}; else printf '%s\\n' "$line" >&2; fi
+if [ -e "$line" ]; then tar -czf - -- "$line" {_DONE}; else printf '%s\\n' "$line" >&2; fi
 done; exit "$(cat .status)\""""
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -45,16 +46,16 @@ done; exit "$(cat .status)\""""
 # --- [LAUNCH]
 
 
-def trace_variables() -> dict[str, str]:
+def _trace_variables() -> dict[str, str]:
     """Returns the current trace context as the environment variables a child program reads it from."""
     carrier: dict[str, str] = {}
     propagate.inject(carrier)
-    return {UNNAMED.sub("_", key.upper()): value for key, value in carrier.items()}
+    return {_UNNAMED.sub("_", key.upper()): value for key, value in carrier.items()}
 
 
 def shell_line(program: tuple[str, ...], environment: Mapping[str, str], /) -> str:
     """Spells a program for a POSIX shell on another machine, which inherits none of this one's variables."""
-    return shlex.join(("env", *(f"{key}={value}" for key, value in {**environment, **trace_variables()}.items()), *program))
+    return shlex.join(("env", *(f"{key}={value}" for key, value in {**environment, **_trace_variables()}.items()), *program))
 
 
 def spawn(
@@ -92,7 +93,7 @@ def spawn(
                 stdout=stdout,
                 stderr=stderr,
                 cwd=directory,
-                env={**os.environ, **(environment or {}), **trace_variables()},
+                env={**os.environ, **(environment or {}), **_trace_variables()},
                 start_new_session=detached or owned,
                 creationflags=flags,
             )
@@ -106,11 +107,11 @@ def spawn(
 # --- [OUTPUT]
 
 
-def output_lines(stream: IO[bytes], finished: threading.Event, /) -> Iterator[bytes]:
+def _output_lines(stream: IO[bytes], finished: threading.Event, /) -> Iterator[bytes]:
     """Reads live lines and drains ready bytes after the owning child exits, even when another process inherits the pipe."""
     descriptor = stream.fileno()
     os.set_blocking(descriptor, False)
-    pending = bytearray()
+    pending = b""
     deadline = math.inf
     while monotonic() < deadline:
         try:
@@ -119,20 +120,19 @@ def output_lines(stream: IO[bytes], finished: threading.Event, /) -> Iterator[by
             if deadline < math.inf:
                 break
             if finished.wait(0.05):
-                deadline = monotonic() + 0.25
+                deadline = monotonic() + _GRACE
             continue
         if not chunk:
             break
-        *lines, rest = (bytes(pending) + chunk).split(b"\n")
+        *lines, pending = (pending + chunk).split(b"\n")
         yield from lines
-        pending = bytearray(rest)
         if finished.is_set():
-            deadline = min(deadline, monotonic() + 0.25)
+            deadline = min(deadline, monotonic() + _GRACE)
     if pending:
-        yield bytes(pending)
+        yield pending
 
 
-def text_lines(lines: Iterable[bytes], /) -> Iterator[str]:
+def _text_lines(lines: Iterable[bytes], /) -> Iterator[str]:
     """Reads output as text, a byte that is no UTF-8 replaced."""
     return (line.decode(errors="replace").rstrip() for line in lines)
 
@@ -141,7 +141,7 @@ def attended[T](
     argv: tuple[str, ...],
     child: subprocess.Popen[bytes],
     work: Callable[[subprocess.Popen[bytes]], Outcome[T]],
-    relay: Callable[[Iterable[bytes]], Iterable[str]] = text_lines,
+    relay: Callable[[Iterable[bytes]], Iterable[str]] = _text_lines,
     *,
     owned: bool,
     stopped: threading.Event | None = None,
@@ -162,26 +162,23 @@ def attended[T](
     tail = deque[str](maxlen=20)
     finished = threading.Event()
     stream = child.stderr or child.stdout
-    relaying = threading.Thread(target=contextvars.copy_context().run, args=(tail.extend, relay(output_lines(stream, finished) if stream is not None else ())), daemon=True)
-
-    def released() -> None:
-        try:
-            terminate_child(child, owned=owned)
-        finally:
-            finished.set()
-            relaying.join()
+    relaying = threading.Thread(target=contextvars.copy_context().run, args=(tail.extend, relay(_output_lines(stream, finished) if stream is not None else ())), daemon=True)
 
     def ended(signal: threading.Event) -> None:
         while not finished.is_set():
-            if signal.wait(0.05):
-                _end(child, owned=owned)
+            if signal.wait(0.05) and not finished.is_set():
+                _end(child, owned=owned, grace=_GRACE)
                 return
 
     with child, ExitStack() as scope:
         relaying.start()
-        scope.callback(released)
+        scope.callback(relaying.join)
         if stopped is not None:
-            threading.Thread(target=ended, args=(stopped,), daemon=True).start()
+            watcher = threading.Thread(target=ended, args=(stopped,), daemon=True)
+            watcher.start()
+            scope.callback(watcher.join)
+        scope.callback(finished.set)
+        scope.callback(terminate_child, child, owned=owned)
         answer = work(child)
         code = child.poll() if answer.is_error() else child.wait()
     if stopped is not None and stopped.is_set() and (code != 0 or answer.is_error()):
@@ -202,33 +199,32 @@ def last_words(faults: Faults, /) -> str:
 
 
 def signal_group(pid: int, /, *, force: bool = False) -> bool:
-    """Terminates a POSIX session owned by its leader, reporting whether the signal was sent or the process had exited."""
+    """Signals an owned POSIX process group, returning false when the child needs individual handling."""
     if sys.platform == "win32":
         return False
     try:
         os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
+    except (PermissionError, ProcessLookupError):
         return False
-    else:
-        return True
+    return True
 
 
-def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float = 0.25) -> bool:
+def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float = _GRACE) -> bool:
     """Closes stdin, escalates from terminate to kill, and reports whether the child exited."""
-    if child.stdin is not None:
-        catch(child.stdin.close, exception=OSError)()
-    return _end(child, owned=owned, grace=grace)
+    try:
+        if child.stdin is not None:
+            child.stdin.close()
+    finally:
+        exited = _end(child, owned=owned, grace=grace)
+    return exited
 
 
-def _end(child: subprocess.Popen[bytes], *, owned: bool, grace: float = 0.25) -> bool:
-    """Asks a child to end, which lets a shell remove its files, kills one that has not after the grace, and takes what is left of a session it leads."""
+def _end(child: subprocess.Popen[bytes], *, owned: bool, grace: float) -> bool:
+    """Ends a child without waiting for a blocked writer to close its input."""
 
     def ended(*, force: bool) -> bool:
-        group = owned and signal_group(child.pid, force=force)
-        if child.poll() is None and not group:
-            catch(child.kill if force else child.terminate, exception=OSError)()
+        if not owned or not signal_group(child.pid, force=force):
+            (child.kill if force else child.terminate)()
         return catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace).is_ok()
 
     exited = ended(force=False) or ended(force=True)
@@ -265,7 +261,7 @@ def run_with_files(
     Returns:
         Ok once the program has succeeded, the first fault of `received`, a `CANCELLED` fault once `stopped` is set, or a `FAILED` fault holding the exit status and last lines of what the command or the program printed. Results received before a fault stay with the caller.
     """
-    argv = (*(command or ("sh", "-c")), SCRIPT.format(program=shell_line(program, {})))
+    argv = (*(command or ("sh", "-c")), _SCRIPT.format(program=shell_line(program, {})))
 
     def exchanged(folder: Path, child: subprocess.Popen[bytes]) -> Outcome[None]:
         try:
@@ -307,9 +303,9 @@ def _results(stream: IO[bytes], folder: Path, received: Callable[[str, Path], Ou
         name: str | None = None
         for member in archive:
             match member.name, name:
-                case str(held), None if held == DONE:
+                case str(held), None if held == _DONE:
                     continue
-                case str(held), str(finished) if held == DONE:
+                case str(held), str(finished) if held == _DONE:
                     yield received(finished, folder / finished)
                     name = None
                 case held, _:

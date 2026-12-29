@@ -227,7 +227,7 @@ Tool behavior that decides where each setting sits:
 | [INDEX] | [TARGET]             | [PROJECTS]                            | [RUNS]                                                         |
 | :-----: | :------------------- | :------------------------------------ | :------------------------------------------------------------- |
 |  [01]   | `check`              | Each uv root project                  | `uv lock --check`, `ty check` for each `environments` platform |
-|  [02]   | `check`              | Member holding Python files           | `mypy`, `refurb`, `vulture`                                    |
+|  [02]   | `check`              | Member holding Python files           | `mypy`, `refurb`, `vulture` and its uv root's ty targets      |
 |  [03]   | `upgrade`            | Each uv root project                  | `uv lock --upgrade` of the root and each script lock under it  |
 |  [04]   | `build`              | Member with `[build-system]`          | `uv build --no-sources` into `.artifacts/uv/<project>`         |
 |  [05]   | `install`            | Built member declaring scripts        | `uv tool install` at the versions its lock holds               |
@@ -277,12 +277,23 @@ Inference rules:
 - `clean` removes archives of every version of an extension, and `-c cache` adds environments of its hosted suite
 - Use `docs/Nx.md` for hashing and selection rules every plugin shares
 
-Diagnostic coverage:
-- `hk check` applies Ruff fixes and formatting. It runs mypy, refurb and Vulture outside members and checks script locks and types
-- Run both workspace checks and each member check for project diagnostics. An affected run can skip unchanged projects
+### [05.1]-[DIAGNOSTICS]
 
-Commands:
-- `nx check <member>` / `nx check rasm` / `nx check rasm-blender-workspace` -> runs member checkers, or lock check and ty over one root
+`hk check` fixes and formats selected Python files with Ruff. Outside uv members, hk runs mypy, Refurb and Vulture. For scripts with inline metadata, hk syncs the script lock and runs ty for each platform. Selecting a script lock selects its script for sync and type checks.
+
+`nx check <member>` includes ty for the member's workspace. Use `nx affected -t check` to include affected consumers. The root targets `nx check rasm` and `nx check rasm-blender-workspace` check their locks and run ty. Each member owns its other diagnostics. The repository root also runs checks for other languages.
+
+For a repository-wide Python pass, one owner runs the file checks and the Python targets once on the combined changes. Send each finding to the owner of its source.
+
+```sh
+hk check --all --glob '**/*.py' --glob '**/*.pyi' --glob '**/*.py.lock' --glob '**/pyproject.toml' --glob '**/blender_manifest.toml'
+nx run-many -t check--uv check--ty-darwin check--ty-linux check--ty-win32 check--mypy check--refurb check--vulture check--blender
+```
+
+After repairs, give hk the edited paths. Group the changed members and affected consumers in one `nx run-many -t check -p <projects>` call. Keep the cache enabled. A member already requests its workspace's ty targets. Run `check--uv` on the owning root for lock changes.
+
+### [05.2]-[COMMANDS]
+
 - `nx test <suite>` / `nx test-host <suite>` -> runs a portable or hosted suite. The Blender harness selects a window for cases that request the `window` fixture, and cases with and without one run together
 - `nx build <member>` / `nx pack <extension>` -> writes a wheel and sdist, or extension archives
 - `nx upgrade rasm` / `nx upgrade rasm-blender-workspace` -> moves every version of the root or Blender lock and the script locks under it forward
@@ -300,6 +311,7 @@ Suites, support distributions, and Blender host runs:
 - `rasm.testing.plugin` layers profiles `default` and `thorough` on Hypothesis's own, and `--hypothesis-profile thorough` selects the wider one
 - `blender-pytest` installs the archive in an isolated offline profile. Blender starts pytest with `-p rasm.blender_host.plugin`
 - `test-host` launches pytest from an environment its suite owns, which later launches reuse. Each launch gets its own profile, `HOME`, and extensions
+- On a GPU host, `nx test-host <suite> -- --blender-gpu` includes cases that request `gpu_backend`. Without that flag the harness deselects them. To repeat a failed case after a repair, append `-k <case>` to the pytest arguments
 - A case that hangs without a window ends at its timeout. A watchdog ends Blender at twice that, which also stops a windowed one and cases blocked in native code. A fresh Blender runs the remaining cases. Measured sessions also have a default deadline
 - `test-host` requires a pytest XML report with no skipped cases. It prints pytest's report with the output and native stack of each failed case. After a failure the evidence stays in the temporary folder its last line names
 - Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep the last run's evidence. `workers/<n>/` in it holds the log and native stack of each Blender, and the folders and scenes of its failed cases. `main/` holds the native stack and extension logs of the Blender that reports

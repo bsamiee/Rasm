@@ -7,7 +7,7 @@ from functools import partial
 from itertools import count
 from pathlib import Path
 from shutil import copyfile
-from typing import Final, Literal
+from typing import Final, Literal, Self
 
 import bpy
 from expression import Error, Ok
@@ -55,6 +55,7 @@ from rasm.textures.materialx.networks import Network
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+DISPLACEMENT_METHOD: Final = "blender_displacement_method"
 THICKNESS: Final = "thickness"
 """Output of a document that holds the thickness EEVEE reads, in meters."""
 
@@ -69,6 +70,51 @@ class MaterialPlan(Struct, frozen=True):
     terms: Mapping[str, Input]
     method: Method | None
     losses: tuple[Fault, ...]
+
+    @classmethod
+    def read(cls, document: Document, material: Node, scene: Scene, /) -> Outcome[Self]:
+        """Reads what a material of a document shows.
+
+        Returns:
+            A plan over the outputs Blender can hold, or the faults of a material without any.
+        """
+        losses, read = scene.losses, value_reader(document, scene, read_closure)
+        filling = document.getNode(f"{material.getName()}_volume")
+
+        def shown(name: str, port: PortElement | None, /) -> Input:
+            """Reads what a port of the material shows, nothing where Blender cannot hold it."""
+            try:
+                return None if port is None else read(port).term
+            except MaterialXError as cause:
+                scene.told(material.getNamePath(), f"its {name}", str(cause), TextureReason.OMITTED)
+                return None
+
+        front, back, height = (shown(name, material.getActiveInput(f"{name}shader")) for name in ("surface", "backsurface", "displacement"))
+        facing = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Backfacing", socket_type=bpy.types.NodeSocketFloat)
+        terms = {
+            "surface": mix_shader(facing, front, back) if isinstance(front, Expr) and isinstance(back, Expr) else front,
+            "displacement": height,
+            "volume": shown("volume", (material if filling is None else filling).getActiveInput("volumeshader")),
+        }
+        if not any(isinstance(term, Expr) for term in terms.values()):
+            return Error((losses[0], *losses[1:]) if losses else Fault.of(Reason.ABSENT, material.getNamePath(), member="shader"))
+        method = None if height is None else converted_value(Method, material.getNamePath(), material.getAttribute(DISPLACEMENT_METHOD)).default_value("DISPLACEMENT")
+        thickness = shown("thickness", document.getOutput(THICKNESS))
+        return Ok(cls({**terms, "thickness": None if thickness is None else product(thickness, 1.0 / scene.meters_per_unit)}, method, tuple(dict.fromkeys(losses))))
+
+    def install(self, material: bpy.types.Material, namespace: str, /) -> Outcome[bpy.types.Material]:
+        """Writes a plan into a material nothing is connected in, removing every node it added on failure."""
+
+        def connected(tree: bpy.types.ShaderNodeTree, /) -> Outcome[bpy.types.Material]:
+            before = frozenset(tree.nodes)
+            if any(isinstance(link.to_node, bpy.types.ShaderNodeOutputMaterial) for link in tree.links):
+                return Error(Fault.of(Reason.OUTSIDE, material, "a connected material output", member="an unbound material output"))
+            with ExitStack() as changes:
+                changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(node for node in tree.nodes if node not in before)))
+                result = install_surface(material, self.terms, namespace, method=self.method, scope=changes)
+                return commit(result.bind(lambda held: Ok(held) if before else arrange_tree(tree, namespace).map(lambda _: held)), changes)
+
+        return tree_of(material).bind(connected)
 
 
 class ImportedMaterial(Struct, frozen=True):
@@ -184,7 +230,7 @@ def material_document(name: str, live: LiveTree, frame: Frame, /, *, method: str
     value, kept = value_writer(document, live, frame)
     shader, terminals = shader_writer(document, live, frame, value, kept), live.terminals
     if "Displacement" in terminals:
-        worn.setAttribute("blender_displacement_method", method)
+        worn.setAttribute(DISPLACEMENT_METHOD, method)
         if method == "BUMP":
             frame.told(name, "its displacement", "MaterialX moves the surface where Blender only shades it")
     for terminal in ("Surface", "Displacement", "Volume"):
@@ -280,36 +326,33 @@ def import_materialx(
     Returns:
         The material with each choice Blender could not hold, or a fault naming a surface without any equivalent.
     """
-    worn, meters = _worn(context, receiver), length_scale(context.scene)
+    scene = Scene(meters_per_unit=length_scale(context.scene), white_luminance=white_luminance, receiver=_worn(context, receiver), load=image_file)
+    requested = None if material_path is None else material_path.lstrip("/")
 
     def titled(node: Node, /) -> str:
         return node.getAttribute(ValueElement.UI_NAME_ATTRIBUTE) or node.getName()
 
-    def selected(document: Document, /) -> Outcome[tuple[Document, Node]]:
-        """Finds the material asked for, beside the document it is in, as a node of MaterialX keeps none alive."""
-        materials = tuple(node for node in document.getMaterialNodes() if node.getCategory() == SURFACE_MATERIAL_NODE_STRING) or tuple(document.getMaterialNodes())
-        match tuple(node for node in materials if material_path is None or material_path.lstrip("/") in {titled(node), node.getNamePath(), f"MaterialX/Materials/{node.getName()}"}):
+    def selected(document: Document, /) -> Outcome[tuple[str, MaterialPlan]]:
+        nodes = tuple(document.getMaterialNodes())
+        materials = tuple(node for node in nodes if node.getCategory() == SURFACE_MATERIAL_NODE_STRING) or nodes
+        match tuple(node for node in materials if requested is None or requested in {titled(node), node.getNamePath(), f"MaterialX/Materials/{node.getName()}"}):
             case (node,):
-                return Ok((document, node))
+                return MaterialPlan.read(document, node, scene).map(lambda plan: (titled(node), plan))
             case found:
                 return Error(Fault.of(Reason.OUTSIDE, path, tuple(map(titled, found or materials)), member=material_path or "one MaterialX material"))
-
-    def planned(found: tuple[Document, Node], /) -> Outcome[tuple[str, MaterialPlan]]:
-        scene = Scene(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, load=image_file)
-        return material_plan(*found, scene).map(lambda plan: (titled(found[1]), plan))
 
     def installed(named: tuple[str, MaterialPlan], /) -> Outcome[ImportedMaterial]:
         name, plan = named
 
         def filled(material: bpy.types.Material, /) -> Outcome[ImportedMaterial]:
-            made = emptied(material).bind(lambda _: install_material(material, plan, namespace))
+            made = emptied(material).bind(lambda held: plan.install(held, namespace))
             with ExitStack() as scope:
                 assigned = made if receiver is None else made.bind(lambda _: assign_material(scope, receiver, material))
                 return commit(assigned, scope).map(lambda _: ImportedMaterial(material, plan.losses))
 
         return build_id(bpy_call(path, bpy.data.materials.new, name), filled)
 
-    return bpy_call(path, read_document, path).bind(selected).bind(planned).bind(installed)
+    return bpy_call(path, read_document, path).bind(selected).bind(installed)
 
 
 def image_file(path: str, settings: ImageSettings, /) -> FileImage:
@@ -317,52 +360,6 @@ def image_file(path: str, settings: ImageSettings, /) -> FileImage:
     file = Path(path)
     tiles = file.name.replace("<UDIM>", "1[0-9][0-9][0-9]").replace("<UVTILE>", "u*_v*")
     return FileImage(path=path, settings=replace(settings, missing_ok=not file.is_file() and not any(file.parent.glob(tiles))))
-
-
-def material_plan(document: Document, material: Node, scene: Scene, /) -> Outcome[MaterialPlan]:
-    """Reads what a material of a document shows.
-
-    Returns:
-        A plan over the outputs Blender can hold, or the faults of a material without any.
-    """
-    losses, read = scene.losses, value_reader(document, scene, read_closure)
-    filling = document.getNode(f"{material.getName()}_volume")
-
-    def shown(name: str, port: PortElement | None, /) -> Input:
-        """Reads what a port of the material shows, nothing where Blender cannot hold it."""
-        try:
-            return None if port is None else read(port).term
-        except MaterialXError as cause:
-            scene.told(material.getNamePath(), f"its {name}", str(cause), TextureReason.OMITTED)
-            return None
-
-    front, back, height = (shown(name, material.getActiveInput(f"{name}shader")) for name in ("surface", "backsurface", "displacement"))
-    facing = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Backfacing", socket_type=bpy.types.NodeSocketFloat)
-    terms = {
-        "surface": mix_shader(facing, front, back) if isinstance(front, Expr) and isinstance(back, Expr) else front,
-        "displacement": height,
-        "volume": shown("volume", (material if filling is None else filling).getActiveInput("volumeshader")),
-    }
-    if not any(isinstance(term, Expr) for term in terms.values()):
-        return Error((losses[0], *losses[1:]) if losses else Fault.of(Reason.ABSENT, material.getNamePath(), member="shader"))
-    method = None if height is None else converted_value(Method, material.getNamePath(), material.getAttribute("blender_displacement_method")).default_value("DISPLACEMENT")
-    thickness = shown("thickness", document.getOutput(THICKNESS))
-    return Ok(MaterialPlan({**terms, "thickness": None if thickness is None else product(thickness, 1.0 / scene.meters_per_unit)}, method, tuple(dict.fromkeys(losses))))
-
-
-def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace: str, /) -> Outcome[bpy.types.Material]:
-    """Writes a plan into a material nothing is connected in, removing every node it added on failure."""
-
-    def install(tree: bpy.types.ShaderNodeTree, /) -> Outcome[bpy.types.Material]:
-        before = frozenset(tree.nodes)
-        if any(isinstance(link.to_node, bpy.types.ShaderNodeOutputMaterial) for link in tree.links):
-            return Error(Fault.of(Reason.OUTSIDE, material, "a connected material output", member="an unbound material output"))
-        with ExitStack() as changes:
-            changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(node for node in tree.nodes if node not in before)))
-            result = install_surface(material, plan.terms, namespace, method=plan.method, scope=changes)
-            return commit(result.bind(lambda held: Ok(held) if before else arrange_tree(tree, namespace).map(lambda _: held)), changes)
-
-    return tree_of(material).bind(install)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

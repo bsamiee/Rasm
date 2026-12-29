@@ -121,7 +121,8 @@ class Ledger(msgspec.Struct, frozen=True):
             return (*kept, change if lost is None else change.on(lost))
 
         members = dict(self.members) | {at: topped(at, change) for at, change in changes.items()}
-        return copy.replace(self, members=members, edits={edit: None} | dict(self.edits) | ({} if detail is None else {edit: detail}))
+        edits = {edit: None, **self.edits} | ({} if detail is None else {edit: detail})
+        return copy.replace(self, members=members, edits=edits)
 
 
 class Stored(msgspec.Struct, frozen=True, array_like=True):
@@ -207,14 +208,12 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
                 done = WriteReport.join(starmap(write, rows))
                 interrupted.pop_all()
             changes = {at: Change(edit, value, after, Origin.of(at, value), reset=at not in chosen) for at, value in before.items() for after in held_at(*at).to_list()}
-            match combined(done.outcome, keep(held.under(before).stacked(edit, changes, detail))).outcome, scope:
-                case Error(faults), _:
-                    return Error((faults[0], *faults[1:], *put_back(held, before).swap().default_value(())))
-                case _, ExitStack() as rollback:
-                    stands = ledger()
-                    rollback.callback(lambda: report(put_back(held, before) if ledger() == stands else ledger().bind(lambda now: withdrawn(now, {edit})).map(lambda _: None)))
-                case _:
-                    pass
+            saved = done.outcome.bind(lambda _: keep(held.under(before).stacked(edit, changes, detail)))
+            if isinstance(saved, Error):
+                return combined(saved, put_back(held, before)).map(lambda *_: done)
+            if scope is not None:
+                stands = ledger()
+                scope.callback(lambda: report(put_back(held, before) if (now := ledger()) == stands else now.bind(lambda current: withdrawn(current, {edit})).map(lambda _: None)))
             return Ok(done)
 
         def held_by(owner: RnaOwner) -> Outcome[bpy.types.ID]:
@@ -392,7 +391,7 @@ def settle_edits(before: Mapping[LinkedMember, Change] = MappingProxyType({}), /
     def ended(held: Ledger) -> Outcome[None]:
         return withdrawn(held, held.passing).map(lambda _: None) if held.passing else Ok(None)
 
-    return ledger().map(linked_changes).bind(settled).bind(lambda _: ledger()).bind(ended)
+    return ledger().bind(lambda held: settled(linked_changes(held)).bind(lambda _: ended(held)))
 
 
 # --- [MEMBERS]

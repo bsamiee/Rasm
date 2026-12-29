@@ -1,6 +1,6 @@
 """Image formats, compression, stored precision, and JPEG generation loss."""
 
-from enum import StrEnum
+from enum import auto
 from functools import reduce
 from pathlib import Path
 import re
@@ -16,7 +16,7 @@ import OpenImageIO
 
 from rasm.rasters.files.buffers import Coded, Coding, Depth
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.structs import Case
+from rasm.records.structs import Case, FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -27,40 +27,33 @@ DEPTH_WRITERS: Final = MappingProxyType({
     Depth.FLOAT: frozenset({"dpx", "fits", "hdr", "openexr", "pnm", "rla", "tiff"}),
 })
 
+_EXR: Final = frozenset({"openexr"})
+_HTJ2K: Final = _EXR if tuple(map(int, next(re.finditer(r"OpenEXR (\d+)\.(\d+)", OpenImageIO.get_string_attribute("library_list"))).groups())) >= (3, 4) else frozenset()
+"""OpenImageIO substitutes ZIP when its linked OpenEXR predates HTJ2K."""
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Subsampling = Literal["4:4:4", "4:2:2", "4:2:0", "4:1:1"]
 
 
-class Codec(StrEnum):
-    """Codec without level, its value the OpenImageIO compression name."""
+class Codec(FieldEnum):
+    """OpenImageIO compression name, writers and whether encoding discards data."""
 
-    NONE = "none"
-    RLE = "rle"
-    ZIPS = "zips"
-    PIZ = "piz"
-    PXR24 = "pxr24"
-    B44 = "b44"
-    B44A = "b44a"
-    HTJ2K256 = "htj2k256"
-    HTJ2K32 = "htj2k32"
-    LZW = "lzw"
-    PACKBITS = "packbits"
-    LOSSLESS = "lossless"
+    NONE = auto(), frozenset({"openexr", "tiff"}), False
+    RLE = auto(), _EXR, False
+    ZIPS = auto(), _EXR, False
+    PIZ = auto(), _EXR, False
+    PXR24 = auto(), _EXR, True
+    B44 = auto(), _EXR, True
+    B44A = auto(), _EXR, True
+    HTJ2K256 = auto(), _HTJ2K, False
+    HTJ2K32 = auto(), _HTJ2K, False
+    LZW = auto(), frozenset({"tiff"}), False
+    PACKBITS = auto(), frozenset({"tiff"}), False
+    LOSSLESS = auto(), frozenset({"webp"}), False
 
-
-def openexr_release() -> tuple[int, ...]:
-    """Release of the OpenEXR library OpenImageIO holds, which writes ZIP for a codec it predates."""
-    return tuple(map(int, next(re.finditer(r"OpenEXR (\d+)\.(\d+)", OpenImageIO.get_string_attribute("library_list"))).groups()))
-
-
-CODEC_WRITERS: Final = MappingProxyType({
-    Codec.NONE: frozenset({"openexr", "tiff"}),
-    **dict.fromkeys((Codec.RLE, Codec.ZIPS, Codec.PIZ, Codec.PXR24, Codec.B44, Codec.B44A), frozenset({"openexr"})),
-    **dict.fromkeys((Codec.HTJ2K256, Codec.HTJ2K32), frozenset({"openexr"}) if openexr_release() >= (3, 4) else frozenset()),
-    **dict.fromkeys((Codec.LZW, Codec.PACKBITS), frozenset({"tiff"})),
-    Codec.LOSSLESS: frozenset({"webp"}),
-})
+    writers: frozenset[str]
+    lossy: bool
 
 
 class Plain(Case, frozen=True, kw_only=True):
@@ -72,12 +65,12 @@ class Plain(Case, frozen=True, kw_only=True):
     @property
     def writers(self) -> frozenset[str]:
         """Writers the codec names."""
-        return CODEC_WRITERS[self.codec]
+        return self.codec.writers
 
     @property
     def lossy(self) -> bool:
         """Whether codec discards data."""
-        return self.codec in {Codec.PXR24, Codec.B44, Codec.B44A}
+        return self.codec.lossy
 
     @property
     def attributes(self) -> tuple[tuple[str, OpenImageIO.TypeDesc, str | int], ...]:
@@ -109,7 +102,7 @@ class Dwa(Case, frozen=True, kw_only=True):
     @property
     def writers(self) -> frozenset[str]:
         """Writers that apply the requested DWA level."""
-        return frozenset({"openexr"}) if self.level > 0 else frozenset()
+        return _EXR if self.level > 0 else frozenset()
 
     @property
     def margin(self) -> int:
@@ -229,16 +222,15 @@ class Format(msgspec.Struct, frozen=True, kw_only=True):
 
 def generations(rgb: NDArray[numpy.uint8], *, quality: int, subsampling: Subsampling, count: int) -> Outcome[NDArray[numpy.uint8]]:
     """Returns eight-bit RGB after `count` in-memory JPEG encode and decode cycles at `quality` and chroma subsampling, or a `FAILED` fault."""
-    sampling = subsampling.replace(":", "")
     try:
-        return Ok(reduce(lambda held, _: imagecodecs.jpeg8_decode(imagecodecs.jpeg8_encode(held, level=quality, subsampling=sampling)), range(count), rgb))
+        return Ok(reduce(lambda held, _: imagecodecs.jpeg8_decode(jpeg_encoded(held, quality=quality, subsampling=subsampling)), range(count), rgb))
     except (imagecodecs.Jpeg8Error, ValueError) as error:
         return Error(Fault.of(Reason.FAILED, generations, error))
 
 
-def jpeg_encoded(rgb: NDArray[numpy.uint8], /, *, quality: int = 90) -> bytes:
-    """Returns eight-bit RGB as the bytes of a JPEG with full color at every pixel, for a picture a record keeps."""
-    return bytes(imagecodecs.jpeg8_encode(numpy.ascontiguousarray(rgb), level=quality, subsampling="444"))
+def jpeg_encoded(rgb: NDArray[numpy.uint8], /, *, quality: int = 90, subsampling: Subsampling = "4:4:4") -> bytes:
+    """Returns eight-bit RGB as JPEG bytes with full chroma resolution by default."""
+    return bytes(imagecodecs.jpeg8_encode(numpy.ascontiguousarray(rgb), level=quality, subsampling=subsampling.replace(":", "")))
 
 
 def jpeg_decoded(data: bytes, /) -> Outcome[NDArray[numpy.uint8]]:

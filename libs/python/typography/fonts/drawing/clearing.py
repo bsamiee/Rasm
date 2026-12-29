@@ -20,11 +20,6 @@ lazy from rasm.fonts.sources.lookups import Applied, ChainedSubstitution, Contex
 lazy from rasm.records.faults import Outcome
 lazy from rasm.records.iterables import grouped
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_NUDGE = 2
-"""Steps a raised run moves aside, away from the run before."""
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -76,9 +71,10 @@ def _cleared(source: Source, face: Face, line: Line, side: Side, /) -> Source:
     if not runs.runs or not runs.feet:
         return source
     resting = tuple(_resting(runs))
-    moving, rising = tuple(_moving(runs, resting)), tuple(_rising(runs))
+    nudge = -round(runs.unit / runs.step)
+    moving, rising = tuple(_moving(runs, resting)), tuple(_rising(runs, nudge))
     raised = frozenset(turn.target[1] for turn in rising)
-    places = {(0, 0), *((step, 0) for step in runs.steps), *((aside, height) for aside, height in product((0, -_NUDGE), raised)), *((0, height) for height in runs.reached(raised | {1}))}
+    places = {(0, 0), *((step, 0) for step in runs.steps), *((aside, height) for aside, height in product((0, nudge), raised)), *((0, height) for height in runs.reached(raised | {1}))}
     glyphs = MarkGlyphs(runs=runs, places=tuple(sorted(places)))
     moved = (
         *moving,
@@ -144,7 +140,7 @@ def _moving(runs: MarkRuns, resting: Iterable[_Turn], /) -> Iterator[_Turn]:
     stood = grouped(((turn.owner, turn.second, name, turn.tail), turn.target[0]) for turn in resting if turn.target[0] for name in turn.names)
     steps = tuple(sorted(runs.steps))
     for rest, feet, area in _shapes(runs):
-        nudged = runs.free(vowels=not runs.tiers[rest.names[0]], second=rest.second).get(rest.owner, frozenset())
+        nudged = runs.free.get((not runs.tiers[rest.names[0]], rest.second), {}).get(rest.owner, frozenset())
         reached = nudged.union(*(stood.get((rest.owner, rest.second, name, tail), ()) for name in rest.names for tail in ((), rest.tail)))
         for beside in runs.met(rest.owner, second=rest.second):
             toward = -1 if "after" in beside.between else 1
@@ -155,7 +151,7 @@ def _moving(runs: MarkRuns, resting: Iterable[_Turn], /) -> Iterator[_Turn]:
                     yield copy.replace(rest, beside=int(beside.letters[row]), between=beside.between, held=tuple((step, 0) for step in steps if step * toward >= nearest), target=(0, 1))
 
 
-def _rising(runs: MarkRuns, /) -> Iterator[_Turn]:
+def _rising(runs: MarkRuns, nudge: int, /) -> Iterator[_Turn]:
     """Turns of runs at a shared height to the lowest that stands no lower than their foot and clear of a letter, from any under it: first off their own letter, then off each beside it that reaches higher, and those aside of such a height off the letter they moved toward."""
     for rest, feet, area in _shapes(runs):
         if not rest.tail:
@@ -163,7 +159,7 @@ def _rising(runs: MarkRuns, /) -> Iterator[_Turn]:
             own = max(runs.level(float(feet[:, 1].max())), *runs.blocked(area, runs.own(rest.owner), feet))
             yield copy.replace(turn, target=(0, own))
             for beside in runs.met(rest.owner, second=rest.second):
-                for aside in (0, *((-_NUDGE,) if "after" in beside.between else ())):
+                for aside in (0, *((nudge,) if "after" in beside.between else ())):
                     for letter, least in zip(beside.letters.tolist(), runs.blocked(area, beside, feet, aside=aside * runs.step, least=own), strict=True):
                         if least > own:
                             yield copy.replace(turn, beside=letter, between=beside.between, held=((aside, 1),), target=(0, least))
@@ -186,7 +182,7 @@ def _beside(glyphs: MarkGlyphs, turns: tuple[_Turn, ...], ways: Names, /, *, sec
 
     def shared(groups: Iterable[Names], /) -> tuple[Names, ...]:
         """Marks that turn alike, as one group where all do, as their tiers where those do, and as they are otherwise."""
-        turning = frozenset(name for names in groups for name in names)
+        turning = frozenset(*names for names in groups)
         whole = tuple(tier for tier in tiers if turning.issuperset(tier))
         return (*((runs.starting,) if len(whole) == len(tiers) else whole), *(names for names in groups if not any(names[0] in tier for tier in whole)))
 

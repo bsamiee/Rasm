@@ -1,7 +1,7 @@
 """Blender value nodes and the MaterialX nodes that compute the same values, one statement for both directions."""
 
 from collections.abc import Callable, Mapping
-from functools import cache, partial, reduce
+from functools import cached_property, partial, reduce
 from itertools import chain, pairwise, repeat, starmap
 from math import e, pi
 from types import MappingProxyType
@@ -12,18 +12,21 @@ from msgspec import Struct
 import numpy
 
 from rasm.datablocks.rna.values import Value
+from rasm.materials.interchange.trees import SOCKET_TYPES
 from rasm.materials.surfaces.inputs import arithmetic, lanes, product
 from rasm.materials.surfaces.normals import geometry_normal, shading_vector
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, is_vector_operation, math, mix, vector_math, vector_rotate
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, is_vector_operation, math, mix, vector_math, vector_rotate
+from rasm.nodes.interfaces.socket_types import DATA_TYPES
 from rasm.nodes.settings.curves import ColorRamp, ColorStop, CurvePoints, Points
 from rasm.textures.materialx.documents import data_library
+from rasm.textures.materialx.networks import Network
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Given = Mapping[str, Input[float]]
 
 
-class Operation(Struct, frozen=True, kw_only=True):
+class Operation(Struct, frozen=True, kw_only=True, dict=True):
     """A Blender node in one mode and the standard MaterialX node with the same result.
 
     Attributes:
@@ -48,30 +51,23 @@ class Operation(Struct, frozen=True, kw_only=True):
     constants: tuple[float, ...] = ()
     socket: str | None = None
 
-    @property
-    def ports(self) -> tuple[str, ...]:
-        """MaterialX inputs that Blender's inputs feed, in Blender's order."""
-        return self.order or tuple(name for name in input_names(self.category, self.returns) if name not in self.fixed)
-
-    def read(self, row: tuple[Input, ...], /) -> tuple[tuple[str, Input, str], ...]:
-        """Pairs each Blender input with the MaterialX input it feeds and the type it carries."""
-        return tuple(zip(self.ports, row, chain(self.reads, repeat(self.reads[-1]))))
+    @cached_property
+    def ports(self) -> tuple[tuple[str, str], ...]:
+        """Ordered names and types of MaterialX inputs fed by Blender sockets."""
+        names = self.order or tuple(port.getName() for port in Network(data_library()).definition(self.category, self.returns).getActiveInputs() if port.getName() not in self.fixed)
+        return tuple(zip(names, chain(self.reads, repeat(self.reads[-1])), strict=False))
 
     def matches(self, expr: Expr, /) -> bool:
         """Whether an expression places this node in this mode."""
-        tail = tuple(term for _, term in expr.inputs)[len(expr.inputs) - len(self.constants) :]
-        stated = all(expr.members.get(name) == value for name, value in self.members.items())
-        return expr.kind is self.kind and self.socket in {None, expr.socket} and stated and tail == self.constants
+        return (
+            expr.kind is self.kind
+            and self.socket in {None, expr.socket}
+            and all(expr.members.get(name) == value for name, value in self.members.items())
+            and (not self.constants or tuple(term for _, term in expr.inputs[-len(self.constants) :]) == self.constants)
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@cache
-def input_names(category: str, returns: str, /) -> tuple[str, ...]:
-    """Lists the inputs of a standard node in the order its definition declares."""
-    definitions = data_library().getMatchingNodeDefs(category)
-    return tuple(port.getName() for port in next(definition for definition in definitions if definition.getType() == returns).getActiveInputs())
 
 
 # --- [ARITHMETIC]
@@ -467,7 +463,7 @@ SCALAR_MODES: Final[Mapping[str, str]] = MappingProxyType({
     "modulo": "FLOORED_MODULO",
 })
 _MEASURES: Final = frozenset(("DISTANCE", "DOT_PRODUCT", "LENGTH"))
-_PLAIN: Final[Mapping[str, Value]] = MappingProxyType({"blend_type": "MIX", "clamp_factor": False, "clamp_result": False})
+CHANNELS: Final[tuple[Component, ...]] = ("Red", "Green", "Blue")
 
 OPERATIONS: Final[tuple[Operation, ...]] = (
     *(Operation(category=name, kind=bpy.types.ShaderNodeMath, returns="float", members={"operation": mode, "use_clamp": False}, socket="Value") for name, mode in SCALAR_MODES.items()),
@@ -496,23 +492,38 @@ OPERATIONS: Final[tuple[Operation, ...]] = (
     Operation(category="clamp", kind=bpy.types.ShaderNodeClamp, returns="float", members={"clamp_type": "MINMAX"}),
     Operation(category="remap", kind=bpy.types.ShaderNodeMapRange, returns="float", members={"data_type": "FLOAT", "interpolation_type": "LINEAR", "clamp": False}),
     Operation(category="smoothstep", kind=bpy.types.ShaderNodeMapRange, returns="float", members={"data_type": "FLOAT", "interpolation_type": "SMOOTHSTEP"}, constants=(0.0, 1.0)),
-    Operation(category="mix", kind=bpy.types.ShaderNodeMix, returns="float", members={**_PLAIN, "data_type": "FLOAT"}, order=("mix", "bg", "fg")),
-    Operation(category="mix", kind=bpy.types.ShaderNodeMix, returns="vector3", members={**_PLAIN, "data_type": "VECTOR", "factor_mode": "NON_UNIFORM"}, reads=("vector3",), order=("mix", "bg", "fg")),
-    Operation(category="mix", kind=bpy.types.ShaderNodeMix, returns="vector3", members={**_PLAIN, "data_type": "VECTOR"}, reads=("float", "vector3"), order=("mix", "bg", "fg")),
-    Operation(category="mix", kind=bpy.types.ShaderNodeMix, returns="color3", members={**_PLAIN, "data_type": "RGBA"}, reads=("float", "color3"), order=("mix", "bg", "fg")),
+    *(
+        Operation(
+            category="mix",
+            kind=bpy.types.ShaderNodeMix,
+            returns=kind,
+            reads=reads,
+            order=("mix", "bg", "fg"),
+            members={
+                "blend_type": "MIX",
+                "clamp_factor": False,
+                "clamp_result": False,
+                "data_type": DATA_TYPES[SOCKET_TYPES[kind]],
+                **({"factor_mode": "NON_UNIFORM"} if reads[0] == "vector3" else {}),
+            },
+        )
+        for reads in (("float",), ("vector3",), ("float", "vector3"), ("float", "color3"))
+        for kind in (reads[-1],)
+    ),
     *(Operation(category="extract", kind=bpy.types.ShaderNodeSeparateXYZ, returns="float", reads=("vector3",), fixed={"index": index}, socket=lane) for index, lane in enumerate("XYZ")),
     *(
         Operation(category="extract", kind=bpy.types.ShaderNodeSeparateColor, returns="float", members={"mode": "RGB"}, reads=("color3",), fixed={"index": index}, socket=lane)
-        for index, lane in enumerate(("Red", "Green", "Blue"))
+        for index, lane in enumerate(CHANNELS)
     ),
     Operation(category="combine3", kind=bpy.types.ShaderNodeCombineXYZ, returns="vector3"),
     Operation(category="combine3", kind=bpy.types.ShaderNodeCombineColor, returns="color3", members={"mode": "RGB"}),
     Operation(category="power", kind=bpy.types.ShaderNodeGamma, returns="color3", reads=("color3", "float")),
     Operation(category="blackbody", kind=bpy.types.ShaderNodeBlackbody, returns="color3"),
-    Operation(category="position", kind=bpy.types.ShaderNodeNewGeometry, returns="vector3", fixed={"space": "world"}, socket="Position"),
-    Operation(category="normal", kind=bpy.types.ShaderNodeNewGeometry, returns="vector3", fixed={"space": "world"}, socket="Normal"),
-    Operation(category="position", kind=bpy.types.ShaderNodeTexCoord, returns="vector3", fixed={"space": "object"}, socket="Object"),
-    Operation(category="normal", kind=bpy.types.ShaderNodeTexCoord, returns="vector3", fixed={"space": "object"}, socket="Normal"),
+    *(
+        Operation(category=category, kind=kind, returns="vector3", fixed={"space": space}, socket=socket)
+        for kind, space, position in ((bpy.types.ShaderNodeNewGeometry, "world", "Position"), (bpy.types.ShaderNodeTexCoord, "object", "Object"))
+        for category, socket in (("position", position), ("normal", "Normal"))
+    ),
     *(
         Operation(
             category=f"transform{kind.lower()}",
@@ -529,8 +540,7 @@ OPERATIONS: Final[tuple[Operation, ...]] = (
 """Rows of one Blender node are tried in order when writing, and those of one category when reading."""
 
 COMPOSITES: Final[Mapping[type[bpy.types.Node], Callable[[Given, Expr], Input]]] = MappingProxyType({
-    bpy.types.ShaderNodeMath: _calculated,
-    bpy.types.ShaderNodeVectorMath: _calculated,
+    **dict.fromkeys((bpy.types.ShaderNodeMath, bpy.types.ShaderNodeVectorMath), _calculated),
     bpy.types.ShaderNodeClamp: lambda given, _: _bounded(given["Value"], math("MINIMUM", given["Min"], given["Max"]), math("MAXIMUM", given["Min"], given["Max"])),
     bpy.types.ShaderNodeMapRange: _ranged,
     bpy.types.ShaderNodeMix: _blended,
@@ -538,9 +548,7 @@ COMPOSITES: Final[Mapping[type[bpy.types.Node], Callable[[Given, Expr], Input]]]
     bpy.types.ShaderNodeBrightContrast: _brightened,
     bpy.types.ShaderNodeInvert: lambda given, _: _blend(given["Fac"], given["Color"], vector_math("SUBTRACT", 1.0, given["Color"]), bpy.types.NodeSocketColor),
     bpy.types.ShaderNodeValToRGB: _ramped,
-    bpy.types.ShaderNodeFloatCurve: _drawn,
-    bpy.types.ShaderNodeRGBCurve: _drawn,
-    bpy.types.ShaderNodeVectorCurve: _drawn,
+    **dict.fromkeys((bpy.types.ShaderNodeFloatCurve, bpy.types.ShaderNodeRGBCurve, bpy.types.ShaderNodeVectorCurve), _drawn),
     bpy.types.ShaderNodeMapping: _mapped,
     bpy.types.ShaderNodeVectorRotate: _rotated,
     bpy.types.ShaderNodeNormalMap: _tilted,

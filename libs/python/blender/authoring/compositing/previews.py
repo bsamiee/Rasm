@@ -43,7 +43,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view
 from rasm.image_data.packed import PackedImage
 from rasm.nodes.settings.contents import EditorSettings
-from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
+from rasm.rasters.color.viewing import converted_image, DisplayView
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
@@ -133,8 +133,8 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 class TilePlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Routed, offered, and layer-stack preview entries for one tile render, with the pictures, masks and clips the stack brings along."""
 
-    routed: tuple[RoutedEntry, ...]
-    offered: tuple[Entry, ...]
+    routed: tuple[RoutedEntry, ...] = ()
+    offered: tuple[Entry, ...] = ()
     stack: LayerStack | None = None
     blocks: tuple[PackedImage | PackedBlock, ...] = ()
 
@@ -154,8 +154,7 @@ class TileRequest:
 
     key: Hashable
     ask: TileAsk = field(compare=False)
-    plan: Outcome[TilePlan] = field(compare=False)
-    view: DisplayView | None = field(default=None, compare=False)
+    plan: Outcome[tuple[TilePlan, DisplayView]] = field(compare=False)
     icon: PreviewKey | None = field(default=None, compare=False)
 
 
@@ -170,6 +169,20 @@ class TileState:
     asked: dict[TilePlace, tuple[TileAsk, object]] = field(default_factory=dict)
     last: dict[TilePlace, tuple[TileAsk, EffectPreview]] = field(default_factory=dict)
     fitted: LRUCache[Hashable, Proxy] = field(default_factory=lambda: LRUCache(8))
+
+    def fitted_picture(self, source: IdReference[bpy.types.Scene], ask: TileAsk, /) -> Outcome[Proxy | None]:
+        """Returns the captured render of a scene at the size of a tile, `None` before the first one."""
+        proxy, config = self.proxies.get(source), PyOpenColorIO.GetCurrentConfig()
+        if proxy is None:
+            return Ok(None)
+        key = proxy.key, config.getCacheID(config.getCurrentContext()), ask.side, ask.scale, ask.crop
+        held = self.fitted.get(key)
+
+        def kept(made: Proxy) -> Proxy:
+            self.fitted[key] = made
+            return made
+
+        return Ok(held) if held is not None else proxy.prepared(config, ask.side, ask.scale, ask.crop).map(kept)
 
 
 # --- [TILES]
@@ -221,18 +234,16 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         """Builds a tiled record's preview stack."""
         effects = SceneEffects(scene, self.catalog, addon.manifest.id)
 
-        def opened(closing: CompositorEffect, entries: tuple[Entry, ...], kept: tuple[RoutedEntry, ...]) -> Outcome[tuple[Entry, ...]]:
-            if any(self.closes(addon, item) for item in kept) or self.catalog.forms(entries):
-                return Ok(())
+        def offered(entries: tuple[Entry, ...], kept: tuple[RoutedEntry, ...], stack: LayerStack | None = None) -> Outcome[TilePlan]:
+            closing = self.catalog.closing
+            if closing is None or any(self.closes(addon, item) for item in kept) or self.catalog.forms(entries):
+                return Ok(TilePlan(routed=kept, offered=entries, stack=stack))
             match next((item.entry for item in routed if self.closes(addon, item)), None):
                 case bpy.types.SceneCompositorEffect() as live:
-                    return effects.find(live.name).bind(PlacedEffect.read).map(lambda held: (held,))
+                    first = effects.find(live.name).bind(PlacedEffect.read)
                 case None:
-                    return closing.seeded(scene).map(lambda seed: (Entry(seed),))
-
-        def offered(entries: tuple[Entry, ...], kept: tuple[RoutedEntry, ...], stack: LayerStack | None = None) -> Outcome[TilePlan]:
-            opening = Ok(()) if self.catalog.closing is None else opened(self.catalog.closing, entries, kept)
-            return opening.map(lambda first: TilePlan(routed=kept, offered=(*first, *entries), stack=stack))
+                    first = closing.seeded(scene).map(Entry)
+            return first.map(lambda entry: TilePlan(routed=kept, offered=(entry, *entries), stack=stack))
 
         def unstacked(held: tuple[RoutedEntry, ...]) -> tuple[RoutedEntry, ...]:
             stacked = frozenset(stack.owner for stack in SceneStacks(effects).entries())
@@ -272,10 +283,11 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             case SceneLook(stack=stack) as finish:
 
                 def joined(last: LastLook, wanted: SceneLook) -> Outcome[TilePlan]:
-                    shown = tuple(entry for entry in wanted.effects.values() if entry.enables is None or Enabled.PREVIEW in entry.enables)
+                    shown = tuple(entry for entry in wanted.effects.values() if entry.enabled(Enabled.PREVIEW))
                     back = frozenset(name for name, flags in last.aside.items() if Enabled.PREVIEW in flags and name not in wanted.last.aside)
                     kept = routed if self.isolated or not back else RoutedEntry.of(scene, Enabled.PREVIEW, also=back)
-                    return offered(shown, tuple(item for item in unstacked(kept) if item.entry.name not in {*last.brought, *wanted.last.aside}), stack)
+                    replaced = {*last.brought, *wanted.last.aside}
+                    return offered(shown, tuple(item for item in unstacked(kept) if item.entry.name not in replaced), stack)
 
                 return finish.joining(effects).bind(lambda pair: joined(*pair))
             case LayerStack() as stack:
@@ -361,7 +373,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                             else token
                         )
                         icon = PreviewKey.read(key, ask.side) if place[1] is PreviewPriority.SHOWN else None
-                        return TileRequest(key=key if icon is None else (place, icon), ask=ask, plan=Ok(plan), view=view, icon=icon)
+                        return TileRequest(key=key if icon is None else (place, icon), ask=ask, plan=Ok((plan, view)), icon=icon)
                     case Error(faults):
                         return TileRequest(key=token, ask=ask, plan=Error(faults))
 
@@ -372,7 +384,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
 
     def _made(self, addon: Addon, place: TilePlace, request: TileRequest, /) -> Outcome[EffectPreview | PreviewKey]:
         state, previews, slot = self.states[addon], PREVIEWS[addon], (self.states, place)
-        ask, view, icon = request.ask, request.view, request.icon
+        ask, icon = request.ask, request.icon
         if icon is not None and previews.read(slot, icon).is_some():
             return Ok(icon)
 
@@ -384,25 +396,11 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             plane.setflags(write=False)
             return Ok(EffectPreview(key=request.key, pixels=plane, data=picture.data, camera=picture.camera))
 
-        def rendered(scene: bpy.types.Scene, plan: TilePlan, picture: Proxy | None) -> Outcome[EffectPreview | PreviewKey]:
-            return self.render_plan(addon, plan, ask.side, scene, picture, display_view(scene) if view is None else view).bind(partial(finished, picture))
+        def rendered(scene: bpy.types.Scene, ready: tuple[TilePlan, DisplayView], picture: Proxy | None) -> Outcome[EffectPreview | PreviewKey]:
+            plan, view = ready
+            return self.render_plan(addon, plan, ask.side, scene, picture, view).bind(partial(finished, picture))
 
-        return combined(place[0].resolve(), request.plan, self._fitted(state, place[0], ask)).bind(rendered)
-
-    @staticmethod
-    def _fitted(state: TileState, source: IdReference[bpy.types.Scene], ask: TileAsk, /) -> Outcome[Proxy | None]:
-        """Returns the captured render of a scene at the size of a tile, `None` before the first one."""
-        proxy, config = state.proxies.get(source), PyOpenColorIO.GetCurrentConfig()
-        if proxy is None:
-            return Ok(None)
-        key = proxy.key, config.getCacheID(config.getCurrentContext()), ask.side, ask.scale, ask.crop
-        held = state.fitted.get(key)
-
-        def kept(made: Proxy) -> Proxy:
-            state.fitted[key] = made
-            return made
-
-        return Ok(held) if held is not None else proxy.prepared(config, ask.side, ask.scale, ask.crop).map(kept)
+        return combined(place[0].resolve(), request.plan, state.fitted_picture(place[0], ask)).bind(rendered)
 
     # --- [READS]
 
@@ -477,11 +475,11 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
     def declarations(self, addon: Addon) -> Generator[Declarations]:
         """Yields the capture of each finished render, and what has the tiles made again as a scene changes."""
 
-        def captured(scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
+        def captured(scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
             source, time = IdReference.of(scene), SceneFrame.of(scene)
-            return render_rasters(scene, addon.manifest.id).map(lambda rasters: partial(consumed, source, rasters, time, config))
+            return render_rasters(scene, addon.manifest.id).map(lambda rasters: partial(consumed, source, rasters, time))
 
-        def consumed(source: IdReference[bpy.types.Scene], rasters: tuple[Raster, Raster], time: SceneFrame, config: PyOpenColorIO.Config, completed: CompletedRender) -> Outcome[None]:
+        def consumed(source: IdReference[bpy.types.Scene], rasters: tuple[Raster, Raster], time: SceneFrame, completed: CompletedRender) -> Outcome[None]:
             def stored(proxy: Proxy) -> Outcome[None]:
                 state = self.states[addon]
                 prior = state.proxies.get(source)
@@ -495,18 +493,11 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                 return Ok(None) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults)
 
             def proxy(file: ImageFile) -> Outcome[Proxy]:
-                return captured_scene_source(config, file.colorspace).map(
+                return completed.source_encoding.map(
                     lambda processor: Proxy(file=file, encoding=processor, data=msgspec.structs.replace(rasters[0], shape=file.pixels.shape[:2]), camera=rasters[1], number=completed.number, time=time)
                 )
 
-            return (
-                completed
-                .source()
-                .bind(lambda file: completed.source_encoding.bind(lambda encoding: converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, file, source=encoding)))
-                .bind(proxy)
-                .bind(stored)
-                .or_else_with(unrendered)
-            )
+            return completed.source().bind(proxy).bind(stored).or_else_with(unrendered)
 
         def outdated(scene: bpy.types.Scene, *_: object) -> Outcome[None]:
             """Has the icons still on screen ask again, so that no other is made anew."""

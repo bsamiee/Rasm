@@ -14,6 +14,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import blocked, CapturedContext
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.registration.classes import native_class
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery
 from rasm.datablocks.errors import bpy_call
@@ -47,15 +48,13 @@ class Job:
 
     def advance(self) -> None:
         """Takes one step. One that raises ends the job in its fault."""
-        match bpy_call(self.title, self.steps.__next__):
-            case Ok(step):
-                match step:
-                    case Ok() | Error():
-                        self.answer = step
-                    case _:
-                        self.share = step
-            case Error((fault, *_)):
-                self.answer = Error(Fault.of(Reason.FAILED, self.title, fault.cause))
+        match bpy_call(self.title, self.steps.__next__).merge():
+            case Ok() | Error() as answer:
+                self.answer = answer
+            case tuple(faults):
+                self.answer = Error(Fault.of(Reason.FAILED, self.title, faults[0].cause))
+            case share:
+                self.share = share
 
     def result(self) -> Outcome[OperatorResult]:
         """Takes the steps left, and stores an undo step where they changed the file."""
@@ -126,9 +125,9 @@ class Jobs:
             manager.event_timer_remove(timer)
         return job if self.running is job else None
 
-    def _waiting(self) -> bool:
-        """Whether an operator waits for the event that ends the running job."""
-        return self._ending is not None
+    def _pending(self) -> Job | None:
+        """Return the job the scheduler can advance while no modal operator owns its last step."""
+        return self.running if self._ending is None else None
 
     def _advance(self) -> Outcome[float | None]:
         """Takes the steps of a twentieth of a second, one at least, so that many short ones wait for few redraws, and none more once one has started a render.
@@ -138,8 +137,8 @@ class Jobs:
         Returns:
             The seconds to the next pass, none where no job is left or an operator ends one.
         """
-        job, until = self.running, monotonic() + 0.05
-        if job is None or self._waiting():
+        job, until = self._pending(), monotonic() + 0.05
+        if job is None:
             return Ok(None)
         if blocked():
             return Ok(0.0)
@@ -149,12 +148,12 @@ class Jobs:
                 job.advance()
             if not job.going:
                 called = call_operator(_ending_name(self.addon), {}, context="INVOKE_DEFAULT", accept=frozenset())
-                if self.running is job and not self._waiting():
+                if self._pending() is job:
                     self.addon.log.faults(called)
                     self._queue.popleft().steps.close()
         AreaQuery().redraw(region="UI")
         AreaQuery(space=bpy.types.SpaceProperties).redraw()
-        return Ok(0.0 if self._queue and not self._waiting() else None)
+        return Ok(0.0 if self._pending() is not None else None)
 
     def close(self, *, edits: bool = False) -> None:
         """Stops every job, or those alone that change the file, each taking back what it had not finished."""
@@ -188,8 +187,7 @@ def _ending_operator(addon: Addon, /) -> Declarations:
         JOBS[addon].wake()
         JOBS[addon].proceed()
 
-    name = _ending_name(addon)
-    return (type(name, (bpy.types.Operator,), {"bl_idname": name, "bl_label": "End Job", "bl_options": {"INTERNAL"}, "invoke": invoke, "modal": modal, "cancel": cancel}),)
+    return (native_class(bpy.types.Operator, _ending_name(addon), bl_label="End Job", bl_options={"INTERNAL"}, invoke=invoke, modal=modal, cancel=cancel),)
 
 
 @contextmanager

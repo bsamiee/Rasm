@@ -106,7 +106,7 @@ def test_render_before_is_of_the_same_camera_and_outlives_the_limit(opened: Call
     assert {render.key for render in renders.renders} == {render.key for render in (picked, *takes[0], *takes[1])}
     assert [renders.before(render) for render in takes[1]] == list(map(Some, takes[0]))
     assert renders.before(takes[0][1]) == NOTHING
-    assert {held for render in takes[1] for held in renders.latest("", render.origin)} == set(takes[1])
+    assert {held for render in takes[1] for held in renders.latest("", render.origin).values()} == set(takes[1])
 
 
 def test_render_history_deduplicates_identical_renders_and_isolates_selected(history: RenderHistory, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:

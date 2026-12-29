@@ -62,8 +62,8 @@ def continued[A, B, Y, S](outcome: Outcome[A], then: Callable[[A], Generator[Y, 
     match outcome:
         case Ok(value):
             return (yield from then(value))
-        case Error(faults):
-            return Error(faults)
+        case Error():
+            return outcome
 
 
 def each[A, B, Y, S](items: Iterable[A], run: Callable[[A], Generator[Y, S, Outcome[B]]], /) -> Generator[Y, S, Outcome[tuple[B, ...]]]:
@@ -77,11 +77,10 @@ def each[A, B, Y, S](items: Iterable[A], run: Callable[[A], Generator[Y, S, Outc
     """
     held: list[B] = []
     for item in items:
-        match (yield from run(item)):
-            case Ok(value):
-                held.append(value)
-            case Error(faults):
-                return Error(faults)
+        outcome = yield from run(item)
+        if isinstance(outcome, Error):
+            return outcome
+        held.append(outcome.ok)
     return Ok(tuple(held))
 
 
@@ -95,16 +94,18 @@ def within[Y, S, R](place: Callable[[], AbstractContextManager[object]], steps: 
         What the operation yields.
 
     Raises:
-        GeneratorExit: When it is closed, once the operation has closed in such a context too.
+        GeneratorExit: When closed, once the operation has closed in its context too.
     """
-    answer, sent = list[R](), list[S]()
+    answer = list[R]()
     running = _answering(steps, answer)
     try:
         with suppress(StopIteration):
+            with place():
+                asked = next(running)
             while True:
+                sent = yield asked
                 with place():
-                    asked = running.send(sent.pop()) if sent else next(running)
-                sent.append((yield asked))
+                    asked = running.send(sent)
     except GeneratorExit:
         with place():
             running.close()
@@ -137,20 +138,22 @@ def threaded[T](steps: Generator[float, None, T], /, *, stopped: Callable[[T], o
     Yields:
         Share of the operation done, after waiting at most `interval` seconds for its end.
     """
-    answer, shares, halted, ended = list[T](), [0.0], Event(), False
+    answer, progress, halted, ended = list[T](), 0.0, Event(), False
 
     def taken() -> None:
+        nonlocal progress
         for share in _answering(steps, answer):
-            shares[0] = share
+            progress = share
             if halted.is_set():
-                answer.extend(left for left in (steps.close(),) if left is not None)
+                if (left := steps.close()) is not None:
+                    answer.append(left)
                 return
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         running = pool.submit(copy_context().run, taken)
         try:
             while not wait((running,), interval).done:
-                yield shares[0]
+                yield progress
             ended = True
         finally:
             halted.set()

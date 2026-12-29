@@ -20,6 +20,12 @@ from rasm.records.transactions import unwrap
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def active_material(context: bpy.types.Context, /) -> Outcome[bpy.types.Material]:
+    """The material shown in the editor or worn by the active object."""
+    shown, item = getattr(context, "material", None), context.active_object
+    return present(context, "active material", shown if isinstance(shown, bpy.types.Material) else None if item is None else item.active_material)
+
+
 def assign_material(scope: ExitStack, receiver: bpy.types.Object, material: bpy.types.Material, /, *, slots: Iterable[int] | None = None) -> Outcome[None]:
     """Puts a material in the active slot of one object, or in those chosen. An object without a slot gets one, on a copy of geometry that another file holds."""
 

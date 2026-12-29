@@ -61,22 +61,15 @@ class LutLayout(IntEnum):
             pixels = image.pixels
             refused = Fault.of(Reason.OUTSIDE, path, pixels.shape, member="Hald and KeyShot cube images")
             match pixels.shape:
-                case height, width, channels:
-                    pass
+                case height, width, channels if height == width == (level := round(numpy.cbrt(width))) ** 3:
+                    size, layout = level**2, LutLayout.HALD
+                case height, width, channels if width == height * height:
+                    size, layout = height, LutLayout.KEYSHOT
                 case _:
                     return Error(refused)
             rgb = pixels[..., :3] if channels >= 3 else numpy.broadcast_to(pixels[..., :1], (height, width, 3))
-            level = round(numpy.cbrt(width))
-            match height, width:
-                case _ if height == width == level**3:
-                    size = level**2
-                    plane = rgb.reshape(size, size * size, 3)
-                case _ if width == height * height:
-                    size = height
-                    plane = rgb[::-1].reshape(size, size, size, 3).transpose(1, 0, 2, 3).reshape(size, size * size, 3)
-                case _:
-                    return Error(refused)
-            return ocio_call(Lattice(size=size).transform, path, plane)
+            cube = rgb if layout is LutLayout.HALD else rgb[::-1].reshape(size, size, size, 3).transpose(1, 0, 2, 3)
+            return ocio_call(Lattice(size=size).transform, path, cube.reshape(size, size * size, 3))
 
         return read_file(path, config, colorspace=PyOpenColorIO.ROLE_DATA, straight=True).bind(decoded)
 

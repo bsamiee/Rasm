@@ -8,7 +8,6 @@ import bpy
 from expression import Ok
 import msgspec
 
-from rasm.compositing.effects.declaration import CompositorEffect, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.warping.warps import Warp
 from rasm.compositing.operations.coordinates import Border, shorter, WarpSampling
@@ -93,9 +92,9 @@ class Panorama(Warp, frozen=True, kw_only=True):
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-kaleidoscope: Final = CompositorEffect(Kaleidoscope, category="Transform", mix=Mix.RESULT, synonyms=("mirror", "symmetry", "mandala", "fold", "reflection"))
-polar_coordinates: Final = CompositorEffect(PolarCoordinates, category="Transform", mix=Mix.RESULT, synonyms=("polar", "little planet", "tiny planet", "circle", "unwrap"))
-panorama: Final = CompositorEffect(Panorama, category="Transform", mix=Mix.RESULT, synonyms=("equirectangular", "360", "fisheye", "projection", "cubemap", "vr"))
+kaleidoscope: Final = Kaleidoscope.effect("mirror", "symmetry", "mandala", "fold", "reflection")
+polar_coordinates: Final = PolarCoordinates.effect("polar", "little planet", "tiny planet", "circle", "unwrap")
+panorama: Final = Panorama.effect("equirectangular", "360", "fisheye", "projection", "cubemap", "vr")
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

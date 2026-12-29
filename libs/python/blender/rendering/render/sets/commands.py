@@ -7,7 +7,6 @@ from typing import Annotated
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
-from expression.collections import seq
 
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
@@ -42,12 +41,9 @@ class Converting(bpy.types.PropertyGroup):
 
 def shown(source: bpy.types.Scene, replaced: Iterable[bpy.types.Scene]) -> None:
     """Shows source in every window showing a replaced scene."""
-
-    def switched(window: bpy.types.Window) -> None:
-        window.scene = source
-
     held = frozenset(replaced)
-    seq.iter(switched)(window for manager in bpy.data.window_managers for window in manager.windows if window.scene in held)
+    for window in (window for manager in bpy.data.window_managers for window in manager.windows if window.scene in held):
+        window.scene = source
 
 
 def added(members: Members, source: bpy.types.Scene, name: str, scope: ExitStack | None = None) -> Outcome[bpy.types.Scene]:
@@ -257,13 +253,12 @@ def render_set_sync(category: Category, members: Members, call: Call) -> Outcome
     """Copies the source settings of a category to unlocked render sets."""
     context, reason = call.context, f"Unlocked render sets match source {category.title} settings"
 
-    def wrote(source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[OperatorResult]:
-        others = members.transfers(category, source, targets).map(lambda rows: tuple(target for target, row in zip(targets, rows, strict=True) if row))
-        return others.bind(partial(members.applied, source)).bind(
-            lambda applied: Finished.of(applied, unchanged=reason, reports=(("INFO", f"Synced {len(applied.written)} {category.title} settings"),))
-        )
-
-    return combined(members.captured(category, context), MemberScope(members, category.root).owners(context)).bind(wrote)
+    return (
+        members
+        .changes(category, context)
+        .bind(lambda change: members.applied(change[0], change[1]))
+        .bind(lambda applied: Finished.of(applied, unchanged=reason, reports=(("INFO", f"Synced {len(applied.written)} {category.title} settings"),)))
+    )
 
 
 def render_set_unsync(members: Members, call: Call) -> Outcome[OperatorResult]:
@@ -302,7 +297,7 @@ def render_set_lock(members: Members, call: Call) -> Outcome[OperatorResult]:
             .map(lambda _: Finished(reports=(("INFO", f"{'Unlocked' if unlocking else 'Locked'} {owner.name}"),)))
         )
 
-    return members.form(context).bind(lambda form: context_member(context, bpy.types.Scene if form is Form.COPIES else bpy.types.ViewLayer).bind(changed))
+    return members.form(context).bind(lambda form: context_member(context, form.value).bind(changed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

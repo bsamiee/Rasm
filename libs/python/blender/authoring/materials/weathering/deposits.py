@@ -91,11 +91,13 @@ class Leaks(Process, frozen=True, kw_only=True):
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Follows gravity across the face, whichever way the face was turned."""
-        steep = vector_math("LENGTH", combine_xyz(held.facing["X"], held.facing["Y"]))
-        down = combine_xyz(held.facing["X"], held.facing["Y"]) / steep
+        pull = combine_xyz(held.facing["X"], held.facing["Y"])
+        steep = vector_math("LENGTH", pull)
+        down = pull / steep
         fallen, across = vector_math("DOT_PRODUCT", held.site, down), held.site["Y"] * down["X"] - held.site["X"] * down["Y"]
         wandered = across + self.stray.at(combine_xyz(across * 0.3, fallen), seed, octaves=3.0)
-        lane = math("FLOOR", wandered / self.spacing)
+        position = wandered / self.spacing
+        lane = math("FLOOR", position)
         reach = self.length * 2.5
         lifted = fallen / reach + WhiteNoise().node(combine_xyz(lane, seed))
         eave = math("GREATER_THAN", self.drop, 0.0)
@@ -105,7 +107,7 @@ class Leaks(Process, frozen=True, kw_only=True):
             marks, chance = (draws(combine_xyz(lane, cell - back), seed + stream) for stream in (0.0, 1.0))
             below = mix(eave, (lifted - (cell - back) - marks["Green"]) * reach, self.drop)
             half = math("MAXIMUM", below * self.spreading + mix(marks["Blue"], 0.4, 1.0) * self.width, 1e-6)
-            aside = (wandered / self.spacing - lane - mix(marks["Red"], 0.3, 0.7)) * self.spacing / half
+            aside = (position - lane - mix(marks["Red"], 0.3, 0.7)) * self.spacing / half
             section = positive(1.0 - aside**4.0) * mix(self.rim, 1.0, aside * aside)
             started = (chance["Red"] < self.share) * profile(below, (0.0, self.width))
             return started * section * fading(below, self.length)

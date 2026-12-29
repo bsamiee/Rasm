@@ -85,7 +85,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def _tiled(self, tile: Callable[[Addon, bpy.types.Scene, Identifier, tuple[Entry, ...]], Option[int]], addon: Addon, context: bpy.types.Context, setup: EffectSetup) -> Option[int]:
         def shown(scene: bpy.types.Scene, current: Mapping[Name, Entry], locks: Locks, wanted: SceneLook) -> Option[int]:
-            entries = tuple(held for held in merged(current, wanted.effects, locks.held).values() if held.enables is None or Enabled.PREVIEW in held.enables)
+            entries = tuple(held for held in merged(current, wanted.effects, locks.held).values() if held.enabled(Enabled.PREVIEW))
             return tile(addon, scene, f"{SettingSetups.key}_{content_hash(EffectSetups, setup).hex()}", entries)
 
         def drawn(scene: bpy.types.Scene) -> Option[int]:

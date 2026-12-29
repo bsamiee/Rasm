@@ -1,7 +1,8 @@
 """HTTP servers on loopback that answer as a case states and keep what they were sent."""
 
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager, ExitStack
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import ExitStack
+from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -36,8 +37,7 @@ class Answer(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@contextmanager
-def _serving(answering: Callable[[Received], Answer], /) -> Generator[tuple[str, Sequence[Received]]]:
+def _serve(servers: ExitStack, answering: Callable[[Received], Answer], /) -> tuple[str, Sequence[Received]]:
     received: list[Received] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -72,12 +72,13 @@ def _serving(answering: Callable[[Received], Answer], /) -> Generator[tuple[str,
             self.end_headers()
             self.wfile.write(answer.body)
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, ExitStack() as cleanup:
-        running = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
-        running.start()
-        cleanup.callback(running.join)
-        cleanup.callback(server.shutdown)
-        yield f"http://127.0.0.1:{server.server_port}", received
+    host = "127.0.0.1"
+    server = servers.enter_context(ThreadingHTTPServer((host, 0), Handler))
+    running = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+    running.start()
+    servers.callback(running.join)
+    servers.callback(server.shutdown)
+    return f"http://{host}:{server.server_port}", received
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -87,7 +88,7 @@ def _serving(answering: Callable[[Received], Answer], /) -> Generator[tuple[str,
 def hosted() -> Iterator[Hosted]:
     """Starts servers that answer each request through a function until the case ends, on a thread per request, each with its address and the requests it received in order."""
     with ExitStack() as servers:
-        yield lambda answering: servers.enter_context(_serving(answering))
+        yield partial(_serve, servers)
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
@@ -95,11 +96,8 @@ def hosted() -> Iterator[Hosted]:
 
 def pytest_itemcollected(item: pytest.Item) -> None:
     """Opens TCP for the cases that host a server, as pytest-socket refuses it to every case."""
-    match item:
-        case pytest.Function(fixturenames=names) if hosted.name in names:
-            item.add_marker(pytest.mark.enable_socket)
-        case _:
-            pass
+    if isinstance(item, pytest.Function) and hosted.name in item.fixturenames:
+        item.add_marker(pytest.mark.enable_socket)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

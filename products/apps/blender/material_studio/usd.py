@@ -1,6 +1,6 @@
 """USD in the menus that import and export files, its materials editable on both sides."""
 
-from enum import Enum
+from enum import auto, IntEnum
 from functools import partial
 from itertools import chain
 from typing import Annotated, Final
@@ -26,13 +26,13 @@ _USD: Final = (".usd", ".usdc", ".usda", ".usdz")
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class UsdShading(Enum):
+class UsdShading(IntEnum):
     """Material networks of a USD file. MaterialX comes with the Preview Surface most viewers read."""
 
-    NONE = False, False, False
-    VIEWPORT = True, False, False
-    PREVIEW = True, True, False
-    MATERIALX = True, True, True
+    NONE = auto()
+    VIEWPORT = auto()
+    PREVIEW = auto()
+    MATERIALX = auto()
 
 
 class StageExport(bpy.types.PropertyGroup):
@@ -63,7 +63,7 @@ def import_usd(call: Call) -> Outcome[OperatorResult]:
 def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
     """Exports the current collection with named UVs, selected shading networks, and their texture dependencies."""
     form = call.properties
-    shaded, preview, materialx = UsdShading[form.shading].value
+    shading = UsdShading[form.shading]
 
     def exported(collection: bpy.types.Collection, /) -> Outcome[ExportedFile]:
         return export_collection(
@@ -72,9 +72,9 @@ def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
             call.paths[0],
             view_layer=call.context.view_layer,
             hook=export_hook,
-            export_materials=shaded,
-            generate_preview_surface=preview,
-            generate_materialx_network=materialx,
+            export_materials=shading >= UsdShading.VIEWPORT,
+            generate_preview_surface=shading >= UsdShading.PREVIEW,
+            generate_materialx_network=shading >= UsdShading.MATERIALX,
             rename_uvmaps=False,
             export_animation=form.export_animation,
             use_instancing=form.use_instancing,

@@ -1,10 +1,9 @@
 """Rig in the one form native code lists and every host saves: lamps, cards and a sky by angles and stops, the picture it shows, the stock ones by name, and its files."""
 
 from collections.abc import Mapping
-from functools import partial
+from functools import cached_property, partial
 import math
 from pathlib import Path
-from types import MappingProxyType
 from typing import Annotated, Final, Literal, Self
 
 from expression.extra.result import catch
@@ -13,13 +12,13 @@ import numpy
 from numpy.typing import ArrayLike, NDArray
 
 from rasm.lighting_design.looks import is_look, laid, named_looks
-from rasm.lighting_design.references.setups import Blinds, Dapples, Gel, Highlight, ReferenceLighting, Rim
-from rasm.lighting_design.rigs.emitters import Angle, LightRole
+from rasm.lighting_design.references import Blinds, Dapples, Gel, Highlight, ReferenceLighting, Rim
+from rasm.lighting_design.rigs.emitters import Angle, Card, LightRole
 from rasm.lighting_design.rigs.skies import ClearSky, Haze, Room
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB, Rgb, WhitePoint
 from rasm.records.faults import converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Finite, NonNegative, Positive, Unit
-from rasm.records.files import atomic_write, read_bytes
+from rasm.records.files import atomic_write, read_with
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -46,6 +45,11 @@ class StatedCard(_Standing, frozen=True, kw_only=True):
     """Card that faces the target from some radii of it, `size` the angle its width covers and `color` the light it returns."""
 
     color: Rgb
+
+    def placed(self, side: Literal[-1, 1] = 1, /) -> Card:
+        """Returns a card facing the target on the chosen side of the camera."""
+        angle = self.angle
+        return Card(azimuth=side * angle.azimuth, elevation=angle.elevation, distance=self.distance, size=min(self.size, math.pi), aspect=self.aspect, color=self.color)
 
 
 class StatedLamp(_Standing, frozen=True, kw_only=True):
@@ -112,7 +116,7 @@ class StatedSky(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
         return ClearSky(sun=_way(self.azimuth, self.elevation), haze=self.haze, altitude=self.altitude)
 
 
-class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, omit_defaults=True):
+class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, omit_defaults=True, dict=True):
     """Lamps, cards and a sky around a target of any size, and what a picture of their light shows beside them. What it leaves out gives no light.
 
     A card that faces a lamp of 0 stops takes `illuminance` lux, and at 0 the rig is exposed for a card that faces the sun of its day, or for a level one where the sky gives more.
@@ -149,8 +153,26 @@ class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
             rim=None if rim is None else msgspec.structs.replace(rim, amount=rim.amount * float(numpy.asarray(rim.gel.color) @ _LUMINANCE)),
             vignette=picture.vignette,
             blinds=picture.blinds,
-            dapples=None if dapples is None else msgspec.structs.replace(dapples, intensity=whole * dapples.intensity, intensity_spread=whole * dapples.intensity_spread),
+            dapples=None if dapples is None else dapples.scaled(whole),
         )
+
+    # --- [FILES]
+
+    @staticmethod
+    def read(path: Path, /) -> "Outcome[tuple[str, StatedRig]]":
+        """Reads a saved rig with its name, from a file that holds the rig alone and is named for it, or one that holds `Name` beside the rig in `Value`."""
+
+        def named(saved: object) -> Outcome[tuple[str, StatedRig]]:
+            name, look = (saved["Name"], saved["Value"]) if is_look(saved) and saved.keys() >= {"Name", "Value"} else (path.stem, saved)
+            stated = {key: value for key, value in look.items() if key != "name"} if is_look(look) else look
+            whole = catch(laid, exception=KeyError)("shading_light_rig", stated, _UNLIT).map_error(lambda error: Fault.of(Reason.ABSENT, path, member=error.args[0]))
+            return whole.bind(lambda held: converted_value(tuple[str, StatedRig], path, (name, {**_DARK, **held})))
+
+        return read_with(Path.read_bytes, path).bind(lambda data: catch(msgspec.json.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.UNREADABLE, path))).bind(named)
+
+    def write(self, path: Path, /) -> Outcome[Path]:
+        """Writes a rig every host opens, under the name of its file."""
+        return atomic_write(path, msgspec.json.format(msgspec.json.encode(self), indent=4))
 
     # --- [LIGHT]
 
@@ -159,14 +181,16 @@ class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
         """Side of the camera its angles count toward, 1 for the right."""
         return -1 if self.mirrored else 1
 
-    @property
+    @cached_property
     def exposure(self) -> tuple[float, NDArray[numpy.float64]]:
         """Lux on a white card that shows as 1, and by primary what the sun of a clear day gives a card that faces it and its sky a level one over that, 0 without a clear day."""
         sky = self.sky
-        shares = (sky.sun if sky.elevation >= 0.0 else 0.0, sky.level) if sky.kind == "clear" else (0.0, 0.0)
-        light = sky.clear.light * numpy.asarray(shares)[:, None]
+        shares = (sky.sun if sky.elevation >= 0.0 else 0.0, sky.level)
+        light = sky.clear.light * numpy.asarray(shares)[:, None] if sky.kind == "clear" else numpy.zeros((2, 3))
         whole = self.illuminance or float((light @ _LUMINANCE).max())
-        return whole, light / (whole or 1.0)
+        relative = light / (whole or 1.0)
+        relative.setflags(write=False)
+        return whole, relative
 
     @property
     def lit(self) -> tuple[StatedLamp, ...]:
@@ -204,7 +228,7 @@ class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
             vignette=self.vignette,
             rim=None if rim is None or not rim.amount else msgspec.structs.replace(rim, amount=rim.amount / (float(numpy.asarray(rim.gel.color) @ _LUMINANCE) or 1.0)),
             blinds=self.blinds if self.blinds is not None and self.blinds.slats else None,
-            dapples=None if dapples is None or not dapples.count else msgspec.structs.replace(dapples, intensity=whole * dapples.intensity, intensity_spread=whole * dapples.intensity_spread),
+            dapples=None if dapples is None or not dapples.count else dapples.scaled(whole),
             highlights=tuple(lamp.glow for lamp in self.lit),
         )
 
@@ -228,26 +252,6 @@ def _softness(size: float, /) -> float:
     return _MATTE / (1.0 + 0.5 * _MATTE * (size / math.pi) ** 2)
 
 
-# --- [FILES]
-
-
-def read_rig(path: Path, /) -> Outcome[tuple[str, StatedRig]]:
-    """Reads a saved rig with its name, from a file that holds the rig alone and is named for it, or one that holds `Name` beside the rig in `Value`."""
-
-    def named(saved: object) -> Outcome[tuple[str, StatedRig]]:
-        name, look = (saved["Name"], saved["Value"]) if is_look(saved) and saved.keys() >= {"Name", "Value"} else (path.stem, saved)
-        stated = {key: value for key, value in look.items() if key != "name"} if is_look(look) else look
-        whole = catch(laid, exception=KeyError)("shading_light_rig", stated, _UNLIT).map_error(lambda error: Fault.of(Reason.ABSENT, path, member=error.args[0]))
-        return whole.bind(lambda held: converted_value(tuple[str, StatedRig], path, (name, {**_DARK, **held})))
-
-    return read_bytes(path).bind(lambda data: catch(msgspec.json.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.UNREADABLE, path))).bind(named)
-
-
-def write_rig(path: Path, rig: StatedRig, /) -> Outcome[Path]:
-    """Writes a rig every host opens, under the name of its file."""
-    return atomic_write(path, msgspec.json.format(msgspec.json.encode(rig), indent=4))
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _SUN: Final = msgspec.convert(laid("shading_light_rig_lamp", "sun"), StatedLamp)
@@ -255,8 +259,8 @@ _UNLIT: Final = laid("shading_light_rig", {"base": "unlit", "sky": "none"})
 _DARK: Final[Mapping[str, object]] = {"illuminance": 0.0, "sky": _UNLIT["sky"]}
 """What a stock look that leaves its exposure or its sky out stands for."""
 
-RIGS: Final[Mapping[str, StatedRig]] = MappingProxyType(named_looks("shading_light_rig", lambda look: msgspec.convert({**_DARK, **look}, StatedRig)))
+RIGS: Final = named_looks("shading_light_rig", lambda look: msgspec.convert(look, StatedRig), defaults=_DARK)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RIGS", "StatedCard", "StatedLamp", "StatedRig", "StatedSky", "read_rig", "shining", "write_rig"]
+__all__ = ["RIGS", "StatedCard", "StatedLamp", "StatedRig", "StatedSky", "shining"]

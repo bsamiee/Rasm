@@ -2,7 +2,7 @@
 
 import pytest
 
-from rasm.fonts.builds import Build, built
+from rasm.fonts.builds import Build
 from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face
 from rasm.fonts.opentype import OpenTypeFont
@@ -60,4 +60,4 @@ def probe() -> tuple[OpenTypeFont, Face]:
 @pytest.fixture(scope="session")
 def build(probe: tuple[OpenTypeFont, Face]) -> Build:
     """Probe face built through every step."""
-    return settled(built(*probe))
+    return settled(Build.from_font(*probe))

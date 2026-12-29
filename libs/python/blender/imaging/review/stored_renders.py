@@ -100,13 +100,10 @@ class RenderFiles(msgspec.Struct, frozen=True):
         """Integer file the render wrote, Nothing where it wrote none."""
         return option.of_optional(min(self.folder.glob("codes.*"), default=None))
 
-    def keep_frame(self, source: Path, /) -> Outcome[Path]:
-        """Takes the multilayer file in."""
-        return _linked(source, self.frame)
-
-    def keep_codes(self, source: Path, /) -> Outcome[Path]:
-        """Takes the integer file in under its own extension."""
-        return _linked(source, self.folder / f"codes{source.suffix}")
+    def keep(self, source: Path, /, *, codes: bool = False) -> Outcome[Path]:
+        """Links or copies the frame, or the integer codes under their original extension."""
+        target = self.folder / f"codes{source.suffix}" if codes else self.frame
+        return catch(target.hardlink_to, exception=OSError)(source).map(lambda _: target).or_else_with(lambda _: copy_files(((source, target),)).map(lambda _: target))
 
     def read(self) -> Outcome[Option[StoredRender]]:
         """Returns the record, Nothing for a folder without one, or an `ABSENT` fault for one whose frame is gone."""
@@ -159,16 +156,16 @@ class StoredRenders:
         earlier = (render for render in self.renders if render.moment < shown.moment and render.origin.camera_name == camera and render.shares_scene(shown.session, shown.origin))
         return option.of_optional(next(earlier, None))
 
-    def latest(self, session: str, scene: RenderOrigin, /) -> tuple[StoredRender, ...]:
-        """Returns the last render of each camera of a scene, by camera name."""
+    def latest(self, session: str, scene: RenderOrigin, /) -> Mapping[str, StoredRender]:
+        """Returns the last render of each camera of a scene, indexed and ordered by camera name."""
         views = {render.origin.camera_name: render for render in reversed(self.renders) if render.shares_scene(session, scene)}
-        return tuple(views[name] for name in sorted(views))
+        return MappingProxyType(dict(sorted(views.items())))
 
     def files(self, key: ContentHash, /) -> RenderFiles:
         """Returns where the files of a render are."""
         return RenderFiles(self.folder / key.hex())
 
-    def _looked(self) -> tuple[StoredRender, ...]:
+    def _looked(self, *, refresh: bool = False) -> tuple[StoredRender, ...]:
         prior = self._listing
 
         def held(name: str) -> Option[tuple[str, tuple[tuple[int, int], Option[StoredRender]]]]:
@@ -187,7 +184,7 @@ class StoredRenders:
 
         def look(folder: Path) -> _Listing:
             modified = folder.stat().st_mtime_ns
-            if prior.settled and modified == prior.modified:
+            if not refresh and prior.settled and modified == prior.modified:
                 return msgspec.structs.replace(prior, checked=monotonic())
             with os.scandir(folder) as found:
                 return listed(modified, tuple(entry.name for entry in found if not entry.name.startswith(".") and entry.is_dir()))
@@ -205,10 +202,6 @@ class StoredRenders:
             self.changed(frozenset(render.key for render in prior.renders) - {render.key for render in renders})
         return renders
 
-    def _looked_again(self) -> tuple[StoredRender, ...]:
-        self._listing = msgspec.structs.replace(self._listing, settled=False)
-        return self._looked()
-
     # --- [WRITES]
 
     def add(self, render: StoredRender, fill: Callable[[RenderFiles], Outcome[object]], /) -> Outcome[StoredRender]:
@@ -225,7 +218,7 @@ class StoredRenders:
             return atomic_write(self.files(render.key).folder, written).map(lambda _: noted)
 
         added = with_lock(self._lock(render.key), lambda: Ok(stored()), timeout=self.patience).default_with(lambda _: stored())
-        self._looked_again()
+        self._looked(refresh=True)
         return added
 
     def annotate(self, key: ContentHash, note: str, /) -> Outcome[StoredRender]:
@@ -247,7 +240,7 @@ class StoredRenders:
             return Fault.of(Reason.ABSENT, self.folder, member=files.folder.name) if any(isinstance(fault.cause, FileNotFoundError) for fault in faults) else faults
 
         annotated = with_lock(self._lock(key), noted, timeout=self.patience).map_error(told)
-        self._looked_again()
+        self._looked(refresh=True)
         return annotated
 
     def _lock(self, key: ContentHash, /) -> Path:
@@ -257,12 +250,12 @@ class StoredRenders:
     def remove(self, keys: Iterable[ContentHash], /) -> Outcome[None]:
         """Removes renders with their files, those already gone included."""
         removed = accumulated(remove_folder(self.files(key).folder) for key in keys)
-        self._looked_again()
+        self._looked(refresh=True)
         return removed.map(lambda _: None)
 
     def trim(self, capacity: int, sessions: Collection[str], blend_file: str, /) -> Outcome[None]:
         """Removes the oldest renders without a note past a number of them, and never the last two through a camera of a scene of `sessions` or of a saved file."""
-        renders = self._looked_again()
+        renders = self._looked(refresh=True)
         own = (render for render in renders if render.session in sessions or (blend_file and render.origin.blend_file == blend_file))
         views = grouped(((render.origin.scene_name, render.origin.camera_name), render.key) for render in own)
         kept = {key for keys in views.values() for key in keys[:2]}
@@ -276,16 +269,8 @@ class StoredRenders:
             return sum((parent / name).stat().st_size for parent, _, names in folder.walk() for name in names)
 
         cleared = read_with(size, self.folder).bind(lambda freed: remove_folder(self.folder).map(lambda _: freed))
-        self._looked_again()
+        self._looked(refresh=True)
         return cleared
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _linked(source: Path, target: Path, /) -> Outcome[Path]:
-    """Gives a file a second name, or copies it to a drive that takes none."""
-    return catch(target.hardlink_to, exception=OSError)(source).map(lambda _: target).or_else_with(lambda _: copy_files(((source, target),)).map(lambda _: target))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

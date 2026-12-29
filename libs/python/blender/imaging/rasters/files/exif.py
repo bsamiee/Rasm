@@ -7,9 +7,9 @@ import math
 import pathlib
 from typing import Self
 
-from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
+from scipy.constants import centi, inch
 
 from rasm.rasters.files.images import DisplayPart, LIGHT, opened, unbroken
 from rasm.records.faults import Outcome
@@ -66,7 +66,7 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def read(cls, path: pathlib.Path, /) -> Outcome[Self]:
-        """Reads the header of any still `read_display` shows.
+        """Reads the header of any still `DisplayPart.read` shows.
 
         Returns:
             Photograph, or the fault of a file that shows no picture or ends before it does.
@@ -74,7 +74,7 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
         return opened(path, lambda image: unbroken(path, image).bind(partial(DisplayPart.of, path))).map(cls._stated)
 
     @classmethod
-    def _stated(cls, part: DisplayPart, /) -> Self:
+    def _stated(cls, part: DisplayPart[None], /) -> Self:
         spec = part.spec
 
         def text(name: str, /) -> str:
@@ -91,18 +91,18 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     return math.nan
 
-        def clocks() -> tuple[str, ...]:
-            """Times with their distance from UTC, the camera's own before that of a satellite."""
-            match spec.getattribute("GPS:TimeStamp"):
-                case (hours, minutes, seconds):
-                    satellite = (f"{text('GPS:DateStamp')} {hours // 1:02.0f}:{minutes // 1:02.0f}:{seconds // 1:02.0f}+00:00",)
-                case _:
-                    satellite = ()
-            return (f"{text('Exif:DateTimeOriginal')}{text('Exif:OffsetTimeOriginal')}", *satellite)
-
+        original = text("Exif:DateTimeOriginal")
+        clock = f"{original}{text('Exif:OffsetTimeOriginal')}"
+        match spec.getattribute("GPS:TimeStamp"):
+            case (hours, minutes, seconds):
+                satellite = f"{text('GPS:DateStamp')} {int(hours):02}:{int(minutes):02}:{int(seconds):02}+00:00"
+            case _:
+                satellite = ""
+        instant = catch(datetime.strptime, exception=ValueError)
+        pattern = "%Y:%m:%d %H:%M:%S%z"
         focal_length, focus, resolution = part.focal_length(), amount("Exif:SubjectDistance"), amount("YResolution" if part.turned else "XResolution")
         rated = ("PhotographicSensitivity", "RecommendedExposureIndex", "StandardOutputSensitivity", "ISOSpeed")
-        units = {**dict.fromkeys(("in", "inch", 2), 1.0 / 0.0254), **dict.fromkeys(("cm", 3), 100.0)}
+        units = {**dict.fromkeys(("in", "inch", 2), 1.0 / inch), **dict.fromkeys(("cm", 3), 1.0 / centi)}
         unit = units.get(spec.getattribute("ResolutionUnit"))
         bias, codes, corners = (spec.getattribute(name) for name in ("Exif:ExposureBiasValue", "CICP", "chromaticities"))
         encodings = (
@@ -119,8 +119,8 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
             camera=Camera(make=text("Make"), model=text("Model")),
             software=text("Software"),
             lens=text("Exif:LensModel"),
-            taken=text("Exif:DateTimeOriginal"),
-            moment=Block(clocks()).choose(lambda clock: _instant(clock).to_option()).try_head().to_optional(),
+            taken=original,
+            moment=instant(clock, pattern).or_else_with(lambda _: instant(satellite, pattern)).to_option().to_optional(),
             place=(latitude, longitude, height) if math.isfinite(latitude + longitude + height) else None,
             heading=math.remainder(math.radians(heading), math.tau) if isinstance(heading, float) and text("GPS:ImgDirectionRef") == "T" else None,
             profile=next(filter(None, encodings), ""),
@@ -139,7 +139,7 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def scanned(self) -> float | None:
         """Meters the columns span at the density a scanner writes, `None` for a picture a camera exposed or one no finer than a screen, as programs write that density into any file."""
-        return None if self.density is None or self.density <= 96.0 / 0.0254 or self.exposure_time is not None else self.size[0] / self.density
+        return None if self.density is None or self.density <= 96.0 / inch or self.exposure_time is not None else self.size[0] / self.density
 
     @property
     def settings(self) -> Mapping[str, str]:
@@ -157,14 +157,6 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
                 return math.hypot(0.036, 0.024) * (focus - focal_length) / equivalent * self.size[0] / math.hypot(*self.size)
             case _:
                 return None
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@catch(exception=ValueError)
-def _instant(clock: str, /) -> datetime:
-    return datetime.strptime(clock, "%Y:%m:%d %H:%M:%S%z")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

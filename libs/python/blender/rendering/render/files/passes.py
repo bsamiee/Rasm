@@ -50,13 +50,16 @@ type Axis = Literal[-3, -2, -1, 1, 2, 3]
 
 
 class VectorSpace(Enum):
-    """Space of a spatial vector pass."""
+    """Space of a spatial vector pass, with its signed axes in Nuke."""
 
     WORLD = auto()
     CAMERA = auto()
 
-
-NUKE_AXES: Final[Mapping[VectorSpace, tuple[Axis, Axis, Axis]]] = MappingProxyType({VectorSpace.WORLD: (1, 3, -2), VectorSpace.CAMERA: (1, 2, -3)})
+    def turned(self, vector: Expr, /, *, axes: tuple[Axis, Axis, Axis] | None = None) -> Expr:
+        """Map signed axes of this space, using Nuke's convention by default."""
+        order = axes or ((1, 3, -2) if self is VectorSpace.WORLD else (1, 2, -3))
+        components = (vector["X"], vector["Y"], vector["Z"])
+        return combine_xyz(*(component if axis > 0 else -component for axis in order for component in (components[abs(axis) - 1],)))
 
 
 class FileSplit(Enum):
@@ -105,14 +108,16 @@ class FileSocket(msgspec.Struct, frozen=True, kw_only=True):
     dimensions: int | msgspec.UnsetType
     output: Output
 
+    def item(self, name: str, data: OutputFormat | None = None, /) -> FileItem:
+        """Declare this socket as a layer or give non-color passes their own file format."""
+        shared = FileItem(name=name, label=self.name, socket_type=DATA_TYPES[self.socket_type], vector_socket_dimensions=self.dimensions)
+        if data is None:
+            return shared
+        color = self.socket_type is bpy.types.NodeSocketColor
+        return msgspec.structs.replace(shared, override_node_format=not color, **({} if color else {"save_as_render": False, "format": data}))
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def turned(vector: Expr, axes: tuple[Axis, Axis, Axis], /) -> Expr:
-    """Converts a vector to the axes of a reader."""
-    names: Mapping[int, Literal["X", "Y", "Z"]] = {1: "X", 2: "Y", 3: "Z"}
-    return combine_xyz(*(-vector[names[-axis]] if axis < 0 else vector[names[axis]] for axis in axes))
 
 
 def seen_from(vector: Expr, camera: bpy.types.Object, /) -> Expr:
@@ -139,15 +144,12 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
 
     def oriented(name: str) -> Outcome[Expr]:
         read = outputs[name]
-        match spaces.get(name), files.nuke:
-            case VectorSpace.CAMERA, nuke:
-                return present(scene, "camera", scene.camera).map(partial(seen_from, read)).map(lambda held: turned(held, NUKE_AXES[VectorSpace.CAMERA]) if nuke else held)
-            case VectorSpace() as space, True:
-                return Ok(turned(read, NUKE_AXES[space]))
-            case None, True if name == "Vector":
-                return Ok(combine_color(read["Blue"], read["Alpha"], read["Red"], read["Green"]))
-            case _:
-                return Ok(read)
+        match spaces.get(name):
+            case None:
+                return Ok(combine_color(read["Blue"], read["Alpha"], read["Red"], read["Green"]) if files.nuke and name == "Vector" else read)
+            case space:
+                vector = present(scene, "camera", scene.camera).map(partial(seen_from, read)) if space is VectorSpace.CAMERA else Ok(read)
+                return vector.map(space.turned) if files.nuke else vector
 
     def passed(name: str, socket: bpy.types.NodeSocket) -> Outcome[FileSocket]:
         carrier = base_socket(type(socket))
@@ -223,27 +225,18 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], file
         storage = OutputFormat.exr(output if plain or not layered else Output.DATA, layered=layered)
         if layered:
             named = names if TextKey.LAYER in path.name.keys else tuple(f"{layer}.{name}" for name in names)
-            return combined(path.template(layer, output), storage).map(
-                lambda text, chosen: written(output, chosen, text, {source.key: item(source, name) for source, name in zip(selected, named, strict=True)}, selected)
-            )
+            return combined(path.template(layer, output), storage).map(lambda text, chosen: written(output, selected, chosen, text, named))
         return combined(accumulated(path.template(layer, output, name) for name in names), storage, OutputFormat.exr(Output.DATA, layered=False)).map(
-            lambda texts, chosen, data: written(output, chosen, "", {source.key: item(source, name, data) for source, name in zip(selected, texts, strict=True)}, selected)
+            lambda texts, chosen, data: written(output, selected, chosen, "", texts, data)
         )
 
-    def item(source: FileSocket, name: str, data: OutputFormat | None = None) -> FileItem:
-        """States a layer of a file, or with the format of data a file of its own, which data takes in place of the node's."""
-        shared = FileItem(name=name, label=source.name, socket_type=DATA_TYPES[source.socket_type], vector_socket_dimensions=source.dimensions)
-        if data is None:
-            return shared
-        color = source.socket_type is bpy.types.NodeSocketColor
-        return msgspec.structs.replace(shared, override_node_format=not color, **({} if color else {"save_as_render": False, "format": data}))
-
-    def written(output: Output, chosen: OutputFormat, file_name: str, items: dict[str, FileItem], selected: tuple[FileSocket, ...]) -> Expr:
+    def written(output: Output, selected: tuple[FileSocket, ...], chosen: OutputFormat, file_name: str, names: tuple[str, ...], data: OutputFormat | None = None) -> Expr:
+        labels = FileLabels(layer=layer, output=output, channels=NUKE_CHANNELS if files.nuke else {})
         return Expr(
             kind=bpy.types.CompositorNodeOutputFile,
             inputs=tuple((source.key, source.term) for source in selected),
             members={"directory": path.root, "file_name": file_name, **chosen.members("format")},
-            content=FileItems(items=items, labels=FileLabels(layer=layer, output=output, channels=NUKE_CHANNELS if files.nuke else {})),
+            content=FileItems(items={source.key: source.item(name, data) for source, name in zip(selected, names, strict=True)}, labels=labels),
             key=f"{key}_{output.name.lower()}_{'layered' if layered else 'exr'}",
         )
 

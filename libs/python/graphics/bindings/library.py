@@ -89,8 +89,8 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
 
         def opened(records: Records, /) -> Outcome[Self]:
             interface = records.listing.interface
-            digest = int(interface.digest or "0", 16)
-            entry = next((name for name in interface.functions if name.endswith("_open")), None)
+            openers = (name for name in interface.functions if name.endswith("_open"))
+            entry = max(openers, key=lambda name: any(parameter.name == "queue" for parameter in interface.functions[name].parameters), default=None)
             taken = {} if entry is None else {argument.name: argument.type for argument in interface.functions[entry].parameters}
             sources = (beside("{}.metallib"),) * ("shaders" in taken) if shaders is None else tuple(shaders)
             files = (beside({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so")), *sources)
@@ -99,7 +99,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             libraries = ({"path": bytes(file)} for file in sources)
             stated = {"queue": queue, "shaders": [{"shaders": library} if paired else library for library in libraries], "count": len(sources), "opening": opening}
             absent = (Fault.of(Reason.ABSENT, file.parent, "This installation reads the listing and computes nothing", member=file.name) for file in files if not file.is_file())
-            library = accumulated(map(Error, absent)).bind(lambda _: _functions(files[0], records, digest)).map(lambda held: cls(files=files, records=records, functions=held, queue=queue))
+            library = accumulated(map(Error, absent)).bind(lambda _: _functions(files[0], records)).map(lambda held: cls(files=files, records=records, functions=held, queue=queue))
             if entry is None:
                 return library
             given = {name: value for name, value in stated.items() if name in taken}
@@ -130,7 +130,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             name: Function by its name in the headers.
             subject: What a fault speaks of.
             *arguments: First arguments in their order, as the object it acts on.
-            **given: The others by name from plain values, as `Records.arguments` takes them. A record of `Records.types` is filled in place.
+            **given: The others by name from plain values, as `Records.arguments` takes them. An instance of `Records.structure(name)` is filled in place.
 
         Returns:
             Nothing, or a fault for each value it does not take, before it is called, and for what it answers.
@@ -140,7 +140,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             signature = self.records.listing.interface.functions[name]
             last, described = signature.parameters[-1], self.functions.get(f"{signature.result.type}_describe")
             cases = self.records.listing.interface.cases[signature.result.type]
-            error = self.records.types.native(NativeType(type=last.type, pointer=last.pointer - 1))() if last.name == "error" else None
+            error = self.records.ctype(NativeType(type=last.type, pointer=last.pointer - 1))() if last.name == "error" else None
             with self.pool():
                 answer = self.functions[name](*arguments, *values, *(() if error is None else (ctypes.byref(error),)))
                 if answer == cases["done"]:
@@ -160,23 +160,22 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
 
     def create(self, name: str, subject: object, /, *arguments: object, **given: object) -> Outcome[Handle]:
         """Calls a function as `call` does that ends in a new object, before its error, released once nothing refers to the handle."""
-        parameters = {parameter.name: parameter.type for parameter in self.records.listing.interface.functions[name].parameters if parameter.name != "error"}
-        output, kind = parameters.popitem()
-        handle: Handle = ctypes.POINTER(self.records.types.structure(kind))()
-        return self.call(name, subject, *arguments, **{**given, output: handle}).map(lambda _: self.own(kind, handle))
+        output = next(parameter for parameter in reversed(self.records.listing.interface.functions[name].parameters) if parameter.name != "error")
+        handle: Handle = ctypes.POINTER(self.records.structure(output.type))()
+        return self.call(name, subject, *arguments, **{**given, output.name: handle}).map(lambda _: self.own(output.type, handle))
 
     def take(self, name: str, /, *arguments: object) -> Handle | None:
         """Calls a function that returns an object the caller owns, released as those of `create`, or `None` where it has none to give."""
         kind = self.records.listing.interface.functions[name].result.type
         with self.pool():
             answer = self.functions[name](*arguments)
-        handle = ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(answer) if isinstance(answer, Buffer) else None
+        handle = ctypes.POINTER(self.records.structure(kind)).from_buffer_copy(answer) if isinstance(answer, Buffer) else None
         return self.own(kind, handle) if handle else None
 
     def read(self, name: str, /, *arguments: object) -> ctypes.Structure:
         """Calls a function that answers with a record, or with where one lies for as long as the object it belongs to lives."""
         result = self.records.listing.interface.functions[name].result
-        kind = self.records.types.structure(result.type)
+        kind = self.records.structure(result.type)
         with self.pool():
             answer = self.functions[name](*arguments)
         if not isinstance(answer, Buffer):
@@ -186,27 +185,28 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
     def own(self, kind: str, handle: Handle, /) -> Handle:
         """Releases an object a function gave once nothing refers to its handle, as `create` and `take` do."""
         if (release := self._release(kind)) is not None:
-            finalize(handle, _released, self.pool, release, ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(handle))
+            finalize(handle, _released, self.pool, release, ctypes.POINTER(self.records.structure(kind)).from_buffer_copy(handle))
         return handle
 
     def _release(self, kind: str, /) -> Callable[[Buffer], object] | None:
         """Finds the function that ends an object, as `simulation_fluid_destroy` a `simulation_fluid` and `graphics_session_destroy` a `graphics_session`."""
         names = (name for name in self.functions if name.endswith("_destroy") and kind.endswith(name.rpartition("_")[0]))
-        return next(map(self.functions.__getitem__, sorted(names, key=len, reverse=True)), None)
+        return self.functions.get(max(names, key=len, default=""))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _functions(file: Path, records: Records, digest: int, /) -> "Outcome[Mapping[str, ctypes._CFunctionType]]":
+def _functions(file: Path, records: Records, /) -> "Outcome[Mapping[str, ctypes._CFunctionType]]":
     """Loads a library and finds its functions by name, once it answers that it was built from the declarations of its listing."""
-    signatures, function = records.listing.interface.functions, records.types.function
+    interface = records.listing.interface
+    signatures = interface.functions
     verify = next((name for name in signatures if name.endswith("_interface_verify")), None)
     try:
         image = ctypes.CDLL(str(file.resolve()))
-        if verify is None or function(signatures[verify])((verify, image))(digest) != 0:
+        if verify is None or records.function(signatures[verify])((verify, image))(int(interface.digest or "0", 16)) != interface.cases[signatures[verify].result.type]["done"]:
             return Error(Fault.of(Reason.INVALID, file, "It was built from other declarations than the listing it is opened with"))
-        return Ok(MappingProxyType({name: function(signature)((name, image)) for name, signature in signatures.items()}))
+        return Ok(MappingProxyType({name: records.function(signature)((name, image)) for name, signature in signatures.items()}))
     except (OSError, AttributeError) as error:
         return Error(Fault.of(Reason.UNREADABLE, file, error))
 

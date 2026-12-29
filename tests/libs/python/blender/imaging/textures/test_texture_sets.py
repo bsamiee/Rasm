@@ -29,9 +29,9 @@ def written(folder: Path, planes: Mapping[str, NDArray[numpy.float32 | numpy.flo
     return sorted(folder / f"{name}.png" for name in planes)
 
 
-def surface(paths: Iterable[Path], listing: Listing) -> MaterialMaps:
+def surface(paths: Iterable[Path], listing: Listing, /, *, size: tuple[float, float] | None = None) -> MaterialMaps:
     """Reads a set whole as surface properties."""
-    return settled(TextureSet.read(paths, listing=listing).bind(lambda textures: textures.maps(listing=listing)))
+    return settled(TextureSet.read(paths, listing=listing, size=size).bind(lambda textures: textures.maps(listing=listing)))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -71,7 +71,7 @@ def test_a_directx_set_becomes_properties_with_y_up(listing: Listing, tmp_path: 
     normals = numpy.dstack((-slopes[..., 0], slopes[..., 1], numpy.ones_like(heights)))
     normals /= numpy.linalg.norm(normals, axis=-1, keepdims=True)
     paths = written(tmp_path, {"Rock_Displacement": heights[..., None], "Rock_Normal_DX": 0.5 + 0.5 * normals * (1.0, -1.0, 1.0)})
-    maps = settled(TextureSet.read(paths, size=(1.0, 0.5), listing=listing).bind(lambda textures: textures.maps(listing=listing)))
+    maps = surface(paths, listing, size=(1.0, 0.5))
     numpy.testing.assert_allclose(maps["geometry_normal"], normals, atol=1e-3)
     assert numpy.ptp(maps["height"]) == pytest.approx(0.9 * depth, rel=0.03)
 
@@ -83,7 +83,8 @@ def test_a_slope_is_whole_at_the_edge_of_a_chart_and_beside_a_gap(listing: Listi
     planes = {"height": 0.0005 * across - 0.0002 * down, "coverage": covered.astype(numpy.float32)}
     maps = MaterialMaps(listing, {name: plane[..., None] for name, plane in planes.items()}, pitch=0.001, uv_map="Chart")
     normal = numpy.array((-0.5, -0.2, 1.0)) / math.hypot(0.5, 0.2, 1.0)
-    numpy.testing.assert_allclose(maps["geometry_normal"][covered], numpy.broadcast_to(normal, (42, 3)), atol=1e-5)
+    sample = maps["geometry_normal"][covered]
+    numpy.testing.assert_allclose(sample, numpy.broadcast_to(normal, sample.shape), atol=1e-5)
 
 
 def test_a_sheen_and_a_clear_coat_reach_the_surface_through_their_own_files(listing: Listing, tmp_path: Path) -> None:

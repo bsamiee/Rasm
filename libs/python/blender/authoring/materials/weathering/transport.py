@@ -74,8 +74,8 @@ class Stored(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def read(cls, field: Callable[[str, type[bpy.types.NodeSocket]], Expr], /) -> Self:
-        """Reads every field by name and socket type, whichever tree the reader works in."""
-        return cls(**{held.name: field(held.name, next(iter(getattr(held.type, "__metadata__", ())), bpy.types.NodeSocketFloat)) for held in msgspec.structs.fields(cls)})
+        """Reads every field by name and socket type."""
+        return cls(**{part.name: field(part.name, next(iter(getattr(part.type, "__metadata__", ())), bpy.types.NodeSocketFloat)) for part in msgspec.structs.fields(cls)})
 
     @classmethod
     def under(cls, prefix: Input, /) -> Self:
@@ -85,7 +85,11 @@ class Stored(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def shaded(cls, prefix: str, /) -> Self:
         """Reads the fields stored under a prefix in a shader, zero where a mesh lacks them."""
-        return cls.read(lambda name, kind: shader_attribute(f"{prefix}_{name}", kind))
+        return (
+            cls.read(lambda name, kind: shader_attribute(f"{prefix}_{name}", kind))
+            if prefix
+            else cls.read(lambda _, kind: combine_xyz() if kind is bpy.types.NodeSocketVector else math("ADD", 0.0, 0.0))
+        )
 
     def published(self, geometry: Expr, prefix: Input, domain: "rna_enums.AttributeDomainItems", /) -> Expr:
         """Stores the fields under a prefix on a geometry domain."""
@@ -164,9 +168,8 @@ class Crossing(msgspec.Struct, frozen=True, kw_only=True):
     boundary: Expr
 
     @classmethod
-    def captured(cls, mesh: Input, chart: Input, /) -> tuple[Expr, "Crossing"]:
+    def captured(cls, mesh: Input, edges: EdgeFaces, /) -> tuple[Expr, "Crossing"]:
         """Finds the face beside each corner's edge and the corner it meets there, shared where both faces lie in one chart."""
-        edges = EdgeFaces.of(chart)
         forward = compare("EQUAL", INDEX, next_edge_value(edges.first))
         beside, opposite = (switch(forward, next_edge_value(before), next_edge_value(after)) for before, after in ((edges.left, edges.right), (edges.first, edges.second)))
         return capture_attribute(mesh, "CORNER", cls(beside=beside, opposite=opposite, shared=next_edge_value(edges.shared), boundary=next_edge_value(edges.boundary)))
@@ -256,7 +259,8 @@ def transport(
     touched = msgspec.structs.replace(mapped(wetting, positive), affinity=clamp(wetting.affinity, -1.0, 1.0))
     falling = Load(water=positive(rain), salt=positive(rain) * positive(solute.concentration))
     mesh, (face, contact, pores, solute, falling) = capture_attribute(geometry, "FACE", (held, touched, mapped(pores, positive), mapped(solute, positive), falling))
-    mesh, crossing = Crossing.captured(mesh, flow.chart)
+    edges = EdgeFaces.of(flow.chart)
+    mesh, crossing = Crossing.captured(mesh, edges)
 
     start = transform_direction(POSITION, frame)
     span = Expr.of(bpy.types.GeometryNodeFieldAtIndex, start, Expr.of(bpy.types.GeometryNodeOffsetCornerInFace, INDEX, 1), domain="CORNER") - start
@@ -264,10 +268,11 @@ def transport(
     outward = vector_math("NORMALIZE", vector_math("CROSS_PRODUCT", vector_math("SCALE", axis, math("SIGN", determinant)), face.normal))
     lever = start + span * 0.5 - face.center
     reach = abs(vector_math("DOT_PRODUCT", lever, outward))
-    open_way = (face.mobility > 0.0) * switch(crossing.shared, 1.0, crossing.facing(face.mobility) > 0.0)
+    neighbor, opposing = crossing.facing(face.mobility), crossing.across(reach)
+    open_way = (face.mobility > 0.0) * switch(crossing.shared, 1.0, neighbor > 0.0)
     joining = open_way * crossing.shared * next_edge_value(positive(flow.edge_conductivity))
     leaving = open_way * crossing.boundary * next_edge_value(positive(flow.outlet))
-    resistance = reach / face.mobility + crossing.shared * crossing.across(reach) / crossing.facing(face.mobility)
+    resistance = reach / face.mobility + crossing.shared * opposing / neighbor
     fall = vector_math("DOT_PRODUCT", flow.gravity, outward)
     ways = Way(
         outward=outward,
@@ -276,15 +281,15 @@ def transport(
         fall=fall,
         crest=-fall * reach,
         conductance=(joining + leaving) * length / (3.0 * resistance),
-        coupling=joining * length / (reach + crossing.across(reach)),
+        coupling=joining * length / (reach + opposing),
         hysteresis=next_edge_value(positive(wetting.contact_hysteresis)),
     )
     mesh, way = capture_attribute(mesh, "CORNER", ways)
     beside = crossing.facing(face.normal)
     fold = crossing.shared * 0.5 * way.length * math("ARCTAN2", vector_math("DOT_PRODUCT", beside, way.outward), vector_math("DOT_PRODUCT", face.normal, beside))
-    mesh, capillary = capture_attribute(mesh, "FACE", {"Damping": face_corner_sum(way.coupling) / face.area, "Curvature": face_corner_sum(fold) / face.area})
-    own, edges = Expr.of(bpy.types.GeometryNodeFaceOfCorner, INDEX), EdgeFaces.of(flow.chart)
-    mesh, rim = capture_attribute(mesh, "EDGE", {"Corner": edges.first, "Open": edges.boundary})
+    mesh, (damping, curvature) = capture_attribute(mesh, "FACE", (face_corner_sum(way.coupling) / face.area, face_corner_sum(fold) / face.area))
+    own = Expr.of(bpy.types.GeometryNodeFaceOfCorner, INDEX)
+    mesh, (corner, boundary) = capture_attribute(mesh, "EDGE", (edges.first, edges.boundary))
 
     # --- [STEPS]
 
@@ -314,23 +319,23 @@ def transport(
         mobile, relief = positive(depth - contact.pinning_depth), depth + contact.depth
         adhesion = contact.affinity * contact.depth / relief**2.0
         laplacian = face_corner_sum(way.coupling * (crossing.facing(depth) - depth)) / face.area
-        bend, bound = capillary["Curvature"] - laplacian - adhesion, 2.0 * (capillary["Damping"] + abs(adhesion) / relief)
-        heads = {"Potential": depth * face.pressure + bend * contact.surface_tension, "Slope": (face.pressure + bound * contact.surface_tension) / face.area}
-        work, film = capture_attribute(work, "FACE", heads)
+        bend, bound = curvature - laplacian - adhesion, 2.0 * (damping + abs(adhesion) / relief)
+        heads = depth * face.pressure + bend * contact.surface_tension, (face.pressure + bound * contact.surface_tension) / face.area
+        work, (potential, gradient) = capture_attribute(work, "FACE", heads)
 
-        head = film["Potential"] - crossing.shared * crossing.facing(film["Potential"]) - crossing.net(way.crest)
+        head = potential - crossing.shared * crossing.facing(potential) - crossing.net(way.crest)
         resisted = way.hysteresis * contact.surface_tension * abs(wetted(depth) - crossing.shared * crossing.facing(wetted(depth)))
         excess = positive(head - resisted / math("MAXIMUM", mobile, contact.depth))
         passing = switch(way.crest > 0.0, mobile, positive(mobile - way.crest / face.pressure) * (face.pressure > 0.0))
         mobility = way.conductance * passing**3.0 * (excess > 0.0)
         demand = mobility * excess
         rate = demand / (passing * face.area)
-        stiffness = switch(crossing.shared, rate, mobility * (film["Slope"] + crossing.facing(film["Slope"])) + 3.0 * rate)
-        work, asked = capture_attribute(work, "CORNER", {"Demand": demand, "Stiffness": stiffness})
-        work, damped = capture_attribute(work, "FACE", {"Rate": face_corner_sum(asked["Stiffness"] + crossing.shared * crossing.across(asked["Stiffness"]))})
-        work, slowed = capture_attribute(work, "CORNER", {"Flux": asked["Demand"] / (1.0 + elapsed * math("MAXIMUM", damped["Rate"], crossing.shared * crossing.facing(damped["Rate"])))})
-        demanded = Expr.of(bpy.types.GeometryNodeAccumulateField, slowed["Flux"], own, socket="Total", domain="CORNER")
-        return work, slowed["Flux"] * math("MINIMUM", 1.0, mobile * face.area / (elapsed * demanded))
+        stiffness = switch(crossing.shared, rate, mobility * (gradient + crossing.facing(gradient)) + 3.0 * rate)
+        work, (requested, slope) = capture_attribute(work, "CORNER", (demand, stiffness))
+        work, (damped,) = capture_attribute(work, "FACE", (face_corner_sum(slope + crossing.shared * crossing.across(slope)),))
+        work, (flux,) = capture_attribute(work, "CORNER", (requested / (1.0 + elapsed * math("MAXIMUM", damped, crossing.shared * crossing.facing(damped))),))
+        demanded = Expr.of(bpy.types.GeometryNodeAccumulateField, flux, own, socket="Total", domain="CORNER")
+        return work, flux * math("MINIMUM", 1.0, mobile * face.area / (elapsed * demanded))
 
     def thrown(discharge: Expr, drift: Expr) -> Expr:
         """Finds how fast water leaves over an edge, by its discharge and whatever the step: as a film down a slope, or at critical depth over a level rim.
@@ -346,7 +351,7 @@ def transport(
         return vector_math("SCALE", vector_math("SCALE", way.outward, speed) + drift - vector_math("PROJECT", drift, way.outward), torn)
 
     def at_rim(value: Expr) -> Expr:
-        return Expr.of(bpy.types.GeometryNodeFieldAtIndex, value, rim["Corner"], domain="CORNER") * rim["Open"]
+        return Expr.of(bpy.types.GeometryNodeFieldAtIndex, value, corner, domain="CORNER") * boundary
 
     def advanced(iteration: Expr, held: March) -> March:
         stock, passed = held.stock, held.budget
@@ -360,10 +365,12 @@ def transport(
         work, half = capture_attribute(held.mesh, "FACE", Load(water=0.5 * (rained.water + poured.water), salt=0.5 * (rained.salt + poured.salt)))
 
         depth, offered = stock.film + half.water, stock.dissolved + half.salt
-        dissolved = math("MINIMUM", offered, depth * solute.solubility)
-        redissolved = math("MINIMUM", stock.residue, positive(depth * solute.solubility - offered)) * fraction(solute.dissolution_rate, elapsed * wetted(depth))
+        capacity = depth * solute.solubility
+        dissolved = math("MINIMUM", offered, capacity)
+        redissolved = math("MINIMUM", stock.residue, positive(capacity - offered)) * fraction(solute.dissolution_rate, elapsed * wetted(depth))
         work, flux = crossed(work, depth, elapsed)
-        work, given = capture_attribute(work, "CORNER", Load(water=flux, salt=flux * (dissolved + redissolved) / depth))
+        carried = dissolved + redissolved
+        work, given = capture_attribute(work, "CORNER", Load(water=flux, salt=flux * carried / depth))
         net = given.each(lambda part: elapsed * face_corner_sum(crossing.net(part)) / face.area)
         gone = given.each(lambda part: elapsed * face_corner_sum(part * crossing.boundary) / face.area)
 
@@ -375,7 +382,7 @@ def transport(
         front = advance / (math("SQRT", absorbed**2.0 + advance) + absorbed)
         room = positive(pores.pore_capacity - absorbed)
         fill = math("MINIMUM", remaining, math("MINIMUM", room, front + room * fraction(pores.uptake_rate, contact_time)))
-        solution = positive(dissolved + redissolved - net.salt + half.salt)
+        solution = positive(carried - net.salt + half.salt)
         to_pores = fill / remaining * math("MINIMUM", solution, remaining * solute.solubility)
         film = positive(remaining - fill - contact_time * positive(evaporation))
         in_solution = math("MINIMUM", solution - to_pores, film * solute.solubility)
@@ -397,10 +404,10 @@ def transport(
             released_salt=passed.released_salt + gone.salt,
             evaporated_water=passed.evaporated_water + (remaining - fill - film) + stock.pore_water * drained,
         )
-        surface, (stock, budget, moved) = capture_attribute(work, "FACE", (left, tally, {"Drift": velocity}))
-        surface, shed = capture_attribute(surface, "EDGE", {"water": at_rim(given.water) * elapsed, "salt": at_rim(given.salt) * elapsed, "launch": at_rim(thrown(given.water, moved["Drift"]))})
-        points = Expr.of(bpy.types.GeometryNodeMeshToPoints, surface, shed["water"] > 0.0, None, 0.0, mode="EDGES")
-        packets = Packet(start=now, duration=elapsed, **shed).published(points, prefixed(attribute, "packet"), "POINT")
+        surface, (stock, budget, drift) = capture_attribute(work, "FACE", (left, tally, velocity))
+        surface, (shed, launch) = capture_attribute(surface, "EDGE", (given.each(lambda part: at_rim(part) * elapsed), at_rim(thrown(given.water, drift))))
+        points = Expr.of(bpy.types.GeometryNodeMeshToPoints, surface, shed.water > 0.0, None, 0.0, mode="EDGES")
+        packets = Packet(start=now, duration=elapsed, water=shed.water, salt=shed.salt, launch=launch).published(points, prefixed(attribute, "packet"), "POINT")
         return March(mesh=surface, stock=stock, budget=budget, packets=Expr.of(bpy.types.GeometryNodeJoinGeometry, (held.packets, packets)))
 
     # --- [STATE]
@@ -436,7 +443,7 @@ def prefixed(prefix: Input, suffix: str, /) -> Expr:
     """Joins an attribute prefix and field name within a node tree."""
     string = bpy.types.NodeSocketString
     text = f"{prefix}_{suffix}" if isinstance(prefix, str) else suffix
-    word = Expr(kind=bpy.types.FunctionNodeInputString, members={"string": text}, socket="String", socket_type=string)
+    word = Expr.of(bpy.types.FunctionNodeInputString, string=text, socket="String", socket_type=string)
     return word if isinstance(prefix, str) else Expr(kind=bpy.types.GeometryNodeStringJoin, inputs=(("Delimiter", "_"), ("Strings", prefix), ("Strings", word)), socket="String", socket_type=string)
 
 

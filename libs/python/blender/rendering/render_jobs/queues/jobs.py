@@ -130,12 +130,23 @@ class Job(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def tiles(self) -> range:
         """Tiles of a frame by their position in `tile_regions`, none for frames rendered whole."""
-        return range(0 if self.tile is None else len(tile_regions(self.pixels, self.tile)))
+        side = self.tile
+        return range(0 if side is None else math.prod(len(range(0, length, side)) for length in self.pixels))
 
-    @property
+    @cached_property
     def weight(self) -> int:
         """Rendered pixels times samples of a frame, pixels alone for an engine whose sample count no host member states."""
-        return math.prod(self.pixels, start=option.of_optional(self.samples).default_value(1))
+        return math.prod(self.pixels, start=self.samples or 1)
+
+    @cached_property
+    def delivered(self) -> int:
+        """Frames delivered together by a whole task."""
+        return len(self.frames.numbers) if self.whole_output else 1
+
+    @cached_property
+    def share(self) -> float:
+        """Work of a frame divided evenly between its tiles and the task joining them."""
+        return self.weight / (len(self.tiles) + 1)
 
 
 class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -166,7 +177,7 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Job indices and the jobs each depends on."""
         return {part: job.prerequisites for part, job in enumerate(self.jobs)}
 
-    @property
+    @cached_property
     def key(self) -> str:
         """Content hash of every job and version, naming the queue's file and folder."""
         return content_hash(RenderQueue, self).hex()
@@ -226,22 +237,17 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def frames(self, task: Task) -> int:
         """Counts the finished frames a task delivers, none for a tile."""
         job = self.keyed[task.job]
-        return 0 if task.tile is not None else len(job.frames.numbers) if job.whole_output else 1
+        return job.delivered if task.tile is None else 0
 
     def weight(self, task: Task) -> float:
         """Returns the share of a job's work in a task, a frame in tiles divided evenly between them and joining them."""
-        return self._weights[task.job, task.tile is None]
+        job = self.keyed[task.job]
+        return job.share * job.delivered if task.tile is None else job.share
 
     @cached_property
     def _orders(self) -> dict[int, tuple[Task, ...]]:
         """Orders asked for so far, by scout frames."""
         return {}
-
-    @cached_property
-    def _weights(self) -> Mapping[tuple[str, bool], float]:
-        """Weight of a tile and of a whole task of each job."""
-        shares = {key: job.weight / (len(job.tiles) + 1) for key, job in self.keyed.items()}
-        return {(key, whole): share * (len(self.keyed[key].frames.numbers) if whole and self.keyed[key].whole_output else 1) for key, share in shares.items() for whole in (False, True)}
 
     # --- [EDITING]
 
@@ -253,8 +259,8 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """
         kept = tuple(order)
         places = {part: place for place, part in enumerate(kept)}
-        needed = places.keys() | {needed for part in places if part in range(len(self.jobs)) for needed in self.jobs[part].prerequisites}
-        if not kept or len(places) < len(kept) or needed != places.keys() or not needed <= self.dependencies.keys():
+        graph = self.dependencies
+        if not kept or len(places) != len(kept) or places.keys() - graph.keys() or any(need not in places for part in kept for need in graph[part]):
             return Error(Fault.of(Reason.OUTSIDE, type(self), kept, member="distinct job positions with the prerequisites of each"))
         return Ok(
             msgspec.structs.replace(

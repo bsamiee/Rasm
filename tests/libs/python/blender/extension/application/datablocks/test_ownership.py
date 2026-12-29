@@ -1,6 +1,5 @@
 """Owned Blender IDs across creation, replacement, removal, and file and library operations."""
 
-from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -8,6 +7,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Some
 import pytest
 
+from rasm.blend_files.libraries import create_override
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.errors import BlenderReason, bpy_call
@@ -28,13 +28,13 @@ def new_world(name: str) -> Outcome[bpy.types.World]:
     return bpy_call(name, bpy.data.worlds.new, name)
 
 
-def saved_cast(names: tuple[str, ...], detached_library: Callable[[], Path]) -> Path:
+def saved_cast(names: tuple[str, ...], blend_file: BlendFile) -> Path:
     """Save a character of one object for each name, tagged in its own file, and open an empty one."""
     for name in names:
         held = settled(CHARACTERS.adopt("studio", bpy.data.collections.new(name)))
         held.objects.link(bpy.data.objects.new(f"{name} body", bpy.data.meshes.new(name)))
         held.use_fake_user = True
-    return detached_library()
+    return blend_file.detach()
 
 
 def character(name: str, path: Path) -> bpy.types.Collection:
@@ -42,9 +42,7 @@ def character(name: str, path: Path) -> bpy.types.Collection:
     assert bpy.ops.wm.link(directory=f"{path}/Collection/", filename=name) == {"FINISHED"}
     shot = bpy.context.scene
     assert shot is not None
-    made = bpy.data.collections[name, str(path)].override_hierarchy_create(shot, shot.view_layers[0])
-    assert isinstance(made, bpy.types.Collection)
-    return made
+    return settled(create_override(bpy.data.collections[name, str(path)], shot.view_layers[0]))
 
 
 def bodies() -> list[str]:
@@ -139,7 +137,7 @@ def test_single_picks_lowest_session_uid_and_multi_serves_per_source(scene: bpy.
     assert single.find("studio", source=scene) == Some(expected)
 
 
-def test_replace_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(scene: bpy.types.Scene, detached_library: Callable[[], Path]) -> None:
+def test_replace_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """`replace` remaps users and reclaims the replaced block's name, refuses unmarked blocks (`ABSENT`), and refuses taken local names (`TAKEN`) while changing nothing."""
     worlds = Ownership(kind=bpy.types.World, key="rebuilt_world", persistence=Persistence.FAKE_USER)
     unmarked = settled(new_world("Unmarked"))
@@ -160,7 +158,7 @@ def test_replace_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
     assert worlds.find("studio") == Some(replaced)
 
     original_name = replaced.name
-    library_path = detached_library()
+    library_path = blend_file.detach()
     local_blocker = settled(new_world(original_name))
     assert bpy.ops.wm.link(directory=f"{library_path}/World/", filename=local_blocker.name) == {"FINISHED"}
     linked_holder = bpy.data.worlds[local_blocker.name, str(library_path)]
@@ -176,7 +174,7 @@ def test_replace_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
     assert not worlds.blocks("studio")
 
 
-def test_appended_scene_remaps_its_world_to_existing_singleton(registered: Registered, scene: bpy.types.Scene, detached_library: Callable[[], Path]) -> None:
+def test_appended_scene_remaps_its_world_to_existing_singleton(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """Appending a scene must reuse the world already owned by the file."""
     worlds = Ownership(kind=bpy.types.World, key="merged_world", persistence=Persistence.FAKE_USER)
     namespace = registered((worlds,)).manifest.id
@@ -186,7 +184,7 @@ def test_appended_scene_remaps_its_world_to_existing_singleton(registered: Regis
     exported.color = (0.1, 0.2, 0.3)
     scene.world = exported
     exported_name = exported.name
-    library = detached_library()
+    library = blend_file.detach()
     local = settled(worlds.acquire(namespace, lambda: new_world("Local world")))
     local.color = (0.8, 0.7, 0.6)
 
@@ -209,9 +207,9 @@ def test_removal_refuses_a_freed_block_before_any_other_goes() -> None:
 # --- [OVERRIDES]
 
 
-def test_an_override_stays_owned_through_a_library_reload_a_rename_and_once_it_is_local(detached_library: Callable[[], Path]) -> None:
+def test_an_override_stays_owned_through_a_library_reload_a_rename_and_once_it_is_local(blend_file: BlendFile) -> None:
     """Blender rebuilds overrides from the library, without a property the library lacks and with every one it has, so a person's own override of a tagged character is never the tool's."""
-    path = saved_cast(("Walker",), detached_library)
+    path = saved_cast(("Walker",), blend_file)
     own, other = character("Walker", path), character("Walker", path)
     assert not CHARACTERS.blocks("studio")
     settled(CHARACTERS.adopt("studio", own, slot=7))
@@ -226,9 +224,9 @@ def test_an_override_stays_owned_through_a_library_reload_a_rename_and_once_it_i
     assert CHARACTERS.blocks("studio") == ((kept, tag),)
 
 
-def test_characters_change_costume_together_and_one_purpose_goes_alone(detached_library: Callable[[], Path]) -> None:
+def test_characters_change_costume_together_and_one_purpose_goes_alone(blend_file: BlendFile) -> None:
     """Blender takes an override out without the objects it made for it. A swap that is refused puts every character back, and one that is done leaves nothing of the old ones."""
-    path = saved_cast(("Walker", "Guest"), detached_library)
+    path = saved_cast(("Walker", "Guest"), blend_file)
     seats = Ownership(kind=bpy.types.Collection, key="seat", persistence=Persistence.USED)
     walkers = tuple(settled(CHARACTERS.adopt("studio", character("Walker", path), slot=slot)) for slot in range(2))
     seated = settled(seats.adopt("studio", character("Walker", path)))

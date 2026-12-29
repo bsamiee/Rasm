@@ -1,7 +1,7 @@
 """Statistics of a surface patch that tell two patches of one substance from a patch of another, where no pixel of one belongs to a pixel of the other."""
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from itertools import accumulate, combinations, pairwise, product, starmap
+from itertools import combinations, pairwise, product, starmap
 import math
 from typing import Final, Self
 
@@ -15,7 +15,6 @@ from rasm.records.structs import ArrayRecord, FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_OCTAVES: Final = 6
 _SHARES: Final = (numpy.arange(9) + 0.5) / 9
 _VISIBLE_CONTRAST: Final = 0.01
 _KERNEL: Final = numpy.array((1.0, 4.0, 6.0, 4.0, 1.0)) / 16.0
@@ -23,8 +22,6 @@ _NEAR: Final = 16
 _TINY: Final = float(numpy.finfo(numpy.float64).tiny)
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type Plane = NDArray[numpy.float64]
 
 
 class Measure(FieldEnum):
@@ -49,15 +46,15 @@ class Measure(FieldEnum):
 class Channel(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Statistics of one scalar map beside the color it lies under: quantiles, then per octave its deviation, sparsity, skewness and correlation with lightness."""
 
-    quantiles: Plane
-    contrast: Plane
-    sparsity: Plane
-    skewness: Plane
-    correlation: Plane
+    quantiles: NDArray[numpy.float64]
+    contrast: NDArray[numpy.float64]
+    sparsity: NDArray[numpy.float64]
+    skewness: NDArray[numpy.float64]
+    correlation: NDArray[numpy.float64]
     explained: float
 
     @classmethod
-    def of(cls, plane: Plane, lab: Plane, lightness: tuple[Plane, ...], /) -> Self:
+    def of(cls, plane: NDArray[numpy.float64], lab: NDArray[numpy.float64], lightness: tuple[NDArray[numpy.float64], ...], /) -> Self:
         """Measures a map against the Oklab color and the lightness octaves of its patch, `explained` the share of its variance color accounts for."""
         octaves = bands(plane)
         deviation, sparsity, skewness = numpy.transpose([_shape(band) for band in octaves])
@@ -86,13 +83,13 @@ class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
     A value nothing measured is NaN.
     """
 
-    quantiles: Plane
-    contrast: Plane
-    sparsity: Plane
-    skewness: Plane
-    persistence: Plane
+    quantiles: NDArray[numpy.float64]
+    contrast: NDArray[numpy.float64]
+    sparsity: NDArray[numpy.float64]
+    skewness: NDArray[numpy.float64]
+    persistence: NDArray[numpy.float64]
     direction: NDArray[numpy.complex128]
-    repetition: Plane
+    repetition: NDArray[numpy.float64]
     sharpness: float
     tone_range: float
     chroma_spread: float
@@ -105,7 +102,7 @@ class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
     ) -> Self:
         """Measures a square patch of at least 64 texels a side, its maps of the patch's shape."""
         lab = xyz_to_oklab(numpy.asarray(color, numpy.float64)[..., :3] @ BT709_RGB_TO_XYZ.T)
-        light, green, blue = (bands(lab[..., lane]) for lane in range(3))
+        light = bands(lab[..., 0])
         deviation, sparsity, skewness = numpy.transpose([_shape(band) for band in light])
         spread = numpy.linalg.det(numpy.cov(lab[..., 1:].reshape(-1, 2).T))
 
@@ -114,7 +111,7 @@ class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
         return cls(
             quantiles=numpy.quantile(lab.reshape(-1, 3), _SHARES, axis=0).T,
-            contrast=numpy.array([deviation, *([_shape(band)[0] for band in lane] for lane in (green, blue))]),
+            contrast=numpy.array([deviation, *([_deviation(band) for band in bands(lane)] for lane in numpy.moveaxis(lab[..., 1:], -1, 0))]),
             sparsity=sparsity,
             skewness=skewness,
             persistence=numpy.array([*starmap(_persistence, pairwise(light)), math.nan]),
@@ -163,14 +160,15 @@ class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
         Gloss and relief are left out where the reference's map was painted from its color, and a
         measure one side lacks is absent, never 0.
         """
-        weight = numpy.sqrt(_visible(self.contrast[0]) * _visible(reference.contrast[0]))
+        one, two = self.contrast[0], reference.contrast[0]
+        weight = numpy.sqrt((one / (one + _VISIBLE_CONTRAST)) * (two / (two + _VISIBLE_CONTRAST)))
         found = {
             Measure.PALETTE: float(numpy.sqrt(numpy.sum((self.quantiles - reference.quantiles) ** 2) / _SHARES.size)),
             Measure.TONE_RANGE: float(abs(numpy.ptp(self.quantiles[0]) - numpy.ptp(reference.quantiles[0]))),
             Measure.CONTRAST: float(numpy.mean(_octaves_apart(self.contrast, reference.contrast, _VISIBLE_CONTRAST))),
             Measure.EDGES: _weighted(
                 numpy.array([20.0 * numpy.abs(self.sparsity - reference.sparsity), 2.0 * numpy.abs(self.skewness - reference.skewness), 10.0 * numpy.abs(self.persistence - reference.persistence)]),
-                numpy.broadcast_to(weight, (3, _OCTAVES)),
+                numpy.broadcast_to(weight, self.contrast.shape),
             ),
             Measure.DIRECTION: _weighted(10.0 * numpy.abs(self.direction - reference.direction).sum(1), weight),
             Measure.REPETITION: _weighted(numpy.abs(self.repetition - reference.repetition)[1:4], numpy.ones(3)),
@@ -192,7 +190,7 @@ def relative_differences(made: Sequence[Texture], reference: Sequence[Texture], 
 
     def each(pairs: Iterable[tuple[Texture, Texture]], /) -> Mapping[Measure, tuple[float, ...]]:
         found = tuple(one.difference(other) for one, other in pairs)
-        return {measure: tuple(held[measure] for held in found if measure in held) for measure in Measure if any(measure in held for held in found)}
+        return {measure: values for measure in Measure if (values := tuple(held[measure] for held in found if measure in held))}
 
     def more(measure: Measure, /) -> float:
         return float(numpy.median([patch.value(measure) for patch in made]) - numpy.median([patch.value(measure) for patch in reference]))
@@ -201,10 +199,12 @@ def relative_differences(made: Sequence[Texture], reference: Sequence[Texture], 
     return {measure: math.copysign(float(numpy.median(apart)) / max((measure.limit, *own.get(measure, ()))), more(measure)) for measure, apart in each(product(made, reference)).items()}
 
 
-def bands(plane: Plane, /) -> tuple[Plane, ...]:
-    """Splits a plane into octaves, each what one smoothing with kernel 1 4 6 4 1 removes, the next from every second texel of what it leaves."""
-    lows = accumulate(range(_OCTAVES - 1), lambda held, _: _smoothed(held)[::2, ::2], initial=plane)
-    return tuple(level - _smoothed(level) for level in lows)
+def bands(plane: NDArray[numpy.float64], /, *, octaves: int = 6) -> tuple[NDArray[numpy.float64], ...]:
+    """Splits a plane into octaves by subtracting a binomial low pass, then decimating that same low pass."""
+    if octaves <= 0:
+        return ()
+    low = convolve1d(convolve1d(plane, _KERNEL, axis=0, mode="mirror"), _KERNEL, axis=1, mode="mirror")
+    return plane - low, *bands(low[::2, ::2], octaves=octaves - 1)
 
 
 def relief(height: NDArray[numpy.float32 | numpy.float64], normal: NDArray[numpy.float32 | numpy.float64], across: float, /) -> tuple[float, float]:
@@ -220,7 +220,7 @@ def relief(height: NDArray[numpy.float32 | numpy.float64], normal: NDArray[numpy
     return shared / max(energy, _TINY), shared / max(math.sqrt(energy * float((stated**2).sum())), _TINY)
 
 
-def _gloss(made: Channel | None, reference: Channel | None, weight: Plane, /) -> Mapping[Measure, float]:
+def _gloss(made: Channel | None, reference: Channel | None, weight: NDArray[numpy.float64], /) -> Mapping[Measure, float]:
     match made, reference:
         case Channel(), Channel(independent=True):
             return {
@@ -232,7 +232,7 @@ def _gloss(made: Channel | None, reference: Channel | None, weight: Plane, /) ->
             return {}
 
 
-def _relief(made: Channel | None, reference: Channel | None, weight: Plane, /) -> Mapping[Measure, float]:
+def _relief(made: Channel | None, reference: Channel | None, weight: NDArray[numpy.float64], /) -> Mapping[Measure, float]:
     match made, reference:
         case Channel(), Channel(independent=True) if numpy.isfinite(ratio := numpy.log2(made.contrast / reference.contrast)).all():
             return {
@@ -244,30 +244,30 @@ def _relief(made: Channel | None, reference: Channel | None, weight: Plane, /) -
             return {}
 
 
-def _smoothed(plane: Plane, /) -> Plane:
-    return convolve1d(convolve1d(plane, _KERNEL, axis=0, mode="mirror"), _KERNEL, axis=1, mode="mirror")
+def _deviation(band: NDArray[numpy.float64], /) -> float:
+    return float(numpy.sqrt(numpy.mean(band * band))) + _TINY
 
 
-def _shape(band: Plane, /) -> tuple[float, float, float]:
+def _shape(band: NDArray[numpy.float64], /) -> tuple[float, float, float]:
     """Deviation of a band, its mean magnitude over that deviation, and the bounded third moment that tells pits from bumps."""
-    deviation = float(numpy.sqrt(numpy.mean(band * band))) + _TINY
+    deviation = _deviation(band)
     return deviation, float(numpy.mean(numpy.abs(band))) / deviation, math.tanh(float(numpy.mean((band / deviation) ** 3)))
 
 
-def _correlation(first: Plane, second: Plane, /) -> float:
+def _correlation(first: NDArray[numpy.float64], second: NDArray[numpy.float64], /) -> float:
     one, two = first - first.mean(), second - second.mean()
     scale = math.sqrt(float(numpy.sum(one * one)) * float(numpy.sum(two * two)))
     return float(numpy.sum(one * two)) / scale if scale > 0.0 else 0.0
 
 
-def _persistence(fine: Plane, coarse: Plane, /) -> float:
+def _persistence(fine: NDArray[numpy.float64], coarse: NDArray[numpy.float64], /) -> float:
     """How far the strong places of an octave stay strong in the next, which parts crisp structure from tinted noise."""
     rows, columns = (side // 2 for side in fine.shape)
     pooled = numpy.abs(fine[: 2 * rows, : 2 * columns]).reshape(rows, 2, columns, 2).mean((1, 3))
     return _correlation(pooled, numpy.abs(coarse[:rows, :columns]))
 
 
-def _moments(band: Plane, /) -> tuple[complex, complex]:
+def _moments(band: NDArray[numpy.float64], /) -> tuple[complex, complex]:
     """Second and fourth moment of the gradient's angle, each of length 0 for no direction and 1 for one."""
     rate = (band[:-1, 1:] - band[:-1, :-1] + band[1:, 1:] - band[1:, :-1]) + 1j * (band[1:, :-1] - band[:-1, :-1] + band[1:, 1:] - band[:-1, 1:])
     power = numpy.abs(rate) ** 2
@@ -276,32 +276,35 @@ def _moments(band: Plane, /) -> tuple[complex, complex]:
     return (complex(twice.sum()) / energy, complex((twice * twice / numpy.where(power > 0.0, power, 1.0)).sum()) / energy) if energy > 0.0 else (0j, 0j)
 
 
-def _repetition(band: Plane, /) -> float:
+def _repetition(band: NDArray[numpy.float64], /) -> float:
     """Largest autocorrelation beyond 16 texels over that at 0, NaN for a band too small to hold a repeat."""
     side = min(band.shape)
+    if side < 4 * _NEAR:
+        return math.nan
     square = band[:side, :side]
     repeats = numpy.fft.irfft2(numpy.abs(numpy.fft.rfft2(square)) ** 2, s=square.shape)
     lag = numpy.minimum(numpy.arange(side), side - numpy.arange(side))
     apart = (lag > _NEAR)[:, None] | (lag > _NEAR)[None, :]
-    return float(repeats[apart].max() / max(float(repeats[0, 0]), _TINY)) if side >= 4 * _NEAR else math.nan
+    return float(repeats[apart].max() / max(float(repeats[0, 0]), _TINY))
 
 
-def _sharpness(lightness: Plane, /) -> float:
+def _sharpness(lightness: NDArray[numpy.float64], /) -> float:
     """Amplitude between a quarter and a half cycle a texel over that of the octave below, near 0.8 for scans and below 0.35 for blur."""
     side = min(lightness.shape)
     square = lightness[:side, :side]
-    window = numpy.hanning(side)[:, None] * numpy.hanning(side)[None, :]
+    taper = numpy.hanning(side)
+    window = numpy.outer(taper, taper)
     power = numpy.abs(numpy.fft.rfft2((square - square.mean()) * window)) ** 2
     radius = numpy.hypot(numpy.fft.fftfreq(side)[:, None], numpy.fft.rfftfreq(side)[None, :])
     high, low = (float(numpy.sqrt(power[(radius >= least) & (radius < 2.0 * least)].sum())) for least in (0.25, 0.125))
     return high / low if low > 0.0 else math.nan
 
 
-def _explained(lab: Plane, plane: Plane, /) -> float:
+def _explained(lab: NDArray[numpy.float64], plane: NDArray[numpy.float64], /) -> float:
     """Share of a map's variance its color explains over 256 bins of equal count, NaN for a map that does not vary."""
     steps = (16, 4, 4)
     level = [numpy.searchsorted(numpy.quantile(lab[..., lane], numpy.arange(1, count) / count), lab[..., lane].ravel(), side="right") for lane, count in enumerate(steps)]
-    bins = (level[0] * steps[1] + level[1]) * steps[2] + level[2]
+    bins = numpy.ravel_multi_index(level, steps)
     apart = plane.ravel() - plane.mean()
     counts = numpy.bincount(bins, minlength=math.prod(steps))
     sums = numpy.bincount(bins, weights=apart, minlength=math.prod(steps))
@@ -309,16 +312,12 @@ def _explained(lab: Plane, plane: Plane, /) -> float:
     return float(numpy.sum(sums[counts > 0] ** 2 / counts[counts > 0])) / apart.size / variance if variance > 0.0 else math.nan
 
 
-def _visible(deviation: Plane, /) -> Plane:
-    return deviation / (deviation + _VISIBLE_CONTRAST)
-
-
-def _octaves_apart(made: Plane, reference: Plane, floor: float, /) -> Plane:
+def _octaves_apart(made: NDArray[numpy.float64], reference: NDArray[numpy.float64], floor: float, /) -> NDArray[numpy.float64]:
     """Doublings between two contrasts, both raised by a floor no eye sees below."""
     return numpy.asarray(numpy.abs(numpy.log2((made + floor) / (reference + floor))), dtype=numpy.float64)
 
 
-def _weighted(terms: Plane, weights: Plane, /) -> float:
+def _weighted(terms: NDArray[numpy.float64], weights: NDArray[numpy.float64], /) -> float:
     """Mean of the terms both sides measured by their weights, NaN where none was."""
     held = numpy.isfinite(terms) & (weights > 0.0)
     return float(numpy.sum(terms[held] * weights[held]) / numpy.sum(weights[held])) if held.any() else math.nan

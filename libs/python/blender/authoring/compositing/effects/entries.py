@@ -186,15 +186,16 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
                     .bind(lambda rebuilt: self._entered(wanted, plan[1], rollback).map(lambda entered: rebuilt or entered))
                     .bind(lambda wrote: self.refresh().map(lambda derived: wrote or derived))
                 )
-                return commit(changed, rollback, scope).bind(settled)
-
-        def settled(wrote: bool) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
-            if scope is not None or isinstance(self.owner, bpy.types.CompositorNodeGroup):
-                return Ok(wrote)
-            gone = animated_paths(self.owner).map(lambda paths: [path for path in paths if catch(self.owner.path_resolve, exception=ValueError)(path).is_error()])
-            return gone.bind(lambda paths: clear_animation(self.owner, paths, shared=False)).map(lambda _: wrote)
+                return commit(changed, rollback, scope).bind(lambda wrote: self.pruned(scope=scope).map(lambda _: wrote))
 
         return self.structure().bind(lambda prior: combined(self.values(prior), self._planned(wanted, prior)).bind(partial(revised, prior)))
+
+    def pruned(self, *, scope: ExitStack | None = None) -> Outcome[Self]:
+        """Removes animation of inputs lost by a committed edit once no scope can bring them back."""
+        if scope is not None or isinstance(self.owner, bpy.types.CompositorNodeGroup):
+            return Ok(self)
+        gone = animated_paths(self.owner).map(lambda paths: tuple(path for path in paths if catch(self.owner.path_resolve, exception=ValueError)(path).is_error()))
+        return gone.bind(lambda paths: clear_animation(self.owner, paths, shared=False)).map(lambda _: self)
 
     def copy_keyframes[V, P: GroupUser | bpy.types.CompositorNodeGroup](self, source: "Placed[V, P]", leads: Mapping[Identifier, Identifier], /) -> Outcome[None]:
         """Copies the keyframes and drivers of another one's inputs, in this scene or another. `leads` gives each key there, or what several start with, the one it has here."""
@@ -348,16 +349,15 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
         """
         source = self if evaluated is None else self.at(evaluated)
 
-        def keyed(changed: bool) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
-            if evaluated is not None:
-                return Ok(changed)
+        def keyed() -> Outcome[bool]:
             tracks = typed(PlacedEffect, self.owner, self).bind(lambda held: accumulated(part.keyframes(held) for part in self.effect.derives if part.keyframes is not None))
             rows = tracks.bind(lambda parts: accumulated(self.input(key).map(lambda held, keys=keys: (held, Animation(path="value", source=keys))) for part in parts for key, keys in part.items()))
-            return rows.bind(animate).map(lambda wrote: changed or wrote)
+            return rows.bind(animate)
 
         derived = typed(PlacedEffect, self.owner, source).bind(lambda held: accumulated(part.of(held) for part in self.effect.derives if part.of is not None))
-        entered = combined(derived, source.frame()).bind
-        return self.check().bind(lambda _: entered(lambda parts, frame: self.enter({key: value for part in (*parts, frame) for key, value in part.items()}))).bind(keyed)
+        inputs = combined(derived, source.frame())
+        entered = self.check().bind(lambda _: inputs.bind(lambda parts, frame: self.enter({key: value for part in (*parts, frame) for key, value in part.items()})))
+        return entered if evaluated is not None else entered.bind(lambda changed: keyed().map(lambda wrote: changed or wrote))
 
     def frame(self) -> Outcome[Mapping[Identifier, Value]]:
         """Values of the hidden camera frame inputs."""

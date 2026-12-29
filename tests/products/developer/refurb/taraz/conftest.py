@@ -3,18 +3,18 @@
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager, redirect_stdout
 from io import StringIO
-from itertools import groupby
 from pathlib import Path
 import re
 import sys
 from tokenize import COMMENT, generate_tokens
 
 import pytest
+lazy from more_itertools import map_reduce
 lazy from refurb.error import Error, ErrorCode
 lazy from refurb.main import get_source_lines, run_refurb
 lazy from refurb.settings import load_settings
 
-lazy from refurb_taraz.edits import applied
+lazy from refurb_taraz.edits import Source
 lazy from refurb_taraz.fixes import main
 lazy from refurb_taraz.rules import Rule
 
@@ -61,12 +61,9 @@ def check_sources(request: pytest.FixtureRequest, version: str) -> Callable[[Pat
         with _workspace(folder):
             get_source_lines.cache_clear()
             found = run_refurb(load_settings(_arguments(version, request.module.RULES, files)))
-        failures = tuple(error for error in found if isinstance(error, str))
-        match failures:
-            case ():
-                return tuple(error for error in found if isinstance(error, Error))
-            case _:
-                pytest.fail("\n".join(failures), pytrace=False)
+        if failures := tuple(error for error in found if isinstance(error, str)):
+            pytest.fail("\n".join(failures), pytrace=False)
+        return tuple(error for error in found if isinstance(error, Error))
 
     return run
 
@@ -86,7 +83,7 @@ def findings(sources: frozendict[str, Path], check_sources: Callable[[Path, tupl
     paths = frozenset(map(str, files))
     unexpected = tuple(str(error) for error in found if error.filename not in paths)
     assert not unexpected, unexpected
-    grouped = {filename: tuple(errors) for filename, errors in groupby(found, key=lambda error: error.filename)}
+    grouped = map_reduce(found, lambda error: error.filename, reducefunc=tuple)
     return frozendict({case: grouped.get(str(path), ()) for case, path in sources.items()})
 
 
@@ -94,7 +91,9 @@ def findings(sources: frozendict[str, Path], check_sources: Callable[[Path, tupl
 def rewritten(request: pytest.FixtureRequest, findings: frozendict[str, tuple[Error, ...]], tmp_path_factory: pytest.TempPathFactory) -> frozendict[str, Path]:
     """Apply each case's proposed edits to a fresh module for execution."""
     folder = tmp_path_factory.mktemp("rewritten")
-    return frozendict({case: _written(folder, case, applied(request.module.CASES[case], (error.edits for error in errors if isinstance(error, Rule)))) for case, errors in findings.items() if errors})
+    return frozendict({
+        case: _written(folder, case, Source(request.module.CASES[case]).applied(error.edits for error in errors if isinstance(error, Rule))) for case, errors in findings.items() if errors
+    })
 
 
 @pytest.fixture(scope="module")
@@ -120,27 +119,24 @@ def unmatched(request: pytest.FixtureRequest, version: str, findings: frozendict
         Unmatched expectations and unclaimed findings in source order.
     """
     found = findings[case]
-    by_line = {line: tuple(errors) for line, errors in groupby(found, key=lambda error: error.line)}
+    by_line = map_reduce(enumerate(found), lambda entry: entry[1].line)
     candidates = tuple(
-        (line, item, tuple(error for error in by_line.get(line, ()) if _matches(item, error)))
+        (line, item, tuple(index for index, error in by_line.get(line, ()) if _matches(item, error)))
         for token in generate_tokens(StringIO(request.module.CASES[case]).readline)
         if token.type == COMMENT and (marker := _MARKER.match(token.string))
         for line, item in _items(token.start[0], marker["items"].strip(), version)
     )
-    indexed = tuple(enumerate(candidates))
-    claimed = {id(matches[0]): index for index, (_, _, matches) in reversed(indexed) if len(matches) == 1}
-    missing = tuple(_missing(line, item, matches) for index, (line, item, matches) in indexed if len(matches) != 1 or claimed[id(matches[0])] != index)
-    unexpected = tuple(f"{error.line}:{error.column + 1} {ErrorCode.from_error(type(error))} {error.msg}" for error in found if id(error) not in claimed)
+    claimed = {matches[0]: item for _, item, matches in reversed(candidates) if len(matches) == 1}
+    missing = tuple(_missing(line, item, tuple(map(found.__getitem__, matches))) for line, item, matches in candidates if len(matches) != 1 or claimed[matches[0]] is not item)
+    unexpected = tuple(f"{error.line}:{error.column + 1} {ErrorCode.from_error(type(error))} {error.msg}" for index, error in enumerate(found) if index not in claimed)
     return missing, unexpected
 
 
 def _items(line: int, marker: str, version: str, /) -> Iterator[tuple[int, re.Match[str]]]:
     items = tuple(_ITEM.finditer(marker))
-    match items:
-        case (_, *_) if "".join(item[0] for item in items) == marker:
-            return ((line, item) for item in items if item["version"] in {None, version})
-        case _:
-            pytest.fail(f"{line}: invalid expectation marker {marker!r}", pytrace=False)
+    if not items or "".join(item[0] for item in items) != marker:
+        pytest.fail(f"{line}: invalid expectation marker {marker!r}", pytrace=False)
+    return ((line, item) for item in items if item["version"] in {None, version})
 
 
 def _matches(item: re.Match[str], error: Error, /) -> bool:
@@ -163,9 +159,9 @@ def _missing(line: int, item: re.Match[str], matches: tuple[Error, ...], /) -> s
             columns = ", ".join(str(error.column + 1) for error in matches)
             return f"{line} {code} matches columns {columns}, specify an @column"
         case _:
-            column, parts = item["column"], item["parts"]
+            column = item["column"]
             location = f"{line}:{int(column)}" if column is not None else str(line)
-            return "".join((f"{location} {code}", *(f" `{span}`" for span in _SPAN.findall(parts)), *(f' "{phrase}"' for phrase in _PHRASE.findall(_SPAN.sub("", parts)))))
+            return f"{location} {code}{item['parts']}"
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
@@ -173,10 +169,10 @@ def _missing(line: int, item: re.Match[str], matches: tuple[Error, ...], /) -> s
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     """Collect each source as its own pytest case."""
-    match metafunc.module:
-        case module if module is not None and "case" in metafunc.fixturenames:
-            metafunc.parametrize("case", tuple(module.CASES))
-        case module if module is not None and "repair" in metafunc.fixturenames:
-            metafunc.parametrize("repair", tuple(module.REPAIRS))
-        case _:
-            return
+    module = metafunc.module
+    if module is None:
+        return
+    if "case" in metafunc.fixturenames:
+        metafunc.parametrize("case", tuple(module.CASES))
+    if "repair" in metafunc.fixturenames:
+        metafunc.parametrize("repair", tuple(module.REPAIRS))

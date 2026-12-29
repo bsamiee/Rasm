@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
-from functools import cache
+from functools import cache, partial
 from itertools import chain, starmap, takewhile
 import math
 from types import MappingProxyType
@@ -10,7 +10,7 @@ from typing import Final, Self, TYPE_CHECKING
 
 import bpy
 from bpy_extras import anim_utils
-from expression import Error, identity, Ok
+from expression import Error, identity, Ok, try_downcast
 from expression.collections import seq
 import msgspec
 import numpy
@@ -167,83 +167,84 @@ def _edited(rollback: ExitStack, owner: bpy.types.ID, slot: bpy.types.ActionSlot
     if driven and slot is not None:
         return Error(Fault.of(BlenderReason.REFUSED, owner, TypeError(slot, Driver), member=first))
     curves, created = (animation_data(owner, rollback).drivers, False) if driven else _key_curves(rollback, owner, slot)
-    found = curves if len(rows) > 1 or len(channels) > 1 else (curves.find(first, index=channels[0]),)
+    found = (curves.find(first, index=channels[0]),) if len(rows) == len(channels) == 1 else curves
     live = {(curve.data_path, curve.array_index): curve for curve in found if curve is not None}
 
-    def written(path: str, channels: tuple[int, ...], edit: Animation, column: int) -> Outcome[bool]:
-        address = path, channels[column]
-        if (held := live.get(address)) is not None:
-            return _written(rollback, owner, edit, column, len(channels), held)
-        curve = live[address] = curves.new(path, index=channels[column])
-        rollback.callback(lambda: curves.remove(curve))
-        return _written(rollback, owner, edit, column, len(channels), curve).map(lambda _: True)
+    def written(path: str, index: int, edit: Animation, update: Callable[[bpy.types.FCurve], Outcome[bool]]) -> Outcome[bool]:
+        address, modifiers = (path, index), edit.modifiers
+        curve = live.get(address)
+        made = curve is None
+        if curve is None:
+            curve = live[address] = curves.new(path, index=index)
+            rollback.callback(lambda: curves.remove(curve))
+        steps: tuple[Callable[[], Outcome[bool]], ...] = (
+            partial(update, curve),
+            lambda: Ok(False) if modifiers is None else _modified(curve, modifiers),
+            lambda: write(curve, edit.values, scope=rollback).map(bool),
+        )
+        return completed(step() for step in steps).map(lambda changes: made or any(changes))
 
-    return accumulated(written(*row, column) for row in rows for column in range(len(row[1]))).map(lambda changes: created or any(changes))
+    def changed(path: str, channels: tuple[int, ...], edit: Animation) -> Iterable[Outcome[bool]]:
+        source = edit.source
+        if isinstance(source, Driver):
+            return (written(path, index, edit, partial(_driven, source)) for index in channels)
+        with numpy.errstate(over="ignore"):
+            times = numpy.asarray(source.frames, dtype=numpy.float32)
+            table = numpy.asarray(source.values, dtype=numpy.float32).reshape(len(times), len(channels))
+        if not (numpy.isfinite(times).all() and numpy.isfinite(table).all()):
+            return (Error(Fault.of(Reason.OUTSIDE, owner, path, member="finite frames and values")),)
+        wanted, last = numpy.unique(times[::-1], return_index=True)
+        return (written(path, index, edit, partial(_keyed, rollback, owner, source, wanted, heights)) for index, heights in zip(channels, table[::-1][last].T, strict=True))
+
+    return accumulated(chain.from_iterable(starmap(changed, rows))).map(lambda changes: created or any(changes))
 
 
-def _written(rollback: ExitStack, owner: bpy.types.ID, edit: Animation, column: int, width: int, curve: bpy.types.FCurve, /) -> Outcome[bool]:
-    source, modifiers = edit.source, edit.modifiers
-    steps: tuple[Callable[[], Outcome[bool]], ...] = (
-        lambda: _keyed(rollback, owner, source, column, width, curve) if isinstance(source, Keyframes) else _driven(source, curve),
-        lambda: Ok(False) if modifiers is None else _modified(curve, modifiers),
-        lambda: write(curve, edit.values, scope=rollback).map(bool),
-    )
-    return completed(step() for step in steps).map(any)
-
-
-def _keyed(rollback: ExitStack, owner: bpy.types.ID, source: Keyframes, column: int, width: int, curve: bpy.types.FCurve, /) -> Outcome[bool]:
+def _keyed(rollback: ExitStack, owner: bpy.types.ID, source: Keyframes, wanted: NDArray[numpy.float32], heights: NDArray[numpy.float32], curve: bpy.types.FCurve, /) -> Outcome[bool]:
     """Gives a curve its keys in one pass, at the precision Blender stores. A key that stays keeps all it holds, and its handles move with it."""
     if curve.sampled_points:
         return Error(Fault.of(Reason.UNMET, curve, member=curve.convert_to_keyframes.__name__))
-    with numpy.errstate(over="ignore"):
-        times = numpy.asarray(source.frames, dtype=numpy.float32)
-        table = numpy.asarray(source.values, dtype=numpy.float32).reshape(len(times), width)
-    if not (numpy.isfinite(times).all() and numpy.isfinite(table).all()):
-        return Error(Fault.of(Reason.OUTSIDE, curve, member="finite frames and values"))
-
-    wanted, last = numpy.unique(times[::-1], return_index=True)
-    heights = table[::-1, column][last]
     held = {name: member_values(curve, "keyframe_points", name) for name in KEYFRAME}
     frames = held["co"][:, 0]
     place = numpy.searchsorted(wanted, frames)
     matched = numpy.append(wanted, numpy.float32(numpy.nan))[place] == frames
-    latest = numpy.append(frames[1:] != frames[:-1], True)[: len(frames)]
-    kept = numpy.flatnonzero(numpy.where(matched, latest, not source.replace))
-    added = numpy.isin(wanted, frames, invert=True)
+    latest = numpy.ones(len(frames), dtype=numpy.bool_)
+    latest[:-1] = frames[:-1] != frames[1:]
+    kept = numpy.where(matched, latest, not source.replace)
+    selected = place[matched & latest]
+    added = numpy.ones(len(wanted), dtype=numpy.bool_)
+    added[selected] = False
 
     keys = {name: values[kept] for name, values in held.items()}
-    targets = numpy.where(matched[kept], numpy.append(heights, numpy.float32(0))[place[kept]], keys["co"][:, 1])
+    moving = matched[kept]
+    targets = heights[selected]
+    delta = targets - keys["co"][moving, 1]
     for handle in ("handle_left", "handle_right"):
-        keys[handle][:, 1] += targets - keys["co"][:, 1]
-    keys["co"][:, 1] = targets
+        keys[handle][moving, 1] += delta
+    keys["co"][moving, 1] = targets
     fresh: dict[str, NDArray[numpy.float32 | numpy.int32]] = {"co": numpy.column_stack((wanted[added], heights[added]))}
     if source.interpolation is not None:
         kind = Descriptor.of(bpy.types.Keyframe, "interpolation", bpy.types.EnumProperty).prop.enum_items[source.interpolation].value
         fresh["interpolation"] = numpy.full(int(added.sum()), kind, dtype=numpy.int32)
-        keys["interpolation"][matched[kept]] = kind
-    if len(kept) == len(frames) and not added.any() and all(numpy.array_equal(keys[name], held[name]) for name in KEYFRAME):
+        keys["interpolation"][moving] = kind
+    if kept.all() and not added.any() and all(numpy.array_equal(keys[name], held[name]) for name in KEYFRAME):
         return Ok(False)
 
     points = curve.keyframe_points
 
-    def restored() -> None:
+    def put(rows: Mapping[str, NDArray[numpy.float32 | numpy.int32 | numpy.bool_]], extra: Mapping[str, NDArray[numpy.float32 | numpy.int32]] | None = None) -> None:
+        count = len(rows["co"])
         points.clear()
-        points.add(len(frames))
-        for name, values in held.items():
-            points.foreach_set(name, values.reshape(-1))
+        points.add(count + (len(extra["co"]) if extra is not None else 0))
+        for name, values in rows.items():
+            whole = values
+            if extra is not None:
+                whole = numpy.concatenate((values, extra[name] if name in extra else member_values(curve, "keyframe_points", name)[count:]))
+            points.foreach_set(name, whole.reshape(-1))
         curve.update_autoflags(owner)
         curve.update()
 
-    rollback.callback(restored)
-    points.clear()
-    points.add(len(kept) + int(added.sum()))
-    for name, values in keys.items():
-        whole = member_values(curve, "keyframe_points", name)
-        whole[: len(kept)] = values
-        whole[len(kept) :] = fresh.get(name, whole[len(kept) :])
-        points.foreach_set(name, whole.reshape(-1))
-    curve.update_autoflags(owner)
-    curve.update()
+    rollback.callback(put, held)
+    put(keys, fresh if added.any() else None)
     return Ok(True)
 
 
@@ -531,8 +532,7 @@ def _placed_strip(rollback: ExitStack, owner: bpy.types.ID, name: str, slot: bpy
 
 def held_data(owner: bpy.types.ID, /) -> bpy.types.AnimData | None:
     """Returns the animation data of a data-block, without making it."""
-    data = getattr(owner, "animation_data", None)
-    return data if isinstance(data, bpy.types.AnimData) else None
+    return try_downcast(bpy.types.AnimData, getattr(owner, "animation_data", None))
 
 
 def held_curves(owner: bpy.types.ID, slot: bpy.types.ActionSlot | None = None, /) -> bpy.types.ActionChannelbagFCurves | None:
@@ -584,9 +584,12 @@ def copied_action(rollback: ExitStack, action: bpy.types.Action, /) -> bpy.types
 
 def _key_curves(rollback: ExitStack, owner: bpy.types.ID, slot: bpy.types.ActionSlot | None, /) -> tuple[bpy.types.ActionChannelbagFCurves, bool]:
     """Returns the F-curves of a slot or of the one the data-block uses, and whether it had none and was given one."""
-    chosen = slot if slot is not None else animation_data(owner, rollback).action_slot
-    held = chosen if chosen is not None else _assigned_slot(rollback, owner, animation_data(owner, rollback))
-    return anim_utils.action_ensure_channelbag_for_slot(editable(slot_action(owner, held)), held).fcurves, chosen is None
+    created = False
+    if slot is None:
+        data = animation_data(owner, rollback)
+        created = data.action_slot is None
+        slot = data.action_slot or _assigned_slot(rollback, owner, data)
+    return anim_utils.action_ensure_channelbag_for_slot(editable(slot_action(owner, slot)), slot).fcurves, created
 
 
 def _assigned_slot(rollback: ExitStack, owner: bpy.types.ID, data: bpy.types.AnimData, /) -> bpy.types.ActionSlot:

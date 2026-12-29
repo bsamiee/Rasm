@@ -20,7 +20,7 @@ from rasm.materials.baking.nodes import node_losses, node_surface
 from rasm.materials.baking.positions import rendered_materials, SurfaceDomain, UnwrappedObject
 from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, install_maps, PACKED_TEXELS, PlacedDesign, plain, ShownMaps, Surface, texture_folder
 from rasm.materials.designs.materials import MaterialDesign
-from rasm.materials.designs.sources import Drawn, read_plane, read_strokes, Receiver
+from rasm.materials.designs.sources import read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
 from rasm.materials.slots import wearer
 from rasm.materials.surfaces.baked import FACINGS
@@ -93,7 +93,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         own, active = tuple(slot.material for slot in item.material_slots), item.active_material_index or 0
 
         def wanted(slot: int, material: bpy.types.Material, /) -> bool:
-            return slots is None or (slots(material) if _is_test(slots) else slot in slots)
+            return slots is None or (slots(material) if _material_predicate(slots) else slot in slots)
 
         filled = own if any(own) else rendered_materials(context, item).default_value(())
         ranked = sorted(((slot, held) for slot, held in enumerate(filled) if held is not None), key=lambda row: (not wanted(*row), MaterialDesign.held(row[1]) is None, row[0] != active, row[0]))
@@ -136,7 +136,8 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def tiles(self) -> tuple[int, ...]:
         """UDIM tiles its surfaces lie on."""
-        return tuple(tile for tile, slots in self.unwrapped.tiles.items() if not slots.isdisjoint(self.slots))
+        selected = self.slots
+        return tuple(tile for tile, slots in self.unwrapped.tiles.items() if not slots.isdisjoint(selected))
 
     @property
     def slots(self) -> tuple[int, ...]:
@@ -174,9 +175,10 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Yields:
             Share done.
         """
-        chosen = self.tiles if tile is None else (tile,)
-        if len(chosen) != 1 or chosen[0] not in self.tiles:
-            return Error(Fault.of(Reason.OUTSIDE, self.unwrapped.receiver, chosen, member=f"one of the UDIM tiles {self.tiles}"))
+        tiles = self.tiles
+        chosen = tiles if tile is None else (tile,)
+        if len(chosen) != 1 or chosen[0] not in tiles:
+            return Error(Fault.of(Reason.OUTSIDE, self.unwrapped.receiver, chosen, member=f"one of the UDIM tiles {tiles}"))
         with ExitStack() as scope:
             laid = chained(self._measuring(chosen[0]), partial(self._raster, scope), share=0.8)
             return (yield from chained(laid, lambda raster: self._reading(None if channels is None else tuple(channels), raster), share=0.3))
@@ -194,11 +196,12 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Yields:
             Share done.
         """
-        strays = tuple(tile for tile in tiles or () if tile not in self.tiles)
+        available = self.tiles
+        strays = tuple(tile for tile in tiles or () if tile not in available)
         if strays:
-            return Error(Fault.of(Reason.OUTSIDE, self.unwrapped.receiver, strays, member=f"the UDIM tiles {self.tiles}"))
-        wanted = tuple(tile for tile in self.tiles if tiles is None or tile in tiles)
-        names, files = None if channels is None else tuple(channels), {tile: folder / f"{name}.{tile}.exr" for tile in self.tiles}
+            return Error(Fault.of(Reason.OUTSIDE, self.unwrapped.receiver, strays, member=f"the UDIM tiles {available}"))
+        wanted = tuple(tile for tile in available if tiles is None or tile in tiles)
+        names, files = None if channels is None else tuple(channels), {tile: folder / f"{name}.{tile}.exr" for tile in available}
         for index, tile in enumerate(wanted):
             baked = yield from portion(self._baked(tile, files[tile], names), start=index / len(wanted), share=1.0 / len(wanted))
             if isinstance(baked, Error):
@@ -327,8 +330,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _is_test(slots: Collection[int] | Callable[[bpy.types.Material], bool], /) -> TypeIs[Callable[[bpy.types.Material], bool]]:
-    """Whether slots are chosen by what they wear."""
+def _material_predicate(slots: Collection[int] | Callable[[bpy.types.Material], bool], /) -> TypeIs[Callable[[bpy.types.Material], bool]]:
     return callable(slots)
 
 
@@ -347,8 +349,8 @@ def _follow(source: bpy.types.Material, worn: bpy.types.Material, shown: bpy.typ
     def sampled(prior: MaterialDesign, other: MaterialDesign, /) -> Outcome[object]:
         return write(other, {name: tuple(value) if isinstance(value := getattr(prior, name), Vector | Euler) else value for name in names})
 
-    offered = worn != shown and MaterialDesign.of(shown).is_ok()
-    copied = combined(MaterialDesign.of(worn), MaterialDesign.of(shown)).bind(sampled) if offered else Ok(None)
+    target = MaterialDesign.of(shown).to_option().to_optional() if worn != shown else None
+    copied = MaterialDesign.of(worn).bind(lambda prior: sampled(prior, target)) if target is not None else Ok(None)
     return copied.bind(lambda _: OwnershipTag(key=_BAKED, source=source).write(NAMESPACE, shown))
 
 
@@ -365,12 +367,7 @@ def _is_laid_over(material: bpy.types.Material, /) -> bool:
 
 def _designed(library: MaterialLibrary, designs: Mapping[int, MaterialDesign], receiver: Receiver, /) -> Mapping[int, Surface]:
     """The surface each design forms, one for the slots of one material. Images and curves are read once."""
-
-    @cache
-    def strokes(source: Drawn) -> Outcome[tuple[Mapping[str, object], ...] | None]:
-        return read_strokes(source, receiver, NAMESPACE)
-
-    over = msgspec.structs.replace(receiver, strokes=strokes)
+    over = msgspec.structs.replace(receiver, strokes=cache(lambda source: read_strokes(source, receiver, NAMESPACE)))
     formed = {design.id_data: design.surface(library, over) for design in designs.values()}
     return {slot: formed[design.id_data] for slot, design in designs.items()}
 

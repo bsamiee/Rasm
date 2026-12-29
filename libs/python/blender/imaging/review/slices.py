@@ -5,7 +5,6 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import cached_property, partial
-from hashlib import blake2b
 from itertools import accumulate, batched, pairwise
 import math
 from time import monotonic
@@ -58,7 +57,7 @@ if TYPE_CHECKING:
 DIGIT_KEYS: Final[Mapping[str, int]] = MappingProxyType({
     key: index for index, name in enumerate(("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE")) for key in (name, f"NUMPAD_{index + 1}")
 })
-MOST_STRIPS: Final = 9
+MOST_STRIPS: Final = max(DIGIT_KEYS.values()) + 1
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -78,7 +77,7 @@ class SlicePicture[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=Fa
     def revision(self) -> tuple[Hashable, ...]:
         """What the slice shows, equal while its texture and caption can stay."""
         pixels = self.pixels
-        token = blake2b(memoryview(numpy.ascontiguousarray(pixels)).cast("B"), digest_size=16).digest() if self.token is None else self.token
+        token = content_hash(SlicePicture, arrays=(pixels,)) if self.token is None else self.token
         return pixels.shape, pixels.dtype.str, token, self.label, self.pinned
 
 
@@ -191,11 +190,9 @@ class SliceComparison[K: Hashable]:
 
     def step(self, context: bpy.types.Context, event: bpy.types.Event) -> "rna_enums.OperatorReturnItems":
         """Processes modal input and `Modal.tick` timer events."""
-        match self.at.region, context.area:
-            case bpy.types.Region() as region, bpy.types.Area(regions=regions) if _shown_in(context) == self.origin and region in tuple(regions):
-                pass
-            case _:
-                return "CANCELLED"
+        region, area = self.at.region, context.area
+        if region is None or area is None or _shown_in(context) != self.origin or region not in tuple(area.regions):
+            return "CANCELLED"
         now, visible = monotonic(), self.visible
         match event.type, event.value:
             case "TIMER", _ if self.motion.duration > 0.0:
@@ -208,7 +205,7 @@ class SliceComparison[K: Hashable]:
             case "PAGE_UP" | "PAGE_DOWN" as key, "PRESS" if len(self.pages) > 1:
                 self.set_page(self.page + (1 if key == "PAGE_DOWN" else -1))
                 return "RUNNING_MODAL"
-            case key, "PRESS" if key in DIGIT_KEYS and (digit := DIGIT_KEYS[key]) < len(visible):
+            case key, "PRESS" if (digit := DIGIT_KEYS.get(key)) is not None and digit < len(visible):
                 return self.pick(visible[digit])
             case "LEFT_ARROW" | "RIGHT_ARROW" | "TAB", "PRESS" if visible:
                 backwards = event.type == "LEFT_ARROW" or (event.type == "TAB" and event.shift)
@@ -257,13 +254,11 @@ class SliceComparison[K: Hashable]:
         """Uploads missing textures and returns the visible strip in display order."""
         visible = self.visible
 
-        def retained(rows: tuple[tuple[K, gpu.types.GPUTexture], ...]) -> tuple[gpu.types.GPUTexture, ...]:
-            held = self.textures | dict(rows)
-            self.textures = {picture.key: held[picture.key] for picture in visible}
-            return tuple(self.textures.values())
+        def retained(textures: tuple[gpu.types.GPUTexture, ...]) -> tuple[gpu.types.GPUTexture, ...]:
+            self.textures = dict(zip((picture.key for picture in visible), textures, strict=True))
+            return textures
 
-        missing = (picture for picture in visible if picture.key not in self.textures)
-        return accumulated(uploaded(picture.pixels).map(lambda texture, key=picture.key: (key, texture)) for picture in missing).map(retained)
+        return accumulated(Ok(texture) if (texture := self.textures.get(picture.key)) is not None else uploaded(picture.pixels) for picture in visible).map(retained)
 
     def frame_rect(self, canvas: Canvas) -> Rect:
         """Returns the displayed image or 3D camera frame rectangle in region pixels."""
@@ -432,7 +427,7 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
             visible, index, iface = session.visible, session.highlighted, bpy.app.translations.pgettext_iface
             if index is not None and 0 <= index < len(visible):
                 layout.label(text=visible[index].label, translate=False)
-            digits = min(len(visible), len(set(DIGIT_KEYS.values())))
+            digits = min(len(visible), MOST_STRIPS)
             keys = f"1-{digits} / " if digits > 1 else "1 / " if digits else ""
             pages = "PageUp/PageDown · " if len(session.pages) > 1 else ""
             layout.label(text=iface("Hover to expand · Tab or arrows to focus"))
@@ -494,8 +489,8 @@ class SteppedControl(msgspec.Struct, frozen=True, kw_only=True):
         first, last = self.placed.effect.usual or (0.0 if least is None else least, 1.0 if most is None else most)
         total = min(spread * max(last - first, 1e-6), high - low)
         start = max(low, min(self.current - total * 0.5, high - total))
-        steps = tuple(start + index * total / (count - 1) for index in range(count))
-        return tuple(dict.fromkeys(map(round, steps))) if isinstance(self.current, int) else steps
+        steps = numpy.linspace(start, start + total, count).tolist()
+        return tuple(dict.fromkeys(map(round, steps))) if isinstance(self.current, int) else tuple(steps)
 
 
 class Comparable(Condition, frozen=True, kw_only=True, eq=False):
@@ -529,8 +524,7 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
         def candidates(_addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[str | None], ...]]:
             effects = scene.compositor_effects
             current: Candidate[str | None] = Candidate(key=None, label="Current", record=effects[-1].name if effects else (), pinned=True)
-            looks: list[Candidate[str | None]] = [Candidate(key=name, label=name, record=look) for name, look in self.looks.items()]
-            return Ok((current, *looks))
+            return Ok((current, *(Candidate[str | None](key=name, label=name, record=look) for name, look in self.looks.items())))
 
         return self._compared("compare_looks", candidates, lambda addon, context, look: Ok(None) if look is None else self.apply(addon, context, look))
 
@@ -562,7 +556,7 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
 
             return context_member(context, bpy.types.Scene).bind(partial(self.stepped, addon)).bind(entered)
 
-        view = self._compared("test_strip", candidates, written, ((STRIP, "spread"), (STRIP, "count")))
+        view = self._compared(STRIP.key, candidates, written, ((STRIP, "spread"), (STRIP, "count")))
         return msgspec.structs.replace(view, page_size=MOST_STRIPS)
 
     @property

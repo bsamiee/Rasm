@@ -46,12 +46,8 @@ class Written(msgspec.Struct, frozen=True, kw_only=True):
     def scene(cls, scene: bpy.types.Scene, paths: tuple[tuple[Path, str | None], ...]) -> tuple[Self, ...]:
         """Record caller-owned paths for the scene's output format."""
         views = tuple(camera.name for camera in render_views(scene.render))
-        settings = scene.render.image_settings
-        return tuple(
-            cls(path=str(path), output=Output.PREVIEW, format=form, layer=None, view=view, views=views if view is None else (view,), save_as_render=True)
-            for form in (OutputFormat.stored(settings),)
-            for path, view in paths
-        )
+        form = OutputFormat.stored(scene.render.image_settings)
+        return tuple(cls(path=str(path), output=Output.PREVIEW, format=form, layer=None, view=view, views=views if view is None else (view,), save_as_render=True) for path, view in paths)
 
     def placed(self, folder: str, /) -> Self:
         """Returns the file where it belongs, out of a folder of this name it was written aside to."""
@@ -72,9 +68,9 @@ def native_files(scene: bpy.types.Scene, *, animation: bool, frame: int | None =
 
 def movie_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
     """Returns the movies the scene's own output writes over its frame range, one per camera view where it splits them."""
-    return accumulated(
-        frame_file(scene.render, scene.frame_start, view=view).map(lambda path, view=view: Written.scene(scene, ((path, None if view is None else view.name),))) for view in frame_views(scene.render)
-    ).map(lambda groups: tuple(chain.from_iterable(groups)))
+    return accumulated(frame_file(scene.render, scene.frame_start, view=view).map(lambda path, view=view: (path, None if view is None else view.name)) for view in frame_views(scene.render)).map(
+        partial(Written.scene, scene)
+    )
 
 
 def node_files(scene: bpy.types.Scene, namespace: str, *, animation: bool) -> Outcome[tuple[Written, ...]]:
@@ -98,6 +94,7 @@ def _node_files(scene: bpy.types.Scene, live: bpy.types.CompositorNodeOutputFile
     def written_at(labels: FileLabels | None, item: bpy.types.NodeCompositorFileOutputItem | None, passes: Map[str, str]) -> Outcome[tuple[Written, ...]]:
         owner = file_format_owner(live, item)
         settings = owner.format
+        form = OutputFormat.stored(settings)
         pass_file = item is None or (settings.file_format == "OPEN_EXR" and (settings.views_format != "STEREO_3D" or len(cameras) != 2))
         individual = settings.views_format == "INDIVIDUAL" or (item is None and settings.views_format != "MULTIVIEW")
 
@@ -105,7 +102,7 @@ def _node_files(scene: bpy.types.Scene, live: bpy.types.CompositorNodeOutputFile
             return Written(
                 path=path_suffix(str(path), "" if pass_file or view is None else view.file_suffix),
                 output=None if labels is None else labels.output,
-                format=OutputFormat.stored(settings),
+                format=form,
                 layer=None if labels is None else labels.layer,
                 node=live.name,
                 channels=MappingProxyType({}) if labels is None else labels.channels,

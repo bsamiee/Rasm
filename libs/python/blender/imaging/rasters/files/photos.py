@@ -6,7 +6,7 @@ from numbers import Rational
 import pathlib
 from typing import Final
 
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import imagecodecs
 import msgspec
 import numpy
@@ -67,10 +67,8 @@ def develop(photo: pathlib.Path, target: pathlib.Path, /, *, exposure: float = 0
         attributes = tuple(_attributes(exif))
     except (OSError, RuntimeError, ValueError, rawpy.LibRawError) as error:
         return Error(Fault.of(Reason.UNREADABLE, photo, error))
-    height, width, channels = pixels.shape
-    color = (("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(profile)}]"), numpy.frombuffer(profile, numpy.uint8)),)
-    part = Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.UINT16), attributes=(*color, *attributes), pixels=lambda: Ok(pixels))
-    return emitted(target, (part,))
+    color = ("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(profile)}]"), numpy.frombuffer(profile, numpy.uint8))
+    return emitted(target, (Subimage.of(pixels, (color, *attributes)),))
 
 
 def cached_photo(file: pathlib.Path, folder: pathlib.Path, /) -> Outcome[pathlib.Path]:
@@ -123,17 +121,16 @@ def _raw(photo: pathlib.Path, exposure: float) -> tuple[NDArray[numpy.uint16], b
 def _heif(photo: pathlib.Path) -> tuple[NDArray[numpy.uint16], bytes, bytes]:
     image = pillow_heif.open_heif(photo, convert_hdr_to_8bit=False)
     stored = numpy.asarray(image)[..., :3]
-    pixels = numpy.ascontiguousarray(stored if stored.dtype == numpy.uint16 else stored * numpy.uint16(257), dtype=numpy.uint16)
+    levels = numpy.iinfo(numpy.uint16).max
+    pixels = numpy.ascontiguousarray(stored if stored.dtype == numpy.uint16 else stored * numpy.uint16(levels // numpy.iinfo(numpy.uint8).max), dtype=numpy.uint16)
     info = msgspec.convert(image.info, _HeifInfo)
     exif = info.exif or b""
-    match info.icc_profile, cicp_to_srgb(msgspec.structs.astuple(info.nclx_profile or _VideoColor())):
-        case bytes(profile), _ if profile:
-            return pixels, profile, exif
-        case _, Some(display):
-            shown = applied(display, numpy.divide(pixels, 65535, dtype=numpy.float32), alpha_channel=-1)
-            return numpy.asarray(numpy.rint(shown.clip(0.0, 1.0) * 65535), dtype=numpy.uint16), imagecodecs.cms_profile("srgb"), exif
-        case _:
-            return pixels, imagecodecs.cms_profile("srgb"), exif
+    if (profile := info.icc_profile) is not None and profile:
+        return pixels, profile, exif
+    transfer = cicp_to_srgb(msgspec.structs.astuple(info.nclx_profile or _VideoColor()))
+    shown = transfer.map(lambda cpu: applied(cpu, numpy.divide(pixels, levels, dtype=numpy.float32), alpha_channel=-1))
+    display = shown.map(lambda color: numpy.asarray(numpy.rint(color.clip(0.0, 1.0) * levels), dtype=numpy.uint16))
+    return display.default_value(pixels), imagecodecs.cms_profile("srgb"), exif
 
 
 def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object]]:

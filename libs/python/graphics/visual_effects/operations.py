@@ -4,7 +4,7 @@ from collections.abc import Iterable, Iterator, Mapping
 import ctypes
 from functools import cached_property
 from itertools import chain
-from typing import Final, Self
+from typing import Self
 
 from expression import Error, Ok
 import msgspec
@@ -12,14 +12,10 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.bindings.library import Handle
-from rasm.bindings.listing import Field
+from rasm.bindings.listing import Field, Signature
 from rasm.bindings.metal import Buffer, Texture, Volume
 from rasm.bindings.values import Records
 from rasm.records.faults import combined, Fault, keyed, named, Outcome, Reason
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_PLAN: Final = "_plan"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -107,14 +103,16 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
     others: tuple[Records, ...] = ()
 
     @cached_property
-    def _planned(self) -> Mapping[str, Records]:
-        """Operations by name, each with the records of the library that plans it."""
-        return {name.removesuffix(_PLAN): records for records in (self.records, *self.others) for name in records.listing.interface.functions if name.endswith(_PLAN)}
+    def _planned(self) -> Mapping[str, tuple[Records, Signature]]:
+        """Each operation's planner and the records in which its types and roles are defined."""
+        return {
+            name.removesuffix("_plan"): (records, signature) for records in (self.records, *self.others) for name, signature in records.listing.interface.functions.items() if name.endswith("_plan")
+        }
 
     @cached_property
     def operations(self) -> Mapping[str, str]:
         """Operations by name, each with the native record its settings fill."""
-        return {name: records.listing.interface.functions[f"{name}{_PLAN}"].parameters[0].type for name, records in self._planned.items()}
+        return {name: signature.parameters[0].type for name, (_, signature) in self._planned.items()}
 
     def joined(self, *others: Records) -> Self:
         """Returns the catalog with the operations of other libraries."""
@@ -122,18 +120,16 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
 
     def roles(self, name: str, /) -> Mapping[str, int]:
         """Roles of an operation, each with the number of its resource."""
-        interface = self._planned.get(name, self.records).listing.interface
-        planner = interface.functions.get(f"{name}{_PLAN}")
-        return interface.cases[planner.roles] if planner is not None and planner.roles is not None else {}
+        planner = self._planned.get(name)
+        return {} if planner is None or planner[1].roles is None else planner[0].listing.interface.cases[planner[1].roles]
 
     def members(self, name: str, /) -> Mapping[str, Field]:
         """Members of the record an operation is stated by."""
-        records = self._planned.get(name)
-        return {} if records is None else records.listing.interface.records[self.operations[name]].members
+        return self._planned[name][0].listing.interface.records[self.operations[name]].members if name in self._planned else {}
 
     def record(self, name: str, values: Mapping[str, object], place: str = "", /) -> Outcome[ctypes.Structure]:
         """Builds the record an operation is stated by, as `Records.record` does."""
-        return named(place or "library", name, self._planned).bind(lambda records: records.record(self.operations[name], values, place))
+        return named(place or "library", name, self._planned).bind(lambda planner: planner[0].record(self.operations[name], values, place))
 
     def planned(self, operation: Operation, place: str = "", /) -> Outcome[OperationPlan]:
         """Checks an operation and builds what the library takes, drawing nothing.
@@ -152,9 +148,10 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
             return keyed((role, named(at, role, roles)) for role in names)
 
         def returned(role: str, /) -> Outcome[int]:
-            made = ", ".join(name for name in roles if name not in operation.inputs)
-            taken = role in operation.inputs and role not in operation.targets
-            return Error(Fault.of(Reason.OUTSIDE, at, f"{role}, which it is given", member=f"an output of {made}")) if taken else named(at, role, roles)
+            if role in operation.inputs and role not in operation.targets:
+                made = ", ".join(name for name in roles if name not in operation.inputs)
+                return Error(Fault.of(Reason.OUTSIDE, at, f"{role}, which it is given", member=f"an output of {made}"))
+            return named(at, role, roles)
 
         def built(inputs: dict[str, int], targets: dict[str, int], outputs: dict[str, int], first: int, pair: tuple[ctypes.Structure, ctypes.Structure | None], /) -> OperationPlan:
             record, graph = pair
@@ -162,11 +159,12 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
             placed = ((first + index, volume.texture) for index, volume in enumerate(volumes))
             return OperationPlan(record=record, graph=graph, inputs=dict(chain(supplied, placed)), targets={number: operation.targets[role] for role, number in targets.items()}, outputs=outputs)
 
-        def stated(records: Records, /) -> Outcome[OperationPlan]:
+        def stated(planner: tuple[Records, Signature], /) -> Outcome[OperationPlan]:
+            records, signature = planner
             given = len(_listed(operation.inputs.get("grid", ())))
             grid = named(at, "grid", roles).map(lambda number: number + given) if volumes else Ok(0)
             slots = {volume: volume.numbered(index) for index, volume in enumerate(volumes, given + 1)}
-            kind, values = self.operations[operation.name], _replaced(operation.record, slots)
+            kind, values = signature.parameters[0].type, _replaced(operation.record, slots) if slots else operation.record
             canvas = self.members(operation.name).get("canvas")
             record = records.canvas(kind, values, at) if canvas is not None and canvas.type == "effect_canvas" else records.record(kind, values, at).map(lambda row: (row, None))
             return combined(numbered(operation.inputs), numbered(operation.targets), keyed((role, returned(role)) for role in operation.outputs), grid, record).map(built)

@@ -1,6 +1,8 @@
 """Data-blocks, asset libraries, paths and projects of .blend files, as Blender holds them afterwards."""
 
 from contextlib import ExitStack
+import copy
+from enum import StrEnum
 from pathlib import Path
 import struct
 from urllib.parse import urlsplit
@@ -8,7 +10,6 @@ from uuid import uuid4
 
 import bpy
 from expression.collections import seq
-import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.telemetry import Telemetry
@@ -71,7 +72,7 @@ def test_an_asset_published_again_keeps_the_others_and_never_links_itself(tmp_pa
         return bpy.data.objects.new(name, mesh)
 
     path = settled(published((furniture("Chair"), furniture("Table"))))
-    bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
+    settled(open_blend(use_empty=True, use_factory_startup=True))
     blend_file.save()
     chair = settled(LibraryFile(path).link({bpy.types.Object: ("Chair",)}))[0].copy()
     assert chair is not None
@@ -93,8 +94,9 @@ def test_a_shot_opens_without_what_it_lacks_and_takes_back_what_is_found(tmp_pat
     bpy.data.libraries.write(str(props / "chairs.blend"), {bpy.data.objects.new("Seat", bpy.data.meshes.new("Seat"))})
     bpy.data.libraries.write(str(props / "lamps.blend"), {bpy.data.materials.new("Brass")})
     tile = bpy.data.images.new("Tile", width=2, height=2)
-    for number in (1001, 1002):
-        tile.save(filepath=str(props / f"wood.{number}.png"), save_copy=True)
+    tiles = tuple(props / f"wood.{number}.png" for number in (1001, 1002))
+    for path in tiles:
+        tile.save(filepath=str(path), save_copy=True)
     blend_file.save()
 
     chair = settled(create_override(settled(LibraryFile(props / "chairs.blend").link({bpy.types.Object: ("Seat",)}, relative=True))[0]))
@@ -110,15 +112,16 @@ def test_a_shot_opens_without_what_it_lacks_and_takes_back_what_is_found(tmp_pat
     struct.pack_into("<h", lamps, lamps.index(b"GLOB") + 32 + 6, 9900)
     (props / "lamps.blend").write_bytes(lamps)
     moved.mkdir(parents=True)
-    for name in ("chairs.blend", "wood.1001.png", "wood.1002.png"):
-        (props / name).rename(moved / name)
+    missing = (props / "chairs.blend", *tiles)
+    for path in missing:
+        path.rename(moved / path.name)
 
-    def lacking() -> set[tuple[str, str]]:
-        return {(fault.reason.name, fault.member or fault.subject) for fault in missing_data()}
+    def lacking() -> set[tuple[StrEnum, str]]:
+        return {(fault.reason, fault.member or fault.subject) for fault in missing_data()}
 
-    unread = ("UNREADABLE", str(props / "lamps.blend"))
+    unread = (Reason.UNREADABLE, str(props / "lamps.blend"))
     settled(open_blend(blend_file.path))
-    assert lacking() == {unread, *(("ABSENT", str(props / name)) for name in ("chairs.blend", "wood.1001.png", "wood.1002.png"))}
+    assert lacking() == {unread, *((Reason.ABSENT, str(path)) for path in missing)}
 
     settled(resync_overrides(bpy.data.scenes[0]))
     assert not find_missing_files(tmp_path / "archive").refused
@@ -183,8 +186,8 @@ def test_project_variables_preserve_types_and_order_across_failed_edits_and_reop
     """The refusal comes after a variable changed its type. The variable returns to its place, and the project has nothing to save."""
     library = AssetLibrary(name="Props", source=tmp_path / "props", uuid=uuid4())
     declared = Project(name="Sequence", root=tmp_path / "sequence", variables={"shot": (12, "Slate"), "plates": tmp_path / "plates"}, libraries=(library,))
-    changed = msgspec.structs.replace(declared, variables={"shot": "12A", "scale": 0.5})
-    online = msgspec.structs.replace(library, source=urlsplit("https://assets.example.org/props/"))
+    changed = copy.replace(declared, variables={"shot": "12A", "scale": 0.5})
+    online = copy.replace(library, source=urlsplit("https://assets.example.org/props/"))
 
     def held() -> tuple[list[tuple[str, object]], list[str], tuple[AssetLibrary, ...]]:
         project, native = Project.current(), bpy.data.project
@@ -193,12 +196,12 @@ def test_project_variables_preserve_types_and_order_across_failed_edits_and_reop
         return list(project.variables.items()), [row.type for row in native.variables], project.libraries
 
     with ExitStack() as session:
-        current = settled(declared.create())
+        current = settled(declared.open(create=True))
         session.callback(bpy.ops.project.close, skip_save_check=True, use_factory_startup=True)
         variables, types, libraries = held()
         assert (variables, types) == ([("shot", (12, "Slate")), ("plates", (tmp_path / "plates", ""))], ["INTEGER", "STRING"])
 
-        refused(msgspec.structs.replace(changed, libraries=(online,)).apply(), Reason.INVALID, subject=shown(library.uuid))
+        refused(copy.replace(changed, libraries=(online,)).apply(), Reason.INVALID, subject=shown(library.uuid))
         assert held() == (variables, types, libraries)
         assert not current.is_dirty
 

@@ -1,9 +1,7 @@
 """RNA `path_from_id` fallbacks, writes in any order and what a scope puts back, float32/UTF-8 bounds, `Snapshot` refinement/resizing/projection, and `RevertibleEdit` restoration."""
 
-from collections.abc import Callable
 from contextlib import ExitStack
 from itertools import permutations
-from pathlib import Path
 from typing import Annotated
 
 import bpy
@@ -301,12 +299,12 @@ def test_an_edit_of_animated_members_leaves_them_to_their_curves(scene: bpy.type
     assert (item.location.to_tuple(), item.hide_render) == ((7.0, 0.0, 10.0), True)
 
 
-def test_an_override_holds_its_edit_through_a_library_reload_and_returns_to_the_library(scene: bpy.types.Scene, detached_library: Callable[[], Path]) -> None:
+def test_an_override_holds_its_edit_through_a_library_reload_and_returns_to_the_library(scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """Blender builds an override again without what the library lacks. A value it had from the library is the one the library has by then, and one of its own is its own."""
     hero = bpy.data.objects.new("Hero", None)
     hero.location = (1.0, 0.0, 0.0)
     scene.collection.objects.link(hero)
-    path = detached_library()
+    path = blend_file.detach()
     assert bpy.ops.wm.link(directory=f"{path}/Object/", filename="Hero") == {"FINISHED"}
     linked, shot = bpy.data.objects["Hero", str(path)], bpy.context.scene
     assert shot is not None

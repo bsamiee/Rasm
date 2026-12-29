@@ -34,7 +34,7 @@ async def finished[T](steps: Iterable[Callable[[], Awaitable[T]]], /) -> AsyncGe
         try:
             yield receive
         finally:
-            group.cancel_scope.cancel()
+            group.cancel()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 """Texts a face is measured and checked on, and the letter form, mark, word and pair runs they give."""
 
+from functools import cached_property
 lazy from collections.abc import Iterator
 lazy from itertools import groupby, product
 lazy from unicodedata import category
@@ -8,14 +9,10 @@ import msgspec
 
 from rasm.fonts.sources.names import Code, Form
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_JOINS = tuple(("\N{ZERO WIDTH JOINER}" * form.right, "\N{ZERO WIDTH JOINER}" * form.left) for form in Form)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
+class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, dict=True):
     """Texts by what they show of a face. `first | second` joins two corpora, each text once.
 
     Attributes:
@@ -56,29 +53,29 @@ class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
         prose = {language: tuple(dict.fromkeys((*self.prose.get(language, ()), *other.prose.get(language, ())))) for language in self.prose | other.prose}
         return msgspec.convert({name: tuple(dict.fromkeys((*texts, *two[name]))) for name, texts in one.items()} | {"prose": prose}, Corpus)
 
-    @property
+    @cached_property
     def languages(self) -> tuple[str | None, ...]:
         """Languages every run is shaped under, `None` for the font's default system."""
         return (*self.prose, None)
 
-    @property
+    @cached_property
     def plain(self) -> tuple[str, ...]:
         """Unmarked prose lines of every language."""
         return tuple(*lines for lines in self.prose.values())
 
-    @property
+    @cached_property
     def lines(self) -> tuple[str, ...]:
         """Every text line of every kind, each once in first-seen order."""
         return tuple(
             dict.fromkeys((*self.plain, *self.marked, *self.quranic, *self.descending, *self.words, *self.digits, *self.punctuation, *self.kashidas, *self.joins, *self.zwnj, *self.ligatures))
         )
 
-    @property
+    @cached_property
     def matrix(self) -> tuple[str, ...]:
         """Every form of every letter under every vowel and mark stack."""
-        return _runs(self.letters, 1, (*self.vowels, *self.mark_stacks), _JOINS)
+        return tuple(*self.forms(code, marks) for code, marks in product(self.letters, (*self.vowels, *self.mark_stacks)))
 
-    @property
+    @cached_property
     def word_runs(self) -> tuple[str, ...]:
         """Each word of the marked, Quranic and word lines once, a word of marks alone between its neighbors."""
         return tuple(
@@ -89,10 +86,15 @@ class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
             )
         )
 
+    def runs(self, *texts: tuple[str, ...]) -> Iterator[tuple[str, str | None]]:
+        """Returns each distinct text under each language and the default system, in first-seen order."""
+        return product(dict.fromkeys(*kind for kind in texts), self.languages)
+
     @staticmethod
     def forms(code: int, /, *marks: str) -> tuple[str, ...]:
         """Returns the isolated, initial, medial, and final run of a letter with marks after it, each joining side held open by U+200D."""
-        return _runs((code,), 1, ("".join(marks),), _JOINS)
+        text = "".join((chr(code), *marks))
+        return tuple(form.opened(text) for form in Form)
 
     def pairs(self, around: str | None = None, marks: tuple[str, ...] = ("",), /) -> tuple[str, ...]:
         """Returns every ordered pair of corpus letters, the first letter and its marks outermost.
@@ -102,7 +104,8 @@ class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
             marks: Mark sequences typed after each letter of the pair, `("",)` for unmarked pairs.
         """
         context = around or ""
-        return _runs(self.letters, 2, marks, ((context, context),))
+        clusters = (f"{chr(code)}{mark}" for code, mark in product(self.letters, marks))
+        return tuple(f"{context}{left}{right}{context}" for left, right in product(clusters, repeat=2))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -111,12 +114,6 @@ class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
 def mark_runs(text: str, /) -> Iterator[tuple[bool, str]]:
     """Returns the runs of letters and of marks a text alternates between, with whether each is of marks."""
     return ((marked, "".join(run)) for marked, run in groupby(text, lambda character: category(character) == "Mn"))
-
-
-def _runs(letters: tuple[int, ...], count: int, marks: tuple[str, ...], contexts: tuple[tuple[str, str], ...], /) -> tuple[str, ...]:
-    """Every run of `count` letters, each letter followed by each mark sequence, between each context pair, the first letter outermost."""
-    clusters = tuple(f"{chr(code)}{mark}" for code in letters for mark in marks)
-    return tuple(f"{before}{''.join(chosen)}{after}" for chosen in product(clusters, repeat=count) for before, after in contexts)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

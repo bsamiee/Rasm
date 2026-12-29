@@ -1,6 +1,6 @@
 """Captured stills, clips, manifests, `#` specifiers, and raster frame reading."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 import copy
 from difflib import get_close_matches
 from functools import cache, partial
@@ -87,7 +87,7 @@ _SPECIFIER_WORDS: Final[Mapping[str, Capture]] = {
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-_read_clip = cache(Clip.read)
+read_clip = cache(Clip.read)
 _clip_hashes = cache(Clip.hashes)
 
 
@@ -210,7 +210,7 @@ def _expand_capture(lookup: Lookup, folder: Path, row: Capture, explicit: frozen
 
 def _load_capture(capture: Capture, folder: Path, cache_dir: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
     def inspect(file: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
-        header: Outcome[Photograph | Clip] = _read_clip(file) if Clip.plays(file) else Photograph.read(file)
+        header: Outcome[Photograph | Clip] = read_clip(file) if Clip.plays(file) else Photograph.read(file)
         return header.bind(partial(frames_from, file))
 
     def frames_from(file: Path, header: Photograph | Clip, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
@@ -245,7 +245,7 @@ def _load_capture(capture: Capture, folder: Path, cache_dir: Path, /) -> Outcome
             return Ok(frames)
         few = frames[:: len(frames) // 5 + 1]
         parts = (Crop(path=Path(held.file), picture=frame.index, region=frame.source_bounds, size=(min(frame.columns, 512), min(frame.rows, 512))) for frame in few)
-        seen = read_crops(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=_read_clip).map(lambda codes: gray_tint(numpy.concatenate(codes)))
+        seen = read_crops(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=read_clip).map(lambda codes: gray_tint(numpy.concatenate(codes)))
         return seen.map(lambda gray: tuple(copy.replace(frame, gray=gray) for frame in frames))
 
     return cached_photo(Path(capture.file), cache_dir / "photos").bind(inspect)
@@ -271,14 +271,3 @@ def _merge_header(held: Capture, file: Photograph | Clip, /) -> Capture:
             scanned = file.scanned if layered(held.provenance, origin).route is Route.SCAN else None
             header = Capture(width=scanned, distance=file.focus, bias=file.bias if file.bracketed else None, standpoint=Standpoint.from_photograph(file), provenance=origin)
             return layered(held, header).with_defaults(Conditions(width=file.width, estimated=frozenset({Factor.WIDTH})))
-
-
-def visit_frames[T](frames: Iterable[tuple[Frame, Path]], use: Callable[[int, ImageCodes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
-    """Streams display-coded crops for `frames` one source at a time into `use`."""
-    parts = (Crop(path=source, picture=frame.index, region=frame.source_bounds, size=frame.size, gain=frame.gain, gray=frame.gray) for frame, source in frames)
-    return read_crops(parts, use, clip=_read_clip)
-
-
-def read_frame(frame: Frame, source: Path, /) -> Outcome[ImageCodes]:
-    """A clip uses the frame number in the original file."""
-    return visit_frames(((frame, source),), lambda _, codes: Ok(codes)).map(lambda held: held[0])

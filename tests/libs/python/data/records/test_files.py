@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from datetime import timedelta
 import errno
-from functools import partial
+from functools import wraps
 import os
 from pathlib import Path
 import shutil
@@ -11,15 +11,15 @@ import stat
 import sys
 import threading
 from types import SimpleNamespace
-from typing import Protocol
 
 from expression import Error, NOTHING, Ok, Some
 import msgspec
 import pytest
 
+from rasm.records import files
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Count, Name
-from rasm.records.files import atomic_write, copy_files, make_folder, mirror_path, move, nearest_folder, read_bytes, RecordFile, remove_file, remove_folder, Update
+from rasm.records.files import atomic_write, copy_files, make_folder, mirror_path, move, nearest_folder, read_with, RecordFile, remove_file, remove_folder, Update
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -31,36 +31,25 @@ class _Entry(msgspec.Struct, frozen=True, kw_only=True):
     tags: Mapping[str, int] = frozendict()
 
 
-class _Answers(Protocol):
-    """Makes a method of `Path` answer with errors before it works again, `None` a call that works. A `late` error comes once the work is done, as from a drive that lost its answer."""
-
-    def __call__(self, name: str, /, *codes: int | None, late: bool = False) -> list[int | None]:
-        """Returns the answers still to come."""
-
-
 _DECODER = msgspec.json.Decoder(_Entry)
 _NUMBERS = msgspec.json.Decoder(tuple[int, ...])
 
 
-@pytest.fixture
-def answers(monkeypatch: pytest.MonkeyPatch) -> _Answers:
-    """Stands in for the methods of `Path` until the case ends."""
+def _answers[T, **P](patch: pytest.MonkeyPatch, method: Callable[P, T], /, *codes: int | None, late: bool = False) -> list[int | None]:
+    """Sets the remaining replies of a path operation, `None` for success and a late failure for a drive that lost its answer after the work."""
+    left = list(codes)
 
-    def answering(name: str, /, *codes: int | None, late: bool = False) -> list[int | None]:
-        method, left = getattr(Path, name), list(codes)
-
-        def answer(*args: object, **options: object) -> object:
-            code = left.pop(0) if left else None
-            if code is not None and late:
-                method(*args, **options)
-            if code is not None:
-                raise OSError(code, os.strerror(code))
+    @wraps(method)
+    def answer(*args: P.args, **options: P.kwargs) -> T:
+        code = left.pop(0) if left else None
+        if code is None:
             return method(*args, **options)
+        if late:
+            method(*args, **options)
+        raise OSError(code, os.strerror(code))
 
-        monkeypatch.setattr(Path, name, answer)
-        return left
-
-    return answering
+    patch.setattr(Path, answer.__name__, answer)
+    return left
 
 
 @pytest.fixture
@@ -148,20 +137,18 @@ def test_record_file_update_keeps_every_change_of_writers_working_at_once(tmp_pa
     store = RecordFile(path=tmp_path / "shared" / "queue.json", decoder=_NUMBERS)
     ready = threading.Barrier(6)
 
-    def appended(entry: int, held: tuple[int, ...]) -> Outcome[tuple[int, ...]]:
-        return Ok((*held, entry))
-
-    def adding(session: int) -> None:
+    def adding(entries: range) -> None:
         ready.wait(10)
-        for entry in range(session * 5, session * 5 + 5):
-            settled(store.update(partial(appended, entry), initial=()))
+        for entry in entries:
+            settled(store.update(lambda held, entry=entry: Ok((*held, entry)), initial=()))
 
-    sessions = tuple(threading.Thread(target=adding, args=(session,)) for session in range(6))
+    entries = range(ready.parties * 5)
+    sessions = tuple(threading.Thread(target=adding, args=(entries[session :: ready.parties],)) for session in range(ready.parties))
     for session in sessions:
         session.start()
     for session in sessions:
         session.join()
-    assert sorted(settled(store.read())) == list(range(30))
+    assert sorted(settled(store.read())) == list(entries)
 
 
 def test_record_file_update_of_a_record_that_is_gone_makes_no_folder_and_no_lock_file(tmp_path: Path) -> None:
@@ -189,20 +176,20 @@ def test_record_file_update_starts_over_when_another_machine_wrote_meanwhile(tmp
     assert (read, settled(store.read())) == ([(7, 9)], (7,))
 
 
-def test_record_file_update_counts_a_write_once_when_the_drive_lost_its_answer(tmp_path: Path, answers: _Answers) -> None:
+def test_record_file_update_counts_a_write_once_when_the_drive_lost_its_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A drive that goes away right after the rename leaves the record written, and the next look finds it so."""
     store = RecordFile(path=tmp_path / "shared.json", decoder=_NUMBERS)
     settled(store.write(()))
-    left = answers("replace", errno.ETIMEDOUT, late=True), answers("lstat", None, errno.EHOSTDOWN), answers("read_bytes", None, None, errno.ENETDOWN)
+    left = _answers(monkeypatch, Path.replace, errno.ETIMEDOUT, late=True), _answers(monkeypatch, Path.lstat, None, errno.EHOSTDOWN), _answers(monkeypatch, Path.read_bytes, None, None, errno.ENETDOWN)
     assert settled(store.update(lambda held: Ok((*held, 1)))) == Update(before=(), after=(1,))
     assert (left, settled(store.read())) == (([], [], []), (1,))
 
 
-def test_record_file_update_without_a_timeout_tries_once_while_a_reader_holds_the_file(tmp_path: Path, answers: _Answers) -> None:
+def test_record_file_update_without_a_timeout_tries_once_while_a_reader_holds_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A timer in an editor has no time to wait for a reader, and the record stays whole."""
     store = RecordFile(path=tmp_path / "shared.json", decoder=_NUMBERS)
     settled(store.write((1,)))
-    left = answers("replace", errno.EBUSY, errno.EBUSY)
+    left = _answers(monkeypatch, Path.replace, errno.EBUSY, errno.EBUSY)
     refused(store.update(lambda held: Ok((*held, 2)), timeout=timedelta()), Reason.UNWRITABLE, subject=str(store.path), cause=OSError)
     assert (left, settled(store.read())) == ([errno.EBUSY], (1,))
 
@@ -257,9 +244,9 @@ def test_move_renames_in_place_when_only_the_case_differs(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("refusals", [(), 4 * (errno.ENOTSUP,)], ids=["links", "no-links"])
-def test_move_and_exclusive_write_take_a_free_path_alone(tmp_path: Path, answers: _Answers, refusals: tuple[int, ...]) -> None:
+def test_move_and_exclusive_write_take_a_free_path_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusals: tuple[int, ...]) -> None:
     """A held path keeps its file, also on SMB drives of macOS and on exFAT, which refuse a hard link."""
-    answers("hardlink_to", *refusals)
+    _answers(monkeypatch, Path.hardlink_to, *refusals)
     source, target = (RecordFile(path=tmp_path / name, decoder=_NUMBERS) for name in ("source.json", "target.json"))
     settled(source.write((1,)))
     assert settled(move(source.path, target.path)) == target.path
@@ -269,12 +256,12 @@ def test_move_and_exclusive_write_take_a_free_path_alone(tmp_path: Path, answers
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == {"source.json": b"[3]", "target.json": b"[1]"}
 
 
-def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: _Answers) -> None:
+def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A refused rename gives the claimed path back, and must not clean up what sits there by then."""
     source, target = tmp_path / "source.json", tmp_path / "target.json"
     source.write_bytes(b"ours")
-    answers("hardlink_to", errno.ENOTSUP, errno.ENOTSUP)
-    answers("replace", errno.EIO)
+    _answers(monkeypatch, Path.hardlink_to, errno.ENOTSUP, errno.ENOTSUP)
+    _answers(monkeypatch, Path.replace, errno.EIO)
     refused(move(source, target), Reason.UNWRITABLE, subject=str(target), cause=OSError)
     assert [entry.name for entry in tmp_path.iterdir()] == ["source.json"]
 
@@ -282,27 +269,27 @@ def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path
         onto.write_bytes(b"theirs")
         raise OSError(errno.EIO, "Input/output error")
 
-    monkeypatch.setattr(Path, "replace", outrun)
+    monkeypatch.setattr(Path, Path.replace.__name__, outrun)
     refused(move(source, target), Reason.UNWRITABLE, subject=str(target), cause=OSError)
     assert (source.read_bytes(), target.read_bytes()) == (b"ours", b"theirs")
 
 
-@pytest.mark.parametrize("refusals,method,code", [((), "hardlink_to", errno.EEXIST), ((errno.ENOTSUP,), "replace", errno.ENOENT)], ids=["link", "rename"])
-def test_move_counts_when_the_drive_lost_its_answer(tmp_path: Path, answers: _Answers, refusals: tuple[int, ...], method: str, code: int) -> None:
+@pytest.mark.parametrize("refusals,method,code", [((), Path.hardlink_to, errno.EEXIST), ((errno.ENOTSUP,), Path.replace, errno.ENOENT)], ids=["link", "rename"])
+def test_move_counts_when_the_drive_lost_its_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusals: tuple[int, ...], method: Callable[[Path, Path], object], code: int) -> None:
     """NFS repeats a request whose answer got lost and hears that the path is taken or the file is gone, though the first one did the work."""
     source, target = tmp_path / "source.json", tmp_path / "target.json"
     source.write_bytes(b"moved")
-    answers("hardlink_to", *refusals)
-    answers(method, code, late=True)
+    _answers(monkeypatch, Path.hardlink_to, *refusals)
+    _answers(monkeypatch, method, code, late=True)
     assert settled(move(source, target)).read_bytes() == b"moved"
     assert list(tmp_path.iterdir()) == [target]
 
 
-def test_atomic_write_waits_out_a_reader_that_blocks_the_rename(tmp_path: Path, answers: _Answers) -> None:
+def test_atomic_write_waits_out_a_reader_that_blocks_the_rename(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """SMB drives answer `EBUSY` or `EACCES` while another machine reads the target, and any other refusal answers at once."""
     target = tmp_path / "state.json"
     target.write_bytes(b"v1")
-    left = answers("replace", errno.EBUSY, errno.EACCES)
+    left = _answers(monkeypatch, Path.replace, errno.EBUSY, errno.EACCES)
     assert (settled(atomic_write(target, b"v2")).read_bytes(), left) == (b"v2", [])
     left.extend((errno.EROFS, errno.EBUSY))
     refused(atomic_write(target, b"v3"), Reason.UNWRITABLE, subject=str(target), cause=OSError)
@@ -322,9 +309,9 @@ def test_atomic_write_accepts_a_drive_that_syncs_no_folder_and_refuses_one_that_
         raise OSError(errno.EIO, "Input/output error")
 
     target = tmp_path / "new" / "state.json"
-    monkeypatch.setattr(os, "fsync", drive)
+    monkeypatch.setattr(os, fsync.__name__, drive)
     assert settled(atomic_write(target, b"v1")).read_bytes() == b"v1"
-    monkeypatch.setattr(os, "fsync", failing)
+    monkeypatch.setattr(os, fsync.__name__, failing)
     refused(atomic_write(target, b"v2"), Reason.UNWRITABLE, subject=str(target), cause=OSError)
     assert target.read_bytes() == b"v1"
 
@@ -340,19 +327,19 @@ def test_atomic_write_on_macos_takes_a_plain_sync_where_the_drive_has_no_full_on
             raise OSError(answer, "fcntl refused")
 
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr("rasm.records.files.fcntl", SimpleNamespace(fcntl=fcntl, F_FULLFSYNC=51), raising=False)
-    monkeypatch.setattr(os, "fsync", plain.append)
+    monkeypatch.setattr(files, fcntl.__name__, SimpleNamespace(fcntl=fcntl, F_FULLFSYNC=51), raising=False)
+    monkeypatch.setattr(os, os.fsync.__name__, plain.append)
     assert settled(atomic_write(tmp_path / "state.json", b"v1")).read_bytes() == b"v1"
     assert set(full) == {51}
     assert len(plain) == synced * len(full)
 
 
-def test_read_bytes_opens_the_file_again_when_another_machine_replaced_it(tmp_path: Path, answers: _Answers) -> None:
+def test_read_with_opens_the_file_again_when_another_machine_replaced_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """NFS answers `ESTALE` for a file replaced between the open and the read."""
     path = tmp_path / "state.json"
     path.write_bytes(b"new")
-    answers("read_bytes", errno.ESTALE)
-    assert settled(read_bytes(path)) == b"new"
+    _answers(monkeypatch, Path.read_bytes, errno.ESTALE)
+    assert settled(read_with(Path.read_bytes, path)) == b"new"
 
 
 def test_atomic_write_cleans_staging_folder_on_success_fault_and_exception(tmp_path: Path) -> None:
@@ -394,7 +381,7 @@ def test_atomic_write_replaces_a_folder_and_restores_it_when_the_rename_fails(tm
         return replace(source, onto)
 
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "replace", refusing)
+        patch.setattr(Path, Path.replace.__name__, refusing)
         refused(atomic_write(target, staged), Reason.UNWRITABLE, subject=str(target), cause=OSError)
     assert {file.relative_to(target): file.read_bytes() for file in target.rglob("*") if file.is_file()} == {Path("keep.txt"): b"original-root", Path("sub/nested.txt"): b"original-nested"}
     assert list(tmp_path.iterdir()) == [target]
@@ -429,7 +416,7 @@ def test_copy_files_deduplicates_skips_samefile_copies_trees_and_accumulates_fau
 
     file_src.write_bytes(b"changed")
     with monkeypatch.context() as patch:
-        patch.setattr(shutil, "copy2", interrupted)
+        patch.setattr(shutil, shutil.copy2.__name__, interrupted)
         refused(copy_files(((file_src, held), (dir_src, dir_dst))), Reason.UNWRITABLE, cause=OSError)
     assert (held.read_bytes(), (dir_dst / "inner" / "a.txt").read_bytes()) == (b"hello", b"tree")
 

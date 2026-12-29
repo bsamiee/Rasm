@@ -1,6 +1,6 @@
 """Rigs in lux and stops, those that follow the light in a picture, and their placement around a target in meters and watts."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from functools import partial
 from itertools import islice
 import math
@@ -96,18 +96,31 @@ class Rig(Case, frozen=True, kw_only=True):
     sky: Sky | None = None
     cards: tuple[Card, ...] = ()
 
-    @staticmethod
-    def of(stated: StatedRig, /) -> "Rig":
-        """Returns a rig in the form every host saves, with its lamps for the slope and the rim of its picture."""
-        (level, _), sky = stated.open, stated.sky
+    @classmethod
+    def of(cls, stated: StatedRig, /, *, matched: bool = False) -> Self:
+        """Places the stated lamps, cards and sky. A photograph supplies the sky color, gradient and rim for a matched rig."""
+        sky, lit = stated.sky, stated.lit
+        level = sky.level if matched else stated.open[0]
+        ground = None if (sky.ground, sky.horizon) == (1.0, 1.0) else sky.ground
         if not level:
-            around = _room(stated)
+            around: Sky | None = None if stated.room is None else RoomSky(room=stated.room)
+        elif matched:
+            around = OvercastSky(horizon=sky.horizon, ground=ground)
         elif sky.kind == "clear":
             held, color = sky.clear, _level_color(sky.temperature, sky.gel.color)
             around = msgspec.structs.replace(held, sun=held.sun.turned(0.0, side=stated.side), stops=math.log2(level), color=color, ground=sky.ground, sunlit=sky.sun / sky.level)
         else:
-            around = OvercastSky(horizon=sky.horizon, ground=_ground(stated), stops=math.log2(level), color=_gel_color(sky.temperature, sky.gel.color), temperature=sky.temperature or None)
-        return _standing(stated, (*stated.lit, *stated.beside), around)
+            around = OvercastSky(horizon=sky.horizon, ground=ground, stops=math.log2(level), color=_gel_color(sky.temperature, sky.gel.color), temperature=sky.temperature or None)
+        start = len(lit) - len(stated.lamps) if matched and any(lamp.role is LightRole.KEY for lamp in stated.lamps) else 0
+        lamps = lit[start:] if matched else (*lit, *stated.beside)
+        return cls(
+            illuminance=stated.exposure[0] or cls().illuminance,
+            distance=stated.distance,
+            color_strength=1.0 - stated.keeps_color if matched else 1.0,
+            lights=tuple(map(_light, lamps)),
+            sky=around,
+            cards=tuple(card.placed(stated.side) for card in stated.cards),
+        )
 
     @classmethod
     def measured(cls, key: PlacedLight, /, *others: PlacedLight) -> Self:
@@ -256,10 +269,7 @@ class Matched(Case, frozen=True, kw_only=True):
     @classmethod
     def of(cls, stated: StatedRig, /) -> Self:
         """Returns how a rig in the form every host saves follows a picture. The sun of its day is the key where no lamp is one."""
-        keyed = any(lamp.role is LightRole.KEY for lamp in stated.lamps)
-        lamps = stated.lit[len(stated.lit) - len(stated.lamps) if keyed else 0 :]
-        rig = _standing(stated, lamps, OvercastSky(horizon=stated.sky.horizon, ground=_ground(stated)) if stated.sky.level else _room(stated))
-        return cls(rig=msgspec.structs.replace(rig, color_strength=1.0 - stated.keeps_color), keeps_fill=stated.keeps_fill, tint=stated.tint if any(stated.tint) else (1.0, 1.0, 1.0))
+        return cls(rig=Rig.of(stated, matched=True), keeps_fill=stated.keeps_fill, tint=stated.tint if any(stated.tint) else (1.0, 1.0, 1.0))
 
     def arrange(self, reading: LightingReading) -> Outcome[Rig]:
         """Returns the rig with the lamps and sky a reading of the picture gives, a sky alone where the picture has no direction of light."""
@@ -328,27 +338,6 @@ def _finite(subject: object, unit: str, value: Callable[[], float], /) -> Outcom
 
 
 # --- [STATED]
-
-
-def _standing(stated: StatedRig, lamps: Iterable[StatedLamp], sky: Sky | None, /) -> Rig:
-    cards = (Card(azimuth=held.angle.azimuth, elevation=held.angle.elevation, distance=held.distance, size=min(held.size, math.pi), aspect=held.aspect, color=held.color) for held in stated.cards)
-    return Rig(
-        illuminance=stated.exposure[0] or Rig().illuminance,
-        distance=stated.distance,
-        color_strength=1.0,
-        lights=tuple(map(_light, lamps)),
-        sky=sky,
-        cards=tuple(card.turned(0.0, side=stated.side) for card in cards),
-    )
-
-
-def _ground(stated: StatedRig, /) -> float | None:
-    """Returns the share its ground gives back, nothing under an even sky that goes on below."""
-    return None if (stated.sky.ground, stated.sky.horizon) == (1.0, 1.0) else stated.sky.ground
-
-
-def _room(stated: StatedRig, /) -> RoomSky | None:
-    return None if stated.room is None else RoomSky(room=stated.room)
 
 
 def _level_color(temperature: float, gel: ArrayLike, /) -> Rgb:

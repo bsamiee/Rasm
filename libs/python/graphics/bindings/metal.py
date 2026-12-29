@@ -6,6 +6,7 @@ import ctypes
 from functools import cache
 from importlib import import_module
 from itertools import count
+import math
 import sys
 from types import ModuleType
 from typing import Final, Protocol, Self
@@ -181,7 +182,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Texture, or an `OUTSIDE` fault for numbers or lanes no texture holds.
         """
         lanes = values[..., None] if values.ndim == 2 else values
-        whole = numpy.concatenate((lanes, numpy.ones_like(lanes[..., :1])), axis=-1) if lanes.shape[-1] == 3 else lanes
+        whole = numpy.pad(lanes, ((0, 0),) * (lanes.ndim - 1) + ((0, 1),), constant_values=1) if lanes.shape[-1] == 3 else lanes
         return self._made(whole.shape, whole.dtype, numpy.ascontiguousarray(whole), layered=layered)
 
     def upload_rows(self, values: "NDArray[numpy.generic[object]]", /) -> Outcome[Buffer]:
@@ -227,7 +228,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def _made(self, shape: tuple[int, ...], scalar: "numpy.dtype[numpy.generic[object]]", pixels: "NDArray[numpy.generic[object]] | None", /, *, layered: bool = False) -> Outcome[Texture]:
         *slices, rows, columns, lanes = shape
-        solid, count, row = bool(slices) and not layered, slices[0] if slices else 1, columns * lanes * scalar.itemsize
+        solid, count, row = bool(slices) and not layered, math.prod(slices), columns * lanes * scalar.itemsize
         layers, depth = (1, count) if solid else (count, 1)
         code = next((code for code, (kind, held) in self.formats.items() if held == lanes and numpy.dtype(kind) == scalar), None)
         if code is None:
@@ -246,7 +247,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             if texture is None:
                 return Error(Fault.of(NativeReason.OUT_OF_MEMORY, f"texture of {' x '.join(map(str, shape))}"))
             region = self.metal.MTLRegionMake3D(0, 0, 0, columns, rows, depth)
-            for layer, picture in enumerate(() if pixels is None else pixels if layered else (pixels,)):
+            for layer, picture in enumerate(() if pixels is None else pixels.reshape(layers, depth, rows, columns, lanes)):
                 texture.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage_(region, 0, layer, picture, row, row * rows if solid else 0)
         return self._texture(texture, texture, version=0 if pixels is None else next(_VERSIONS))
 

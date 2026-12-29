@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from functools import partial
-from itertools import groupby
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Self
@@ -23,6 +22,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.records.faults import converted_value, Fault, Outcome, present, Reason
 from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.iterables import grouped
 from rasm.render.capture.color_origins import output_origin
 from rasm.render.files.written import Written
 
@@ -156,6 +156,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     view: DisplayView | None
     optics: tuple[float, float] | None
     origin: RenderOrigin
+    picture: ContentHash | None = None
 
     @classmethod
     def of(
@@ -216,34 +217,33 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
 
         return color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).map(read)
 
-    def finished_layer(self, file: Multilayer, /) -> str | None:
-        """Returns the view layer whose picture Blender shows as the result, `None` where a compositor made it."""
+    def completed(self, file: Multilayer, /, *, codes: Outcome[Path | None] | None = None, written: tuple[Written, ...] = ()) -> Outcome[CompletedRender]:
+        """Joins the capture with its pixels and optional integer file, reusing the picture hash on later reads."""
         owners = owners_of(file)
-        return None if COMPOSITE in owners else next((name for name in self.layers if name in owners), None)
-
-    def completed(self, file: Multilayer, picture: ContentHash, /, *, codes: Outcome[Path | None] | None = None, written: tuple[Written, ...] = ()) -> CompletedRender:
-        """Joins what made the frame with its saved pixels, and with its integer file where one was written."""
-        owners, finished = owners_of(file), self.finished_layer(file)
+        finished = None if COMPOSITE in owners else next((name for name in self.layers if name in owners), None)
         raw = tuple(name for name in owners if name and name != COMPOSITE)
         layer = finished or (self.first_layer if self.first_layer in raw else raw[0] if len(raw) == 1 else None)
         plain: Option[tuple[str, Option[DisplayView]]] = option.of_optional(self.view).map(lambda view: (self.source_space, Some(view)))
         output = self.output if COMPOSITE in owners else plain
         space = output.map(lambda held: held[0]).to_optional()
-        return CompletedRender(
-            file=file,
-            config=self.config,
-            number=self.number,
-            picture=picture,
-            origin=self.origin,
-            scene=self.scene,
-            space=space,
-            raw=RenderSource(space=self.source_space, layer=layer, view=self.view, camera=self.optics) if raw else None,
-            view=output.bind(lambda held: held[1]).to_optional(),
-            finished=finished,
-            encoding=present(file.path, "encoding colorspace", space).bind(lambda name: self.encodings[name]),
-            source_encoding=self.encodings[self.source_space],
-            codes=Ok(None) if codes is None else codes,
-            written=written,
+        picture = Ok(self.picture) if self.picture is not None else picture_hash(file, finished, owners=owners)
+        return picture.map(
+            lambda digest: CompletedRender(
+                file=file,
+                config=self.config,
+                number=self.number,
+                picture=digest,
+                origin=self.origin,
+                scene=self.scene,
+                space=space,
+                raw=RenderSource(space=self.source_space, layer=layer, view=self.view, camera=self.optics) if raw else None,
+                view=output.bind(lambda held: held[1]).to_optional(),
+                finished=finished,
+                encoding=present(file.path, "encoding colorspace", space).bind(lambda name: self.encodings[name]),
+                source_encoding=self.encodings[self.source_space],
+                codes=Ok(None) if codes is None else codes,
+                written=written,
+            )
         )
 
 
@@ -257,8 +257,8 @@ def source_file(namespace: str, /) -> RecordProperty[str]:
 
 def owners_of(file: Multilayer) -> Mapping[str, tuple[Layer, ...]]:
     """Indexes every native Combined layer under its output owner."""
-    entries = sorted(((owner, found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""}), key=lambda pair: pair[0])
-    return MappingProxyType({owner: tuple(found for _, found in group) for owner, group in groupby(entries, key=lambda pair: pair[0])})
+    owners = grouped((owner, found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""})
+    return MappingProxyType(dict(sorted(owners.items())))
 
 
 def shown_owner(owners: Mapping[str, tuple[Layer, ...]], layer: str | None, /) -> str | None:
@@ -310,9 +310,9 @@ def combined_layer(file: Multilayer, *, layer: str | None = None, view: str | in
     return present(file.path, COMBINED, shown_owner(owners, preferred) if layer is None else layer).bind(selected)
 
 
-def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[ContentHash]:
+def picture_hash(file: Multilayer, layer: str | None = None, /, *, owners: Mapping[str, tuple[Layer, ...]] | None = None) -> Outcome[ContentHash]:
     """Hashes the picture a render finished with, every camera view of it: the compositor's result, or that of a view layer without one."""
-    owners = owners_of(file)
+    owners = owners_of(file) if owners is None else owners
     match owners.get(shown_owner(owners, layer) or "", ()):
         case ():
             return Error(Fault.of(Reason.ABSENT, file.path, member=COMBINED))

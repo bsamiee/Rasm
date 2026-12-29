@@ -120,20 +120,21 @@ class Scratches(Process, frozen=True, kw_only=True):
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Draws each pass at its own angle, the deepest scratch at a place deciding what is left there."""
-        ranks = tuple(NormalDist().inv_cdf((order + 0.5) / self.passes) for order in range(self.passes))
+        normal = NormalDist()
+        ranks = (normal.inv_cdf((order + 0.5) / self.passes) for order in range(self.passes))
         lengthwise = vector_rotate(held.within, self.angle * -1.0)
         pressed = self.pressure.factor(lengthwise / combine_xyz(12.0, 1.0, 1.0), seed, octaves=2.0)
         section = math("MULTIPLY_ADD", self.burr, 4.0, 1.0)
         shifted, each = held.stock - held.within, msgspec.structs.replace(self.strokes, share=self.strokes.share / self.passes)
 
-        def drawn(state: tuple[Expr, Expr], pass_: tuple[int, float], /) -> tuple[Expr, Expr]:
-            order, rank = pass_
-            turned = vector_rotate(held.within, math("MULTIPLY_ADD", self.spread, rank, self.angle) * -1.0)
-            strokes = each.drawn(turned + combine_xyz(shifted["X"], shifted["Y"]), seed + 20.0 * order)
-            cuts = tuple(stroke.pressure * (1.0 - stroke.across * stroke.across * section) * mix(stroke.marks["Red"], 0.25, 1.0) for stroke in strokes)
-            return reduce(lambda held_, cut: (math("MAXIMUM", held_[0], cut), math("MAXIMUM", held_[1], cut * -1.0)), cuts, state)
-
-        cut, lip = reduce(drawn, enumerate(ranks), (number(0.0), number(0.0)))
+        directions = (vector_rotate(held.within, math("MULTIPLY_ADD", self.spread, rank, self.angle) * -1.0) for rank in ranks)
+        origin = combine_xyz(shifted["X"], shifted["Y"])
+        cuts = (
+            pressure * (1.0 - across * across * section) * mix(marks["Red"], 0.25, 1.0)
+            for order, turned in enumerate(directions)
+            for marks, pressure, across in each.drawn(turned + origin, seed + 20.0 * order)
+        )
+        cut, lip = reduce(lambda pair, depth: (math("MAXIMUM", pair[0], depth), math("MAXIMUM", pair[1], -depth)), cuts, (number(0.0), number(0.0)))
         scored = held.pressed((lip * (1.0 - (cut > 0.0)) - cut) * pressed * self.strokes.depth, self.strokes.width, deviation=self.strokes.depth * 0.4)
 
         aligned = math("EXPONENT", math("POWER", self.spread, 2.0) * -2.0) * (1.0 - resolved(held.footprint, self.strokes.width)) * self.strokes.share * 0.85

@@ -25,7 +25,7 @@ SEED_BOUND: Final = 2 ** (numpy.finfo(numpy.float32).nmant + 1)
 SPLITMIX_GAMMA: Final = numpy.uint64(0x9E3779B97F4A7C15)
 SPLITMIX_MUL1: Final = numpy.uint64(0xBF58476D1CE4E5B9)
 SPLITMIX_MUL2: Final = numpy.uint64(0x94D049BB133111EB)
-UINT53_SCALE: Final = 1.0 / float(1 << 53)
+FLOAT_BITS: Final = numpy.finfo(numpy.float64).nmant + 1
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -80,7 +80,7 @@ class Stripes(msgspec.Struct, frozen=True, kw_only=True):
             `(columns, 2)` coverage and covered paint.
         """
         columns = raster.shape[1]
-        edges = (raster.bounds.left + (raster.bounds.right - raster.bounds.left) * numpy.arange(columns + 1) / columns) / self.spacing
+        edges = (raster.bounds.left + raster.bounds.size[0] * numpy.arange(columns + 1) / columns) / self.spacing
         first, last, row = (int(numpy.floor(place)) for place in (edges[0], edges[-1], height))
         strips, near = numpy.arange(first, last + 1, dtype=numpy.int64), numpy.arange(-1, 2, dtype=numpy.int64)
         cells = numpy.stack(numpy.meshgrid(numpy.arange(first - 1, last + 2), row + near, indexing="ij"), axis=-1, dtype=numpy.int64)
@@ -133,18 +133,16 @@ def stream(*parts: object) -> int:
 def uniforms(keys: NDArray[numpy.int64], stream: int, count: int, *, seed: int = 0) -> NDArray[numpy.float64]:
     """Returns `count` deterministic, tile-order-invariant `[0, 1)` uniforms per integer key row via vectorized uint64 counter hashing."""
     row_count = len(keys)
-    if row_count == 0 or count == 0:
-        return numpy.empty((row_count, count), dtype=numpy.float64)
     columns = math.prod(keys.shape[1:])
     rows = numpy.ascontiguousarray(keys, dtype=numpy.int64).reshape(row_count, columns).view(numpy.uint64)
     with numpy.errstate(over="ignore"):
-        base = numpy.full(row_count, numpy.uint64(stream & 0xFFFFFFFFFFFFFFFF), dtype=numpy.uint64)
-        base = splitmix64(base + SPLITMIX_GAMMA)
-        base = splitmix64((base ^ numpy.uint64(seed & 0xFFFFFFFFFFFFFFFF)) + SPLITMIX_GAMMA)
-        base = functools.reduce(lambda acc, col: splitmix64((acc ^ rows[:, col]) + SPLITMIX_GAMMA), range(columns), base)
+        mask = int(numpy.iinfo(numpy.uint64).max)
+        base = splitmix64(numpy.full(row_count, stream & mask, dtype=numpy.uint64) + SPLITMIX_GAMMA)
+        initial = splitmix64((base ^ numpy.uint64(seed & mask)) + SPLITMIX_GAMMA)
+        state = functools.reduce(lambda acc, column: splitmix64((acc ^ column) + SPLITMIX_GAMMA), rows.T, initial)
         counters = (numpy.arange(count, dtype=numpy.uint64) + numpy.uint64(1)) * SPLITMIX_GAMMA
-        hashed = splitmix64(base[:, None] + counters[None, :])
-    return numpy.asarray((hashed >> numpy.uint64(11)).astype(numpy.float64) * UINT53_SCALE, dtype=numpy.float64)
+        hashed = splitmix64(state[:, None] + counters)
+    return numpy.asarray((hashed >> numpy.uint64(numpy.iinfo(numpy.uint64).bits - FLOAT_BITS)).astype(numpy.float64) * 2.0**-FLOAT_BITS, dtype=numpy.float64)
 
 
 def splitmix64(state: NDArray[numpy.uint64]) -> NDArray[numpy.uint64]:
@@ -160,10 +158,7 @@ def splitmix64(state: NDArray[numpy.uint64]) -> NDArray[numpy.uint64]:
 
 def blue_noise_tile(channels: int = 4) -> NDArray[numpy.float32]:
     """Returns a read-only `(256, 256, channels)` float32 uniform blue-noise tile backed by OpenImageIO."""
-    base = native_blue_noise()
-    if channels == base.shape[2]:
-        return base
-    sliced = numpy.ascontiguousarray(base[..., :channels], dtype=numpy.float32)
+    sliced = numpy.ascontiguousarray(native_blue_noise()[..., :channels])
     sliced.setflags(write=False)
     return sliced
 
