@@ -237,7 +237,7 @@ struct Grained_site {
 // --- [ORNAMENT]
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_background_ornament& record, const Site at, const Effect_elements<Read> elements) -> Lit_layer {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_background_ornament& record, const Site at, const Read elements) -> Lit_layer {
     const metal::float3x2 frame = transform(record.frame);
     const float2 local = frame * float3(at.position - at.bounds.xy, 1.0F);
     const auto place = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(local[axis], metal::max(at.pixel, record.edge) * float2(frame[0][axis], frame[1][axis])); });

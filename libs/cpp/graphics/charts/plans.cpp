@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -49,20 +50,12 @@ auto knots_of(Plan& plan, std::uint32_t role, const std::ranges::input_range aut
 }
 
 auto channels_of(const chart_rows& rows [[clang::lifetimebound]], const chart_rows& earlier [[clang::lifetimebound]]) {
-    return std::array{
-        std::cref(rows.radius),
-        std::cref(rows.turn),
-        std::cref(rows.color),
-        std::cref(rows.opacity),
-        std::cref(earlier.radius),
-        std::cref(earlier.turn),
-        std::cref(earlier.color),
-        std::cref(earlier.opacity)
-    };
+    const auto channels = [](const chart_rows& set) static { return std::array{std::cref(set.radius), std::cref(set.turn), std::cref(set.color), std::cref(set.opacity)}; };
+    return std::views::concat(channels(rows), channels(earlier));
 }
 
 auto ranked_by_tables(const std::ranges::input_range auto& channels) -> std::expected<void, scheduling_refusal> {
-    return each_row(channels, [](const chart_channel& channel, std::uint32_t row) static {
+    return each_row(std::ranges::ref_view{channels}, [](const chart_channel& channel, std::uint32_t row) static {
         return within("channels.scale.transfer", channel.scale.transfer, 0.0, channel.ranks.handle != 0U ? shading_value_transfer_ranked : shading_value_transfer_power, row);
     });
 }
@@ -73,11 +66,11 @@ auto vertex(std::uint32_t slot, Resource buffer) -> scheduling_argument {
     return argument;
 }
 
-auto inked(Plan& plan, scheduling_pass pass, const char* function, std::vector<scheduling_argument> arguments, Record settings) -> void {
+auto inked(Plan& plan, scheduling_pass pass, const auto& function, std::vector<scheduling_argument> arguments, Record settings) -> void {
     const scheduling_target target{
         .resource = std::to_underlying(plan.result(chart_ink_role_picture, plan.picture(scheduling_format_any))), .access = scheduling_access_updated, .blend = scheduling_blend_over
     };
-    const scheduling_draw draw{.vertex = function, .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always};
+    const scheduling_draw draw{.vertex = std::data(function), .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always};
     pass.draw = &draw;
     plan.add(pass, std::move(arguments), {.records = {std::move(settings).read_by(scheduling_stage_main, scheduling_stage_vertex)}});
 }
@@ -281,32 +274,12 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
 
 // --- [INTERFACE]
 
-extern "C" auto chart_scaled_plan(const chart_scaled_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
-}
-
-extern "C" auto chart_bins_plan(const chart_binning* binning, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*binning, *request); }, storage, size, refusal);
-}
-
-extern "C" auto chart_marks_plan(const chart_marks* marks, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*marks, *request); }, storage, size, refusal);
-}
-
-extern "C" auto chart_bars_plan(const chart_bars* bars, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*bars, *request); }, storage, size, refusal);
-}
-
-extern "C" auto chart_band_plan(const chart_band* band, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*band, *request); }, storage, size, refusal);
-}
-
-extern "C" auto chart_series_plan(const chart_series_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
-}
-
-extern "C" auto chart_flow_plan(const chart_flow_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(chart_scaled, chart_scaled_drawing, drawing)
+SCHEDULING_PLAN(chart_bins, chart_binning, binning)
+SCHEDULING_PLAN(chart_marks, chart_marks, marks)
+SCHEDULING_PLAN(chart_bars, chart_bars, bars)
+SCHEDULING_PLAN(chart_band, chart_band, band)
+SCHEDULING_PLAN(chart_series, chart_series_drawing, drawing)
+SCHEDULING_PLAN(chart_flow, chart_flow_drawing, drawing)
 
 }

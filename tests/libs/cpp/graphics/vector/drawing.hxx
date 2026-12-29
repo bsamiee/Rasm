@@ -8,8 +8,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -22,6 +24,7 @@
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/picture.h"
+#include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
 namespace test::vector {
@@ -40,7 +43,7 @@ struct Outline {
     static auto line(std::span<const simd_double2> corners, bool closed = false) -> Outline {
         Outline made{.verbs = {vector_verb_move}, .points = corners | std::ranges::to<std::vector>()};
         made.verbs.append_range(std::views::repeat(vector_verb_line, corners.size() - 1U));
-        made.verbs.append_range(std::views::repeat(vector_verb_close, closed ? 1 : 0));
+        made.verbs.append_range(std::views::repeat(vector_verb_close, static_cast<int>(closed)));
         return made;
     }
 
@@ -59,8 +62,7 @@ struct Outline {
         };
     }
 
-    auto operator+(const Outline& other) const -> Outline {
-        auto joined = *this;
+    friend auto operator+(Outline joined, const Outline& other) -> Outline {
         joined.verbs.append_range(other.verbs);
         joined.points.append_range(other.points);
         joined.weights.append_range(other.weights);
@@ -97,26 +99,21 @@ struct Drawing {
 
     // --- [ROWS]
 
+    template <typename Row>
+    static auto append(std::vector<Row>& rows, const Row& row) -> std::uint32_t {
+        rows.push_back(row);
+        return static_cast<std::uint32_t>(rows.size() - 1U);
+    }
+
     auto path(const Outline& outline) -> std::uint32_t {
         verbs.append_range(outline.verbs);
         points.append_range(outline.points | std::views::transform([](simd_double2 at) static { return packed_float2{static_cast<float>(at.x), static_cast<float>(at.y)}; }));
         weights.append_range(outline.weights);
-        paths.push_back({.verb_count = static_cast<std::uint32_t>(outline.verbs.size())});
-        return static_cast<std::uint32_t>(paths.size() - 1U);
-    }
-
-    auto paint(const vector_paint& ink) -> std::uint32_t {
-        paints.push_back(ink);
-        return static_cast<std::uint32_t>(paints.size() - 1U);
+        return append(paths, {.verb_count = static_cast<std::uint32_t>(outline.verbs.size())});
     }
 
     auto solid(float red = 1, float green = 1, float blue = 1, float alpha = 1) -> std::uint32_t {
-        return paint({.frame = unmoved, .tint = {red, green, blue, alpha}, .kind = vector_paint_kind_solid});
-    }
-
-    auto stroke(const vector_stroke& pen) -> std::uint32_t {
-        strokes.push_back(pen);
-        return static_cast<std::uint32_t>(strokes.size() - 1U);
+        return append(paints, {.frame = unmoved, .tint = {red, green, blue, alpha}, .kind = vector_paint_kind_solid});
     }
 
     // --- [NODES]
@@ -132,17 +129,17 @@ struct Drawing {
         return shapes.emplace_back(vector_shape{.path = outline, .stroke = vector_none, .paint = ink, .fill_rule = vector_fill_rule_nonzero});
     }
 
-    template <std::invocable Content>
-    auto group(const vector_group& stated, Content content) -> vector_node& {
-        groups.push_back(stated);
-        return around(vector_node_kind_group, groups.size() - 1U, std::move(content));
+    auto draw(const Outline& outline, std::uint32_t ink, shading_blend_mode mode = shading_blend_mode_normal) -> vector_shape& { return draw(path(outline), ink, mode); }
+
+    auto stroke(const auto& outline, std::uint32_t ink, vector_stroke pen, std::initializer_list<float> pattern = {}) -> void {
+        pen.dash_count = static_cast<std::uint32_t>(pattern.size());
+        dashes.append_range(pattern);
+        draw(outline, ink).stroke = append(strokes, pen);
     }
 
-    template <std::invocable Content>
-    auto copies(const vector_instances& stated, Content content) -> vector_node& {
-        instances.push_back(stated);
-        return around(vector_node_kind_instances, instances.size() - 1U, std::move(content));
-    }
+    auto group(const vector_group& stated, std::invocable auto content) -> vector_node& { return around(vector_node_kind_group, append(groups, stated), std::move(content)); }
+
+    auto copies(const vector_instances& stated, std::invocable auto content) -> vector_node& { return around(vector_node_kind_instances, append(instances, stated), std::move(content)); }
 
     auto stated() const -> vector_drawing {
         return {
@@ -214,20 +211,26 @@ struct Canvas : metal::Operation_stage {
         metal::done(vector_picture_prepare, &preparation, 1UZ);
     }
 
+    auto prepared(const Drawing& drawing, std::optional<std::span<const vector_view>> views = {}) const {
+        auto held = picture(drawing);
+        prepare(*held, views.value_or(std::span{&drawing.view, 1UZ}));
+        return held;
+    }
+
     static auto draw(vector_picture& picture, const vector_results& results) -> void { metal::done(vector_picture_draw, &picture, &results, nullptr, nullptr); }
 };
 
-inline auto rendered(const Drawing& drawing, std::span<const vector_view> views) -> std::vector<std::array<float, 4>> {
+template <auto Output = &vector_results::color>
+auto rendered(const Drawing& drawing, std::optional<std::span<const vector_view>> views = {}) -> std::vector<std::array<float, 4>> {
     @autoreleasepool {
         const Canvas canvas{drawing.view.extent[0], drawing.view.extent[1]};
-        const auto picture = canvas.picture(drawing);
+        const auto picture = canvas.prepared(drawing, views);
         const auto target = canvas.target();
-        Canvas::prepare(*picture, views);
-        Canvas::draw(*picture, {.color = target});
-        return Canvas::texels(target);
+        vector_results results{};
+        results.*Output = target;
+        Canvas::draw(*picture, results);
+        return test::metal::texels(target);
     }
 }
-
-inline auto rendered(const Drawing& drawing) -> std::vector<std::array<float, 4>> { return rendered(drawing, std::span{&drawing.view, 1UZ}); }
 
 }

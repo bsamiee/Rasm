@@ -18,7 +18,7 @@ list(FILTER shared_host EXCLUDE REGEX "/(opening|scene)\\.mm$")
 get_target_property(imaging rasm-imaging SOURCE_SET_kernels)
 set(relief ${imaging})
 list(FILTER relief INCLUDE REGEX "/(potentials/|relief/|filters/distance_transform[.])")
-list(FILTER imaging INCLUDE REGEX "/(print/|analysis/(stripes|sorting)[.]|color/dither[.]|presentation[.])")
+list(FILTER imaging INCLUDE REGEX "/(print/|analysis/(stripes|sorting)[.]|color/dither[.])")
 get_target_property(preparation rasm-shading SOURCE_SET_kernels)
 get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
 

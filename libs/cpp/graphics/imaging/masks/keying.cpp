@@ -3,14 +3,12 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/filters/downsampling.hxx"
-#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 
@@ -31,7 +29,7 @@ auto planned(const imaging_peak_key& key, const scheduling_request& request) -> 
         Plan plan{request, imaging_peak_key_role_matte};
         const auto content = plan.picture(scheduling_format_rg16_float);
         const auto longest = std::max(content.extent[0], content.extent[1]);
-        const auto widest = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::min(std::ceil(key.size), static_cast<float>(longest))), 1U, longest);
+        const auto widest = std::max(1U, static_cast<std::uint32_t>(std::min(std::ceil(key.size), static_cast<float>(longest))));
         const auto light = plan.run({.function = "imaging_peak_key"}, content, {.resources = {plan.supplied(imaging_peak_key_role_picture)}, .records = {Record{key}}});
         const auto levels = downsampled(plan, light, content, static_cast<std::uint32_t>(std::bit_width(widest)) + 1U);
         const auto brightest = reduced(plan, light, content, most_levels(content) - 1U, {.reduction = imaging_pyramid_reduction_greatest});
@@ -43,10 +41,6 @@ auto planned(const imaging_peak_key& key, const scheduling_request& request) -> 
 
 }
 
-// --- [INTERFACE]
-
-extern "C" auto imaging_peak_key_plan(const imaging_peak_key* key, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*key, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_peak_key, imaging_peak_key, key)
 
 }

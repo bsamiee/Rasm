@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
@@ -34,10 +33,6 @@ using scheduling::Resource;
 using scheduling::within;
 using scheduling::within_limits;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr packed_float4x4 still_camera{.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const imaging_motion_blur_scene& scene, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
@@ -60,17 +55,15 @@ auto turned_away(const packed_float4x4& pose, const imaging_motion_tiles& tiles)
         const auto column = index % places;
         const auto x = static_cast<float>(tiles.origin.x) + static_cast<float>(tiles.width * column) / static_cast<float>(places - 1U);
         const auto y = static_cast<float>(tiles.origin.y) + static_cast<float>(tiles.height * row) / static_cast<float>(places - 1U);
-        const auto depth = x * right.w + y * down.w + corner.w;
-        const auto away = std::hypot((x * right.x + y * down.x + corner.x) / depth - x, (x * right.y + y * down.y + corner.y) / depth - y);
-        return depth > 0.0F ? away : std::numeric_limits<float>::infinity();
+        const auto place = x * right + y * down + corner;
+        return place.w > 0.0F ? std::hypot(place.x / place.w - x, place.y / place.w - y) : std::numeric_limits<float>::infinity();
     };
     return std::ranges::max(std::views::indices(places * places) | std::views::transform(moved));
 }
 
 auto read_around(const imaging_motion_blur_scene& scene, const imaging_motion_tiles& tiles) -> std::vector<Reach> {
-    const auto away =
-        std::ranges::fold_left(borrowed(scene.poses, scene.blur.poses) | std::views::transform([&](const packed_float4x4& pose) { return turned_away(pose, tiles); }), 0.0F, std::ranges::max);
-    return scene.blur.motion.moment == 0.0F ? motion_reach(tiles, away) : std::vector<Reach>{};
+    const auto offsets = borrowed(scene.poses, scene.blur.poses) | std::views::transform([&](const packed_float4x4& pose) { return turned_away(pose, tiles); });
+    return scene.blur.motion.moment == 0.0F ? motion_reach(tiles, std::ranges::fold_left(offsets, 0.0F, std::ranges::max)) : std::vector<Reach>{};
 }
 
 auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -89,7 +82,7 @@ auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& r
                         plan.supplied(imaging_motion_blur_role_depth),
                         plan.supplied(imaging_motion_blur_role_behind),
                         plan.supplied(imaging_motion_blur_role_exposed)},
-                .records = {Record{scene.blur}, scene.blur.poses > 0U ? Record{tiles, borrowed(scene.poses, scene.blur.poses)} : Record{tiles, still_camera}},
+                .records = {Record{scene.blur}, Record{tiles, borrowed(scene.poses, scene.blur.poses)}},
                 .reach = read_around(scene, tiles)});
         return plan;
     });
@@ -97,9 +90,6 @@ auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& r
 
 }
 
-extern "C" auto imaging_motion_blur_plan(const imaging_motion_blur_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_motion_blur, imaging_motion_blur_scene, scene)
 
 }

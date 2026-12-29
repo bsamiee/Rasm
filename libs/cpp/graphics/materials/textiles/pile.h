@@ -139,7 +139,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     const float longest = nap.length * metal::mix(1.0F, tufts.trodden, matted);
     const Tuft_yarn spun{yarn.diameter, yarn.looseness, yarn.fiber.diameter};
     const float crowding = trod.crowding(yarn.diameter, grid.pitch);
-    const float packing = 0.5F * yarn.fiber.roundness * yarn.fiber.roundness;
+    const float packing = yarn.fiber.packing();
     const float peak = longest <= 0.0F ? 0.0F : walled ? metal::max(ridge.levels(ridge.corners.first).y * ridge.depth / nap.length, 0.0F) : 1.0F;
     const float tallest = peak * (drawn ? metal::max(carving.length, 1.0F) : 1.0F);
     const float2 center = held.stock.point.xy;
@@ -329,7 +329,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
         const float rounding = yarn_rounding(with<&material_yarn::diameter>(yarn, strand), 1.0F - tufts.compression, 1.0F);
         const auto raised = [&](const float part) -> Cloth_sample {
             const Dual<2> top = crown * part;
-            const Tuft_canopy dense = trod.canopy(center, metal::float2x2(held.stock.dx.xy, held.stock.dy.xy), grid, growth, top, spun);
+            const Tuft_canopy dense = trod.canopy(center, held.stock.plane_jacobian(), grid, growth, top, spun);
             const Tuft_canopy canopy = with<&Tuft_canopy::layers>(dense, dense.layers * safe_div(grown, reached));
             const float slope = metal::length(canopy.lean);
             const float2 way = safe_normalize(canopy.lean);
@@ -346,9 +346,9 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
             const float steep = metal::min(safe_div(canopy.lay.y, canopy.lay.x, 2.0F), 2.0F);
             const float along = steep * steep * coherence * coherence;
             const float around = 0.5F * (steep * steep - along + rounding);
-            const float3 power(along * way.x * way.x + around, along * way.y * way.y + around, along * way.x * way.y);
+            const float3 power = along * Cloth_sample::moment(way) + float3(around, around, 0.0F);
             const float3 tangent = safe_normalize(float3(way * canopy.lay.x, canopy.lay.y));
-            const Cloth_sample laid = Cloth_sample::lying(loose, shown.color * whole, tangent, metal::normalize(float3(-rise.slope, 1.0F)), rise, packing, 0U);
+            const Cloth_sample laid = Cloth_sample::lying(loose, shown.color * whole, tangent, slope_normal(rise.slope), rise, packing, 0U);
             return with<&Cloth_sample::power, &Cloth_sample::open>(laid, laid.power + power + float3(canopy.hidden, 0.0F), shown.open * whole) * (canopy.ground * (filled * reached));
         };
         const Cloth_sample pile = apart > 0.02F ? (raised(metal::max(1.0F - apart, 0.0F)) + raised(1.0F + apart)) * Dual<2>(0.5F) : raised(1.0F);

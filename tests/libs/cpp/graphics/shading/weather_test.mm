@@ -50,8 +50,8 @@ TEST_CASE_METHOD(
     const double tank_push = std::pow(double{tank_width}, 3) * std::pow(double(shading_weather_fall_speed(shading_weather_form_rain, tank_width)), 2) * double(rate) / millimeters_per_hour;
     const double push = over_widths(fall, [](double speed, double width) static { return std::pow(speed * width, 3); });
     constexpr std::size_t samples = 65'536;
-    const auto near = probe<std::array<float, 4>>("rain_rings_probe", samples, std::array{fall}, std::array{0.0F});
-    const auto far = probe<std::array<float, 4>>("rain_rings_probe", 1, std::array{fall}, std::array{1.0F});
+    const auto near = probe<std::array<float, 4>>("rain_rings_probe", MTLSizeMake(samples, 1, 1), std::array{fall}, std::array{0.0F});
+    const auto far = probe<std::array<float, 4>>("rain_rings_probe", std::array{fall}, std::array{1.0F});
     const auto lane = [&](std::size_t at) { return mean_of(near | std::views::transform([at](const std::array<float, 4>& row) { return double(row[at]); })); };
     CHECK_THAT(1000 * std::sqrt(lane(0)), WithinRel(std::sqrt(tank * push / tank_push), 0.08));
     CHECK_THAT(double(far.front()[2]), WithinRel(lane(0), 0.05));

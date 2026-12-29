@@ -48,36 +48,41 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_oiling {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_filling::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float clinging = 5.0e-5F;
-    constexpr float wiped = 0.43F;
-    constexpr float softest = 0.15F;
-    const Dual<2> area = place.share < 1.0F ? place(held.site) : Dual<2>(1.0F);
-    const float worn = metal::max(held.surroundings.worn.value, 0.0F);
-    const auto entered = [&](const Dual<2> hole) -> float {
-        return hole.value > 0.0F ? metal::smoothstep(0.5F * least, metal::max(least, FLT_MIN), hole.value) * metal::saturate(1.0F - worn / hole.value) : 0.0F;
+    const auto applied = [&]() __attribute__((always_inline)) {
+        constexpr float clinging = 5.0e-5F;
+        constexpr float wiped = 0.43F;
+        constexpr float softest = 0.15F;
+        const Dual<2> area = place.share < 1.0F ? place(held.site) : Dual<2>(1.0F);
+        const float worn = metal::max(held.surroundings.worn.value, 0.0F);
+        const auto entered = [&](const Dual<2> hole) -> float {
+            return hole.value > 0.0F ? metal::smoothstep(0.5F * least, metal::max(least, FLT_MIN), hole.value) * metal::saturate(1.0F - worn / hole.value) : 0.0F;
+        };
+        const auto risen = [&](const Dual<2> hole, const float sunk) { return hole - max(hole * sunk - worn, 0.0F); };
+        const float softness = metal::saturate((wiped - held.hardness.value) / (wiped - softest));
+        const Dual<2> open = held.opened();
+        const float reached = entered(held.pore_depth);
+        const Dual<2> pored = open * area * reached;
+        const Dual<2> cut = grooves > 0.0F ? positive_share(held.recess - finest_relief) * area * entered(held.recess) : Dual<2>();
+        const Dual<2> filled = cut + pored * (1.0F - cut);
+        const Dual<2> clouded = area * (veil * softness * softness * metal::exp(-worn / clinging));
+        const Dual<2> covered = max(filled, clouded);
+        const auto level = [&]() __attribute__((always_inline)) {
+            const Dual<2> groove = cut.value > 0.0F ? risen(held.recess, 1.0F - grooves) * cut : Dual<2>();
+            const Dual<2> cells = held.cells.field();
+            const Dual<2> pores = (held.pores - (1.0F - cells) * pored) * (1.0F - cut);
+            const Dual<2> rise = risen(held.pore_depth, sinking) * pored + groove;
+            const float times = safe_div(2.0F * (open.value * held.pore_depth.value + held.recess.value * cut.value) - rise.value, rise.value);
+            const float bare = metal::saturate(safe_div(held.pores.value - pored.value, 1.0F - pored.value));
+            const float drinking = safe_div((filled.value - cut.value) * cells.value + (covered.value - filled.value) * bare, covered.value);
+            return held.with<&Surface_state::pores>(Dual<2>(bare))
+                .replaced(filler.surface(held.surface), covered, held.constituent, drinking)
+                .with<&Surface_state::pores, &Surface_state::cells, &Surface_state::pore_light, &Surface_state::hardness, &Surface_state::recess>(
+                    pores, cells * (1.0F - cut), held.pore_light * (1.0F - area * reached), mix(held.hardness, filler.resistance(held.hardness), filled), held.recess - groove)
+                .with<&Surface_state::height, &Surface_state::coat>(filled_up(held.height, rise, times), filled_up(held.coat, rise, times));
+        };
+        return covered.value > 0.0F ? level() : held;
     };
-    const auto risen = [&](const Dual<2> hole, const float sunk) { return hole - max(hole * sunk - worn, 0.0F); };
-    const float softness = metal::saturate((wiped - held.hardness.value) / (wiped - softest));
-    const Dual<2> pored = held.opened() * area * entered(held.pore_depth);
-    const Dual<2> cut = grooves > 0.0F ? positive_share(held.recess - finest_relief) * area * entered(held.recess) : Dual<2>();
-    const Dual<2> filled = cut + pored * (1.0F - cut);
-    const Dual<2> clouded = area * (veil * softness * softness * metal::exp(-worn / clinging));
-    const Dual<2> covered = max(filled, clouded);
-    const auto level = [&]() __attribute__((always_inline)) {
-        const Dual<2> groove = cut.value > 0.0F ? risen(held.recess, 1.0F - grooves) * cut : Dual<2>();
-        const Dual<2> cells = held.cells.field();
-        const Dual<2> pores = (held.pores - (1.0F - cells) * pored) * (1.0F - cut);
-        const Dual<2> rise = risen(held.pore_depth, sinking) * pored + groove;
-        const float times = safe_div(2.0F * (held.opened() * held.pore_depth + held.recess * cut).value - rise.value, rise.value);
-        const float bare = metal::saturate(safe_div(held.pores.value - pored.value, 1.0F - pored.value));
-        const float drinking = safe_div((filled.value - cut.value) * cells.value + (covered.value - filled.value) * bare, covered.value);
-        return held.with<&Surface_state::pores>(Dual<2>(bare))
-            .replaced(filler.surface(held.surface), covered, held.constituent, drinking)
-            .with<&Surface_state::pores, &Surface_state::cells, &Surface_state::pore_light, &Surface_state::hardness, &Surface_state::recess>(
-                pores, cells * (1.0F - cut), held.pore_light * (1.0F - area * entered(held.pore_depth)), mix(held.hardness, filler.resistance(held.hardness), filled), held.recess - groove)
-            .with<&Surface_state::height, &Surface_state::coat>(filled_up(held.height, rise, times), filled_up(held.coat, rise, times));
-    };
-    return filler.stated() && covered.value > 0.0F ? level() : held;
+    return filler.stated() ? applied() : held;
 }
 
 [[gnu::always_inline]] inline auto material_oiling::operator()(const Surface_state held) const -> Surface_state {
@@ -85,11 +90,11 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_oiling {
     constexpr float finest = 1.0e-6F;
     const float worn = metal::max(held.surroundings.worn.value, 0.0F);
     const float hollow = held.pores.value;
-    const Dual<2> open = held.opened();
     const float drunk = uptake * (1.0F - pull * held.wear) * metal::exp(-worn / metal::max(depth * hollow * hollow, finest));
     const float left = metal::min(drunk, 1.0F);
     const float full = metal::min(drunk * hollow, 1.0F);
     const auto soaked = [&]() __attribute__((always_inline)) {
+        const Dual<2> open = held.opened();
         const auto filled = graphics::shading::imbibed(held.surface, full, ior);
         const float polished = filled.roughness * (1.0F - burnish * (1.0F - open.value));
         const auto toned =

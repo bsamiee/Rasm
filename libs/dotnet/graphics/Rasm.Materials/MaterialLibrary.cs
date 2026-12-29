@@ -89,6 +89,13 @@ public abstract unsafe class MaterialLibrary : IDisposable {
     internal static Vector3 Daylight(shading_surface_properties surface)
         => surface.fluorescence[3] > 0f ? ((material_interface*)s_table.Value)->daylight_read(&surface) : default;
 
+    internal static Vector4 Derived(ref material_texel texel, MaterialProperty property) {
+        Vector4 value;
+        fixed (material_texel* source = &texel)
+            ((material_interface*)s_table.Value)->texel_value(source, property, &value);
+        return value;
+    }
+
     internal static Fin<NativeResource> Opened(material_interface* table, void* queue, PinnedMemory pins, ShaderSources sources, scheduling_opening* opening)
         => Answered(table, library: null, (_, error) => {
             material_library* made = null;
@@ -145,7 +152,7 @@ public abstract unsafe class MaterialLibrary : IDisposable {
 
     // --- [TEXTURES]
 
-    internal virtual int LargestSide => MaterialTypes.imaging_pixel_maximum_texture_side;
+    internal virtual int LargestSide => MetalInterface.imaging_pixel_maximum_texture_side;
 
     public IO<SurfaceTexture> Texture(PixelExtent extent, int lanes = 4, TextureScalar scalar = TextureScalar.Float32) => IO.lift(() => Allocated(extent, lanes, scalar, mapped: true));
 

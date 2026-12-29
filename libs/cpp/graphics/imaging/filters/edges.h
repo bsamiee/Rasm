@@ -25,7 +25,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_edge_constant_down MEANING("1 to follow the columns of what the rows gave") };
+enum { imaging_edge_constant_down MEANING("1 to follow the columns of what the rows gave"), imaging_edge_constant_final MEANING("1 to keep only connected edges") };
 
 enum { imaging_line_profile_taps = 64, imaging_line_trace_taps = 32, imaging_edge_trace_tile = 16, imaging_edge_trace_reach = 192 };
 

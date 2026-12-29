@@ -272,9 +272,8 @@ template <typename Standing>
 // --- [PICTURES]
 
 [[kernel]] void effect_sky_radiance(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> sky [[texture(1)]]) {
-    constexpr metal::sampler smooth(metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 texel = grid_position();
-    const auto light = [&](const float2 uv) { return sky.sample(smooth, uv, metal::level(0.0F)).rgb; };
+    const auto light = [&](const float2 uv) { return sky.sample(unit_linear, uv, metal::level(0.0F)).rgb; };
     output.write(graphics::shading::integrate_environment_texel(texel, float2(texture_extent(output)), light), texel);
 }
 
@@ -311,11 +310,12 @@ template <typename Standing>
 [[kernel]] void effect_air(metal::texture2d<float, metal::access::write> light [[texture(0)]],
     metal::texture2d<float, metal::access::write> transmission [[texture(1)]],
     metal::texture2d<float, metal::access::write> distances [[texture(2)]],
-    metal::texture2d<float> depths [[texture(3)]],
-    metal::texture2d<float> scattered [[texture(4)]],
-    metal::texture2d<float, metal::access::read> depth [[texture(5)]],
-    const metal::array<metal::texture3d<float>, effect_cloud_most_decks> stored [[texture(6)]],
-    metal::texture2d<float, metal::access::read> drawn [[texture(6 + effect_cloud_most_decks)]],
+    metal::texture2d<float, metal::access::write> sunlight [[texture(3)]],
+    metal::texture2d<float> depths [[texture(4)]],
+    metal::texture2d<float> scattered [[texture(5)]],
+    metal::texture2d<float, metal::access::read> depth [[texture(6)]],
+    const metal::array<metal::texture3d<float>, effect_cloud_most_decks> stored [[texture(7)]],
+    metal::texture2d<float, metal::access::read> drawn [[texture(7 + effect_cloud_most_decks)]],
     constant effect_sky_medium& medium [[buffer(0)]],
     constant effect_sky_sight& sight [[buffer(1)]],
     constant effect_sky_lens& lens [[buffer(2)]],
@@ -323,45 +323,26 @@ template <typename Standing>
     const device Cloud_row* const rows [[buffer(4)]],
     constant effect_volume_shade& shade [[buffer(5)]]) {
     const uint2 position = grid_position();
-    const uint2 size = metal::max(metal::max(texture_extent(light), texture_extent(transmission)), texture_extent(distances));
+    const bool air = !metal::is_null_texture(light) || !metal::is_null_texture(transmission) || !metal::is_null_texture(distances);
     const Ray view = world_ray(lens.view, graphics::shading::sample_position(position));
-    const float distance = scene_distance(lens, view, depth, position, size);
+    const float distance = scene_distance(lens, view, depth, position, uint2(lens.view.camera.lens.width, lens.view.camera.lens.height));
     const Atmosphere atmosphere{&medium, depths, scattered};
     const Sky_shades open{{rows, march.count, march.bodies, medium.radius, march.reach, stored}, sight, shade, drawn};
-    const graphics::shading::Transported<4> seen = metal::isfinite(distance) ? atmosphere.between(view.origin, view.direction, distance, sight, open) : graphics::shading::Transported<4>::clear();
+    const auto seen = air && metal::isfinite(distance) ? atmosphere.between(view.origin, view.direction, distance, sight, open) : graphics::shading::Transported<4>::clear();
     const float2 along = seen.distance();
     write_bound(light, float4(metal::min(air_seen(seen.radiance) * sight.exposure, float(HALF_MAX)), 1.0F), position);
     write_bound(transmission, float4(air_passed(seen.transmission), 1.0F), position);
     write_bound(distances, float4(metal::select(along, float2(0.0F), metal::isinf(along)), 0.0F, 0.0F), position);
-}
-
-[[kernel]] void effect_sky_ground(metal::texture2d<float, metal::access::write> sunlight [[texture(0)]],
-    metal::texture2d<float> depths [[texture(1)]],
-    metal::texture2d<float> scattered [[texture(2)]],
-    metal::texture2d<float, metal::access::read> depth [[texture(3)]],
-    const metal::array<metal::texture3d<float>, effect_cloud_most_decks> stored [[texture(4)]],
-    metal::texture2d<float, metal::access::read> drawn [[texture(4 + effect_cloud_most_decks)]],
-    constant effect_sky_medium& medium [[buffer(0)]],
-    constant effect_sky_sight& sight [[buffer(1)]],
-    constant effect_sky_lens& lens [[buffer(2)]],
-    constant Cloud_march& march [[buffer(3)]],
-    const device Cloud_row* const rows [[buffer(4)]],
-    constant effect_volume_shade& shade [[buffer(5)]]) {
-    const uint2 position = grid_position();
-    const Ray view = world_ray(lens.view, graphics::shading::sample_position(position));
-    const float distance = scene_distance(lens, view, depth, position, texture_extent(sunlight));
     const float level = safe_div(lens.level - view.origin.y, view.direction.y);
     const float reached = level > 0.0F ? metal::min(distance, level) : distance;
     const auto met = [&] {
-        const Atmosphere atmosphere{&medium, depths, scattered};
         const effect_sky_source body = sight.bodies[0];
         const float3 point = view.origin + view.direction * reached;
         const auto arriving = [&](const float3 place) { return air_passed(atmosphere.passed(place, float3(body.direction), body.angular_radius)); };
-        const Sky_shades open{{rows, march.count, march.bodies, medium.radius, march.reach, stored}, sight, shade, drawn};
         const float3 lit = sight.count > 0U ? safe_div(arriving(point), arriving(float3(0.0F, sight.altitude, 0.0F))) * open(point, 0U) : float3(0.0F);
         return float4(lit, Cloud_decks::around(rows, march.count, medium.radius, march.reach, float3(0.0F, 1.0F, 0.0F)).raining(point));
     };
-    sunlight.write(metal::isfinite(reached) ? met() : float4(0.0F), position);
+    write_bound(sunlight, !metal::is_null_texture(sunlight) && metal::isfinite(reached) ? met() : float4(0.0F), position);
 }
 
 [[kernel]] void effect_sky_lights(device shading_light* const dimmed [[buffer(0)]],

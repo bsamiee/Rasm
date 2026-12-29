@@ -76,9 +76,8 @@ struct Nearest_sites {
     }
 
     auto labels(scheduling::Plan& plan, const scheduling_resource& content) const -> scheduling::Resource {
-        return plan.run({.function = "imaging_distance_sites"},
-            content,
-            {.resources = {storage}, .records = {scheduling::Record{transform}}, .reach = {std::from_range, std::views::repeat(scheduling::Reach{}, within ? 1 : 0)}});
+        return plan.run(
+            {.function = "imaging_distance_sites"}, content, {.resources = {storage}, .records = {scheduling::Record{transform}}, .reach = {within ? scheduling::Reach{} : scheduling::everywhere}});
     }
 
     auto field(scheduling::Plan& plan, const scheduling_resource& content) const -> scheduling::Resource {

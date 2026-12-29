@@ -19,17 +19,12 @@ constexpr constant uint upper_side = imaging_pixel_maximum_texture_side >> (2U *
 
 static_assert(imaging_pixel_maximum_texture_side >> (imaging_pyramid_level_slots - 1U) == 1U, "The last level of the largest texture is one texel");
 
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pyramid_tile {
-    float4 even[imaging_pyramid_tile_reach * imaging_pyramid_tile_reach];
-    float4 odd[imaging_pyramid_tile_threads * imaging_pyramid_tile_threads];
+    float4 values[tile_reach][tile_reach];
     uint finished;
 };
-
-namespace {
 
 struct Weighed {
     float4 sum;
@@ -68,7 +63,7 @@ struct Reduction {
 
     // --- [TEXELS]
 
-    auto ends(const float4 least, const float4 greatest) const -> float4 {
+    auto ends(const float4 least, const float4 greatest, const uint high = 0U) const -> float4 {
         switch (settings.reduction) {
         case imaging_pyramid_reduction_mean:
         case imaging_pyramid_reduction_greatest:
@@ -76,7 +71,7 @@ struct Reduction {
         case imaging_pyramid_reduction_least:
             return -least;
         case imaging_pyramid_reduction_range:
-            return float4(-least.r, greatest.r, 0.0F, 1.0F);
+            return float4(-least.r, greatest[high], 0.0F, 1.0F);
         }
     }
 
@@ -107,21 +102,15 @@ struct Reduction {
     }
 
     auto resolved(const Weighed held) const -> float4 {
-        const auto covered = [&](const float4 taken) { return settings.reading == imaging_pyramid_reading_picture ? taken : float4(taken.rg, 0.0F, float(held.sum.r > -INFINITY)); };
+        const auto covered = [&] {
+            const float4 taken = ends(held.sum, held.sum, 1U);
+            return settings.reading == imaging_pyramid_reading_picture ? taken : float4(taken.rg, 0.0F, float(held.sum.r > -INFINITY));
+        };
         const auto averaged = [&] {
             const float4 mean = restrained() ? held.sum / metal::max(held.weight, FLT_MIN) : held.sum;
             return settings.ceiling > 0.0F ? metal::clamp(mean, -settings.ceiling, settings.ceiling) : mean;
         };
-        switch (settings.reduction) {
-        case imaging_pyramid_reduction_mean:
-            return averaged();
-        case imaging_pyramid_reduction_greatest:
-            return covered(held.sum);
-        case imaging_pyramid_reduction_least:
-            return covered(-held.sum);
-        case imaging_pyramid_reduction_range:
-            return covered(float4(-held.sum.r, held.sum.g, 0.0F, 1.0F));
-        }
+        return extreme() ? covered() : averaged();
     }
 
     // --- [AREAS]
@@ -151,16 +140,15 @@ struct Tile {
     uint2 position;
     Reduction reduction;
 
-    auto slot(const uint level, const uint2 at) const -> threadgroup float4& { return (level & 1U) == 1U ? memory.odd[at.y * tile_threads + at.x] : memory.even[at.y * tile_reach + at.x]; }
+    static auto exclusive_child(const uint level, const uint2 at) -> uint2 { return ((at + 1U) << (level - 2U)) - 1U; }
 
-    auto wanted(const uint level) const -> bool { return level < imaging_pyramid_level_slots && !metal::is_null_texture(levels[level]); }
-
-    auto deepest() const -> uint {
-        return fold(Steps<imaging_pyramid_level_slots>(), 0U, [&](const uint level, const uint held) { return wanted(level) ? level : held; });
+    auto slot(const uint level, const uint2 at) const -> threadgroup float4& {
+        const uint2 child = exclusive_child(level, at);
+        return memory.values[child.y][child.x];
     }
 
     auto stored(const uint level, const uint2 cell, const bool owned, const Weighed value) const -> Weighed {
-        const bool written = owned && wanted(level);
+        const bool written = owned && level < imaging_pyramid_level_slots && !metal::is_null_texture(levels[level]);
         written ? levels[level].write(reduction.resolved(value), cell) : void();
         return value;
     }
@@ -213,20 +201,20 @@ struct Tile {
     const metal::array<metal::texture2d<float, metal::access::write>, imaging_pyramid_level_slots> levels [[texture(0)]],
     const metal::texture2d<float, metal::access::read> source [[texture(imaging_pyramid_level_slots)]],
     constant imaging_pyramid& settings [[buffer(0)]],
+    constant uint& deepest [[buffer(1)]],
     coherent(device) device metal::atomic_uint* const finished [[buffer(2)]],
     coherent(device) device float4* const cells [[buffer(3)]],
-    threadgroup Pyramid_tile& memory [[threadgroup(0)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 position [[thread_position_in_threadgroup]]) {
+    threadgroup Pyramid_tile memory;
     const Reduction reduction{settings};
     const Pixel_bounds region = Pixel_bounds::of(settings.region, texture_extent(source));
     const uint2 base = region.size();
     const uint2 tiles = level_extent(base, tile_levels);
     const uint2 placed = grid_group(group, uint2(tile_threads));
     const Tile tile{levels, memory, position, reduction};
-    const uint deepest = tile.deepest();
     const uint rounds = metal::subsat(deepest, 1U) / tile_levels;
-    const bool leads = metal::all(position == 0U);
+    const bool leads = metal::all(position == Tile::exclusive_child(tile_levels, uint2(0U)));
     const auto kept = [&](const uint at) { cells[at] = tile.slot(tile_levels, uint2(0U)); };
     const auto texels = [&](const uint2 at, const uint width, const auto writes) {
         const int2 place = int2(region.first + at);

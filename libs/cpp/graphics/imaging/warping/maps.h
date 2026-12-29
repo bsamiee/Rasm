@@ -276,8 +276,11 @@ struct Warp_walk {
 
 static inline auto folded_place(const shading_texture_wrap wrap, const float at, const float size) -> float {
     const float period = wrap_period(wrap, size);
-    const float turn = at - period * metal::floor(at / period);
-    return period <= 0.0F ? at : wrap == shading_texture_wrap_mirror ? metal::min(turn, period - turn) : turn;
+    const auto cycled = [&] {
+        const float turn = at - period * metal::floor(at / period);
+        return wrap == shading_texture_wrap_mirror ? metal::min(turn, period - turn) : turn;
+    };
+    return period <= 0.0F ? at : cycled();
 }
 
 static inline auto nearest_way(const float2 way, const float2 period) -> float2 { return metal::select(way, way - period * metal::rint(way / metal::max(period, FLT_MIN)), period > 0.0F); }
@@ -312,8 +315,7 @@ inline auto Warp_point::edged(const imaging_warp_map map, const float2 middle, c
 }
 
 static inline auto warp_place(const metal::array<Warp_point, 5> sites, const float2 period) -> Warp_place {
-    const auto either = [](const Warp_point first, const Warp_point second) { return first.coverage > 0.0F ? first : second; };
-    const Warp_point center = either(sites[0], either(either(sites[1], sites[2]), either(sites[3], sites[4])));
+    const Warp_point center = unrolled<1, 5>(sites[0], [&](const int index, const Warp_point held) { return held.coverage > 0.0F ? held : sites[uint(index)]; });
     const auto ways = [&](const Warp_point before, const Warp_point after) {
         const float2 left = nearest_way(center.at - before.at, period);
         const float2 right = nearest_way(after.at - center.at, period);
@@ -450,8 +452,8 @@ static inline auto warp_shaped(const imaging_warp_polar polar, const float2 star
 static inline auto warp_moved(const imaging_warp_polar polar, const Warp_site site) -> Warp_point {
     const float2 extent = site.extent;
     const auto rolled = [&] {
-        const float phase = 2.0F * coordinate_remainder(site.at.x, extent.x) / extent.x;
-        return float2(metal::sinpi(phase), -metal::cospi(phase)) * site.at.y / (2.0F * extent.y);
+        const float2 direction = bearing_pi(2.0F * coordinate_remainder(site.at.x, extent.x) / extent.x);
+        return float2(direction.y, -direction.x) * site.at.y / (2.0F * extent.y);
     };
     const float2 offset = warp_shaped(polar, polar.unrolling == imaging_warp_unrolling_strip ? rolled() : site.offset_from(float2(polar.center)));
     const auto unrolled = [&] {
@@ -647,16 +649,18 @@ struct Warp_chain {
             return held.next < end && fold(Steps<uint(Sites)>(), 0.0F, [&](const uint index, const float most) { return metal::max(most, held.walk.sites[index].coverage); }) > 0.0F;
         };
         const Warp_walk<Sites> whole = fold(Steps<uint(imaging_warp_most_maps)>(), Walked{begun, first}, step, goes_on).walk;
+        const float center = strength(starts[0]);
         const auto shared = fold(Steps<uint(Sites)>(), whole.sites, [&](const uint index, metal::array<Warp_point, Sites> sites) {
-            sites[index] = sites[index].shared(starts[index], strength(starts[index]), period);
+            sites[index] = sites[index].shared(starts[index], index == 0U ? center : strength(starts[index]), period);
             return sites;
         });
-        return {shared, strength(starts[0]) == 1.0F ? whole.attitude : Warp_attitude{}};
+        return {shared, center == 1.0F ? whole.attitude : Warp_attitude{}};
     }
 
     template <typename Strength>
     [[gnu::always_inline]] auto traced(const float2 start, const Strength strength) const -> Warp_point {
-        return strength(start) != 0.0F ? walked(metal::array<float2, 1>{{start}}, strength).sites[0] : Warp_point{start, 1.0F, 0.0F};
+        const float share = strength(start);
+        return share != 0.0F ? walked(metal::array<float2, 1>{{start}}, [share](const float2) { return share; }).sites[0] : Warp_point{start, 1.0F, 0.0F};
     }
 };
 

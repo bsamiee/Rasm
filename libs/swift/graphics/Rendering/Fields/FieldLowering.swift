@@ -134,6 +134,7 @@ package struct LoweredRecord: Equatable, Sendable {
     package let heading: Data
     package let bytes: Data
     package let chain: Data
+    package let kinds: UInt32
     package let pictures: [FieldPicture]
     package let reach: Double
     package let isMoving: Bool
@@ -195,13 +196,9 @@ private struct RecordWriter {
         switch member.content {
         case .field, .picture, .rows: return nil
         case .following(let following, let lanes, let scalar):
-            let response = following.response
-            let knots = response.knots.map { knot in field_knot(at: knot.at, value: knot.value) }
-            let rows = unsafe field_knot_rows(first: arena.list(knots).map { first in unsafe UnsafePointer(first) }, count: UInt32(knots.count), offset: 0)
             return unsafe field_control(
-                response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: number(of: following.field), lane: following.lane, reach: following.reach,
-                offset: UInt32(member.offset), lanes: UInt32(lanes), scalar: scalar, rows: member.row.map { row in UInt32(row.list + 1) } ?? 0, row: member.row.map { row in UInt32(row.index) } ?? 0,
-                least: 0, most: 0)
+                response: following.response.record(in: arena), field: number(of: following.field), lane: following.lane, reach: following.reach, offset: UInt32(member.offset), lanes: UInt32(lanes),
+                scalar: scalar, rows: member.row.map { row in UInt32(row.list + 1) } ?? 0, row: member.row.map { row in UInt32(row.index) } ?? 0, least: 0, most: 0)
         }
     }
 
@@ -260,8 +257,9 @@ extension AuthoredRecord {
     ) throws(RenderingError) -> LoweredRecord {
         let whole = conditions.shown(heading.map { heading in heading.followed(by: self) } ?? self)
         let lists = try FieldLists(stating: [[(type: 0, record: whole)]], under: conditions, types: types)
+        let kinds = lists.fields.reduce(field_kind_bit(field_kind.value.rawValue)) { mask, field in (1...UInt32.bitWidth).contains(Int(field.type)) ? mask | field_kind_bit(field.type) : .max }
         let start = heading.map { heading in RecordArena.aligned(heading.bytes.count) } ?? 0
-        switch lists.withNodes({ nodes in unsafe whole.lowered(from: start, through: nodes, under: conditions, types: types) }) {
+        switch lists.withNodes({ nodes in unsafe whole.lowered(from: start, through: nodes, kinds: kinds, under: conditions, types: types) }) {
         case .success(let lowered): return lowered
         case .failure(let refusal):
             switch try conditions.eased(after: refusal, preparing: prepare) {
@@ -271,7 +269,7 @@ extension AuthoredRecord {
         }
     }
 
-    @unsafe private func lowered(from start: Int, through nodes: FieldNodes, under conditions: FieldConditions, types: FieldTypes) -> Result<LoweredRecord, FieldRefusal> {
+    @unsafe private func lowered(from start: Int, through nodes: FieldNodes, kinds: UInt32, under conditions: FieldConditions, types: FieldTypes) -> Result<LoweredRecord, FieldRefusal> {
         let (writer, own) = unsafe (nodes.writer, nodes.lists[0].first.unsafelyUnwrapped.pointee)
         let (arena, record) = unsafe (writer.arena, UnsafeMutableRawPointer(mutating: own.record))
         let results = OrderedSet(
@@ -308,8 +306,9 @@ extension AuthoredRecord {
                 let bound = OrderedSet(numbered).union(pictures.filter { picture in picture.source != .content })
                 let laid = unsafe packed(record, from: start, answering: results, pictures: bound)
                 return unsafe LoweredRecord(
-                    heading: laid.prefix(start), bytes: Data(laid.dropFirst(start)), chain: Data(bytes: chain, count: Int(lowered.bytes)), pictures: bound.elements, reach: Double(lowered.reach),
-                    isMoving: lowered.moving != 0 || bound.contains(where: \.isMoving), readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
+                    heading: laid.prefix(start), bytes: Data(laid.dropFirst(start)), chain: Data(bytes: chain, count: Int(lowered.bytes)), kinds: lowered.bytes == 0 ? 0 : kinds,
+                    pictures: bound.elements, reach: Double(lowered.reach), isMoving: lowered.moving != 0 || bound.contains(where: \.isMoving),
+                    readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
             }
         }
     }

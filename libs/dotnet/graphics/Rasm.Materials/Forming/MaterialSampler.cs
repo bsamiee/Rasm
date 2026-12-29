@@ -61,7 +61,8 @@ public sealed unsafe class MaterialSampler : IDisposable {
             return MaterialSession.Of(program, domain, (form, instance, over, around, error) => {
                 material_sampler* made = null;
                 return (table->sampler_create(form, instance, over, around, memory, pace.Parameters, &made, error), (nint)made);
-            }, address => table->sampler_destroy((material_sampler*)address)).Map(static planned => new MaterialSampler(planned.Session));
+            }, (address, next, owner, around, error) => table->sampler_edit((material_sampler*)address, next, owner, around, error),
+                address => table->sampler_destroy((material_sampler*)address)).Map(static planned => new MaterialSampler(planned.Session));
         });
 
     public void Dispose() => _session.Dispose();
@@ -69,21 +70,14 @@ public sealed unsafe class MaterialSampler : IDisposable {
     // --- [EDITING]
 
     public IO<Unit> Edit(MaterialDesign design, Option<MaterialSurroundings> surroundings = default, Option<MaterialInstance> instance = default)
-        => _session.InTurn(Edited(design, surroundings, instance)).Map(static _ => unit);
-
-    private IO<bool> Edited(MaterialDesign design, Option<MaterialSurroundings> surroundings, Option<MaterialInstance> instance)
-        => _session.Edited(design, instance, (address, program, owner, error) => {
-            using PinnedMemory pins = new();
-            material_environment* around = pins.Of(surroundings.Map(stated => stated.Parameters(_session.Library, pins)).ToNullable());
-            return _session.Library.Table->sampler_edit((material_sampler*)address, program, owner, around, error);
-        }, surroundings);
+        => _session.InTurn(_session.Edited(design, surroundings, instance));
 
     // --- [FORMING]
 
     public IO<MaterialView> Write(MaterialPoints points, Option<IProgress<double>> progress = default) => _session.InTurn(Written(points, progress));
 
     public IO<Option<MaterialView>> Follow(MaterialDesign design, MaterialPoints points, Option<MaterialInstance> instance = default)
-        => _session.Newest(Edited(design, None, instance).Bind(_ => Written(points, None)));
+        => _session.Newest(_session.Edited(design, None, instance).Bind(_ => Written(points, None)));
 
     public IO<Option<MaterialView>> Advance(uint parts, MaterialPoints points) => _session.InTurn(Writing(points, uint.Max(1u, parts), None));
 

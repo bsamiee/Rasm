@@ -106,7 +106,7 @@ Environment variables the flake sets:
 - `SDKROOT` names the macOS SDK of the selected Xcode, which CMake reads and LLVM tools need for sources outside a compile database
 - `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools and sysroot, adding Rhino SDK, SDK build, and deployment target on macOS
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
-- The `windows` shell on x86-64 Linux supplies LLVM-MinGW with UCRT, Clang and libc++ for both Windows architectures
+- The `windows` shell on x86-64 Linux supplies the .NET SDK for Nx project evaluation and LLVM-MinGW with UCRT, Clang and libc++ for both Windows architectures
 - Triplet `llvm` passes the caller's compiler launchers and `SCCACHE_*` variables through untracked
 - `VCPKG_ABI_ENVIRONMENT_ID` includes CMake alongside the compiler and sysroot, since forced system tools report version `0` to vcpkg
 - `CMAKE_<LANG>_COMPILER_LAUNCHER` routes C-family and vcpkg port compiles through sccache without changing `VCPKG_ENV_PASSTHROUGH` ABI hashes
@@ -487,8 +487,8 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - `EMBED` links the Metal library into `__TEXT,__metallib`. Object linting needs the compiled shader only for the sources that `EMBEDDED_IN` names, which use `#embed "<target>.metallib"`
 - Release builds move the sources and line tables of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture, and compress its functions. An archive finds its pipelines by the hash of a function, which neither changes
 - Call `target_metal_archive` before `target_metallib` so the build keeps the linked library. Extracting the script’s functions after stripping changes their hashes and breaks archive lookup
-- With `FROM <recipe.jq> TIMINGS <table.tsv> SOURCES <files>…`, the archive target reads cold compiler times and the declarations in those sources. Materials keeps the seconds per kernel in `compilation.tsv`. `nx archive rasm-materials -c release` prints the selected counts by family, translation times and bytes shipped in the archive
-- With capture programs in place of a recipe, `nx capture rasm-simulation` on a Mac with Metal 4 runs the solver suite with `METAL_PIPELINE_SCRIPTS` pointing to a scratch folder. Each opening writes its own script there
+- With `FROM <recipe.jq> TIMINGS <table.tsv> SOURCES <files>…`, the archive target reads cold compiler times and the declarations in those sources. Materials records the seconds and number of declared function constants per kernel in [the timing table](../libs/cpp/graphics/materials/compilation.tsv). `nx archive rasm-materials -c release` prints the selected counts by family, translation times and bytes shipped in the archive
+- `nx capture rasm-simulation` runs the solver suite on a Metal 4 Mac. Each queue writes a script under `METAL_PIPELINE_SCRIPTS`. The merger resolves private labels, names plain library functions directly and shares equivalent specializations and pipelines across queues
 - Commit the resulting `pipelines.mtl4-json` beside `CMakeLists.txt`. The script names functions of the library supplied to `metal-tt`, so the release machine needs neither the capture paths nor a Metal device
 - Release packaging asks for `<target>_archive` to compile the script against the newly linked `.metallib` for Metal 4 GPUs. At run time the queue looks in the shipped archive, then its cache, then compiles a missing pipeline
 - `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against

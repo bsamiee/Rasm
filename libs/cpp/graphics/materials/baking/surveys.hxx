@@ -67,7 +67,7 @@ struct Field_reading {
     std::optional<Measured_place> relief{};
     std::optional<Measured_place> pieces{};
 
-    auto surveys() const -> std::vector<std::size_t> { return std::array{relief, pieces} | std::views::join | std::views::transform(&Measured_place::survey) | std::ranges::to<std::vector>(); }
+    auto surveys() const { return std::array{relief, pieces} | std::views::join | std::views::transform(&Measured_place::survey); }
 };
 
 enum class Formed_map : std::uint8_t { relief, matter, bed, grains, falls, stance, sources, taken, divided, pieces };
@@ -129,7 +129,7 @@ struct Stage_surveys {
     std::optional<std::size_t> output{};
     std::vector<std::size_t> fields{};
 
-    auto each() const -> std::vector<std::size_t> { return std::views::concat(std::array{input, output} | std::views::join, fields) | std::ranges::to<std::vector>(); }
+    auto each() const { return std::views::concat(std::array{input, output} | std::views::join, fields); }
 };
 
 // --- [SURVEYS]

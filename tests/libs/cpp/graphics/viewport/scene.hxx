@@ -1,6 +1,9 @@
 #pragma once
 
 #import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
@@ -9,8 +12,8 @@
 #include <functional>
 #include <ranges>
 
+#include "data/parameters/vectors.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/viewport/model.h"
 #include "graphics/viewport/view.h"
 #include "meshes/solids.hxx"
@@ -18,81 +21,97 @@
 
 namespace graphics::viewport {
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto facing_plane(packed_float3 origin = {}) -> viewport_plane { return {.origin = origin, .across = {.x = 1, .y = 0, .z = 0}, .up = {.x = 0, .y = 1, .z = 0}}; }
+
+inline auto unit_normal(simd_float3 vector) -> std::array<float, 4> {
+    const auto unit = simd_normalize(vector);
+    return {unit.x, unit.y, unit.z, 0.0F};
+}
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr std::uint32_t cut_material = 2U;
-inline constexpr viewport_plane toward_eye{.origin = {.x = 0, .y = 0, .z = -3}, .across = {.x = 1, .y = 0, .z = 0}, .up = {.x = 0, .y = 1, .z = 0}};
+inline constexpr viewport_cut cut_toward_eye{.planes = {facing_plane({.x = 0, .y = 0, .z = -3})}, .count = 1U};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Placed_body {
-    viewport_body row{};
+    id<MTLBuffer> _Nonnull table;
+    std::uint32_t triangles{};
     std::array<id<MTLResource>, 2> reached{};
 };
 
-struct Scene {
-    std::uint32_t side{32U};
-    float pitch{0.1F};
-    test::metal::Operation_stage stage{side, side};
+struct Scene : test::metal::Operation_stage {
+    float pitch;
 
-    auto x(std::uint32_t column) const -> float { return (static_cast<float>(column) + 0.5F - (static_cast<float>(side) / 2)) * pitch; }
+    explicit Scene(std::uint32_t side = 32U, float step = 0.1F)
+        : Operation_stage{side, side}, pitch{step} {}
 
-    auto y(std::uint32_t row) const -> float { return -x(row); }
+    auto span() const -> float { return static_cast<float>(size.width) * pitch; }
 
-    auto camera(shading_camera_projection kind = shading_camera_projection_orthographic) const -> shading_camera_view {
-        const float window = static_cast<float>(side) * pitch;
+    auto x(std::uint32_t column) const -> float { return (static_cast<float>(column) + 0.5F - (static_cast<float>(size.width) / 2)) * pitch; }
+
+    auto camera(shading_camera_projection kind = shading_camera_projection_orthographic, float away = 0) const -> shading_camera_view {
+        const bool perspective = kind == shading_camera_projection_rectilinear;
+        const float window = span() / (perspective && away > 0 ? away : 1);
         return {
-            .camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}, .lens = {.kind = kind, .width = side, .height = side, .size = {window, window}}},
-            .depth = {.scale = 1, .reciprocal = kind == shading_camera_projection_rectilinear ? 1U : 0U}
+            .camera =
+                {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, away, 1}}}, .lens = {.kind = kind, .width = size.width, .height = size.height, .size = {window, window}}},
+            .depth = {.scale = 1, .reciprocal = static_cast<std::uint32_t>(perspective)}
         };
     }
 
     // --- [SURFACES]
 
     auto plane(std::uint32_t role, std::regular_invocable<float, float> auto field) const -> test::metal::Supplied {
-        return {.role = role, .object = stage.plane([&](std::uint32_t column, std::uint32_t row) { return std::invoke(field, x(column), y(row)); })};
+        return {.role = role, .object = Operation_stage::plane([&](std::uint32_t column, std::uint32_t row) { return std::invoke(field, x(column), -x(row)); })};
     }
 
-    auto even(std::uint32_t role, std::array<float, 4> color) const -> test::metal::Supplied {
-        return plane(role, [color](float, float) { return color; });
-    }
+    auto even(std::uint32_t role, std::array<float, 4> color) const -> test::metal::Supplied { return {.role = role, .object = solid(color)}; }
 
-    auto placed(std::regular_invocable<float, float> auto height, std::uint32_t role = viewport_surface_role_positions) const -> test::metal::Supplied {
-        return plane(role, [&](float across, float up) { return std::array{across, up, std::invoke(height, across, up), 1.0F}; });
-    }
-
-    auto flat(float height = -10) const -> test::metal::Supplied {
-        return placed([height](float, float) { return height; });
+    auto placed(std::regular_invocable<float, float> auto height) const -> test::metal::Supplied {
+        return plane(viewport_surface_role_positions, [&](float across, float up) { return std::array{across, up, std::invoke(height, across, up), 1.0F}; });
     }
 
     auto named(std::regular_invocable<float, float> auto identity) const -> test::metal::Supplied {
-        const auto packed = [&](std::uint32_t column, std::uint32_t row) { return viewport_identity_packed(std::invoke(identity, x(column), y(row))); };
-        return {.role = viewport_surface_role_identities, .object = stage.filled(stage.size, MTLPixelFormatRG32Uint, packed)};
+        return plane(viewport_surface_role_identities, [&](float across, float up) {
+            const auto name = viewport_identity_packed(std::invoke(identity, across, up));
+            return std::array{name.x, name.y};
+        });
     }
 
-    auto each_pixel(const auto& pixels, auto visit) const -> void {
-        std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) { std::invoke(visit, at % side, at / side, pixels[at]); });
+    auto each_pixel(auto visit, const auto&... pictures) const -> void {
+        const bool matched = ((std::ranges::size(pictures) == size.pixels()) && ...);
+        REQUIRE(matched);
+        std::ranges::for_each(std::views::indices(size.width * size.height), [&](std::uint32_t at) {
+            const auto column = at % size.width;
+            const auto row = at / size.width;
+            CAPTURE(column, row);
+            std::invoke(visit, x(column), -x(row), pictures[at]...);
+        });
     }
 
     // --- [BODIES]
 
-    auto body(const test::meshes::Solid& solid, viewport_fill fill = viewport_fill_solid) const -> Placed_body {
-        const auto positions = stage.buffer(solid.positions);
-        const auto triangles = stage.buffer(solid.triangles);
-        return {
-            .row =
-                {.positions = positions.gpuAddress,
-                    .triangles = triangles.gpuAddress,
-                    .x = {.x = 1, .y = 0, .z = 0},
-                    .y = {.x = 0, .y = 1, .z = 0},
-                    .z = {.x = 0, .y = 0, .z = 1},
-                    .object = 1U,
-                    .material = 1U,
-                    .cut_material = cut_material,
-                    .fill = fill,
-                    .count = static_cast<std::uint32_t>(solid.triangles.size() / 3U)},
-            .reached = {positions, triangles}
+    auto body(const test::meshes::Solid& mesh, viewport_fill fill = viewport_fill_solid) const -> Placed_body {
+        const auto positions = buffer(mesh.positions);
+        const auto triangles = buffer(mesh.triangles);
+        const auto count = static_cast<std::uint32_t>(mesh.triangles.size() / 3U);
+        const viewport_body row{
+            .positions = positions.gpuAddress,
+            .triangles = triangles.gpuAddress,
+            .x = {.x = 1, .y = 0, .z = 0},
+            .y = {.x = 0, .y = 1, .z = 0},
+            .z = {.x = 0, .y = 0, .z = 1},
+            .object = 1U,
+            .material = 1U,
+            .cut_material = cut_material,
+            .fill = fill,
+            .count = count
         };
+        return {.table = buffer(std::array{row}), .triangles = count, .reached = {positions, triangles}};
     }
 };
 

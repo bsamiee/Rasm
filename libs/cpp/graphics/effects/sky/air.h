@@ -347,8 +347,7 @@ static inline auto sky_direction(const float2 uv, const float horizon) -> float3
 }
 
 static inline auto sky_light(const metal::texture2d<float> table, const float3 heading, const constant effect_sky_medium& medium, const constant effect_sky_sight& sight) -> float4 {
-    constexpr metal::sampler around(metal::coord::normalized, metal::s_address::repeat, metal::t_address::clamp_to_edge, metal::filter::linear);
-    return Air_phases::along(heading, medium, sight).aureole(medium, sight) * table.sample(around, sky_coordinate(heading, horizon_angle(sight.altitude, medium)));
+    return Air_phases::along(heading, medium, sight).aureole(medium, sight) * table.sample(panorama_linear, sky_coordinate(heading, horizon_angle(sight.altitude, medium)));
 }
 
 // --- [MARCH]
@@ -473,7 +472,7 @@ struct Atmosphere {
         const auto crossed = [&](const graphics::shading::Traversal<4> held, const float3 point, const Air_sample& here, const float first, const float width) {
             return held.through(
                 {here.extinction - here.scattering, here.scattering}, first, first + 0.5F * width, width, 0.5F, [&](const graphics::shading::Medium<4>, const graphics::shading::Segment<4> segment) {
-                    return segment.attenuated() * lit(point, here.scattering, [&](const uint index, const float3) { return here.toward[int(index)]; });
+                    return segment.integral * lit(point, here.scattering, [&](const uint index, const float3) { return here.toward[int(index)]; });
                 });
         };
         const graphics::shading::Transported<4> seen =

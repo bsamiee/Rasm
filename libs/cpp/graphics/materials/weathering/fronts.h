@@ -215,8 +215,8 @@ struct Front_ground {
     auto away(const Dual<2> x, const Dual<2> y, const int size) const -> Dual<2> { return max(length(counted() * Dual_vector<2, 2>{{{x, y}}}) * metal::ldexp(1.0F, size), FLT_EPSILON); }
 
     auto footprint() const -> Dual<2> {
-        const auto steps = counted() * Dual_vector<2, 2>{{{along.without_unresolved_variance(), across.without_unresolved_variance()}}};
-        return max(length(gradient(steps[0])), length(gradient(steps[1])));
+        const auto steps = counted() * Dual_vector<2, 2>{{{along, across}}};
+        return max(steps[0].resolved_span(), steps[1].resolved_span());
     }
 
     auto named(const int4 site) const -> int4 { return int4(lattice.wrapped(site.xy, site.w), site.zw); }
@@ -295,12 +295,12 @@ struct Front_ground {
 
 static inline auto height_over(const Surface_state& held, const float foot) -> Dual<2> {
     const auto& around = held.surroundings;
-    const float3 gravity = surface_axes(held.site) * (around.facing * float3(1.0F, 1.0F, -1.0F));
+    const float3 gravity = held.gravity();
     return {around.contact_height < FLT_MAX ? around.contact_height : foot - metal::dot(held.site.point, gravity), -held.site.differential(gravity)};
 }
 
 inline auto material_round_body::around(const Surface_state& held) const -> Around {
-    const float3 up = surface_axes(held.site) * (held.surroundings.facing * float3(-1.0F, -1.0F, 1.0F));
+    const float3 up = -held.gravity();
     const float3 out = held.site.point - float3(axis);
     const float3 level = out - up * metal::dot(out, up);
     const float3 first = graphics::shading::orthogonal_tangent(up);
@@ -353,7 +353,7 @@ inline auto material_preference::operator()(const Surface_state& held, const Dua
     const Dual<2> border = min(max(held.edge, -held.pieces.wall().distance.field()), 0.0F);
     const Dual<2> near = bordering(held, -border, reach, held.gap.value);
     const Dual<2> flowing = length(around.runoff[0].field(), around.runoff[1].field());
-    const Dual<2> hidden = 1.0F - around.visibility.field() * held.local_visibility;
+    const Dual<2> hidden = 1.0F - held.sky_visibility();
     const float cornered = metal::exp(-safe_div(held.corner_distance, reach, INFINITY));
     const Dual<2> exposure =
         metal::dot(float2(bend.x, metal::max(bend.y, cornered)), float2(edge, pit)) + shade * hidden + runoff * (metal::min(rain_met(held), 2.0F) - 1.0F - expm1(flowing * -closeness));

@@ -58,7 +58,7 @@ struct Sea_waves {
         const float2 wave = sea_wave(at, sea_side, size);
         const float turns = ahead.z / math_tau;
         const float half_turns = 2.0F * (period_product(turns, time.x) + period_product(turns, time.y));
-        const float2 phase(metal::cospi(half_turns), metal::sinpi(half_turns));
+        const float2 phase = bearing_pi(half_turns);
         const float2 running = complex_product(conjugate(phase), ahead.xy);
         const float2 returning = complex_product(phase, behind);
         const float2 height = running + returning;

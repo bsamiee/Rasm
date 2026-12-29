@@ -16,7 +16,7 @@ import msgspec
 
 from rasm.bindings.errors import NativeFailure, NativeReason
 from rasm.bindings.listing import installed, NativeType
-from rasm.bindings.metal import Queue
+from rasm.bindings.metal import Queue, Texture
 from rasm.bindings.values import Records
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash, file_hash
@@ -122,6 +122,11 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         return self.queue.failure(error) if isinstance(self.queue, Queue) else {}
 
     # --- [CALLS]
+
+    def texture(self: "NativeLibrary[Queue]", address: int, /, *, keeper: object | None = None) -> Outcome[Texture]:
+        """Reads a texture offered by the library together with its sparse backing, if any."""
+        placement = self.functions.get("scheduling_placement_heap")
+        return self.queue.texture(address, keeper=keeper, pages=None if placement is None else msgspec.convert(placement(address), int | None))
 
     def call(self, name: str, subject: object, /, *arguments: object, **given: object) -> Outcome[None]:
         """Calls a function that answers with a status, whose last argument is added here where it is an error.

@@ -39,23 +39,22 @@ public import SwiftUI
 }
 
 private struct ParticleState: Sendable {
-    private static let kept: [(after: simulation_particles_role, before: simulation_particles_role, drawn: simulation_particle_sprites_role, bytes: @Sendable (Int) -> Int)] = [
-        (.particles, .before, .particles, { count in count * MemoryLayout<simulation_particle>.stride }),
-        (.homes, .homes_before, .homes, { count in count * MemoryLayout<simulation_particle_home>.stride }),
-        (.order, .order_before, .order, { count in (count / 4 + 1) * MemoryLayout<SIMD4<UInt32>>.stride }), (.store, .store_before, .store, { _ in MemoryLayout<simulation_particle_store>.stride })
-    ]
-
-    let store: any MTLBuffer
-    private let buffers: [any MTLBuffer]
+    let before: [simulation_particles_role: Pass.Plan.Resource?]
+    let after: [simulation_particles_role: Pass.Plan.Resource]
+    let drawn: [simulation_particle_sprites_role: Pass.Plan.Resource?]
 
     init(of capacity: Int, by room: (Int, String) throws(RenderingError) -> any MTLBuffer) throws(RenderingError) {
-        buffers = try Self.kept.map { kept throws(RenderingError) in try room(kept.bytes(capacity), "Effects.Particles.\(kept.after.rawValue)") }
-        store = buffers[buffers.count - 1]
+        func allocate<Element>(_ role: simulation_particles_role, _: Element.Type, _ count: Int) throws(RenderingError) -> Pass.Plan.Resource {
+            .buffer(try room(count * MemoryLayout<Element>.stride, "Effects.Particles.\(role.rawValue)"))
+        }
+        let particles = try allocate(.particles, simulation_particle.self, capacity)
+        let homes = try allocate(.homes, simulation_particle_home.self, capacity)
+        let order = try allocate(.order, SIMD4<UInt32>.self, capacity / SIMD4<UInt32>.scalarCount + 1)
+        let store = try allocate(.store, simulation_particle_store.self, 1)
+        before = [.before: particles, .homes_before: homes, .order_before: order, .store_before: store]
+        after = [.particles: particles, .homes: homes, .order: order, .store: store]
+        drawn = [.particles: particles, .homes: homes, .order: order, .store: store]
     }
-
-    var before: [simulation_particles_role: Pass.Plan.Resource?] { Dictionary(uniqueKeysWithValues: zip(Self.kept, buffers).map { kept, buffer in (kept.before, .buffer(buffer)) }) }
-    var after: [simulation_particles_role: Pass.Plan.Resource] { Dictionary(uniqueKeysWithValues: zip(Self.kept, buffers).map { kept, buffer in (kept.after, .buffer(buffer)) }) }
-    var drawn: [simulation_particle_sprites_role: Pass.Plan.Resource?] { Dictionary(uniqueKeysWithValues: zip(Self.kept, buffers).map { kept, buffer in (kept.drawn, .buffer(buffer)) }) }
 }
 
 private struct ParticleDesign: Sendable {
@@ -230,14 +229,9 @@ extension ParticleSystem {
     ) throws(RenderingError) {
         let drawing = try design.sprites(of: state, seen: sight, at: moment, on: picture.device)
         let sprites = try graph.encode(drawing)[simulation_particle_sprites_role.sprites]
-        var painting = effect_sprites.standard
-        (painting.capacity, painting.view) = (UInt32(design.capacity), sight.view)
-        (painting.focus, painting.bokeh) = (focus ?? .init(), bokeh)
-        painting.order = looks.contains(where: \.covers) ? .middle : .none
-        let reading: [effect_sprites_role: Pass.Plan.Resource?] = [
-            .count: .buffer(state.store), .sprites: sprites, .scene: light.map { light in .texture(light) }, .pictures: sheet.map { sheet in .texture(sheet) }
-        ]
-        try graph.encode(Pass.Plan(unsafe effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
+        try graph.draw(
+            sprites: sprites, count: state.after[.store], capacity: UInt32(design.capacity), covers: looks.contains(where: \.covers), into: picture, view: sight.view, focus: focus, bokeh: bokeh,
+            over: light, showing: sheet)
     }
 
     func drawn(after seconds: Double, across bounds: SIMD2<Float>, over light: any MTLTexture, in context: EffectContext, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
@@ -335,6 +329,19 @@ extension ParticleSystem {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension PassGraph {
+    mutating func draw(
+        sprites: Pass.Plan.Resource?, count: Pass.Plan.Resource?, capacity: UInt32, covers: Bool, into picture: any MTLTexture, view: shading_camera_view, focus: imaging_lens_focus? = nil,
+        bokeh: effect_bokeh = .init(), over light: (any MTLTexture)? = nil, showing sheet: (any MTLTexture)? = nil
+    ) throws(RenderingError) {
+        var painting = effect_sprites.standard
+        (painting.capacity, painting.view, painting.order) = (capacity, view, covers ? .middle : .none)
+        (painting.focus, painting.bokeh) = (focus ?? .init(), bokeh)
+        let reading: [effect_sprites_role: Pass.Plan.Resource?] = [.count: count, .sprites: sprites, .scene: light.map { light in .texture(light) }, .pictures: sheet.map { sheet in .texture(sheet) }]
+        try encode(Pass.Plan(unsafe effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
+    }
+}
 
 extension shading_camera_view {
     static func flat(over picture: any MTLTexture, spanning box: SIMD3<Float>? = nil) -> Self {

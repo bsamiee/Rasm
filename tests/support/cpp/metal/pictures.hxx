@@ -5,13 +5,14 @@
 #import <Metal/Metal.h>
 
 #include <algorithm>
-#include <bit>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -19,6 +20,8 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.h"
@@ -31,66 +34,49 @@ namespace test::metal {
 
 class Picture_run {
 public:
-    Picture_run(graphics_session& session [[clang::lifetimebound]],
-        id<MTLDevice> _Nonnull device,
-        std::span<const std::byte> block [[clang::lifetimebound]],
-        std::vector<vector_view> views,
-        std::uint32_t width,
-        std::uint32_t height)
-        : session_{std::addressof(session)},
-          device_{device},
-          block_{block},
-          drawing_{[device newBufferWithBytes:block.data() length:block.size() options:MTLResourceStorageModeShared]},
-          views_{std::move(views)},
-          width_{width},
-          height_{height} {
-        resources_[vector_picture_role_drawing].object = drawing_;
+    Picture_run(
+        graphics_session& session [[clang::lifetimebound]], id<MTLDevice> _Nonnull device, std::span<const std::byte> block, std::vector<vector_view> views, std::uint32_t width, std::uint32_t height)
+        : session_{std::addressof(session)}, device_{device}, views_{std::move(views)}, width_{width}, height_{height} {
+        resources_[vector_picture_role_drawing] = [device newBufferWithBytes:block.data() length:block.size() options:MTLResourceStorageModeShared];
     }
 
     auto forget() -> void {
-        counts_.clear();
+        counts_ = nil;
         release();
     }
 
-    auto draw(vector_picture_role role, id<MTLTexture> _Nonnull target) -> std::expected<void, std::string> { return filled(role, target); }
+    auto draw(vector_picture_role role, id<MTLResource> _Nullable target) -> std::expected<void, std::string> {
+        constexpr auto most_asks = 8U;
+        const bool ready = resources_[vector_picture_role_drawing] != nil && target != nil && (role != vector_picture_role_hits || resources_[vector_picture_role_points] != nil);
+        const auto next = [&](unsigned left) -> std::expected<std::optional<unsigned>, std::string> {
+            return left == 0U ? std::unexpected{std::string{"the counts never settled"}} : ask(role).transform([left](bool counting) { return counting ? std::optional{left - 1U} : std::nullopt; });
+        };
+        resources_[role] = target;
+        const auto result = ready ? data::outcomes::iterate(most_asks, next).transform([](unsigned) static {}) : std::expected<void, std::string>{std::unexpect, "missing picture buffer"};
+        resources_[role] = nil;
+        return result;
+    }
 
     auto hits(std::span<const packed_float2> points, std::uint32_t hit_count, float reach) -> std::expected<std::vector<vector_hit>, std::string> {
         const auto rows = points.size() * hit_count;
         const id<MTLBuffer> answers = [device_ newBufferWithLength:rows * sizeof(vector_hit) options:MTLResourceStorageModeShared];
         query_ = {.view = 0U, .point_count = static_cast<std::uint32_t>(points.size()), .hit_count = hit_count, .reach = reach};
-        points_ = [device_ newBufferWithBytes:points.data() length:points.size_bytes() options:MTLResourceStorageModeShared];
-        resources_[vector_picture_role_points].object = points_;
-        return filled(vector_picture_role_hits, answers).transform([&] {
+        resources_[vector_picture_role_points] = [device_ newBufferWithBytes:points.data() length:points.size_bytes() options:MTLResourceStorageModeShared];
+        return draw(vector_picture_role_hits, answers).transform([&] {
             const auto held = data::outcomes::borrowed(static_cast<const vector_hit*>(answers.contents), rows);
             return std::vector(held.begin(), held.end());
         });
     }
 
 private:
-    auto filled(vector_picture_role role, id<MTLResource> _Nullable target) -> std::expected<void, std::string> {
-        constexpr auto most_asks = 8;
-        resources_[role].object = target;
-        const bool ready = drawing_ != nil && target != nil && (role != vector_picture_role_hits || points_ != nil);
-        auto outcome = ready ? std::expected<bool, std::string>{true} : std::unexpected{std::string{"missing picture buffer"}};
-        std::ranges::for_each(std::views::indices(most_asks) | std::views::take_while([&](int) { return outcome.value_or(false); }), [&](int) { outcome = ask(role); });
-        resources_[role].object = nil;
-        return outcome.and_then([](bool counting) static -> std::expected<void, std::string> {
-            return counting ? std::expected<void, std::string>{std::unexpected{"the counts never settled"}} : std::expected<void, std::string>{};
-        });
-    }
-
-    auto release() -> void {
-        std::ranges::fill(std::span{resources_}.subspan(vector_picture_role_counts), graphics_resource{});
-        kept_.clear();
-    }
+    auto release() -> void { std::ranges::fill(std::span{resources_}.subspan(vector_picture_role_levels), nil); }
 
     auto ask(vector_picture_role role) -> std::expected<bool, std::string> {
-        const auto bit = [](std::size_t at) static { return std::uint64_t{1} << at; };
-        const auto given = [&](std::size_t at) { return at != role && at != vector_picture_role_counts && resources_[at].object != nil; };
+        const auto bit = [](std::size_t at) static { return graphics::scheduling::role_mask(at); };
+        const auto given = [&](std::size_t at) { return at != role && at != vector_picture_role_counts && resources_[at] != nil; };
         const auto held = std::ranges::fold_left(std::views::indices(resources_.size()) | std::views::filter(given) | std::views::transform(bit), std::uint64_t{}, std::bit_or{});
-        const vector_viewing viewing{
-            .drawing = block_.data(), .views = views_.data(), .view_count = views_.size(), .counts = counts_.empty() ? nullptr : counts_.data(), .counts_size = counts_.size(), .query = query_
-        };
+        const auto drawing = static_cast<id<MTLBuffer>>(resources_[vector_picture_role_drawing]);
+        const vector_viewing viewing{.drawing = drawing.contents, .views = views_.data(), .view_count = views_.size(), .counts = counts_.contents, .counts_size = counts_.length, .query = query_};
         const scheduling_request request{.width = width_, .height = height_, .held = held, .wanted = bit(role)};
         scheduling_refusal refusal{};
         const auto size = vector_picture_plan(&viewing, &request, nullptr, 0U, &refusal);
@@ -104,35 +90,34 @@ private:
         const auto stated = data::outcomes::borrowed(plan.resources, plan.resource_count);
         const auto found =
             std::ranges::find_if(stated, [](const scheduling_resource& resource) static { return resource.source == scheduling_source_caller && resource.role == vector_picture_role_counts; });
-        const bool counting = found != stated.end();
-        const id<MTLBuffer> read = counting ? [device_ newBufferWithLength:found->bytes options:MTLResourceStorageModeShared] : nil;
-        std::ranges::for_each(std::views::repeat(this, counting ? 1 : 0), &Picture_run::release);
-        resources_[vector_picture_role_counts].object = read;
-        const auto supplied = resources_;
+        const auto counts = data::outcomes::borrowed(found, stated.end()).transform([&](const scheduling_resource& resource) {
+            release();
+            return [device_ newBufferWithLength:resource.bytes options:MTLResourceStorageModeShared];
+        });
+        std::array<graphics_resource, roles> supplied{};
+        std::ranges::transform(resources_, supplied.begin(), [](id<MTLResource> resource) static { return graphics_resource{.object = resource}; });
+        supplied[vector_picture_role_counts].object = counts.value_or(nil);
         const graphics_operation operation{
-            .planner = graphics::scheduling::planner_of<vector_picture_plan>, .record = &viewing, .request = request, .resources = resources_.data(), .resource_count = resources_.size()
+            .planner = graphics::scheduling::planner_of<vector_picture_plan>, .record = &viewing, .request = request, .resources = supplied.data(), .resource_count = supplied.size()
         };
-        const auto status = counting && read == nil ? scheduling_status_out_of_memory : graphics_session_run(session_, &operation, 1U, nullptr, nullptr);
-        std::ranges::for_each(std::views::indices(resources_.size()) | std::views::filter([&](std::size_t at) { return resources_[at].object != supplied[at].object; }),
-            [&](std::size_t at) { kept_.push_back(CFBridgingRelease((__bridge CFTypeRef)resources_[at].object)); });
-        std::ranges::for_each(std::views::repeat(read, read != nil ? 1 : 0),
-            [&](id<MTLBuffer> _Nonnull buffer) { counts_.assign_range(data::outcomes::borrowed(static_cast<const std::byte*>(buffer.contents), buffer.length)); });
-        resources_[vector_picture_role_counts].object = nil;
-        return status == scheduling_status_done ? std::expected<bool, std::string>{counting} : std::unexpected{std::format("the run ended with status {}", std::to_underlying(status))};
+        const auto status = counts && *counts == nil ? scheduling_status_out_of_memory : graphics_session_run(session_, &operation, 1U, nullptr, nullptr);
+        const auto changed = [&](std::size_t at) { return at != vector_picture_role_counts && resources_[at] != supplied[at].object; };
+        std::ranges::for_each(std::views::indices(roles) | std::views::filter(changed), [&](std::size_t at) { resources_[at] = CFBridgingRelease((__bridge CFTypeRef)supplied[at].object); });
+        return data::outcomes::require(status == scheduling_status_done, [status] { return std::unexpected{std::format("the run ended with status {}", std::to_underlying(status))}; }).transform([&] {
+            counts_ = counts.value_or(counts_);
+            return counts.has_value();
+        });
     }
 
+    static constexpr auto roles = vector_picture_role_ramps + 1UZ;
     graphics_session* _Nonnull session_;
     id<MTLDevice> _Nonnull device_;
-    std::span<const std::byte> block_;
-    id<MTLBuffer> _Nullable drawing_;
-    id<MTLBuffer> _Nullable points_{};
+    id<MTLBuffer> _Nullable counts_{};
     std::vector<vector_view> views_;
     std::uint32_t width_;
     std::uint32_t height_;
     vector_query query_{};
-    std::vector<id> kept_{};
-    std::vector<graphics_resource> resources_ = std::vector<graphics_resource>(vector_picture_role_ramps + 1UZ);
-    std::vector<std::byte> counts_{};
+    std::array<id<MTLResource>, roles> resources_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

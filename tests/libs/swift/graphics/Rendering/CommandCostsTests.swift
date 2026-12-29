@@ -6,15 +6,13 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct SimulatedGPU {
-    private var costs = CommandCosts()
-
-    mutating func run(_ works: ArraySlice<CommandCosts.Work>, costing cost: (CommandCosts.Work) -> TimeInterval) -> [Range<Int>] {
+extension CommandCosts {
+    fileprivate mutating func run(_ works: ArraySlice<Work>, costing cost: (Work) -> TimeInterval) -> [Range<Int>] {
         switch works.isEmpty {
         case true: return []
         case false:
-            let command = works.prefix(costs.count(of: works, within: 0.008))
-            costs.record(command, in: command.reduce(0) { total, work in total + cost(work) })
+            let command = works.prefix(count(of: works, within: 0.008))
+            record(command, in: command.reduce(0) { total, work in total + cost(work) })
             return [command.indices] + run(works[command.endIndex...], costing: cost)
         }
     }
@@ -29,13 +27,13 @@ struct CommandCostsTests {
     private static func milliseconds(_ cost: Double) -> (CommandCosts.Work) -> TimeInterval { { work in cost / 1_000 * work.amount / photograph } }
 
     @Test func sendsAPassNobodyMeasuredInACommandOfItsOwn() {
-        var gpu = SimulatedGPU()
+        var gpu = CommandCosts()
         let commands = gpu.run((0..<3).map { CommandCosts.Work(.pass("\($0)")) }[...]) { _ in 0.000_1 }
         #expect(commands == [0..<1, 1..<2, 2..<3])
     }
 
     @Test(arguments: [(0.1, 40), (1.5, 5), (3, 2), (7.9, 1), (30, 1)]) func fillsEachCommandUpToItsPace(_ cost: Double, _ most: Int) {
-        var gpu = SimulatedGPU()
+        var gpu = CommandCosts()
         _ = gpu.run(Self.blurs, costing: Self.milliseconds(cost))
         let commands = gpu.run(Self.blurs, costing: Self.milliseconds(cost))
         expectNoDifference(commands.flatMap(\.self), Array(Self.blurs.indices))
@@ -51,8 +49,9 @@ struct CommandCostsTests {
                 case 0: return nil
                 case let left:
                     let groups = max((1...left).prefix { groups in state.costs.permits(part(of: groups), within: pace) }.count, 1)
-                    let seconds = part(of: groups).amount * nanoseconds * 1e-9
-                    state.costs.record([part(of: groups)], in: seconds)
+                    let work = part(of: groups)
+                    let seconds = work.amount * nanoseconds * 1e-9
+                    state.costs.record([work], in: seconds)
                     state.groups -= groups
                     return seconds
                 }
@@ -64,7 +63,7 @@ struct CommandCostsTests {
     }
 
     @Test func measuresAPassAgainOnceItIsMuchLarger() {
-        var gpu = SimulatedGPU()
+        var gpu = CommandCosts()
         let (thumbnail, full) = (CommandCosts.Work(.pass("blur"), 1_000), CommandCosts.Work(.pass("blur"), photograph))
         _ = gpu.run([thumbnail], costing: Self.milliseconds(1))
         let commands = gpu.run([thumbnail, full, full], costing: Self.milliseconds(1))
@@ -72,13 +71,10 @@ struct CommandCostsTests {
     }
 
     @Test func cutsShorterAfterOneCommandThatTookLongerAndFillsUpAgainOnceItIsFast() {
-        var gpu = SimulatedGPU()
-        _ = gpu.run(Self.blurs, costing: Self.milliseconds(1.5))
-        let slowed = gpu.run(Self.blurs, costing: Self.milliseconds(6))
-        _ = gpu.run(Self.blurs, costing: Self.milliseconds(1.5))
-        let recovered = gpu.run(Self.blurs, costing: Self.milliseconds(1.5))
-        expectNoDifference(slowed.map(\.count), [5] + Array(repeating: 1, count: 35))
-        expectNoDifference(recovered.map(\.count), Array(repeating: 5, count: 8))
+        var gpu = CommandCosts()
+        let commands = [1.5, 6, 1.5, 1.5].map { cost in gpu.run(Self.blurs, costing: Self.milliseconds(cost)) }
+        expectNoDifference(commands[1].map(\.count), [5] + Array(repeating: 1, count: Self.blurs.count - 5))
+        expectNoDifference(commands[3].map(\.count), Array(repeating: 5, count: Self.blurs.count / 5))
     }
 
     @Test(arguments: [TimeInterval.nan, .infinity, 0, -1]) func aDurationTheGPUDidNotMeasureKeepsTheLengthOfACommand(_ seconds: TimeInterval) {

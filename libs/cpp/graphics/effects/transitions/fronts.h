@@ -52,8 +52,9 @@ struct Front_state {
         return metal::mix(float3(1.0F), front.stain.rgb, front.stain.a * amount) * (1.0F - light * front.emission.a);
     }
 
-    auto marked(const effect_transition_front& front, const float amount, const float grained, const float4 color) const -> float4 {
-        return float4(color.rgb * stained(front, amount) + front.emission.rgb * (light * color.a * metal::mix(1.0F, 2.0F * grained * grained, front.breakup)), color.a);
+    auto marked(const effect_transition_front& front, const float amount, const float grained, const float4 color, const float coverage, const float clear = 0.0F) const -> float4 {
+        const float4 glow = front.emission * (light * coverage);
+        return float4(color.rgb * stained(front, amount) + glow.rgb * metal::mix(1.0F, 2.0F * grained * grained, front.breakup), color.a + glow.a * clear);
     }
 };
 
@@ -245,7 +246,7 @@ struct Front_passage {
             const effect_transition_front& front = scene.fronts[index];
             const float delay = held.lag + front.lag;
             const Front_state now = Front_state::at(front, fronts.times(at.progress) - delay, fronts.footprint, float2(scene.timing.ease));
-            return Held{delay, held.bend + now.light * front.refraction, now.marked(front, metal::max(now.singed, now.changed), fronts.grained[index], held.color)};
+            return Held{delay, held.bend + now.light * front.refraction, now.marked(front, metal::max(now.singed, now.changed), fronts.grained[index], held.color, held.color.a)};
         });
     }
 
@@ -284,7 +285,7 @@ struct Front_passage {
         return dimmed(refracted(pictures.second, uv, steps, true, opening.light * scene.fronts[last].refraction), rim_shade());
     }
 
-    auto marked(const float4 color) const -> float4 { return opening.marked(scene.fronts[last], opening.light, fronts.grained[last], color); }
+    auto marked(const float4 color, const float coverage, const float clear) const -> float4 { return opening.marked(scene.fronts[last], opening.light, fronts.grained[last], color, coverage, clear); }
 
     // --- [RELIEF]
 
@@ -321,7 +322,7 @@ struct Front_passage {
         const float4 body = dimmed(lit(scene, print, normal(seen), seen.toward, seen.sun, seen.sky), seen.shade);
         const float4 opened = open * float4(opening.stained(front, opening.light) * (1.0F - rim_shade()), 1.0F - opening.light * front.emission.a);
         return {
-            .color = opacity * float4(marked(float4(body.rgb * (1.0F - open), body.a)).rgb, print.a * (1.0F - opened.a)),
+            .color = opacity * marked(body * (1.0F - open), print.a, open),
             .passing = 1.0F - opacity * (1.0F - opened - (1.0F - print.a) * (1.0F - open)),
             .beyond = moved(uv, true, opening.light * front.refraction) - uv,
             .left = 1.0F - opacity * open

@@ -6,7 +6,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <optional>
 
 #include "domain.hxx"
@@ -53,15 +52,15 @@ struct Seams {
 
     auto find(std::uint32_t axis, shading_kernel_origin cut) -> void;
 
-    MEANING("One surface of the program over a tile, closed along the cuts it reaches") auto form(const Tile& tile, std::size_t count) -> id<MTLBuffer>;
+    MEANING("One surface over a tile, closed along its cuts. Omit the surface to keep the finished tile") auto form(const Tile& tile, std::optional<std::size_t> surface = std::nullopt)
+        -> id<MTLBuffer> _Nullable;
 
     auto stays(const Program& earlier, std::size_t unchanged) const -> bool;
 
 private:
     auto feather(std::uint32_t axis) const -> float;
-    auto closed(const Tile& tile, std::uint32_t axis) const -> std::optional<Tile>;
-    auto blended(const Tile& tile, std::uint32_t axis, std::uint32_t row, const std::function<id<MTLBuffer>(const Tile&, std::uint32_t)>& make) -> id<MTLBuffer>;
-    auto across(const Tile& tile, std::uint32_t row, std::size_t count) -> id<MTLBuffer>;
+    auto blended(const Tile& tile, std::uint32_t axis, std::uint32_t row, const auto& make) -> id<MTLBuffer> _Nullable;
+    auto across(const Tile& tile, std::uint32_t row, std::optional<std::size_t> surface) -> id<MTLBuffer> _Nullable;
 };
 
 }

@@ -1,4 +1,4 @@
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -10,12 +10,15 @@ import { expect } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const COMPILER = fileURLToPath(import.meta.resolve('@rasm/compilation/metal/compile'));
-const test = Workspace.it;
+
+const it = Workspace.it.extend('compiler', ({ workspace }) => {
+    const at = (path: string) => join(workspace.root, path);
+    return { at, read: (path: string) => readFileSync(at(path), 'utf-8'), run: (args: readonly string[], env?: NodeJS.ProcessEnv) => workspace.run(execPath, [COMPILER, ...args], { env: { XDG_CACHE_HOME: at('.cache'), ...env } }) };
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test('passes empty operands to the compiler and drops stray empty words', async ({ workspace }) => {
-    const output = join(workspace.root, 'shader.air');
+it('passes empty operands to the compiler and drops stray empty words', async ({ workspace, compiler }) => {
     const options = ['-I', '', '-DDEBUG', '-Xclang', '', '-D', '', '-U', '', '-O2'];
     workspace.write({ 'shader.metal': '' }).commands({
         xcrun: `
@@ -23,12 +26,12 @@ shift 3
 printf '%s\\n' "$@" > "$(printf '%s\\n' "$@" | tail -n 1)"
 `,
     });
-    await workspace.run(execPath, [COMPILER, 'test-toolchain', workspace.root, '', join(workspace.root, 'shader.metal'), output, '', ...options], { env: { XDG_CACHE_HOME: join(workspace.root, '.cache') } });
+    await compiler.run(['test-toolchain', workspace.root, '', compiler.at('shader.metal'), compiler.at('shader.air'), '', ...options]);
 
-    expect(readFileSync(output, 'utf-8').split('\n').slice(0, options.length)).toStrictEqual(options);
+    expect(compiler.read('shader.air').split('\n').slice(0, options.length)).toStrictEqual(options);
 });
 
-test('relinks for changed AIR, configuration or flags and retries a failed link without replacing the last output', async ({ workspace }) => {
+it('relinks for changed AIR, configuration or flags and retries a failed link without replacing the last output', async ({ workspace, compiler }) => {
     workspace.write({ 'first.air': 'air-one\n', 'second.air': 'air-two\n', 'link.cfg': '-O1\n' }).commands({
         xcrun: `
 shift 3
@@ -43,51 +46,23 @@ for arg in "$@"; do
 done > "$(printf '%s\\n' "$@" | tail -n 1)"
 `,
     });
-    const output = join(workspace.root, 'out/library.metallib');
-    const flags = ['-mmacosx-version-min=27.0', '--config', 'link.cfg'];
-    const link = (options: readonly string[], env: NodeJS.ProcessEnv = {}) =>
-        workspace.run(execPath, [COMPILER, '--link', 'test-toolchain', workspace.root, output, ...options, '--', join(workspace.root, 'first.air'), join(workspace.root, 'second.air')], { env: { XDG_CACHE_HOME: join(workspace.root, '.cache'), ...env } });
-    const library = () => readFileSync(output, 'utf-8');
-    const calls = () => readFileSync(join(workspace.root, 'links.log'), 'utf-8').trim().split('\n').length;
+    const output = 'out/library.metallib';
+    const state = () => ({ library: compiler.read(output), calls: compiler.read('links.log').trim().split('\n').length });
+    const link = async (edit: Parameters<Workspace['write']>[0], extra: readonly string[] = [], env?: NodeJS.ProcessEnv) => {
+        workspace.write(edit);
+        await compiler.run(['--link', 'test-toolchain', workspace.root, compiler.at(output), '-mmacosx-version-min=27.0', '--config', 'link.cfg', ...extra, '--', compiler.at('first.air'), compiler.at('second.air')], env);
+        return state();
+    };
+    const expected = (calls: number, options: string, second = 'air-two-edited') => ({ calls, library: `-mmacosx-version-min=27.0\n--config\n${options}\nair-one\n${second}\n` });
+    const cold = expected(1, '-O1', 'air-two');
+    const recorded = expected(4, '-O2\n-frecord-sources');
 
-    await link([...flags, '']);
-    const cold = library();
-
-    expect(cold).toBe('-mmacosx-version-min=27.0\n--config\n-O1\nair-one\nair-two\n');
-
-    rmSync(output);
-    await link(flags);
-
-    expect(library()).toBe(cold);
-    expect(calls()).toBe(1);
-
-    workspace.write({ 'second.air': 'air-two-edited\n' });
-    await link(flags);
-    const edited = library();
-
-    expect(edited).toBe(cold.replace('air-two', 'air-two-edited'));
-    expect(calls()).toBe(2);
-
-    workspace.write({ 'link.cfg': '-O2\n' });
-    await link(flags);
-
-    expect(library()).toBe(edited.replace('-O1', '-O2'));
-    expect(calls()).toBe(3);
-
-    await link([...flags, '-frecord-sources']);
-    const debug = library();
-
-    expect(debug).toContain('-frecord-sources');
-    expect(calls()).toBe(4);
-
-    const unoptimized = [...flags, '-O0'];
-
-    await expect(link(unoptimized, { FAIL_LINK: '1' })).rejects.toSatisfy(matchError(Schema.Struct({ reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(1) }), stderr: Schema.String.check(Schema.isPattern(/transient link failure/v)) })));
-    expect(library()).toBe(debug);
-    expect(calls()).toBe(5);
-
-    await link(unoptimized);
-
-    expect(library()).toContain('-O0');
-    expect(calls()).toBe(6);
+    await expect(link({}, [''])).resolves.toStrictEqual(cold);
+    await expect(link({ [output]: null })).resolves.toStrictEqual(cold);
+    await expect(link({ 'second.air': 'air-two-edited\n' })).resolves.toStrictEqual(expected(2, '-O1'));
+    await expect(link({ 'link.cfg': '-O2\n' })).resolves.toStrictEqual(expected(3, '-O2'));
+    await expect(link({}, ['-frecord-sources'])).resolves.toStrictEqual(recorded);
+    await expect(link({}, ['-O0'], { FAIL_LINK: '1' })).rejects.toSatisfy(matchError(Schema.Struct({ reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(1) }), stderr: Schema.String.check(Schema.isPattern(/transient link failure/v)) })));
+    expect(state()).toStrictEqual({ ...recorded, calls: 5 });
+    await expect(link({}, ['-O0'])).resolves.toStrictEqual(expected(6, '-O2\n-O0'));
 });

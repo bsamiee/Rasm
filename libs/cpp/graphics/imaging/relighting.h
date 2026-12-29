@@ -68,6 +68,21 @@ static_assert(sizeof(imaging_relighting_lamp) == 128U && alignof(imaging_relight
 static_assert(sizeof(imaging_relighting) == 224U && alignof(imaging_relighting) == 4U && __builtin_offsetof(imaging_relighting, level) == 160U);
 static_assert(sizeof(imaging_present_light) == 12U && alignof(imaging_present_light) == 4U);
 
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+namespace graphics::imaging {
+
+struct Light_estimate {
+    shading_camera_depth depth;
+    imaging_present_light comparison;
+    uint32_t spacing;
+    float discontinuity;
+};
+
+static_assert(sizeof(Light_estimate) == 36U && alignof(Light_estimate) == 4U);
+
+}
+#endif
+
 #ifndef __METAL_VERSION__
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_relighting_role : uint32_t {
@@ -128,16 +143,31 @@ static inline auto same_substance(const float3 first, const float3 second, const
 
 // --- [SURFACES]
 
-template <typename Depth>
-[[gnu::always_inline]] static inline auto depth_normal(const Depth depth, const shading_camera_view view, const uint2 pixel, const uint2 extent, const float3 facing) -> float3 {
-    const auto place = [&](const int2 at) {
-        const float meters = metal::all(at >= 0 && at < int2(extent)) ? depth(uint2(at)) : INFINITY;
-        return metal::isfinite(meters) ? float4(world_point(view, graphics::shading::sample_position(uint2(at)), meters), 1.0F) : float4(0.0F);
-    };
-    const float3 center = place(int2(pixel)).xyz;
-    const auto step = [&](const int2 way) { return safe_normalize(graphics::shading::surface_delta(place, pixel, center, way)); };
-    const float3 crossed = safe_normalize(metal::cross(step(int2(0, 1)), step(int2(1, 0))));
-    return metal::all(crossed == 0.0F) ? facing : metal::faceforward(-crossed, facing, crossed);
-}
+struct Depth_neighbors {
+    float2 before;
+    float2 after;
+
+    static auto of(const metal::texture2d<float, metal::access::read> depth, const shading_camera_depth coding, const uint2 pixel) -> Depth_neighbors {
+        const auto at = [&](const int2 step) {
+            const uint2 place = uint2(int2(pixel) + step);
+            return metal::all(place < texture_extent(depth)) ? coding(depth.read(place).r) : INFINITY;
+        };
+        return {float2(at(int2(-1, 0)), at(int2(0, -1))), float2(at(int2(1, 0)), at(int2(0, 1)))};
+    }
+
+    auto gap(const float center, const uint2 extent) const -> float {
+        const float2 nearest = metal::select(metal::min(metal::abs(before - center), metal::abs(after - center)), float2(0.0F), extent == 1U);
+        return metal::max(nearest.x, nearest.y);
+    }
+
+    [[gnu::always_inline]] auto normal(const shading_camera_view& view, const uint2 pixel, const float center, const float3 facing) const -> float3 {
+        const float2 at = graphics::shading::sample_position(pixel);
+        const auto place = [&](const float2 point, const float meters) { return metal::isfinite(meters) ? float4(world_point(view, point, meters), 1.0F) : float4(0.0F); };
+        const float3 own = place(at, center).xyz;
+        const auto step = [&](const float2 way, const uint axis) { return safe_normalize(graphics::shading::surface_delta(place(at + way, after[axis]), place(at - way, before[axis]), own)); };
+        const float3 crossed = safe_normalize(metal::cross(step(float2(0.0F, 1.0F), 1U), step(float2(1.0F, 0.0F), 0U)));
+        return metal::all(crossed == 0.0F) ? facing : metal::faceforward(-crossed, facing, crossed);
+    }
+};
 
 #endif

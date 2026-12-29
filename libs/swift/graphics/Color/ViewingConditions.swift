@@ -68,18 +68,18 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         let surround: Double
 
         init(white: PerceptualColor, adapting: Double, background: Double, surround: Double, adaptation: Adaptation) {
-            let (degree, impact, induction): (Double, Double, Double) =
+            let (induction, impact): (Double, Double) =
                 switch surround {
-                case 0: (0.8, 0.525, 0.8)
-                case ..<0.2: (0.9, 0.59, 0.9)
-                default: (1, 0.69, 1)
+                case 0: (0.8, 0.525)
+                case ..<0.2: (0.9, 0.59)
+                default: (1, 0.69)
                 }
             let stimulus = white.xyz * 100
             let cones = cat16 * stimulus
             let discount: Double =
                 switch adaptation {
                 case .discounted: 1
-                case .partial: min(max(degree * (1 - exp((-adapting - 42) / 92) / 3.6), 0), 1)
+                case .partial: min(max(induction * (1 - exp((-adapting - 42) / 92) / 3.6), 0), 1)
                 }
             let decay = pow(1 / (5 * adapting + 1), 4)
             luminance = decay * adapting + 0.1 * (1 - decay) * (1 - decay) * cbrt(5 * adapting)
@@ -192,31 +192,27 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         let radians = degrees * .pi / 180
         let axis = SIMD2(cos(radians), sin(radians))
         let achromatic = response.achromaticWhite * signedPower(relative, 1 / response.exponent)
-        let magnitude: Double =
-            switch model {
-            case .cam16:
-                {
-                    let root = relative.squareRoot()
-                    let strength: Double =
-                        switch chroma {
-                        case .chroma(let value): value / root
-                        case .colorfulness(let value): value / (luminance * root)
-                        case .saturation(let value): value * value * response.brightnessWhite / (2500 * response.surround)
-                        }
-                    let t = signedPower(strength / response.chroma, 10.0 / 9)
-                    return 23 * (achromatic + 0.305) * t / (23 * response.hueFactor(radians) + t * simd_dot(axis, SIMD2(11, 108)))
-                }()
-            case .hellwig2022:
-                {
-                    let colorfulness: Double =
-                        switch chroma {
-                        case .chroma(let value): value * response.achromaticWhite / 35
-                        case .colorfulness(let value): value
-                        case .saturation(let value): value * relative * response.achromaticWhite / (50 * response.surround)
-                        }
-                    return colorfulness / response.eccentricity(radians)
-                }()
-            }
+        let magnitude: Double
+        switch model {
+        case .cam16:
+            let root = relative.squareRoot()
+            let strength: Double =
+                switch chroma {
+                case .chroma(let value): value / root
+                case .colorfulness(let value): value / (luminance * root)
+                case .saturation(let value): value * value * response.brightnessWhite / (2500 * response.surround)
+                }
+            let t = signedPower(strength / response.chroma, 10.0 / 9)
+            magnitude = 23 * (achromatic + 0.305) * t / (23 * response.hueFactor(radians) + t * simd_dot(axis, SIMD2(11, 108)))
+        case .hellwig2022:
+            let colorfulness: Double =
+                switch chroma {
+                case .chroma(let value): value * response.achromaticWhite / 35
+                case .colorfulness(let value): value
+                case .saturation(let value): value * relative * response.achromaticWhite / (50 * response.surround)
+                }
+            magnitude = colorfulness / response.eccentricity(radians)
+        }
         let cones = opponentToResponse * SIMD3(achromatic, magnitude * axis.x, magnitude * axis.y) / 1403
         return relative > 0 ? PerceptualColor(xyz: cat16Inverse * (Response.expand(cones, luminance: response.luminance) / response.gain) / 100) : .black
     }
@@ -268,8 +264,8 @@ private func quadrature(of hue: Double) -> Double {
     let angle = hue <= uniqueHues[0].angle ? hue + 360 : hue
     let index = min(uniqueHues.lastIndex { unique in unique.angle < angle } ?? 0, uniqueHues.count - 2)
     let (lower, upper) = (uniqueHues[index], uniqueHues[index + 1])
-    let travelled = (angle - lower.angle) / lower.eccentricity
-    return 100 * (Double(index) + travelled / (travelled + (upper.angle - angle) / upper.eccentricity))
+    let distances = SIMD2(angle - lower.angle, upper.angle - angle) / SIMD2(lower.eccentricity, upper.eccentricity)
+    return 100 * (Double(index) + distances.x / distances.sum())
 }
 
 private func angle(ofQuadrature quadrature: Double) -> Double {
@@ -277,5 +273,6 @@ private func angle(ofQuadrature quadrature: Double) -> Double {
     let index = min(Int(turns), uniqueHues.count - 2)
     let (lower, upper) = (uniqueHues[index], uniqueHues[index + 1])
     let share = turns - Double(index)
-    return (share * (upper.eccentricity * lower.angle - lower.eccentricity * upper.angle) - lower.angle * upper.eccentricity) / (share * (upper.eccentricity - lower.eccentricity) - upper.eccentricity)
+    let weights = SIMD2((1 - share) * upper.eccentricity, share * lower.eccentricity)
+    return simd_dot(weights, SIMD2(lower.angle, upper.angle)) / weights.sum()
 }

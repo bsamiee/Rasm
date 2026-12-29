@@ -100,7 +100,10 @@ typedef struct SUBJECT(pattern) material_zone {
 #ifdef __METAL_VERSION__
     auto struck() const -> bool { return curve.count == 0U && haunch > 0.0F; }
 
-    auto sides() const -> uint { return span <= 0.0F ? 0U : struck() ? 4U : curve.count - metal::min(curve.count, closed != 0U ? 0U : 1U); }
+    static auto sides_of(const material_zone& area) -> uint {
+        const uint count = area.curve.count;
+        return area.span <= 0.0F ? 0U : count == 0U && area.haunch > 0.0F ? 4U : count - uint(count != 0U && area.closed == 0U);
+    }
 
     auto corner(const uint index) const -> float3 {
         const auto stated = [&] { return float3(float2(curve.first[index % curve.count].place), curve.first[index % curve.count].bulge); };
@@ -224,29 +227,38 @@ struct Zone_rings {
         const uint ring, const float share) const -> float {
         const float height = float(zone.rings.first[ring].courses) * pitch.y;
         const auto leveled = [&] {
-            const Curve_station at = zone.bedded(zone.station(share * length));
-            const float2 up = rotation(zone.turn) * float2(0.0F, 1.0F);
-            return (height - float(ring == 0U) * metal::dot(at.place - float2(zone.place), up)) / metal::dot(at.outward, up);
+            const Curve_station place = zone.bedded(zone.station(share * length));
+            const float2 up = rotation(zone.turn)[1];
+            return (height - float(ring == 0U) * metal::dot(place.place - float2(zone.place), up)) / metal::dot(place.outward, up);
         };
         return zone.aim > 0.0F ? leveled() : height;
     }
 
-    MEANING("Thickness of the first rings together at a place along the soffit") template <typename Along>
-    auto built(const uint rings, const Along along) const -> Along {
-        using metal::abs, metal::max, metal::min;
-        const Along share = abs(min(max(along * safe_div(2.0F, length), 0.0F), 2.0F) - 1.0F);
-        const float2 ends = fold(Steps<field_rows_limit>(rings), float2(0.0F), [&](const uint index, const float2 held) {
-            const material_ring own = zone.rings.first[index];
-            const bool counted = own.crown <= 0.0F && own.courses > 0U;
-            const float crown = counted ? coursed(index, 0.5F) : own.crown > 0.0F ? own.crown : pitch.x;
-            return held + float2(crown, own.springing > 0.0F ? own.springing : counted ? coursed(index, 0.0F) : crown);
-        });
-        return share * (ends.y - ends.x) + ends.x;
+    auto depth(const uint index) const -> float2 {
+        const material_ring own = zone.rings.first[index];
+        const bool counted = own.crown <= 0.0F && own.courses > 0U;
+        const float crown = counted ? coursed(index, 0.5F) : own.crown > 0.0F ? own.crown : pitch.x;
+        return float2(crown, own.springing > 0.0F ? own.springing : counted ? coursed(index, 0.0F) : crown);
     }
 
-    auto voussoirs(const uint index, const float turned) const -> uint {
+    auto ends(const uint rings) const -> float2 {
+        return fold(Steps<field_rows_limit>(rings), float2(0.0F), [&](const uint index, const float2 held) { return held + depth(index); });
+    }
+
+    MEANING("Thickness between crown and springing at a place along the soffit") template <typename Along>
+    auto at(const float2 span, const Along along) const -> Along {
+        using metal::abs, metal::max, metal::min;
+        return abs(min(max(along * safe_div(2.0F, length), 0.0F), 2.0F) - 1.0F) * (span.y - span.x) + span.x;
+    }
+
+    auto heights(const uint ring) const -> metal::float2x2 {
+        const float2 lower = ends(ring);
+        return {lower, lower + depth(ring)};
+    }
+
+    auto voussoirs(const uint index, const float turned, const metal::float2x2 span) const -> uint {
         const material_ring own = zone.rings.first[index];
-        const float halfway = 0.5F * (built(index, 0.5F * length) + built(index + 1U, 0.5F * length));
+        const float halfway = 0.5F * (at(span[0], 0.5F * length) + at(span[1], 0.5F * length));
         const float middle = zone.aim > 0.0F ? length * (1.0F + halfway / (zone.aim * zone.span)) : length - turned * halfway;
         const float width = own.unit > 0.0F ? own.unit : pitch.y;
         const uint count = own.voussoirs > 0U ? own.voussoirs : 2U * Steps<2047U>(metal::rint(0.5F * (middle / width - 1.0F))).count + 1U;
@@ -286,23 +298,22 @@ struct Zone_rings {
         return int3(2 * int(voussoir) + 1 - int(count), int(apart + ring + 4096U * spanned(ring, voussoir, brick).x), material_leaf_voussoir);
     }
 
-    auto brick(const uint ring, const uint index, const uint count, const uint number, const metal::float2x2 stated) const -> Unit_wedge {
+    auto brick(const uint ring, const uint index, const uint count, const uint number, const metal::float2x2 span, const metal::float2x2 stated) const -> Unit_wedge {
         const float2 along = length * float2(float(index), float(index + 1U)) / float(count);
         const float2 through = float2(spanned(ring, index, number)) / float(headers(ring));
-        const auto heights = [&](const float share) {
-            return float2(metal::mix(built(ring, along.x), built(ring + 1U, along.x), share), metal::mix(built(ring, along.y), built(ring + 1U, along.y), share));
-        };
+        const float2 lower = at(span[0], along);
+        const float2 upper = at(span[1], along);
         const Curve_station from = zone.station(along.x);
         const Curve_station to = zone.station(along.y);
         const float turned = metal::precise::atan2(wedge(from.outward, to.outward), metal::dot(from.outward, to.outward));
-        const auto bed = [&](const Curve_station at, const float run) {
-            const float2 across = rotation(zone.turn) * float2(1.0F, 0.0F);
-            const float slope = metal::dot(across, at.outward);
-            const float level = zone.rings.first[ring].level;
+        const float2 across = bearing(zone.turn);
+        const float level = zone.rings.first[ring].level;
+        const auto bed = [&](const Curve_station place, const float run) {
+            const float slope = metal::dot(across, place.outward);
             const bool flat = zone.closed == 0U && level > 0.0F && metal::min(run, length - run) <= level * length && metal::abs(slope) > 0x1p-12F;
-            return flat ? Curve_station{at.place, across / slope} : zone.bedded(at);
+            return flat ? Curve_station{place.place, across / slope} : zone.bedded(place);
         };
-        return Unit_wedge::between(bed(from, along.x), bed(to, along.y), heights(through.x), heights(through.y), turned, stated);
+        return Unit_wedge::between(bed(from, along.x), bed(to, along.y), metal::mix(lower, upper, through.x), metal::mix(lower, upper, through.y), turned, stated);
     }
 };
 
@@ -312,8 +323,7 @@ struct Zone_rings {
 
 MEANING("A place in a frame turned about the face of its wall, as a piece has one, which ends at its edges and closes on no tile") static inline auto turned_by(
     const metal::float2x2 frame, const Surface_location& at) -> Surface_location {
-    const Surface_location turned = metal::float3x3(float3(frame[0], 0.0F), float3(frame[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at;
-    return with<&Surface_location::sides>(turned, metal::array<metal::packed_float3, 2>{});
+    return with<&Surface_location::sides>(frame * at, metal::array<metal::packed_float3, 2>{});
 }
 
 inline auto material_zone::framed(const Surface_location& wall) const -> Surface_location { return turned_by(metal::transpose(rotation(turn)), wall.shifted(float3(-float2(place), 0.0F))); }
@@ -330,7 +340,7 @@ inline auto material_zone::placed(const Surface_location& at) const -> Curve_pla
     };
 
     const Surface_location local = framed(at);
-    const uint count = sides();
+    const uint count = sides_of(*this);
     const auto traced = [&](const uint index, const Nearest held) __attribute__((always_inline)) {
         const float3 next = corner(index + 1U);
         const float2 chord = next.xy - held.last.xy;
@@ -396,7 +406,7 @@ inline auto material_zone::station(const float along) const -> Curve_station {
     };
 
     const auto passed = [&](const uint, const Walk held) { return Walk{held.side + 1U, held.left - held.run, side_length(held.side + 1U)}; };
-    const Walk found = fold(Steps<field_rows_limit>(metal::max(sides(), 1U) - 1U), Walk{0U, along, side_length(0U)}, passed, [](const Walk held) { return held.left > held.run; });
+    const Walk found = fold(Steps<field_rows_limit>(metal::max(sides_of(*this), 1U) - 1U), Walk{0U, along, side_length(0U)}, passed, [](const Walk held) { return held.left > held.run; });
     return along_side(found.side, safe_div(found.left, found.run));
 }
 
@@ -407,15 +417,17 @@ inline auto material_zone::bedded(const Curve_station at) const -> Curve_station
 
 [[gnu::always_inline]] inline auto material_zone::homed(const float2 near, const float2 period, const float2 pitch) const -> Placed_zone {
     const uint2 count = copies();
+    const uint segments = sides_of(*this);
     const auto wider = [&](const uint index, const float4 held) {
         const float2 at = along_side(index / 2U, 0.5F * float(index % 2U)).place;
         return float4(metal::min(held.xy, at), metal::max(held.zw, at));
     };
     const auto moved = [&]() __attribute__((always_inline)) -> Placed_zone {
-        const float2 last = along_side(sides() - 1U, 1.0F).place;
-        const float4 soffit = fold(Steps<field_rows_limit>(2U * sides()), float4(last, last), wider);
-        const float2 down = rotation(turn) * float2(0.0F, -jamb);
-        const float reach = metal::max(Zone_rings{*this, pitch, 1.0F}.built(rings.count, 0.5F), Zone_rings{*this, pitch, 1.0F}.built(rings.count, 0.0F));
+        const float2 last = along_side(segments - 1U, 1.0F).place;
+        const float4 soffit = fold(Steps<field_rows_limit>(2U * segments), float4(last, last), wider);
+        const float2 down = -jamb * rotation(turn)[1];
+        const float2 thick = Zone_rings{*this, pitch, 1.0F}.ends(rings.count);
+        const float reach = metal::max(thick.x, thick.y);
         const float4 box(soffit.xy + metal::min(down, 0.0F) - reach, soffit.zw + metal::max(down, 0.0F) + reach);
         const float2 beyond = float2(step) * float2(count - 1U);
         const float4 all(box.xy + metal::min(beyond, 0.0F), box.zw + metal::max(beyond, 0.0F));
@@ -424,7 +436,7 @@ inline auto material_zone::bedded(const Curve_station at) const -> Curve_station
         const float2 number = metal::rint(safe_div(near - shift - 0.5F * (box.xy + box.zw), float2(step)));
         return {with<&material_zone::place>(*this, metal::packed_float2(float2(place) + shift)), uint2(metal::clamp(number, float2(0.0F), float2(count - 1U)))};
     };
-    return sides() > 0U && (metal::any(period > 0.0F) || metal::any(count > 1U)) ? moved() : Placed_zone{*this, uint2(0U)};
+    return segments > 0U && (metal::any(period > 0.0F) || metal::any(count > 1U)) ? moved() : Placed_zone{*this, uint2(0U)};
 }
 
 [[gnu::always_inline]] inline auto material_zone::cut(const Surface_location& wall, const float2 pitch) const -> Zone_cut {
@@ -436,7 +448,7 @@ inline auto material_zone::bedded(const Curve_station at) const -> Curve_station
         const float target = aim_along * span;
         const auto aimed = [&] {
             const Dual<2> foot = target + (across - target) * depth / max(above + depth, 0.5F * depth);
-            const float2 way = rotation(turn) * float2(1.0F, 0.0F);
+            const float2 way = bearing(turn);
             const Dual_vector<3, 2> springing{{{foot * way.x + place[0], foot * way.y + place[1], Dual<2>()}}};
             return with<&Curve_place::along>(placed(wall), placed(Surface_location::of(springing, wall.outward)).along);
         };
@@ -448,9 +460,9 @@ inline auto material_zone::bedded(const Curve_station at) const -> Curve_station
             return side * (across - target) * lean.x - (above + depth) * lean.y;
         };
         const Dual<2> past = closed != 0U ? Dual<2>(-INFINITY) : aim > 0.0F ? max(beyond(-1.0F), beyond(1.0F)) : max(-at.along, at.along - at.length);
-        const Dual<2> band = max(max(at.outward - laid.built(rings.count, at.along), -at.outward), past);
+        const Dual<2> band = max(max(at.outward - laid.at(laid.ends(rings.count), at.along), -at.outward), past);
         const Dual<2> stop = limit(wall);
-        const Dual<2> aperture = jamb <= 0.0F || sides() == 0U ? Dual<2>(INFINITY) : closed != 0U ? under : max(under, -above - jamb);
+        const Dual<2> aperture = jamb <= 0.0F || sides_of(*this) == 0U ? Dual<2>(INFINITY) : closed != 0U ? under : max(under, -above - jamb);
         return {at, laid, max(band, stop), max(aperture, stop), stop};
     });
 }

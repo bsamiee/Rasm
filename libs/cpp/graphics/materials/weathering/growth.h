@@ -170,7 +170,7 @@ typedef struct ROLE(wear, 0.5F) material_community {
 
     MEANING("The covers that reached a place, the first ahead") auto claimed(const Surface_state& held) const -> metal::array<Claim, Heap::layers>;
 
-    MEANING("Ground each of them keeps against the others") static auto parted(const metal::array<Claim, Heap::layers> claims) -> metal::array<material_cover::Territory, Heap::layers>;
+    MEANING("Ground each of them keeps against the others") static auto parted(const metal::array<Claim, Heap::layers>& claims) -> metal::array<material_cover::Territory, Heap::layers>;
 #endif
     MARKS
 } material_community;
@@ -241,12 +241,8 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of absorption between stems") USUAL(0.0F, 0.5F);
     material_holdfasts holdfasts MEANING("What stays behind where the stems above a cut were torn from the wall");
 #ifdef __METAL_VERSION__
-    struct Remains {
-        Dual<2> attached;
-        Dual<2> torn;
-    };
-
-    auto pulled(const Surface_state& held) const -> Remains;
+    template <bool Torn>
+    auto pulled(const Surface_state& held) const -> Dual<2>;
 #endif
     MARKS
 } material_vines;
@@ -429,7 +425,7 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
     return by_reference<true>([&]() __attribute__((always_inline)) -> Arrival {
         constexpr float faded = 8.0F;
         const auto& around = held.surroundings;
-        const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, rain_left(held));
+        const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), held.sky_visibility(), rain_left(held));
         const Front front = fronts(held, metal::min(years.age, held.age) - late, 0.0F, vigor);
         const material_lobes::Margin body = lobes(front, branch(fronts.seed, 7U));
         return {
@@ -513,9 +509,8 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
         const Deposit seen = whole.worn(held.surroundings.worn);
         const float exposed = metal::saturate(safe_div(seen.depth.value, thickness));
         const float young = tufted ? exposed * metal::saturate(safe_div(seen.depth.value - even.depth.value + growth.value, shoots.depth + skin.layer.mound)) : 0.0F;
-        const material_deposit living_tone = young > 0.0F ? matter.hemmed(matter.fresh, young) : matter;
-        const float margin_share = hem > 0.0F ? shape_coverage(min(body.inside, territory.seam) - hem, hem).value : 0.0F;
-        const material_deposit toned = (hem > 0.0F ? living_tone.hemmed(margin, margin_share) : living_tone).parted(skin.seen);
+        const material_deposit living = young > 0.0F ? matter.hemmed(matter.fresh, young) : matter;
+        const material_deposit toned = (hem > 0.0F ? living.hemmed(margin, shape_coverage(min(body.inside, territory.seam) - hem, hem).value) : living).parted(skin.seen);
         const Dual<2> lifted = body.rise * area * left * built * safe_div(seen.depth.value, whole.depth.value);
         const Surface_state etched = etching > 0.0F && arrival.fed ? held.raised(min(since, fallen_by()) * area * -etching) : held;
         const Surface_state beside = stained(etched, matter, arrival.beyond * (1.0F - area) * territory.share * stain);
@@ -535,7 +530,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
 
 [[gnu::always_inline]] inline auto material_community::claimed(const Surface_state& held) const -> metal::array<Claim, Heap::layers> {
     return by_reference([&]() __attribute__((always_inline)) -> metal::array<Claim, Heap::layers> {
-        return fold(Steps<field_rows_limit>(covers.count), metal::array<Claim, Heap::layers>{}, [&](const uint index, const metal::array<Claim, Heap::layers> before) __attribute__((always_inline)) {
+        return fold(Steps<field_rows_limit>(covers.count), metal::array<Claim, Heap::layers>{}, [&](const uint index, const auto& before) __attribute__((always_inline)) {
             const material_cover cover = covers.first[index];
             const material_cover::Arrival arrival = cover.arrived(held, years);
             const Dual<2> since = arrival.since;
@@ -546,17 +541,17 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
                 index,
                 cover.bites(arrival) && since.value > 0.0F
             };
-            return arrival.seen ? Heap::laid(before, next, [&](const Claim own) { return own.years.value >= next.years.value; }) : before;
+            return arrival.seen ? Heap::laid(before, next, [&](const Claim& own) { return own.years.value >= next.years.value; }) : before;
         });
     });
 }
 
-[[gnu::always_inline]] inline auto material_community::parted(const metal::array<Claim, Heap::layers> claims) -> metal::array<material_cover::Territory, Heap::layers> {
+[[gnu::always_inline]] inline auto material_community::parted(const metal::array<Claim, Heap::layers>& claims) -> metal::array<material_cover::Territory, Heap::layers> {
     return by_reference([&]() __attribute__((always_inline)) -> metal::array<material_cover::Territory, Heap::layers> {
         return collected<Heap::layers>([&](const uint index) {
-            const Claim own = claims[index];
+            const auto& own = claims[index];
             return fold(Steps<Heap::layers>(), material_cover::Territory{}, [&](const uint other, const material_cover::Territory left) {
-                const Claim rival = claims[other];
+                const auto& rival = claims[other];
                 const auto shared = [&]() -> material_cover::Territory {
                     const Dual<2> sooner = own.years - rival.years;
                     return {left.share * (1.0F - rival.living * positive_share(-sooner)), min(left.seam, sooner * safe_div(1.0F, own.slowness + rival.slowness, 1.0F / FLT_EPSILON))};
@@ -571,13 +566,14 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
     const auto bitten = [&]() __attribute__((always_inline)) -> Surface_loss {
         const auto claims = claimed(held);
         const auto grounds = parted(claims);
-        return fold(Steps<Heap::layers>(covers.count), Surface_loss(0.0F, 0.0F), [&](const uint index, const Surface_loss before) __attribute__((always_inline)) {
-            const material_cover cover = covers.first[claims[index].cover];
+        return fold(Steps<Heap::layers>(covers.count), Surface_loss(0.0F, 0.0F), [&](const uint index, const Surface_loss& before) __attribute__((always_inline)) {
+            const auto& own = claims[index];
             const auto deeper = [&]() __attribute__((always_inline)) -> Surface_loss {
+                const material_cover cover = covers.first[own.cover];
                 const Surface_loss next = cover.eaten(cover.arrived(held, years), grounds[index].share);
                 return {before.depth + next.depth, metal::min(before.coverage + (next.depth.value > 0.0F ? next.coverage : 0.0F), 1.0F)};
             };
-            return cover.etching > 0.0F && claims[index].stands() && grounds[index].share.value > 0.0F ? deeper() : before;
+            return own.stands() && covers.first[own.cover].etching > 0.0F && grounds[index].share.value > 0.0F ? deeper() : before;
         });
     };
     const bool bites = fold(Steps<field_rows_limit>(covers.count), false, [&](const uint index, const bool before) { return before || covers.first[index].etching > 0.0F; });
@@ -590,7 +586,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
     const auto grounds = parted(claims);
     const auto part = [&](const uint index) { return claims[index].bites ? taken.on() : taken.off(); };
     return fold(Steps<Heap::layers>(covers.count), held, [&](const uint index, const Surface_state& ground) __attribute__((always_inline)) {
-        const Claim own = claims[index];
+        const auto& own = claims[index];
         const auto grown = [&]() __attribute__((always_inline)) {
             const material_cover cover = covers.first[own.cover];
             const auto exposed = [&](const bool here) {
@@ -696,13 +692,14 @@ template <typename Read>
 
 // --- [HOLDFASTS]
 
-[[gnu::always_inline]] inline auto material_vines::pulled(const Surface_state& held) const -> Remains {
+template <bool Torn>
+[[gnu::always_inline]] inline auto material_vines::pulled(const Surface_state& held) const -> Dual<2> {
     const auto& roots = holdfasts;
-    const auto left = [&]() __attribute__((always_inline)) -> Remains {
+    const auto left = [&]() __attribute__((always_inline)) -> Dual<2> {
         const auto stems = paths.nearest(held, paths.path.tree(), true);
         const float pixel = held.site.footprint();
         const bool padded = roots.pad.y > 0.0F;
-        const auto cluster = [&](const material_vine_paths::Stem& stem) __attribute__((always_inline)) -> Remains {
+        const auto cluster = [&](const material_vine_paths::Stem& stem) __attribute__((always_inline)) -> Dual<2> {
             const float station = metal::floor(stem.climbed.value / roots.spacing);
             const uint key = branch(stem.twig, as_type<uint>(int(station)));
             const float4 draw = unit_draws(key);
@@ -734,23 +731,21 @@ template <typename Read>
             const float area = 0.75F * roots.width * reach + M_PI_F * radius * radius;
             const float filled = metal::saturate(safe_div(area * row, roots.spacing * breadth));
             const float seen = frequency_clamp(pixel / (padded ? metal::max(roots.width, 2.0F * radius) : step));
-            const Dual<2> attached = mix(band * filled, shape_coverage(edge), seen);
-            const Dual<2> tear = draw.w < roots.tearing ? shape_coverage(edge - base_radius) : Dual<2>();
-            const Dual<2> torn = mix(band * (filled * roots.tearing), tear, seen);
-            return row > 0.0F ? Remains{attached, torn} : Remains{};
+            const Dual<2> mark = !Torn || draw.w < roots.tearing ? shape_coverage(Torn ? edge - base_radius : edge) : Dual<2>();
+            return row > 0.0F ? mix(band * (Torn ? filled * roots.tearing : filled), mark, seen) : Dual<2>();
         };
-        return fold(Steps<2U>(), Remains{}, [&](const uint index, const Remains before) __attribute__((always_inline)) -> Remains {
+        return fold(Steps<2U>(), Dual<2>(), [&](const uint index, const Dual<2> before) __attribute__((always_inline)) {
             const auto& stem = stems[index];
-            const Remains marks = stem.present() && stem.climbed.value > paths.stump && stem.outside < roots.length.y + roots.spread + pixel ? cluster(stem) : Remains{};
-            return {max(before.attached, marks.attached), max(before.torn, marks.torn)};
+            const bool near = stem.present() && stem.climbed.value > paths.stump && stem.outside < roots.length.y + roots.spread + pixel;
+            return max(before, near ? cluster(stem) : Dual<2>());
         });
     };
-    return paths.cut > 0.0F && metal::min3(roots.spacing, roots.width, roots.spread) > 0.0F ? left() : Remains{};
+    return paths.cut > 0.0F && metal::min3(roots.spacing, roots.width, roots.spread) > 0.0F ? by_reference<Torn>(left) : Dual<2>();
 }
 
 [[gnu::always_inline]] inline auto material_vines::lost(const Surface_state held) const -> Surface_loss {
     const auto broken = [&]() __attribute__((always_inline)) -> Surface_loss {
-        const Dual<2> torn = pulled(held).torn * shape_coverage(-held.edge);
+        const Dual<2> torn = pulled<true>(held) * shape_coverage(-held.edge);
         return torn.value > 0.0F ? Surface_loss(torn * holdfasts.depth, torn.value) : Surface_loss(0.0F);
     };
     return held.unit.own.element != 0U && metal::abs(held.gap_depth) <= 0.0F && metal::min(holdfasts.tearing, holdfasts.depth) > 0.0F ? broken() : Surface_loss(0.0F);
@@ -763,11 +758,10 @@ inline constexpr constant bool separate_formation<material_vines> = false;
 
 [[gnu::always_inline]] inline auto material_vines::operator()(const Surface_state ground, const Local_loss taken) const -> Surface_state {
     const auto scarred = [&]() __attribute__((always_inline)) {
-        const Remains marks = pulled(ground.raised(taken.depth.without_unresolved_variance()));
-        const Dual<2> mean = max(marks.attached - taken.depth * safe_div(1.0F, holdfasts.depth), 0.0F);
+        const Dual<2> attached = pulled<false>(ground.raised(taken.depth.without_unresolved_variance()));
+        const Dual<2> mean = max(attached - taken.depth * safe_div(1.0F, holdfasts.depth), 0.0F);
         const Dual<2> share = taken.depth.value > 0.0F ? saturate(mean * taken.off()) : mean;
-        const Deposit remains = Deposit{holdfasts.height, paths.cut}.worn(ground.surroundings.worn);
-        return mean.value > 0.0F ? remains.laid(ground, holdfasts.matter, share, mean, ground.constituent + 1U) : ground;
+        return mean.value > 0.0F ? Deposit{holdfasts.height, paths.cut}.worn(ground.surroundings.worn).laid(ground, holdfasts.matter, share, mean, ground.constituent + 1U) : ground;
     };
     const Surface_state held = paths.cut > 0.0F && holdfasts.spacing > 0.0F ? scarred() : ground;
     const auto stems = paths.nearest(held, paths.path.tree());

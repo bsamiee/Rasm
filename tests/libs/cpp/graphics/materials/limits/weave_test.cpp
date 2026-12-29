@@ -20,6 +20,7 @@ using material::made_by;
 
 constexpr std::size_t ends = 400U;
 constexpr std::size_t stripe = 50U;
+constexpr auto color = [](std::size_t end) static { return end / stripe % 2U + 1U; };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,7 +45,7 @@ auto undulating_twill() -> std::string {
         "; from another loom\r\n[wif]\r\nVersion=1.1\n\n[Contents]\nweaving=yes\nWARP=1\nWEFT=true\nTIEUP=on\nTHREADING=yes\nTREADLING=yes\nCOLOR PALETTE=yes\nCOLOR TABLE=yes\nWARP COLORS=yes\n"
         "[WARP COLORS]\n{}[THREADING]\n{}[TIEUP]\n{}[TREADLING]\n{}[COLOR PALETTE]\nEntries=2\nRange=0,255\n[COLOR TABLE]\n1=255,255,255\n2=0,0,255\n"
         "[WEAVING]\nShafts=8\nTreadles=8\n[WARP]\nThreads={}\nColor=1\nUnits=Inches\nSpacing=0.05\nThickness=0.04\n[WEFT]\nThreads=8\nColor=1\nUnits=Decipoints\nSpacing=36\nThickness=28.8\n",
-        lines(ends, [](std::size_t end) static { return end / stripe % 2U + 1U; }),
+        lines(ends, color),
         lines(ends, undulating),
         lines(8U, sinking),
         lines(8U, [](std::size_t pick) static { return pick + 1U; }),
@@ -58,9 +59,8 @@ auto undulating_twill() -> std::string {
 TEST_CASE("a draft of a weaving file changes in one stripe and leaves as a file that weaves the same cloth", "[materials][textiles]") {
     const auto cloth = design_of(undulating_twill());
     constexpr std::array red{1.0, 0.0, 0.0};
-    const std::array edits{material_edit{.place = "formed[0].dyes.color_2.color", .value = red.data(), .count = red.size(), .kind = material_edit_kind_lanes}};
-    const auto changed =
-        made_by<material_design, material_design_destroy>([&](material_design** made, void** error) { return material_design_edit(cloth.get(), edits.data(), edits.size(), made, error); });
+    const material_edit edit{.place = "formed[0].dyes.color_2.color", .value = red.data(), .count = red.size(), .kind = material_edit_kind_lanes};
+    const auto changed = made_by<material_design, material_design_destroy>(material_design_edit, cloth.get(), &edit, 1UZ);
     const auto file = written(*changed);
 
     CHECK(file.contains("Shafts=8\nTreadles=8\nRising Shed=yes\n"));
@@ -69,6 +69,6 @@ TEST_CASE("a draft of a weaving file changes in one stripe and leaves as a file 
     CHECK(file.contains("\n[COLOR TABLE]\n1=999,999,999\n2=999,0,0\n"));
     CHECK(file.contains("\n[TIEUP]\n1=5,6,7,8\n2=1,6,7,8\n"));
     CHECK(file.contains(std::format("\n[THREADING]\n{}", lines(ends, undulating))));
-    CHECK(file.contains(std::format("\n[WARP COLORS]\n{}", lines(ends, [](std::size_t end) static { return end / stripe % 2U + 1U; }))));
+    CHECK(file.contains(std::format("\n[WARP COLORS]\n{}", lines(ends, color))));
     CHECK(written(*design_of(file)) == file);
 }

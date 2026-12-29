@@ -10,6 +10,7 @@
 #include "graphics/shading/numerics/grid.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -93,6 +94,11 @@ static inline auto grid_over(const simulation_domain domain, const Texture field
     return grid_over(domain, int3(Grid::extent(field)));
 }
 
+static inline auto surrounding_step(const uint side) -> int2 {
+    const uint corner = side + uint(side >= 4U);
+    return int2(uint2(corner % 3U, corner / 3U)) - 1;
+}
+
 static inline auto dithered(const float4 value, const uint4 place, const uint turn) -> float4 {
     const float4 magnitude = metal::max(as_type<float4>(as_type<uint4>(value) & as_type<uint>(INFINITY)), float(HALF_MIN));
     const float4 draws = metal::fract(unit_draws(pcg(place)) + golden_sequence(turn));
@@ -107,7 +113,7 @@ static inline auto pictured(const metal::texture3d<float> picture, const Grid gr
     const auto read = [&] {
         const float3 margin = 0.5F / float3(metal::min(uint3(grid.cells), Grid::extent(picture)));
         const float3 share = place / float3(grid.cells);
-        return picture.sample(grid_linear, metal::select(metal::clamp(share, margin, 1.0F - margin), share, grid.joined));
+        return picture.sample(tile_linear, metal::select(metal::clamp(share, margin, 1.0F - margin), share, grid.joined));
     };
     return metal::is_null_texture(picture) ? otherwise : read();
 }

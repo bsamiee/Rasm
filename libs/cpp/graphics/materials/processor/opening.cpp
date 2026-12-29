@@ -121,27 +121,12 @@ auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_sourc
         .transform([&](std::shared_ptr<scheduling::Queue> held) { return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(held))); });
 }
 
-auto Library::stride(const std::string& kernel, NSUInteger slot) -> std::size_t {
-    struct Layout {
-        std::string_view kernel;
-        std::size_t slot;
-        std::size_t size;
-    };
-
-    [[clang::no_destroy]] static const auto layouts = [] {
-        material_layouts sizes{};
-        emulation::Bindings bindings{};
-        bindings.buffers.front() = &sizes;
-        const auto layout = kernel_named("material_layouts_read");
-        const bool read = layout && emulation::run(*layout, bindings);
-        return std::array{
-            Layout{.kernel = "material_placed", .slot = 4U, .size = read ? sizes.surface : 0U},
-            Layout{.kernel = "material_placed", .slot = 7U, .size = read ? sizes.location : 0U},
-            Layout{.kernel = "material_fields", .slot = 4U, .size = read ? sizes.sample : 0U}
-        };
-    }();
-    const auto* const found = std::ranges::find_if(layouts, [&](const Layout& layout) { return layout.kernel == kernel && layout.slot == slot; });
-    return found != layouts.end() ? found->size : 0U;
+auto Library::layouts_of(const scheduling::Queue&) -> material_layouts {
+    material_layouts found{};
+    emulation::Bindings bindings{};
+    bindings.buffers.front() = &found;
+    const auto layout = kernel_named("material_layouts_read");
+    return layout && emulation::dispatch(*layout, bindings, 1U) ? found : material_layouts{};
 }
 
 // --- [TEXTURES]

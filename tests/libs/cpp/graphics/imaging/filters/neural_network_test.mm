@@ -60,37 +60,40 @@ TEST_CASE("A layer equals the network evaluated on the host at every pixel, edge
     const imaging_neural_layer layer{.guides = 1U, .targets = 1U, .weighs = weighs, .width = width, .hidden = hidden, .side = 3U, .slope = 0.25F, .spacing = 2.0F};
     const auto pass = imaging_neural_pass_after(0U, layer);
     REQUIRE(pass.inputs == 64U);
+    const auto side = static_cast<std::int32_t>(layer.side);
+    const auto spacing = static_cast<std::int32_t>(layer.spacing);
+    const auto taps = layer.side * layer.side;
     const auto weights = std::views::indices(std::size_t{imaging_neural_weight_count(pass)}) | std::views::transform([&](std::size_t at) {
         return std::ldexp(steps[(at * 7919U + at / imaging_neural_columns(pass)) % steps.size()], -2 - static_cast<int>(at / imaging_neural_rows % 7U));
     }) | std::ranges::to<std::vector>();
     const auto color = [](std::int32_t x, std::int32_t y) static {
         return std::array{static_cast<float>((x * 5 + y * 3) % 8) / 8.0F, static_cast<float>(x % 3) / 4.0F, static_cast<float>(y % 5) / 8.0F, 1.0F};
     };
-    @autoreleasepool {
-        const Operation_stage stage{std::uint32_t{across}, std::uint32_t{down}};
+    test::metal::with_stage(std::uint32_t{across}, std::uint32_t{down}, [&](const Operation_stage& stage) {
         const auto actual = passed(stage, layer, weights, stage.plane([&](std::uint32_t x, std::uint32_t y) { return color(static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)); }));
-        std::ranges::for_each(std::views::indices(std::int32_t{across * down}), [&](std::int32_t at) {
-            const auto x = at % across;
-            const auto y = at / across;
+        stage.each_pixel(actual, [&](std::uint32_t px, std::uint32_t py, const std::array<float, 4>& pixel) {
+            const auto x = static_cast<std::int32_t>(px);
+            const auto y = static_cast<std::int32_t>(py);
             CAPTURE(x, y);
+            const auto neighbor = [&](std::int32_t center, std::int32_t tap, std::int32_t extent) { return std::clamp(center + (tap - side / 2) * spacing, 0, extent - 1); };
             const auto tapped = [&](std::size_t input) {
-                const auto tap = static_cast<std::int32_t>(input / 4U);
-                return color(std::clamp(x + (tap % 3 - 1) * 2, 0, across - 1), std::clamp(y + (tap / 3 - 1) * 2, 0, down - 1))[input % 4U];
+                const auto tap = static_cast<std::int32_t>(input / pixel.size());
+                return color(neighbor(x, tap % side, across), neighbor(y, tap / side, down))[input % pixel.size()];
             };
-            const auto features = std::views::indices(64UZ) | std::views::transform([&](std::size_t input) {
-                return input < 36U ? tapped(input) : input == 36U ? (static_cast<float>(x) + 0.5F) / across : input == 37U ? (static_cast<float>(y) + 0.5F) / down : 0.0F;
-            }) | std::ranges::to<std::vector>();
+            const auto samples = std::views::indices(taps * pixel.size()) | std::views::transform(tapped);
+            const std::array position{(static_cast<float>(x) + 0.5F) / across, (static_cast<float>(y) + 0.5F) / down};
+            const auto features = std::views::concat(samples, position, std::views::repeat(0.0F, pass.inputs - samples.size() - position.size())) | std::ranges::to<std::vector>();
             const auto result = evaluated(pass, weights, features);
-            const auto shares = result | std::views::take(9) | std::views::transform([](float score) static { return std::exp(score); }) | std::ranges::to<std::vector>();
+            const auto shares = std::span{result}.first(taps) | std::views::transform([](float score) static { return std::exp(score); }) | std::ranges::to<std::vector>();
             const auto total = std::ranges::fold_left(shares, 0.0F, std::plus{});
             const auto expected = [&](std::size_t channel) {
-                const auto summed = std::ranges::fold_left(std::views::indices(shares.size()), 0.0F, [&](float sum, std::size_t tap) { return sum + shares[tap] * tapped(tap * 4U + channel); });
+                const auto summed =
+                    std::ranges::fold_left(std::views::indices(shares.size()), 0.0F, [&](float sum, std::size_t tap) { return sum + shares[tap] * features[tap * pixel.size() + channel]; });
                 return weighs != 0U ? summed / total : result[channel];
             };
-            CHECK_THAT(actual[static_cast<std::size_t>(at)],
-                Catch::Matchers::RangeEquals(std::array{expected(0U), expected(1U), expected(2U), expected(3U)}, test::Tolerance{.absolute = 0.03, .relative = 0.03}));
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{expected(0U), expected(1U), expected(2U), expected(3U)}, test::Tolerance{.absolute = 0.03, .relative = 0.03}));
         });
-    }
+    });
 }
 
 TEST_CASE("A weighed neighborhood averages the finite texels alone when every weight is zero", "[gpu][filters]") {
@@ -99,11 +102,10 @@ TEST_CASE("A weighed neighborhood averages the finite texels alone when every we
     constexpr std::array even{0.25F, 0.5F, 0.75F, 1.0F};
     constexpr imaging_neural_layer layer{.guides = 1U, .targets = 1U, .weighs = 1U, .width = 32U, .hidden = 1U, .side = 3U, .spacing = 1.0F, .kept = 0.5F};
     const std::vector weights(imaging_neural_weight_count(imaging_neural_pass_after(0U, layer)), 0.0F);
-    @autoreleasepool {
-        const Operation_stage stage{8U, 8U};
+    test::metal::with_stage(8U, 8U, [&](const Operation_stage& stage) {
         const auto source = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{x == 3U && y == 4U ? broken : even[0], even[1], even[2], even[3]}; });
         std::ranges::for_each(passed(stage, layer, weights, source), [&](const auto& texel) { CHECK_THAT(texel, Catch::Matchers::RangeEquals(even, test::Tolerance{.absolute = 1e-5})); });
-    }
+    });
 }
 
 }

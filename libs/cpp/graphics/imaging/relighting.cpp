@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <numbers>
@@ -24,7 +23,6 @@ namespace {
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::includes;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -42,7 +40,8 @@ auto estimated(Plan& plan, const imaging_relit_scene& scene, Resource picture, R
     return std::ranges::fold_left(spacings, picture, [&](Resource before, std::uint32_t spacing) {
         return plan.run({.function = "imaging_present_light"},
             spacing == spacings.back() ? finished : plan.picture(scheduling_format_r16_float),
-            {.resources = {before, depth}, .records = {Record{scene.relighting}, Record{scene.present}, Record{spacing}}});
+            {.resources = {before, depth},
+                .records = {Record{Light_estimate{.depth = scene.relighting.view.depth, .comparison = scene.present, .spacing = spacing, .discontinuity = scene.relighting.discontinuity}}}});
     });
 }
 
@@ -59,10 +58,18 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
             const auto picture = plan.supplied(imaging_relighting_role_scene);
             const auto depth = plan.supplied(imaging_relighting_role_depth);
             const auto albedo = plan.supplied(imaging_relighting_role_albedo);
-            const bool reads = scene.relighting.retained < 1.0F || albedo == Resource::none;
+            const auto bounced = plan.supplied(imaging_relighting_role_bounced);
+            const auto shines = [](const imaging_relighting_lamp& lamp) static {
+                const auto [red, green, blue] = lamp.light.radiance;
+                return red > 0.0F || green > 0.0F || blue > 0.0F;
+            };
+            const auto lamps = data::outcomes::borrowed(scene.lamps, scene.relighting.lamps) | std::views::filter(shines) | std::ranges::to<std::vector>();
+            auto lighting = scene.relighting;
+            lighting.lamps = static_cast<std::uint32_t>(lamps.size());
+            const bool illuminates = !lamps.empty() || (lighting.bounce > 0.0F && bounced != Resource::none);
+            const bool reads = lighting.retained < 1.0F || (illuminates && albedo == Resource::none);
             const bool estimates = (asked || reads) && scene.present.taps > 0U && !given;
             const auto light = estimates ? estimated(plan, scene, picture, depth) : plan.supplied(imaging_relighting_role_light);
-            const auto lamps = data::outcomes::borrowed(scene.lamps, scene.relighting.lamps);
             plan.output({.function = "imaging_relight"},
                 as_role(imaging_relighting_role_picture, plan.picture(scheduling_format_any)),
                 {.resources =
@@ -73,8 +80,8 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
                             light,
                             plan.supplied(imaging_relighting_role_hidden),
                             plan.supplied(imaging_relighting_role_open),
-                            plan.supplied(imaging_relighting_role_bounced)},
-                    .records = {Record{scene.relighting}, listed(lamps, imaging_relighting_lamp{})}});
+                            bounced},
+                    .records = {Record{lighting, lamps}}});
             return plan;
         });
 }
@@ -82,7 +89,6 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
 // --- [PICTURES]
 
 auto glow_of(const shading_light_rig_lamp& lamp) -> imaging_rig_glow {
-    constexpr auto matte = 1.2337006F;
     const auto level = std::cos(lamp.elevation);
     const auto across = level * std::sin(lamp.azimuth);
     const auto up = std::sin(lamp.elevation);
@@ -94,12 +100,12 @@ auto glow_of(const shading_light_rig_lamp& lamp) -> imaging_rig_glow {
     const auto [red, green, blue] = shading_gel_color(lamp.temperature, lamp.gel);
     return {
         .center = {aside ? reach / side * across : 0.0F, aside ? reach / side * up : reach},
-        .sharpness = matte / (1.0F + 0.5F * matte * size * size) + matte * lamp.focus,
+        .sharpness = shading_light_matte / (1.0F + 0.5F * shading_light_matte * size * size) + shading_light_matte * lamp.focus,
         .light = {.x = light * red, .y = light * green, .z = light * blue}
     };
 }
 
-auto pictured(const imaging_rig_picture& picture, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_rig_picture& picture, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return sized(request).transform([&] {
         const auto glows = std::views::indices(picture.rig->lamps.count + 1U)
                            | std::views::transform([&](std::uint32_t index) {
@@ -116,19 +122,14 @@ auto pictured(const imaging_rig_picture& picture, const scheduling_request& requ
         rig.sky.gel.color = shading_gel_color(rig.sky.temperature, rig.sky.gel);
         rig.rim.gel.color = shading_gel_color(0.0F, rig.rim.gel);
         Plan plan{request, imaging_relighting_role_picture};
-        plan.output({.function = "imaging_rig_picture"}, as_role(imaging_relighting_role_picture, plan.picture(scheduling_format_any)), {.records = {Record{rig}, listed(glows, imaging_rig_glow{})}});
+        plan.output({.function = "imaging_rig_picture"}, as_role(imaging_relighting_role_picture, plan.picture(scheduling_format_any)), {.records = {Record{rig, glows}}});
         return plan;
     });
 }
 
 }
 
-extern "C" auto imaging_relight_plan(const imaging_relit_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
-}
-
-extern "C" auto imaging_rig_picture_plan(const imaging_rig_picture* picture, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return pictured(*picture, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_relight, imaging_relit_scene, scene)
+SCHEDULING_PLAN(imaging_rig_picture, imaging_rig_picture, picture)
 
 }

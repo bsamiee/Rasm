@@ -16,6 +16,6 @@ struct Matte_pictures {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto fit_coverage(scheduling::Plan& plan, const imaging_foreground& settings, float reaches, const Matte_pictures& pictures, scheduling::Resource coverage) -> void;
+auto fit_coverage(scheduling::Plan& plan, const imaging_foreground& settings, float reach, float window, const Matte_pictures& pictures, scheduling::Resource coverage) -> void;
 
 }

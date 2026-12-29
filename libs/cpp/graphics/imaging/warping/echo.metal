@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "data/parameters/vectors.h"
 #include "echo.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/selection.h"
@@ -9,7 +10,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "maps.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,7 +69,7 @@ auto laid(const thread imaging_echo& echo, const float4 under, const float4 copy
 [[kernel]] void imaging_echo_shown(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     constant imaging_echo& stated [[buffer(0)]],
-    constant imaging_warp_homography& step [[buffer(1)]],
+    constant packed_float3x2& step [[buffer(1)]],
     const device Echo_layer* layers [[buffer(2)]],
     constant uint& count [[buffer(3)]]) {
     const uint2 at = grid_position();
@@ -79,9 +79,10 @@ auto laid(const thread imaging_echo& echo, const float4 under, const float4 copy
     echo.light = metal::any(metal::abs(float3(stated.light)) > 0.0F) ? stated.light : packed_float3(luminance_weights());
     const bool encoded = coded(stated);
     const bool nearest = count > 0U && echo.blend == imaging_echo_blend_nearest;
+    const metal::float3x2 moved = transform(step);
     const Exposure first{nearest ? float4(0.0F) : now, graphics::shading::sample_position(at), 1.0F};
     const Exposure result = fold(Steps<uint(imaging_echo_most_pictures) - 1U>(count), first, [&](const uint index, const Exposure held) {
-        const float2 place = warp_moved(step, Warp_site{held.place, extent}).at;
+        const float2 place = moved * float3(held.place, 1.0F);
         const auto earlier = layers[index].picture;
         const float2 texel = place * (float2(texture_extent(earlier)) / extent);
         const auto light = [&](const float4 kept) { return encoded ? float4(srgb_decoded(kept.rgb), kept.a) : kept; };

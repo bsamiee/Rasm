@@ -4,14 +4,10 @@
 
 #include <array>
 #include <cstdint>
-#include <memory>
 
 #include "bodies.hxx"
 #include "domain.hxx"
 #include "fields.hxx"
-#include "graphics/scheduling/errors.hxx"
-#include "graphics/scheduling/queue.h"
-#include "world.hxx"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,8 +15,8 @@ namespace graphics::simulation {
 
 namespace {
 
-struct Waves {
-    static constexpr std::uint32_t openness = simulation_wave_role_openness;
+struct Waves : Grid_problem<> {
+    static constexpr std::array walls{simulation_wave_role_openness};
     static constexpr bool keeps_raised = true;
 
     static auto given(const simulation_wave_scene& scene) -> std::array<Given, 3> {
@@ -42,7 +38,7 @@ struct Waves {
             {.role = simulation_wave_role_state, .unit = parameter_unit_meter},
             {.role = simulation_wave_role_state, .unit = parameter_unit_meter_per_second, .first = 1U},
             {.role = simulation_wave_role_surface, .first = 1U, .lanes = 3U},
-            {.role = openness, .first = 3U},
+            {.role = simulation_wave_role_openness, .first = 3U},
         }};
     }
 };
@@ -51,26 +47,4 @@ struct Waves {
 
 }
 
-extern "C" struct simulation_waves {
-    graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Waves, simulation_wave_scene, simulation_waves_plan>> held;
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-using graphics::scheduling::reported;
-using graphics::simulation::created;
-
-auto simulation_waves_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_wave_scene* scene, simulation_waves** waves, void** error) noexcept
-    -> scheduling_status {
-    return created(*world, *scene, waves, error, *domain, cell);
-}
-
-auto simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] { return waves->held.edit(*scene); });
-}
-
-auto simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] { return waves->held.read(*frame, quantity, *volume); });
-}
-
-auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { std::default_delete<simulation_waves>{}(waves); }
+SIMULATION_GRID(waves, waves, Waves, simulation_wave_scene, simulation_wave_quantity)

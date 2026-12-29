@@ -6,21 +6,9 @@ namespace metal {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#define FUNCTION_OBJECT(name, symbol, Result) \
-    template <typename T = void> \
-    struct name { \
-        constexpr auto operator()(const T& left, const T& right) const -> Result { return left symbol right; } \
-    }; \
-    template <> \
-    struct name<void> { \
-        constexpr auto operator()(const auto left, const auto right) const { return left symbol right; } \
-    };
-
-FUNCTION_OBJECT(plus, +, T)
-FUNCTION_OBJECT(minus, -, T)
-FUNCTION_OBJECT(multiplies, *, T)
-FUNCTION_OBJECT(divides, /, T)
-
-#undef FUNCTION_OBJECT
+using std::divides;
+using std::minus;
+using std::multiplies;
+using std::plus;
 
 }

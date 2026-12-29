@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <ranges>
 
 #include "graphics/imaging/color/dither.h"
@@ -23,10 +22,8 @@ TEST_CASE("Passed-on errors keep a pale flat tone and never print it as one tile
     dither.rounding.max_code = 1;
     dither.rounding.amount = 1;
     dither.errors = imaging_error_diffusion_floyd_steinberg;
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{width, height};
-        const auto pale = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{level, level, level, 1.0F}; });
-        const auto shown = stage.picture(imaging_dither_plan, dither, imaging_dither_role_picture, {{.role = imaging_dither_role_scene, .object = pale}});
+    test::metal::with_stage(width, height, [&](const test::metal::Operation_stage& stage) {
+        const auto shown = stage.picture(imaging_dither_plan, dither, imaging_dither_role_picture, {{.role = imaging_dither_role_scene, .object = stage.solid(std::array{level, level, level, 1.0F})}});
         const auto dots = [&](std::uint32_t apart) {
             return std::ranges::fold_left(std::views::indices(width * height) | std::views::filter([=](std::uint32_t at) { return at % width + apart < width; }),
                 0.0,
@@ -35,7 +32,7 @@ TEST_CASE("Passed-on errors keep a pale flat tone and never print it as one tile
         const auto alike = std::views::iota(16U, 97U) | std::views::transform([&](std::uint32_t apart) { return dots(apart) / dots(0); });
         CHECK_THAT(dots(0) / (width * height), Catch::Matchers::WithinAbs(double{level}, 0.002));
         CHECK(std::ranges::max(alike) < 0.25);
-    }
+    });
 }
 
 }

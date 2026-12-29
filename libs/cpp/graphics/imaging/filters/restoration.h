@@ -24,7 +24,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { imaging_edge_search_limit = 255U, imaging_noise_most_sizes = 12U };
+enum : uint32_t { imaging_edge_search_limit = 255U, imaging_noise_most_sizes = 12U, imaging_noise_side = 32U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,9 +57,8 @@ typedef struct imaging_defect_search {
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : uint32_t {
     imaging_noise_role_picture MEANING("Picture in linear light, premultiplied"),
-    imaging_noise_role_profile MEANING("The noise as it was measured, in one row that serves any other picture or part with the same noise. Its first texel holds shot in red and read in green where "
-                                       "they were measured here, and one for each size after it, "
-                                       "finest first, the power left there in light in red and in color in green"),
+    imaging_noise_role_profile MEANING("A row reusable across pictures with the same noise. The first texel holds measured or supplied shot in red and read in green. Each following texel holds "
+                                       "light power in red and color power in green, finest size first and zero for sizes beyond the picture"),
     imaging_noise_role_strength MEANING("Times both strengths at each place, in red, at any size. 1 everywhere where nobody supplies it, and 0 leaves a place as it is"),
     imaging_noise_role_quiet
 } imaging_noise_role;

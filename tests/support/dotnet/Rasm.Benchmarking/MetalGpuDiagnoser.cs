@@ -1,11 +1,42 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Threading.Channels;
+using BenchmarkDotNet.Attributes;
 
 namespace Rasm.Benchmarking;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public abstract class MetalBenchmarks<T> where T : class, IDisposable {
+    protected static BenchHost.Metal Host => MetalGpuDiagnoser.Meter.Host;
+    [field: MaybeNull]
+    protected T Resource { get => DigestValidator.Required(field, nameof(Resource)); private set; }
+    [field: MaybeNull]
+    protected EnvIO Scope { get => DigestValidator.Required(field, nameof(Scope)); private set; }
+    protected abstract IO<T> Open { get; }
+    protected virtual void Begin() => Verify();
+    protected abstract void Verify();
+
+    [GlobalSetup]
+    public void Prepare() {
+        Scope = EnvIO.New(token: CancellationToken.None);
+        try {
+            Resource = use(Open).Run(Scope);
+            Begin();
+        } catch {
+            Scope.Dispose();
+            throw;
+        }
+    }
+
+    [GlobalCleanup]
+    public void Finish() {
+        using EnvIO released = Scope;
+        Verify();
+    }
+}
 
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class MetalGpuHandler : IterationHandler<long> {
@@ -47,6 +78,8 @@ internal sealed class MetalGpuMeter(BenchHost.Metal host) {
     private long _failures;
     private long _taken;
 
+    internal BenchHost.Metal Host { get; } = host;
+
     internal long Expected => Interlocked.Read(ref _expected);
 
     internal long Failures => Interlocked.Read(ref _failures);
@@ -69,7 +102,7 @@ internal sealed class MetalGpuMeter(BenchHost.Metal host) {
     internal async ValueTask<(ArraySegment<double> Gpu, ArraySegment<double> Schedule)> CompletedAsync(CancellationToken cancellationToken) {
         long expected = Expected;
         int count = (int)(expected - _taken);
-        using CancellationTokenSource deadline = new(host.CompletionTimeout, host.Clock);
+        using CancellationTokenSource deadline = new(Host.CompletionTimeout, Host.Clock);
         using CancellationTokenSource pending = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
         try {
             double[][] seconds = await Task.WhenAll(TakenAsync(_gpu), TakenAsync(_schedule)).ConfigureAwait(false);

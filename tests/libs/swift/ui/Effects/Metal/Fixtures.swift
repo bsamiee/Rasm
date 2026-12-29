@@ -12,15 +12,20 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+extension MTLDevice {
+    func drawn<Value>(_ texels: Texels<Value>, _ width: Int, _ height: Int, _ draw: (any MTLTexture, inout PassGraph) throws(RenderingError) -> Void) async throws -> Raster<Value> {
+        let output = try self.output(texels, width, height)
+        _ = try await FrameRing(device: self, depth: .double).submit { graph throws(RenderingError) in try draw(output, &graph) }.completion()
+        return try output.raster(texels)
+    }
+}
+
 extension ComputeEffect {
     func drawn<Value>(over source: any MTLTexture, as texels: Texels<Value>, context: EffectContext = .idle, budget: EffectBudget = .full) async throws -> Raster<Value> {
-        let device = source.device
-        let output = try device.output(texels, source.width, source.height)
-        _ = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
-            try encode(
-                EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output, context: context, budget: budget), into: &graph)
-        }.completion()
-        return try output.raster(texels)
+        try await source.device.drawn(texels, source.width, source.height) { output, graph throws(RenderingError) in
+            let textures = EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: source.device))
+            try encode(textures, in: EffectFrame(covering: output, context: context, budget: budget), into: &graph)
+        }
     }
 }
 
@@ -29,11 +34,9 @@ extension RenderedTransition {
         from source: any MTLTexture, to destination: (any MTLTexture)? = nil, at progress: Double, as texels: Texels<Value>,
         pixels: (source: shading_color_pixel?, destination: shading_color_pixel?, output: shading_color_pixel?) = (nil, nil, nil), budget: EffectBudget = .full
     ) async throws -> Raster<Value> {
-        let output = try source.device.output(texels, source.width, source.height)
-        _ = try await FrameRing(device: source.device, depth: .double).submit { graph throws(RenderingError) in
+        try await source.device.drawn(texels, source.width, source.height) { output, graph throws(RenderingError) in
             try encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, in: EffectFrame(covering: output, budget: budget))
-        }.completion()
-        return try output.raster(texels)
+        }
     }
 }
 

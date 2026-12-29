@@ -5,6 +5,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "numerics/iteration.h"
 #else
 #include <stdint.h> // IWYU pragma: export
 #endif
@@ -161,17 +162,18 @@ static inline auto smootherstep(const float edge0, const float edge1, const floa
     return edge0 == edge1 ? float(x >= edge0) : smootherstep(metal::saturate((x - edge0) / (edge1 - edge0)));
 }
 
-template <typename Field>
-[[gnu::always_inline]] static inline auto central_difference(const Field field, const float2 at, const float reach) -> float2 {
-    const float2 step = float2(reach, 0.0F);
-    return float2(field(at + step) - field(at - step), field(at + step.yx) - field(at - step.yx));
+template <int N, typename Field, typename Reach>
+[[gnu::always_inline]] static inline auto central_difference(const Field field, const metal::vec<float, N> at, const Reach reach) -> metal::vec<float, N> {
+    return lanes_of<N, float>([&](const int axis) {
+        const auto step = metal::matrix<float, N, N>(1.0F)[axis] * reach;
+        return field(at + step) - field(at - step);
+    });
 }
 
 // --- [GEOMETRY]
 
 template <typename Height>
-[[gnu::always_inline]] static inline auto height_slope(const Height height) -> float2 {
-    const float own = height(int2(0));
+[[gnu::always_inline]] static inline auto height_slope(const float own, const Height height) -> float2 {
     const auto rise = [&](const int2 step) {
         const float2 change(height(step) - own, own - height(-step));
         const bool2 held = metal::isfinite(change);
@@ -189,6 +191,8 @@ static inline auto bearing(const float angle) -> float2 {
     const float sine = metal::sincos(angle, cosine);
     return float2(cosine, sine);
 }
+
+static inline auto bearing_pi(const float turns) -> float2 { return float2(metal::cospi(turns), metal::sinpi(turns)); }
 
 static inline auto rotation(const float2 turn) -> metal::float2x2 { return metal::float2x2(turn, float2(-turn.y, turn.x)); }
 

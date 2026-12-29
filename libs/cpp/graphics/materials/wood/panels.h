@@ -124,7 +124,7 @@ typedef struct ROLE(substance, 0.5F) material_panel {
     };
     const Dual<2> near = reach.value > from.value ? parted() : Dual<2>();
     const Dual<2> mean = saturate((1.0F - from / usual) * (width / (3.0F * spacing)));
-    const Dual<2> share = mix(mean, near, frequency_clamp(length(gradient(across.without_unresolved_variance())) / spacing));
+    const Dual<2> share = mix(mean, near, frequency_clamp(across.resolved_span() / spacing));
     return {share, share * min(max(reach - from, 0.0F), deepest * width)};
 }
 

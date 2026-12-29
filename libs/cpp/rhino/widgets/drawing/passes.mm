@@ -60,34 +60,42 @@ struct Redraw {
     Animation_request request;
 };
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto shaders_on(Scene& state, id<MTLDevice> device) -> std::expected<std::shared_ptr<Shaders>, values::Rhino_error> {
-    const bool ready = state.shaders && state.shaders->pipelines().device() == device;
-    return ready ? std::expected<std::shared_ptr<Shaders>, values::Rhino_error>{state.shaders} : Shaders::open(device).transform([&state](std::shared_ptr<Shaders> opened) {
-        state.shaders = std::move(opened);
-        return state.shaders;
-    });
-}
-
-}
 
 // --- [LIBRARY]
 
 Shaders::Shaders(id<MTLDevice> device, std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions)
-    : functions_{std::move(functions)}, pipelines_{device} {}
+    : Pass_pipelines{device}, functions_{std::move(functions)} {}
 
-auto Shaders::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Shaders>, values::Rhino_error> {
-    return viewport::library_of(device).and_then([device](id<MTLLibrary> library) {
-        const auto load = [library](Entry entry) {
+auto Shaders::on(Scene& scene, const viewport::Pass& pass) -> std::expected<std::shared_ptr<Shaders>, values::Rhino_error> {
+    const id<MTLDevice> device = pass.encoder.device;
+    auto& held = scene.shaders;
+    const auto open = [&](id<MTLLibrary> library) {
+        MTLFunctionConstantValues* const empty = [MTLFunctionConstantValues new];
+        const auto load = [library, empty](Entry entry) {
             const std::string_view name = magic_enum::enum_name(entry);
             NSString* const symbol = [[NSString alloc] initWithBytes:name.data() length:name.size() encoding:NSASCIIStringEncoding];
-            return symbol != nil ? [library newFunctionWithName:symbol constantValues:[MTLFunctionConstantValues new] error:nil] : nil;
+            return symbol != nil ? [library newFunctionWithName:symbol constantValues:empty error:nil] : nil;
         };
         auto functions = std::apply([&load](auto... entries) { return std::array<id<MTLFunction>, sizeof...(entries)>{load(entries)...}; }, magic_enum::enum_values<Entry>());
         return require(std::ranges::none_of(functions, [](id<MTLFunction> function) static { return function == nil; }), values::Rhino_error::missing).transform([&] {
-            return std::shared_ptr<Shaders>{new Shaders{device, std::move(functions)}};
+            held = std::shared_ptr<Shaders>{new Shaders{device, std::move(functions)}};
         });
+    };
+    const bool ready = held && held->device() == device;
+    return (ready ? all<values::Rhino_error>() : viewport::library_of(device).and_then(open)).transform([&] {
+        auto shaders = held;
+        const auto changed = borrowed(shaders->prepared_ == pass.format ? nullptr : &pass.format);
+        std::ranges::for_each(changed, [&](const viewport::Pass::Format& format) {
+            const std::array stages{
+                shaders->stroke(MTLBlendFactorOneMinusSourceAlpha), shaders->stroke(MTLBlendFactorOneMinusSourceAlpha, true), shaders->burst(), shaders->inset(), shaders->letters()
+            };
+            shaders->prepare(format, stages);
+            shaders->prepared_ = format;
+        });
+        return shaders;
     });
 }
 
@@ -117,24 +125,21 @@ auto Shaders::picture(bool flat, bool sectioned) const -> viewport::Stage {
 // --- [PASSES]
 
 auto draw_shaded(const Draw_pass& target, const std::function<std::expected<void, values::Rhino_error>(Shaders&, const viewport::Pass&)>& draw) -> std::expected<void, values::Rhino_error> {
-    return viewport::draw_in_pass(target.pipeline, [&](const viewport::Pass& pass) {
-        return shaders_on(target.scene, pass.encoder.device).and_then([&](const std::shared_ptr<Shaders>& shaders) {
-            const std::array stages{
-                shaders->stroke(MTLBlendFactorOneMinusSourceAlpha), shaders->stroke(MTLBlendFactorOneMinusSourceAlpha, true), shaders->burst(), shaders->inset(), shaders->letters()
-            };
-            shaders->pipelines().prepare(pass.format, stages);
-            return draw(*shaders, pass);
-        });
-    });
+    return viewport::draw_in_pass(
+        target.pipeline, [&](const viewport::Pass& pass) { return Shaders::on(target.scene, pass).and_then([&](const std::shared_ptr<Shaders>& shaders) { return draw(*shaders, pass); }); });
 }
 
-auto shared_texture(id<MTLDevice> device, MTLPixelFormat format, NSUInteger width, NSUInteger height) -> id<MTLTexture> {
+auto shared_texture(id<MTLDevice> device, MTLPixelFormat format, NSUInteger width, NSUInteger height, NSUInteger stride, std::span<const std::byte> bytes) -> id<MTLTexture> {
     return graphics::scheduling::texture({.device = device}, {.format = format, .extent = MTLSizeMake(width, height, 1U), .usage = MTLTextureUsageShaderRead}, MTLResourceStorageModeShared)
+        .transform([&](id<MTLTexture> texture) {
+            [texture replaceRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U withBytes:bytes.data() bytesPerRow:stride];
+            return texture;
+        })
         .value_or(nil);
 }
 
-auto draw_surface(id<MTLRenderCommandEncoder> encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error> {
-    return viewport::bind_bytes(encoder, std::as_bytes(vertices), MTLRenderStageVertex, 0U).transform([&] { [encoder drawPrimitives:type vertexStart:0U vertexCount:vertices.size()]; });
+auto draw_surface(const viewport::Pass& pass, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error> {
+    return pass.bind(std::as_bytes(vertices), MTLRenderStageVertex, 0U).transform([&] { [pass.encoder drawPrimitives:type vertexStart:0U vertexCount:vertices.size()]; });
 }
 
 // --- [SHADER_VALUES]

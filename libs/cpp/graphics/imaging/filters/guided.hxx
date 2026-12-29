@@ -1,5 +1,8 @@
 #pragma once
 
+#include <optional>
+
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "guided.h"
 
@@ -15,6 +18,6 @@ struct Guided_pictures {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto guided_sums(scheduling::Plan& plan, const imaging_guided_filter& filter, const Guided_pictures& pictures) -> scheduling::Resource;
+auto guided(scheduling::Plan& plan, const imaging_guided_filter& filter, const Guided_pictures& pictures, std::optional<scheduling_resource> output = {}) -> scheduling::Resource;
 
 }

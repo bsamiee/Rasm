@@ -57,11 +57,29 @@ struct Glints {
         return flakes.coarse > 0.0F ? metal::mix(fine, flashed(1U, distribution, half_vector, radius), flakes.coarse) : fine;
     }
 
+    template <int N, typename Corner>
+    static auto simplex(const metal::vec<float, N> part, const Corner corner) -> float {
+        const auto cuts = [&] {
+            if constexpr (N == 3) {
+                return float3(metal::max3(part.x, part.y, part.z), metal::median3(part.x, part.y, part.z), metal::min3(part.x, part.y, part.z));
+            } else {
+                const float2 upper = metal::max(part.xy, part.zw);
+                const float2 lower = metal::min(part.xy, part.zw);
+                const float2 middle(metal::min(upper.x, upper.y), metal::max(lower.x, lower.y));
+                return float4(metal::max(upper.x, upper.y), metal::max(middle.x, middle.y), metal::min(middle.x, middle.y), metal::min(lower.x, lower.y));
+            }
+        }();
+        const float initial = cuts.x < 1.0F ? corner(metal::vec<uint, N>(0U), 1.0F - cuts.x) : 0.0F;
+        return fold(Steps<uint(N)>(), initial, [&](const uint index, const float sum) {
+            const float share = cuts[index] - (index + 1U < uint(N) ? cuts[index + 1U] : 0.0F);
+            return share > 0.0F ? sum + corner(metal::vec<uint, N>(part >= cuts[index]), share) : sum;
+        });
+    }
+
     [[gnu::noinline]] auto flashed(const uint kind, const float distribution, const float3 half_vector, const float radius) const -> float {
         const float area = metal::abs(wedge(footprint[0], footprint[1]));
-        const float roughness = flakes.roughness[kind];
         const auto flashing = [&] {
-            const float grain = metal::max3(2.0F * roughness * roughness, radius, finest);
+            const float grain = metal::max3(2.0F * flakes.roughness[kind] * flakes.roughness[kind], radius, finest);
             const float cosine = half_vector.z;
             const float chance = metal::min(distribution * cosine * cosine * (cosine * cosine) * grain * grain, 1.0F);
             const float expected = flakes.density[kind] * area * chance;
@@ -77,19 +95,11 @@ struct Glints {
             };
             const auto lattice = [&](const float3 scale, const float share) {
                 const uint heading = scale.y > 0.0F ? uint(int(scale.z) & (orientations - 1)) : 0U;
-                const float2 size = metal::exp2(scale.x) * float2(metal::exp2(scale.y), 1.0F);
-                const float4 position(place * rotation(float(heading) * M_PI_F / float(orientations)) / size - 0.5F, slope);
+                const float2 size = metal::exp2(float2(scale.x + scale.y, scale.x));
+                const float4 position((heading != 0U ? place * rotation(float(heading) * M_PI_F / float(orientations)) : place) / size - 0.5F, slope);
                 const uint4 cell = wrap_hash_cell<uint4>(metal::floor(position));
                 const uint4 salt(shading_mixed_word(as_type<uint2>(scale.xy) ^ heading), kind, 0U);
-                const float4 part = metal::saturate(smootherstep(metal::fract(position)));
-                const float2 upper = metal::max(part.xy, part.zw);
-                const float2 lower = metal::min(part.xy, part.zw);
-                const float2 middle(metal::min(upper.x, upper.y), metal::max(lower.x, lower.y));
-                const float4 cuts(metal::max(upper.x, upper.y), metal::max(middle.x, middle.y), metal::min(middle.x, middle.y), metal::min(lower.x, lower.y));
-                const float4 weights = cuts - float4(cuts.yzw, 0.0F);
-                return fold(Steps<4U>(), counted(cell ^ salt, share * (1.0F - cuts.x)), [&](const uint index, const float sum) {
-                    return sum + counted((cell + metal::select(uint4(0U), uint4(1U), part >= cuts[index])) ^ salt, share * weights[index]);
-                });
+                return simplex(metal::saturate(smootherstep(metal::fract(position))), [&](const uint4 step, const float weight) { return counted((cell + step) ^ salt, share * weight); });
             };
 
             const float2 squares = footprint[0] * footprint[0] + footprint[1] * footprint[1];
@@ -100,12 +110,7 @@ struct Glints {
             const float3 below = metal::floor(scale);
             const float3 fraction = metal::saturate(smootherstep(scale - below));
             const float3 part(fraction.xy, below.y > 0.0F ? fraction.z : fraction.z * fraction.y);
-            const float3 cuts(metal::max3(part.x, part.y, part.z), metal::max(metal::min(part.x, part.y), metal::min(metal::max(part.x, part.y), part.z)), metal::min3(part.x, part.y, part.z));
-            const float3 weights = cuts - float3(cuts.yz, 0.0F);
-            const float total = fold(Steps<3U>(), lattice(below, 1.0F - cuts.x), [&](const uint index, const float sum) {
-                return weights[index] > 0.0F ? sum + lattice(below + float3(part >= cuts[index]), weights[index]) : sum;
-            });
-            return safe_div(total, expected, 1.0F);
+            return safe_div(simplex(part, [&](const uint3 step, const float weight) { return lattice(below + float3(step), weight); }), expected, 1.0F);
         };
         return flakes.density[kind] * area > 0.0F && half_vector.z > finest ? flashing() : 1.0F;
     }

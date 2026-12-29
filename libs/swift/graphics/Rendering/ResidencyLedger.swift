@@ -69,11 +69,12 @@ public final class ResidencyLedger: Sendable {
         var owners: [ObjectIdentifier: Set<ObjectIdentifier?>] = [:]
         var requesters: Set<ObjectIdentifier> = []
         var attachedSets: OrderedDictionary<ObjectIdentifier, AttachedSet> = [:]
-        var submittedSets: [any MTLResidencySet] = []
+        var submitted: [ObjectIdentifier: (set: any MTLResidencySet, allocations: [any MTLAllocation])] = [:]
         var emptySets: [any MTLResidencySet] = []
 
         func size(with allocations: [any MTLAllocation]) -> Int {
-            chain(allocations, ([persistentSet] + submittedSets).flatMap(\.allAllocations)).uniqued(on: ObjectIdentifier.init).reduce(0) { total, allocation in total + allocation.allocatedSize }
+            let active = chain(persistentSet.allAllocations, submitted.values.lazy.flatMap { $0.allocations })
+            return chain(allocations, active).uniqued(on: ObjectIdentifier.init).reduce(0) { total, allocation in total + allocation.allocatedSize }
         }
     }
 
@@ -108,18 +109,23 @@ public final class ResidencyLedger: Sendable {
                 case nil: try queue.device.residencySet(label: "Submission residency", capacity: configuration.initialCapacity)
                 }
             set.addAllocations(retentions.allocations)
+            let views = retentions.resources.compactMap { resource -> (any MTLAllocation)? in
+                (resource as? any MTLTexture).flatMap { texture in texture.storageMode != .memoryless && (texture.parent != nil || texture.buffer != nil) ? texture : nil }
+            }
+            set.addAllocations(views)
             set.commit()
-            held.submittedSets.append(set)
+            held.submitted[ObjectIdentifier(set)] = (set, retentions.allocations)
             return set
         }
     }
 
     public func release(_ submitted: any MTLResidencySet) {
         state.withLock { held in
-            submitted.removeAllAllocations()
-            submitted.commit()
-            held.submittedSets.removeAll { set in set === submitted }
-            held.emptySets.append(submitted)
+            held.submitted.removeValue(forKey: ObjectIdentifier(submitted)).map { active in
+                active.set.removeAllAllocations()
+                active.set.commit()
+                held.emptySets.append(active.set)
+            }
         }
     }
 

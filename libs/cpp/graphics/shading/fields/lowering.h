@@ -5,7 +5,7 @@
 #include "data/parameters/vectors.h"
 #include "evaluation.h"
 #include "field.h"
-#include "graphics/shading/fields/pictures.h"
+#include "pictures.h"
 #include "preparation.h"
 
 #ifndef __METAL_VERSION__

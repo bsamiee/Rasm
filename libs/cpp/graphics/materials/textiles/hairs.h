@@ -134,7 +134,7 @@ template <uint Visits, typename Rooted>
         const float3 ground = held.surface.base.rgb;
         const auto loose = [&]() __attribute__((always_inline)) -> Cloth_layer {
             const material_strands cut = with<&material_strands::length>(strands, strands.length * kept);
-            const metal::float2x2 inverse = metal::transpose(inverted(metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)));
+            const metal::float2x2 inverse = metal::transpose(inverted(held.stock.plane_jacobian()));
             const Dual<2> leaned = held.fold.leaned(lift * (1.0F - lie));
             const Dual<2> away = held.fold.away.field();
             const float2 outward = metal::copysign(1.0F, away.value) * safe_normalize(inverse * away.slope);
@@ -169,7 +169,7 @@ template <uint Visits, typename Rooted>
         constexpr float seated = 0.1F;
         const Surface_location at = held.stock;
         const material_strands cut = with<&material_strands::length, &material_strands::length_spread>(strands, strands.length * (1.0F - shorn), 0.0F);
-        const float2 rate = held.edge.pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy))).slope;
+        const float2 rate = held.edge.pulled_back(inverted(at.plane_jacobian())).slope;
         const float2 out = safe_normalize(rate);
         const float2 aside(-out.y, out.x);
         const float steep = metal::length(rate);

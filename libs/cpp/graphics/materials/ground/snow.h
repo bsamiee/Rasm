@@ -175,7 +175,7 @@ struct Uneven_depth {
     const float3 climb = surface_axes(ground.site) * float3(-normal.xy, 0.0F);
     const float lee = metal::exp(-drifting * metal::dot(climb.xy, bearing(wind)));
     const float resting = repose > 0.0F && repose < M_PI_2_F ? 1.0F - metal::smoothstep(0.8F, 1.0F, steepness / metal::tan(repose)) : 1.0F;
-    const float open = metal::mix(1.0F, around.visibility.value * ground.local_visibility, shelter);
+    const float open = metal::mix(1.0F, ground.sky_visibility().value, shelter);
     const float landed = age < 0.0F ? 0.0F : safe_div(fall * density(0.0F).x * metal::saturate(above.z) * lee * resting * open, settled);
     const float soaked = metal::saturate(ground.moisture.value * metal::max(ground.pores.value / clinging_water, 1.0F));
     const float lying = metal::mix(landed, soaked * (settled < airtight ? metal::min(landed, older.depth.value) : landed), freezing);

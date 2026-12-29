@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 #include "flow.hxx"
+#include "graphics/shading/textures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,6 +11,7 @@ struct Exchange {
     int3 upper;
     float carried;
     float spread;
+    float interior;
 };
 
 struct Transport {
@@ -37,10 +39,10 @@ struct Transport {
 
     auto opened(const int3 cell) const -> bool { return flow.open(position(float3(cell) + 0.5F)) > 0.0F; }
 
-    static auto aperture(const Grid fine, const Flow flow, const float3 place, const uint axis) -> float {
+    static auto aperture(const Grid& fine, const Flow& flow, const float3 place, const uint axis) -> float {
         const float3 shift = 0.5F * float3(axis_unit(axis));
         const float3 face = place * float3(flow.grid.cells) / float3(fine.cells);
-        return metal::is_null_texture(flow.faces) ? 1.0F : metal::saturate(flow.faces.sample(grid_linear, flow.grid.coordinate(face + shift))[axis]);
+        return metal::is_null_texture(flow.faces) ? 1.0F : metal::saturate(flow.faces.sample(tile_linear, flow.grid.coordinate(face + shift))[axis]);
     }
 
     auto boundary(const int3 cell, const uint axis) const -> Exchange {
@@ -58,9 +60,9 @@ struct Transport {
                 return provisional.read(uint3(at))[axis] + heaviness.yielding(heaviness.surplus(at)) * 2.0F * pressure.read(uint3(at)).r / flow.grid.spacing[axis];
             };
             const float carried = share * interval * (above ? flow.component(place, axis) : outlet()) / fine.spacing[axis];
-            return Exchange{lower, upper, carried, share * diffusion / (fine.spacing[axis] * fine.spacing[axis])};
+            return Exchange{lower, upper, carried, share * diffusion / (fine.spacing[axis] * fine.spacing[axis]), below && above ? share : 0.0F};
         };
-        return joined ? exchange() : Exchange{lower, upper, 0.0F, 0.0F};
+        return joined ? exchange() : Exchange{lower, upper, 0.0F, 0.0F, 0.0F};
     }
 
     auto lost(const int3 cell) const -> float {

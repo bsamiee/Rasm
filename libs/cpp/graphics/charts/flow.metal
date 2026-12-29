@@ -61,12 +61,10 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const metal::texture2d<float> tile [[texture(2)]],
     const constant chart_flow& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    constexpr metal::sampler repeating(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
     const chart_flow flow = settings;
     const float2 size = float2(texture_extent(field));
     const auto texel = [&](const float2 at) { return float2(flow.corner) + at * float2(flow.step); };
-    const auto read = [&](const float2 at) { return field.sample(smooth, texel(at) / size); };
+    const auto read = [&](const float2 at) { return field.sample(unit_linear, texel(at) / size); };
     const float2 at = graphics::shading::sample_position(pixel);
     const float4 center = read(at);
     const float scale = metal::log2(flow.grain * metal::sqrt(metal::abs(flow.step[0] * flow.step[1])));
@@ -74,7 +72,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const float pitch = metal::exp2(metal::floor(scale)) * float(chart_flow_tile);
     const auto noise = [&](const float2 place) {
         const float2 turned = texel(place) / pitch;
-        const float2 levels(tile.sample(repeating, turned).r, share > 0.0F ? tile.sample(repeating, 0.5F * turned).r : 0.5F);
+        const float2 levels(tile.sample(tile_linear, turned).r, share > 0.0F ? tile.sample(tile_linear, 0.5F * turned).r : 0.5F);
         return 0.5F + metal::dot(levels - 0.5F, float2(1.0F - share, share)) / metal::length(float2(1.0F - share, share));
     };
     const auto traced = [&](const float side) {
@@ -132,7 +130,6 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const constant chart_flow& settings [[buffer(6)]],
     const constant chart_trails& trails [[buffer(7)]],
     const uint2 place [[thread_position_in_grid]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr uint leading = 32U;
     constexpr float appearing = 0.15F;
     const chart_flow flow = settings;
@@ -147,7 +144,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const float age = life * metal::fract(turns);
     const float4 started = unit_draws(pcg(uint3(own, as_type<uint>(int(metal::floor(turns))), flow.seed)).x);
     const auto flown = [&](const float2 texel) {
-        const float4 held = field.sample(smooth, texel / size);
+        const float4 held = field.sample(unit_linear, texel / size);
         const bool covered = held.w > 0.0F && metal::all(texel >= 0.0F && texel <= size);
         return covered ? float3(graphics::charts::drawn_direction(held.xy, flow), flow.reference * held.z / held.w) : float3(0.0F);
     };
@@ -160,7 +157,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     };
     const float shown = metal::min(age, trails.tail);
     const float2 seed = (cell + started.xy) * pitch;
-    const auto varied = [&](const float number, const metal::texture2d<float> factors) { return metal::is_null_texture(factors) ? number : number * factors.sample(smooth, seed / size).r; };
+    const auto varied = [&](const float number, const metal::texture2d<float> factors) { return metal::is_null_texture(factors) ? number : number * factors.sample(unit_linear, seed / size).r; };
     const float2 tail = fold(Steps<leading>(leading), seed, [&](const uint, const float2 held) { return moved(held, (age - shown) / float(leading)); });
     const float opened = varied(trails.thickness, widths) * metal::saturate(metal::min(age, life - age) / (appearing * life));
     const uint trail = place.y * flow.columns + place.x;

@@ -19,14 +19,12 @@ namespace imaging {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Relighting sums the first and last lamps of a full table, reads one lit alone between them, and keeps a gray scene gray once its light is evened out", "[gpu][depth]") {
-    constexpr std::array prior{0.2F, 0.2F, 0.2F, 1.0F};
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{8U, 8U};
-        const auto even = [&](std::array<float, 4> texel) { return stage.plane([texel](std::uint32_t, std::uint32_t) { return texel; }); };
-        const auto scene = even(prior);
-        const auto depth = even({10.0F, 10.0F, 10.0F, 1.0F});
-        const auto normals = even({0.0F, 0.0F, 1.0F, 0.0F});
-        const auto albedo = even({0.5F, 0.5F, 0.5F, 1.0F});
+    test::metal::with_stage(8U, 8U, [](const test::metal::Operation_stage& stage) static {
+        constexpr std::array prior{0.2F, 0.2F, 0.2F, 1.0F};
+        const auto scene = stage.solid(prior);
+        const auto depth = stage.solid({10.0F, 10.0F, 10.0F, 1.0F});
+        const auto normals = stage.solid({0.0F, 0.0F, 1.0F, 0.0F});
+        const auto albedo = stage.solid({0.5F, 0.5F, 0.5F, 1.0F});
         const auto relit = [&](std::uint32_t count, std::regular_invocable<std::uint32_t> auto share, float retained = 1.0F) {
             const auto lamps = std::views::indices(count) | std::views::transform([&](std::uint32_t row) {
                 const float held = std::invoke(share, row);
@@ -66,7 +64,7 @@ TEST_CASE("Relighting sums the first and last lamps of a full table, reads one l
         CHECK(std::ranges::all_of(
             relit(0U, [](std::uint32_t) static { return 0.0F; }, 0.0F), [](const auto& texel) static { return test::Tolerance{}(texel[1], texel[0]) && test::Tolerance{}(texel[2], texel[0]); }));
         CHECK(std::ranges::all_of(single, [prior](const auto& texel) { return texel[0] > prior[0] && texel[1] > prior[1] && texel[2] > prior[2] && test::Tolerance{}(texel[3], prior[3]); }));
-    }
+    });
 }
 
 }

@@ -23,9 +23,18 @@ utils:
                           - has: { field: name, pattern: $CASE }
                           - has: { field: value, regex: '(?s)^case\s+[^:;]+:\s*\\?\s*return\s+[^;]+;\s*$' }
                       precedes:
+                          stopBy: { not: { kind: 'preproc_function_def, expression_statement' } }
                           kind: expression_statement
-                          has: { kind: call_expression, has: { field: arguments, has: { kind: identifier, pattern: $CASE } } }
-                          precedes: { kind: preproc_call, regex: '^#undef\s+', nthChild: { position: 1, reverse: true } }
+                          has:
+                              kind: call_expression
+                              any:
+                                  - has: { field: function, kind: identifier, pattern: $CASE }
+                                  - has: { field: arguments, has: { kind: identifier, pattern: $CASE } }
+                          precedes:
+                              stopBy: { not: { kind: 'expression_statement, preproc_call' } }
+                              kind: preproc_call
+                              regex: '^#undef\s+'
+                              nthChild: { position: 1, reverse: true }
     open-case:
         kind: case_statement
         all:
@@ -60,7 +69,7 @@ utils:
             any:
                 - inside: { stopBy: end, kind: field_declaration }
                 - all:
-                      - follows: &quote { stopBy: { not: { kind: identifier } }, regex: '^"$' }
+                      - follows: &quote { stopBy: { not: { any: [{ kind: identifier }, { regex: '^,$' }] } }, regex: '^"$' }
                       - precedes: *quote
         any:
             - { kind: 'identifier, type_identifier, field_identifier, statement_identifier', regex: '^(?:if|switch|for|while|do)$' }

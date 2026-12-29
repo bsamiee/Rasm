@@ -122,7 +122,7 @@ static inline float shading_surface_anisotropy_stretch(const float anisotropy) {
 
 static inline float shading_surface_stretch_anisotropy(const float stretch) { return 1.0F - __builtin_sqrtf((1.0F - stretch) / (1.0F + stretch)); }
 
-static inline float shading_surface_roughness_narrow(const float roughness, const float stretch) { return roughness * __builtin_powf(1.0F - stretch, 0.25F); }
+static inline float shading_surface_roughness_narrow(const float roughness, const float stretch) { return roughness * __builtin_sqrtf(__builtin_sqrtf(1.0F - stretch)); }
 
 static inline float shading_surface_roughness_elongate(const float roughness, const float stretch) {
     const float square = roughness * roughness;
@@ -134,7 +134,7 @@ static inline float shading_surface_roughness_elongate(const float roughness, co
 static inline float shading_surface_elongation_roughness(const float narrow, const float elongation) {
     const float across = narrow * narrow;
     const float along = across + (1.0F - across) * elongation * elongation;
-    return __builtin_powf(0.5F * (along * along + across * across), 0.25F);
+    return __builtin_sqrtf(__builtin_sqrtf(0.5F * (along * along + across * across)));
 }
 
 static inline float shading_surface_elongation_stretch(const float narrow, const float elongation) {
@@ -148,18 +148,18 @@ static inline float shading_surface_roughness_spread(const float roughness, cons
     const float square = roughness * roughness;
     const float above = coat_roughness * coat_roughness;
     const float hidden = square * square + variance;
-    const float own = __builtin_powf(__builtin_fminf(hidden, 1.0F), 0.25F);
-    const float widened = __builtin_powf(__builtin_fminf(hidden + 2.0F * above * above, 1.0F), 0.25F);
+    const float own = __builtin_sqrtf(__builtin_sqrtf(__builtin_fminf(hidden, 1.0F)));
+    const float widened = __builtin_sqrtf(__builtin_sqrtf(__builtin_fminf(hidden + 2.0F * above * above, 1.0F)));
     return own + (widened - own) * coat;
 }
 
 static inline float shading_surface_roughness_gather(const float roughness, const float coat, const float coat_roughness) {
     const float square = roughness * roughness;
     const float above = 2.0F * (coat_roughness * coat_roughness) * (coat_roughness * coat_roughness);
-    float own = __builtin_powf(__builtin_fmaxf(square * square - above, 0.0F), 0.25F);
+    float own = __builtin_sqrtf(__builtin_sqrtf(__builtin_fmaxf(square * square - above, 0.0F)));
     for (int32_t round = 0; round < 6; round++) {
         const float cube = own * own * own;
-        const float widened = __builtin_powf(cube * own + above, 0.25F);
+        const float widened = __builtin_sqrtf(__builtin_sqrtf(cube * own + above));
         const float rise = 1.0F - coat + (widened > 0.0F ? coat * cube / (widened * widened * widened) : coat);
         const float next = rise > 0.0F ? own - (own + (widened - own) * coat - roughness) / rise : own;
         own = __builtin_fminf(__builtin_fmaxf(next, 0.0F), roughness);
@@ -232,8 +232,17 @@ static inline auto variance_roughness(const T variance) -> T {
     return metal::sqrt(metal::sqrt(variance));
 }
 
-static inline auto mixed_roughness(const float first, const float second, const float share) -> float {
+template <typename T>
+static inline auto mixed_roughness(const T first, const T second, const T share) -> T {
     return variance_roughness(metal::mix(roughness_variance(first), roughness_variance(second), share));
+}
+
+[[gnu::always_inline]] static inline auto dulled(const shading_surface_properties& surface, const float added, const float share = 1.0F, const float kept = 1.0F) -> shading_surface_properties {
+    const float bare = share * (1.0F - surface.coat.a);
+    const float3 own(surface.roughness, surface.haze_roughness, surface.coat_roughness);
+    const float3 rougher = metal::min(own * kept + added, 1.0F);
+    const float3 mixed = mixed_roughness(own, rougher, float3(bare, bare, share * surface.coat.a));
+    return with<&shading_surface_properties::roughness, &shading_surface_properties::haze_roughness, &shading_surface_properties::coat_roughness>(surface, mixed.x, mixed.y, mixed.z);
 }
 
 static inline auto slope_moment(const float anisotropy, const float angle) -> float2 { return shading_surface_anisotropy_stretch(anisotropy) * bearing(2.0F * angle); }
@@ -248,8 +257,8 @@ MEANING("A wider highlight on the face, the share of its shine it takes. A surfa
         "veil") [[gnu::always_inline]] static inline auto
 hazed(const shading_surface_properties& surface, const float share, const float spread) -> shading_surface_properties {
     return by_reference([&]() __attribute__((always_inline)) {
-        const float veil = share * surface.specular.a * shading_surface_index_reflect(surface.ior);
         const auto veiled = [&]() __attribute__((always_inline)) {
+            const float veil = share * surface.specular.a * shading_surface_index_reflect(surface.ior);
             return with<&shading_surface_properties::base, &shading_surface_properties::specular>(
                 surface, float4(metal::mix(surface.base.rgb, float3(1.0F), veil), surface.base.a), float4(surface.specular.rgb, surface.specular.a * (1.0F - share)));
         };
@@ -284,15 +293,15 @@ struct Mixture {
     }
 };
 
-struct Highlight {
-    float share;
-    float roughness;
-    float2 moment;
-};
-
 [[gnu::always_inline]] static inline auto phase_mixed(const shading_surface_properties& first, const shading_surface_properties& second, const float share, const bool matched = false)
     -> shading_surface_properties {
     const auto blended = [&]() __attribute__((always_inline)) -> shading_surface_properties {
+        struct Highlight {
+            float share;
+            float roughness;
+            float2 moment;
+        };
+
         constexpr float nearest = 0x1p-16F;
         const auto carrying = [&](const auto light) { return Mixture::of(share, {first.opacity * light(first), second.opacity * light(second)}); };
         const auto tint = [](const Mixture weighed, const Mixture reached, const float4 a, const float4 b) { return float4(weighed.mean(a.rgb, b.rgb), reached.mean(a.a, b.a)); };
@@ -302,16 +311,12 @@ struct Highlight {
 
         const auto seen = carrying([](const shading_surface_properties&) { return 1.0F; });
         const auto insulating = carrying(dielectric);
-        const auto based = carrying([&](const shading_surface_properties& at) { return (opaque(at) + 0x1p-10F) * at.base.a; });
         const auto fuzzed = carrying([](const shading_surface_properties& at) { return at.fuzz.a; });
-        const auto emitted = carrying([](const shading_surface_properties& at) { return at.emission.a; });
         const auto interface = carrying([&](const shading_surface_properties& at) { return dielectric(at) * at.specular.a; });
-        const auto diffuse = carrying([&](const shading_surface_properties& at) { return opaque(at) * at.base.a * (1.0F - at.subsurface.a); });
         const auto clear = carrying([&](const shading_surface_properties& at) { return dielectric(at) * at.transmission.a; });
         const auto diffusing = carrying([&](const shading_surface_properties& at) { return opaque(at) * at.subsurface.a; });
         const auto coated = carrying([](const shading_surface_properties& at) { return at.coat.a; });
         const auto filmed = carrying([](const shading_surface_properties& at) { return at.film_weight; });
-        const auto conducting = carrying([&](const shading_surface_properties& at) { return metallic(at) * at.conductor_weight; });
         const auto glowing = carrying([&](const shading_surface_properties& at) { return dielectric(at) * at.fluorescence.a; });
 
         const auto reflectance = [](const shading_surface_properties& at) {
@@ -321,7 +326,6 @@ struct Highlight {
         const auto matte = [&](const shading_surface_properties& at) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); };
         const auto colored = carrying(matte);
         const auto flashing = [&](const shading_surface_properties& at) { return matte(at) * at.haze.a * at.haze_within; };
-        const auto edged = carrying([&](const shading_surface_properties& at) { return metallic(at) * at.conductor_weight + flashing(at); });
         const float flash = colored.mean(first.haze.a * first.haze_within, second.haze.a * second.haze_within);
         const metal::float2x3 colors(reflectance(first), reflectance(second));
         const metal::float2x3 scattered(first.haze.rgb * first.haze.a, second.haze.rgb * second.haze.a);
@@ -361,9 +365,8 @@ struct Highlight {
         const Highlight leading = gathered(metal::select(float4(0.0F), lobes, joined));
         const Highlight following = gathered(metal::select(lobes, float4(0.0F), joined));
         const auto precedes = [&] {
-            constexpr float2 foremost(0.9659F, 0.2588F);
             const float2 width = metal::max(float2(leading.roughness, following.roughness), nearest);
-            return metal::log(width.y / width.x) + metal::dot(leading.moment - following.moment, foremost) < 0.0F;
+            return metal::log(width.y / width.x) + metal::dot(leading.moment - following.moment, float2(0.9659F, 0.2588F)) < 0.0F;
         };
         const bool turned_over = following.share > 0.0F && (leading.share <= 0.0F || (!joined.y && precedes()));
         const Highlight core = turned_over ? following : leading;
@@ -371,49 +374,47 @@ struct Highlight {
         const bool paired = broad.share > 0.0F;
         const float4 outer = float4(joined == bool4(turned_over));
         const metal::float2x3 arriving(returned.weights.x * safe_div(colors[0], float3(bright.x), float3(1.0F)), returned.weights.y * safe_div(colors[1], float3(bright.y), float3(1.0F)));
-        const float3 widened = arriving[0] * (outer.x * (1.0F - scattered[0]) + outer.z * scattered[0]) + arriving[1] * (outer.y * (1.0F - scattered[1]) + outer.w * scattered[1]);
-        const float3 taken = safe_div(widened, arriving[0] + arriving[1]);
+        const float3 taken =
+            safe_div(arriving[0] * (outer.x * (1.0F - scattered[0]) + outer.z * scattered[0]) + arriving[1] * (outer.y * (1.0F - scattered[1]) + outer.w * scattered[1]), arriving[0] + arriving[1]);
         const float strongest = metal::max3(taken.x, taken.y, taken.z);
         const auto leaning = carrying(flashing);
         const float within = safe_div(flash, flash + mirrored.mean(first.haze.a * (1.0F - first.haze_within), second.haze.a * (1.0F - second.haze_within)));
-        const auto broadened = [&](const float roughness, const float2 moment) -> Highlight {
-            const auto slope = [](const float2 lean) { return lean * metal::rsqrt(metal::max(1.0F - metal::length_squared(lean), FLT_EPSILON)); };
-            const float2 apart = slope(first.haze_lean) - slope(second.haze_lean);
-            const float spread = within * leaning.weights.x * leaning.weights.y;
-            const float lone = roughness_variance(roughness);
-            const float whole = lone + spread * metal::length_squared(apart);
-            return {1.0F, variance_roughness(metal::min(whole, 1.0F)), safe_div(lone * moment + spread * float2(apart.x * apart.x - apart.y * apart.y, 2.0F * apart.x * apart.y), float2(whole))};
-        };
-        const Highlight veil = paired ? broadened(broad.roughness, broad.moment)
-                                      : broadened(metal::mix(first.haze_roughness, second.haze_roughness, share), metal::mix(first.haze_anisotropy, second.haze_anisotropy, share));
+        const auto slope = [](const float2 lean) { return lean * metal::rsqrt(metal::max(1.0F - metal::length_squared(lean), FLT_EPSILON)); };
+        const float2 apart = slope(first.haze_lean) - slope(second.haze_lean);
+        const float spread = within * leaning.weights.x * leaning.weights.y;
+        const float lone = roughness_variance(paired ? broad.roughness : metal::mix(first.haze_roughness, second.haze_roughness, share));
+        const float2 base_moment = paired ? broad.moment : metal::mix(first.haze_anisotropy, second.haze_anisotropy, share);
+        const float whole = lone + spread * metal::length_squared(apart);
 
         const auto coat_turned = Mixture{coated.weights * roughness_variance(float2(first.coat_roughness, second.coat_roughness))};
         const float coat_power = coat_turned.weights.x + coat_turned.weights.y;
         const float depth = mean_depth(float2(first.transmission_depth, second.transmission_depth), clear.weights);
         const auto extinction = [](const shading_surface_properties& at) { return -metal::log(metal::max(at.transmission.rgb, FLT_MIN)) / at.transmission_depth; };
-        const bool absorbing = metal::min(first.transmission_depth, second.transmission_depth) > 0.0F;
-        const float3 cleared = absorbing ? metal::exp(-depth * clear.mean(extinction(first), extinction(second))) : clear.mean(first.transmission.rgb, second.transmission.rgb);
+        const float3 cleared = metal::min(first.transmission_depth, second.transmission_depth) > 0.0F ? metal::exp(-depth * clear.mean(extinction(first), extinction(second)))
+                                                                                                      : clear.mean(first.transmission.rgb, second.transmission.rgb);
         const auto facing = [](const shading_surface_properties& at) { return metal::copysign(shading_surface_index_reflect(at.ior), at.ior - 1.0F); };
         const float turned = interface.mean(facing(first), facing(second));
         const float amplitude = metal::copysign(metal::sqrt(metal::abs(turned)), turned);
         const auto joined_band = [&] {
-            const float apart = first.fluorescence_band.x - second.fluorescence_band.x;
-            const float spread = glowing.mean(first.fluorescence_band.y * first.fluorescence_band.y, second.fluorescence_band.y * second.fluorescence_band.y);
-            return float2(glowing.mean(first.fluorescence_band.x, second.fluorescence_band.x), metal::sqrt(spread + half_height_variance * glowing.weights.x * glowing.weights.y * apart * apart));
+            const float separation = first.fluorescence_band.x - second.fluorescence_band.x;
+            const float width_squared = glowing.mean(first.fluorescence_band.y * first.fluorescence_band.y, second.fluorescence_band.y * second.fluorescence_band.y);
+            return float2(glowing.mean(first.fluorescence_band.x, second.fluorescence_band.x),
+                metal::sqrt(width_squared + half_height_variance * glowing.weights.x * glowing.weights.y * separation * separation));
         };
 
         return {
-            .base = tint(based, insulating, first.base, second.base),
-            .conductor = tint(conducting, seen, first.conductor, second.conductor),
-            .edge = edged.mean(float3(first.edge), float3(second.edge)),
-            .diffuse_roughness = diffuse.mean(first.diffuse_roughness, second.diffuse_roughness),
+            .base = tint(carrying([&](const shading_surface_properties& at) { return (opaque(at) + 0x1p-10F) * at.base.a; }), insulating, first.base, second.base),
+            .conductor = tint(carrying([&](const shading_surface_properties& at) { return metallic(at) * at.conductor_weight; }), seen, first.conductor, second.conductor),
+            .edge = carrying([&](const shading_surface_properties& at) { return metallic(at) * at.conductor_weight + flashing(at); }).mean(float3(first.edge), float3(second.edge)),
+            .diffuse_roughness =
+                carrying([&](const shading_surface_properties& at) { return opaque(at) * at.base.a * (1.0F - at.subsurface.a); }).mean(first.diffuse_roughness, second.diffuse_roughness),
             .specular = tint(interface, insulating, first.specular, second.specular),
             .roughness = core.roughness,
             .ior = (1.0F + amplitude) / (1.0F - amplitude),
             .anisotropy = core.moment,
-            .haze_roughness = veil.roughness,
+            .haze_roughness = variance_roughness(metal::min(whole, 1.0F)),
             .retroreflection = mirrored.mean(first.retroreflection, second.retroreflection),
-            .haze_anisotropy = veil.moment,
+            .haze_anisotropy = safe_div(lone * base_moment + spread * float2(apart.x * apart.x - apart.y * apart.y, 2.0F * apart.x * apart.y), float2(whole)),
             .transmission = float4(cleared, insulating.mean(first.transmission.a, second.transmission.a)),
             .scattering = clear.mean(first.scattering, second.scattering),
             .transmission_depth = depth,
@@ -435,7 +436,7 @@ struct Highlight {
             .film_ior = filmed.mean(first.film_ior, second.film_ior),
             .conductor_weight = carrying(metallic).mean(first.conductor_weight, second.conductor_weight),
             .film_weight = seen.mean(first.film_weight, second.film_weight),
-            .emission = tint(emitted, seen, first.emission, second.emission),
+            .emission = tint(carrying([](const shading_surface_properties& at) { return at.emission.a; }), seen, first.emission, second.emission),
             .haze = paired ? float4(safe_div(taken, float3(strongest)), strongest) : float4(shading_surface_properties_dielectric.haze),
             .fluorescence = tint(glowing, insulating, first.fluorescence, second.fluorescence),
             .fluorescence_band = first.fluorescence.a + second.fluorescence.a > 0.0F ? joined_band() : metal::mix(first.fluorescence_band, second.fluorescence_band, share),

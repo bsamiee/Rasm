@@ -41,13 +41,16 @@ private let shaders = """
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct RendererTests {
+    private let device: any MTLDevice
+
+    init() throws { device = try GPU.current.device }
+
     @Test func aBindingTheShaderDeclaresOtherwiseIsRefusedBeforeAnyCommand() async throws {
-        let device = try GPU.current.device
         let renderer = try Renderer(device: device)
         let (output, input) = (try device.output(.rgba8, 4, 4), try device.output(.rgba8, 4, 4))
         let library = try await PipelineLibrary.compiled(from: shaders, on: device)
         func submitted(_ buffers: [Pass.Binding: Pass.Argument], reading input: any MTLTexture) async throws {
-            let textures: [Pass.Binding: Pass.Argument] = [.texture(0): .texture(output), .texture(1): .texture(input)]
+            let textures = Pass.bindings([output, input])
             _ = try await renderer.run([Pass("scaled", bindings: textures.merging(buffers) { $1 }, library: .pipeline(library))])
         }
         await #expect(throws: RenderingError.unmet(.binding(name: "gain", index: 0))) { try await submitted([:], reading: input) }
@@ -56,7 +59,6 @@ private let shaders = """
     }
 
     @Test func aBarrierBehindTheFragmentsOfItsOwnPassIsRefused() async throws {
-        let device = try GPU.current.device
         let ring = try FrameRing(device: device)
         let target = try device.output(.rgba8, 16, 16)
         await #expect(throws: RenderingError.unmet(.encoderStages([.vertex, .object, .mesh]))) {
@@ -67,7 +69,6 @@ private let shaders = """
     }
 
     @Test func drawsWithStageLocalAndSharedBufferSlots() async throws {
-        let device = try GPU.current.device
         let library = try await PipelineLibrary.compiled(from: shaders, on: device)
         let output = try device.output(.rgba8, 12, 6)
         let state = RenderState(scissors: [MTLScissorRect(x: 2, y: 1, width: 8, height: 4)])
@@ -93,14 +94,13 @@ private let shaders = """
             _ grid: SIMD2<UInt32>, _ cut: scheduling_axis_flags, _ isPlaced: Bool
         ) async throws
     {
-        let device = try GPU.current.device
         let library = try await PipelineLibrary.compiled(from: shaders, on: device)
         let kernel = isPlaced ? "placed" : "unplaced"
         let size = MTLSize(width: Int(grid.x), height: Int(grid.y), depth: 1)
         let dispatch = Pass.Grid.threads(size)
         let count = Int(grid.x * grid.y)
         let counts = try device.buffer([UInt32](repeating: 0, count: count))
-        let pass = Pass(kernel, bindings: [.buffer(0): .buffer(counts), .buffer(1): .value(grid.x)], library: .pipeline(library), grid: dispatch, cut: cut)
+        let pass = Pass(kernel, bindings: Pass.bindings(buffers: [.buffer(counts), .value(grid.x)]), library: .pipeline(library), grid: dispatch, cut: cut)
         let metrics = try await Renderer(device: device).run([pass], measurePasses: true)
         let group = try await dispatch.threadsPerThreadgroup(of: library.pipeline(for: ComputeRequest(kernel)))
         let isCut = isPlaced && (cut.contains(.x) && size.width > group.width || cut.contains(.y) && size.height > group.height)
@@ -110,7 +110,6 @@ private let shaders = """
     }
 
     @Test func aProgramSendsNothingBehindACancellationOrAFailure() async throws {
-        let device = try GPU.current.device
         let renderer = try Renderer(device: device)
         let (steps, step) = AsyncStream<Int>.makeStream()
         func passes(failingAt failed: Int?) -> [Pass] {
@@ -137,7 +136,6 @@ private let shaders = """
     // --- [TIMING]
 
     @Test func aTimeTakenBeforeTheFirstDispatchOfAPassPrecedesItsWorkAndLeavesItItsPipeline() async throws {
-        let device = try GPU.current.device
         let side = 2_048
         let output = try device.output(.rgba16, side, side)
         let pipeline = try await PipelineLibrary.compiled(from: shaders, on: device).pipeline(for: ComputeRequest("inked"))
@@ -161,7 +159,7 @@ private let shaders = """
     }
 
     @Test func aCounterHeapGivenBackTwiceIsLentOnce() throws {
-        let pool = CounterHeapPool(device: try GPU.current.device, configuration: .init(maxLiveHeaps: 1))
+        let pool = CounterHeapPool(device: device, configuration: .init(maxLiveHeaps: 1))
         let heap = try pool.acquire()
         pool.release(heap)
         pool.release(heap)

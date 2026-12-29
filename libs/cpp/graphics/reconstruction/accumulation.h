@@ -34,20 +34,18 @@ struct Surface {
     float distance;
     float4 normal;
 
-    template <typename Distance>
-    static auto lean(const Distance& distance, const float here) -> float2 {
-        const auto toward = [&](const int2 step) {
-            const float next = here / distance(step);
-            const float2 slopes(1.0F - next, next - here / distance(2 * step));
-            const float bend = metal::abs(slopes.x - slopes.y);
-            return float2(slopes.x * metal::saturate(1.0F - safe_div(bend, metal::abs(slopes.x) + metal::abs(slopes.y))), bend);
-        };
-        const auto along = [&](const int2 axis) {
-            const float2 ahead = toward(axis);
-            const float2 behind = toward(-axis);
-            return ahead.x != 0.0F && (ahead.y <= behind.y || behind.x == 0.0F) ? ahead.x : -behind.x;
-        };
-        return float2(along(int2(1, 0)), along(int2(0, 1)));
+    template <typename T, typename Read>
+    static auto lean(const metal::texture2d<T, metal::access::read> image, const int2 at, const Read& read, const float here) -> float2 {
+        const auto [east, east_far] = clamped_pair<2, 1>(image, at, int2(1, 0));
+        const auto [west_far, west] = clamped_pair<2, 1>(image, at, int2(-2, 0));
+        const auto [south, south_far] = clamped_pair<1, 2>(image, at, int2(0, 1));
+        const auto [north_far, north] = clamped_pair<1, 2>(image, at, int2(0, -2));
+        const float4 next = here / float4(read(east), read(south), read(west), read(north));
+        const float4 first = 1.0F - next;
+        const float4 second = next - here / float4(read(east_far), read(south_far), read(west_far), read(north_far));
+        const float4 bend = metal::abs(first - second);
+        const float4 slopes = first * metal::saturate(1.0F - safe_div(bend, metal::abs(first) + metal::abs(second)));
+        return metal::select(-slopes.zw, slopes.xy, slopes.xy != 0.0F && (bend.xy <= bend.zw || slopes.zw == 0.0F));
     }
 
     static auto from(const uint2 stored) -> Surface { return {as_type<float>(stored.x), metal::unpack_snorm10a2_to_float(stored.y)}; }
@@ -198,16 +196,17 @@ static inline auto reproject_history(const metal::texture2d<float> mean, const m
 
     // --- [FOOTPRINT]
 
-    const auto spline = [unit = metal::float4x4(1.0F)](const float share) { return metal::catmull_rom(share, unit[0], unit[1], unit[2], unit[3]); };
-    const float4 across = spline(phase.x);
-    const float4 down = spline(phase.y);
-    const auto tent = [](const float2 offset) { return metal::max(1.0F - metal::abs(offset), 0.0F); };
-    const History_taps footprint = fold(Steps<16U>(), History_taps{}, [&](const uint tap, const History_taps held) {
+    const auto weights = [unit = metal::float4x4(1.0F)](const float share) {
+        const auto tent = [](const float4 offset) { return metal::max(1.0F - metal::abs(offset), 0.0F); };
+        const float4 apart = float4(-1.0F, 0.0F, 1.0F, 2.0F) - share;
+        return metal::float3x4(tent(apart), 0.5F * (tent(apart - 0.5F) + tent(apart + 0.5F)), metal::catmull_rom(share, unit[0], unit[1], unit[2], unit[3]));
+    };
+    const metal::float3x4 across = weights(phase.x);
+    const metal::float3x4 down = weights(phase.y);
+    const History_taps footprint = fold(Steps<16U>(), History_taps{}, [&](const uint tap, const History_taps& held) {
         const int2 cell(int(tap & 3U), int(tap >> 2U));
-        const float2 apart = float2(cell - 1) - phase;
-        const float2 central = tent(apart);
-        const float2 broad = 0.5F * (tent(apart - 0.5F) + tent(apart + 0.5F));
-        return joined(held, as_type<uint2>(first + cell - 1), central.x * central.y, broad.x * broad.y, held.complete ? across[cell.x] * down[cell.y] : 0.0F);
+        const auto weight = [&](const int kind) { return across[kind][cell.x] * down[kind][cell.y]; };
+        return joined(held, as_type<uint2>(first + cell - 1), weight(0), weight(1), held.complete ? weight(2) : 0.0F);
     });
     const bool found = footprint.sums[1].w > 0.0F;
 
@@ -215,16 +214,16 @@ static inline auto reproject_history(const metal::texture2d<float> mean, const m
 
     const int2 nearest = int2(metal::round(foot));
     const auto ring = [&](const uint tap, const int reach) { return as_type<uint2>(nearest + Neighborhood<9U>::offset(tap + (tap >> 2U)).xy * reach); };
-    const auto widened = [&](const uint round, const History_taps wider) {
-        return fold(Steps<8U>(), wider, [&](const uint tap, const History_taps held) { return joined(held, ring(tap, 2 << round), 1.0F, 1.0F, 0.0F); });
+    const auto widened = [&](const uint round, const History_taps& wider) {
+        return fold(Steps<8U>(), wider, [&](const uint tap, const History_taps& held) { return joined(held, ring(tap, 2 << round), 1.0F, 1.0F, 0.0F); });
     };
-    const History_taps taps = found || !sparse ? footprint : fold(Steps<3U>(), History_taps{}, widened, [](const History_taps held) { return held.sums[1].w == 0.0F; });
+    const History_taps taps = found || !sparse ? footprint : fold(Steps<3U>(), History_taps{}, widened, [](const History_taps& held) { return held.sums[1].w == 0.0F; });
     const auto gathered = [&] {
         const metal::float4x4 sums = taps.sums;
         const float4 level = found && taps.complete ? metal::clamp(sums[2], taps.low, taps.high) : sums[0] / sums[1].w;
         const History own = History::from(level, float3(found ? sums[1].x : 1.0F, sums[1].yz / sums[1].w));
         const History start{float4(sums[3].rgb / sums[3].w, 1.0F), 1.0F, own.drift, own.variance};
-        const History around = fold(Steps<16U>(), start, [&](const uint tap, const History held) {
+        const History around = fold(Steps<16U>(metal::is_null_texture(state) ? 0U : 16U), start, [&](const uint tap, const History held) {
             const History other = History::from(held.mean, statistics(ring(tap & 7U, 3 << (tap >> 3U))));
             return other.samples > 0.0F ? History{held.mean, held.samples + 1.0F, held.drift + other.drift, held.variance + other.variance} : held;
         });

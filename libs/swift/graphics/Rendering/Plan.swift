@@ -277,10 +277,12 @@ final class VolumePages: Sendable {
 }
 
 struct PlanChanges: Sendable {
-    var mappings: [ObjectIdentifier: (any MTLTexture, VolumePages)] = [:]
+    var mappings: [ObjectIdentifier: (any MTLTexture, VolumePages)]
     var finished: [@Sendable () -> Void] = []
     private var streams: [ObjectIdentifier: (stream: Pass.Plan.Stream, pairs: [UInt32: Pass.Plan.Stream.Pair])] = [:]
     var prepared: [PreparedResources.Key: Pass.Plan.Resource] = [:]
+
+    init(mappingsFrom plan: Self? = nil) { mappings = plan?.mappings ?? [:] }
 
     var follows: Bool { !streams.isEmpty }
 

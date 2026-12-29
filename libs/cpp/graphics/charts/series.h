@@ -78,6 +78,8 @@ static_assert(sizeof(chart_band) == 312U && alignof(chart_band) == 8U && __built
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+MEANING("Most parts gaps cut one line into") PROPERTY(chart_buckets, runs) static inline uint32_t chart_series_runs(const chart_buckets buckets) { return buckets.count / 2U + 2U; }
+
 #ifndef __METAL_VERSION__
 
 MEANING("Buckets over a frame, none wider than so many units of its page, unless more than the most would be needed. Those that begin beside the frame carry the line in and out. The origin is the "
@@ -98,8 +100,6 @@ MEMBER(chart_buckets, init(over:page:most:from:)) static inline chart_buckets ch
     };
     return buckets;
 }
-
-MEANING("Most parts gaps cut one line into") PROPERTY(chart_buckets, runs) static inline uint32_t chart_series_runs(const chart_buckets buckets) { return buckets.count / 2U + 2U; }
 
 MEANING("Bytes of a result for so many series") MEMBER(chart_buckets, size(self:count:role:)) static inline size_t chart_series_size(
     const chart_buckets buckets, const uint32_t count, const chart_series_role role) {

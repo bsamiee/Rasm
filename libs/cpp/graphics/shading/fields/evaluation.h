@@ -54,9 +54,7 @@ typedef struct field_follower {
     float least;
     float most;
 #ifdef __METAL_VERSION__
-    auto control() const -> field_control;
-    auto answer(const Field_sample& followed, float moved = 0.0F) const device -> float4;
-    auto straight(float4 level) const device -> float4;
+    auto control(uint start = 0U) const device -> field_control;
 #endif
 } field_follower;
 
@@ -92,17 +90,17 @@ struct Field_textures {
         return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, float3(corner + 0.5F * (step[0] + step[1]), 0.0F), float3(step[0], 0.0F), float3(step[1], 0.0F));
     }
 
-    template <typename Held>
-    auto bound(const uint slot) const -> Held {
-        const auto found = [&]() -> Held { return reinterpret_cast<const device Held*>(pictures)[slot - 1U]; };
-        return slot != 0U && pictures != nullptr ? found() : Held{};
+    template <typename Texture>
+    auto bound(const uint slot) const -> Texture {
+        struct Entry {
+            Texture texture;
+        };
+
+        const auto found = [&]() -> Texture { return reinterpret_cast<const device Entry*>(pictures)[slot - 1U].texture; };
+        return slot != 0U && pictures != nullptr ? found() : Texture{};
     }
 
-    auto picture(const uint slot) const -> Texture_picture { return bound<Texture_picture>(slot); }
-
-    auto layers(const uint slot) const -> Texture_layers { return bound<Texture_layers>(slot); }
-
-    auto volume(const uint slot) const -> Texture_volume { return bound<Texture_volume>(slot); }
+    auto picture(const uint slot) const -> Texture_picture { return {bound<metal::texture2d<float>>(slot)}; }
 
     [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         const float2 whole = metal::max(size, FLT_MIN);
@@ -172,11 +170,12 @@ struct Field_reading {
 
     auto picture(const field_picture_slot bound, const float layer) const {
         const bool layered = bound.form == field_picture_form_layers;
-        const Texture_layers stack = layered ? textures_of(host).layers(bound.slot) : Texture_layers{};
-        return Bound_picture<decltype(host.picture(bound.slot))>{host.picture(bound.slot), stack, uint(metal::clamp(layer, 0.0F, float(metal::max(stack.count(), 1U) - 1U))), layered};
+        const auto stack = textures_of(host).template bound<metal::texture2d_array<float>>(layered ? bound.slot : 0U);
+        const uint count = metal::is_null_texture(stack) ? 0U : stack.get_array_size();
+        return Bound_picture<decltype(host.picture(bound.slot))>{host.picture(bound.slot), stack, uint(metal::clamp(layer, 0.0F, float(metal::subsat(count, 1U)))), layered};
     }
 
-    auto volume(const uint slot) const -> Texture_volume { return textures_of(host).volume(slot); }
+    auto volume(const uint slot) const -> shading_texture_volume { return textures_of(host).template bound<shading_texture_volume>(slot); }
 
     auto extent() const -> float2 { return host.extent(); }
 
@@ -191,9 +190,10 @@ struct Field_reading {
 
     // --- [EVALUATION]
 
-    [[gnu::noinline]] auto answer(const device field_follower& row) const -> float4 {
+    [[gnu::noinline]] auto apply(const device field_follower& row, thread uchar* const bytes) const -> void {
+        const field_control control = row.control();
         const Field_sample followed = before(row.place);
-        return row.answer(field_reach(row.reach) == field_reach_texel ? followed : Field_sample(followed.value));
+        control.store(control(control.reach == field_reach_texel ? followed : Field_sample(followed.value)), bytes);
     }
 
     template <typename Type>
@@ -201,10 +201,7 @@ struct Field_reading {
         const device field_follower* const own = followers();
         const uint count = step().own;
         Type taken = *reinterpret_cast<const device Type*>(own + count + step().followers);
-        each(Steps<field_controls_limit>(count), [&](const uint index) __attribute__((always_inline)) {
-            const device field_follower& row = own[index];
-            row.control().store(answer(row), reinterpret_cast<thread uchar*>(&taken));
-        });
+        each(Steps<field_controls_limit>(count), [&](const uint index) { apply(own[index], reinterpret_cast<thread uchar*>(&taken)); });
         return taken(at, *this);
     }
 
@@ -248,33 +245,18 @@ struct Field_answers {
 
 // --- [CONTROLS]
 
-inline auto field_follower::control() const -> field_control {
+inline auto field_follower::control(const uint start) const device -> field_control {
+    const device field_knot* const points = reinterpret_cast<const device field_knot*>(reinterpret_cast<const device uchar*>(this) + first);
     return {
-        .response = {.knots = {.first = nullptr, .count = knots, .offset = first}, .blend = field_blend(blend)},
+        .response = {.knots = {.first = points, .count = knots}, .blend = field_blend(blend)},
         .lane = lane,
         .reach = field_reach(reach),
-        .offset = offset,
+        .offset = offset - start,
         .lanes = lanes,
         .scalar = parameter_scalar(scalar),
         .least = least,
         .most = most
     };
-}
-
-inline auto field_follower::answer(const Field_sample& followed, const float moved) const device -> float4 {
-    const device field_knot* const points = reinterpret_cast<const device field_knot*>(reinterpret_cast<const device uchar*>(this) + first);
-    return control()(followed, [=](const uint index) { return points[index]; }, moved);
-}
-
-inline auto field_follower::straight(const float4 level) const device -> float4 {
-    const device field_knot* const points = reinterpret_cast<const device field_knot*>(reinterpret_cast<const device uchar*>(this) + first);
-    const float4 at = Field_sample(level).routed(lane).value;
-    const auto answered = [&] {
-        const field_knot from = points[0U];
-        const field_knot to = points[knots - 1U];
-        return metal::mix(float4(from.value), float4(to.value), metal::saturate(safe_div(at - from.at, float4(to.at - from.at))));
-    };
-    return control().bounded(knots == 0U ? at : answered());
 }
 
 // --- [CHAINS]
@@ -315,15 +297,17 @@ template <typename Record, typename Host, typename... Type>
     const auto followed = [&](const device field_follower* const following, const uint count, const auto answer) __attribute__((always_inline)) {
         each(Steps<field_controls_limit>(count), [&](const uint index) {
             const device field_follower& row = following[index];
-            const uint place = row.offset - first;
-            const auto stored = [&] { with<&field_control::offset>(row.control(), place).store(answer(row), bytes); };
-            (field_reach(row.reach) == reach && place < sizeof(Record)) ? stored() : void();
+            const auto stored = [&] {
+                const field_control control = row.control(first);
+                control.store(answer(control), bytes);
+            };
+            field_reach(row.reach) == reach&& row.offset - first < sizeof(Record) ? stored() : void();
         });
     };
     const device field_chain_header* const head = static_cast<const device field_chain_header*>(chain);
     const auto walked = [&]() {
         fields_read(chain, types, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
-            followed(read.followers() + read.step().own, read.step().followers, [&](const device field_follower& row) { return row.answer(found); });
+            followed(read.followers() + read.step().own, read.step().followers, [&](const field_control& control) { return control(found); });
             return count + 1U;
         });
     };
@@ -332,10 +316,19 @@ template <typename Record, typename Host, typename... Type>
         const device field_follower* const following = reinterpret_cast<const device field_follower*>(step + 1);
         const field_picture mask = *reinterpret_cast<const device field_picture*>(following + step->followers);
         const float4 level = mask.level(at, host);
-        followed(following, step->followers, [&](const device field_follower& row) { return row.straight(level); });
+        followed(following, step->followers, [&](const field_control& control) {
+            const float4 value = Field_sample(level).routed(control.lane).value;
+            const auto knots = control.response.knots;
+            const auto straight = [&] {
+                const field_knot from = knots.first[0U];
+                const field_knot to = knots.first[knots.count - 1U];
+                return metal::mix(float4(from.value), float4(to.value), metal::saturate(safe_div(value - from.at, float4(to.at - from.at))));
+            };
+            return control.bounded(knots.count == 0U ? value : straight());
+        });
     };
-    const bool stated = types.form == field_chain_form_any && chain != nullptr && head->form == field_chain_form_mask;
-    (stated || types.form == field_chain_form_mask) ? masked() : walked();
+    const uint form = types.form == field_chain_form_any && head != nullptr ? uint(head->form) : types.form;
+    head != nullptr&& form == field_chain_form_mask ? masked() : walked();
     return driven;
 }
 
@@ -344,15 +337,17 @@ template <uint Most, typename Host, typename... Type>
     const device void* const chain, const Field_types<void, Type...> types, const Field_site at, const Host host, const uint first = 0U, const uint size = ~0U) -> Field_answers<Most> {
     return fields_read(chain, types, at, host, Field_answers<Most>{}, [&](const Field_answers<Most> held, const auto read, const Field_sample found) __attribute__((always_inline)) {
         const device field_follower* const following = read.followers() + read.step().own;
-        return fold(Steps<field_controls_limit>(uint(read.step().followers)), held, [&](const uint index, Field_answers<Most> taken) __attribute__((always_inline)) {
+        const auto collect = [&](const uint index, Field_answers<Most> taken) __attribute__((always_inline)) {
             const device field_follower& row = following[index];
             const auto kept = [&] {
-                taken.rows[taken.count] = {row.answer(found), row.offset - first, row.lanes, parameter_scalar(row.scalar)};
+                const field_control control = row.control(first);
+                taken.rows[taken.count] = {control(found), control.offset, control.lanes, control.scalar};
                 taken.count += 1U;
             };
-            (row.offset >= first && row.offset - first < size && field_reach(row.reach) == field_reach_texel && taken.count < Most) ? kept() : void();
+            row.offset >= first&& row.offset - first < size&& field_reach(row.reach) == field_reach_texel ? kept() : void();
             return taken;
-        });
+        };
+        return fold(Steps<field_controls_limit>(uint(read.step().followers)), held, collect, [](const Field_answers<Most>& taken) { return taken.count < Most; });
     });
 }
 
@@ -360,11 +355,10 @@ template <uint Count, typename Host, typename... Type>
 [[gnu::always_inline]] static inline auto fields_sampled(const device void* const chain, const Field_types<void, Type...> types, const Field_site at, const Host host)
     -> metal::array<Field_sample, Count> {
     return fields_read(
-        chain, types, at, host, metal::array<Field_sample, Count>{}, [](const metal::array<Field_sample, Count> found, const auto read, const Field_sample next) __attribute__((always_inline)) {
-            metal::array<Field_sample, Count> kept = found;
-            const uint place = read.step().result;
-            kept[metal::min(metal::max(place, 1U), Count) - 1U] = place != 0U ? next : found[0U];
-            return kept;
+        chain, types, at, host, metal::array<Field_sample, Count>{}, [](metal::array<Field_sample, Count> found, const auto read, const Field_sample next) __attribute__((always_inline)) {
+            const uint index = read.step().result - 1U;
+            index < Count ? void(found[index] = next) : void();
+            return found;
         });
 }
 

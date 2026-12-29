@@ -90,31 +90,30 @@ static inline packed_float3 shading_transformed(const packed_float3x3 matrix, co
     return moved;
 }
 
-MEANING("Light three kinds of cone take from XYZ, by CAT16") static inline packed_float3 shading_adapting_cones(const packed_float3 xyz) {
-    const packed_float3 cones = {
-        0.401288F * xyz.x + 0.650173F * xyz.y - 0.051461F * xyz.z, -0.250268F * xyz.x + 1.204414F * xyz.y + 0.045854F * xyz.z, -0.002079F * xyz.x + 0.048952F * xyz.y + 0.953127F * xyz.z
+static inline packed_float3x3 shading_composed(const packed_float3x3 left, const packed_float3x3 right) {
+    const packed_float3x3 product = {.c0 = shading_transformed(left, right.c0), .c1 = shading_transformed(left, right.c1), .c2 = shading_transformed(left, right.c2)};
+    return product;
+}
+
+MEANING("CAT16 chromatic adaptation matrix in XYZ from one white to another") static inline packed_float3x3 shading_white_matrix(
+    const packed_float3 from, const packed_float3 to, const float adaptation) {
+    const packed_float3x3 cat16 = {.c0 = {0.401288F, -0.250268F, -0.002079F}, .c1 = {0.650173F, 1.204414F, 0.048952F}, .c2 = {-0.051461F, 0.045854F, 0.953127F}};
+    const packed_float3 before = shading_transformed(cat16, from);
+    const packed_float3 after = shading_transformed(cat16, to);
+    const float level = from.y / to.y;
+    const float rx = before.x > 0.0F ? 1.0F + adaptation * (level * after.x / before.x - 1.0F) : 1.0F;
+    const float ry = before.y > 0.0F ? 1.0F + adaptation * (level * after.y / before.y - 1.0F) : 1.0F;
+    const float rz = before.z > 0.0F ? 1.0F + adaptation * (level * after.z / before.z - 1.0F) : 1.0F;
+    const packed_float3x3 scaled = {
+        .c0 = {1.86206786F * rx, 0.38752654F * rx, -0.01584150F * rx}, .c1 = {-1.01125463F * ry, 0.62144744F * ry, -0.03412294F * ry}, .c2 = {0.14918678F * rz, -0.00897399F * rz, 1.04996444F * rz}
     };
-    return cones;
+    return shading_composed(scaled, cat16);
 }
 
 MEANING("What a color in XYZ seen beside one white looks like beside another, by CAT16. adaptation is the share of the first white the eye takes for white, 0 to 1. A white one kind of cone does "
         "not see, as that of a sodium line, leaves those cones as they are") static inline packed_float3
 shading_white_converted(const packed_float3 xyz, const packed_float3 from, const packed_float3 to, const float adaptation) {
-    const packed_float3 color = shading_adapting_cones(xyz);
-    const packed_float3 before = shading_adapting_cones(from);
-    const packed_float3 after = shading_adapting_cones(to);
-    const float level = from.y / to.y;
-    const packed_float3 cones = {
-        color.x * (before.x > 0.0F ? 1.0F + adaptation * (level * after.x / before.x - 1.0F) : 1.0F),
-        color.y * (before.y > 0.0F ? 1.0F + adaptation * (level * after.y / before.y - 1.0F) : 1.0F),
-        color.z * (before.z > 0.0F ? 1.0F + adaptation * (level * after.z / before.z - 1.0F) : 1.0F)
-    };
-    const packed_float3 seen = {
-        1.86206786F * cones.x - 1.01125463F * cones.y + 0.14918678F * cones.z,
-        0.38752654F * cones.x + 0.62144744F * cones.y - 0.00897399F * cones.z,
-        -0.01584150F * cones.x - 0.03412294F * cones.y + 1.04996444F * cones.z
-    };
-    return seen;
+    return shading_transformed(shading_white_matrix(from, to, adaptation), xyz);
 }
 
 // --- [PRIMARIES]
@@ -123,11 +122,12 @@ static inline packed_float3x3 shading_inverted(const packed_float3x3 matrix) {
     const packed_float3 u = matrix.c0;
     const packed_float3 v = matrix.c1;
     const packed_float3 w = matrix.c2;
-    const float scale = 1.0F / (u.x * (v.y * w.z - v.z * w.y) + u.y * (v.z * w.x - v.x * w.z) + u.z * (v.x * w.y - v.y * w.x));
+    const packed_float3 r = {v.y * w.z - v.z * w.y, v.z * w.x - v.x * w.z, v.x * w.y - v.y * w.x};
+    const float scale = 1.0F / (u.x * r.x + u.y * r.y + u.z * r.z);
     const packed_float3x3 inverse = {
-        .c0 = {scale * (v.y * w.z - v.z * w.y), scale * (w.y * u.z - w.z * u.y), scale * (u.y * v.z - u.z * v.y)},
-        .c1 = {scale * (v.z * w.x - v.x * w.z), scale * (w.z * u.x - w.x * u.z), scale * (u.z * v.x - u.x * v.z)},
-        .c2 = {scale * (v.x * w.y - v.y * w.x), scale * (w.x * u.y - w.y * u.x), scale * (u.x * v.y - u.y * v.x)}
+        .c0 = {scale * r.x, scale * (w.y * u.z - w.z * u.y), scale * (u.y * v.z - u.z * v.y)},
+        .c1 = {scale * r.y, scale * (w.z * u.x - w.x * u.z), scale * (u.z * v.x - u.x * v.z)},
+        .c2 = {scale * r.z, scale * (w.x * u.y - w.y * u.x), scale * (u.x * v.y - u.y * v.x)}
     };
     return inverse;
 }
@@ -149,10 +149,7 @@ MEANING("XYZ of three primaries, of which 1 each gives their white at a luminanc
 MEANING("Gamut of a camera, a grading suite or a display by its published primaries, its white taken to D65 as an eye used to it does") static inline shading_color_gamut shading_gamut(
     const shading_primaries primaries) {
     const packed_float2 day = {0.3127F, 0.329F};
-    const packed_float3 from = shading_tristimulus(primaries.white);
-    const packed_float3 to = shading_tristimulus(day);
-    const packed_float3x3 own = shading_primary_matrix(primaries);
-    const packed_float3x3 seen = {.c0 = shading_white_converted(own.c0, from, to, 1.0F), .c1 = shading_white_converted(own.c1, from, to, 1.0F), .c2 = shading_white_converted(own.c2, from, to, 1.0F)};
+    const packed_float3x3 seen = shading_composed(shading_white_matrix(shading_tristimulus(primaries.white), shading_tristimulus(day), 1.0F), shading_primary_matrix(primaries));
     const shading_color_gamut gamut = {.to_xyz = seen, .from_xyz = shading_inverted(seen)};
     return gamut;
 }
@@ -173,18 +170,11 @@ MEANING("Gamut of the primaries a picture is stored in") PROPERTY(shading_color_
 
 // --- [OKLAB]
 
-static inline float shading_oklab_root(const float light) {
-    const float root = PRECISE(pow)(light < 0.0F ? -light : light, 1.0F / 3.0F);
-    return light < 0.0F ? -root : root;
-}
+static inline float shading_oklab_root(const float light) { return SCALAR(copysign)(PRECISE(pow)(SCALAR(fabs)(light), 1.0F / 3.0F), light); }
 
 MEANING("Light three kinds of cone take from linear Rec.709") static inline packed_float3 shading_rgb_to_cones(const packed_float3 rgb) {
-    const packed_float3 cones = {
-        0.4122214708F * rgb.x + 0.5363325363F * rgb.y + 0.0514459929F * rgb.z,
-        0.2119034982F * rgb.x + 0.6806995451F * rgb.y + 0.1073969566F * rgb.z,
-        0.0883024619F * rgb.x + 0.2817188376F * rgb.y + 0.6299787005F * rgb.z
-    };
-    return cones;
+    const packed_float3x3 matrix = {.c0 = {0.4122214708F, 0.2119034982F, 0.0883024619F}, .c1 = {0.5363325363F, 0.6806995451F, 0.2817188376F}, .c2 = {0.0514459929F, 0.1073969566F, 0.6299787005F}};
+    return shading_transformed(matrix, rgb);
 }
 
 MEANING("Cube roots of the light three kinds of cone take from linear Rec.709") static inline packed_float3 shading_oklab_cones(const packed_float3 rgb) {
@@ -194,12 +184,8 @@ MEANING("Cube roots of the light three kinds of cone take from linear Rec.709") 
 }
 
 static inline packed_float3 shading_oklab_of_cones(const packed_float3 cones) {
-    const packed_float3 lab = {
-        0.2104542553F * cones.x + 0.7936177850F * cones.y - 0.0040720468F * cones.z,
-        1.9779984951F * cones.x - 2.4285922050F * cones.y + 0.4505937099F * cones.z,
-        0.0259040371F * cones.x + 0.7827717662F * cones.y - 0.8086757660F * cones.z
-    };
-    return lab;
+    const packed_float3x3 matrix = {.c0 = {0.2104542553F, 1.9779984951F, 0.0259040371F}, .c1 = {0.7936177850F, -2.4285922050F, 0.7827717662F}, .c2 = {-0.0040720468F, 0.4505937099F, -0.8086757660F}};
+    return shading_transformed(matrix, cones);
 }
 
 static inline packed_float3 shading_rgb_to_oklab(const packed_float3 rgb) {
@@ -209,20 +195,19 @@ static inline packed_float3 shading_rgb_to_oklab(const packed_float3 rgb) {
 }
 
 static inline packed_float3 shading_cones_of_oklab(const packed_float3 lab) {
-    const packed_float3 cones = {lab.x + 0.3963377774F * lab.y + 0.2158037573F * lab.z, lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z, lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z};
-    return cones;
+    const packed_float3x3 matrix = {.c0 = {1.0F, 1.0F, 1.0F}, .c1 = {0.3963377774F, -0.1055613458F, -0.0894841775F}, .c2 = {0.2158037573F, -0.0638541728F, -1.2914855480F}};
+    return shading_transformed(matrix, lab);
 }
+
+CONSTANT packed_float3x3 shading_cones_to_rgb = {
+    .c0 = {4.0767416621F, -1.2684380046F, -0.0041960863F}, .c1 = {-3.3077115913F, 2.6097574011F, -0.7034186147F}, .c2 = {0.2309699292F, -0.3413193965F, 1.7076147010F}
+};
 
 static inline packed_float3 shading_oklab_to_rgb(const packed_float3 lab) {
     const packed_float3 cones = shading_cones_of_oklab(lab);
     const packed_float3 light = {cones.x * cones.x * cones.x, cones.y * cones.y * cones.y, cones.z * cones.z * cones.z};
-    const packed_float3 rgb = {
-        4.0767416621F * light.x - 3.3077115913F * light.y + 0.2309699292F * light.z,
-        -1.2684380046F * light.x + 2.6097574011F * light.y - 0.3413193965F * light.z,
-        -0.0041960863F * light.x - 0.7034186147F * light.y + 1.7076147010F * light.z
-    };
     const packed_float3 gray = {light.x, light.x, light.x};
-    return lab.y * lab.y + lab.z * lab.z > 0.0F ? rgb : gray;
+    return lab.y * lab.y + lab.z * lab.z > 0.0F ? shading_transformed(shading_cones_to_rgb, light) : gray;
 }
 
 MEANING("Length of the step from one Oklab color to another, with a and b doubled") static inline float shading_oklab_difference(const packed_float3 from, const packed_float3 to) {
@@ -347,10 +332,8 @@ static inline auto gamut_converted(const float3 rgb, const shading_color_encodin
 }
 
 static inline auto white_conversion(const float3 from, const float3 to = float3(1.0F), const float adaptation = 1.0F, const shading_color_gamut gamut = shading_color_gamut_rec709) -> metal::float3x3 {
-    const packed_float3 before(transform(gamut.to_xyz) * from);
-    const packed_float3 after(transform(gamut.to_xyz) * to);
-    const auto converted = [&](const packed_float3 primary) { return transform(gamut.from_xyz) * float3(shading_white_converted(primary, before, after, adaptation)); };
-    return {converted(gamut.to_xyz.c0), converted(gamut.to_xyz.c1), converted(gamut.to_xyz.c2)};
+    const metal::float3x3 to_xyz = transform(gamut.to_xyz);
+    return transform(gamut.from_xyz) * transform(shading_white_matrix(packed_float3(to_xyz * from), packed_float3(to_xyz * to), adaptation)) * to_xyz;
 }
 
 // --- [TRANSFER]
@@ -373,17 +356,17 @@ static inline auto transfer_decoded(const float3 encoded, const shading_color_en
     return encoding.transfer == shading_color_transfer_srgb ? srgb_decoded(encoded) : encoded;
 }
 
-static inline auto transfer_decoded(const float4 color, const shading_color_encoding encoding) -> float4 {
-    return encoding.transfer == shading_color_transfer_srgb ? map_unpremultiplied(color, [](const float3 encoded) { return srgb_decoded(encoded); }) : color;
-}
-
 // --- [ENCODING]
 
 static inline auto operator==(const shading_color_encoding a, const shading_color_encoding b) -> bool { return a.primaries == b.primaries && a.transfer == b.transfer; }
 
-static inline auto display_encoded(const float3 rgb, const shading_color_encoding encoding) -> float3 { return transfer_encoded(gamut_converted(rgb, {}, encoding), encoding); }
+static inline auto encoding_converted(const float3 rgb, const shading_color_encoding from, const shading_color_encoding to) -> float3 {
+    return from == to ? rgb : transfer_encoded(gamut_converted(transfer_decoded(rgb, from), from, to), to);
+}
 
-static inline auto display_decoded(const float3 rgb, const shading_color_encoding encoding) -> float3 { return gamut_converted(transfer_decoded(rgb, encoding), encoding, {}); }
+static inline auto display_encoded(const float3 rgb, const shading_color_encoding encoding) -> float3 { return encoding_converted(rgb, {}, encoding); }
+
+static inline auto display_decoded(const float3 rgb, const shading_color_encoding encoding) -> float3 { return encoding_converted(rgb, encoding, {}); }
 
 template <typename Map>
 static inline auto pixel_mapped(const float4 pixel, const shading_color_alpha from, const shading_color_alpha to, const bool scales, const Map map) -> float4 {
@@ -395,32 +378,31 @@ static inline auto pixel_mapped(const float4 pixel, const shading_color_alpha fr
     return opaque ? float4(color, 1.0F) : float4(multiplies ? color * (from == shading_color_alpha_straight ? pixel.a : coverage) : color, pixel.a);
 }
 
-static inline auto display_encoded(const float4 color, const shading_color_pixel stored) -> float4 {
-    const bool linear = stored.encoding.transfer == shading_color_transfer_linear;
-    return pixel_mapped(color, shading_color_alpha_premultiplied, stored.alpha, linear, [&](const float3 rgb) { return display_encoded(rgb, stored.encoding); });
+static inline auto pixel_converted(const float4 pixel, const shading_color_pixel from, const shading_color_pixel to) -> float4 {
+    const bool linear = from.encoding.transfer == shading_color_transfer_linear && to.encoding.transfer == shading_color_transfer_linear;
+    return pixel_mapped(pixel, from.alpha, to.alpha, from.encoding == to.encoding || linear, [&](const float3 rgb) { return encoding_converted(rgb, from.encoding, to.encoding); });
 }
 
-static inline auto display_decoded(const float4 pixel, const shading_color_pixel stored) -> float4 {
-    const bool linear = stored.encoding.transfer == shading_color_transfer_linear;
-    return pixel_mapped(pixel, stored.alpha, shading_color_alpha_premultiplied, linear, [&](const float3 rgb) { return display_decoded(rgb, stored.encoding); });
+static inline auto transfer_decoded(const float4 pixel, const shading_color_pixel stored, const shading_color_alpha to = shading_color_alpha_premultiplied) -> float4 {
+    return pixel_converted(pixel, stored, {{stored.encoding.primaries, shading_color_transfer_linear}, to});
 }
 
-static inline auto display_encoded(const float4 color, const shading_color_encoding encoding) -> float4 {
-    return display_encoded(color, shading_color_pixel{encoding, shading_color_alpha_premultiplied});
-}
+static inline auto transfer_decoded(const float4 color, const shading_color_encoding encoding) -> float4 { return transfer_decoded(color, {encoding, shading_color_alpha_premultiplied}); }
 
-static inline auto display_decoded(const float4 color, const shading_color_encoding encoding) -> float4 {
-    return display_decoded(color, shading_color_pixel{encoding, shading_color_alpha_premultiplied});
-}
+static inline auto display_encoded(const float4 color, const shading_color_pixel stored) -> float4 { return pixel_converted(color, {{}, shading_color_alpha_premultiplied}, stored); }
+
+static inline auto display_decoded(const float4 pixel, const shading_color_pixel stored) -> float4 { return pixel_converted(pixel, stored, {{}, shading_color_alpha_premultiplied}); }
+
+static inline auto display_encoded(const float4 color, const shading_color_encoding encoding) -> float4 { return display_encoded(color, {encoding, shading_color_alpha_premultiplied}); }
+
+static inline auto display_decoded(const float4 color, const shading_color_encoding encoding) -> float4 { return display_decoded(color, {encoding, shading_color_alpha_premultiplied}); }
 
 static inline auto display_codes(const float4 pixel, const shading_color_pixel stored) -> float4 {
-    const bool coded = stored.encoding.transfer == shading_color_transfer_srgb;
-    return pixel_mapped(pixel, stored.alpha, shading_color_alpha_premultiplied, coded, [&](const float3 rgb) { return coded ? rgb : srgb_encoded(rgb); });
+    return pixel_converted(pixel, stored, {{stored.encoding.primaries, shading_color_transfer_srgb}, shading_color_alpha_premultiplied});
 }
 
 static inline auto from_display_codes(const float4 codes, const shading_color_pixel stored) -> float4 {
-    const bool coded = stored.encoding.transfer == shading_color_transfer_srgb;
-    return pixel_mapped(codes, shading_color_alpha_premultiplied, stored.alpha, coded, [&](const float3 rgb) { return coded ? rgb : srgb_decoded(rgb); });
+    return pixel_converted(codes, {{stored.encoding.primaries, shading_color_transfer_srgb}, shading_color_alpha_premultiplied}, stored);
 }
 
 // --- [PERCEPTION]
@@ -436,12 +418,13 @@ static inline auto rgb_to_oklab(const float3 rgb, const shading_color_gamut gamu
 static inline auto oklab_to_rgb(const float3 lab, const shading_color_gamut gamut) -> float3 { return gamut_conversion(shading_color_gamut_rec709, gamut) * oklab_to_rgb(lab); }
 
 static inline auto gamut_share(const float3 lab, const shading_color_gamut gamut, const float peak) -> float {
-    const metal::float3x3 shown = gamut_conversion(shading_color_gamut_rec709, gamut);
-    return fold(Steps<12U>(), 0.0F, [&](const uint step, const float share) {
-        const float further = share + metal::ldexp(1.0F, -int(step) - 1);
-        const float3 light = shown * oklab_to_rgb(float3(lab.x, further * lab.yz));
-        return metal::all(light >= 0.0F && light <= peak) ? further : share;
-    });
+    const metal::float3x3 to_target = gamut_conversion(shading_color_gamut_rec709, gamut) * transform(shading_cones_to_rgb);
+    const float3 delta(shading_cones_of_oklab({0.0F, lab.y, lab.z}));
+    return bisected<12U>(Bisection<float>{0.0F, 1.0F}, [&](const float further) {
+        const float3 cones = metal::fma(float3(further), delta, float3(lab.x));
+        const float3 light = to_target * (cones * cones * cones);
+        return metal::all(light >= 0.0F && light <= peak);
+    }).before;
 }
 
 static inline auto gamut_mapped(

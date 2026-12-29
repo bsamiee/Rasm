@@ -6,9 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <ranges>
-#include <vector>
 
 #include "graphics/effects/water/drops.h"
 #include "graphics/session/session.h"
@@ -40,18 +38,21 @@ constexpr effect_drops_scene crowded_pane{
     .elapsed = 0.0166667F
 };
 
-auto drops_after(std::size_t steps) -> std::vector<double> {
-    test::metal::Operation_stage stage{side, side};
+struct Water {
+    std::size_t count;
+    double volume;
+};
+
+auto drops_after(test::metal::Operation_stage& stage, std::size_t steps) -> Water {
     stage.stream.reset(graphics_stream_create());
-    const auto* const stream = stage.stream.get();
-    REQUIRE(stream != nullptr);
-    const auto picture = stage.plane(stage.size);
+    REQUIRE(stage.stream != nullptr);
+    const auto picture = stage.target();
     std::ranges::for_each(std::views::indices(steps), [&](std::size_t step) {
         auto scene = crowded_pane;
         scene.time += static_cast<double>(step) * double{scene.elapsed};
         stage.run(effect_drops_plan, scene, {.role = effect_drops_role_picture, .object = picture});
     });
-    const auto held = (__bridge id<MTLBuffer>)graphics_stream_resource_read(stream, effect_drops_role_drops);
+    const auto held = (__bridge id<MTLBuffer>)graphics_stream_resource_read(stage.stream.get(), effect_drops_role_drops);
     REQUIRE(held != nil);
     NS_VALID_UNTIL_END_OF_SCOPE const id<MTLBuffer> read = [stage.device newBufferWithLength:held.length options:MTLResourceStorageModeShared];
     REQUIRE(read != nil);
@@ -62,9 +63,10 @@ auto drops_after(std::size_t steps) -> std::vector<double> {
     [commands commit];
     [commands waitUntilCompleted];
     REQUIRE(commands.status == MTLCommandBufferStatusCompleted);
-    return test::metal::buffer_span<const effect_drop>(read) | std::views::transform([](const effect_drop& drop) static { return double{drop.volume}; }) | std::views::filter([](double volume) static {
-        return volume > 0;
-    }) | std::ranges::to<std::vector>();
+    const auto volumes = test::metal::buffer_span<const effect_drop>(read) | std::views::transform(&effect_drop::volume);
+    return std::ranges::fold_left(volumes | std::views::filter([](float volume) static { return volume > 0; }), Water{}, [](Water total, float volume) static {
+        return Water{.count = total.count + 1U, .volume = total.volume + double{volume}};
+    });
 }
 
 }
@@ -72,12 +74,12 @@ auto drops_after(std::size_t steps) -> std::vector<double> {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Drops that touch on a crowded pane become fewer and keep all of their water", "[gpu][drops]") {
-    @autoreleasepool {
-        const auto first = drops_after(1);
-        const auto later = drops_after(12);
-        CHECK(later.size() < first.size());
-        CHECK_THAT(std::ranges::fold_left(later, 0.0, std::plus{}), Catch::Matchers::WithinRel(std::ranges::fold_left(first, 0.0, std::plus{}), 1e-4));
-    }
+    test::metal::with_stage(side, side, [](test::metal::Operation_stage stage) static {
+        const auto [first, initial] = drops_after(stage, 1);
+        const auto [later, remaining] = drops_after(stage, 12);
+        CHECK(later < first);
+        CHECK_THAT(remaining, Catch::Matchers::WithinRel(initial, 1e-4));
+    });
 }
 
 }

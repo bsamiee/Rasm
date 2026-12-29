@@ -139,12 +139,6 @@ struct Seat {
 };
 
 template <typename Held>
-struct Placed_record {
-    Seat seat;
-    std::reference_wrapper<Held> record;
-};
-
-template <typename Held>
 struct Placed_value {
     Seat seat;
     std::reference_wrapper<const material_parameter> parameter;
@@ -183,28 +177,19 @@ struct Step {
 };
 
 template <typename Held>
-struct Placed_source {
-    std::string place;
-    std::reference_wrapper<std::conditional_t<std::is_const_v<Held>, const Source, Source>> source;
-};
-
-template <typename Held>
 struct Placed_step {
     std::string place;
     std::reference_wrapper<Held> step;
-};
-
-struct Listed_preset {
-    Node record;
-    std::vector<Node> fields;
 };
 
 // --- [CODECS]
 
 struct Numbering {
     std::function<std::expected<std::uint32_t, Refusal>(const Source&, const std::string&)> field;
-    std::function<std::expected<std::uint32_t, Refusal>(const std::string&, const std::string&)> surface;
-    std::function<std::span<const Node>()> fields;
+    std::function<std::expected<std::uint32_t, Refusal>(const std::string&, const std::string&)> surface = [](const std::string&, const std::string&) static {
+        return std::expected<std::uint32_t, Refusal>{0U};
+    };
+    std::reference_wrapper<const std::vector<Node>> fields;
     std::uint32_t seed{};
 };
 
@@ -226,8 +211,8 @@ struct Decoder {
 };
 
 struct Importer {
-    std::function<std::string(std::uint32_t)> surface{};
     std::reference_wrapper<const Catalog> catalog;
+    std::span<const material_node> surfaces{};
     std::span<const material_node> fields{};
     std::span<const std::string> added{};
     std::uint32_t seed{};
@@ -291,11 +276,11 @@ auto change_named(std::map<std::string, Row>& held, const glz::generic& value, c
 
 // --- [NODES]
 
-auto name_in(const material_node& node) -> std::string;
+auto name_in(std::span<const material_node> nodes, std::uint32_t number) -> std::string;
 
 // --- [PRESETS]
 
-auto preset_graph(const Catalog& catalog, const Definition& definition, const glz::generic& row) -> std::expected<Listed_preset, scheduling::Failure>;
+auto preset_graph(const Catalog& catalog, Definition& definition, const glz::generic& row) -> std::expected<void, scheduling::Failure>;
 
 auto preset_record(const Catalog& catalog, const Definition& definition [[clang::lifetimebound]], std::string_view name) -> std::optional<const Record&>;
 
@@ -323,10 +308,13 @@ inline auto is_list(const material_parameter& parameter) -> bool { return parame
 
 auto numbered(auto& rows [[clang::lifetimebound]]) { return std::views::zip(std::views::indices(rows.size()), rows); }
 
-template <typename Held>
-auto records_in(Held& record, const Seat& seat = {}) -> std::vector<Placed_record<Held>> {
-    std::vector<Placed_record<Held>> made{{.seat = seat, .record = record}};
-    std::ranges::for_each(numbered(record.values), [&](const auto& row) -> void {
+auto each_record(auto& record, const auto& visit, const Seat& seat = {}) -> void {
+    visit(record, seat);
+    const auto nested = [](const auto& row) static {
+        const auto& [_, value] = row;
+        return !value.records.empty();
+    };
+    std::ranges::for_each(numbered(record.values) | std::views::filter(nested), [&](const auto& row) -> void {
         const auto& [position, value] = row;
         const auto& parameter = record.definition->parameters[position];
         const auto* const part = record.definition->parts[position];
@@ -336,27 +324,26 @@ auto records_in(Held& record, const Seat& seat = {}) -> std::vector<Placed_recor
         std::ranges::for_each(numbered(value.records), [&](const auto& entry) -> void {
             const auto& [index, inner] = entry;
             const auto place = is_list(parameter) ? indexed(at, index) : at;
-            made.append_range(records_in(inner,
+            each_record(inner,
+                visit,
                 parameter.kind == material_parameter_kind_rows ? Seat{.place = place, .list = list, .row = static_cast<std::uint32_t>(index)}
-                                                               : Seat{.place = place, .list = seat.list, .row = seat.row, .offset = own + index * part->size}));
+                                                               : Seat{.place = place, .list = seat.list, .row = seat.row, .offset = own + index * part->size});
         });
     });
-    return made;
 }
 
 template <typename Held>
 auto values_in(Held& record) -> std::vector<Placed_value<Held>> {
     std::vector<Placed_value<Held>> made{};
-    std::ranges::for_each(records_in(record), [&](const Placed_record<Held>& held) {
-        std::ranges::for_each(numbered(held.record.get().values), [&](const auto& row) -> void {
+    each_record(record, [&](Held& held, const Seat& seat) {
+        const auto listed = [&](const auto& row) {
             const auto& [index, value] = row;
-            const auto& parameter = held.record.get().definition->parameters[index];
-            const Placed_value<Held> own{
-                {.place = joined(held.seat.place, parameter.name), .list = held.seat.list, .row = held.seat.row, .offset = held.seat.offset + parameter.offset},
-                parameter,
-                value,
-            };
-            made.insert(made.end(), is_list(parameter) || value.records.empty() ? 1U : 0U, own);
+            return value.records.empty() || is_list(held.definition->parameters[index]);
+        };
+        std::ranges::for_each(numbered(held.values) | std::views::filter(listed), [&](const auto& row) -> void {
+            const auto& [index, value] = row;
+            const auto& parameter = held.definition->parameters[index];
+            made.emplace_back(Seat{.place = joined(seat.place, parameter.name), .list = seat.list, .row = seat.row, .offset = seat.offset + parameter.offset}, parameter, value);
         });
     });
     return made;
@@ -364,27 +351,23 @@ auto values_in(Held& record) -> std::vector<Placed_value<Held>> {
 
 auto pairs_in(Record& record, std::optional<const Record&> other, const std::string& place) -> std::vector<Paired_value>;
 
-template <typename Held>
-auto sources_in(Held& step, const std::string& place) -> std::vector<Placed_source<Held>> {
-    std::vector<Placed_source<Held>> made{};
+auto each_source(auto& step, const std::string& place, const auto& visit) -> void {
     std::ranges::for_each(values_in(step.record), [&](const auto& held) {
         const material_parameter& parameter = held.parameter;
         const auto at = joined(place, held.seat.place);
         const auto slot = data::outcomes::Overloaded{
-            [&](data::outcomes::One_of<Guide> auto& guide) { made.push_back({.place = joined(at, "field"), .source = guide.source}); },
-            [&](data::outcomes::One_of<Source> auto& source) { made.push_back({.place = at, .source = source}); },
+            [&](data::outcomes::One_of<Guide> auto& guide) { visit(guide.source, joined(at, "field")); },
+            [&](data::outcomes::One_of<Source> auto& source) { visit(source, at); },
             [](data::outcomes::One_of<Picture, Response> auto&) static {}
         };
         std::ranges::for_each(numbered(held.value.get().controls), [&](const auto& row) -> void {
             const auto& [index, control] = row;
             const auto whole = is_list(parameter) ? indexed(at, index) : at;
-            std::ranges::for_each(control.followers,
-                [&](auto& follower) { made.push_back({.place = joined(follower.lanes == parameter.lanes ? whole : indexed(whole, follower.first), "field"), .source = follower.source}); });
+            std::ranges::for_each(control.followers, [&](auto& follower) { visit(follower.source, joined(follower.lanes == parameter.lanes ? whole : indexed(whole, follower.first), "field")); });
         });
         std::ranges::for_each(held.value.get().slot, [&](auto& own) { own.visit(slot); });
     });
-    std::ranges::for_each(step.handed, [&](auto& row) { made.push_back({.place = joined(joined(place, "fields"), row.first), .source = row.second}); });
-    return made;
+    std::ranges::for_each(step.handed, [&](auto& row) { visit(row.second, joined(joined(place, "fields"), row.first)); });
 }
 
 template <typename Held>
@@ -398,7 +381,7 @@ auto append_steps(std::back_insert_iterator<std::vector<Placed_step<Held>>> made
             });
         });
     };
-    std::ranges::for_each(sources_in(step, place), [&](const auto& held) { std::ranges::for_each(held.source.get().own, [&](auto& own) { append_steps(made, own, held.place); }); });
+    each_source(step, place, [&](auto& source, const std::string& at) { std::ranges::for_each(source.own, [&](auto& own) { append_steps(made, own, at); }); });
     branch(step.on, "on");
     branch(step.with, "with");
 }

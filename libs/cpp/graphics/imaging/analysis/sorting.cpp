@@ -3,10 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <utility>
 
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
@@ -44,13 +42,10 @@ auto sorted_within_groups(Plan& plan, Resource table, Resource keys, const imagi
     };
     const auto sorted = plan.result(content);
     const auto read = [&](std::uint32_t slot, Resource held) {
-        return scheduling_argument{
-            .kind = scheduling_argument_kind_texture,
-            .slot = slot,
-            .resource = std::to_underlying(held),
-            .access = scheduling_access_read,
-            .reach = {static_cast<std::uint16_t>(row_of(sort).across + 1U), 1U}
-        };
+        auto argument = texture(slot, held);
+        argument.reach[0] = static_cast<std::uint16_t>(row_of(sort).across + 1U);
+        argument.reach[1] = 1U;
+        return argument;
     };
     plan.add(pass, {texture(0U, sorted, scheduling_access_written), read(1U, table), read(2U, keys), memory(0U, std::uint64_t{entries} * 2U * sizeof(std::uint32_t))}, {.records = {Record{sort}}});
     return sorted;
@@ -87,8 +82,6 @@ auto sorted_rows(Plan& plan, Resource table, Resource keys, const imaging_row_so
     return (content.extent[0] <= std::uint32_t{imaging_sort_row_texels} ? sorted_within_groups : sorted_across_groups)(plan, table, keys, sort, content);
 }
 
-extern "C" auto imaging_row_sort_plan(const imaging_row_sort* sort, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*sort, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_row_sort, imaging_row_sort, sort)
 
 }

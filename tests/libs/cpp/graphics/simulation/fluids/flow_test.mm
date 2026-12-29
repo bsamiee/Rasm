@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <numbers>
 #include <numeric>
 #include <ranges>
@@ -21,28 +20,23 @@ using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 using test::simulation::ball;
 using test::simulation::Fluid;
+using test::simulation::frame_step;
 using test::simulation::given;
 using test::simulation::Library;
 using test::simulation::plume;
 using test::simulation::Setting;
+using test::simulation::summed;
 using test::simulation::weighty;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr auto frame = 1.0F / 60.0F;
+constexpr auto frame = static_cast<float>(frame_step);
 constexpr auto forever = 100.0F;
 constexpr auto at_once = 1e6F;
 constexpr simulation_fuel gas{.heat = 5e7F, .heat_capacity = 1200.0F, .oxygen = 4.0F, .ignition = 700.0F, .activation = 9000.0F, .rate = 200.0F};
 
-auto summed(const auto& values) -> double { return std::ranges::fold_left(values, 0.0, std::plus{}); }
-
 auto fastest(const std::vector<std::array<float, 4>>& velocity) -> float {
     return std::ranges::max(velocity | std::views::transform([](const auto& held) static { return std::max({std::abs(held[0]), std::abs(held[1]), std::abs(held[2])}); }));
-}
-
-auto away(std::size_t side, float width, std::size_t cell, packed_float3 point) -> float {
-    const auto along = [&](std::size_t step, float to) { return (static_cast<float>(cell / step % side) + 0.5F) * width - to; };
-    return std::hypot(along(1U, point.x), along(side, point.y), along(side * side, point.z));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -61,13 +55,18 @@ TEST_CASE_METHOD(Library, "a projected flow carries as much into every free cell
     const std::array steps{1UZ, side, side * side};
     const auto velocity = Fluid{*this, setting}.at(0.4, simulation_quantity_velocity);
     const auto gained = [&](std::size_t cell) {
-        const bool inner = std::ranges::all_of(steps, [&](std::size_t step) { return cell / step % side > 0U && cell / step % side < side - 1U; });
-        const bool free = std::ranges::all_of(setting.bodies, [&](const simulation_body& body) { return away(side, width, cell, body.shape.center) >= body.shape.radius + 2.0F * width; });
+        const std::array at{cell % side, cell / side % side, cell / steps[2] % side};
+        const auto away = [&](const simulation_body& body) {
+            const auto delta = [&](std::size_t axis, float to) { return (static_cast<float>(at[axis]) + 0.5F) * width - to; };
+            return std::hypot(delta(0U, body.shape.center.x), delta(1U, body.shape.center.y), delta(2U, body.shape.center.z)) >= body.shape.radius + 2.0F * width;
+        };
+        const bool inner = std::ranges::all_of(at, [side](std::size_t place) { return place > 0U && place < side - 1U; });
         const auto through = [&](std::size_t axis) { return velocity[cell + steps[axis]][axis] - velocity[cell][axis]; };
-        return inner && free ? std::abs(through(0U) + through(1U) + through(2U)) : 0.0F;
+        return inner && std::ranges::all_of(setting.bodies, away) ? std::abs(through(0U) + through(1U) + through(2U)) : 0.0F;
     };
-    REQUIRE(fastest(velocity) > 0.2F);
-    CHECK(std::ranges::max(std::views::indices(velocity.size()) | std::views::transform(gained)) < 0.02F * fastest(velocity));
+    const auto peak = fastest(velocity);
+    REQUIRE(peak > 0.2F);
+    CHECK(std::ranges::max(std::views::indices(velocity.size()) | std::views::transform(gained)) < 0.02F * peak);
 }
 
 TEST_CASE_METHOD(Library, "plate drag slows each liquid by its viscosity and leaves its volume fraction intact", "[native][gpu][simulation]") {
@@ -79,15 +78,15 @@ TEST_CASE_METHOD(Library, "plate drag slows each liquid by its viscosity and lea
     setting.scene.mixture = {.density = setting.scene.air.density, .viscosity = viscosity, .gap = setting.domain.size.z};
     setting.sources = {{.shape = setting.whole(), .velocity = {.x = 0.1F}, .push = at_once, .active = {0.0F, forever}, .fraction = ink ? 1.0F : 0.0F, .replacement = at_once}};
     const Fluid fluid{*this, setting};
-    const auto velocity = fluid.at(1.0 / 60.0, simulation_quantity_velocity);
+    CHECK_THAT(fastest(fluid.at(frame_step, simulation_quantity_velocity)), WithinRel(ink ? 0.05F : 0.025F, 0.02F));
     const auto fraction = fluid.values(simulation_quantity_mixture);
-    CHECK_THAT(fastest(velocity), WithinRel(ink ? 0.05F : 0.025F, 0.02F));
     CHECK_THAT(summed(fraction), WithinAbs(ink ? static_cast<double>(fraction.size()) : 0.0, 0.01));
 }
 
 TEST_CASE_METHOD(Library, "smoke travels as fast as the air at any number of cells a step", "[native][gpu][simulation]") {
+    constexpr auto cells = 32U;
     constexpr auto speed = 1.0F;
-    auto setting = Setting::cube(32U, 0.01F, simulation_side_periodic);
+    auto setting = Setting::cube(cells, 0.01F, simulation_side_periodic);
     setting.resolution.courant = GENERATE(1.0F, 3.0F);
     setting.resolution.refinement = GENERATE(1U, 2U);
     setting.sources = {
@@ -96,40 +95,41 @@ TEST_CASE_METHOD(Library, "smoke travels as fast as the air at any number of cel
     };
     const Fluid fluid{*this, setting};
     const auto middle_at = [&](int frames) {
-        fluid.world.reach(frames / 60.0);
-        const auto smoke = fluid.values(simulation_quantity_smoke);
-        const auto row = 32UZ * setting.resolution.refinement;
+        const auto smoke = fluid.values(frames * frame_step, simulation_quantity_smoke);
+        const auto row = std::size_t{cells} * setting.resolution.refinement;
         const auto places =
             std::views::indices(smoke.size()) | std::views::transform([&](std::size_t cell) { return double{smoke[cell]} * (static_cast<double>(cell % row) + 0.5) / static_cast<double>(row); });
         return summed(places) / summed(smoke) * double{setting.domain.size.x};
     };
     const auto start = middle_at(2);
-    CHECK_THAT(middle_at(8) - start, WithinRel(0.1 * double{speed}, 0.05));
+    CHECK_THAT(middle_at(8) - start, WithinRel(6.0 * frame_step * double{speed}, 0.05));
 }
 
 TEST_CASE_METHOD(Library, "gas at rest stays at rest while a closed box warms it evenly", "[native][gpu][simulation]") {
+    constexpr auto heating = 170.0F;
+    constexpr auto duration = 10.0;
     auto setting = Setting::cube(16U, 0.02F, simulation_side_closed);
     setting.resolution.solver = simulation_solver_multigrid;
     setting.scene.fluid = weighty;
-    setting.sources = {given(setting.whole(), {.temperature = 170.0F}, 1.0F, {0.0F, forever}, simulation_supply_added)};
+    setting.sources = {given(setting.whole(), {.temperature = heating}, 1.0F, {0.0F, forever}, simulation_supply_added)};
     const Fluid fluid{*this, setting};
-    CHECK(fastest(fluid.at(10.0, simulation_quantity_velocity)) < 0.005F);
+    CHECK(fastest(fluid.at(duration, simulation_quantity_velocity)) < 0.005F);
     const auto temperature = fluid.values(simulation_quantity_temperature);
-    CHECK_THAT(summed(temperature) / static_cast<double>(temperature.size()), WithinRel(1993.0, 0.005));
+    CHECK_THAT(summed(temperature) / static_cast<double>(temperature.size()), WithinRel(double{setting.scene.air.temperature} + double{heating} * duration, 0.005));
 }
 
 // --- [MATTER]
 
 TEST_CASE_METHOD(Library, "gas heated evenly in the open keeps its heat and thins its smoke by what it grew", "[native][gpu][simulation]") {
+    constexpr auto cells = 16U;
     constexpr auto smoke = 1e-3F;
     constexpr auto hot = 1800.0F;
-    auto setting = Setting::cube(16U, 0.02F, simulation_side_open);
+    auto setting = Setting::cube(cells, 0.02F, simulation_side_open);
     const auto cold = setting.scene.air.temperature;
     setting.sources = {given(setting.whole(), {.smoke = smoke}, at_once, {0.0F, 0.1F * frame}), given(setting.whole(), {.temperature = hot - cold}, 1.0F, {0.0F, 1.0F}, simulation_supply_added)};
     const Fluid fluid{*this, setting};
-    fluid.world.reach(1.0);
-    constexpr auto middle = 8UZ * (1UZ + 16UZ * (1UZ + 16UZ));
-    CHECK_THAT(fluid.values(simulation_quantity_temperature)[middle], WithinRel(hot, 0.01F));
+    constexpr auto middle = std::size_t{cells / 2U} * (1UZ + cells * (1UZ + cells));
+    CHECK_THAT(fluid.values(1.0, simulation_quantity_temperature)[middle], WithinRel(hot, 0.01F));
     CHECK_THAT(fluid.values(simulation_quantity_smoke)[middle], WithinRel(smoke * cold / hot, 0.03F));
 }
 
@@ -143,12 +143,11 @@ TEST_CASE_METHOD(Library, "smoke in a closed box is lost neither to a heater nor
     setting.sources = {given(setting.whole(), {.smoke = 1e-3F}, at_once, {0.0F, frame}), given(ball({.x = 0.24F, .y = 0.08F, .z = 0.24F}, 0.05F), {.temperature = 900.0F}, 60.0F, {frame, forever})};
     setting.bodies = {placed(0)};
     const Fluid fluid{*this, setting};
-    fluid.world.reach(double{frame});
-    const auto before = summed(fluid.values(simulation_quantity_smoke));
+    const auto before = summed(fluid.values(frame_step, simulation_quantity_smoke));
     std::ranges::for_each(std::views::iota(1, 40), [&](int at) {
         setting.bodies = {placed(at)};
         fluid.edit(setting);
-        fluid.world.reach((at + 1) / 60.0);
+        fluid.world.reach((at + 1) * frame_step);
     });
     REQUIRE(std::ranges::max(fluid.values(simulation_quantity_temperature)) > 800.0F);
     CHECK_THAT(summed(fluid.values(simulation_quantity_smoke)), WithinRel(before, 0.02));
@@ -157,32 +156,32 @@ TEST_CASE_METHOD(Library, "smoke in a closed box is lost neither to a heater nor
 TEST_CASE_METHOD(Library, "a source smaller than a cell gives its whole amount wherever it stands", "[native][gpu][simulation]") {
     constexpr auto density = 50.0F;
     constexpr auto rate = 10.0F;
+    constexpr auto duration = 0.1;
     const auto radius = GENERATE(0.004F, 0.015F, 0.035F);
     const auto place = 0.16F + GENERATE(0.0F, 0.005F, 0.01F);
     auto setting = Setting::cube(16U, 0.02F, simulation_side_closed);
-    setting.sources = {given(ball({.x = place, .y = place, .z = place}, radius), {.smoke = density}, rate, {0.0F, 0.1F}, simulation_supply_added)};
-    const Fluid fluid{*this, setting};
-    fluid.world.reach(0.1);
+    setting.sources = {given(ball({.x = place, .y = place, .z = place}, radius), {.smoke = density}, rate, {0.0F, static_cast<float>(duration)}, simulation_supply_added)};
     const auto content = 4.0 / 3.0 * std::numbers::pi * std::pow(double{radius}, 3.0);
-    CHECK_THAT(summed(fluid.values(simulation_quantity_smoke)) * std::pow(0.02, 3.0), WithinRel(content * double{density * rate * 0.1F}, 0.06));
+    CHECK_THAT(
+        summed(Fluid{*this, setting}.values(duration, simulation_quantity_smoke)) * std::pow(double{setting.resolution.cell}, 3.0), WithinRel(content * double{density * rate} * duration, 0.06));
 }
 
 // --- [WALLS]
 
 TEST_CASE_METHOD(Library, "a wall thinner than a cell keeps what is on one side of it there", "[native][gpu][simulation]") {
+    constexpr auto cells = 16U;
     const auto shift = GENERATE(0.0F, 0.005F, 0.01F);
-    auto setting = Setting::cube(16U, 0.02F, simulation_side_closed);
+    auto setting = Setting::cube(cells, 0.02F, simulation_side_closed);
     setting.bodies = {{.shape = {.center = {.x = 0.16F + shift, .y = 0.16F, .z = 0.16F}, .extent = {.x = 0.002F, .y = 0.32F, .z = 0.32F}}}};
     setting.sources = {
         given({.center = {.x = 0.04F, .y = 0.16F, .z = 0.16F}, .extent = {.x = 0.04F, .y = 0.32F, .z = 0.32F}}, {.smoke = 1e-3F}, at_once, {0.0F, frame}),
         {.shape = ball({.x = 0.08F, .y = 0.08F, .z = 0.16F}, 0.05F), .velocity = {.x = 1.0F, .y = 0.0F, .z = 0.0F}, .push = 50.0F, .active = {0.0F, forever}}
     };
-    const Fluid fluid{*this, setting};
-    fluid.world.reach(1.0);
-    const auto smoke = fluid.values(simulation_quantity_smoke);
-    const auto beyond = std::views::indices(smoke.size()) | std::views::transform([&](std::size_t cell) { return cell % 16U >= 10U ? smoke[cell] : 0.0F; });
-    REQUIRE(summed(smoke) > 0.0);
-    CHECK(summed(beyond) < 1e-6 * summed(smoke));
+    const auto smoke = Fluid{*this, setting}.values(1.0, simulation_quantity_smoke);
+    const auto total = summed(smoke);
+    auto beyond = std::views::indices(smoke.size()) | std::views::filter([](std::size_t at) static { return at % cells >= 10U; }) | std::views::transform([&](std::size_t at) { return smoke[at]; });
+    REQUIRE(total > 0.0);
+    CHECK(summed(beyond) < 1e-6 * total);
 }
 
 TEST_CASE_METHOD(Library, "a warm wall warms what stands beside it and nothing at the far side of a closed box", "[native][gpu][simulation]") {
@@ -190,12 +189,10 @@ TEST_CASE_METHOD(Library, "a warm wall warms what stands beside it and nothing a
     Setting setting{.domain = {.size = {.x = 0.32F, .y = 0.16F, .z = 0.02F}}};
     setting.resolution.refinement = 2U;
     setting.bodies = {{.shape = {.center = {.x = 0.02F, .y = 0.08F, .z = 0.01F}, .extent = {.x = 0.02F, .y = 0.08F, .z = 0.01F}}, .temperature = 900.0F, .warming = 20.0F}};
-    const Fluid fluid{*this, setting};
-    fluid.world.reach(0.1);
-    const auto temperature = fluid.values(simulation_quantity_temperature);
+    const auto temperature = Fluid{*this, setting}.values(0.1, simulation_quantity_temperature);
     REQUIRE(temperature.size() == across * 16U);
     const auto column = [&](std::size_t place) {
-        return std::views::indices(16UZ) | std::views::transform([&, place](std::size_t row) { return temperature[place + across * row] - setting.scene.air.temperature; });
+        return temperature | std::views::drop(place) | std::views::stride(across) | std::views::transform([&](float value) { return value - setting.scene.air.temperature; });
     };
     CHECK(std::ranges::min(column(4U)) > 50.0F);
     CHECK_THAT(std::ranges::max(column(across - 1U)), WithinAbs(0.0, 1.0));
@@ -209,9 +206,7 @@ TEST_CASE_METHOD(Library, "a sealed box of mixed fuel burns to the heat it holds
     const auto lit = setting.scene.air.temperature + 800.0F;
     setting.scene.fuel = gas;
     setting.sources = {given(setting.whole(), {.temperature = lit, .fuel = share}, 1e4F, {0.0F, 0.5F * frame})};
-    const Fluid fluid{*this, setting};
-    fluid.world.reach(0.5);
-    const auto [coolest, hottest] = std::ranges::minmax(fluid.values(simulation_quantity_temperature));
+    const auto [coolest, hottest] = std::ranges::minmax(Fluid{*this, setting}.values(0.5, simulation_quantity_temperature));
     CHECK_THAT(hottest, WithinRel(lit + gas.heat / gas.heat_capacity * share, 0.02F));
     CHECK_THAT(coolest, WithinRel(hottest, 0.02F));
 }
@@ -222,32 +217,26 @@ TEST_CASE_METHOD(Library, "a burner gives the heat of its fuel on coarse and fin
     auto fuel = gas;
     fuel.gas_absorption = 0.5F;
     fuel.mixing = 1.0F;
-    Setting hearth{
-        .domain = {
-            .size = {.x = 0.64F, .y = 1.28F, .z = 0.64F},
-            .lower = {simulation_side_open, simulation_side_closed, simulation_side_open},
-            .upper = {simulation_side_open, simulation_side_open, simulation_side_open}
-        }
-    };
+    auto hearth = Setting::cube(1U, 0.64F, simulation_side_open);
+    hearth.domain.size.y = 2.0F * hearth.domain.size.x;
+    hearth.domain.lower[1] = simulation_side_closed;
     hearth.scene.fluid = weighty;
     hearth.scene.fuel = fuel;
     hearth.sources = {given(burner, {.fuel = 1.0F}, mass_rate, {0.0F, forever}, simulation_supply_added), given(burner, {.temperature = 1200.0F}, 20.0F, {0.0F, forever})};
     const auto burning = [&](std::size_t cells) {
-        const auto cell = 0.64 / static_cast<double>(cells);
+        const auto cell = double{hearth.domain.size.x} / static_cast<double>(cells);
         hearth.resolution.cell = static_cast<float>(cell);
         const Fluid fluid{*this, hearth};
         std::vector<double> rows(2U * cells);
         std::ranges::for_each(std::views::iota(60, 120), [&](int at) {
-            fluid.world.reach(at / 60.0);
-            const auto heat = fluid.values(simulation_quantity_heat);
+            const auto heat = fluid.values(at * frame_step, simulation_quantity_heat);
             std::ranges::for_each(std::views::indices(heat.size()), [&](std::size_t place) { rows[place / cells % rows.size()] += double{heat[place]}; });
         });
-        std::vector<double> through(rows.size());
-        std::inclusive_scan(rows.begin(), rows.end(), through.begin());
-        const auto below = std::ranges::distance(through.begin(), std::ranges::lower_bound(through, 0.9 * through.back()));
-        return std::array{through.back() * std::pow(cell, 3.0) / 60.0, static_cast<double>(below + 1) * cell};
+        std::inclusive_scan(rows.begin(), rows.end(), rows.begin());
+        const auto below = std::ranges::distance(rows.begin(), std::ranges::lower_bound(rows, 0.9 * rows.back()));
+        return std::array{rows.back() * std::pow(cell, 3.0) * frame_step, static_cast<double>(below + 1) * cell};
     };
-    const auto stated = 4.0 / 3.0 * std::numbers::pi * std::pow(0.05, 3.0) * double{hearth.scene.air.density * mass_rate * fuel.heat};
+    const auto stated = 4.0 / 3.0 * std::numbers::pi * std::pow(double{burner.radius}, 3.0) * double{hearth.scene.air.density * mass_rate * fuel.heat};
     const auto [coarse_heat, coarse_height] = burning(24U);
     const auto [fine_heat, fine_height] = burning(48U);
     CHECK_THAT(coarse_heat, WithinRel(stated, 0.15));

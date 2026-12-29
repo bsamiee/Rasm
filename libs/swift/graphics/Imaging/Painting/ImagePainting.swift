@@ -30,11 +30,14 @@ public import ShadingLayout
         read[.picture] = picture ?? pictures[.picture]
         return Pass.Plan(reading: read.resources, writing: results.mapValues { .texture($0) }, making: made, stream: stream, step: step, library: .imaging) {
             [sheet, media, steps, light] request, storage, size, refusal in
-            let arena = RecordArena()
-            let work = unsafe imaging_paint_work(
-                sheet: sheet, light: light, map: surface, depth: depth, before: UInt32(clamping: medium), interval: interval, motion: field, media: arena.list(media),
-                medium_count: UInt32(media.count), steps: arena.list(steps), step_count: UInt32(steps.count))
-            return withExtendedLifetime(arena) { withUnsafePointer(to: work) { work in unsafe imaging_paint_plan(work, request, storage, size, refusal) } }
+            media.withUnsafeBufferPointer { media in
+                steps.withUnsafeBufferPointer { steps in
+                    let work = unsafe imaging_paint_work(
+                        sheet: sheet, light: light, map: surface, depth: depth, before: UInt32(clamping: medium), interval: interval, motion: field, media: media.baseAddress,
+                        medium_count: UInt32(media.count), steps: steps.baseAddress, step_count: UInt32(steps.count))
+                    return withUnsafePointer(to: work) { work in unsafe imaging_paint_plan(work, request, storage, size, refusal) }
+                }
+            }
         }
     }
 }

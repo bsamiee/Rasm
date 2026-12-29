@@ -120,10 +120,7 @@ private:
         return imaging_aces_reference * metal::fast::powr(adapted, gamma);
     }
 
-    static auto hue_axis(const float hue) -> float2 {
-        const float turn = hue * (2.0F / imaging_aces_hues);
-        return float2(metal::cospi(turn), metal::sinpi(turn));
-    }
+    static auto hue_axis(const float hue) -> float2 { return bearing_pi(hue * (2.0F / imaging_aces_hues)); }
 
     static auto table_sample(const Step_texels tables, const float hue, const uint row) -> float4 {
         const uint last = tables.get_width() - 1U;

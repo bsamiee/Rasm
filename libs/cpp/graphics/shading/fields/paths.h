@@ -8,6 +8,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/bezier.h"
+#include "repeats.h"
 #else
 #include <stddef.h>
 #include <stdint.h>
@@ -208,8 +209,7 @@ struct Path_tree {
     auto nodes() const -> const device field_tree_node* { return reinterpret_cast<const device field_tree_node*>(held + 1); }
 
     MEANING("Widest half width of any path, 0 for bare lines") auto widest() const -> float {
-        const auto root = [&] { return float4(nodes()[held->first_node[held->level_count - 1U]].width); };
-        const float4 most = held->level_count > 0U ? root() : float4(0.0F);
+        const float4 most = held->level_count > 0U ? float4(nodes()[held->first_node[held->level_count - 1U]].width) : float4(0.0F);
         return metal::max(metal::max3(most.x, most.y, most.z), most.w);
     }
 
@@ -219,12 +219,17 @@ struct Path_tree {
 
     auto extents() const -> const device field_path_extent* { return reinterpret_cast<const device field_path_extent*>(waypoints() + held->waypoint_count); }
 
-    auto facing(const field_tree_leaf leaf, const float share) const -> float3 {
-        const auto surface = [&] {
+    template <typename Read>
+    auto across_waypoints(const field_tree_leaf leaf, const Read read, const decltype(read(field_waypoint{}, field_waypoint{})) fallback) const {
+        const auto span = [&] {
             const field_waypoint to = waypoints()[leaf.source];
-            return metal::mix(float3(waypoints()[to.from].facing), float3(to.facing), share);
+            return read(waypoints()[to.from], to);
         };
-        return held->waypoint_count > 0U ? surface() : float3(0.0F, 0.0F, 1.0F);
+        return held->waypoint_count > 0U ? span() : fallback;
+    }
+
+    auto facing(const field_tree_leaf leaf, const float share) const -> float3 {
+        return across_waypoints(leaf, [share](const field_waypoint from, const field_waypoint to) { return metal::mix(float3(from.facing), float3(to.facing), share); }, float3(0.0F, 0.0F, 1.0F));
     }
 
     template <typename State, typename Bound, typename Limit, typename Step>
@@ -246,25 +251,22 @@ struct Path_tree {
         metal::array<Branch, (children - 1U) * field_tree_levels + 1U> branches;
         branches[0] = {-INFINITY, tree.level_count << level_bit};
         const auto opened = [&](const Cursor cursor, const uint level, const uint index) __attribute__((always_inline)) {
-            const float4 bounds = bound(nodes()[tree.first_node[level - 1U] + index]);
-            const auto child = [&](const uint at) { return Branch{bounds[at], ((level - 1U) << level_bit) | (children * index + at)}; };
-            metal::array<Branch, children> next{{child(0U), child(1U), child(2U), child(3U)}};
-            const auto ordered = [&](const uint one, const uint other) {
-                const Branch first = next[one];
-                const Branch second = next[other];
-                const bool swapped = first.bound < second.bound;
-                next[one] = swapped ? second : first;
-                next[other] = swapped ? first : second;
+            struct Sorted {
+                float4 b;
+                uint4 p;
             };
-            ordered(0U, 1U);
-            ordered(2U, 3U);
-            ordered(0U, 2U);
-            ordered(1U, 3U);
-            ordered(1U, 2U);
+            const auto swap = [](const Sorted s, const float4 sb, const uint4 sp, const bool4 hi) -> Sorted {
+                const bool4 take = metal::select(sb < s.b, s.b < sb, hi);
+                return {metal::select(s.b, sb, take), metal::select(s.p, sp, take)};
+            };
+            const Sorted s0{bound(nodes()[tree.first_node[level - 1U] + index]), (((level - 1U) << level_bit) | (children * index)) + uint4(0U, 1U, 2U, 3U)};
+            const Sorted s1 = swap(s0, float4(s0.b.y, s0.b.x, s0.b.w, s0.b.z), uint4(s0.p.y, s0.p.x, s0.p.w, s0.p.z), bool4(true, false, true, false));
+            const Sorted s2 = swap(s1, float4(s1.b.z, s1.b.w, s1.b.x, s1.b.y), uint4(s1.p.z, s1.p.w, s1.p.x, s1.p.y), bool4(true, true, false, false));
+            const Sorted next = swap(s2, float4(s2.b.x, s2.b.z, s2.b.y, s2.b.w), uint4(s2.p.x, s2.p.z, s2.p.y, s2.p.w), bool4(true, true, false, false));
             const float most = limit(cursor.state);
             const uint waiting = fold(Steps<children>(), cursor.waiting, [&](const uint at, const uint depth) {
-                const bool reached = next[at].bound < most;
-                reached ? void(branches[depth] = next[at]) : void();
+                const bool reached = next.b[at] < most;
+                reached ? void(branches[depth] = Branch{next.b[at], next.p[at]}) : void();
                 return depth + uint(reached);
             });
             return Cursor{waiting, cursor.state};
@@ -288,27 +290,24 @@ struct Path_tree {
     auto apart(const device field_tree_node& node, const float3 point, const float body = 0.0F) const -> float4 {
         const auto squared = [&](const uint axis) {
             const float at = point[axis];
-            const float4 gap = metal::max(metal::max(float4(node.low[axis]) - at, at - float4(node.high[axis])), 0.0F);
+            const float4 gap = metal::max3(float4(node.low[axis]) - at, at - float4(node.high[axis]), float4(0.0F));
             return gap * gap;
         };
         return metal::sqrt(squared(0U) + squared(1U) + squared(2U)) - body * float4(node.width);
     }
 
-    auto preferred(const float3 point, const Path_place place, const Path_place best) const -> Path_place {
+    auto preferred(
+        const float3 point, const field_tree_leaf& leaf, const thread Space_arc& arc, const float3 at, const float gone, const float3 up, const Path_place place, const Path_place best) const
+        -> Path_place {
         constexpr float rounding = 0x1p-20F;
         const float seam = held->seam;
-        const field_tree_leaf leaf = leaves()[place.leaf];
         const field_tree_leaf rival = leaves()[best.leaf];
-        const Space_arc arc = Space_arc::of(leaf);
         const Space_arc other = Space_arc::of(rival);
-        const float3 at = arc.at(place.parameter, point).position;
         const float apart = metal::distance(at, other.at(best.parameter, point).position);
-        const float3 up = facing(leaf, metal::mix(leaf.shares.x, leaf.shares.y, place.parameter));
         const bool own = held->waypoint_count > 0U || leaf.source == rival.source;
         const bool joined = apart <= seam;
         const bool closer = place.distance < best.distance;
         const auto leaner = [&] {
-            const float gone = metal::length(at);
             const float lead = best.leaning - place.leaning;
             const bool tied = !joined || metal::abs(lead) * gone <= apart + rounding * gone;
             const bool shared = !own && (joined || metal::max(place.leaning, best.leaning) == 0.0F) && place.side != best.side;
@@ -356,7 +355,7 @@ struct Path_tree {
                 const float3 heading = arc.heading(place.tangent);
                 const Path_place reached{distance, 0.0F, metal::sign(metal::dot(metal::cross(heading, place.position), up)), t, index};
                 const Path_place found = reached.ended() ? with<&Path_place::leaning>(reached, safe_div(metal::abs(metal::dot(heading, place.position)), gone)) : reached;
-                return best.found() && metal::abs(gap) <= seam ? preferred(point, found, best) : gap < 0.0F ? found : best;
+                return best.found() && metal::abs(gap) <= seam ? preferred(point, leaf, arc, place.position, gone, up, found, best) : gap < 0.0F ? found : best;
             };
             return gap <= seam ? compared() : best;
         };
@@ -384,17 +383,14 @@ struct Path_tree {
             const float3 right = safe_normalize(metal::cross(heading, facing(leaf, share)));
             const bool beside = apart > held->seam || metal::all(right == 0.0F);
             const float3 direction = beside ? (place.side < 0.0F ? at.position : -at.position) * safe_div(1.0F, apart) : right;
-            const auto pressed = [&] {
-                const field_waypoint to = waypoints()[leaf.source];
-                return metal::mix(waypoints()[to.from].pressure, to.pressure, share);
-            };
             return field_nearest{
                 packed_float3(direction),
                 place.side < 0.0F ? -apart : apart,
                 packed_float3(heading),
                 metal::mix(leaf.start_along, leaf.end_along, traveled),
                 metal::mix(leaf.widths.x, leaf.widths.y, traveled),
-                held->waypoint_count > 0U ? pressed() : 0.0F,
+                across_waypoints(
+                    leaf, [share](const field_waypoint from, const field_waypoint to) { return metal::mix(from.pressure, to.pressure, share); }, 0.0F),
                 share,
                 leaf.source,
                 leaf.contour
@@ -405,11 +401,8 @@ struct Path_tree {
 
     MEANING("Change of half width and of pressure in a unit of the way, at a place that was found") auto swelling(const Path_place place) const -> float2 {
         const field_tree_leaf leaf = leaves()[place.leaf];
-        const auto eased = [&] {
-            const field_waypoint to = waypoints()[leaf.source];
-            return (to.pressure - waypoints()[to.from].pressure) * (leaf.shares.y - leaf.shares.x);
-        };
-        return safe_div(float2(leaf.widths.y - leaf.widths.x, held->waypoint_count > 0U ? eased() : 0.0F), float2(leaf.end_along - leaf.start_along));
+        const auto rate = [span = leaf.shares.y - leaf.shares.x](const field_waypoint from, const field_waypoint to) { return (to.pressure - from.pressure) * span; };
+        return safe_div(float2(leaf.widths.y - leaf.widths.x, across_waypoints(leaf, rate, 0.0F)), float2(leaf.end_along - leaf.start_along));
     }
 };
 
@@ -452,24 +445,18 @@ typedef struct SUBJECT(form) field_stroke {
 #ifdef __METAL_VERSION__
     auto tree() const -> Path_tree { return {reinterpret_cast<const device field_tree*>(waypoints.first)}; }
 
-    [[gnu::always_inline]] auto drawn(const Path_tree tree, const Surface_location at, const float within) const -> Drawn_stroke {
+    [[gnu::always_inline]] auto drawn(const Path_tree tree, const Surface_location& at, const float within) const -> Drawn_stroke {
         const bool enclosing = enclosed != 0U;
         const float2 repeat(period);
         const bool2 repeated = repeat > 0.0F;
         const float2 cell = metal::select(at.point.xy, at.point.xy - repeat * metal::floor(at.point.xy / repeat), repeated);
         const float3 outward = at.normal();
         const Path_search search{enclosing ? INFINITY : within, width, outward};
-        const Stroke_place seen =
-            fold(Steps<9U>(metal::any(repeated) ? 9U : 1U), Stroke_place{float3(cell, at.point.z), Path_place::beyond(search.reach)}, [&](const uint index, const Stroke_place held) {
-                const uint middle = (index + 4U) % 9U;
-                const int2 step = int2(uint2(middle % 3U, middle / 3U)) - 1;
-                const auto image = [&]() {
-                    const float3 point(cell + float2(step) * repeat, at.point.z);
-                    const Path_place place = tree.nearest(point, search, Path_place::beyond(held.place.distance));
-                    return place.found() ? Stroke_place{point, place} : held;
-                };
-                return metal::any(step != 0 && !repeated) ? held : image();
-            });
+        const Stroke_place seen = over_neighbors(repeated, Stroke_place{float3(cell, at.point.z), Path_place::beyond(search.reach)}, [&](const int2 step, const Stroke_place held) {
+            const float3 point(cell + float2(step) * repeat, at.point.z);
+            const Path_place place = tree.nearest(point, search, Path_place::beyond(held.place.distance));
+            return place.found() ? Stroke_place{point, place} : held;
+        });
         const auto found = [&]() __attribute__((always_inline)) -> Drawn_stroke {
             const field_nearest line = tree.answer(seen.point, seen.place);
             const float2 change = tree.swelling(seen.place);
@@ -494,34 +481,34 @@ typedef struct SUBJECT(form) field_stroke {
     template <typename Read>
     [[gnu::always_inline]] auto operator()(const Field_site at, const Read read) const -> Field_sample {
         const Path_tree tree{reinterpret_cast<const device field_tree*>(read.rows(waypoints))};
-        const Drawn_stroke stroke = drawn(tree, at.location(), reach);
         const bool shown = enclosed != 0U || width > 0.0F || tree.widest() <= 0.0F;
-        const auto placed = [&] {
-            const Dual<2> beside = safe_div(stroke.across, stroke.breadth);
-            return Field_sample(min(stroke.edge, reach), stroke.along, stroke.pressure, max(min(beside, 1.0F), -1.0F));
+        const Field_sample empty(float4(reading == field_stroke_reading_place ? reach : 0.0F, 0.0F, 0.0F, 0.0F));
+        const auto evaluated = [&]() __attribute__((always_inline)) {
+            const Drawn_stroke stroke = drawn(tree, at.location(), reach);
+            const auto answered = [&]() -> Field_sample {
+                switch (reading) {
+                case field_stroke_reading_place:
+                    return {min(stroke.edge, reach), stroke.along, stroke.pressure, max(min(safe_div(stroke.across, stroke.breadth), 1.0F), -1.0F)};
+                case field_stroke_reading_extent: {
+                    const field_path_extent extent = tree.extents()[stroke.line.source];
+                    const float2 gap(stroke.line.along - extent.before.x, extent.after.x - stroke.line.along);
+                    const bool behind = gap.x <= gap.y;
+                    const float nearest = behind ? gap.x : gap.y;
+                    const bool cornered = nearest < extent.length;
+                    return {
+                        Dual<2>(extent.length),
+                        extent.length - stroke.along,
+                        Dual<2>(cornered ? nearest : extent.length, stroke.along.slope * (cornered ? (behind ? 1.0F : -1.0F) : 0.0F)),
+                        Dual<2>(cornered ? (behind ? extent.before.y : extent.after.y) : 0.0F)
+                    };
+                }
+                case field_stroke_reading_heading:
+                    return Field_sample(float4(float3(stroke.line.heading), float(stroke.line.contour)));
+                }
+            };
+            return stroke.seen.place.found() ? answered() : empty;
         };
-        const auto extended = [&] {
-            const field_path_extent extent = tree.extents()[stroke.line.source];
-            const float2 gap(stroke.line.along - extent.before.x, extent.after.x - stroke.line.along);
-            const bool behind = gap.x <= gap.y;
-            const float nearest = behind ? gap.x : gap.y;
-            const bool cornered = nearest < extent.length;
-            return Field_sample(Dual<2>(extent.length),
-                extent.length - stroke.along,
-                Dual<2>(cornered ? nearest : extent.length, stroke.along.slope * (cornered ? (behind ? 1.0F : -1.0F) : 0.0F)),
-                Dual<2>(cornered ? (behind ? extent.before.y : extent.after.y) : 0.0F));
-        };
-        const auto answered = [&] {
-            switch (reading) {
-            case field_stroke_reading_place:
-                return placed();
-            case field_stroke_reading_extent:
-                return extended();
-            case field_stroke_reading_heading:
-                return Field_sample(float4(float3(stroke.line.heading), float(stroke.line.contour)));
-            }
-        };
-        return shown && stroke.seen.place.found() ? answered() : Field_sample(float4(reading == field_stroke_reading_place ? reach : 0.0F, 0.0F, 0.0F, 0.0F));
+        return shown ? evaluated() : empty;
     }
 #endif
 } field_stroke;
@@ -565,11 +552,9 @@ typedef struct field_pen {
 
 static inline simd_double2 field_curve_place(const field_curve curve, const double share) {
     const double rest = 1.0 - share;
-    const double angle = curve.from + curve.sweep * share;
-    const simd_double2 round = curve.points[0] + curve.points[1] * cos(angle) + curve.points[2] * sin(angle);
-    const simd_double2 bent =
-        curve.points[0] * (rest * rest * rest) + curve.points[1] * (3.0 * share * rest * rest) + curve.points[2] * (3.0 * share * share * rest) + curve.points[3] * (share * share * share);
-    return fabs(curve.sweep) > 0.0 ? round : bent;
+    return fabs(curve.sweep) > 0.0
+               ? curve.points[0] + curve.points[1] * cos(curve.from + curve.sweep * share) + curve.points[2] * sin(curve.from + curve.sweep * share)
+               : curve.points[0] * (rest * rest * rest) + curve.points[1] * (3.0 * share * rest * rest) + curve.points[2] * (3.0 * share * share * rest) + curve.points[3] * (share * share * share);
 }
 
 static inline double field_curve_apart(const simd_double2 from, const simd_double2 to) { return fabs(to.x - from.x) + fabs(to.y - from.y); }
@@ -580,18 +565,18 @@ static inline field_curve field_curve_arc(const simd_double2 from, const simd_do
     const simd_double2 across = simd_make_double2(cos(tilt), sin(tilt));
     const simd_double2 down = simd_make_double2(-across.y, across.x);
     const simd_double2 half_way = (from - to) * 0.5;
-    const double x = (half_way.x * across.x + half_way.y * across.y) / radii.x;
-    const double y = (half_way.x * down.x + half_way.y * down.y) / radii.y;
-    const double grown = fmax(sqrt(x * x + y * y), 1.0);
-    const double apart = (x * x + y * y) / (grown * grown);
-    const double aside = (large == onward ? -1.0 : 1.0) * sqrt(fmax(1.0 - apart, 0.0) / apart) / grown;
-    const double start = atan2(y / grown + aside * x, x / grown - aside * y);
-    const double turn = atan2(-y / grown + aside * x, -x / grown - aside * y) - start;
+    const simd_double2 local = simd_make_double2(simd_dot(half_way, across), simd_dot(half_way, down)) / radii;
+    const double grown = fmax(simd_length(local), 1.0);
+    const simd_double2 scaled = local / grown;
+    const double apart = simd_length_squared(scaled);
+    const double aside = (large == onward ? -1.0 : 1.0) * sqrt(fmax(1.0 - apart, 0.0) / apart);
+    const double start = atan2(scaled.y + aside * scaled.x, scaled.x - aside * scaled.y);
+    const double turn = atan2(-scaled.y + aside * scaled.x, -scaled.x - aside * scaled.y) - start;
     const double whole = 2.0 * acos(-1.0);
+    const simd_double2 major = across * (grown * radii.x);
+    const simd_double2 minor = down * (grown * radii.y);
     const field_curve arc = {
-        {(from + to) * 0.5 + across * (aside * y * grown * radii.x) - down * (aside * x * grown * radii.y), across * (grown * radii.x), down * (grown * radii.y)},
-        start,
-        onward ? (turn < 0.0 ? turn + whole : turn) : (turn > 0.0 ? turn - whole : turn)
+        {(from + to) * 0.5 + major * (aside * scaled.y) - minor * (aside * scaled.x), major, minor}, start, onward ? (turn < 0.0 ? turn + whole : turn) : (turn > 0.0 ? turn - whole : turn)
     };
     return arc;
 }
@@ -613,17 +598,20 @@ static inline void field_pen_join(field_pen* const pen, const uint32_t row, cons
 static inline void field_pen_draw(field_pen* const pen, const field_curve curve, const simd_double2 to) {
     const double step = 0x1p-6;
     const double least = 0x1p-12;
-    const simd_double2 leaving = field_curve_place(curve, least) - field_curve_place(curve, 0.0);
+    simd_double2 points[65];
     double turns[64] = {0.0};
-    for (uint32_t at = 1U; at < 64U; at++) {
-        const simd_double2 middle = field_curve_place(curve, at * step);
-        turns[at] = turns[at - 1U] + field_curve_turned(middle - field_curve_place(curve, (at - 1U) * step), field_curve_place(curve, (at + 1U) * step) - middle);
+    for (uint32_t at = 0U; at <= 64U; at++) {
+        points[at] = field_curve_place(curve, at * step);
     }
-    const bool drawn = field_curve_apart(pen->place, to) + field_curve_apart(pen->place, field_curve_place(curve, 0.5)) > 0x1p-40 * (fabs(to.x) + fabs(to.y));
+    for (uint32_t at = 1U; at < 64U; at++) {
+        turns[at] = turns[at - 1U] + field_curve_turned(points[at] - points[at - 1U], points[at + 1U] - points[at]);
+    }
+    const bool drawn = field_curve_apart(pen->place, to) + field_curve_apart(pen->place, points[32]) > 0x1p-40 * (fabs(to.x) + fabs(to.y));
     const bool bent = turns[63] > 0.001;
     const double spacing = turns[63] / ceil(turns[63] / 0.6);
     const bool home = field_curve_apart(to, pen->start) <= 1.0e-6 * field_curve_apart(to, pen->place);
     if (drawn) {
+        const simd_double2 leaving = field_curve_place(curve, least) - points[0];
         if (pen->count == pen->begun) {
             field_pen_put(pen, pen->place, 0.0F);
             pen->leaving = leaving;
@@ -632,11 +620,11 @@ static inline void field_pen_draw(field_pen* const pen, const field_curve curve,
         }
         for (uint32_t at = 1U; at < 64U && bent; at++) {
             if (at == 1U || at == 63U || floor(turns[at] / spacing) > floor(turns[at - 1U] / spacing)) {
-                field_pen_put(pen, field_curve_place(curve, at * step), 1.0F);
+                field_pen_put(pen, points[at], 1.0F);
             }
         }
         field_pen_put(pen, home ? pen->start : to, 0.0F);
-        pen->arriving = field_curve_place(curve, 1.0) - field_curve_place(curve, 1.0 - least);
+        pen->arriving = points[64] - field_curve_place(curve, 1.0 - least);
     }
     pen->place = home ? pen->start : to;
 }
@@ -682,9 +670,12 @@ static inline bool field_pen_number(field_pen* const pen, const bool flag, doubl
     const bool read = pen->at - first > (pointed ? 1 : 0);
     const bool raised = read && !flag && field_pen_taken(pen, 'e', 'E') != 0U;
     const double way = raised && field_pen_taken(pen, '-', '+') == '-' ? -1.0 : 1.0;
-    *number = sign * (whole + part * pow(10.0, -places)) * pow(10.0, raised ? way * field_pen_digits(pen, ~0U) : 0.0);
-    pen->at = read ? pen->at : first;
-    return read;
+    const uint8_t* const exp_at = pen->at;
+    const double exponent = raised ? field_pen_digits(pen, ~0U) : 0.0;
+    const bool valid = read && (!raised || pen->at > exp_at);
+    *number = sign * (whole + part * pow(10.0, -places)) * pow(10.0, raised ? way * exponent : 0.0);
+    pen->at = valid ? pen->at : first;
+    return valid;
 }
 
 MEANING("Writes the places along SVG path data, as the d attribute of a path holds it, as many as capacity holds") static inline field_path_reading field_path_read(

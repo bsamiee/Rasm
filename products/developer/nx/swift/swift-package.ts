@@ -332,7 +332,8 @@ const SwiftPackage = {
                         const excludedPaths = (usages.length === 0 ? target.exclude : []).map((row) => posix.join(targetPath, row)).filter((path) => headerRoot === undefined || !NxWorkspace.isContained(posix.relative(headerRoot, path)));
                         const pkgConfig = target.pkgConfig?.match(/\S+/gv) ?? [];
                         const suite = hasBenchmarks && target.type === 'executable';
-                        const hasShaders = files.some((entry) => extname(entry) === '.metal');
+                        const inMetal = isUnder(['Metal']);
+                        const shaders = files.filter((entry) => extname(entry) === '.metal' && (headerRoot !== undefined || inMetal(entry) || compiled.includes(entry)));
                         return {
                             name: target.name,
                             type: target.type,
@@ -342,14 +343,15 @@ const SwiftPackage = {
                             path: targetPath,
                             sources: (module === 'ClangTarget' ? compiled : included).map((entry) => posix.relative(targetPath, entry)),
                             headerRoot,
-                            headers: headerRoot === undefined ? [] : files.filter((entry) => NxWorkspace.isContained(posix.relative(headerRoot, entry))),
+                            files,
+                            preprocessorDefinitions: active.flatMap(({ tool, kind: { define } }) => ((tool === 'c' || tool === 'cxx') && define !== undefined ? [`-D${define.value}`] : [])),
                             compilerFlags: { c: [...compilerFlags('c', c, dump.cLanguageStandard), ...deployment], cxx: [...compilerFlags('cxx', [...c, ...cxx], dump.cxxLanguageStandard), ...deployment] },
                             importer: { flags: importer, inputs: [...inputs, ...headerInputs(searchPathsOf(importer))] },
                             isSymlink: declaredPath !== targetPath,
                             hasCMakeLists: headerRoot !== undefined && files.includes(posix.join(targetPath, 'CMakeLists.txt')),
                             hasOwnProject: suite || (!hasBenchmarks && target.type !== 'test' && target.name !== dump.name),
                             suite: suite ? { gated: usages.some(([used]) => used === BENCHMARK_PLUGIN) } : undefined,
-                            hasShaders,
+                            shaders,
                             host: Record.toEntries(FRAMEWORK_HOSTS).find(([framework]) => frameworks.has(framework))?.[1],
                             product: hasBenchmarks || target.type !== 'executable' ? undefined : products.findLast(({ targets: members, executable }) => executable && members.includes(target.name))?.name,
                             plist: files.find((entry) => entry === posix.join(targetPath, 'Info.plist')),
@@ -364,7 +366,7 @@ const SwiftPackage = {
                                 ...excludedPaths.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]),
                                 ...headerInputs(searchPaths),
                                 ...[...reads, ...links.map(Struct.get('real'))].map((path) => NxWorkspace.fileset(path)),
-                                ...(hasShaders ? [{ runtime: `xcrun --sdk ${SDK} metal --version | head -n 1` }] : []),
+                                ...(shaders.length > 0 ? [{ runtime: `xcrun --sdk ${SDK} metal --version | head -n 1` }] : []),
                                 ...pkgConfig.map(quoteShellArg).map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags --libs ${library}` })),
                             ],
                         };

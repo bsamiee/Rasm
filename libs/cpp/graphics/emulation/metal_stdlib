@@ -1,14 +1,19 @@
 #pragma once
 
+#include <algorithm>
 #include <bit>
 #include <cfloat>
 #include <climits>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
+#include <mdspan>
 #include <new>
+#include <numeric>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -45,9 +50,9 @@
 #define HUGE_VALF __builtin_huge_valf()
 #define INFINITY __builtin_inff()
 #define NAN __builtin_nanf("")
-#define HALF_MAX half(65504.0F)
-#define HALF_MIN half(0x1p-14F)
-#define HALF_EPSILON half(0x1p-10F)
+#define HALF_MAX __FLT16_MAX__
+#define HALF_MIN __FLT16_MIN__
+#define HALF_EPSILON __FLT16_EPSILON__
 #define MAXHALF HALF_MAX
 
 using uchar = unsigned char;
@@ -76,8 +81,42 @@ using std::is_class_v;
 using std::is_same_v;
 using std::make_index_sequence;
 using std::make_integer_sequence;
-using std::numeric_limits;
 using std::true_type;
+
+// --- [LIMITS] --------------------------------------------------------------------------
+
+template <typename T>
+struct numeric_limits : std::numeric_limits<T> {};
+
+template <typename T>
+    requires std::same_as<std::remove_cv_t<T>, half>
+struct numeric_limits<T> : std::numeric_limits<float> {
+    static constexpr int digits = __FLT16_MANT_DIG__;
+    static constexpr int digits10 = __FLT16_DIG__;
+    static constexpr int max_digits10 = __FLT16_DECIMAL_DIG__;
+    static constexpr int min_exponent = __FLT16_MIN_EXP__;
+    static constexpr int max_exponent = __FLT16_MAX_EXP__;
+    static constexpr int min_exponent10 = __FLT16_MIN_10_EXP__;
+    static constexpr int max_exponent10 = __FLT16_MAX_10_EXP__;
+
+    static constexpr auto max() -> half { return HALF_MAX; }
+
+    static constexpr auto lowest() -> half { return -max(); }
+
+    static constexpr auto min() -> half { return HALF_MIN; }
+
+    static constexpr auto epsilon() -> half { return HALF_EPSILON; }
+
+    static constexpr auto denorm_min() -> half { return __FLT16_DENORM_MIN__; }
+
+    static constexpr auto round_error() -> half { return half(0.5F); }
+
+    static constexpr auto infinity() -> half { return half(INFINITY); }
+
+    static constexpr auto quiet_NaN() -> half { return half(NAN); }
+
+    static constexpr auto signaling_NaN() -> half { return __builtin_nansf16(""); }
+};
 
 // --- [VECTORS] -------------------------------------------------------------------------
 
@@ -95,7 +134,7 @@ concept Scalar = std::is_arithmetic_v<T> || std::same_as<T, half>;
 template <typename T>
 struct lanes_of {
     using element = T;
-    static constexpr int count = Scalar<T> ? 1 : std::is_enum_v<T> ? 1 : 0;
+    static constexpr int count = Scalar<T> || std::is_enum_v<T> ? 1 : 0;
 };
 
 template <typename T, int N>
@@ -122,7 +161,7 @@ concept Vector = lanes_v<T> > 1;
 template <Lanes T>
 constexpr auto lane(const T& value, const int at) -> element_t<T> {
     if constexpr (Vector<T>) {
-        return value.lanes[at];
+        return value[at];
     } else {
         return value;
     }
@@ -166,8 +205,12 @@ constexpr auto lane(const T& value, const int at) -> element_t<T> {
     template <typename U> \
         requires(emulation::lanes_v<U> == 1) \
     constexpr name(const U value) { \
-        for (T& held : lanes) \
-            held = static_cast<T>(value); \
+        std::ranges::fill(lanes, static_cast<T>(value)); \
+    } \
+    template <emulation::Vector From> \
+        requires(emulation::lanes_v<From> == N) \
+    explicit(!std::same_as<emulation::element_t<From>, T>) constexpr name(const From& from) { \
+        std::ranges::transform(from.lanes, lanes, [](const auto value) { return static_cast<T>(value); }); \
     } \
     template <typename... Parts> \
         requires(sizeof...(Parts) > 1 && (emulation::Lanes<Parts> && ...) && (emulation::lanes_v<Parts> + ...) == N) \
@@ -183,8 +226,7 @@ constexpr auto lane(const T& value, const int at) -> element_t<T> {
         requires(sizeof...(Parts) > 1 && sizeof...(Parts) < N) \
     constexpr name(const Parts... parts) \
         : lanes{parts...} {} \
-    constexpr auto operator[](const std::convertible_to<int> auto at)->T& { return lanes[at]; } \
-    constexpr auto operator[](const std::convertible_to<int> auto at) const->const T& { return lanes[at]; } \
+    constexpr auto operator[](this auto&& self, const std::convertible_to<int> auto at)->auto& { return self.lanes[at]; } \
     template <std::size_t At> \
     constexpr auto get() const -> T { \
         return lanes[At]; \
@@ -207,41 +249,11 @@ constexpr auto lane(const T& value, const int at) -> element_t<T> {
 template <typename T, int N>
 struct alignas(sizeof(T) * (N == 3 ? 4 : N)) vec {
     VECTOR_BODY(vec)
-
-    constexpr vec(const packed_vec<T, N> value) {
-        for (int at = 0; at < N; ++at) {
-            lanes[at] = value.lanes[at];
-        }
-    }
-
-    template <typename U>
-        requires(!std::same_as<U, T>)
-    explicit constexpr vec(const vec<U, N> value) {
-        for (int at = 0; at < N; ++at) {
-            lanes[at] = static_cast<T>(value.lanes[at]);
-        }
-    }
-
-    template <typename U>
-        requires(!std::same_as<U, T>)
-    explicit constexpr vec(const packed_vec<U, N> value)
-        : vec(vec<U, N>(value)) {}
 };
 
 template <typename T, int N>
 struct packed_vec {
     VECTOR_BODY(packed_vec)
-
-    constexpr packed_vec(const vec<T, N> value) {
-        for (int at = 0; at < N; ++at) {
-            lanes[at] = value.lanes[at];
-        }
-    }
-
-    template <typename U>
-        requires(!std::same_as<U, T>)
-    explicit constexpr packed_vec(const vec<U, N> value)
-        : packed_vec(vec<T, N>(value)) {}
 };
 
 #undef VECTOR_BODY
@@ -256,15 +268,8 @@ struct packed_vec {
 
 namespace emulation {
 
-template <int... Count>
-constexpr auto widest() -> int {
-    int most = 0;
-    ((most = Count > most ? Count : most), ...);
-    return most;
-}
-
 template <typename... T>
-inline constexpr int width_v = widest<lanes_v<T>...>();
+inline constexpr int width_v = std::max({lanes_v<T>...});
 
 template <typename First, typename... Rest>
 struct shared_element : std::conditional_t<Vector<First>, std::type_identity<element_t<First>>, shared_element<Rest...>> {};
@@ -278,21 +283,24 @@ template <typename... T>
 using shared_t = std::conditional_t<(width_v<T...> > 1), typename shared_element<T...>::type, std::common_type_t<element_t<T>...>>;
 
 template <typename T, int N>
-using shaped_t = std::conditional_t<N == 1, std::type_identity<T>, std::type_identity<vec<T, N>>>::type;
+using shaped_t = std::conditional_t<N == 1, T, vec<T, N>>;
+
+template <int Count, typename Step>
+constexpr auto indexed(const Step step) {
+    return [&]<int... At>(std::integer_sequence<int, At...>) { return step(At...); }(std::make_integer_sequence<int, Count>{});
+}
+
+template <int Count, typename Result, typename Element>
+constexpr auto generated(const Element element) -> Result {
+    return indexed<Count>([&](const auto... at) { return Result(element(at)...); });
+}
 
 template <typename Operation, Lanes... T>
 constexpr auto lanewise(const Operation operation, const T&... values) {
     using Shared = shared_t<T...>;
-    using Result = decltype(operation((static_cast<void>(values), Shared{})...));
-    if constexpr (width_v<T...> == 1) {
-        return static_cast<Result>(operation(static_cast<Shared>(values)...));
-    } else {
-        vec<Result, width_v<T...>> result;
-        for (int at = 0; at < width_v<T...>; ++at) {
-            result.lanes[at] = operation(static_cast<Shared>(lane(values, at))...);
-        }
-        return result;
-    }
+    constexpr int width = width_v<T...>;
+    const auto apply = [&](const int at) { return operation(static_cast<Shared>(lane(values, at))...); };
+    return generated<width, shaped_t<decltype(apply(0)), width>>(apply);
 }
 
 template <typename... T>
@@ -307,22 +315,23 @@ concept Vectors = (Lanes<T> && ...) && (Vector<T> || ...);
         return emulation::lanewise([]<typename T>(const T a, const T b) { return static_cast<result>(a symbol b); }, left, right); \
     }
 
-#define VECTOR_ASSIGNMENT(symbol) \
+#define VECTOR_ARITHMETIC(symbol) \
+    VECTOR_OPERATOR(symbol, T) \
     template <emulation::Vector A, emulation::Lanes B> \
     constexpr auto operator symbol## = (A & left, const B right)->A& { \
         return left = A(left symbol right); \
     }
 
-VECTOR_OPERATOR(+, T)
-VECTOR_OPERATOR(-, T)
-VECTOR_OPERATOR(*, T)
-VECTOR_OPERATOR(/, T)
-VECTOR_OPERATOR(%, T)
-VECTOR_OPERATOR(&, T)
-VECTOR_OPERATOR(|, T)
-VECTOR_OPERATOR(^, T)
-VECTOR_OPERATOR(<<, T)
-VECTOR_OPERATOR(>>, T)
+VECTOR_ARITHMETIC(+)
+VECTOR_ARITHMETIC(-)
+VECTOR_ARITHMETIC(*)
+VECTOR_ARITHMETIC(/)
+VECTOR_ARITHMETIC(%)
+VECTOR_ARITHMETIC(&)
+VECTOR_ARITHMETIC(|)
+VECTOR_ARITHMETIC(^)
+VECTOR_ARITHMETIC(<<)
+VECTOR_ARITHMETIC(>>)
 VECTOR_OPERATOR(==, bool)
 VECTOR_OPERATOR(!=, bool)
 VECTOR_OPERATOR(<, bool)
@@ -331,18 +340,8 @@ VECTOR_OPERATOR(<=, bool)
 VECTOR_OPERATOR(>=, bool)
 VECTOR_OPERATOR(&&, bool)
 VECTOR_OPERATOR(||, bool)
-VECTOR_ASSIGNMENT(+)
-VECTOR_ASSIGNMENT(-)
-VECTOR_ASSIGNMENT(*)
-VECTOR_ASSIGNMENT(/)
-VECTOR_ASSIGNMENT(%)
-VECTOR_ASSIGNMENT(&)
-VECTOR_ASSIGNMENT(|)
-VECTOR_ASSIGNMENT(^)
-VECTOR_ASSIGNMENT(<<)
-VECTOR_ASSIGNMENT(>>)
 
-#undef VECTOR_ASSIGNMENT
+#undef VECTOR_ARITHMETIC
 #undef VECTOR_OPERATOR
 
 template <emulation::Vector A>
@@ -365,6 +364,18 @@ constexpr auto operator!(const A value) {
     return emulation::lanewise([](const auto a) { return !a; }, value);
 }
 
+template <emulation::Lanes A, emulation::Lanes B>
+constexpr auto dot(const A left, const B right) -> emulation::shared_t<A, B> {
+    using T = emulation::shared_t<A, B>;
+    constexpr auto width = emulation::width_v<A, B>;
+    if constexpr (width == 1) {
+        return T{} + T(left) * T(right);
+    } else {
+        const vec<T, width> a(left), b(right);
+        return std::inner_product(std::begin(a.lanes), std::end(a.lanes), b.lanes, T{});
+    }
+}
+
 // --- [MATRICES] ------------------------------------------------------------------------
 
 template <typename T, int Columns, int Rows>
@@ -375,7 +386,7 @@ struct matrix {
 
     template <emulation::Scalar U>
     explicit constexpr matrix(const U diagonal) {
-        for (int at = 0; at < (Columns < Rows ? Columns : Rows); ++at) {
+        for (int at = 0; at < std::min(Columns, Rows); ++at) {
             columns[at].lanes[at] = static_cast<T>(diagonal);
         }
     }
@@ -385,12 +396,7 @@ struct matrix {
     constexpr matrix(const Values&... values)
         : columns{vec<T, Rows>(values)...} {}
 
-    constexpr matrix(const std::initializer_list<vec<T, Rows>> values) {
-        int next = 0;
-        for (const vec<T, Rows>& column : values) {
-            columns[next++] = column;
-        }
-    }
+    constexpr matrix(const std::initializer_list<vec<T, Rows>> values) { std::ranges::copy(values, columns); }
 
     template <emulation::Scalar... Values>
         requires(sizeof...(Values) == Columns * Rows)
@@ -404,9 +410,7 @@ struct matrix {
     template <typename U>
         requires(!std::same_as<U, T>)
     explicit constexpr matrix(const matrix<U, Columns, Rows>& other) {
-        for (int at = 0; at < Columns; ++at) {
-            columns[at] = vec<T, Rows>(other.columns[at]);
-        }
+        std::ranges::transform(other.columns, columns, [](const auto& column) { return vec<T, Rows>(column); });
     }
 
     template <std::size_t At>
@@ -414,49 +418,30 @@ struct matrix {
         return columns[At];
     }
 
-    constexpr auto operator[](const std::convertible_to<int> auto at) -> vec<T, Rows>& { return columns[at]; }
-
-    constexpr auto operator[](const std::convertible_to<int> auto at) const -> const vec<T, Rows>& { return columns[at]; }
+    constexpr auto operator[](this auto&& self, const std::convertible_to<int> auto at) -> auto& { return self.columns[at]; }
 };
 
 template <typename T, int C, int R, typename V>
     requires(emulation::lanes_v<V> == C && C > 1)
 constexpr auto operator*(const matrix<T, C, R>& left, const V& right) -> vec<T, R> {
-    vec<T, R> sum;
-    for (int at = 0; at < C; ++at) {
-        sum = sum + left.columns[at] * static_cast<T>(emulation::lane(right, at));
-    }
-    return sum;
+    return std::inner_product(std::begin(left.columns), std::end(left.columns), vec<T, C>(right).lanes, vec<T, R>{});
 }
 
 template <typename T, int C, int R, typename V>
     requires(emulation::lanes_v<V> == R && R > 1)
 constexpr auto operator*(const V& left, const matrix<T, C, R>& right) -> vec<T, C> {
-    vec<T, C> product;
-    for (int column = 0; column < C; ++column) {
-        for (int row = 0; row < R; ++row) {
-            product.lanes[column] += static_cast<T>(emulation::lane(left, row)) * right.columns[column].lanes[row];
-        }
-    }
-    return product;
+    const vec<T, R> row(left);
+    return emulation::generated<C, vec<T, C>>([&](const int column) { return dot(row, right[column]); });
 }
 
 template <typename T, int C, int R, int K>
 constexpr auto operator*(const matrix<T, C, R>& left, const matrix<T, K, C>& right) -> matrix<T, K, R> {
-    matrix<T, K, R> product;
-    for (int at = 0; at < K; ++at) {
-        product.columns[at] = left * right.columns[at];
-    }
-    return product;
+    return emulation::generated<K, matrix<T, K, R>>([&](const int at) { return left * right[at]; });
 }
 
 template <typename T, int C, int R, emulation::Scalar S>
 constexpr auto operator*(const matrix<T, C, R>& left, const S scale) -> matrix<T, C, R> {
-    matrix<T, C, R> product;
-    for (int at = 0; at < C; ++at) {
-        product.columns[at] = left.columns[at] * static_cast<T>(scale);
-    }
-    return product;
+    return emulation::generated<C, matrix<T, C, R>>([&](const int at) { return left[at] * static_cast<T>(scale); });
 }
 
 template <typename T, int C, int R, emulation::Scalar S>
@@ -466,11 +451,7 @@ constexpr auto operator*(const S scale, const matrix<T, C, R>& right) -> matrix<
 
 template <typename T, int C, int R>
 constexpr auto operator+(const matrix<T, C, R>& left, const matrix<T, C, R>& right) -> matrix<T, C, R> {
-    matrix<T, C, R> sum;
-    for (int at = 0; at < C; ++at) {
-        sum.columns[at] = left.columns[at] + right.columns[at];
-    }
-    return sum;
+    return emulation::generated<C, matrix<T, C, R>>([&](const int at) { return left[at] + right[at]; });
 }
 
 template <typename T, int C, int R>
@@ -480,11 +461,7 @@ constexpr auto operator-(const matrix<T, C, R>& left, const matrix<T, C, R>& rig
 
 template <typename T, int C, int R, emulation::Scalar S>
 constexpr auto operator/(const matrix<T, C, R>& left, const S scale) -> matrix<T, C, R> {
-    matrix<T, C, R> quotient;
-    for (int at = 0; at < C; ++at) {
-        quotient.columns[at] = left.columns[at] / static_cast<T>(scale);
-    }
-    return quotient;
+    return emulation::generated<C, matrix<T, C, R>>([&](const int at) { return left[at] / static_cast<T>(scale); });
 }
 
 template <typename T, int C, int R>
@@ -514,13 +491,7 @@ constexpr auto operator-(const matrix<T, C, R>& value) -> matrix<T, C, R> {
 
 template <typename T, int C, int R>
 constexpr auto transpose(const matrix<T, C, R>& value) -> matrix<T, R, C> {
-    matrix<T, R, C> turned;
-    for (int column = 0; column < C; ++column) {
-        for (int row = 0; row < R; ++row) {
-            turned.columns[row].lanes[column] = value.columns[column].lanes[row];
-        }
-    }
-    return turned;
+    return emulation::generated<R, matrix<T, R, C>>([&](const int row) { return emulation::generated<C, vec<T, C>>([&](const int column) { return value[column][row]; }); });
 }
 
 template <typename T, int N>
@@ -544,20 +515,6 @@ constexpr auto determinant(const matrix<T, N, N>& value) -> T {
     }
 }
 
-#define MATRICES(T, prefix) \
-    using prefix##2##x2 = matrix<T, 2, 2>; \
-    using prefix##2##x3 = matrix<T, 2, 3>; \
-    using prefix##2##x4 = matrix<T, 2, 4>; \
-    using prefix##3##x2 = matrix<T, 3, 2>; \
-    using prefix##3##x3 = matrix<T, 3, 3>; \
-    using prefix##3##x4 = matrix<T, 3, 4>; \
-    using prefix##4##x2 = matrix<T, 4, 2>; \
-    using prefix##4##x3 = matrix<T, 4, 3>; \
-    using prefix##4##x4 = matrix<T, 4, 4>;
-MATRICES(float, float)
-MATRICES(half, half)
-#undef MATRICES
-
 // --- [CONTAINERS] ----------------------------------------------------------------------
 
 template <typename T, std::size_t N>
@@ -566,9 +523,7 @@ struct array {
 
     static constexpr auto size() -> std::size_t { return N; }
 
-    constexpr auto data() -> T* { return values; }
-
-    constexpr auto data() const -> const T* { return values; }
+    constexpr auto data(this auto&& self) { return self.values; }
 
     constexpr auto begin() const -> const T* { return values; }
 
@@ -579,9 +534,7 @@ struct array {
         return values[At];
     }
 
-    constexpr auto operator[](const std::convertible_to<int> auto at) -> T& { return values[at]; }
-
-    constexpr auto operator[](const std::convertible_to<int> auto at) const -> const T& { return values[at]; }
+    constexpr auto operator[](this auto&& self, const std::convertible_to<int> auto at) -> auto& { return self.values[at]; }
 };
 
 template <typename First, typename... Rest>
@@ -610,6 +563,28 @@ namespace emulation {
 template <typename T>
 using wide_t = std::conditional_t<(sizeof(T) > 4U), std::conditional_t<std::is_signed_v<T>, __int128, unsigned __int128>, std::conditional_t<std::is_signed_v<T>, std::int64_t, std::uint64_t>>;
 
+template <typename T>
+inline auto adjacent(const T from, const T toward) -> T {
+    return T(__builtin_nextafterf(float(from), float(toward)));
+}
+
+constexpr auto adjacent(const half from, const half toward) -> half {
+    const auto bits = std::bit_cast<ushort>(from);
+    const auto step = (toward > from) == (from > 0) ? 1 : -1;
+    return __builtin_isunordered(from, toward) ? from + toward
+           : from == toward                    ? toward
+           : from == 0                         ? (toward < 0 ? -numeric_limits<half>::denorm_min() : numeric_limits<half>::denorm_min())
+                                               : std::bit_cast<half>(ushort(bits + step));
+}
+
+inline auto sine_turn(const float turns) -> float {
+    const float reduced = __builtin_remainderf(turns, 2.0F);
+    const float angle = __builtin_fabsf(reduced);
+    return __builtin_copysignf(__builtin_sinf(M_PI_F * __builtin_fminf(angle, 1.0F - angle)), reduced);
+}
+
+inline auto cosine_turn(const float turns) -> float { return __builtin_sinf(M_PI_F * (0.5F - __builtin_fabsf(__builtin_remainderf(turns, 2.0F)))); }
+
 }
 
 LANEWISE_1(acos, T(__builtin_acosf(float(a))))
@@ -621,12 +596,12 @@ LANEWISE_1(atanh, T(__builtin_atanhf(float(a))))
 LANEWISE_1(ceil, T(__builtin_ceilf(float(a))))
 LANEWISE_1(cos, T(__builtin_cosf(float(a))))
 LANEWISE_1(cosh, T(__builtin_coshf(float(a))))
-LANEWISE_1(cospi, T(__builtin_cosf(M_PI_F* __builtin_remainderf(float(a), 2.0F))))
+LANEWISE_1(cospi, T(emulation::cosine_turn(float(a))))
 LANEWISE_1(exp, T(__builtin_expf(float(a))))
 LANEWISE_1(exp10, T(__builtin_powf(10.0F, float(a))))
 LANEWISE_1(exp2, T(__builtin_exp2f(float(a))))
 LANEWISE_1(floor, T(__builtin_floorf(float(a))))
-LANEWISE_1(fract, T(__builtin_fminf(float(a) - __builtin_floorf(float(a)), 0x1.FFFFFEp-1F)))
+LANEWISE_1(fract, T(__builtin_fminf(float(a) - __builtin_floorf(float(a)), 1.0F - float(numeric_limits<T>::epsilon()) * 0.5F)))
 LANEWISE_1(ilogb, int(__builtin_ilogbf(float(a))))
 LANEWISE_1(log, T(__builtin_logf(float(a))))
 LANEWISE_1(log10, T(__builtin_log10f(float(a))))
@@ -636,23 +611,23 @@ LANEWISE_1(round, T(__builtin_roundf(float(a))))
 LANEWISE_1(rsqrt, T(1.0F / __builtin_sqrtf(float(a))))
 LANEWISE_1(sin, T(__builtin_sinf(float(a))))
 LANEWISE_1(sinh, T(__builtin_sinhf(float(a))))
-LANEWISE_1(sinpi, T(__builtin_sinf(M_PI_F* __builtin_remainderf(float(a), 2.0F))))
+LANEWISE_1(sinpi, T(emulation::sine_turn(float(a))))
 LANEWISE_1(sqrt, T(__builtin_sqrtf(float(a))))
 LANEWISE_1(tan, T(__builtin_tanf(float(a))))
 LANEWISE_1(tanh, T(__builtin_tanhf(float(a))))
-LANEWISE_1(tanpi, T(__builtin_tanf(M_PI_F* __builtin_remainderf(float(a), 1.0F))))
+LANEWISE_1(tanpi, T(emulation::sine_turn(float(a)) / emulation::cosine_turn(float(a))))
 LANEWISE_1(trunc, T(__builtin_truncf(float(a))))
 LANEWISE_1(saturate, T(__builtin_fminf(__builtin_fmaxf(float(a), 0.0F), 1.0F)))
 LANEWISE_1(sign, T(a > T(0) ? 1.0F : a < T(0) ? -1.0F : 0.0F))
 LANEWISE_1(isfinite, bool(__builtin_isfinite(float(a))))
 LANEWISE_1(isinf, bool(__builtin_isinf(float(a))))
 LANEWISE_1(isnan, bool(__builtin_isnan(float(a))))
-LANEWISE_1(isnormal, bool(__builtin_isnormal(float(a))))
+LANEWISE_1(isnormal, bool(__builtin_isnormal(a)))
 LANEWISE_1(signbit, bool(__builtin_signbit(float(a))))
 LANEWISE_1(popcount, T(std::popcount(std::make_unsigned_t<T>(a))))
 LANEWISE_1(clz, T(std::countl_zero(std::make_unsigned_t<T>(a))))
 LANEWISE_1(ctz, T(std::countr_zero(std::make_unsigned_t<T>(a))))
-LANEWISE_1(reverse_bits, T(__builtin_bitreverse32(std::uint32_t(a)) >> (32 - 8 * sizeof(T))))
+LANEWISE_1(reverse_bits, T(__builtin_elementwise_bitreverse(a)))
 LANEWISE_2(atan2, T(__builtin_atan2f(float(a), float(b))))
 LANEWISE_2(copysign, T(__builtin_copysignf(float(a), float(b))))
 LANEWISE_2(divide, T(a / b))
@@ -660,7 +635,7 @@ LANEWISE_2(fdim, T(a > b ? a - b : T(0)))
 LANEWISE_2(fmax, T(__builtin_fmaxf(float(a), float(b))))
 LANEWISE_2(fmin, T(__builtin_fminf(float(a), float(b))))
 LANEWISE_2(fmod, T(__builtin_fmodf(float(a), float(b))))
-LANEWISE_2(nextafter, T(__builtin_nextafterf(float(a), float(b))))
+LANEWISE_2(nextafter, T(emulation::adjacent(a, b)))
 LANEWISE_2(pow, T(__builtin_powf(float(a), float(b))))
 LANEWISE_2(powr, T(__builtin_powf(__builtin_fmaxf(float(a), 0.0F), float(b))))
 LANEWISE_2(step, T(b < a ? T(0) : T(1)))
@@ -750,35 +725,20 @@ constexpr auto modf(const A value, A& whole) -> A {
 
 template <emulation::Lanes A>
 constexpr auto all(const A value) -> bool {
-    bool held = true;
-    for (int at = 0; at < emulation::lanes_v<A>; ++at) {
-        held = held && bool(emulation::lane(value, at));
-    }
-    return held;
+    return emulation::indexed<emulation::lanes_v<A>>([&](const auto... at) { return (bool(emulation::lane(value, at)) && ...); });
 }
 
 template <emulation::Lanes A>
 constexpr auto any(const A value) -> bool {
-    bool held = false;
-    for (int at = 0; at < emulation::lanes_v<A>; ++at) {
-        held = held || bool(emulation::lane(value, at));
-    }
-    return held;
+    return emulation::indexed<emulation::lanes_v<A>>([&](const auto... at) { return (bool(emulation::lane(value, at)) || ...); });
 }
 
 template <emulation::Lanes A, emulation::Lanes B, emulation::Lanes C>
 constexpr auto select(const A otherwise, const B chosen, const C choice) {
     using T = emulation::shared_t<A, B>;
     constexpr int width = emulation::width_v<A, B, C>;
-    vec<T, emulation::widest<width, 2>()> result;
-    for (int at = 0; at < width; ++at) {
-        result.lanes[at] = bool(emulation::lane(choice, at)) ? static_cast<T>(emulation::lane(chosen, at)) : static_cast<T>(emulation::lane(otherwise, at));
-    }
-    if constexpr (width == 1) {
-        return result.lanes[0];
-    } else {
-        return result;
-    }
+    return emulation::generated<width, emulation::shaped_t<T, width>>(
+        [&](const int at) { return bool(emulation::lane(choice, at)) ? T(emulation::lane(chosen, at)) : T(emulation::lane(otherwise, at)); });
 }
 
 template <typename T, int C, int R>
@@ -787,15 +747,6 @@ constexpr auto select(const matrix<T, C, R>& otherwise, const matrix<T, C, R>& c
 }
 
 // --- [GEOMETRY]
-
-template <emulation::Lanes A, emulation::Lanes B>
-constexpr auto dot(const A left, const B right) -> emulation::shared_t<A, B> {
-    emulation::shared_t<A, B> sum{};
-    for (int at = 0; at < emulation::width_v<A, B>; ++at) {
-        sum += static_cast<emulation::shared_t<A, B>>(emulation::lane(left, at)) * static_cast<emulation::shared_t<A, B>>(emulation::lane(right, at));
-    }
-    return sum;
-}
 
 template <emulation::Lanes A, emulation::Lanes B>
 constexpr auto cross(const A left, const B right) {
@@ -936,6 +887,59 @@ inline auto discard_fragment() -> void {}
 
 inline auto get_num_samples() -> uint { return 1U; }
 
+// --- [ATOMICS] -------------------------------------------------------------------------
+
+namespace emulation {
+
+template <typename T>
+struct Atomic {
+    volatile T* stored;
+    int order;
+
+    auto load() const {
+        std::remove_const_t<T> before;
+        __atomic_load(stored, &before, order);
+        return before;
+    }
+
+    auto store(T value) const -> void { __atomic_store(stored, &value, order); }
+
+    auto exchange(T value) const -> T {
+        T before;
+        __atomic_exchange(stored, &value, &before, order);
+        return before;
+    }
+
+    auto fetch_add(const T value) const -> T { return __atomic_fetch_add(stored, value, order); }
+
+    auto fetch_sub(const T value) const -> T { return __atomic_fetch_sub(stored, value, order); }
+
+    auto fetch_min(const T value) const -> T {
+        return update([&](const T held) { return min(held, value); });
+    }
+
+    auto fetch_max(const T value) const -> T {
+        return update([&](const T held) { return max(held, value); });
+    }
+
+    auto fetch_and(const T value) const -> T { return __atomic_fetch_and(stored, value, order); }
+
+    auto fetch_or(const T value) const -> T { return __atomic_fetch_or(stored, value, order); }
+
+    auto fetch_xor(const T value) const -> T { return __atomic_fetch_xor(stored, value, order); }
+
+private:
+    auto update(const auto operation) const -> T {
+        T before = Atomic{stored, __ATOMIC_RELAXED}.load();
+        for (T next = operation(before); !__atomic_compare_exchange(stored, &before, &next, true, order, __ATOMIC_RELAXED);) {
+            next = operation(before);
+        }
+        return before;
+    }
+};
+
+}
+
 // --- [TEXTURES] ------------------------------------------------------------------------
 
 template <typename Texel, int Width, int Height>
@@ -982,7 +986,7 @@ enum class reduction { weighted_average, minimum, maximum };
 enum class component { x, y, z, w };
 
 struct max_anisotropy {
-    explicit constexpr max_anisotropy(const int) {}
+    int value;
 };
 
 struct lod_clamp {
@@ -1014,9 +1018,17 @@ struct gradient2d {
         : dPdx(x), dPdy(y) {}
 };
 
+struct gradient3d {
+    vec<float, 3> dPdx, dPdy;
+};
+
 struct sampler {
     bool pixels = false;
-    bool linear = false;
+    filter magnification = filter::nearest;
+    filter minification = filter::nearest;
+    reduction mode = reduction::weighted_average;
+    uint anisotropy = 1U;
+    float shift = 0.0F;
     mip_filter levels = mip_filter::none;
     address across = address::clamp_to_edge;
     address down = address::clamp_to_edge;
@@ -1032,12 +1044,24 @@ struct sampler {
         (accept(options), ...);
     }
 
+    constexpr auto combine(const vec<float, 4> a, const vec<float, 4> b, const float share) const -> vec<float, 4> {
+        return mode == reduction::minimum ? min(a, b) : mode == reduction::maximum ? max(a, b) : share == 0.0F ? a : mix(a, b, share);
+    }
+
 private:
     constexpr auto accept(const coord space) -> void { pixels = space == coord::pixel; }
 
-    constexpr auto accept(const filter chosen) -> void { linear = chosen != filter::nearest; }
+    constexpr auto accept(const filter chosen) -> void { magnification = minification = chosen; }
 
-    constexpr auto accept(const mag_filter chosen) -> void { linear = chosen != mag_filter::nearest; }
+    constexpr auto accept(const mag_filter chosen) -> void { magnification = filter(chosen); }
+
+    constexpr auto accept(const min_filter chosen) -> void { minification = filter(chosen); }
+
+    constexpr auto accept(const max_anisotropy chosen) -> void { anisotropy = uint(max(1, chosen.value)); }
+
+    constexpr auto accept(const bias chosen) -> void { shift = chosen.value; }
+
+    constexpr auto accept(const reduction chosen) -> void { mode = chosen; }
 
     constexpr auto accept(const mip_filter chosen) -> void { levels = chosen; }
 
@@ -1113,15 +1137,16 @@ protected:
         return at < image->levels ? within(image->level[at]) : nullptr;
     }
 
-    auto held(const int x, const int y, const int z, const uint at) const -> Texel {
-        return with_image_scalar(image->scalar, [&]<typename Stored>(const Stored, const float full) -> Texel {
+    template <typename Value = T>
+    auto held(const int x, const int y, const int z, const uint at) const -> vec<Value, 4> {
+        return with_image_scalar(image->scalar, [&]<typename Stored>(const Stored, const float full) -> vec<Value, 4> {
             const Stored* const stored = this->template place<Stored>(x, y, z, at);
-            const auto lane = [&](const uint index) -> T {
+            const auto lane = [&](const uint index) -> Value {
                 const Image_lane from = image->swizzle[index];
                 const uint at = uint(from);
-                return at >= image->lanes ? T(from == Image_lane::alpha || from == Image_lane::one ? 1 : 0) : full != 1.0F ? T(float(stored[at]) / full) : T(stored[at]);
+                return at >= image->lanes ? Value(from == Image_lane::alpha || from == Image_lane::one ? 1 : 0) : full != 1.0F ? Value(float(stored[at]) / full) : Value(stored[at]);
             };
-            return stored != nullptr ? Texel(lane(0U), lane(1U), lane(2U), lane(3U)) : Texel(T(0));
+            return stored != nullptr ? vec<Value, 4>(lane(0U), lane(1U), lane(2U), lane(3U)) : vec<Value, 4>(Value(0));
         });
     }
 
@@ -1134,34 +1159,21 @@ protected:
         });
     }
 
-    template <typename Operation>
-    auto exchanged(const int x, const int y, const int z, const Operation operation) const -> Texel {
-        T* const stored = this->template place<T>(x, y, z, 0U);
-        T before{};
-        const auto settle = [&] {
-            __atomic_load(stored, &before, __ATOMIC_RELAXED);
-            for (T next = operation(before); !__atomic_compare_exchange(stored, &before, &next, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED);) {
-                next = operation(before);
-            }
-        };
-        stored != nullptr ? settle() : void();
-        return Texel(before, T(0), T(0), T(0));
-    }
-
     // --- [SAMPLES]
 
-    auto tap(const sampler& by, const int x, const int y, const int z, const uint at) const -> Texel {
+    template <typename Value = T>
+    auto tap(const sampler& by, const int x, const int y, const int z, const uint at) const -> vec<Value, 4> {
         const Image_level& size = image->level[min(at, image->levels - 1U)];
         const int column = wrapped(by.across, x, size.width);
         const int line = wrapped(by.down, y, size.height);
-        const int layer = Dimensions == 3 ? wrapped(by.inward, z, size.depth) : clamp(z, 0, int(size.depth) - 1);
-        const auto border = [&]() -> Texel {
+        const int layer = Dimensions == 3 ? wrapped(by.inward, z, size.depth) : z;
+        const auto border = [&]() -> vec<Value, 4> {
             const address past = column < 0 ? by.across : line < 0 ? by.down : by.inward;
-            const T alpha = T(past == address::clamp_to_zero ? image->lanes < 4U : by.border != border_color::transparent_black);
-            const T color = T(past != address::clamp_to_zero && by.border == border_color::opaque_white);
+            const Value alpha = Value(past == address::clamp_to_zero ? image->lanes < 4U : by.border != border_color::transparent_black);
+            const Value color = Value(past != address::clamp_to_zero && by.border == border_color::opaque_white);
             return {color, color, color, alpha};
         };
-        return column < 0 || line < 0 || layer < 0 ? border() : held(column, line, layer, at);
+        return column < 0 || line < 0 || layer < 0 ? border() : held<Value>(column, line, layer, at);
     }
 
     auto corner(const sampler& by, const vec<float, 3> at, const uint chosen) const -> vec<float, 3> {
@@ -1169,36 +1181,57 @@ protected:
         return by.pixels ? at : at * vec<float, 3>(float(size.width), float(size.height), float(size.depth));
     }
 
-    auto level_sampled(const sampler& by, const vec<float, 3> at, const int layer, const vec<int, 3> offset, const uint chosen) const -> Texel {
+    auto level_sampled(const sampler& by, const vec<float, 3> at, const int layer, const vec<int, 3> offset, const uint chosen, const filter filtering) const {
         const vec<float, 3> place = corner(by, at, chosen);
-        const auto fetched = [&](const vec<int, 3> texel) { return this->tap(by, texel.x + offset.x, texel.y + offset.y, Dimensions == 3 ? texel.z + offset.z : layer, chosen); };
+        const auto fetched = [&](const vec<int, 3> texel) {
+            return tap<std::conditional_t<std::is_integral_v<T>, T, float>>(by, texel.x + offset.x, texel.y + offset.y, Dimensions == 3 ? texel.z + offset.z : layer, chosen);
+        };
         const auto blended = [&] {
             const vec<float, 3> first = floor(place - 0.5F);
             const vec<float, 3> share = place - 0.5F - first;
             const vec<int, 3> base(first);
             const auto line = [&](const int down, const int inward) {
                 const vec<int, 3> left = base + vec<int, 3>(0, down, inward);
-                return mix(vec<float, 4>(fetched(left)), vec<float, 4>(fetched(left + vec<int, 3>(1, 0, 0))), share.x);
+                return by.combine(vec<float, 4>(fetched(left)), vec<float, 4>(fetched(left + vec<int, 3>(1, 0, 0))), share.x);
             };
-            const auto plane = [&](const int inward) { return mix(line(0, inward), line(1, inward), share.y); };
-            return Texel(Dimensions == 3 ? mix(plane(0), plane(1), share.z) : plane(0));
+            const auto plane = [&](const int inward) { return by.combine(line(0, inward), line(1, inward), share.y); };
+            return Dimensions == 3 ? by.combine(plane(0), plane(1), share.z) : plane(0);
         };
-        return by.linear && !std::is_integral_v<T> ? blended() : fetched(vec<int, 3>(floor(place)));
+        if constexpr (std::is_integral_v<T>) {
+            return fetched(vec<int, 3>(floor(place)));
+        } else {
+            return filtering == filter::nearest ? fetched(vec<int, 3>(floor(place))) : blended();
+        }
     }
 
     template <typename... Options>
     auto sampled(const sampler& by, const vec<float, 3> at, const int layer, const Options... options) const -> Texel {
         float lod = 0.0F;
         float least = by.range.least;
+        float shift = by.shift;
+        uint count = 1U;
+        vec<float, 3> step(0.0F);
         vec<int, 3> offset(0);
+        const auto spread = [&](const vec<float, 3> dx, const vec<float, 3> dy) {
+            const float width = length(corner(by, dx, 0U));
+            const float height = length(corner(by, dy, 0U));
+            const float major = max(width, height);
+            const float minor = min(width, height);
+            count = uint(clamp(ceil(major / max(1.0F, minor)), 1.0F, float(by.anisotropy)));
+            step = (width >= height ? dx : dy) / float(count);
+            lod = log2(max(max(minor, major / float(count)), FLT_MIN));
+        };
         const auto accept = [&]<typename Option>(const Option option) {
             if constexpr (std::same_as<Option, level>) {
                 lod = option.lod;
+            } else if constexpr (std::same_as<Option, bias>) {
+                shift += option.value;
             } else if constexpr (std::same_as<Option, min_lod_clamp>) {
                 least = max(least, option.lod);
             } else if constexpr (std::same_as<Option, gradient2d>) {
-                const vec<float, 2> size = by.pixels ? vec<float, 2>(1.0F) : vec<float, 2>(float(get_width()), float(get_height()));
-                lod = 0.5F * log2(max(max(length_squared(option.dPdx * size), length_squared(option.dPdy * size)), FLT_MIN));
+                spread(vec<float, 3>(option.dPdx, 0.0F), vec<float, 3>(option.dPdy, 0.0F));
+            } else if constexpr (std::same_as<Option, gradient3d>) {
+                spread(option.dPdx, option.dPdy);
             } else if constexpr (std::same_as<Option, vec<int, 2>>) {
                 offset = vec<int, 3>(option, 0);
             } else if constexpr (std::same_as<Option, vec<int, 3>>) {
@@ -1206,11 +1239,25 @@ protected:
             }
         };
         (accept(options), ...);
-        const float chosen = by.levels == mip_filter::none ? 0.0F : clamp(clamp(lod, least, max(least, by.range.most)), 0.0F, float(image->levels - 1U));
-        const uint below = uint(by.levels == mip_filter::linear ? floor(chosen) : floor(chosen + 0.5F));
-        const float share = by.levels == mip_filter::linear ? chosen - float(below) : 0.0F;
-        const Texel fine = level_sampled(by, at, layer, offset, below);
-        return share > 0.0F && !std::is_integral_v<T> ? Texel(mix(vec<float, 4>(fine), vec<float, 4>(level_sampled(by, at, layer, offset, below + 1U)), share)) : fine;
+        const float detail = clamp(lod + shift, least, max(least, by.range.most));
+        const float chosen = by.levels == mip_filter::none ? 0.0F : clamp(detail, 0.0F, float(image->levels - 1U));
+        if constexpr (std::is_integral_v<T>) {
+            return level_sampled(by, at, layer, offset, uint(floor(chosen + 0.5F)), filter::nearest);
+        } else {
+            const filter filtering = detail > 0.0F || count > 1U ? by.minification : by.magnification;
+            const uint below = uint(by.levels == mip_filter::linear ? floor(chosen) : floor(chosen + 0.5F));
+            const float share = by.levels == mip_filter::linear ? chosen - float(below) : 0.0F;
+            const auto along = [&](const vec<float, 3> point) {
+                const auto fine = level_sampled(by, point, layer, offset, below, filtering);
+                return share > 0.0F ? by.combine(fine, level_sampled(by, point, layer, offset, below + 1U, filtering), share) : fine;
+            };
+            const auto start = count == 1U ? at : at - 0.5F * float(count - 1U) * step;
+            auto color = along(start);
+            for (uint index = 1U; index < count; ++index) {
+                color = by.combine(color, along(start + float(index) * step), 1.0F / float(index + 1U));
+            }
+            return Texel(color);
+        }
     }
 
     template <int Width, int Height>
@@ -1270,43 +1317,36 @@ struct texture2d : emulation::Texture<T, 2> {
     // --- [ATOMICS]
 
     auto atomic_load(const vec<uint, 2> at) const -> Texel {
-        return this->exchanged(int(at.x), int(at.y), 0, [](const T held) { return held; });
+        return atomic_read(at, [](const auto slot) { return slot.load(); });
     }
 
     auto atomic_store(const Texel value, const vec<uint, 2> at) const -> void {
-        this->exchanged(int(at.x), int(at.y), 0, [&](const T) { return value.lanes[0]; });
+        const auto slot = atomic_slot(at);
+        slot.stored != nullptr ? slot.store(value[0]) : void();
     }
 
-    auto atomic_exchange(const vec<uint, 2> at, const Texel value) const -> Texel {
-        return this->exchanged(int(at.x), int(at.y), 0, [&](const T) { return value.lanes[0]; });
+#define TEXTURE_ATOMIC(name) \
+    auto atomic_##name(const vec<uint, 2> at, const Texel value) const -> Texel { \
+        return atomic_read(at, [&](const auto slot) { return slot.name(value[0]); }); \
     }
 
-    auto atomic_fetch_add(const vec<uint, 2> at, const Texel value) const -> Texel {
-        return this->exchanged(int(at.x), int(at.y), 0, [&](const T held) { return T(held + value.lanes[0]); });
-    }
+    TEXTURE_ATOMIC(exchange)
+    TEXTURE_ATOMIC(fetch_add)
+    TEXTURE_ATOMIC(fetch_sub)
+    TEXTURE_ATOMIC(fetch_min)
+    TEXTURE_ATOMIC(fetch_max)
+    TEXTURE_ATOMIC(fetch_or)
+    TEXTURE_ATOMIC(fetch_and)
+    TEXTURE_ATOMIC(fetch_xor)
 
-    auto atomic_fetch_sub(const vec<uint, 2> at, const Texel value) const -> Texel {
-        return this->exchanged(int(at.x), int(at.y), 0, [&](const T held) { return T(held - value.lanes[0]); });
-    }
+#undef TEXTURE_ATOMIC
 
-    auto atomic_fetch_min(const vec<uint, 2> at, const Texel value) const -> Texel {
-        return this->exchanged(int(at.x), int(at.y), 0, [&](const T held) { return min(held, value.lanes[0]); });
-    }
+private:
+    auto atomic_slot(const vec<uint, 2> at) const -> emulation::Atomic<T> { return {this->template place<T>(int(at.x), int(at.y), 0, 0U), __ATOMIC_RELAXED}; }
 
-    auto atomic_fetch_max(const vec<uint, 2> at, const Texel value) const -> Texel {
-        return this->exchanged(int(at.x), int(at.y), 0, [&](const T held) { return max(held, value.lanes[0]); });
-    }
-
-    auto atomic_fetch_or(const vec<uint, 2> at, const Texel value) const -> Texel {
-        return this->exchanged(int(at.x), int(at.y), 0, [&](const T held) { return T(held | value.lanes[0]); });
-    }
-
-    auto atomic_fetch_and(const vec<uint, 2> at, const Texel value) const -> Texel {
-        return this->exchanged(int(at.x), int(at.y), 0, [&](const T held) { return T(held & value.lanes[0]); });
-    }
-
-    auto atomic_fetch_xor(const vec<uint, 2> at, const Texel value) const -> Texel {
-        return this->exchanged(int(at.x), int(at.y), 0, [&](const T held) { return T(held ^ value.lanes[0]); });
+    auto atomic_read(const vec<uint, 2> at, const auto operation) const -> Texel {
+        const auto slot = atomic_slot(at);
+        return Texel(slot.stored != nullptr ? operation(slot) : T(0), T(0), T(0), T(0));
     }
 };
 
@@ -1403,33 +1443,25 @@ template <typename T, int N>
 struct std::tuple_size<metal::vec<T, N>> : std::integral_constant<std::size_t, N> {};
 
 template <std::size_t At, typename T, int N>
-struct std::tuple_element<At, metal::vec<T, N>> {
-    using type = T;
-};
+struct std::tuple_element<At, metal::vec<T, N>> : std::type_identity<T> {};
 
 template <typename T, std::size_t N>
 struct std::tuple_size<metal::array<T, N>> : std::integral_constant<std::size_t, N> {};
 
 template <std::size_t At, typename T, std::size_t N>
-struct std::tuple_element<At, metal::array<T, N>> {
-    using type = T;
-};
+struct std::tuple_element<At, metal::array<T, N>> : std::type_identity<T> {};
 
 template <typename T, int Width, int Height>
 struct std::tuple_size<metal::block_color<T, Width, Height>> : std::integral_constant<std::size_t, Width * Height> {};
 
 template <std::size_t At, typename T, int Width, int Height>
-struct std::tuple_element<At, metal::block_color<T, Width, Height>> {
-    using type = T;
-};
+struct std::tuple_element<At, metal::block_color<T, Width, Height>> : std::type_identity<T> {};
 
 template <typename T, int C, int R>
 struct std::tuple_size<metal::matrix<T, C, R>> : std::integral_constant<std::size_t, C> {};
 
 template <std::size_t At, typename T, int C, int R>
-struct std::tuple_element<At, metal::matrix<T, C, R>> {
-    using type = metal::vec<T, R>;
-};
+struct std::tuple_element<At, metal::matrix<T, C, R>> : std::type_identity<metal::vec<T, R>> {};
 
 // --- [NAMES] ---------------------------------------------------------------------------
 
@@ -1439,80 +1471,65 @@ constexpr auto as_type(const From value) -> To {
     return __builtin_bit_cast(To, value);
 }
 
-#define VECTORS(T, prefix) \
-    using prefix##2 = metal::vec<T, 2>; \
-    using prefix##3 = metal::vec<T, 3>; \
-    using prefix##4 = metal::vec<T, 4>;
-#define PACKED_VECTORS(T, prefix) \
-    using packed_##prefix##2 = metal::packed_vec<T, 2>; \
-    using packed_##prefix##3 = metal::packed_vec<T, 3>; \
-    using packed_##prefix##4 = metal::packed_vec<T, 4>; \
+#define VECTOR(T, name, width) \
+    using name##width = metal::vec<T, width>; \
+    using simd_##name##width = name##width;
+#define VECTORS(T, name) VECTOR(T, name, 2) VECTOR(T, name, 3) VECTOR(T, name, 4)
+#define PACKED_VECTORS(T) \
     namespace metal { \
 \
-    using ::packed_##prefix##2; \
-    using ::packed_##prefix##3; \
-    using ::packed_##prefix##4; \
+    using packed_##T##2 = packed_vec<T, 2>; \
+    using packed_##T##3 = packed_vec<T, 3>; \
+    using packed_##T##4 = packed_vec<T, 4>; \
 \
-    }
-VECTORS(bool, bool)
+    } \
+    using metal::packed_##T##2; \
+    using metal::packed_##T##3; \
+    using metal::packed_##T##4;
+#define SIMD_PACKED_VECTORS(T) \
+    VECTORS(T, T) \
+    PACKED_VECTORS(T) \
+    using simd_packed_##T##2 = packed_##T##2; \
+    using simd_packed_##T##4 = packed_##T##4;
+
+using bool2 = metal::vec<bool, 2>;
+using bool3 = metal::vec<bool, 3>;
+using bool4 = metal::vec<bool, 4>;
 VECTORS(char, char)
-VECTORS(uchar, uchar)
-VECTORS(short, short)
-VECTORS(ushort, ushort)
-VECTORS(int, int)
-VECTORS(uint, uint)
+SIMD_PACKED_VECTORS(uchar)
+SIMD_PACKED_VECTORS(short)
+SIMD_PACKED_VECTORS(ushort)
+SIMD_PACKED_VECTORS(int)
+SIMD_PACKED_VECTORS(uint)
 VECTORS(std::ptrdiff_t, long)
 VECTORS(ulong, ulong)
 VECTORS(half, half)
-VECTORS(float, float)
-PACKED_VECTORS(uchar, uchar)
-PACKED_VECTORS(short, short)
-PACKED_VECTORS(ushort, ushort)
-PACKED_VECTORS(int, int)
-PACKED_VECTORS(uint, uint)
-PACKED_VECTORS(half, half)
-PACKED_VECTORS(float, float)
+PACKED_VECTORS(half)
+SIMD_PACKED_VECTORS(float)
+
+#undef SIMD_PACKED_VECTORS
 #undef PACKED_VECTORS
 #undef VECTORS
+#undef VECTOR
 
-#define SIMD_VECTORS(name) \
-    using simd_##name##2 = name##2; \
-    using simd_##name##3 = name##3; \
-    using simd_##name##4 = name##4;
-#define SIMD_PACKED(name) \
-    using simd_packed_##name##2 = packed_##name##2; \
-    using simd_packed_##name##4 = packed_##name##4;
-#define SIMD_MATRICES(name) \
-    using simd_##name##2##x2 = metal::name##2##x2; \
-    using simd_##name##2##x3 = metal::name##2##x3; \
-    using simd_##name##2##x4 = metal::name##2##x4; \
-    using simd_##name##3##x2 = metal::name##3##x2; \
-    using simd_##name##3##x3 = metal::name##3##x3; \
-    using simd_##name##3##x4 = metal::name##3##x4; \
-    using simd_##name##4##x2 = metal::name##4##x2; \
-    using simd_##name##4##x3 = metal::name##4##x3; \
-    using simd_##name##4##x4 = metal::name##4##x4;
-SIMD_VECTORS(char)
-SIMD_VECTORS(uchar)
-SIMD_VECTORS(short)
-SIMD_VECTORS(ushort)
-SIMD_VECTORS(int)
-SIMD_VECTORS(uint)
-SIMD_VECTORS(long)
-SIMD_VECTORS(ulong)
-SIMD_VECTORS(half)
-SIMD_VECTORS(float)
-SIMD_PACKED(uchar)
-SIMD_PACKED(short)
-SIMD_PACKED(ushort)
-SIMD_PACKED(int)
-SIMD_PACKED(uint)
-SIMD_PACKED(float)
-SIMD_MATRICES(half)
-SIMD_MATRICES(float)
-#undef SIMD_MATRICES
-#undef SIMD_PACKED
-#undef SIMD_VECTORS
+#define MATRIX(T, columns, rows) \
+    namespace metal { \
+\
+    using T##columns##x##rows = matrix<T, columns, rows>; \
+\
+    } \
+    using simd_##T##columns##x##rows = metal::T##columns##x##rows;
+#define MATRICES(T, columns) MATRIX(T, columns, 2) MATRIX(T, columns, 3) MATRIX(T, columns, 4)
+
+MATRICES(float, 2)
+MATRICES(float, 3)
+MATRICES(float, 4)
+MATRICES(half, 2)
+MATRICES(half, 3)
+MATRICES(half, 4)
+
+#undef MATRICES
+#undef MATRIX
 
 // --- [LIBRARIES] -----------------------------------------------------------------------
 

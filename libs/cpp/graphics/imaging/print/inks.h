@@ -6,6 +6,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -94,8 +95,7 @@ constexpr constant float least_binder_cosine = 0.745356F;
 
 // --- [FILMS]
 
-template <typename Metal>
-static inline auto flakes_reflectance(const Metal& flakes, const float cosine) -> Band_spectrum {
+static inline auto flakes_reflectance(const imaging_ink_metal& flakes, const float cosine) -> Band_spectrum {
     constexpr float2 titania(2.61F, 0.1F);
     constexpr float mica = 1.58F;
     const auto pearl = [&](const Wavelengths at) {
@@ -107,8 +107,7 @@ static inline auto flakes_reflectance(const Metal& flakes, const float cosine) -
     return flakes.titania > 0.0F ? Band_spectrum::sampled(pearl) : Band_spectrum::reflecting(metal::mix(float3(flakes.edge), float3(flakes.facing), facing));
 }
 
-template <typename Ink>
-static inline auto ink_layer(const Ink& ink, const float thickness) -> Ink_layer {
+static inline auto ink_layer(const imaging_ink& ink, const float thickness) -> Ink_layer {
     const bool opaque = ink.sheet.interval <= 0.0F;
     const bool glows = ink.fluorescence.efficiency > 0.0F;
     const float4 scattering = metal::max(ink.scattering * thickness, 0.0F);
@@ -142,10 +141,10 @@ static inline auto filmed(const Ink_layer ink, const float share, const float de
             })};
 }
 
-template <typename Table>
-static inline auto solved_ink(const Table inks, const uint plate) -> Ink_layer {
-    const auto band = [&](const uint column) { return inks.read(uint2(column, plate)); };
-    return {{band(imaging_ink_table_passed), band(imaging_ink_table_passed + 1U)}, {band(imaging_ink_table_reflected), band(imaging_ink_table_reflected + 1U)}};
+static inline auto solved_ink(const shading_texture_table inks, const uint plate) -> Ink_layer {
+    const auto [pass0, pass1] = clamped_pair<2, 1>(inks, int2(uint2(uint(imaging_ink_table_passed), plate)));
+    const auto [refl0, refl1] = clamped_pair<2, 1>(inks, int2(uint2(uint(imaging_ink_table_reflected), plate)));
+    return {{pass0, pass1}, {refl0, refl1}};
 }
 
 static inline auto solid_darkness(const Ink_layer ink) -> float {
@@ -166,10 +165,12 @@ struct Lamp_response {
     uint count;
 
     auto lit(const uint row, const Band_spectrum light) const -> float4 {
-        const auto coefficients = [&](const uint first) {
-            return metal::float4x4(table.read(uint2(first, row)), table.read(uint2(first + 1U, row)), table.read(uint2(first + 2U, row)), table.read(uint2(first + 3U, row)));
+        const auto response = [&](const uint first, const float4 bands) {
+            const auto [c0, c1] = clamped_pair<2, 1>(table, int2(uint2(first, row)));
+            const auto [c2, c3] = clamped_pair<2, 1>(table, int2(uint2(first + 2U, row)));
+            return metal::float4x4(c0, c1, c2, c3) * bands;
         };
-        return coefficients(0U) * light.shorter + coefficients(4U) * light.longer;
+        return response(0U, light.shorter) + response(4U, light.longer);
     }
 
     template <typename Film>

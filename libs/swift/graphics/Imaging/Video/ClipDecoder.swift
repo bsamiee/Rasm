@@ -63,6 +63,7 @@ public actor ClipDecoder {
     public nonisolated let headroom: Float
     nonisolated let isReduced: Bool
     nonisolated let queue: ImagingQueue
+    private nonisolated let memory: PixelBudget
     private nonisolated let looks: RasterCache<Look, ImageTexture>
     private nonisolated let shown = Mutex<[ClipEdit.Reading: ImageTexture]>([:])
     private let starts: [Int]
@@ -93,13 +94,13 @@ public actor ClipDecoder {
         let (width, height) = try CGRect(origin: .zero, size: size).applying(turn).size.fittedPixels(longestSide: longestSide ?? .max)
         let longest = max(size.width, size.height)
         isReduced = longestSide.map { side in CGFloat(side) < longest } ?? false
-        let picture = try memory.admit(width: width, height: height, bytesPerPixel: MemoryLayout<SIMD4<Float16>>.stride)
-        (self.url, self.asset, self.track, self.size, self.turn, self.longestSide, self.queue) = (url, asset, track, size, turn, longestSide, queue)
-        (self.width, self.height, self.timeline) = (width, height, timeline)
-        encoding = description?.clipEncoding ?? ClipEncoding()
-        headroom = description?.clipHeadroom ?? 1
+        let picture = try memory.admit(width: width, height: height, bytesPerPixel: queue.colorContract.workingLayout.bytesPerPixel)
+        let (encoding, headroom) = description?.clipFormat ?? (ClipEncoding(), 1)
+        (self.url, self.asset, self.track, self.size, self.turn, self.longestSide, self.queue, self.memory) = (url, asset, track, size, turn, longestSide, queue, memory)
+        (self.width, self.height, self.timeline, self.encoding, self.headroom) = (width, height, timeline, encoding, headroom)
         starts = frames.indices.filter { index in index == 0 || frames[index].isWhole }
-        room = max(2, min(memory.bytes / 8 / (Int(size.width * size.height) * 4), 120))
+        let decoded = description.map { format in encoding.decodedBytes(at: format.dimensions) } ?? picture
+        room = max(2, min(memory.bytes / 8 / max(1, decoded), 120))
         looks = RasterCache(.init(bytes: max(memory.bytes / 8, 8 * picture))) { picture in picture.texture.allocatedSize }
     }
 
@@ -157,7 +158,8 @@ public actor ClipDecoder {
             return ImageTexture(texture, colorSpace: first.colorSpace, orientation: first.orientation, alpha: first.alpha)
         case .flowing(let before, let flow):
             let (first, second) = (try await still(before, as: .light), try await still(look.index, as: .light))
-            let texture = try queue.makeTexture(width: width, height: height, pixelFormat: .rgba32Float)
+            try memory.admit(width: width, height: height, bytesPerPixel: BitmapLayout.rgba32Float.bytesPerPixel)
+            let texture = try queue.makeTexture(width: width, height: height, pixelFormat: BitmapLayout.rgba32Float.metalFormat)
             try await run(flow.plan(from: first.texture, to: second.texture, forward: texture))
             return ImageTexture(texture, colorSpace: nil, orientation: .downMirrored, alpha: .opaque)
         }

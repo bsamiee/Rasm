@@ -182,21 +182,20 @@ struct Mosaic_piece {
 // --- [SETTING]
 
 struct Set_piece {
-    imaging_mosaic_setting setting;
-    float2 place;
     float4 color;
-    float roughness;
-    float mortar;
+    float4 bed_color;
+    imaging_sheet_light lamp;
+    float strength;
+    float2 roughness;
     float2 face;
     float2 bed;
+    float mortar;
     float height;
 
     [[gnu::always_inline]] static auto of(const Mosaic_piece piece, const imaging_mosaic_setting setting, const float4 color, const float side, const float2 place) -> Set_piece {
-        const imaging_mosaic_face stone = setting.stone;
-        const imaging_mosaic_face gold = setting.gold;
         const bool stands = color.a >= 0.0F;
         const float mirroring = metal::max(color.a, 0.0F);
-        const float3 shares = metal::mix(float3(stone.facing, stone.tilt, stone.roughness), float3(gold.facing, gold.tilt, gold.roughness), mirroring);
+        const float3 shares = metal::mix(float3(setting.stone.facing, setting.stone.tilt, setting.stone.roughness), float3(setting.gold.facing, setting.gold.tilt, setting.gold.roughness), mirroring);
         const float half_joint = 0.5F * side * setting.joint;
         const float bevel = side * setting.bevel;
         const float room = half_joint + 0.5F * piece.band;
@@ -206,35 +205,37 @@ struct Set_piece {
         const float rim = bevel > 0.0F ? metal::saturate((piece.distance - half_joint) / bevel) : 1.0F;
         const float3 draws = normal_draws(int2(int(piece.number), 0), seeded(setting.seed)).xyz;
         const float2 lamp_facing = normal_slope(safe_normalize(float3(setting.hung) - float3(place, 0.0F)) + float3(0.0F, 0.0F, 1.0F));
-        const float2 set = metal::mix(float2(stone.lean), float2(gold.lean), mirroring) + shares.x * lamp_facing + shares.y * draws.xy;
+        const float2 set = metal::mix(float2(setting.stone.lean), float2(setting.gold.lean), mirroring) + shares.x * lamp_facing + shares.y * draws.xy;
         const float2 face = metal::saturate(metal::length(piece.slope)) * set + setting.incline * (1.0F - metal::smoothstep(0.0F, 1.0F, rim)) * piece.slope;
         const float raised = setting.incline * bevel * rim * (1.0F - rim * rim * (1.0F - 0.5F * rim));
         const float crowned = setting.crown * room * (1.0F - across * across);
+        const float3 tinted = metal::exp2(setting.variation * draws.z) * color.rgb;
+        const bool hangs = setting.distance > 0.0F;
+        const float3 way = hangs ? setting.distance * setting.lamp.direction() - float3(place, 0.0F) : float3(setting.lamp.toward);
+        const float strength = hangs ? metal::mix(metal::powr(setting.distance / metal::length(way), 3.0F), 1.0F, setting.lamp.ambient) : 1.0F;
         return {
-            setting,
-            place,
-            float4(metal::exp2(setting.variation * draws.z) * color.rgb, mirroring),
-            shares.z,
-            mortar,
+            float4(tinted, mirroring),
+            float4(metal::mix(tinted, float3(setting.grout), setting.covering), setting.joint_metal),
+            with<&imaging_sheet_light::toward, &imaging_sheet_light::ambient>(setting.lamp, packed_float3(way), safe_div(setting.lamp.ambient, strength)),
+            strength,
+            float2(shares.z, setting.joint_roughness),
             face,
             -2.0F * setting.crown * across * piece.slope,
+            mortar,
             metal::mix(raised, crowned, mortar)
         };
     }
 
+    auto surface() const -> float4 { return float4(height, metal::mix(face, bed, mortar), 1.0F - mortar); }
+
     auto light() const -> float3 {
         constexpr float binder = 1.5F;
-        const bool hangs = setting.distance > 0.0F;
-        const imaging_sheet_light stated = setting.lamp;
-        const float3 way = hangs ? setting.distance * stated.direction() - float3(place, 0.0F) : float3(stated.toward);
-        const float strength = hangs ? metal::mix(metal::powr(setting.distance / metal::length(way), 3.0F), 1.0F, stated.ambient) : 1.0F;
-        const imaging_sheet_light lamp = with<&imaging_sheet_light::toward, &imaging_sheet_light::ambient>(stated, packed_float3(way), safe_div(stated.ambient, strength));
-        const auto lit = [&](const float3 own, const float2 slope, const float rough, const float metallic) {
-            const auto mirror = [&](const float cosine) { return metal::mix(float3(dielectric_fresnel(cosine, binder)), fresnel_schlick(cosine, own), metallic); };
-            return strength * (lamp.shade(slope, 1.0F - metallic) * own + lamp.highlight(slope, rough, mirror));
+        const auto lit = [&](const float4 own, const float2 slope, const float rough) {
+            const auto mirror = [&](const float cosine) { return metal::mix(float3(dielectric_fresnel(cosine, binder)), fresnel_schlick(cosine, own.rgb), own.a); };
+            return strength * (lamp.shade(slope, 1.0F - own.a) * own.rgb + lamp.highlight(slope, rough, mirror));
         };
-        const auto faced = [&] { return lit(color.rgb, face, roughness, color.a); };
-        const auto bedded = [&] { return lit(metal::mix(color.rgb, float3(setting.grout), setting.covering), bed, setting.joint_roughness, setting.joint_metal); };
+        const auto faced = [&] { return lit(color, face, roughness.x); };
+        const auto bedded = [&] { return lit(bed_color, bed, roughness.y); };
         return mortar <= 0.0F ? faced() : mortar >= 1.0F ? bedded() : metal::mix(faced(), bedded(), mortar);
     }
 };

@@ -66,10 +66,9 @@ template <bool Varied, typename Store>
 }
 
 static inline auto packed_turn(const float4 turn) -> uint {
-    const float4 size = metal::abs(turn);
-    const uint widest = size.w >= metal::max3(size.x, size.y, size.z) ? 3U : size.x >= metal::max(size.y, size.z) ? 0U : size.y >= size.z ? 1U : 2U;
-    const float3 rest(turn[widest == 0U ? 1U : 0U], turn[widest < 2U ? 2U : 1U], turn[widest == 3U ? 2U : 3U]);
-    return (metal::pack_float_to_snorm10a2(float4(rest * metal::copysign(M_SQRT2_F, turn[widest]), 0.0F)) & 0x3FFFFFFFU) | (widest << 30U);
+    const int widest = (highest_lane(metal::abs(turn.wxyz)) + 3) % 4;
+    const float3 rest = lanes_of<3, float>([&](const int axis) { return turn[axis + int(axis >= widest)]; });
+    return (metal::pack_float_to_snorm10a2(float4(rest * metal::copysign(M_SQRT2_F, turn[widest]), 0.0F)) & 0x3FFFFFFFU) | (uint(widest) << 30U);
 }
 
 static inline auto thread_place(constant effect_population_emission& emission, const uint3 cell) -> uint { return (cell.z * emission.tiles + cell.y) * emission.tiles + cell.x; }
@@ -148,25 +147,24 @@ INSTANTIATE("population_part_plain", kernel, population_part, false);
     metal::texture2d<float> directions [[texture(1)]],
     metal::texture2d<float> outline [[texture(2)]],
     metal::texture2d<float> lines [[texture(3)]]) {
-    constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint index = grid_index().x;
     const auto placed = [&] {
         const effect_population_element element = elements[index];
         const float2 point(element.site);
         const metal::float3x2 frame = transform(within);
         const float2 uv = frame * float3(point, 1.0F);
-        const float chance = metal::is_null_texture(density) ? 1.0F : density.sample(lookup, uv).x;
-        const float inside = metal::is_null_texture(outline) ? INFINITY : -outline.sample(lookup, uv).x;
+        const float chance = metal::is_null_texture(density) ? 1.0F : density.sample(unit_linear, uv).x;
+        const float inside = metal::is_null_texture(outline) ? INFINITY : -outline.sample(unit_linear, uv).x;
         const float near = marks.reach > 0.0F ? metal::saturate(1.0F - inside / marks.reach) : 0.0F;
         const float radius = element.size * metal::max(0.0F, 1.0F + marks.weight * near);
         const auto clear = [&] {
             const float2 extent = float2(texture_extent(lines));
             const float scale = footprint_width(metal::float2x2(frame[0] * extent, frame[1] * extent));
-            return lines.sample(lookup, uv).x >= marks.margin + radius * scale;
+            return lines.sample(unit_linear, uv).x >= marks.margin + radius * scale;
         };
         const bool keep = inside >= 0.0F && radius > 0.0F && element.share > 0.0F && unit_draws(element.key).x < chance && (metal::is_null_texture(lines) || clear());
         const auto stamp = [&] {
-            const float2 way = metal::is_null_texture(directions) ? float2(1.0F, 0.0F) : directions.sample(lookup, uv).xy;
+            const float2 way = metal::is_null_texture(directions) ? float2(1.0F, 0.0F) : directions.sample(unit_linear, uv).xy;
             const float heading = metal::any(way != 0.0F) ? metal::precise::atan2(way.y, way.x) : 0.0F;
             const float2 axis = radius * bearing(heading + marks.angle);
             return vector_placement{{{axis, float2(-axis.y, axis.x), point}}, packed_float4(1.0F, 1.0F, 1.0F, metal::saturate(element.gain * element.share))};

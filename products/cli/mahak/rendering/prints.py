@@ -149,7 +149,7 @@ def _impression(design: PrintDesign, source: PressSource, subject: str, /) -> Ou
             header.write_bytes(b'#include "graphics/imaging/print/proof.h"\n#include "graphics/imaging/warping/strokes.h"\n')
             strokes = {f"sheet{at}_stroke{index}": stroke for at, sheet in enumerate(held) for index, stroke in enumerate(sheet.strokes)}
             header.with_suffix(".json").write_bytes(msgspec.json.encode({_PROOF: {f"sheet{at}": sheet.look for at, sheet in enumerate(held)}, "imaging_warp_stroke": strokes}))
-            return source.listing(out, header).map(lambda _: re.sub(r"^#(?:pragma|include) .*\n", "", out.read_text(encoding="utf-8"), flags=re.MULTILINE))
+            return source.listing(out, header).map(lambda stated: re.sub(r"^#(?:pragma|include) .*\n", "", stated.decode(), flags=re.MULTILINE))
 
     def load_image(picture: _Plate, /) -> Outcome[tuple[str, NDArray[numpy.float16]]]:
         return design.lookup.locate(picture.file).bind(lambda path: combined(file_hash(path), picture.read(path)).map(lambda digest, plane: (f"{picture.file} {digest.hex()[:12]}", plane)))
@@ -188,10 +188,10 @@ def _sheets(stages: Sequence[Mapping[str, object]], before: tuple[_Sheet, ...] =
         case _:
             raise ValueError("a print takes pictures, strokes and exactly one print stage")
     match look, face:
-        case {"sheet": {"paper": {"size": [float() | int() as across, float() | int() as down]}}}, None:
-            sheet, size = look["sheet"], (float(across), float(down))
-        case _, (across, down) if "sheet" not in look:
-            sheet, size = {"base": "flat", "paper": {"size": (across, down)}}, (across, down)
+        case {"sheet": {"paper": {"size": dimensions}}}, None:
+            sheet, size = look["sheet"], msgspec.convert(dimensions, tuple[Positive, Positive])
+        case _, (_, _) if "sheet" not in look:
+            sheet, size = {"base": "flat", "paper": {"size": face}}, face
         case _:
             raise ValueError("a print states the size of its paper, sheet.paper.size as [width, height] in meters, and what is printed on its back takes that paper")
     under = parse_nested("on", before)

@@ -5,18 +5,23 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/masks/selection.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/fields/values.h"
 #include "graphics/shading/textures.h"
 #include "metal/chains.hxx"
 
 namespace imaging {
-
-using test::metal::lowered;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,7 +56,14 @@ template <typename... Record>
 auto chained(const Record&... records) -> std::vector<std::byte> {
     const std::array nodes{field_node{.type = type_of(records), .record = &records}...};
     const auto last = static_cast<std::uint32_t>(nodes.size());
-    return lowered({.fields = nodes.data(), .field_count = nodes.size(), .results = &last, .result_count = 1U, .added = imaging_key_type(), .added_count = 1U});
+    return test::metal::lowered({.fields = nodes.data(), .field_count = nodes.size(), .results = &last, .result_count = 1U, .added = imaging_key_type(), .added_count = 1U});
+}
+
+template <typename Record, typename Field>
+auto controlled(Record& record, std::size_t offset, const Field& field, field_reach reach = field_reach_texel, packed_float2 extent = {}) -> std::vector<std::byte> {
+    const field_node node{.type = type_of(field), .record = &field};
+    const field_control control{.field = 1U, .lane = field_lane_x, .reach = reach, .offset = static_cast<std::uint32_t>(offset), .lanes = 1U, .scalar = parameter_scalar_float32};
+    return test::metal::lowered({.fields = &node, .field_count = 1U, .controls = &control, .control_count = 1U, .extent = extent}, std::as_writable_bytes(std::span{&record, 1UZ}));
 }
 
 }

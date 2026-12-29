@@ -20,8 +20,9 @@ case ${unit} in
         ;;
     *.cpp) exec "${lower[@]}" "${unit%.cpp}.o" "${unit}" "${flags[@]}" -fexperimental-library ;;
 esac
-declare -A others=([darwin]=linux [linux]=darwin)
-own=$(grep -vE "/(${others[${OSTYPE%%[-0-9]*}]}|windows)[.]cpp$" units.txt)
+declare -A systems=([msys]=windows [cygwin]=windows)
+host=${OSTYPE%%[-0-9]*}
+own=$(awk -v host="${systems[${host}]:-${host}}" -F '[/_.]' '!/[/_](darwin|linux|windows)[.]cpp$/ || $(NF - 1) == host' units.txt)
 mapfile -t units <<<"${own}"
 threads=$(getconf _NPROCESSORS_ONLN)
 printf '%s\0' "${units[@]}" | xargs -0 -n 1 -P "${threads}" bash build.sh .

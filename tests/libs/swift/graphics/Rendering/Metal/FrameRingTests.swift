@@ -10,12 +10,15 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) struct FrameRingTests {
+    private let device: any MTLDevice
+
+    init() throws { device = try GPU.current.device }
+
     @Test func aCommandTheQueueNeverStartsEndsItsWaitAndTheRingWorksOnceItIsAnswered() async throws {
-        let device = try GPU.current.device
         let limit = Duration.milliseconds(50)
         let late = RenderingError.renderTimedOut(limit)
         let (ring, other) = (try FrameRing.alone(on: device, limit: limit), try FrameRing.alone(on: device))
-        try await ring.faulted(after: limit, behind: #require(device.makeSharedEvent())) { command in
+        try await ring.faulted(after: limit) { command in
             await #expect(throws: late) { try await ring.submit { _ in } }
             await #expect(throws: late, "A frame reads what the lost one never wrote") { try await other.submit(after: [command]) { _ in } }
             #expect(ring.inFlightCount == 1, "The ring gave up memory the GPU can still read")
@@ -27,7 +30,6 @@ internal import Testing
     // --- [MEMORY]
 
     @Test func threeFramesInFlightKeepTheirOwnMemoryAndTheNextThreeTakeItOver() async throws {
-        let device = try GPU.current.device
         let ring = try FrameRing.alone(on: device, scratch: ScratchArena.Configuration(initialCapacity: 256))
         let gate = try #require(device.makeSharedEvent())
         let count = 512
@@ -59,7 +61,7 @@ internal import Testing
     }
 
     @Test func aRingThatGivesBackItsMemoryKeepsNothingItLentToItsLastFrame() async throws {
-        let ring = try FrameRing.alone(on: GPU.current.device)
+        let ring = try FrameRing.alone(on: device)
         weak var lent: (any MTLBuffer)?
         _ = try await ring.submit { graph throws(RenderingError) in lent = try graph.buffer(of: UInt8.self, count: 64) }.completion()
         ring.releaseIdleMemory()
@@ -70,7 +72,6 @@ internal import Testing
     // --- [ORDER]
 
     @Test func aFrameIsSentAfterTheEventItWaitsForAndSignalsTheNext() async throws {
-        let device = try GPU.current.device
         let ring = try FrameRing(device: device)
         let event = try #require(device.makeSharedEvent())
         let source = try device.buffer([UInt32(0)])
@@ -78,7 +79,7 @@ internal import Testing
         let executor = ManualExecutor()
         let frame = Task(executorPreference: executor) {
             try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1)], signaling: [QueueEventSignal(event: event, value: 2)]) { graph throws(RenderingError) in
-                try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: target, destinationOffset: 0, size: 4) }
+                try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: target, destinationOffset: 0, size: source.length) }
             }.completion()
         }
         executor.runUntilIdle()
@@ -93,7 +94,6 @@ internal import Testing
     }
 
     @Test func aFrameGivesUpOnAnEventNobodySignals() async throws {
-        let device = try GPU.current.device
         let ring = try FrameRing(device: device)
         let event = try #require(device.makeSharedEvent())
         await #expect(throws: RenderingError.dependencyTimedOut(1)) { try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1, timeout: .milliseconds(1))]) { _ in } }

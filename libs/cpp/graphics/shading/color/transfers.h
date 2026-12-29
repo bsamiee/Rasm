@@ -38,9 +38,6 @@ typedef struct shading_log_curve {
     uint32_t has_camera;
     packed_float3 linear_side_break;
     packed_float3 linear_slope;
-#ifdef __METAL_VERSION__
-    auto operator()(float3 value, bool inverse) const -> float3;
-#endif
 } shading_log_curve;
 
 typedef struct shading_dynamic_range {
@@ -105,86 +102,80 @@ struct Hybrid_log_gamma {
     float black;
     float3 luminance;
 
-    auto encoded(const float3 light) const -> float3 { return (signal(adapted(metal::max(light, 0.0F) * scale(), 1.0F / gamma())) - lift()) / (1.0F - lift()); }
-
-    auto decoded(const float3 code) const -> float3 { return adapted(light(metal::max(metal::fma(float3(1.0F - lift()), code, float3(lift())), 0.0F)), gamma()) / scale(); }
-
-private:
-    static constexpr constant float a = 0.17883277F;
-    static constexpr constant float b = 1.0F - 4.0F * a;
-    static constexpr constant float c = 0.55991073F;
-
-    auto scale() const -> float { return range.white / range.peak; }
-
-    auto gamma() const -> float {
-        const float bright = range.peak / 1000.0F;
-        return bright >= 0.4F && bright <= 2.0F ? metal::fma(0.42F, metal::log10(bright), 1.2F) : 1.2F * metal::powr(1.111F, metal::log2(bright));
-    }
-
-    auto lift() const -> float { return black > 0.0F ? metal::sqrt(3.0F * metal::powr(black / range.peak, 1.0F / gamma())) : 0.0F; }
-
-    auto adapted(const float3 light, const float power) const -> float3 {
-        const float level = metal::dot(light, luminance);
-        return level > 0.0F ? (light / level) * metal::powr(level, power) : float3(0.0F);
-    }
-
-    static auto signal(const float3 light) -> float3 {
+    auto operator()(const float3 value, const bool inverse) const -> float3 {
+        constexpr float a = 0.17883277F;
+        constexpr float b = 1.0F - 4.0F * a;
+        constexpr float c = 0.55991073F;
         constexpr float join = 1.0F / 12.0F;
-        const float3 high = a * (metal::log(metal::max(light, join) - b / 12.0F) + metal::log(12.0F)) + c;
-        return metal::select(high, metal::sqrt(3.0F * metal::min(light, join)), light <= join);
+        const float scale = range.white / range.peak;
+        const float bright = range.peak / 1000.0F;
+        const float gamma = bright >= 0.4F && bright <= 2.0F ? metal::fma(0.42F, metal::log10(bright), 1.2F) : 1.2F * metal::powr(1.111F, metal::log2(bright));
+        const float lift = black > 0.0F ? metal::sqrt(3.0F * metal::powr(black / range.peak, 1.0F / gamma)) : 0.0F;
+        const auto adapted = [&](const float3 light, const float power) {
+            const float level = metal::dot(light, luminance);
+            return level > 0.0F ? light * metal::powr(level, power - 1.0F) : float3(0.0F);
+        };
+        const auto encode = [&] {
+            const float3 held = adapted(metal::max(value, 0.0F) * scale, 1.0F / gamma);
+            return (metal::select(metal::fma(float3(a), metal::log(metal::max(12.0F * held, 1.0F) - b), float3(c)), metal::sqrt(3.0F * metal::min(held, join)), held <= join) - lift) / (1.0F - lift);
+        };
+        const auto decode = [&] {
+            const float3 held = metal::max(metal::fma(float3(1.0F - lift), value, float3(lift)), 0.0F);
+            return adapted(metal::select((metal::exp((held - c) / a) + b) * join, held * held * (1.0F / 3.0F), held <= 0.5F), gamma) / scale;
+        };
+        return inverse ? decode() : encode();
     }
-
-    static auto light(const float3 signal) -> float3 { return metal::select(metal::exp((signal - c) / a - metal::log(12.0F)) + b / 12.0F, signal * signal / 3.0F, signal <= 0.5F); }
 };
 
 struct Perceptual_quantizer {
     float white MEANING("Luminance of a level of 1 in cd/m2") = 1.0F;
 
-    auto encoded(const float3 light) const -> float3 {
-        const float3 response = metal::powr(metal::saturate(light * (white / peak)), m1);
-        return metal::powr(metal::fma(float3(c2), response, float3(c1)) / metal::fma(float3(c3), response, float3(1.0F)), m2);
+    auto operator()(const float3 value, const bool inverse) const -> float3 {
+        constexpr float m1 = 2610.0F / 16384.0F;
+        constexpr float m2 = 2523.0F / 32.0F;
+        constexpr float c1 = 3424.0F / 4096.0F;
+        constexpr float c2 = 2413.0F / 4096.0F * 32.0F;
+        constexpr float c3 = 2392.0F / 4096.0F * 32.0F;
+        constexpr float peak = 10000.0F;
+        const float3 response = metal::powr(metal::saturate(inverse ? value : value * (white / peak)), inverse ? 1.0F / m2 : m1);
+        const float3 above = inverse ? metal::max(response - c1, 0.0F) : metal::fma(float3(c2), response, float3(c1));
+        const float3 below = metal::fma(float3(inverse ? -c3 : c3), response, float3(inverse ? c2 : 1.0F));
+        return metal::powr(above / below, inverse ? 1.0F / m1 : m2) * (inverse ? peak / white : 1.0F);
     }
 
-    auto decoded(const float3 code) const -> float3 {
-        const float3 response = metal::powr(metal::saturate(code), 1.0F / m2);
-        return metal::powr(metal::max(response - c1, 0.0F) / metal::fma(float3(-c3), response, float3(c2)), 1.0F / m1) * (peak / white);
-    }
+    auto encoded(const float3 light) const -> float3 { return (*this)(light, false); }
 
-private:
-    static constexpr constant float m1 = 2610.0F / 16384.0F;
-    static constexpr constant float m2 = 2523.0F / 32.0F;
-    static constexpr constant float c1 = 3424.0F / 4096.0F;
-    static constexpr constant float c2 = 2413.0F / 4096.0F * 32.0F;
-    static constexpr constant float c3 = 2392.0F / 4096.0F * 32.0F;
-    static constexpr constant float peak = 10000.0F;
+    auto decoded(const float3 code) const -> float3 { return (*this)(code, true); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto shading_log_curve::operator()(const float3 value, const bool inverse) const -> float3 {
-    const float3 linear_scale(linear_side_slope);
-    const float3 linear_offset(linear_side_offset);
-    const float3 log_scale(log2_slope);
-    const float3 log_offset(log_side_offset);
+template <typename Curve>
+static inline auto log_curve_applied(const Curve curve, const float3 value, const bool inverse) -> float3 {
+    const float3 linear_scale(curve->linear_side_slope);
+    const float3 linear_offset(curve->linear_side_offset);
+    const float3 log_scale(curve->log2_slope);
+    const float3 log_offset(curve->log_side_offset);
     const auto encode = [&](const float3 linear) { return metal::fma(log_scale, metal::log2(metal::max(metal::fma(linear_scale, linear, linear_offset), FLT_MIN)), log_offset); };
     const auto logarithmic = [&](const float3 sample) { return inverse ? (metal::exp2((sample - log_offset) / log_scale) - linear_offset) / linear_scale : encode(sample); };
     const auto camera = [&] {
-        const float3 knee = float3(linear_side_break);
+        const float3 knee(curve->linear_side_break);
         const float3 joint = encode(knee);
-        const float3 slope = float3(linear_slope);
+        const float3 slope(curve->linear_slope);
         const float3 cut = inverse ? joint : knee;
         const bool3 toe = metal::select(value <= cut, value >= cut, bool3(inverse) && slope < 0.0F);
         const float3 offset = value - cut;
         const float3 linear = inverse ? knee + safe_div(offset, slope) : metal::fma(offset, slope, joint);
         return metal::select(logarithmic(metal::select(value, cut, toe)), linear, toe);
     };
-    return has_camera != 0U ? camera() : logarithmic(value);
+    return curve->has_camera != 0U ? camera() : logarithmic(value);
 }
 
-static inline auto transfer_applied(const float3 value, const shading_transfer& transfer, const bool inverse) -> float3 {
+template <typename Transfer>
+static inline auto transfer_applied(const float3 value, const Transfer transfer, const bool inverse) -> float3 {
     const auto powered = [&](const float3 held) {
-        const float3 power(transfer.exponent);
-        const float3 offset(transfer.offset);
+        const float3 power(transfer->exponent);
+        const float3 offset(transfer->offset);
         const float3 spread = 1.0F + offset;
         const bool3 has_toe = offset > 0.0F && power > 1.0F;
         const float3 knee = metal::select(float3(1.0F), offset, has_toe) / metal::select(float3(1.0F), power - 1.0F, has_toe);
@@ -196,23 +187,21 @@ static inline auto transfer_applied(const float3 value, const shading_transfer& 
         return metal::select(inverse ? raised : metal::select(raised, spread * raised - offset, upper), inverse ? held * slope : held / slope, has_toe && !upper);
     };
     const auto logarithmic = [&](const float3 held) {
-        const shading_log_curve curve = transfer.logarithm;
+        const float3 upper = log_curve_applied(&transfer->logarithm, held, inverse);
         const auto joined = [&]() {
-            const float3 knee(transfer.joint);
-            const float3 joint = inverse ? curve(knee, false) : knee;
-            const bool3 straight = bool3(curve.has_camera != 0U) && knee <= float3(curve.linear_side_break);
-            const float3 slope = metal::select(float3(curve.log2_slope) * float3(curve.linear_side_slope), float3(curve.linear_slope), straight);
-            const bool3 below = metal::select(held<joint, held> joint, bool3(inverse) && slope <= 0.0F);
-            const float3 power(transfer.power);
+            const float3 knee(transfer->joint);
+            const float3 joint = inverse ? log_curve_applied(&transfer->logarithm, knee, false) : knee;
+            const bool3 straight = bool3(transfer->logarithm.has_camera != 0U) && knee <= float3(transfer->logarithm.linear_side_break);
+            const float3 slope = metal::select(float3(transfer->logarithm.log2_slope) * float3(transfer->logarithm.linear_side_slope), float3(transfer->logarithm.linear_slope), straight);
+            const bool3 below = metal::select((held < joint), (held > joint), bool3(inverse) && slope <= 0.0F);
+            const float3 power(transfer->power);
             const auto raised = [&] { return inverse ? metal::powr(metal::max(held / power.x, 0.0F), 1.0F / power.z) - power.y : power.x * metal::powr(metal::max(held + power.y, 0.0F), power.z); };
-            return metal::select(curve(held, inverse), transfer.segment == shading_transfer_segment_logarithmic ? transfer.lower(held, inverse) : raised(), below);
+            return metal::select(upper, transfer->segment == shading_transfer_segment_logarithmic ? log_curve_applied(&transfer->lower, held, inverse) : raised(), below);
         };
-        return transfer.segment != shading_transfer_segment_none ? joined() : curve(held, inverse);
+        return transfer->segment != shading_transfer_segment_none ? joined() : upper;
     };
-    const auto shaped = [&](const float3 held) {
-        const Perceptual_quantizer quantizer{transfer.range.white};
-        const Hybrid_log_gamma hybrid{transfer.range, transfer.black, float3(transfer.luminance)};
-        switch (transfer.law) {
+    const auto shaped = [&](const float3 held) -> float3 {
+        switch (transfer->law) {
         case shading_transfer_law_linear:
             return held;
         case shading_transfer_law_power:
@@ -220,13 +209,13 @@ static inline auto transfer_applied(const float3 value, const shading_transfer& 
         case shading_transfer_law_logarithmic:
             return logarithmic(held);
         case shading_transfer_law_pq:
-            return inverse ? quantizer.decoded(held) : quantizer.encoded(held);
+            return Perceptual_quantizer{transfer->range.white}(held, inverse);
         case shading_transfer_law_hlg:
-            return inverse ? hybrid.decoded(held) : hybrid.encoded(held);
+            return Hybrid_log_gamma{transfer->range, transfer->black, float3(transfer->luminance)}(held, inverse);
         }
     };
-    const auto placed = [&]() {
-        switch (transfer.below) {
+    const auto placed = [&]() -> float3 {
+        switch (transfer->below) {
         case shading_transfer_below_continued:
             return shaped(value);
         case shading_transfer_below_clipped:
@@ -238,18 +227,11 @@ static inline auto transfer_applied(const float3 value, const shading_transfer& 
         }
     };
     const float3 found = placed();
-    return metal::select(inverse && transfer.greatest > 0.0F ? metal::min(found, transfer.greatest) : found, value, metal::isnan(value));
+    return metal::select(inverse && transfer->greatest > 0.0F ? metal::min(found, transfer->greatest) : found, value, metal::isnan(value));
 }
 
-[[gnu::always_inline]] static inline auto transfer_encoded(const float3 light, const shading_transfer transfer) -> float3 { return transfer_applied(light, transfer, false); }
-
-[[gnu::always_inline]] static inline auto transfer_decoded(const float3 code, const shading_transfer transfer) -> float3 { return transfer_applied(code, transfer, true); }
-
-[[gnu::always_inline]] static inline auto transfer_encoded(const float4 color, const shading_transfer transfer) -> float4 {
-    return map_unpremultiplied(color, [&](const float3 light) { return transfer_encoded(light, transfer); });
-}
-
-[[gnu::always_inline]] static inline auto transfer_decoded(const float4 color, const shading_transfer transfer) -> float4 {
-    return map_unpremultiplied(color, [&](const float3 code) { return transfer_decoded(code, transfer); });
+template <typename Transfer>
+static inline auto transfer_applied(const float4 color, const Transfer transfer, const bool inverse) -> float4 {
+    return map_unpremultiplied(color, [&](const float3 value) { return transfer_applied(value, transfer, inverse); });
 }
 #endif

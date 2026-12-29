@@ -32,25 +32,35 @@ auto toward(double elevation) -> packed_float3 {
     return {.x = 0, .y = static_cast<float>(std::sin(angle)), .z = static_cast<float>(-std::cos(angle))};
 }
 
-auto clear_day(std::uint32_t across, std::uint32_t down) -> effect_sky_scene {
+auto clear_day(std::uint32_t down, double elevation, const effect_sky_body& body = effect_sky_body_sun) -> effect_sky_scene {
     effect_sky_scene scene{};
     scene.air = effect_sky_air_earth;
-    scene.bodies[0] = effect_sky_body_sun;
+    scene.bodies[0] = body;
     scene.count = 1;
     scene.discs = 1;
     scene.samples = 32;
     scene.exposure = 1;
     scene.most = std::numeric_limits<float>::infinity();
-    scene.bodies[0].direction = toward(30);
+    scene.bodies[0].direction = toward(elevation);
     scene.view.camera = {
         .view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 2, 0, 1}}},
-        .lens = {.kind = shading_camera_projection_equirectangular, .width = across, .height = down, .size = {2 * std::numbers::pi_v<float>, std::numbers::pi_v<float>}}
+        .lens = {.kind = shading_camera_projection_equirectangular, .width = 2U * down, .height = down, .size = {2 * std::numbers::pi_v<float>, std::numbers::pi_v<float>}}
     };
     scene.view.depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0};
     return scene;
 }
 
 auto luminance(const auto& color) -> double { return (0.2126390 * double{color[0]}) + (0.7151687 * double{color[1]}) + (0.0721923 * double{color[2]}); }
+
+auto irradiance(const test::metal::Operation_stage& stage, const effect_sky_scene& scene, std::uint32_t rows, auto facing) -> double {
+    const auto [width, height] = stage.size;
+    const auto drawn = stage.picture(effect_sky_plan, scene, effect_sky_role_picture);
+    return std::ranges::fold_left(std::views::indices(width * rows), 0.0, [&](double held, std::uint32_t at) {
+        const auto row = at / width;
+        const auto rise = std::numbers::pi * (0.5 - ((row + 0.5) / height));
+        return held + luminance(drawn[at]) * facing(at % width, rise) * std::cos(rise) * std::numbers::pi * std::numbers::pi / (height * height);
+    });
+}
 
 auto sunlight(const effect_sky_scene& scene) -> std::array<double, 3> {
     std::array<shading_light, effect_sky_most_bodies> lamps{};
@@ -76,8 +86,7 @@ TEST_CASE("Sunlight comes through the air in the color and strength of its spect
         Seen{.elevation = 6, .illuminance = 41545, .u = 0.2372, .v = 0.5208},
         Seen{.elevation = 60, .illuminance = 112804, .u = 0.2071, .v = 0.4799});
     CAPTURE(expected.elevation);
-    auto scene = clear_day(64U, 32U);
-    scene.bodies[0].direction = toward(expected.elevation);
+    auto scene = clear_day(32U, expected.elevation);
     scene.air.matter[2].extinction = 3.996e-6F;
     const auto light = sunlight(scene);
     const auto [red, green, blue] = light;
@@ -90,62 +99,41 @@ TEST_CASE("Sunlight comes through the air in the color and strength of its spect
 }
 
 TEST_CASE("A body sends its whole light to an environment drawn in halves that meet across it, however wide it is and from whatever side it is lit", "[gpu][sky]") {
-    @autoreleasepool {
-        constexpr std::uint32_t down = 128U;
-        constexpr std::uint32_t across = 2U * down;
-        const auto angle = GENERATE(0.00465F, 0.3F, 0.7F);
-        const auto returning = GENERATE(false, true);
-        CAPTURE(angle, returning);
-        auto scene = clear_day(across, down);
+    constexpr std::uint32_t down = 128U;
+    const auto angle = GENERATE(0.00465F, 0.3F, 0.7F);
+    const auto returning = GENERATE(false, true);
+    CAPTURE(angle, returning);
+    test::metal::with_stage(down, down, [&](const test::metal::Operation_stage& stage) {
+        constexpr effect_sky_body lit{.light = {.x = 1, .y = 1, .z = 1}, .lit = {.x = 1, .y = 0, .z = 0}, .north = {.x = 0, .y = 1, .z = 0}};
+        auto scene = clear_day(down, 50, returning ? lit : effect_sky_body_sun);
         scene.air.count = 0;
         scene.air.ground = {};
-        const auto body = toward(50);
-        const effect_sky_body lit{.direction = body, .angular_radius = angle, .light = {.x = 1, .y = 1, .z = 1}, .lit = {.x = 1, .y = 0, .z = 0}, .north = {.x = 0, .y = 1, .z = 0}};
-        scene.bodies[0] = returning ? lit : effect_sky_body_sun;
-        scene.bodies[0].direction = body;
+        const auto body = scene.bodies[0].direction;
         scene.bodies[0].angular_radius = angle;
         const auto view = scene.view;
-        const test::metal::Operation_stage stage{down, down};
         const auto arriving = [&](std::uint32_t half) {
             scene.view = shading_camera_part(view, packed_float4{static_cast<float>(half * down), 0, down, down}, down, down);
-            const auto drawn = stage.picture(effect_sky_plan, scene, effect_sky_role_picture);
-            return std::ranges::fold_left(std::views::indices(down * down), 0.0, [&](double held, std::uint32_t at) {
-                const auto row = at / down;
-                const auto turn = 2 * std::numbers::pi * ((((at % down) + (half * down) + 0.5) / across) - 0.5);
-                const auto rise = std::numbers::pi * (0.5 - ((row + 0.5) / down));
-                const auto facing = (std::sin(rise) * double{body.y}) - (std::cos(turn) * std::cos(rise) * double{body.z});
-                return held + (luminance(drawn[at]) * std::max(facing, 0.0) * std::cos(rise) * 2 * std::numbers::pi * std::numbers::pi / (across * down));
+            return irradiance(stage, scene, down, [&](std::uint32_t column, double rise) {
+                const auto turn = 2 * std::numbers::pi * (((column + (half * down) + 0.5) / (2U * down)) - 0.5);
+                return std::max(std::sin(rise) * double{body.y} - std::cos(turn) * std::cos(rise) * double{body.z}, 0.0);
             });
         };
         CHECK_THAT(arriving(0U) + arriving(1U), WithinRel(133.0e3, 0.02));
-    }
+    });
 }
 
 TEST_CASE("Sun and sky share the light on level ground as sun photometers find low down and lighting engineers plan by", "[gpu][sky]") {
-    @autoreleasepool {
-        constexpr std::uint32_t across = 256U;
-        constexpr std::uint32_t down = 128U;
-
-        struct Day {
-            double elevation;
-            double share;
-        };
-
-        const auto day = GENERATE(Day{.elevation = 13.6, .share = 1.45}, Day{.elevation = 26, .share = 3.13}, Day{.elevation = 45, .share = 4.84}, Day{.elevation = 64, .share = 5.85});
-        CAPTURE(day.elevation);
-        auto scene = clear_day(across, down);
+    constexpr std::uint32_t down = 128U;
+    const auto [elevation, share] = GENERATE(table<double, double>({{13.6, 1.45}, {26, 3.13}, {45, 4.84}, {64, 5.85}}));
+    CAPTURE(elevation);
+    test::metal::with_stage(2U * down, down, [&](const test::metal::Operation_stage& stage) {
+        auto scene = clear_day(down, elevation);
         scene.discs = 0;
-        scene.bodies[0].direction = toward(day.elevation);
-        const auto drawn = test::metal::Operation_stage{across, down}.picture(effect_sky_plan, scene, effect_sky_role_picture);
-        const auto sky = std::ranges::fold_left(std::views::indices(across * down / 2U), 0.0, [&](double held, std::uint32_t at) {
-            const auto row = at / across;
-            const auto rise = std::numbers::pi * (0.5 - ((row + 0.5) / down));
-            return held + (luminance(drawn[at]) * std::sin(rise) * std::cos(rise) * 2 * std::numbers::pi * std::numbers::pi / (across * down));
-        });
+        const auto sky = irradiance(stage, scene, down / 2U, [](std::uint32_t, double rise) static { return std::sin(rise); });
         const double direct = luminance(sunlight(scene)) * double{scene.bodies[0].direction.y};
         CAPTURE(direct, sky);
-        CHECK_THAT(direct / sky, WithinRel(day.share, 0.15));
-    }
+        CHECK_THAT(direct / sky, WithinRel(share, 0.15));
+    });
 }
 
 }

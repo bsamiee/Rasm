@@ -206,6 +206,8 @@ material_interface_verify(uint64_t digest);
 [[gnu::nothrow]] MEANING("Channels of the listed materials, borrowed until the library is destroyed") size_t material_library_channels_read(
     const material_library* library, const material_channel* _Nullable* _Nonnull channels);
 
+[[gnu::nothrow]] MEANING("Stored or derived property, with zeroes after its last lane") void material_texel_value(const material_texel* texel, material_property property, packed_float4* value);
+
 [[gnu::nothrow]] MEANING("Time and peak memory recorded on the queue, zero for a library opened without one") scheduling_usage material_library_usage_read(const material_library* library);
 
 [[gnu::nothrow]] MEANING("Releases the library. Designs and programs keep the resources they use") void material_library_destroy(material_library* _Nullable library);

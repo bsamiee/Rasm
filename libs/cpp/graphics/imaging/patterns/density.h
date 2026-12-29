@@ -179,7 +179,7 @@ template <typename Table>
                 const float held = metal::min(radius, vortex_radius);
                 const float angle = radius > 0.0F ? period_product(metal::precise::atan2(at.y, at.x), float(vortex_arms) / math_tau) : 0.0F;
                 const float turn = 2.0F * (angle + period_product(vortex_twist, 1.0F - radius / vortex_radius) + vortex_turns);
-                return float3(held * float2(metal::cospi(turn), metal::sinpi(turn)), at.z + held * vortex_tunnel);
+                return float3(held * bearing_pi(turn), at.z + held * vortex_tunnel);
             };
             return vortex_radius > 0.0F ? vortex() : at;
         };
@@ -216,7 +216,7 @@ inline auto imaging_noise_density::shaded(const Density_sample& here, const floa
 }
 
 template <typename Table>
-[[gnu::always_inline]] inline auto density_layer(const float4 color, const float2 pixel, const imaging_density_picture picture, const Table colors, const Table glow) -> float4 {
+[[gnu::always_inline]] inline auto density_layer(const float4 color, const float2 pixel, const imaging_density_picture& picture, const Table colors, const Table glow) -> float4 {
     const metal::float3x2 frame = transform(picture.frame);
     const float2 local = frame * float3(pixel, 1.0F);
     const float covered = metal::saturate(picture.cover);
@@ -231,7 +231,7 @@ template <typename Table>
     return covered > 0.0F ? laid() : color;
 }
 
-[[gnu::always_inline]] inline auto density_applied(const float4 color, const float2 pixel, const imaging_density_picture picture) -> float4 {
+[[gnu::always_inline]] inline auto density_applied(const float4 color, const float2 pixel, const imaging_density_picture& picture) -> float4 {
     return density_layer(color, pixel, picture, picture.paint.colors, picture.paint.glow);
 }
 #endif

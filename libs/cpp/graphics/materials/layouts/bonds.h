@@ -279,11 +279,9 @@ struct Tile_outline {
         const auto sided = [&](const uint index, const float held) {
             const float3 from = corner(index);
             const float2 chord = corner(index + 1U).xy - from.xy;
-            const float turn = curve_side_turn(from.z);
             const float run = curve_side_length(chord, from.z);
-            const float radius = safe_div(run, turn);
-            const float bowed = metal::abs(from.z) > 0.002F ? 0.5F * radius * radius * (turn - metal::sin(turn)) : metal::length_squared(chord) * from.z / 3.0F;
-            return held + 0.5F * wedge(from.xy, from.xy + chord) + bowed - 0.5F * run * metal::length(safe_normalize(float2(chord.y, -chord.x)) * joint);
+            const float bowed = material_segment_area(metal::length_squared(chord), from.z);
+            return held + 0.5F * wedge(from.xy, chord) + bowed - 0.5F * run * metal::length(safe_normalize(float2(chord.y, -chord.x)) * joint);
         };
         const float setts = row.ring > 0.0F ? metal::saturate(1.0F - safe_div(joint.x, row.ring * pitch.x)) : 1.0F;
         return metal::max(fold(Steps<field_rows_limit>(count()), 0.0F, sided), 0.0F) * setts * setts;
@@ -383,15 +381,27 @@ struct Bond_lines {
         int after = 0;
     };
 
-    auto meets(const float2 point, const float slack) const -> bool {
-        const auto near = [&](const uint index) {
-            const material_set_corner from = edges.first[index];
-            const auto previous = [&](const uint first) { return first > 0U && edges.first[first - 1U].ring == from.ring; };
-            const auto closed = [&] { return fold(Steps<field_rows_limit>(index), index, [](const uint, const uint first) { return first - 1U; }, previous); };
-            const uint next = index + 1U < edges.count && edges.first[index + 1U].ring == from.ring ? index + 1U : closed();
-            return outline_side(float3(float2(from.place), from.bulge), float2(edges.first[next].place), point, index).reach <= slack;
+    template <typename State, typename Side, typename... Continue>
+    [[gnu::always_inline]] static auto traced(const material_set_corner_rows corners, const State initial, const Side side, const Continue... continuing) -> State {
+        struct Ring {
+            State result;
+            float2 first;
+            bool opens;
         };
-        return row_where(edges, near) < edges.count;
+
+        const auto visited = [&](const uint index, const Ring& held) __attribute__((always_inline)) {
+            const material_set_corner from = corners.first[index];
+            const bool closes = index + 1U == corners.count || corners.first[index + 1U].ring != from.ring;
+            const float2 first = held.opens ? float2(from.place) : held.first;
+            const float2 to = closes ? first : float2(corners.first[index + 1U].place);
+            return Ring{side(held.result, float3(float2(from.place), from.bulge), to, first, closes), first, closes};
+        };
+        return fold(Steps<field_rows_limit>(corners.count), Ring{initial, float2(0.0F), true}, visited, [&](const Ring& held) { return (... && continuing(held.result)); }).result;
+    }
+
+    auto meets(const float2 point, const float slack) const -> bool {
+        const auto near = [&](const bool, const float3 from, const float2 to, const float2, const bool) { return outline_side(from, to, point, 0U).reach <= slack; };
+        return traced(edges, false, near, [](const bool found) { return !found; });
     }
 
     auto stretch(const int lane, const float3 point, const Unit_place& held, const float gap, const float lead, const float span, const float slack) const -> Stretch {
@@ -533,10 +543,13 @@ public:
 
     auto spanned(const float3 span, const uint size = 0U) const -> float { return metal::dot(span, size - 1U < bond.sizes.count ? float3(bond.sizes.first[size - 1U].size) + joint : pitch); }
 
-    MEANING("Distance a unit takes in its row, at a share of the way from the face of the wall to its back") auto spanned(const material_division_unit unit, const float through = 0.0F) const
-        -> float {
+    MEANING("Length in the row at this depth and its change from the face to the back") auto spanned(const material_division_unit unit, const float through = 0.0F) const -> float2 {
         const float front = spanned(float3(unit.span), unit.size);
-        return metal::any(float3(unit.back) != 0.0F) ? metal::mix(front, spanned(float3(unit.back), unit.size), through) : front;
+        const auto tapered = [&] {
+            const float back = spanned(float3(unit.back), unit.size);
+            return float2(metal::mix(front, back, through), metal::mix(front, back, 1.0F) - front);
+        };
+        return metal::any(float3(unit.back) != 0.0F) ? tapered() : float2(front, 0.0F);
     }
 
     auto gaps(const material_bond_drawing drawing) const -> float2 { return float2(between(drawing.perpend, 0).width, between(drawing.bed, drawing.plan != 0U ? 2 : 1).width); }
@@ -547,11 +560,11 @@ public:
 
     auto summed(const material_division_unit_rows row, const float through = 0.0F) const -> Row_sum {
         return fold(Steps<field_rows_limit>(row.count), Row_sum{}, [&](const uint index, const Row_sum held) {
-            const uint times = metal::max(row.first[index].count, 1U);
-            const float span = spanned(row.first[index], through);
-            const bool wider = span > held.widest;
-            const float change = spanned(row.first[index], 1.0F) - spanned(row.first[index]);
-            return Row_sum{held.length + float(times) * span, held.count + times, wider ? span : held.widest, wider ? index : held.entry, held.change + float(times) * change};
+            const material_division_unit unit = row.first[index];
+            const uint times = metal::max(unit.count, 1U);
+            const float2 sized = spanned(unit, through);
+            const bool wider = sized.x > held.widest;
+            return Row_sum{held.length + float(times) * sized.x, held.count + times, wider ? sized.x : held.widest, wider ? index : held.entry, held.change + float(times) * sized.y};
         });
     }
 
@@ -559,15 +572,8 @@ public:
         const auto passed = [&](const uint index, const Row_unit held) {
             const uint entry = order != 0U ? shuffled_entry(index, row.count, order) : index;
             const material_division_unit unit = row.first[entry];
-            return Row_unit{
-                entry,
-                metal::max(unit.count, 1U),
-                held.place + int(held.times),
-                held.end(),
-                spanned(unit, through) + spread,
-                held.shift + float(held.times) * held.change,
-                spanned(unit, 1.0F) - spanned(unit)
-            };
+            const float2 sized = spanned(unit, through);
+            return Row_unit{entry, metal::max(unit.count, 1U), held.place + int(held.times), held.end(), sized.x + spread, held.shift + float(held.times) * held.change, sized.y};
         };
         const Row_unit held = fold(Steps<field_rows_limit>(row.count), Row_unit{}, passed, [&](const Row_unit previous) { return previous.times == 0U || offset >= previous.end(); });
         const uint copy = metal::min(Steps<material_bond_count>(safe_div(offset - held.start, held.span)).count, metal::max(held.times, 1U) - 1U);
@@ -633,7 +639,7 @@ public:
                 return fraction(safe_div(spanned(float3(row.shift) + float3(row.advance) * float(parent.course) + strayed), again.length));
             };
             const auto divided = [&] {
-                const float span = spanned(row_at(row.units, 1U), through) + stated;
+                const float span = spanned(row_at(row.units, 1U), through).x + stated;
                 return lines.stretch(lane, point, parent, parting.width, shift() * pace, span, slack);
             };
             const Bond_lines::Stretch stretch = outer && lane < 2 && lines.lines.count > 0U ? divided() : Bond_lines::Stretch{{parent.piece.low[lane]}, {parent.piece.high[lane]}};
@@ -680,11 +686,11 @@ public:
                 const material_division_unit_rows units = named < by.endings.count ? by.endings.first[named].units : defaults;
                 const auto cornered = [&]() -> Row_end {
                     const material_division_unit shared = units.first[0];
-                    const float own = spanned(shared, through);
-                    const bool given = spanned(float3(shared.around)) > own;
+                    const float2 sized = spanned(shared, through);
+                    const bool given = spanned(float3(shared.around)) > sized.x;
                     const float flare = given ? corner.flare * shared.span[2] * pitch.z : 0.0F;
-                    const float beside = units.count > 1U ? spanned(units.first[1], through) : 0.0F;
-                    return {units, flare > 0.0F && beside <= 2.0F * flare ? Row_sum{own + flare, 1U, own, 0U, spanned(shared, 1.0F) - spanned(shared)} : summed(units, through), own, flare, given};
+                    const float beside = units.count > 1U ? spanned(units.first[1], through).x : 0.0F;
+                    return {units, flare > 0.0F && beside <= 2.0F * flare ? Row_sum{sized.x + flare, 1U, sized.x, 0U, sized.y} : summed(units, through), sized.x, flare, given};
                 };
                 return !stands ? Row_end{} : meets && corner.turns != 0U && units.count > 0U ? cornered() : Row_end{units, summed(units, through)};
             };
@@ -832,7 +838,7 @@ public:
             const bool returns = repeated && lane == 1 && (corners.low.returns || corners.high.returns) && row.units.count > 0U;
             const material_division_unit own = row_at(repeated ? row.units : end.units, unit.entry + 1U);
             const auto following = [&](const uint entry) { return (entry + 1U) % row.units.count; };
-            const auto unlike = [&](const uint entry) { return row.units.first[entry].kind != own.kind || metal::abs(spanned(row.units.first[entry]) - spanned(own)) > slack; };
+            const auto unlike = [&](const uint entry) { return row.units.first[entry].kind != own.kind || metal::abs(spanned(row.units.first[entry]).x - spanned(own).x) > slack; };
             const auto partner = [&] { return fold(Steps<field_rows_limit>(row.units.count), following(unit.entry), [&](const uint, const uint entry) { return following(entry); }, unlike); };
             const material_division_unit next_course = returns && unit.times == 1U ? row_at(row.units, partner() + 1U) : own;
             const material_division_unit laid = corners.low.returns ? next_course : own;

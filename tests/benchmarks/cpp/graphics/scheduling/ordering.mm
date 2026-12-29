@@ -6,9 +6,12 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
+#include <numeric>
 #include <random>
 #include <ranges>
 #include <span>
@@ -23,26 +26,18 @@ namespace bench {
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Pair {
-    std::uint32_t key;
-    std::uint32_t item;
-};
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto drawn(std::size_t count, std::uint32_t most) -> std::vector<std::uint32_t> {
-    std::mt19937 engine{static_cast<std::uint32_t>(count)};
-    return std::views::repeat(0U, count) | std::views::transform([&](std::uint32_t) { return std::uniform_int_distribution<std::uint32_t>{0U, most}(engine); }) | std::ranges::to<std::vector>();
+auto drawn(std::uint32_t count, std::uint32_t most) -> std::vector<std::uint32_t> {
+    std::mt19937 engine{count};
+    std::uniform_int_distribution<std::uint32_t> draw{0U, most};
+    std::vector<std::uint32_t> values(count);
+    std::ranges::generate(values, [&] { return draw(engine); });
+    return values;
 }
 
-auto paired(std::span<const std::uint32_t> keys) -> std::vector<Pair> {
-    return std::views::zip_transform([](std::uint32_t key, std::uint32_t at) static { return Pair{.key = key, .item = at}; }, keys, std::views::iota(0U)) | std::ranges::to<std::vector>();
-}
-
-auto words(std::span<const Pair> pairs) -> std::vector<std::uint32_t> {
-    return pairs | std::views::transform([](const Pair& pair) static { return std::array{pair.key, pair.item}; }) | std::views::join | std::ranges::to<std::vector>();
+auto paired(std::span<const std::uint32_t> keys [[clang::lifetimebound]]) {
+    return std::views::zip_transform([](std::uint32_t key, std::uint32_t at) static { return std::array{key, at}; }, keys, std::views::iota(0U));
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -59,28 +54,29 @@ auto compacted(std::uint32_t count) -> Work {
 }
 
 auto sorted(std::uint32_t count, std::uint32_t bits) -> Work {
-    auto pairs = paired(drawn(count, ~0U >> (32U - bits)));
-    auto given = words(pairs);
-    std::ranges::stable_sort(pairs, {}, &Pair::key);
+    const auto mask = std::numeric_limits<std::uint32_t>::max() >> (std::numeric_limits<std::uint32_t>::digits - bits);
+    auto pairs = paired(drawn(count, mask)) | std::ranges::to<std::vector>();
+    auto given = pairs | std::views::join | std::ranges::to<std::vector>();
+    std::ranges::stable_sort(pairs, {}, [](const auto& pair) static { return pair.front(); });
     return {
         .plan = {scheduling_sort_plan, scheduling_sort{.capacity = count, .first = 0U, .last = bits, .descending = 0U}},
         .given = {{.role = scheduling_sort_role_pairs, .content = std::move(given)}},
         .wanted = scheduling_sort_role_sorted,
-        .expected = words(pairs)
+        .expected = pairs | std::views::join | std::ranges::to<std::vector>()
     };
 }
 
 auto indexed(std::uint32_t count) -> Work {
     const auto buckets = count / 4U;
-    auto pairs = paired(drawn(count, buckets));
-    auto given = words(pairs);
-    std::ranges::sort(pairs, {}, &Pair::key);
-    const auto place = [&](std::uint32_t bucket) { return static_cast<std::uint32_t>(std::ranges::distance(pairs.begin(), std::ranges::lower_bound(pairs, bucket, {}, &Pair::key))); };
+    const auto keys = drawn(count, buckets);
+    std::vector<std::uint32_t> starts(buckets + 1U);
+    std::ranges::for_each(keys, [&](std::uint32_t key) { ++starts[key]; });
+    std::exclusive_scan(starts.begin(), starts.end(), starts.begin(), 0U);
     return {
         .plan = {scheduling_index_plan, scheduling_index{.capacity = count, .buckets = buckets}},
-        .given = {{.role = scheduling_index_role_pairs, .content = std::move(given)}},
+        .given = {{.role = scheduling_index_role_pairs, .content = paired(keys) | std::views::join | std::ranges::to<std::vector>()}},
         .wanted = scheduling_index_role_starts,
-        .expected = std::views::indices(buckets + 1U) | std::views::transform(place) | std::ranges::to<std::vector>()
+        .expected = std::move(starts)
     };
 }
 
@@ -90,7 +86,7 @@ auto indexed(std::uint32_t count) -> Work {
 
 auto register_benchmarks() -> void {
     record_gpu_context();
-    const auto add = [](const std::string& name, std::function<Work(std::uint32_t)> stated) static {
+    const auto add = [](const std::string& name, std::invocable<std::uint32_t> auto stated) static {
         benchmark::RegisterBenchmark(name, [make = std::move(stated)](benchmark::State& state) { run_plan(state, {}, make(static_cast<std::uint32_t>(state.range(0)))); })
             ->ArgName("count")
             ->Arg(1U << 14U)
@@ -99,8 +95,9 @@ auto register_benchmarks() -> void {
             ->Unit(benchmark::kMicrosecond);
     };
     add("scheduling/compaction", compacted);
-    add("scheduling/sort/half_key", std::bind_back(sorted, 16U));
-    add("scheduling/sort/whole_key", std::bind_back(sorted, 32U));
+    constexpr std::uint32_t bits = std::numeric_limits<std::uint32_t>::digits;
+    add("scheduling/sort/half_key", std::bind_back(sorted, bits / 2U));
+    add("scheduling/sort/whole_key", std::bind_back(sorted, bits));
     add("scheduling/index", indexed);
 }
 

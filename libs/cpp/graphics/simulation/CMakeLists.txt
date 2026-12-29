@@ -16,7 +16,7 @@ target_link_libraries(
     ${PROJECT_NAME}
     PRIVATE OpenVDB::openvdb blosc_static rasm-effects rasm-imaging rasm-outcomes rasm-parameters rasm-scheduling rasm-shading
 )
-target_exports(${PROJECT_NAME} simulation_)
+target_exports(${PROJECT_NAME} simulation_ scheduling_placement_heap)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 target_metal_archive(${PROJECT_NAME} ${PROJECT_NAME}-tests)
 target_metallib(${PROJECT_NAME} KERNELS ${PROJECT_NAME} rasm-scheduling-abi SOURCES ../imaging/potentials/multigrid.metal INCLUDE_TARGETS rasm-imaging)

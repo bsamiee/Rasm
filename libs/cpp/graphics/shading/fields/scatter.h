@@ -19,14 +19,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum {
-    shading_scatter_levels = 16,
-    shading_scatter_layers = 16,
-    shading_scatter_strata = (shading_scatter_levels + 1) * shading_scatter_layers,
-    shading_scatter_cells = 64,
-    shading_scatter_visits = 256,
-    shading_scatter_crowd = 8
-};
+enum { shading_scatter_levels = 16, shading_scatter_layers = 16, shading_scatter_visits = 256 };
 
 typedef struct SUBJECT(pattern) shading_scatter_attitude {
     packed_float3 turn PARAMETER(parameter_unit_radian, -__FLT_MAX__, __FLT_MAX__, "Heading in the plane, tilt out of it and spin about the element's own axis") USUAL(-3.1415927F, 3.1415927F)
@@ -88,7 +81,7 @@ typedef struct SUBJECT(pattern) field_scatter {
     field_scatter_reading reading;
 #ifdef __METAL_VERSION__
     template <typename Read>
-    auto operator()(Field_site at, Read read) const -> Field_sample;
+    auto operator()(const Field_site& at, const Read& read) const -> Field_sample;
 #endif
 } field_scatter;
 
@@ -152,7 +145,7 @@ struct Facing {
     auto upright() const -> bool { return squeeze >= 1.0F; }
 
     auto local(const float2 offset) const -> float2 {
-        const float3 lifted(offset, -metal::dot(offset, lean) * metal::length(axis.xy) / metal::copysign(squeeze, axis.z));
+        const float3 lifted(offset, -metal::dot(offset, axis.xy) / metal::copysign(squeeze, axis.z));
         return graphics::shading::inverse_rotated(attitude, lifted).xy;
     }
 
@@ -165,6 +158,10 @@ struct Facing {
 // --- [SCATTER]
 
 struct Scatter {
+    static constexpr constant uint strata_limit = uint(shading_scatter_levels + 1) * uint(shading_scatter_layers);
+    static constexpr constant uint cell_limit = 64U;
+    static constexpr constant uint crowd = 8U;
+
     struct Cohort {
         uint index = 0U;
         float phase = 0.0F;
@@ -187,10 +184,13 @@ struct Scatter {
         uint count;
 
         auto cell(const uint index) const -> int2 {
-            const int2 step = cell_at(index, uint2(width, shading_scatter_cells));
+            const int2 step = cell_at(index, uint2(width, cell_limit));
             const int column = window.low.x + step.y;
-            const float low = metal::ceil(metal::nextafter(metal::fma(float(column) - target.x, slope, target.y) - across, -INFINITY));
-            const int2 found(column, metal::max(window.low.y, int(metal::max(low, float(window.low.y)))) + step.x);
+            const auto swept = [&] {
+                const float low = metal::ceil(metal::nextafter(metal::fma(float(column) - target.x, slope, target.y) - across, -INFINITY));
+                return low > float(window.low.y) ? metal::max(window.low.y, int(low)) : window.low.y;
+            };
+            const int2 found(column, (metal::isfinite(across) ? swept() : window.low.y) + step.x);
             return major_x ? found : found.yx;
         }
     };
@@ -212,11 +212,7 @@ struct Scatter {
           cohort(timed(given.time, given.lifetime)) {}
 
     static auto even_rank(const float random, const int3 cell, const uint stream, const float evenness) -> float {
-        const auto ordered = [&] {
-            const float strata = even_strata(as_type<uint2>(cell.xy), branch(stream, as_type<uint>(cell.z)));
-            return trapezoid_cdf(metal::mix(random, strata, evenness), float2(1.0F - evenness, evenness));
-        };
-        return evenness > 0.0F ? ordered() : random;
+        return evenness > 0.0F ? trapezoid_cdf(metal::mix(random, even_strata(as_type<uint2>(cell.xy), branch(stream, as_type<uint>(cell.z))), evenness), float2(1.0F - evenness, evenness)) : random;
     }
 
     // --- [LATTICES]
@@ -257,47 +253,46 @@ struct Scatter {
 
     template <typename Read, typename Place = Even>
     [[gnu::always_inline]] auto element(const Scatter_lattice level, const int2 cell, const float finest, const Read read, const Place place = {}) const -> Scatter_element {
-        const int2 whole = int2(metal::rint(float2(period) * (settings.spacing / level.cell)));
-        const int3 key = int3(wrapped_cell<true>(as_type<int2>(as_type<uint2>(cell) - as_type<uint2>(level.shift)), whole), level.layer);
+        const int2 shifted = as_type<int2>(as_type<uint2>(cell) - as_type<uint2>(level.shift));
+        const int3 key = int3(metal::any(period > 0) ? wrapped_cell<true>(shifted, int2(metal::rint(float2(period) * (settings.spacing / level.cell)))) : shifted, level.layer);
         const bool living = settings.lifetime > 0.0F;
         const float turn = living ? cohort.phase + unit_draws(int4(key, -1), field).x : 0.0F;
         const float cycle = metal::floor(turn);
         const float age = turn - cycle;
         const uint4 words = hashed(int4(key, as_type<int>(cohort.index + uint(int(cycle)))), field);
         const float4 draws = unit_draws(words);
-        const auto stored = [&] { return texel(settings.sites, key.xy, shading_texture_wrap_periodic, shading_texture_wrap_periodic).xyz; };
-        const auto hashed_site = [&] { return float3(jitter * (draws.xy - 0.5F), even_rank(draws.z, key, field, settings.evenness)); };
-        const float3 offset = metal::is_null_texture(settings.sites) ? hashed_site() : stored();
+        const float3 offset = metal::is_null_texture(settings.sites) ? float3(jitter * (draws.xy - 0.5F), even_rank(draws.z, key, field, settings.evenness))
+                                                                     : texel(settings.sites, key.xy, shading_texture_wrap_periodic, shading_texture_wrap_periodic).xyz;
         const float2 raw = metal::fma(float2(level.cell), float2(cell) + 0.5F + offset.xy, level.origin);
-        const auto moved = [&] {
-            const float2 placed = place(raw);
-            const auto flown = [&] { return (settings.launch * age) * bearing(heading(stream(read, placed), unit_draws(words.x, 0U, 1U).x)) + age * age * float2(settings.fall); };
-            const float2 wandered = settings.wander > 0.0F ? settings.wander * wandering(settings.time, settings.wander_rate, words.x) : float2(0.0F);
-            return placed + level.scale * (pulled(read, placed) + (living ? flown() : float2(0.0F)) + wandered);
-        };
         const float open = offset.z < settings.density ? place.share(raw) : 0.0F;
-        const float2 site = open <= 0.0F ? raw : level.margin == 0.0F ? place(raw) : moved();
-        const auto standing = [&](const float excess, const Scatter_numbers there) -> Scatter_element {
-            const float2 ends = tails(level.depth);
-            const float tail = metal::mix(ends.x, ends.y, draws.w);
-            const uint4 second = pcg(words);
-            const float4 draw = unit_draws(second);
-            const float4 ranks(settings.ranks);
-            const float4 own = metal::any(metal::abs(ranks.xy) < 1.0F) || metal::any(float2(settings.variation) != 0.0F) ? unit_draws(pcg(second)) : float4(0.5F);
-            const float2 values = metal::max(float2(there.size, there.gain), 0.0F) * metal::fast::exp2((2.0F * own.zw - 1.0F) * float2(settings.variation));
-            const float4 places = correlated(tail, float4(own.xy, 1.0F - draw.xy), ranks);
-            const float2 scaled = values * float2(size(places.x) * level.scale, gain(places.y));
-            const float radius = metal::max(scaled.x, finest);
-            const float kept = radius > 0.0F ? scaled.x / radius : 0.0F;
-            const float onset = metal::saturate(settings.onset);
-            const float envelope = !living ? 1.0F : age < onset ? metal::sinpi(0.5F * age / onset) : metal::cospi(0.5F * (age - onset) / (1.0F - onset));
-            const float held = settings.fade > 0.0F ? metal::saturate(excess / settings.fade) : 1.0F;
-            return {float4(1.0F - places.zw, draw.zw), site, radius, scaled.y * kept * kept, -0.5F * metal::log2(tail), held * envelope * level.share, age, words.x};
-        };
-        const auto entered = [&]() {
+        const auto entered = [&] {
+            const float2 placed = place(raw);
+            const auto moved = [&] {
+                const float2 launched = living && settings.launch > 0.0F ? (settings.launch * age) * bearing(heading(stream(read, placed), unit_draws(words.x, 0U, 1U).x)) : float2(0.0F);
+                const float2 wandered = settings.wander > 0.0F ? settings.wander * wandering(settings.time, settings.wander_rate, words.x) : float2(0.0F);
+                return placed + level.scale * (pulled(read, placed) + launched + (living ? age * age * float2(settings.fall) : float2(0.0F)) + wandered);
+            };
+            const float2 site = level.margin == 0.0F ? placed : moved();
             const Scatter_numbers there = read(settings, site);
             const float excess = there.density * open - offset.z;
-            return excess > 0.0F ? standing(excess, there) : Scatter_element{};
+            const auto standing = [&]() -> Scatter_element {
+                const float2 ends = tails(level.depth);
+                const float tail = metal::mix(ends.x, ends.y, draws.w);
+                const uint4 second = pcg(words);
+                const float4 draw = unit_draws(second);
+                const float4 ranks(settings.ranks);
+                const float4 own = metal::any(metal::abs(ranks.xy) < 1.0F) || metal::any(float2(settings.variation) != 0.0F) ? unit_draws(pcg(second)) : float4(0.5F);
+                const float2 values = metal::max(float2(there.size, there.gain), 0.0F) * metal::fast::exp2((2.0F * own.zw - 1.0F) * float2(settings.variation));
+                const float4 places = correlated(tail, float4(own.xy, 1.0F - draw.xy), ranks);
+                const float2 scaled = values * float2(size(places.x) * level.scale, gain(places.y));
+                const float radius = metal::max(scaled.x, finest);
+                const float kept = radius > 0.0F ? scaled.x / radius : 0.0F;
+                const float onset = metal::saturate(settings.onset);
+                const float envelope = !living ? 1.0F : age < onset ? metal::sinpi(0.5F * age / onset) : onset < 1.0F ? metal::cospi(0.5F * (age - onset) / (1.0F - onset)) : 1.0F;
+                const float held = settings.fade > 0.0F ? metal::saturate(excess / settings.fade) : 1.0F;
+                return {float4(1.0F - places.zw, draw.zw), site, radius, scaled.y * kept * kept, -0.5F * metal::log2(tail), held * envelope * level.share, age, words.x};
+            };
+            return excess > 0.0F ? standing() : Scatter_element{};
         };
         return open > 0.0F ? entered() : Scatter_element{};
     }
@@ -323,18 +318,16 @@ struct Scatter {
 
     auto most(const Scatter_lattice level) const -> float2 {
         const float2 ends = tails(level.depth);
-        const auto largest = [&](const Distribution law, const float correlation) { return law(correlation >= 1.0F ? ends.x : correlation <= -1.0F ? 1.0F - ends.y : 0.0F); };
+        const auto largest = [&](const Distribution& law, const float correlation) { return law(correlation >= 1.0F ? ends.x : correlation <= -1.0F ? 1.0F - ends.y : 0.0F); };
         const float2 limits = metal::max(float2(settings.size, settings.gain), 0.0F) * metal::exp2(metal::abs(float2(settings.variation)));
         return limits * float2(largest(size, settings.ranks.x), largest(gain, settings.ranks.y)) * float2(level.scale, 1.0F);
     }
 
     auto present(const float dense) const -> float {
-        const auto risen = [&](const float filled) {
-            const float rim = metal::min(filled, settings.fade);
-            return filled - rim * (1.0F - 0.5F * safe_div(rim, settings.fade));
-        };
         const float2 filled = metal::max(float2(dense, dense - 1.0F), 0.0F);
-        return (risen(filled.x) - risen(filled.y)) * (settings.lifetime > 0.0F ? M_2_PI_F : 1.0F);
+        const float2 rim = metal::min(filled, settings.fade);
+        const float2 risen = filled - rim * (1.0F - 0.5F * safe_div(rim, float2(settings.fade)));
+        return (risen.x - risen.y) * (settings.lifetime > 0.0F ? M_2_PI_F : 1.0F);
     }
 
     auto moments(const Scatter_lattice level) const -> float2 {
@@ -345,16 +338,15 @@ struct Scatter {
                 const float radius = size(at);
                 return radius * radius;
             });
-            return float2(area, area * correlated_mean(tail, settings.ranks.y, [&](const float at) { return gain(at); }));
+            return float2(area, area * correlated_mean(tail, settings.ranks.y, gain));
         };
-        const float2 sums = metal::all(float2(settings.ranks.x, settings.ranks.y) == 0.0F) ? ranked(0.5F) : tail_mean(tails(level.depth), ranked);
+        const float2 sums = ranked_mean(level.depth, metal::all(float4(settings.ranks).xy == 0.0F), ranked);
         return spread * float2(sums.x * level.scale * level.scale, safe_div(sums.y, sums.x));
     }
 
     template <typename Tint>
     [[gnu::always_inline]] auto tint(const Scatter_lattice level, const Tint color) const -> decltype(color(0.0F)) {
-        const auto ranked = [&](const float tail) { return correlated_mean(tail, settings.ranks.z, [&](const float at) { return color(1.0F - at); }); };
-        return settings.ranks.z == 0.0F ? ranked(0.5F) : tail_mean(tails(level.depth), ranked);
+        return ranked_mean(level.depth, settings.ranks.z == 0.0F, [&](const float tail) { return correlated_mean(tail, settings.ranks.z, [&](const float at) { return color(1.0F - at); }); });
     }
 
     auto facing() const -> float {
@@ -378,8 +370,8 @@ struct Scatter {
         const bool major_x = !swept || metal::abs(axis.x) > metal::abs(axis.y);
         const float2 major = major_x ? axis : axis.yx;
         const float across = swept ? (width / level.cell + margin * (metal::abs(axis.x) + metal::abs(axis.y))) / metal::abs(major.x) : INFINITY;
-        const auto cells = Cell_window<2>::between(major_x ? first : first.yx, major_x ? last : last.yx, shading_scatter_cells);
-        const uint wide = metal::min(cells.extent.y, Steps<shading_scatter_cells>(2.0F * across + 2.0F).count);
+        const auto cells = Cell_window<2>::between(major_x ? first : first.yx, major_x ? last : last.yx, cell_limit);
+        const uint wide = metal::min(cells.extent.y, Steps<cell_limit>(2.0F * across + 2.0F).count);
         return {level, cells, major_x ? point : point.yx, swept ? major.y / major.x : 0.0F, across, major_x, wide, level.share > 0.0F ? cells.extent.x * wide : 0U};
     }
 
@@ -410,12 +402,11 @@ struct Scatter {
     template <typename T, typename Average>
     [[gnu::always_inline]] auto averaged(const float area, const T initial, const Average average) const -> T {
         const float finest = metal::ldexp(settings.spacing, start()) * recession(layers() - 1);
-        return ::fold(
-            Steps<shading_scatter_strata>(area > float(shading_scatter_crowd) * finest * finest ? strata() : 0U), initial, [&](const uint stratum, const T held) __attribute__((always_inline)) {
-                const Scatter_lattice level = lattice(start() + int(stratum));
-                const float unseen = level.share * (1.0F - resolved(level, area));
-                return unseen > 0.0F ? average(held, level, unseen * present(settings.density) / (level.cell * level.cell)) : held;
-            });
+        return ::fold(Steps<strata_limit>(area > float(crowd) * finest * finest ? strata() : 0U), initial, [&](const uint stratum, const T held) __attribute__((always_inline)) {
+            const Scatter_lattice level = lattice(start() + int(stratum));
+            const float unseen = level.share * (1.0F - resolved(level, area));
+            return unseen > 0.0F ? average(held, level, unseen * present(settings.density) / (level.cell * level.cell)) : held;
+        });
     }
 
 private:
@@ -445,10 +436,15 @@ private:
         return metal::abs(correlation) >= 1.0F ? value(correlated(tail, tail, correlation)) : tail_mean(float2(0.0F, 1.0F), [&](const float own) { return value(correlated(tail, own, correlation)); });
     }
 
-    auto resolved(const Scatter_lattice level, const float area) const -> float { return metal::saturate(2.0F - area / (float(shading_scatter_crowd) * level.cell * level.cell)); }
+    template <typename Ranked>
+    auto ranked_mean(const float depth, const bool independent, const Ranked ranked) const -> decltype(ranked(0.5F)) {
+        return independent ? ranked(0.5F) : tail_mean(tails(depth), ranked);
+    }
+
+    auto resolved(const Scatter_lattice level, const float area) const -> float { return metal::saturate(2.0F - area / (float(crowd) * level.cell * level.cell)); }
 
     auto tails(const float depth) const -> float2 {
-        const float rarest = metal::exp2(-2.0F * float(metal::max(settings.levels, 1U)));
+        const float rarest = metal::exp2(-2.0F * float(metal::max(levels(), 1U)));
         return metal::saturate((metal::exp2(-2.0F * (depth + float2(1.0F, 0.0F))) - rarest) / (1.0F - rarest));
     }
 
@@ -468,12 +464,9 @@ private:
         const auto drawn = [&] {
             const float2 slope = central_difference([&](const float2 at) { return read(settings, at).attractor; }, site, settings.spacing) / (2.0F * settings.spacing);
             const float steep = metal::length(slope);
-            const auto toward = [&] {
-                const float level = read(settings, site).attractor;
-                const float remaining = settings.attraction > 0.0F ? 1.0F - level : level;
-                return slope * (metal::copysign(metal::min(metal::abs(settings.attraction), remaining / steep), settings.attraction) / steep);
-            };
-            return steep > 0.0F ? toward() : float2(0.0F);
+            const float level = steep > 0.0F ? read(settings, site).attractor : 0.0F;
+            const float remaining = settings.attraction > 0.0F ? 1.0F - level : level;
+            return steep > 0.0F ? slope * (metal::copysign(metal::min(metal::abs(settings.attraction), remaining / steep), settings.attraction) / steep) : float2(0.0F);
         };
         return settings.attraction != 0.0F && settings.attractor != 0.0F ? drawn() : float2(0.0F);
     }
@@ -482,71 +475,74 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Read>
-[[gnu::always_inline]] inline auto field_scatter::operator()(const Field_site at, const Read read) const -> Field_sample {
+[[gnu::always_inline]] inline auto field_scatter::operator()(const Field_site& at, const Read& read) const -> Field_sample {
     struct Topmost {
         Scatter_element element;
         Dual<2> bare;
     };
 
-    const Field_site laid = place(read.placed(read.timed(at, clock), place.basis));
-    const float widest = elements.spacing * metal::exp2(float(metal::max(metal::min(elements.levels, uint(shading_scatter_levels)), 1U) - 1U));
-    const Lattice_repeat repeat = Lattice_repeat::fitted(laid.period().xy, float2(widest));
-    const float2 stretch = widest / repeat.pitch;
-    const metal::float2x2 steps(laid.dx.xy * stretch, laid.dy.xy * stretch);
-    const float2 here = laid.point.xy * stretch;
-    const float pixel = metal::max(metal::length(steps[0]), metal::length(steps[1]));
-    const shading_scatter_settings moved =
-        with<&shading_scatter_settings::time, &shading_scatter_settings::travel>(elements, elements.time + laid.time, packed_float2(float2(elements.travel) + laid.time * float2(drift) * stretch));
-    const Scatter drawn = with<&Scatter::period>(Scatter(moved), int2(repeat.count * (widest / elements.spacing)));
-    const auto reach = [=](const float size, const float, const Scatter_lattice) { return size + M_SQRT1_2_F * pixel; };
-    const auto rimmed = [&](const Scatter_element element, const float2 offset) {
-        const auto apart = length(Dual<2>(offset.x, float2(steps[0].x, steps[1].x)), Dual<2>(offset.y, float2(steps[0].y, steps[1].y)));
-        const float width = softness * element.size;
-        const float covered = element.disc(offset, softness, pixel);
-        const Dual<2> rim = (1.0F - smoothstep(element.size - width - 0.5F * pixel, element.size + 0.5F * pixel, apart)) * metal::saturate(safe_div(element.size, pixel, 1.0F));
-        return with<&Dual<2>::value, &Dual<2>::variance>(rim, covered, covered * (1.0F - covered) * metal::saturate(1.0F - safe_div(width, pixel)));
-    };
-    const auto averaged = [&](const Topmost& held, const Scatter_lattice level, const float count) {
-        const float2 moments = drawn.moments(level);
-        const float gain = moments.y * metal::max(elements.gain, 0.0F);
-        const float side = metal::max(elements.size, 0.0F);
-        const float cover = -expm1(-M_PI_F * soft_disc_share(softness) * count * moments.x * side * side * metal::saturate(gain));
-        return Topmost{with<&Scatter_element::draw, &Scatter_element::gain, &Scatter_element::share, &Scatter_element::age>(held.element, float4(0.5F), gain, 1.0F, 0.5F), held.bare * (1.0F - cover)};
-    };
-    const float area = reading == field_scatter_reading_covered ? pixel * pixel : 0.0F;
-    const Topmost beneath = drawn.averaged(area, Topmost{Scatter_element{}, Dual<2>(1.0F)}, averaged);
-    const Topmost found = drawn.fold<3U * shading_scatter_visits>(
-        here,
-        reach,
-        0.0F,
-        Scatter_plain{},
-        beneath,
-        [&](const Topmost& held, const Scatter_element element, const float2 offset, const Scatter_lattice) {
-            const Dual<2> rim = rimmed(element, offset);
-            const Dual<2> open = held.bare * (1.0F - rim * metal::saturate(element.gain * element.share));
-            return rim.value > 0.0F ? Topmost{element, open} : held;
-        },
-        area);
-    const auto covered = [&] {
-        const Dual<2> whole = beyond_slope(1.0F - found.bare);
-        return Field_sample(whole, Dual<2>(found.element.gain * found.element.share), Dual<2>(found.element.draw.z), Dual<2>(found.element.age));
-    };
-    const auto within = [&] {
-        const Facing facing(drawn.attitude(found.element, Scatter_plain{}), 0.0F);
-        const float share = safe_div(1.0F, found.element.size);
-        const float2 middle = share * facing.local(here - found.element.site);
-        const metal::float2x2 axes(share * facing.local(steps[0]), share * facing.local(steps[1]));
-        return Field_sample(Dual<2>(middle.x, float2(axes[0].x, axes[1].x)), Dual<2>(middle.y, float2(axes[0].y, axes[1].y)), Dual<2>(found.element.draw.z), Dual<2>(found.element.size));
-    };
-    const auto answered = [&]() -> Field_sample {
+    const auto evaluated = [&]() __attribute__((always_inline)) -> Field_sample {
+        const Field_site laid = place(read.placed(read.timed(at, clock), place.basis));
+        const float widest = elements.spacing * metal::exp2(float(metal::clamp(elements.levels, 1U, uint(shading_scatter_levels)) - 1U));
+        const Lattice_repeat repeat = Lattice_repeat::fitted(laid.period().xy, float2(widest));
+        const float2 stretch = widest / repeat.pitch;
+        const metal::float2x2 steps(laid.dx.xy * stretch, laid.dy.xy * stretch);
+        const float2 here = laid.point.xy * stretch;
+        const float pixel = metal::max(metal::length(steps[0]), metal::length(steps[1]));
+        const shading_scatter_settings moved =
+            with<&shading_scatter_settings::time, &shading_scatter_settings::travel>(elements, elements.time + laid.time, packed_float2(float2(elements.travel) + laid.time * float2(drift) * stretch));
+        const Scatter drawn = with<&Scatter::period>(Scatter(moved), int2(repeat.count * (widest / elements.spacing)));
+        const auto dual2 = [](const float2 value, const metal::float2x2 rate) -> Dual_vector<2, 2> {
+            const metal::float2x2 transposed = metal::transpose(rate);
+            return {{{Dual<2>(value.x, transposed[0]), Dual<2>(value.y, transposed[1])}}};
+        };
+        const bool covering = reading == field_scatter_reading_covered;
+        const float area = covering ? pixel * pixel : 0.0F;
+        const Topmost empty{Scatter_element{}, Dual<2>(1.0F)};
+        const Topmost beneath = covering
+                                    ? drawn.averaged(area,
+                                          empty,
+                                          [&](const Topmost& held, const Scatter_lattice level, const float count) {
+                                              const float2 moments = drawn.moments(level);
+                                              const float gain = moments.y * metal::max(elements.gain, 0.0F);
+                                              const float side = metal::max(elements.size, 0.0F);
+                                              const float cover = -expm1(-M_PI_F * soft_disc_share(softness) * count * moments.x * side * side * metal::saturate(gain));
+                                              return Topmost{
+                                                  with<&Scatter_element::draw, &Scatter_element::gain, &Scatter_element::share, &Scatter_element::age>(held.element, float4(0.5F), gain, 1.0F, 0.5F),
+                                                  held.bare * (1.0F - cover)
+                                              };
+                                          })
+                                    : empty;
+        const Topmost found = drawn.fold<3U * shading_scatter_visits>(
+            here,
+            [=](const float size, const float, const Scatter_lattice) { return size + M_SQRT1_2_F * pixel; },
+            0.0F,
+            Scatter_plain{},
+            beneath,
+            [&](const Topmost& held, const Scatter_element element, const float2 offset, const Scatter_lattice) {
+                const float covered = element.disc(offset, softness, pixel);
+                const auto taken = [&] {
+                    const float width = softness * element.size;
+                    const Dual<2> rim =
+                        (1.0F - smoothstep(element.size - width - 0.5F * pixel, element.size + 0.5F * pixel, length(dual2(offset, steps)))) * metal::saturate(safe_div(element.size, pixel, 1.0F));
+                    const Dual<2> shaped = with<&Dual<2>::value, &Dual<2>::variance>(rim, covered, covered * (1.0F - covered) * metal::saturate(1.0F - safe_div(width, pixel)));
+                    return Topmost{element, held.bare * (1.0F - shaped * metal::saturate(element.gain * element.share))};
+                };
+                return covered > 0.0F ? (covering ? taken() : Topmost{element, held.bare}) : held;
+            },
+            area);
         switch (reading) {
         case field_scatter_reading_covered:
-            return covered();
-        case field_scatter_reading_within:
-            return within();
+            return Field_sample(beyond_slope(1.0F - found.bare), Dual<2>(found.element.gain * found.element.share), Dual<2>(found.element.draw.z), Dual<2>(found.element.age));
+        case field_scatter_reading_within: {
+            const Facing facing(drawn.attitude(found.element, Scatter_plain{}), 0.0F);
+            const float share = safe_div(1.0F, found.element.size);
+            const auto local = dual2(share * facing.local(here - found.element.site), metal::float2x2(share * facing.local(steps[0]), share * facing.local(steps[1])));
+            return Field_sample(local[0], local[1], Dual<2>(found.element.draw.z), Dual<2>(found.element.size));
+        }
         }
     };
-    return elements.spacing > 0.0F ? answered() : Field_sample();
+    return elements.spacing > 0.0F ? evaluated() : Field_sample();
 }
 
 #endif

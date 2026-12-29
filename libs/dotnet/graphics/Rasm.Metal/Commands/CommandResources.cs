@@ -10,10 +10,10 @@ namespace Rasm.Metal.Commands;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class CommandResources(TexturePool textures, Action finished) {
-    private readonly Dictionary<TextureKey, TextureLease> _read = [];
+    private readonly Dictionary<TextureKey, IMTLTexture> _read = [];
     private readonly Dictionary<TextureKey, CachedTexture> _made = [];
     private readonly System.Collections.Generic.HashSet<NativeHandle> _own = [];
-    private readonly List<IDisposable> _owners = [];
+    private readonly Stack<IDisposable> _owners = new();
     private readonly Dictionary<UInt128, IGpuResource> _opened = [];
     private HashMap<UInt128, UInt128> _observed;
     private bool _released;
@@ -34,21 +34,22 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
 
     internal Unit Keep(IDisposable owner) {
         lock (_owners)
-            return _released ? fun(owner.Dispose)() : fun(() => _owners.Add(owner))();
+            return _released ? fun(owner.Dispose)() : fun(() => _owners.Push(owner))();
     }
 
     // --- [CONTENT]
 
     internal Option<IMTLTexture> Found(TextureKey key)
         => Optional(_made.GetValueOrDefault(key)).Map(static made => made.Texture.Texture)
-            || Optional(_read.GetValueOrDefault(key)).Map(static held => held.Texture)
-            || textures.Contents.Found(key).Map(found => Rented(_read[key] = found));
+            || Optional(_read.GetValueOrDefault(key))
+            || textures.Contents.Found(key).Map(found => _read[key] = Rented(found));
 
     internal IMTLTexture Made(TextureKey key, TextureLease texture, Seq<TextureKey> ancestors, HashMap<UInt128, UInt128> stamps) => Made(key, new CachedTexture(texture, ancestors, stamps));
 
     internal IMTLTexture Filled(TextureKey key, TextureLease texture) => Made(key, new CachedTexture(texture, [], []) { Filled = true });
 
     private IMTLTexture Made(TextureKey key, CachedTexture made) {
+        ignore(Optional(_made.GetValueOrDefault(key)).Iter(prior => Keep(prior.Texture)));
         _made[key] = made;
         return Own(made.Texture);
     }

@@ -56,8 +56,7 @@ struct Chipped {
         const Dual<2> split = jag > 0.0F ? min(rough<4U>(stock, chip.radius, hurst, chip.words.z), farthest_deviation) * jag : Dual<2>();
         const Dual<2> inside = 1.0F - length_squared(chip.local) + split;
         const Dual<2> across = dot(chip.local, bearing(math_tau * chip.draw.x));
-        const Dual<2> section = max(inside, 0.0F) * max(1.0F - 0.5F * across, 0.0F);
-        return {section * (slope * chip.radius), shape_coverage(-inside)};
+        return {max(inside, 0.0F) * max(1.0F - 0.5F * across, 0.0F) * (slope * chip.radius), shape_coverage(-inside)};
     }
 
     auto marked(const Surface_state& held) const -> Surface_state;
@@ -67,8 +66,8 @@ struct Chipped {
 
 static inline auto border_normal(const Surface_location& at, const Dual<2> outline) -> Dual_vector<2, 2> {
     const float2 transverse(-outline.slope.y, outline.slope.x);
-    const float2 along = at.dx.xy * transverse.x + at.dy.xy * transverse.y;
-    const float scale = safe_div(wedge(at.dx.xy, at.dy.xy), metal::length_squared(along));
+    const auto plane = at.plane_jacobian();
+    const float scale = safe_div(metal::determinant(plane), metal::length_squared(plane * transverse));
     return varying_direction(planar_normal(at, outline), Dual<2>(0.0F, outline.curvature * (transverse * scale)));
 }
 

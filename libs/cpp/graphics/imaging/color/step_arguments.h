@@ -23,10 +23,14 @@ struct Table_texels {
     const device packed_float4* texels;
     uint2 extent;
 
-    static auto of(const device uchar* const tables, const int index = 0) -> Table_texels {
-        const device uchar* const at = unrolled<0, 4>(tables, [&](const int table, const device uchar* const held) { return table < index ? next_record(held) : held; });
-        const imaging_step_table table = *reinterpret_cast<const device imaging_step_table*>(at);
-        return {reinterpret_cast<const device packed_float4*>(at + sizeof(imaging_step_table)), uint2(table.width, table.height)};
+    static auto of(const device uchar* const tables, const int index, const device uchar* const end = nullptr) -> Table_texels {
+        const auto present = [&](const device uchar* const at) { return end == nullptr || (at < end && size_t(end - at) >= sizeof(imaging_step_table)); };
+        const auto at = unrolled<0, 4>(tables, [&](const int table, const device uchar* const held) { return table < index && present(held) ? next_record(held) : held; });
+        const auto read = [&] {
+            const imaging_step_table table = *reinterpret_cast<const device imaging_step_table*>(at);
+            return Table_texels{reinterpret_cast<const device packed_float4*>(at + sizeof(table)), uint2(table.width, table.height)};
+        };
+        return present(at) ? read() : Table_texels{};
     }
 
     auto get_width() const -> uint { return extent.x; }
@@ -52,14 +56,11 @@ struct Step_payload {
     const device uchar* first;
     const device uchar* end;
 
-    auto table(const int index) const -> Table_texels {
-        const device uchar* const at = unrolled<0, 4>(first, [&](const int table, const device uchar* const held) { return table < index && held < end ? next_record(held) : held; });
-        return at < end ? Table_texels::of(at) : Table_texels{nullptr, uint2(0U)};
-    }
+    auto table(const int index) const -> Table_texels { return Table_texels::of(first, index, end); }
 
     auto texels(const shading_texture_table stated, const int index = 0) const -> Step_texels {
         const bool beside = !metal::is_null_texture(stated);
-        return {stated, beside ? Table_texels{nullptr, uint2(0U)} : table(index), beside};
+        return {stated, beside ? Table_texels{} : table(index), beside};
     }
 };
 
@@ -81,14 +82,10 @@ struct Step_numbers {
 struct Step_call {
     template <auto& Only, typename Answers = Step_numbers>
     static auto run(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
-        const auto with = [&](const auto call, const auto arguments) __attribute__((always_inline)) { return with_arguments(step, answers, place, call, arguments); };
-        return stepped<Only>(color, site, with, Only);
+        return stepped<Only>(color, site, step, answers, place, Only);
     }
 
 private:
-    template <typename... Argument>
-    struct Arguments {};
-
     template <typename Parameters, typename = void>
     struct Record {
         template <typename Answers>
@@ -105,29 +102,29 @@ private:
         }
     };
 
-    template <typename Answers, typename Call>
-    [[gnu::always_inline]] static auto with_arguments(const device uchar* const, const thread Answers&, const uint, const Call call, Arguments<>) {
-        return call();
+    template <auto& Applied, typename Parameters = void, typename... Payload, typename Answers, typename... Input>
+    [[gnu::always_inline]] static auto with_arguments(const device uchar* const step, const thread Answers& answers, const uint place, const Input... input) {
+        if constexpr (metal::is_same_v<Parameters, void>) {
+            return Applied(input...);
+        } else {
+            return Applied(input..., Record<Parameters>::of(step, answers, place), Payload{payload_after<Parameters>(step), next_record(step)}...);
+        }
     }
 
-    template <typename Answers, typename Call, typename Parameters, typename... Payload>
-    [[gnu::always_inline]] static auto with_arguments(const device uchar* const step, const thread Answers& answers, const uint place, const Call call, Arguments<Parameters, Payload...>) {
-        return call(Record<Parameters>::of(step, answers, place), Payload{payload_after<Parameters>(step), next_record(step)}...);
+    template <auto& Applied, typename Answers, typename... Argument>
+    [[gnu::always_inline]] static auto stepped(const float4 color, const Step_site, const device uchar* const step, const thread Answers& answers, const uint place, float3 (&)(float3, Argument...))
+        -> float4 {
+        return float4(with_arguments<Applied, Argument...>(step, answers, place, color.rgb), color.a);
     }
 
-    template <auto& Applied, typename With, typename... Argument>
-    [[gnu::always_inline]] static auto stepped(const float4 color, const Step_site, const With with, float3 (&)(float3, Argument...)) -> float4 {
-        return float4(with([&](const Argument... held) __attribute__((always_inline)) { return Applied(color.rgb, held...); }, Arguments<Argument...>{}), color.a);
-    }
-
-    template <auto& Applied, typename With, typename... Argument>
-    [[gnu::always_inline]] static auto stepped(const float4 color, const Step_site site, const With with, float4 (&)(float4, float2, Argument...)) -> float4 {
-        return with([&](const Argument... held) __attribute__((always_inline)) { return Applied(color, site.point, held...); }, Arguments<Argument...>{});
-    }
-
-    template <auto& Applied, typename With, typename... Argument>
-    [[gnu::always_inline]] static auto stepped(const float4 color, const Step_site site, const With with, float4 (&)(float4, Step_site, Argument...)) -> float4 {
-        return with([&](const Argument... held) __attribute__((always_inline)) { return Applied(color, site, held...); }, Arguments<Argument...>{});
+    template <auto& Applied, typename Answers, typename Site, typename... Argument>
+    [[gnu::always_inline]] static auto stepped(
+        const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers, const uint place, float4 (&)(float4, Site, Argument...)) -> float4 {
+        if constexpr (metal::is_same_v<Site, float2>) {
+            return with_arguments<Applied, Argument...>(step, answers, place, color, site.point);
+        } else {
+            return with_arguments<Applied, Argument...>(step, answers, place, color, site);
+        }
     }
 };
 

@@ -13,12 +13,7 @@ enum ImagingContextCache {
     static let displayP3 = context(.extendedLinearDisplayP3)
     private static let deepDisplayP3 = context(.extendedLinearDisplayP3, format: .RGBAf)
 
-    static func displayP3(for layout: BitmapLayout) -> CIContext {
-        switch layout.depth {
-        case .byte, .half: displayP3
-        case .short, .float: deepDisplayP3
-        }
-    }
+    static func displayP3(for layout: BitmapLayout) -> CIContext { layout.needsFullPrecision ? deepDisplayP3 : displayP3 }
 
     private static func context(_ space: PixelColorSpace, format: CIFormat = .RGBAh) -> CIContext {
         let options: [CIContextOption: Any?] = [
@@ -150,9 +145,9 @@ extension CIFormat {
     fileprivate var bytesPerPixel: Int {
         switch self {
         case .RGBAf: 16
-        case .RGBAh, .RGBA16, .LAf: 8
-        case .LA8, .L16, .Lh: 2
-        case .L8: 1
+        case .RGBAh, .RGBA16, .LAf, .RGf: 8
+        case .LA8, .L16, .Lh, .RG8, .R16, .Rh: 2
+        case .L8, .A8, .R8: 1
         default: 4
         }
     }

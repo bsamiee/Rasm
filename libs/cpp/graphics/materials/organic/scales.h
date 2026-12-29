@@ -128,10 +128,14 @@ struct Nearest_scale {
         const auto laid = rows.around(site, seed);
         const auto members = collected<row_neighbors>([&](const uint index) {
             const Row_member own = laid[index];
-            const float beneath = unrolled<0, int(row_neighbors)>(1.0F, [&](const int other, const float held) {
-                const Row_member over = pearls[uint(other)];
-                return metal::length(safe_div((over.offset - own.offset) * float2(1.0F, over.width), over.half_extent, float2(1.0F))) < 1.0F ? absent : held;
-            });
+            const float beneath = fold(
+                Steps<row_neighbors>(pearl > 0.0F ? row_neighbors : 0U),
+                1.0F,
+                [&](const uint other, const float held) {
+                    const Row_member over = pearls[other];
+                    return metal::length(safe_div((over.offset - own.offset) * float2(1.0F, over.width), over.half_extent, float2(1.0F))) < 1.0F ? absent : held;
+                },
+                [](const float scale) { return scale > absent; });
             return with<&Row_member::half_extent>(own, own.half_extent * lapped * (metal::exp(spread * triangular_draw(unit_draws(own.words).z)) * beneath));
         });
         const auto radius = [&](const Row_member own, const Dual_vector<2, 2> place) __attribute__((always_inline)) {
@@ -144,14 +148,14 @@ struct Nearest_scale {
             constexpr float settled = 0x1p-4F;
             const Ranking<4U> order = unrolled<0, int(row_neighbors)>(Ranking<4U>{}, [&](const int index, const Ranking<4U> held) { return held.met(radii[uint(index)].value, uint(index)); });
             const auto own = collected<3U>([&](const uint rank) { return members[order.visit(rank)]; });
-            const auto way = [&](const uint rank) { return own[rank].apart(site).value(); };
+            const auto ways = collected<3U>([&](const uint rank) { return own[rank].apart(site).value(); });
             const auto clear = [&](const uint rank, const float2 at) __attribute__((always_inline)) {
-                const auto place = Dual_vector<2, 2>::variables(way(rank) + at);
+                const auto place = Dual_vector<2, 2>::variables(ways[rank] + at);
                 const Dual<2> distance = length(place);
                 const float2 extent = own[rank].half_extent;
                 return distance - rim * safe_div(distance, radius(own[rank], place), Dual<2>(metal::min(extent.x, extent.y)));
             };
-            const Seat seat = fold(Steps<4U>(), Seat{(way(0U) + way(1U) + way(2U)) / -3.0F, 0.0F, INFINITY}, [&](const uint, const Seat held) {
+            const Seat seat = fold(Steps<4U>(), Seat{(ways[0] + ways[1] + ways[2]) / -3.0F, 0.0F, INFINITY}, [&](const uint, const Seat held) {
                 const Dual<2> first = clear(0U, held.at);
                 const Dual<2> second = clear(1U, held.at) - first;
                 const Dual<2> third = clear(2U, held.at) - first;
@@ -160,7 +164,7 @@ struct Nearest_scale {
             });
             const float reach = between * seat.room;
             const float width = site.width.value;
-            const Row_member bead{-seat.at / float2(1.0F, width), float2(reach), width, own[0].site, own[0].words + own[1].words + own[2].words};
+            const Row_member bead{own[0].words + own[1].words + own[2].words, -seat.at / float2(1.0F, width), float2(reach), own[0].site, width};
             const auto place = bead.apart(site);
             const Dual<2> edge = min(reach - length(place[0], place[1]), meters_to(radii[order.visit(3U)] - radii[order.visit(2U)], steps));
             return seat.missed < settled * reach && edge.value > beside.edge.value ? Nearest_scale{bead, edge} : beside;
@@ -231,27 +235,29 @@ struct Nearest_scale {
             return exp(inside * (M_LN2_F * scales.lap * metal::dot(way(found.edge), way(place[0]))));
         };
         const Dual<2> reach = scales.lap > 0.0F ? half_width * hinged() : Dual<2>(half_width);
-        const Dual<2> breadth = length(reach, 0.5F * pixel);
-        const Dual<2> valley = crease_profile(distance, breadth, scales.fullness, 0.0F) * (reach / breadth);
+        const Dual<2> valley = crease_open(distance, reach, scales.fullness, pixel);
         const Dual<2> face = (1.0F - valley) * inside;
         const float radius = 2.0F / (1.0F / half_extent.x + 1.0F / half_extent.y);
-        const auto ringed = [&](const uint ring) {
-            const auto bordered = [&](const uint border) {
+        const auto ringed = [&] {
+            const auto borders = collected<rings + 1U>([&](const uint border) {
                 const float within = float(border) / float(rings);
-                const float left = 1.0F - crease_profile(radius * (1.0F - metal::sqrt(within)), half_width, scales.fullness, 0.0F).value;
-                return left * float2(1.0F, depth + dome * (1.0F - within));
-            };
-            const float2 inward = bordered(ring);
-            const float2 outward = bordered(ring + 1U);
-            const float drop = inward.y - outward.y;
-            return float3(0.5F * (inward + outward), drop * drop / 12.0F);
+                return (1.0F - crease_profile(radius * (1.0F - metal::sqrt(within)), half_width, scales.fullness)) * float2(1.0F, depth + dome * (1.0F - within));
+            });
+            return collected<rings>([&](const uint ring) {
+                const float drop = borders[ring].y - borders[ring + 1U].y;
+                return float3(0.5F * (borders[ring] + borders[ring + 1U]), drop * drop / 12.0F);
+            });
         };
-        const auto parts = seen.value < 1.0F ? collected<rings>(ringed) : metal::array<float3, rings>{};
-        const float pocketed = scales.pocketed(width);
-        const float3 whole = (1.0F - pocketed) * unrolled<0, int(rings)>(float3(0.0F), [&](const int ring, const float3 sum) {
-            const float3 part = parts[uint(ring)];
-            return sum + float3(part.xy, part.z + part.y * part.y) / float(rings);
-        });
+        const auto parts = seen.value < 1.0F ? ringed() : metal::array<float3, rings>{};
+        const float pocketed = seen.value < 1.0F ? scales.pocketed(width) : 0.0F;
+        const float3 whole = seen.value < 1.0F ? (1.0F - pocketed)
+                                                     * unrolled<0, int(rings)>(
+                                                         float3(0.0F),
+                                                         [&](const int ring, const float3 sum) {
+                                                             const float3 part = parts[uint(ring)];
+                                                             return sum + float3(part.xy, part.z + part.y * part.y) / float(rings);
+                                                         })
+                                               : float3(0.0F);
         const float2 plated = metal::saturate(1.0F - gap / half_extent);
         const auto stripped = [&] { return mix(1.0F - plated.x * plated.y * (1.0F - pocketed), shape_coverage(found.edge - gap) - shape_coverage(abs(found.edge) + gap), seen); };
         const Dual<2> bare = scales.skin > 0.0F ? stripped() : Dual<2>();
@@ -277,9 +283,8 @@ struct Nearest_scale {
         const auto ground = collected<rings>([&](const uint ring) { return mix(Dual<2>(parts[ring].y, 0.0F, metal::float2x2(0.0F), parts[ring].z), drawn, seen) - plane; });
         const Dual<2> laid = scales.overlap > 0.0F ? scales.lift * mix(Dual<2>(0.5F), found.rise, seen) : Dual<2>();
         const float steep = safe_div(metal::min(metal::max(plane - depth, 0.0F), dome), narrow);
-        const Dual<2> hidden_slope =
-            held.stock.unresolved_slopes(safe_div(depth * depth * crease_moments(scales.fullness).y, half_width * radius) * (1.0F - frequency_clamp(safe_div(pixel.value, 2.0F * half_width, 1.0F))))
-            + held.stock.unresolved_slopes(2.0F * steep * steep, seen.value);
+        const float crease_slope = safe_div(depth * depth * crease_moments(scales.fullness).y, half_width * radius) * (1.0F - frequency_clamp(safe_div(pixel.value, 2.0F * half_width, 1.0F)));
+        const Dual<2> hidden_slope = held.stock.unresolved_slopes(crease_slope + 2.0F * steep * steep * (1.0F - seen.value * seen.value));
 
         const Surface_location middle = skin.at.shifted(-float3(place[0].value, place[1].value, 0.0F));
         const float3 marked = marking.over(float3(plate.solved().color), middle, metal::max3(pixel.value, 2.0F * half_extent.x, 2.0F * half_extent.y), draw.x);

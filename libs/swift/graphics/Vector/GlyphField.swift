@@ -118,9 +118,10 @@ extension GlyphField {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
         let flatness = outlines.lazy.map(\.cubicTolerance).min() ?? 1
+        let paths = unsafe VectorPath.lent(outlines.map(\.path), by: arena)
         func write(into storage: UnsafeMutableRawPointer?, _ size: Int) throws(RenderingError) -> Int {
             var refusal = unsafe scheduling_refusal()
-            let written = unsafe withUnsafePointer(to: VectorPath.lent(outlines.map(\.path), by: arena)) { paths in unsafe vector_glyph_set_write(paths, flatness, storage, size, &refusal) }
+            let written = withUnsafePointer(to: paths) { paths in unsafe vector_glyph_set_write(paths, flatness, storage, size, &refusal) }
             switch written {
             case 0: throw unsafe RenderingError(refusal)
             default: return written

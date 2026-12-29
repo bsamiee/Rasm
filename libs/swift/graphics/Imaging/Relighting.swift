@@ -46,8 +46,8 @@ extension imaging_relighting {
     ) -> Pass.Plan {
         var record = self
         record.lamps = UInt32(clamping: lamps.count)
-        let reading: [imaging_relighting_role: Pass.Plan.Resource?] = measures.merging([.scene: scene]) { _, scene in scene }.mapValues { texture in .texture(texture) }
-        return Pass.Plan(reading: reading, writing: results.mapValues { texture in .texture(texture) }, library: .imaging) { [record] request, storage, size, refusal in
+        let reading = measures.merging([.scene: scene]) { _, scene in scene }.mapValues { Pass.Plan.Resource.texture($0) }
+        return Pass.Plan(reading: reading, writing: results.mapValues { .texture($0) }, library: .imaging) { [record] request, storage, size, refusal in
             lamps.withUnsafeBufferPointer { lamps in
                 unsafe withUnsafePointer(to: imaging_relit_scene(relighting: record, present: present, lamps: lamps.baseAddress)) { scene in
                     unsafe imaging_relight_plan(scene, request, storage, size, refusal)

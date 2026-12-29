@@ -61,7 +61,8 @@ extension MaterialBake {
         let found = try await findings()
         let surface = TextureProfile.Surface(profile, of: found)
         let constants = try found.fields(over: domain, white: surface.white, where: surface.isStated)
-        let endless = try await bounds(of: Set(profile.properties.flatMap(surface.sources).filter(found.isEndless)))
+        let sources = profile.properties.flatMap(surface.sources)
+        let endless = try await bounds(of: Set(sources.filter(found.isEndless)))
         let pictures = try profile.files.map { file throws(RenderingError) -> (file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>) in
             let ranges = file.packing.enumerated().map { place, lane -> ClosedRange<Float> in
                 let known: ClosedRange<Float>? = found.limits(of: lane, isColor: file.isColor && place < 3)
@@ -69,9 +70,9 @@ extension MaterialBake {
                     known.map { known in [known] } ?? surface.sources(of: lane.property).map { source in endless[source]?.range(lane.index) ?? found.range(source, lane: lane.index) }
                 return (reached.map(\.lowerBound).min() ?? 0)...(reached.map(\.upperBound).max() ?? 0)
             }
-            return (file: file.stored(as: "\(stem)_\(file.suffix).png", in: ranges, stating: constants + (try found.fields(of: file, in: ranges))), read: file.reading)
+            return (file: file.stored(as: "\(stem)_\(file.suffix).png", in: ranges, stating: constants + (try found.fields(of: file, in: ranges))), read: file.reading(in: library))
         }
-        let rows = profile.files.flatMap(\.lanes).reduce(Self.read) { rows, lane in rows | UInt64(1) << UInt64(lane.address / SIMD4<Float>.scalarCount) }
+        let rows = Self.read | MaterialMaps.surface(including: sources)
         return try await deliver(to: folder) { staging async throws(RenderingError) in
             try await write(pictures, to: staging, within: found.measure, of: rows, progress: progress, surface.lowered)
             return pictures.map { picture in picture.file.name }
@@ -111,7 +112,9 @@ extension MaterialBake {
     func findings() async throws(RenderingError) -> MaterialFindings {
         let measure = try await measure()
         var seen: Set<MaterialDelivery.Condition> = []
-        try await bands(of: [.base, .conductor, .conductor_weight, .transmission, .subsurface, .height, .coat_height]) { band in
+        let properties: Set<material_property> = [.base, .conductor, .conductor_weight, .transmission, .subsurface, .height, .coat_height]
+        try await bands(over: 0..<domain.height, progress: nil) { lines async throws(RenderingError) in
+            let band = try await band(lines, of: properties)
             func values(_ property: material_property) -> [SIMD4<Float>] { band[property] ?? [] }
             func isPart(_ value: SIMD4<Float>) -> Bool { value.w > 0 && value.w < 1 }
             let (bodies, metals, weights) = (values(.base), values(.conductor), values(.conductor_weight))
@@ -129,21 +132,11 @@ extension MaterialBake {
         return MaterialFindings(library: library, measure: measure, seen: seen)
     }
 
-    func bands(
-        of properties: some Collection<material_property>, progress: (@Sendable (Double) async -> Void)? = nil, _ body: ([material_property: [SIMD4<Float>]]) async throws(RenderingError) -> Void
-    ) async throws(RenderingError) { try await bands(over: 0..<domain.height, progress: progress) { lines async throws(RenderingError) in try await body(try await band(lines, of: properties)) } }
-
     func bands(over height: Range<Int>, progress: (@Sendable (Double) async -> Void)?, _ body: (Range<Int>) async throws(RenderingError) -> Void) async throws(RenderingError) {
         try await height.chunks(ofCount: linesAtOnce).async.forEach { lines async throws(RenderingError) in
             try await body(lines)
             await progress?(Double(lines.upperBound) / Double(height.upperBound))
         }
-    }
-
-    func texture(of lines: Range<Int>, rows: Int? = nil) throws(RenderingError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: domain.width, height: lines.count, mipmapped: false)
-        (descriptor.textureType, descriptor.arrayLength, descriptor.usage, descriptor.storageMode) = (rows == nil ? .type2D : .type2DArray, rows ?? 1, [.shaderRead, .shaderWrite], .shared)
-        return try library.device.texture(descriptor)
     }
 
     private var linesAtOnce: Int { max(1, (1 << 20) / domain.width / 16) * 16 }

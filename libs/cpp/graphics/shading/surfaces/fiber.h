@@ -61,9 +61,8 @@ struct Fiber {
             const float3 side = -axes[1];
             const float offset = metal::clamp(metal::dot(normal, side), -1.0F, 1.0F);
             const Scattering light = split(ior, sine, cosine, offset);
-            const float4 leaning = optics.tilt * (3.0F * orders - 2.0F);
-            const float4 leaned = metal::cos(leaning);
-            const float4 risen = metal::sin(leaning);
+            float4 leaned;
+            const float4 risen = metal::sincos(optics.tilt * (3.0F * orders - 2.0F), leaned);
             const float deviation = metal::dot(longitudinal_roughness_fit, float3(optics.roughness, optics.roughness * optics.roughness, metal::powr(optics.roughness, 20.0F)));
             const float turning = metal::dot(azimuthal_roughness_fit, float3(optics.spread, optics.spread * optics.spread, metal::powr(optics.spread, 22.0F)));
             const float variance = deviation * deviation + metal::dot(axes[2], context.variance * axes[2]);
@@ -218,27 +217,25 @@ private:
             const Look sides = look(look(Look{}, side(1.0F), ring), side(-1.0F), ring);
             const Look direct = fold(Steps<3U>(), sides, [&](const uint order, const Look sum) { return look(sum, blob(order, nearer), front * shares[int(order)]); });
             const float3 scattered = albedo * metal::fdim(outgoing.mirrored, direct.through);
-            const auto cone = [&] {
-                constexpr uint quarters = 4U;
-                return fold(Steps<quarters>(), Look{}, [&](const uint index, const Look sum) {
-                    const float2 across = bearing(math_tau * float(index) / float(quarters));
-                    return look(sum, Mirror_lobe::lambertian(frame * float3(-sines[1], cosines[1] * across)), float3(1.0F / float(quarters)));
-                });
-            };
-            const Look diffuse = metal::any(scattered > 0.0F) ? cone() : Look{};
+            const Look diffuse = metal::any(scattered > 0.0F) ? fold(Steps<4U>(),
+                                                                    Look{},
+                                                                    [&](const uint index, const Look sum) {
+                                                                        const float2 across = (index & 1U) != 0U ? float2(0.0F, 2.0F - float(index)) : float2(1.0F - float(index), 0.0F);
+                                                                        return look(sum, Mirror_lobe::lambertian(frame * float3(-sines[1], cosines[1] * across)), float3(0.25F));
+                                                                    })
+                                                              : Look{};
             const float3 escape = 1.0F - albedo + albedo * diffuse.through;
             const float3 returned = scattered * safe_div(diffuse.radiance, escape, diffuse.incident);
             const float spread = variances[0] / metal::max(luminance(escape), FLT_EPSILON);
             const auto response = [&](const Directions_run run) {
                 const float3 through = passed(run.middle);
-                const float density = along(metal::dot(run.middle, frame[0]), spread)[1] / math_tau;
+                const float density = along(metal::dot(run.middle, frame[0]), sines[1], cosines[1], variances[1] + spread) / math_tau;
                 return through * evaluate(run) + scattered * density * safe_div(through, escape, float3(1.0F));
             };
             const float fineness = 1.0F / (3.0F * metal::min3(variances[1], turning, 1.0F / 24.0F));
             const float3 shone = around.gathered(Axial_response{frame[0], metal::sqrt(variances[1]), fineness, response, metamerism});
             const auto excited = [&](const Mirror_lobe lobe) { return passed(lobe.axis).b * around.received(lobe, cosine_response(float3(0.0F)), glow).glow; };
-            const auto glowing = [&] { return 0.5F * (1.0F - shares[0]) * (excited(side(1.0F)) + excited(side(-1.0F))); };
-            return {direct.radiance + returned + shone + (glow.yield > 0.0F ? glowing() : float3(0.0F)), float3(0.0F)};
+            return {direct.radiance + returned + shone + (glow.yield > 0.0F ? 0.5F * (1.0F - shares[0]) * (excited(side(1.0F)) + excited(side(-1.0F))) : float3(0.0F)), float3(0.0F)};
         }
 
     private:
@@ -249,11 +246,15 @@ private:
             return angle - math_tau * metal::rint(angle / math_tau);
         }
 
-        MEANING("Share of each lobe by the sine along the fiber, over light whose sine has that variance") auto along(const float projection, const float spread = 0.0F) const -> float4 {
+        template <typename T>
+        static auto along(const float projection, const T lobe_sines, const T lobe_cosines, const T variance) -> T {
             const float sine = metal::clamp(projection, -1.0F, 1.0F);
-            const float4 variance = variances + spread;
-            const float4 across = cosines * metal::sqrt((1.0F - sine) * (1.0F + sine)) / variance;
-            return metal::exp(across - (sines * sine + 1.0F) / variance) * scaled_bessel(across) / (variance * -expm1(-2.0F / variance));
+            const T across = lobe_cosines * metal::sqrt((1.0F - sine) * (1.0F + sine)) / variance;
+            return metal::exp(across - (lobe_sines * sine + 1.0F) / variance) * scaled_bessel(across) / (variance * -expm1(-2.0F / variance));
+        }
+
+        MEANING("Share of each lobe by the sine along the fiber, over light whose sine has that variance") auto along(const float projection, const float spread = 0.0F) const -> float4 {
+            return along(projection, sines, cosines, variances + spread);
         }
 
         MEANING("One of its three lobes as a room lights it, with half its light as near the middle") auto blob(const uint order, const float nearer) const -> Mirror_lobe {
@@ -264,8 +265,9 @@ private:
             return {.axis = middle, .normal = middle, .along = width, .across = width};
         }
 
-        static auto scaled_bessel(const float4 argument) -> float4 {
-            const float4 squared = argument * argument;
+        template <typename T>
+        static auto scaled_bessel(const T argument) -> T {
+            const T squared = argument * argument;
             return 0.5F * (1.0F + metal::exp(-2.0F * argument)) * metal::rsqrt(metal::sqrt(1.0F + 0.25F * squared)) * (1.0F + 0.24273F * squared) / (1.0F + 0.43023F * squared);
         }
     };

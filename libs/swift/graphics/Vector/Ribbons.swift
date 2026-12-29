@@ -38,15 +38,19 @@ extension VectorRibbons {
         _ runs: [(ribbons: Pass.Argument, grid: Pass.MeshGrid)], into target: any MTLTexture, load: MTLLoadAction = .load, label: String, graph: inout PassGraph
     ) throws(RenderingError) -> Pass {
         let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
-        let mark = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: target.width, height: target.height, mipmapped: false)
-        (mark.usage, mark.storageMode) = (.renderTarget, .memoryless)
-        descriptor.colorAttachments[1]?.texture = try gathers ? graph.texture(mark, label: label) : nil
-        descriptor.colorAttachments[1]?.loadAction = gathers ? .clear : .dontCare
-        descriptor.colorAttachments[1]?.storeAction = .dontCare
-        return .render(descriptor: descriptor, label: label) { runs.map { ribbons, grid in command(ribbons, grid) } }
+        switch gathers {
+        case true:
+            let mark = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: target.width, height: target.height, mipmapped: false)
+            (mark.usage, mark.storageMode) = (.renderTarget, .memoryless)
+            descriptor.colorAttachments[1]?.texture = try graph.texture(mark, label: label)
+            descriptor.colorAttachments[1]?.loadAction = .clear
+            descriptor.colorAttachments[1]?.storeAction = .dontCare
+        case false: ()
+        }
+        return .render(descriptor: descriptor, label: label) { runs.isEmpty ? [] : commands(runs) }
     }
 
-    private func command(_ ribbons: Pass.Argument, _ grid: Pass.MeshGrid) -> Pass.RenderCommand {
+    private func commands(_ runs: [(ribbons: Pass.Argument, grid: Pass.MeshGrid)]) -> [Pass.RenderCommand] {
         func slot(_ slot: vector_ribbon_slot) -> Pass.Binding { .buffer(Int(slot.rawValue)) }
         func constant(_ constant: vector_ribbon_constant, _ isHeld: Bool) -> (Int, FunctionConstantValue) { (Int(constant.rawValue), .bool(isHeld)) }
         let isSketched = strokes.contains { stroke in stroke.sketch != nil }
@@ -55,32 +59,41 @@ extension VectorRibbons {
         let firstStations = strokes.map(\.style.stations.count).reductions(0, +)
         let records = zip(strokes, zip(firstDashes, firstStations)).map { stroke, first in stroke.style.record(width: stroke.width, firstDash: first.0, firstStation: first.1).held }
         let (dashes, stations) = (strokes.flatMap(\.style.dashes), strokes.flatMap(\.style.profile).map(\.held))
-        let paints = paints.map { color in
-            var paint = vector_paint()
-            paint.tint = color
-            return paint
-        }
-        let sketches: [Pass.Binding: Pass.Argument] = isSketched ? [slot(vector_ribbon_slot_sketches): .array(strokes.map { stroke in (stroke.sketch ?? .once).held })] : [:]
-        let laid: [Pass.Binding: Pass.Argument] =
-            isInked
-            ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in (stroke.medium ?? .even).held }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
-        var painted: [Pass.Binding: Pass.Argument] = [
-            slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): painted ?? .array(paints),
-            slot(vector_ribbon_slot_stations): .array(stations.isEmpty ? [vector_station()] : stations)
+        let inks =
+            painted
+            ?? .array(
+                paints.map { color in
+                    var paint = vector_paint()
+                    paint.tint = color
+                    return paint
+                })
+        var bindings: [Pass.Binding: Pass.Argument] = [
+            slot(vector_ribbon_slot_paths): joined.paths, slot(vector_ribbon_slot_joints): joined.joints, slot(vector_ribbon_slot_distances): joined.distances,
+            slot(vector_ribbon_slot_strokes): .array(records), slot(vector_ribbon_slot_view): .value(view), slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes),
+            slot(vector_ribbon_slot_paints): inks, slot(vector_ribbon_slot_stations): .array(stations.isEmpty ? [vector_station()] : stations)
         ]
-        painted[slot(vector_ribbon_slot_softness)] = colored ? .array(strokes.map(\.softness)) : nil
-        let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_ribbons): ribbons, slot(vector_ribbon_slot_strokes): .array(records), slot(vector_ribbon_slot_view): .value(view)]
+        bindings[slot(vector_ribbon_slot_softness)] = colored ? .array(strokes.map(\.softness)) : nil
+        bindings[slot(vector_ribbon_slot_sketches)] = isSketched ? .array(strokes.map { stroke in (stroke.sketch ?? .once).held }) : nil
+        switch isInked {
+        case true:
+            bindings[slot(vector_ribbon_slot_media)] = .array(strokes.map { stroke in (stroke.medium ?? .even).held })
+            bindings[slot(vector_ribbon_slot_page)] = .value(page)
+            bindings[.texture(0)] = .texture(heights)
+        case false: ()
+        }
         let constants = Dictionary(uniqueKeysWithValues: [
             constant(vector_ribbon_constant_colored, colored), constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_inked, isInked),
             constant(vector_ribbon_constant_sketched, isSketched)
         ])
-        return .mesh(
-            .mesh(
-                "vector_ribbon_mesh", object: "vector_ribbon_object", fragment: "vector_ribbon_fragment", library: .bundle(VectorScene.shaders), constants: constants,
-                blendModes: [gathers ? .disabled : blend, .disabled, .disabled]), grid, meshThreads: MTLSize(width: Int(vector_ribbon_group_pieces), height: 1, depth: 1),
-            objectThreads: MTLSize(width: 1, height: 1, depth: 1),
-            meshBindings: [slot(vector_ribbon_slot_paths): joined.paths, slot(vector_ribbon_slot_joints): joined.joints, slot(vector_ribbon_slot_distances): joined.distances],
-            fragmentBindings: painted.merging(laid) { _, laid in laid }, sharedBindings: shared.merging(sketches) { _, own in own })
+        let shader = Pass.RenderShader.mesh(
+            "vector_ribbon_mesh", object: "vector_ribbon_object", fragment: "vector_ribbon_fragment", library: .bundle(VectorScene.shaders), constants: constants,
+            blendModes: [gathers ? .disabled : blend])
+        let group = MTLSize(width: Int(vector_ribbon_group_pieces), height: 1, depth: 1)
+        return runs.map { ribbons, grid in
+            var shared = bindings
+            shared[slot(vector_ribbon_slot_ribbons)] = ribbons
+            return .mesh(shader, grid, meshThreads: group, objectThreads: MTLSize(width: 1, height: 1, depth: 1), sharedBindings: shared)
+        }
     }
 }
 

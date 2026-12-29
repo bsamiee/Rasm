@@ -2,12 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <ranges>
-#include <utility>
-#include <vector>
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
@@ -42,11 +39,10 @@ struct Cascade {
     float interval;
     float falloff;
 
-    auto probes(std::uint32_t side, std::uint32_t level) const -> std::uint32_t { return (side + (spacing << level) - 1U) / (spacing << level); }
-
     auto rays(std::uint32_t level) const -> scheduling_resource {
-        const auto side = 2U << level;
-        return standing_whole(plane(scheduling_format_rgba16_float, side * probes(request.width, level), side * probes(request.height, level)));
+        const auto step = spacing << level;
+        const auto extent = [&](std::uint32_t length) { return (2U << level) * ((length + step - 1U) / step); };
+        return standing_whole(plane(scheduling_format_rgba16_float, extent(request.width), extent(request.height)));
     }
 
     auto reached(std::uint32_t level) const -> float { return interval * (std::exp2(2.0F * static_cast<float>(level)) - 1.0F) / 3.0F; }
@@ -62,53 +58,47 @@ struct Cascade {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto cascade(const effect_indirect_light& light, const scheduling_request& request) -> Cascade {
+auto cascade(const effect_indirect_light& light, const scheduling_request& request) -> std::expected<Cascade, scheduling_refusal> {
     const auto spacing = std::max(light.spacing, 1U);
     const auto reach = std::max(std::min(light.reach, std::hypot(static_cast<float>(request.width), static_cast<float>(request.height))), 1.0F);
     const auto first = light.interval > 0.0F ? light.interval : static_cast<float>(spacing);
     const auto needed = std::ceil(0.5F * std::log2((3.0F * reach / first) + 1.0F));
     const auto most = light.levels > 0U ? light.levels : std::uint32_t{effect_indirect_light_level_limit};
-    const auto levels = std::clamp(static_cast<std::uint32_t>(std::max(needed, 1.0F)), 1U, most);
+    const auto levels = static_cast<std::uint32_t>(std::clamp(needed, 1.0F, static_cast<float>(most)));
     const auto fitted = 3.0F * reach / (std::exp2(2.0F * static_cast<float>(levels)) - 1.0F);
-    return {.request = request, .levels = levels, .spacing = spacing, .interval = light.interval > 0.0F ? std::min(light.interval, fitted) : fitted, .falloff = light.falloff};
-}
-
-auto carried(const effect_indirect_light& light) -> std::expected<void, scheduling_refusal> { return within_limits(light, light.reach, light.falloff, light.interval, light.levels); }
-
-auto carried(const Cascade& cascade) -> std::expected<void, scheduling_refusal> {
-    const auto widest = std::ranges::fold_left(std::views::indices(cascade.levels), 0U, [&](std::uint32_t held, std::uint32_t level) {
-        const auto rays = cascade.rays(level);
-        return std::max({held, rays.extent[0], rays.extent[1]});
+    const auto least = std::ceil(2.0 * std::max(request.width, request.height) / static_cast<double>(shading_grid_longest_side));
+    return within("spacing", spacing, least, 64U).transform([&] {
+        return Cascade{.request = request, .levels = levels, .spacing = spacing, .interval = light.interval > 0.0F ? std::min(light.interval, fitted) : fitted, .falloff = light.falloff};
     });
-    const auto least = std::ceil(static_cast<double>(cascade.spacing) * widest / static_cast<double>(shading_grid_longest_side));
-    return widest <= shading_grid_longest_side ? std::expected<void, scheduling_refusal>{} : within("spacing", cascade.spacing, least, 64.0);
 }
 
 auto occupancy(Plan& plan, const Cascade& cascade, Resource matter) -> Resource {
-    const auto [width, height] = std::pair{cascade.request.width, cascade.request.height};
-    auto tiles = standing_whole(imaging::level_of(plane(scheduling_format_rgba16_float, width, height), tile_halvings));
+    const auto content = plane(scheduling_format_rgba16_float, cascade.request.width, cascade.request.height);
+    auto tiles = standing_whole(imaging::level_of(content, tile_halvings));
     tiles.levels = std::min(imaging::most_levels(tiles), imaging_pyramid_tile_levels - tile_halvings + 1U);
     const auto greatest = plan.scratch(tiles);
-    const auto written = std::views::indices((tiles.levels + tile_halvings - 1U) / tile_halvings)
-                         | std::views::transform([&](std::uint32_t step) { return imaging::Pyramid_level{.halvings = (step + 1U) * tile_halvings, .target = greatest, .mip = step * tile_halvings}; })
-                         | std::ranges::to<std::vector>();
-    imaging::fill_levels(
-        plan, matter, plane(scheduling_format_rgba16_float, width, height), written, {.reduction = imaging_pyramid_reduction_greatest, .reading = imaging_pyramid_reading_picture, .restraint = 0.0F});
+    const auto written = std::views::indices(tiles.levels)
+                         | std::views::stride(tile_halvings)
+                         | std::views::transform([greatest](std::uint32_t mip) { return imaging::Pyramid_level{.halvings = mip + tile_halvings, .target = greatest, .mip = mip}; });
+    imaging::fill_levels(plan, matter, content, written, {.reduction = imaging_pyramid_reduction_greatest, .reading = imaging_pyramid_reading_picture, .restraint = 0.0F});
     return greatest;
 }
 
-auto gathered(Plan& plan, const Cascade& cascade, Resource matter, Resource tiles, std::uint32_t level) -> Resource {
-    const auto farther = level + 1U < cascade.levels ? gathered(plan, cascade, matter, tiles, level + 1U) : Resource::none;
-    const auto piece = cascade.piece(level);
-    const auto length = piece.end - piece.start;
-    return plan.run({.function = "effect_indirect_light_rays", .weight = std::max(length, 1.0F), .block = cascade.spacing << level},
-        cascade.rays(level),
-        {.resources = {matter, length >= worth_skipping ? tiles : Resource::none, farther}, .records = {Record{piece}}, .reach = {cascade.farthest()}});
+auto gathered(Plan& plan, const Cascade& cascade, Resource matter) -> Resource {
+    const auto tiles = cascade.longest() >= worth_skipping ? occupancy(plan, cascade, matter) : Resource::none;
+    const auto reach = cascade.farthest();
+    return std::ranges::fold_left(std::views::indices(cascade.levels) | std::views::reverse, Resource::none, [&](Resource farther, std::uint32_t level) {
+        const auto piece = cascade.piece(level);
+        const auto length = piece.end - piece.start;
+        return plan.run({.function = "effect_indirect_light_rays", .weight = std::max(length, 1.0F), .block = cascade.spacing << level},
+            cascade.rays(level),
+            {.resources = {matter, length >= worth_skipping ? tiles : Resource::none, farther}, .records = {Record{piece}}, .reach = {reach}});
+    });
 }
 
 auto planned(const effect_indirect_light& light, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto levels = cascade(light, request);
-    return carried(light).and_then([&] { return carried(levels); }).transform([&] {
+    const auto levels = [&] { return cascade(light, request); };
+    return within_limits(light, light.reach, light.falloff, light.interval, light.levels).and_then(levels).transform([&](const Cascade& held) {
         Plan plan{request, effect_indirect_light_role_picture};
         const auto settings = Record{light};
         const auto scene = plan.supplied(effect_indirect_light_role_scene);
@@ -116,12 +106,11 @@ auto planned(const effect_indirect_light& light, const scheduling_request& reque
         const auto matter = plan.run({.function = "effect_indirect_light_matter"},
             as_role(effect_indirect_light_role_matter, plan.picture(scheduling_format_rgba16_float)),
             {.resources = {scene, plan.supplied(effect_indirect_light_role_sources), walls}, .records = {settings}, .reach = {Reach{}}});
-        const auto tiles = levels.longest() >= worth_skipping ? occupancy(plan, levels, matter) : Resource::none;
         const auto arriving = plan.run({.function = "effect_indirect_light_gather"},
             as_role(effect_indirect_light_role_light, plan.picture(scheduling_format_rgba16_float)),
-            {.resources = {matter, gathered(plan, levels, matter, tiles, 0U), plan.supplied(effect_indirect_light_role_normals)},
+            {.resources = {matter, gathered(plan, held, matter), plan.supplied(effect_indirect_light_role_normals)},
                 .records = {settings},
-                .reach = {around(static_cast<std::uint16_t>(2U * levels.spacing))}});
+                .reach = {around(static_cast<std::uint16_t>(2U * held.spacing))}});
         plan.output({.function = "effect_indirect_light_join"},
             as_role(effect_indirect_light_role_picture, plan.picture(scheduling_format_any)),
             {.resources = {scene, arriving, walls}, .records = {settings}, .reach = {Reach{}}});
@@ -131,9 +120,6 @@ auto planned(const effect_indirect_light& light, const scheduling_request& reque
 
 }
 
-extern "C" auto effect_indirect_light_plan(const effect_indirect_light* light, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*light, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_indirect_light, effect_indirect_light, light)
 
 }

@@ -1,10 +1,17 @@
 #pragma once
 
+#include "contours.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/shading/primitives.h"
 #ifndef __METAL_VERSION__
 #include <cstdint>
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+CONSTANT int32_t cell_edges = 4;
+CONSTANT uint32_t cell_most_levels = 2U * vector_level_limit;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +22,6 @@ struct Field_view {
     float smoothness;
     uint32_t level_count;
     int32_t mirror MEANING("Sum of the levels at or under a value and those under its negative, for levels that mirror about 0");
-    uint32_t capacity;
 };
 
 struct Contour_mark {
@@ -23,9 +29,4 @@ struct Contour_mark {
     uint32_t seed;
 };
 
-struct Contour_room {
-    uint32_t held MEANING("Curves traced, 0 where they have no room");
-    uint32_t needed;
-};
-
-static_assert(sizeof(Field_view) == 60U && sizeof(Contour_mark) == 8U && sizeof(Contour_room) == 8U);
+static_assert(sizeof(Field_view) == 56U && sizeof(Contour_mark) == 8U);

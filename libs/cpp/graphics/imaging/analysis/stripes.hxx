@@ -162,16 +162,12 @@ inline auto led(scheduling::Plan& plan, const imaging_stripes& rows, std::uint32
     const auto lines = finds || drawn != scheduling::Resource::none ? lined() : scheduling::Resource::none;
     const auto contours = lines != scheduling::Resource::none ? traced(plan, lines, width, height) : scheduling::Resource::none;
     const auto outlines = finds ? lines : drawn;
-    const auto stated = supplied(imaging_guide_form);
-    const auto measured = [&] {
-        const auto made = guided(plan, guides, picture, content, structure, outlines);
-        return made != scheduling::Resource::none ? plan.delivered(guides + imaging_guide_form, made) : made;
-    };
+    const auto form = supplied(imaging_guide_form);
     const auto directed = [&] {
-        return course.bordering > 0.0F && contours != scheduling::Resource::none
-                   ? plan.run({.function = "imaging_stripe_borders"}, content, {.resources = {contours}, .records = {scheduling::Record{rows}}})
-               : stated != scheduling::Resource::none ? stated
-                                                      : measured();
+        const auto stated = course.bordering > 0.0F && contours != scheduling::Resource::none
+                                ? plan.run({.function = "imaging_stripe_borders"}, content, {.resources = {contours}, .records = {scheduling::Record{rows}}})
+                                : form;
+        return stated != scheduling::Resource::none ? stated : plan.delivered(guides + imaging_guide_form, guided(plan, guides, picture, content, structure, outlines));
     };
     return {.directions = course.following > 0.0F ? directed() : scheduling::Resource::none, .outlines = outlines, .contours = contours, .motion = supplied(imaging_guide_motion)};
 }
@@ -181,7 +177,8 @@ inline auto stripes(scheduling::Plan& plan,
     const Stripe_grid& grid,
     const Rows_lead& lead,
     scheduling::Resource tone = scheduling::Resource::none,
-    const std::optional<Stripe_pairs>& pairs = {}) -> Solved_stripes {
+    const std::optional<Stripe_pairs>& pairs = {},
+    std::uint32_t tone_plane = 0U) -> Solved_stripes {
     Stripe_pass pass{.rows = stated, .axes = grid.axes, .level = 0U};
     const auto content = scheduling::plane(scheduling_format_rgba32_float, grid.width, grid.height);
     const auto levels = halvings(content);
@@ -199,7 +196,8 @@ inline auto stripes(scheduling::Plan& plan,
             scheduling_access_written);
         return written;
     };
-    const auto waves = plan.run({.function = "imaging_stripe_waves"}, content, {.resources = {lead.directions, tone, lead.outlines}, .records = {scheduling::Record{pass}}});
+    const auto waves =
+        plan.run({.function = "imaging_stripe_waves"}, content, {.resources = {lead.directions, tone, lead.outlines}, .records = {scheduling::Record{pass}}, .planes = {0U, tone_plane}});
     const auto carried = stated.course.slack > 0.0F && counted.previous != scheduling::Resource::none && turned.previous != scheduling::Resource::none
                              ? plan.run({.function = "imaging_stripe_history"}, content, {.resources = {waves, lead.motion, counted.previous, turned.previous}, .records = {scheduling::Record{pass}}})
                              : scheduling::Resource::none;

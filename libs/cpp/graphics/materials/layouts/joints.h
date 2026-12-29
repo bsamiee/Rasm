@@ -114,9 +114,9 @@ MEANING("Distance from the middle of the line over half its width, far off where
         const float course = metal::floor(y.value / pitch.y);
         const Dual<2> x = plane_axis(wall, float2(1.0F, 0.0F)) - origin.x - stagger * (course - 2.0F * metal::floor(0.5F * course));
         const float repeat = pitch.x + second;
-        const auto upright = [&](const Dual<2> at) { return abs(at - repeat * metal::rint(at.value / repeat)); };
-        const Dual<2> along = second > 0.0F ? min(upright(x), upright(x - pitch.x)) : upright(x);
-        return min(along, abs(y - pitch.y * metal::rint(y.value / pitch.y)));
+        const auto nearest_line = [](const Dual<2> at, const float step) { return abs(at - step * metal::rint(at.value / step)); };
+        const Dual<2> along = second > 0.0F ? min(nearest_line(x, repeat), nearest_line(x - pitch.x, repeat)) : nearest_line(x, repeat);
+        return min(along, nearest_line(y, pitch.y));
     };
     const Dual<2> grid = metal::all(float2(pitch) > 0.0F) ? drawn() : abs(unit.unit.set_out.field());
     return (!metal::isfinite(grid.value) ? between : unit.gap.value > 0.0F ? mix(between, grid, ruled) : grid) * safe_div(2.0F, width);
@@ -128,7 +128,7 @@ MEANING("Distance from the middle of the line over half its width, far off where
         const Dual<2> across = unit.gap.value > 0.0F ? min(2.0F * max(unit.edge, 0.0F) / unit.gap, 1.0F) : Dual<2>();
         const float profile = metal::max(fullness, 0.1F);
         const Dual<2> hollowed = -hollow * crowned(profile, true)(1.0F - across);
-        const Dual<2> grade = length(gradient(unit.edge.without_unresolved_variance()));
+        const Dual<2> grade = unit.edge.resolved_span();
         const float hidden = metal::max(unit.edge.slope_variance(), 0.0F);
         const Dual<2> seen = hidden > 0.0F ? grade / length(grade, Dual<2>(metal::sqrt(hidden))) : Dual<2>(1.0F);
         const Dual<2> retreat = safe_div(max(unit.bed - unit.coat - recess, 0.0F), feather);
@@ -233,66 +233,67 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
 }
 
 [[gnu::always_inline]] inline auto material_pointing::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_state bed = laid(held);
-    const float grain = mortar.aggregate.packing.volume > 0.0F ? mortar.aggregate.packing.grading.coarsest() : 0.0F;
-    const bool filled = unit_coverage(-held.edge).value > 0.0F || (joint.feather > 0.0F && bed.coat.value + mortar.crest() + grain > held.coat.value);
-    const Dual<2> margin = min(-bed.edge, 0.0F);
-    const float behind = safe_div(-margin.value, reach, INFINITY);
-    const float bare = normal_quantile(1.0F - metal::clamp(smear, FLT_EPSILON, 1.0F - FLT_EPSILON));
-    const bool beside = smear > 0.0F && reach > 0.0F && behind < metal::min(1.0F, farthest_deviation - bare);
-    const auto mixed = [&](const Surface_state& ground, const Matrix_face face) __attribute__((always_inline)) -> Surface_state {
-        const float depth = safe_div(bed.coat.value - held.bed.value, metal::max(held.gap.value, grain));
-        const Surface_state plain = mortar.formed(ground.with<&Surface_state::edge>(Dual<2>(-FLT_MAX)), with<&Matrix_face::profile>(face, depth));
-        const float tone = batched(held);
-        return tone != 1.0F ? plain.with<&Surface_state::surface>(recolored(plain.surface, plain.surface.base.rgb * tone)) : plain;
-    };
-    const auto smeared = [&]() __attribute__((always_inline)) {
-        const Dual<2> thickness = positive_part(rough(held.site, 2.0F * reach, hurst, seed) - bare + margin / reach);
-        const Dual<2> share = -expm1(thickness * -farthest_deviation) * smootherstep(saturate(1.0F + margin / reach));
-        const Dual<2> film = saturate(thickness) * metal::max(mortar.matrix.skin.thickness, mortar.exposure.recess);
-        const auto paste = mortar.matrix.body.surface();
-        const auto fines = recolored(paste, paste.base.rgb * batched(held));
-        return held.with<&Surface_state::surface>(phase_mixed(held.surface, fines, share.value)).raised(film * share);
-    };
-    const auto worked = [&](const Surface_state& face) __attribute__((always_inline)) {
-        const auto fallen = [&] {
-            const Dual<2> detached = parting > 0.0F ? smootherstep(saturate(held.edge * (1.0F / parting))) : Dual<2>(1.0F);
-            const float span = crumble / patch_distance;
-            const float radius = 0.5F * (grain > 0.0F ? metal::min(grain, cavity) : cavity);
-            const float relief = safe_div(radius, change_across(radius, span, hurst));
-            const Dual<2> loose = rough(held.site, span, hurst, branch(seed, 1U), metal::max(grain, finest_relief)) + normal_quantile(missing);
-            return detached * min(positive_part(loose) * relief, cavity);
+    const auto laid_over = [&](const Dual<2> cover) __attribute__((always_inline)) {
+        const Surface_state bed = laid(held).with<&Surface_state::constituent>(held.constituent + 1U);
+        const auto& packing = mortar.aggregate.packing;
+        const float grain = packing.volume > 0.0F ? packing.grading.coarsest() : 0.0F;
+        const bool filled = ribbon != 0U || unit_coverage(-held.edge).value > 0.0F || (joint.feather > 0.0F && bed.coat.value + mortar.crest() + grain > held.coat.value);
+        const Dual<2> margin = min(-bed.edge, 0.0F);
+        const bool spreads = ribbon == 0U && smear > 0.0F && reach > 0.0F;
+        const float bare = spreads ? normal_quantile(1.0F - metal::clamp(smear, FLT_EPSILON, 1.0F - FLT_EPSILON)) : 0.0F;
+        const bool beside = spreads && safe_div(-margin.value, reach, INFINITY) < metal::min(1.0F, farthest_deviation - bare);
+        const float tone = beside || filled ? batched(held) : 1.0F;
+        const auto mixed = [&](const Surface_state& ground, const Matrix_face face) __attribute__((always_inline)) -> Surface_state {
+            const float depth = safe_div(bed.coat.value - held.bed.value, metal::max(held.gap.value, grain));
+            const Surface_state plain = mortar.formed(ground.with<&Surface_state::edge>(Dual<2>(-FLT_MAX)), with<&Matrix_face::profile>(face, depth));
+            return tone != 1.0F ? plain.with<&Surface_state::surface>(recolored(plain.surface, plain.surface.base.rgb * tone)) : plain;
         };
-        const Dual<2> hole = missing * crumble * cavity > 0.0F ? fallen() : Dual<2>();
-        const Surface_state recessed = bed.with<&Surface_state::constituent>(held.constituent + 1U).raised(-(hole + shrunk(held)));
-        const Dual<2> pressure = (1.0F - saturate(hole * safe_div(1.0F, cavity))) * tooling;
-        const auto tooled = [&] {
-            const float width = metal::max(grain, finest_relief);
-            const float breadth = width / mortar.aggregate.packing.volume;
-            const Dual<2> x = plane_axis(held.site, float2(1.0F, 0.0F)) / breadth;
-            const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) / breadth;
-            const auto path = placed(Dual_vector<3, 2>{{{x, y, held.edge / width}}});
-            return positive_part(gradient_noise(branch(seed, 3U))(path)) * pressure * (1.0F - pressure) * (mortar.exposure.recess * mortar.aggregate.packing.volume);
+        const auto strip = [&]() __attribute__((always_inline)) {
+            return covered(held, mixed(bed, {.pressed = tooling, .openness = 1.0F, .standing = 0.0F}), cover).with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, held.gap_depth);
         };
-        const Dual<2> drag = pressure.value * mortar.exposure.recess * mortar.aggregate.packing.volume * grain > 0.0F ? tooled() : Dual<2>();
-        const Surface_state filling = mixed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).raised(-drag);
-        const float room = metal::abs(held.gap_depth) - joint.recess;
-        const Dual<2> left = room > 0.0F && cavity >= room && grain > 0.0F ? 1.0F - smoothstep(metal::max(room - grain, 0.0F), room, hole) : Dual<2>(1.0F);
-        return pointed(face, filling, joint, left);
-    };
-    const auto laid_over = [&]() __attribute__((always_inline)) {
+        const auto smeared = [&]() __attribute__((always_inline)) {
+            const Dual<2> thickness = positive_part(rough(held.site, 2.0F * reach, hurst, seed) - bare + margin / reach);
+            const Dual<2> share = -expm1(thickness * -farthest_deviation) * smootherstep(saturate(1.0F + margin / reach));
+            const Dual<2> film = saturate(thickness) * metal::max(mortar.matrix.skin.thickness, mortar.exposure.recess);
+            const auto paste = mortar.matrix.body.surface();
+            const auto fines = recolored(paste, paste.base.rgb * tone);
+            return held.with<&Surface_state::surface>(phase_mixed(held.surface, fines, share.value)).raised(film * share);
+        };
+        const auto worked = [&](const Surface_state& face) __attribute__((always_inline)) {
+            const auto fallen = [&] {
+                const Dual<2> detached = parting > 0.0F ? smootherstep(saturate(held.edge * (1.0F / parting))) : Dual<2>(1.0F);
+                const float span = crumble / patch_distance;
+                const float radius = 0.5F * (grain > 0.0F ? metal::min(grain, cavity) : cavity);
+                const float relief = safe_div(radius, change_across(radius, span, hurst));
+                const Dual<2> loose = rough(held.site, span, hurst, branch(seed, 1U), metal::max(grain, finest_relief)) + normal_quantile(missing);
+                return detached * min(positive_part(loose) * relief, cavity);
+            };
+            const Dual<2> hole = missing * crumble * cavity > 0.0F ? fallen() : Dual<2>();
+            const Surface_state recessed = bed.raised(-(hole + shrunk(held)));
+            const Dual<2> pressure = (1.0F - saturate(hole * safe_div(1.0F, cavity))) * tooling;
+            const auto tooled = [&] {
+                const float width = metal::max(grain, finest_relief);
+                const float breadth = width / packing.volume;
+                const auto plane = in_plane(held.site);
+                const auto path = placed(Dual_vector<3, 2>{{{plane[0] / breadth, plane[1] / breadth, held.edge / width}}});
+                return positive_part(gradient_noise(branch(seed, 3U))(path)) * pressure * (1.0F - pressure) * (mortar.exposure.recess * packing.volume);
+            };
+            const Dual<2> drag = pressure.value * mortar.exposure.recess * packing.volume * grain > 0.0F ? tooled() : Dual<2>();
+            const Surface_state filling = mixed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).raised(-drag);
+            const float room = metal::abs(held.gap_depth) - joint.recess;
+            const Dual<2> left = room > 0.0F && cavity >= room && grain > 0.0F ? 1.0F - smoothstep(metal::max(room - grain, 0.0F), room, hole) : Dual<2>(1.0F);
+            return pointed(face, filling, joint, left);
+        };
         const Surface_state face = beside ? smeared() : held;
-        return filled ? worked(face) : face.with<&Surface_state::gap_depth>(0.0F);
+        return ribbon != 0U ? strip() : filled ? worked(face) : face.with<&Surface_state::gap_depth>(0.0F);
     };
-    const auto ribboned = [&]() __attribute__((always_inline)) {
-        const Dual<2> cover = shape_coverage((abs(joint.line.across(held)) - 1.0F) * (0.5F * joint.line.width)) * (1.0F - held.surroundings.pierced(joint.line.rise));
-        const Surface_state strip = mixed(bed.with<&Surface_state::constituent>(held.constituent + 1U), {.pressed = tooling, .openness = 1.0F, .standing = 0.0F});
-        return cover.value > 0.0F ? covered(held, strip, cover).with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, held.gap_depth) : held;
-    };
-    const bool jointed = metal::isfinite(held.bed.value) && !runs_through(held);
-    const bool points = (named == 0U || named == held.unit.joint) && (ribbon == 0U || joint.line.width > 0.0F);
     const bool touches = lot == 0U || lot == held.unit.own.lot || lot == held.unit.neighbor.lot;
-    return !jointed || !touches ? held : ribbon != 0U ? points ? ribboned() : held : bonded(held, points ? laid_over() : held);
+    const bool jointed = touches && metal::isfinite(held.bed.value) && !runs_through(held);
+    const bool points = jointed && (named == 0U || named == held.unit.joint) && (ribbon == 0U || joint.line.width > 0.0F);
+    const auto strip = [&] { return shape_coverage((abs(joint.line.across(held)) - 1.0F) * (0.5F * joint.line.width)) * (1.0F - held.surroundings.pierced(joint.line.rise)); };
+    const Dual<2> cover = points && ribbon != 0U ? strip() : Dual<2>(1.0F);
+    const Surface_state wall = points && cover.value > 0.0F ? laid_over(cover) : held;
+    return jointed && ribbon == 0U ? bonded(held, wall) : wall;
 }
 
 #endif

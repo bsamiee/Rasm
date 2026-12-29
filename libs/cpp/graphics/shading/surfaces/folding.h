@@ -10,6 +10,7 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "location.h"
 #endif
 
@@ -104,6 +105,13 @@ struct Creased_sheet {
 
 // --- [FOLDS]
 
+static inline auto crease_marks(const float distance, const float zone, const float crossing, const float pixel, const float severity, const float wear) -> float2 {
+    const float2 widths(metal::length(float2(zone, pixel)), metal::length(float2(crossing, pixel)));
+    const float2 scaled = metal::min(float2(distance) / widths, 16.0F);
+    const float2 faded = severity * metal::exp(-0.5F * scaled * scaled);
+    return float2(wear * faded.x * zone / widths.x, faded.y);
+}
+
 [[gnu::always_inline]] static inline auto creased(const thread Creased_sheet& sheet, const shading_sheet_crease crease, const shading_sheet_stiffness stiffness, const Dual<2> strayed = 0.0F)
     -> Creased_sheet {
     constexpr float finest = 1.0e-7F;
@@ -145,10 +153,8 @@ struct Creased_sheet {
     const float distance = metal::abs(beside.value);
     const float taken = 0.25F * reach.value * (steady * (1.0F - safe_div(2.0F * distance, pitch)) - crest.value * climb);
     const float drawn = metal::copysign(taken * tilt * tilt * facing.value * facing.value * seen, beside.value);
-    const float zone = 0.5F * M_SQRT1_2_F * crease.band / metal::sqrt(M_LN2_F);
-    const float spread = metal::length(float2(zone, pixel));
-    const auto fading = [&](const float width) { return kept.value * metal::exp(-0.5F * metal::pow(distance / width, 2.0F)); };
-    const Creased_sheet pressed = sheet.worn(crease.wear * fading(spread) * zone / spread, fading(metal::length(float2(stiffness.crossing, pixel))));
+    const float2 marks = crease_marks(distance, 0.5F * M_SQRT1_2_F * crease.band / metal::sqrt(M_LN2_F), stiffness.crossing, pixel, kept.value, crease.wear);
+    const Creased_sheet pressed = sheet.worn(marks.x, marks.y);
     const auto turned_over = [&]() __attribute__((always_inline)) {
         const Dual<2> moved = pitch > 0.0F ? 0.5F * pitch + (apart - half_pitch) * side - offset : apart - offset;
         const Dual<2> face = beside * side / length(beside, Dual<2>(stiffness.crossing));
@@ -211,7 +217,7 @@ static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2,
     constexpr float border = 0.35F;
     const Steps<shading_sheet_crushings_limit> steps(crushing.count);
     const float2 here = sheet.flat.value();
-    const float pixel = Surface_location::of(Dual_vector<3, 2>{{{sheet.flat[0], sheet.flat[1], Dual<2>()}}}).footprint();
+    const float pixel = footprint_width(metal::transpose(metal::float2x2(sheet.flat[0].slope, sheet.flat[1].slope)));
     const auto triangles = [&](const float span, const float angle) { return repeating(metal::float2x2(bearing(angle) * span, bearing(angle + sixty) * span), period.length); };
 
     const auto battered = [&]() __attribute__((always_inline)) -> Creased_sheet {
@@ -243,23 +249,20 @@ static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2,
                     return smoothstep(-border, border, standard.without_unresolved_variance() + normal_quantile(reached));
                 };
                 const Dual<2> share = (reached < 1.0F ? patches() : Dual<2>(1.0F)) * seen;
-                const float zone = metal::length(float2(crushing.width, stiffness.thickness));
-                const float blurred = metal::length(float2(zone, pixel));
                 const Dual<2> aside = from.without_unresolved_variance() * safe_div(1.0F, steepness);
                 const float away = steepness > 0.0F ? metal::abs(aside.value) : INFINITY;
-                const float severity = share.value * -expm1(-metal::pow(safe_div(steepness, crushing.slope), 2.0F));
-                const auto fading = [&](const float width) { return severity * metal::exp(-0.5F * metal::pow(metal::min(away / width, 16.0F), 2.0F)); };
-                const float beside = fading(metal::length(float2(stiffness.crossing, pixel)));
+                const float ratio = safe_div(steepness, crushing.slope);
+                const float severity = share.value * -expm1(-ratio * ratio);
+                const float2 marks = crease_marks(away, metal::length(float2(crushing.width, stiffness.thickness)), stiffness.crossing, pixel, severity, crushing.wear);
                 const float side = draw.w < 0.5F ? -1.0F : 1.0F;
-                const Creased_sheet ridged = with<&Creased_sheet::height, &Creased_sheet::strain, &Creased_sheet::beside>(
-                    held, held.height + (crest * side - from) * share, 1.0F - (1.0F - held.strain) * (1.0F - crushing.wear * fading(blurred) * zone / blurred), metal::max(held.beside, beside));
+                const Creased_sheet ridged = with<&Creased_sheet::height>(held.worn(marks.x, marks.y), held.height + (crest * side - from) * share);
                 const auto followed = [&]() __attribute__((always_inline)) -> Nearest_crease {
                     const auto normal = gradient(aside);
                     const auto foot = place - normal * safe_div(aside, length_squared(normal));
                     const Dual<2> run = dot(foot, bearing(math_tau * draw.x)) * M_SQRT2_F;
                     return {aside, run, severity, -side * steepness * share.value, crushing.wear, field};
                 };
-                return beside > held.beside ? with<&Creased_sheet::nearest>(ridged, followed()) : ridged;
+                return marks.y > held.beside ? with<&Creased_sheet::nearest>(ridged, followed()) : ridged;
             };
             const Creased_sheet next = seen > 0.0F ? mirrored() : held;
             return with<&Creased_sheet::height>(next, next.height + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 2.0F * grade * grade * reached * (1.0F - seen * seen)));

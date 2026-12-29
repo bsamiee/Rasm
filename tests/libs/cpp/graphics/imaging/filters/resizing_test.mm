@@ -19,13 +19,12 @@ TEST_CASE("An area mean weighs each texel by the share it covers, of a row as wi
     const auto [width, cells] = GENERATE(table<std::uint32_t, std::uint32_t>({{5U, 2U}, {16'384U, 1U}}));
     CAPTURE(width, cells);
     const auto texel = [width](std::uint32_t x) { return std::array{static_cast<float>(x % 7U), 0.25F, 0.0F, x + 1U == width ? 0.0F : 1.0F}; };
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{cells, 1U};
+    test::metal::with_stage(cells, 1U, [&](const test::metal::Operation_stage& stage) {
         const auto actual = stage.picture(imaging_resizing_plan,
             imaging_resizing{.columns = width, .rows = 1U},
             imaging_resizing_role_resized,
             {{.role = imaging_resizing_role_picture, .object = stage.plane({.width = width, .height = 1U}, [&](std::uint32_t x, std::uint32_t) { return texel(x); })}});
-        std::ranges::for_each(std::views::indices(cells), [&](std::uint32_t cell) {
+        stage.each_pixel(actual, [&](std::uint32_t cell, std::uint32_t, const std::array<float, 4>& pixel) {
             CAPTURE(cell);
             const auto span = static_cast<double>(width) / cells;
             const auto first = span * static_cast<double>(cell);
@@ -34,9 +33,9 @@ TEST_CASE("An area mean weighs each texel by the share it covers, of a row as wi
                 std::ranges::transform(held, texel(x), held.begin(), [share](double sum, float lane) { return sum + share * double{lane}; });
                 return held;
             });
-            CHECK_THAT(actual[cell], Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 1e-6, .relative = 1e-5}));
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 1e-6, .relative = 1e-5}));
         });
-    }
+    });
 }
 
 }

@@ -11,7 +11,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <utility>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/parameter.h"
@@ -31,7 +30,6 @@ namespace graphics::effects {
 namespace {
 
 using scheduling::buffer;
-using scheduling::chain_of;
 using scheduling::every;
 using scheduling::includes;
 using scheduling::Plan;
@@ -80,26 +78,23 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
     constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - effect_population_role_followed;
     const auto& [emission, fields, marks] = asked;
     const auto deep = shading::Strata{emission.population.elements}.count() + 1U;
-    const auto header = scheduling::fields_of(fields).header;
+    const auto chain = scheduling::fields_of(fields);
     const bool emits = request.wanted == 0U || includes(request.wanted, effect_population_role_elements) || includes(request.wanted, effect_population_role_marks);
     const auto accepted = every(within_limits(asked, emission.tile, emission.clearance, emission.contact),
         within("emission.tiles", emission.tiles, 1.0, std::floor(std::sqrt(most / deep))),
-        within("fields", header.pictures, 0.0, most_pictures),
+        within("fields", chain.header.pictures, 0.0, most_pictures),
         within("emission.capacity", emission.capacity, emits ? 1.0 : 0.0, most));
     return accepted.and_then([&] { return costs(emission); }).transform([&](const Population_costs& weights) {
         Plan plan{request, effect_population_role_elements};
         const auto threads = emission.tiles * emission.tiles * deep;
         const auto content = scheduling::counts(threads);
-        scheduling::Reads driven;
-        driven.records.emplace_back(emission);
-        auto chain = chain_of(fields);
+        scheduling::Reads driven{.records = {Record{emission}, Record{chain}}};
         const auto followed = [&] {
-            driven.constants = {chain.form, chain.kinds};
-            driven.handles = chain.handles(plan, effect_population_role_followed, driven.records.size());
+            driven.constants = {chain.form(), chain.kinds()};
+            driven.handles = chain.handles(plan, effect_population_role_followed, 1U);
             return std::array{"population_count", "population_emit", "population_part"};
         };
-        const auto [count_sites, emit_sites, part_sites] = header.steps > 0U ? followed() : std::array{"population_count_plain", "population_emit_plain", "population_part_plain"};
-        driven.records.emplace_back().bytes = std::move(chain.bytes);
+        const auto [count_sites, emit_sites, part_sites] = chain.header.steps > 0U ? followed() : std::array{"population_count_plain", "population_emit_plain", "population_part_plain"};
         const auto over = [&](const char* function) {
             return scheduling_pass{.function = function, .grid = {emission.tiles, emission.tiles, deep}, .cut = scheduling_axis_flags_all, .weight = weights.tile};
         };
@@ -201,9 +196,7 @@ auto planned(const effect_population_relaxation& relaxation, const scheduling_re
 
 // --- [INTERFACE]
 
-extern "C" auto effect_population_plan(const effect_population* population, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*population, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_population, effect_population, population)
 
 extern "C" auto effect_population_layer_fits(const effect_population_layer* layer, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
     return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] {
@@ -235,14 +228,8 @@ extern "C" auto effect_population_layer_reach(const effect_population_layer* lay
     return graphics::shading::stands(elements) ? std::ceil(side * reach()) + 1.0F : 0.0F;
 }
 
-extern "C" auto effect_population_layer_plan(const effect_population_layer_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_population_layer, effect_population_layer_scene, scene)
 
-extern "C" auto effect_population_sites_plan(const effect_population_relaxation* relaxation, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*relaxation, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_population_sites, effect_population_relaxation, relaxation)
 
 }

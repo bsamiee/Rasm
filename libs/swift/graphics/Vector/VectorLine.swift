@@ -95,13 +95,10 @@ extension VectorLine {
     private func joints(_ stations: [(point: Point, distance: Float)]) -> [vector_joint] {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
-        let response = tint ?? FieldResponse()
-        let knots = response.knots.sorted { a, b in a.at < b.at }.map { knot in field_knot(at: knot.at, value: knot.value) }
-        let rows = unsafe field_knot_rows(first: arena.list(knots).map { first in unsafe UnsafePointer(first) }, count: UInt32(knots.count), offset: 0)
-        let ramp = unsafe field_response(knots: rows, blend: response.blend, measure: response.measure)
+        let ramp = unsafe tint.map { response in unsafe response.record(in: arena) }
         return stations.map { station in
             let point = station.point
-            let color = unsafe field_response_at(ramp, point.values)
+            let color = unsafe ramp.map { ramp in unsafe field_response_at(ramp, point.values) } ?? point.values
             return vector_joint(position: packed_float3(x: point.place.x, y: point.place.y, z: 0), width: point.width, values: color)
         }
     }

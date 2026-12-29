@@ -7,6 +7,7 @@ from functools import cache
 from importlib import import_module
 from itertools import count
 import math
+from queue import SimpleQueue
 import sys
 from types import ModuleType
 from typing import Final, Protocol, Self
@@ -35,6 +36,17 @@ class _Object(Protocol):
     def __getattr__(self, selector: str, /) -> "Callable[[*tuple[object, ...]], _Object]": ...
     def __index__(self) -> int: ...
     def __iter__(self) -> "Iterator[_Object]": ...
+    def newCommandAllocator(self) -> "_Object | None": ...
+    def newCommandBuffer(self) -> "_Object | None": ...
+    def newBufferWithBytes_length_options_(self, data: object, length: int, options: int, /) -> "_Object | None": ...
+    def newBufferWithLength_options_(self, length: int, options: int, /) -> "_Object | None": ...
+    def newTextureWithDescriptor_(self, descriptor: "_Object", /) -> "_Object | None": ...
+    def newResidencySetWithDescriptor_error_(self, descriptor: "_Object", error: None, /) -> "tuple[_Object | None, _Object | None]": ...
+    def computeCommandEncoder(self) -> "_Object | None": ...
+    def error(self) -> "_Object | None": ...
+    def parentTexture(self) -> "_Object | None": ...
+    def buffer(self) -> "_Object | None": ...
+    def heap(self) -> "_Object | None": ...
 
 
 class Texture(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True):
@@ -101,7 +113,6 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     pool: Callable[[], AbstractContextManager[object]]
     device: _Object
     commands: _Object
-    copies: _Object
     formats: Mapping[int, tuple[type[Scalar], int]]
     room: Callable[[int | None, int], int] | None
 
@@ -121,8 +132,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         except ImportError as error:
             return Error(Fault.of(Reason.UNMET, "this Python", error, member="rasm-bindings[metal]") if sys.platform == "darwin" else absent)
         device = metal.MTLCreateSystemDefaultDevice()
-        commands = None if device is None else device.newMTL4CommandQueue()
-        if commands is None:
+        if device is None or not device.supportsFamily_(metal.MTLGPUFamilyMetal4) or (commands := device.newMTL4CommandQueue()) is None:
             return Error(absent)
         kinds: tuple[tuple[str, type[Scalar]], ...] = (("8Unorm", numpy.uint8), ("16Float", numpy.float16), ("32Float", numpy.float32), ("32Uint", numpy.uint32))
         formats = {getattr(metal, f"MTLPixelFormat{order}{name}"): (scalar, len(order)) for name, scalar in kinds for order in ("R", "RG", "RGBA")}
@@ -136,7 +146,6 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 pool=objc.autorelease_pool,
                 device=device,
                 commands=commands,
-                copies=device.newCommandQueue(),
                 formats=formats,
                 room=room,
             )
@@ -189,7 +198,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Copies an array of any kind into a buffer, a fault where memory ran out."""
         rows = numpy.ascontiguousarray(values)
         with self.pool():
-            held: _Object | None = self.device.newBufferWithBytes_length_options_(rows, rows.nbytes, self.metal.MTLResourceStorageModeShared)
+            held = self.device.newBufferWithBytes_length_options_(rows, rows.nbytes, self.metal.MTLResourceStorageModeShared)
         if held is None:
             return Error(Fault.of(NativeReason.OUT_OF_MEMORY, f"buffer of {rows.nbytes} bytes"))
         return Ok(self._rows(self.address_of(held), held, held, rows.dtype))
@@ -199,18 +208,19 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         *sides, lanes = shape
         return self._made((*sides, 4 if lanes == 3 else lanes), numpy.dtype(scalar), None)
 
-    def texture(self, address: int, /, *, keeper: object | None = None) -> Outcome[Texture]:
+    def texture(self, address: int, /, *, keeper: object | None = None, pages: int | None = None) -> Outcome[Texture]:
         """Reads what a library wrote at an address.
 
         Args:
             address: Texture a library handed over.
             keeper: Object that owns the texture, held while the result lives. Without one the caller owns it, and it is released with the result.
+            pages: Address of the placement heap backing a sparse texture.
 
         Returns:
             Texture, or an `OUTSIDE` fault for a format of packed bits.
         """
         held = self._object(address, keeper)
-        return self._texture(held, (held, keeper))
+        return self._texture(held, (held, keeper), pages=pages)
 
     def buffer(self, address: int, kind: "numpy.dtype[numpy.generic[object]]", /, *, keeper: object) -> Buffer:
         """Reads rows of a kind a library wrote at an address, whose owner `keeper` holds them while the result lives."""
@@ -234,16 +244,17 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         if code is None:
             return Error(Fault.of(Reason.OUTSIDE, "texture", f"{lanes} lanes of {scalar}", member="1, 2 or 4 lanes of uint8, float16, float32 or uint32"))
         with self.pool():
-            descriptor = self.metal.MTLTextureDescriptor.alloc().init()
-            descriptor.setTextureType_(self.metal.MTLTextureType3D if solid else self.metal.MTLTextureType2DArray if layered else self.metal.MTLTextureType2D)
+            descriptor = self.metal.MTLTextureDescriptor.new()
             descriptor.setPixelFormat_(code)
             descriptor.setWidth_(columns)
             descriptor.setHeight_(rows)
-            descriptor.setDepth_(depth)
-            descriptor.setArrayLength_(layers)
+            if solid or layered:
+                descriptor.setTextureType_(self.metal.MTLTextureType3D if solid else self.metal.MTLTextureType2DArray)
+                descriptor.setDepth_(depth)
+                descriptor.setArrayLength_(layers)
             descriptor.setStorageMode_(self.metal.MTLStorageModeShared)
             descriptor.setUsage_(self.metal.MTLTextureUsageShaderRead | self.metal.MTLTextureUsageShaderWrite | (0 if solid else self.metal.MTLTextureUsageRenderTarget))
-            texture: _Object | None = self.device.newTextureWithDescriptor_(descriptor)
+            texture = self.device.newTextureWithDescriptor_(descriptor)
             if texture is None:
                 return Error(Fault.of(NativeReason.OUT_OF_MEMORY, f"texture of {' x '.join(map(str, shape))}"))
             region = self.metal.MTLRegionMake3D(0, 0, 0, columns, rows, depth)
@@ -257,40 +268,90 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def copy(encoder: _Object, target: _Object, /) -> object:
             return encoder.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size_(held, 0, target, 0, size)
 
-        return Buffer(native=address, backing=backing, read=lambda: numpy.frombuffer(self._copied(size, copy), kind))
+        def read() -> "NDArray[numpy.generic[object]]":
+            if not size:
+                return numpy.empty(0, kind)
+            data = bytearray(held.contents().as_buffer(size)) if int(held.storageMode()) == self.metal.MTLStorageModeShared else self._copied(size, held, backing, copy)
+            return numpy.frombuffer(data, kind)
 
-    def _texture(self, texture: _Object, backing: object, /, *, version: int = 0) -> Outcome[Texture]:
-        kind, code, layers, depth, rows, columns = (int(held()) for held in (texture.textureType, texture.pixelFormat, texture.arrayLength, texture.depth, texture.height, texture.width))
+        return Buffer(native=address, backing=backing, read=read)
+
+    def _texture(self, texture: _Object, backing: object, /, *, version: int = 0, pages: int | None = None) -> Outcome[Texture]:
+        kind, code, storage, layers, depth, rows, columns = (
+            int(held()) for held in (texture.textureType, texture.pixelFormat, texture.storageMode, texture.arrayLength, texture.depth, texture.height, texture.width)
+        )
         found = self.formats.get(code)
         if found is None:
             return Error(Fault.of(Reason.OUTSIDE, "texture", code, member="a pixel format of whole lanes"))
         scalar, lanes = found
-        layered = kind == self.metal.MTLTextureType2DArray
-        shape = (*((layers * depth,) if layered or kind == self.metal.MTLTextureType3D else ()), rows, columns, lanes)
+        solid, layered = kind == self.metal.MTLTextureType3D, kind == self.metal.MTLTextureType2DArray
+        shape = (*((layers * depth,) if layered or solid else ()), rows, columns, lanes)
         row = columns * lanes * numpy.dtype(scalar).itemsize
-        origin, extent = self.metal.MTLOriginMake(0, 0, 0), self.metal.MTLSizeMake(columns, rows, depth)
-
-        def copy(encoder: _Object, target: _Object, /) -> None:
-            for layer in range(layers):
-                encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_(
-                    texture, layer, 0, origin, extent, target, layer * row * rows, row, row * rows
-                )
+        plane = row * rows
 
         def read() -> Pixels:
-            return numpy.frombuffer(self._copied(row * rows * layers * depth, copy), scalar).reshape(shape)
+            region = self.metal.MTLRegionMake3D(0, 0, 0, columns, rows, depth)
+            if storage == self.metal.MTLStorageModeShared:
+                pixels: Pixels = numpy.empty(shape, scalar)
+                for layer, picture in enumerate(pixels.reshape(layers, depth, rows, columns, lanes)):
+                    texture.getBytes_bytesPerRow_bytesPerImage_fromRegion_mipmapLevel_slice_(picture, row, plane if solid else 0, region, 0, layer)
+                return pixels
+
+            def copy(encoder: _Object, target: _Object, /) -> None:
+                for layer in range(layers):
+                    encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_(
+                        texture, layer, 0, region.origin, region.size, target, layer * plane, row, plane
+                    )
+
+            root = texture
+            while (parent := root.parentTexture()) is not None:
+                root = parent
+            buffer = root.buffer()
+            source = root if buffer is None else buffer
+            data = self._copied(plane * layers * depth, source, backing, copy, *((texture,) if source is not texture else ()), *((self.object_at(pages),) if pages is not None else ()))
+            return numpy.frombuffer(data, scalar).reshape(shape)
 
         return Ok(Texture(native=self.address_of(texture), backing=backing, shape=shape, layered=layered, version=version, read=read))
 
-    def _copied(self, size: int, copy: Callable[[_Object, _Object], object], /) -> bytearray:
-        """Copies memory of the GPU a library keeps to itself, on a queue of its own as every library has finished when its call returns."""
+    def _copied(self, size: int, source: _Object, backing: object, copy: Callable[[_Object, _Object], object], /, *additional: _Object) -> bytearray:
+        """Copies private GPU storage into a shared buffer on the Metal 4 queue."""
         with self.pool():
             target = self.device.newBufferWithLength_options_(size, self.metal.MTLResourceStorageModeShared)
-            commands = self.copies.commandBuffer()
-            encoder = commands.blitCommandEncoder()
-            copy(encoder, target)
-            encoder.endEncoding()
-            commands.commit()
-            commands.waitUntilCompleted()
+            allocator = self.device.newCommandAllocator()
+            commands = self.device.newCommandBuffer()
+            options = self.metal.MTL4CommitOptions.alloc().init()
+            resident, residency_error = self.device.newResidencySetWithDescriptor_error_(self.metal.MTLResidencySetDescriptor.alloc().init(), None)
+            if target is None or allocator is None or commands is None or resident is None or options is None:
+                raise RuntimeError("Metal 4 readback allocation failed" if residency_error is None else str(residency_error.localizedDescription()))
+            heap = source.heap()
+            allocations = (target, source if heap is None else heap, *additional)
+            resident.addAllocations_count_(allocations, len(allocations))
+            resident.commit()
+            commands.beginCommandBufferWithAllocator_(allocator)
+            commands.useResidencySet_(resident)
+            encoder = commands.computeCommandEncoder()
+            if encoder is None:
+                commands.endCommandBuffer()
+                raise RuntimeError("Metal 4 compute encoder unavailable")
+            try:
+                visibility = self.metal.MTL4VisibilityOptionDevice | self.metal.MTL4VisibilityOptionResourceAlias
+                encoder.barrierAfterQueueStages_beforeStages_visibilityOptions_(self.metal.MTLStageAll, self.metal.MTLStageBlit, visibility)
+                copy(encoder, target)
+            finally:
+                encoder.endEncoding()
+                commands.endCommandBuffer()
+            done = SimpleQueue[_Object]()
+            lease = [self, allocator, commands, resident, backing, allocations]
+
+            def finished(feedback: _Object, /) -> None:
+                done.put(feedback)
+                lease.clear()
+
+            options.addFeedbackHandler_(finished)
+            self.commands.commit_count_options_((commands,), 1, options)
+            error = done.get().error()
+            if error is not None:
+                raise RuntimeError(str(error.localizedDescription()))
             return bytearray(target.contents().as_buffer(size))
 
 

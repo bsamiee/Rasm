@@ -87,10 +87,8 @@ public sealed class OpenImageDenoiseTests(DenoisingHost host) : IClassFixture<De
         PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
         Vector4 lit = new(2f, 0.5f, 0.25f, 1f);
         Vector4 shaded = new(0.125f, 1.5f, 0.25f, 0.5f);
-        Picture first = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => lit), extent),
-            new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
-        Picture second = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => shaded), extent),
-            new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
+        Picture Denoised(Vector4 color) => new Picture.Denoised(extent.Solid(color), new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
+        (Picture first, Picture second) = (Denoised(lit), Denoised(shaded));
         CancellationToken token = TestContext.Current.CancellationToken;
 
         PixelFrame[] frames = await Fixtures.TogetherAsync(

@@ -9,16 +9,10 @@ enum ComputeCommand: Sendable {
     case dispatch(any MTLComputePipelineState, ReflectedArguments, grid: Pass.Grid, group: MTLSize, indirect: PassResourceUsage?)
     case transfer(Transfer, [PassResourceUsage])
 
-    func table(in graph: inout PassGraph) throws(RenderingError) -> (any MTL4ArgumentTable)? {
-        switch self {
-        case .dispatch(_, let arguments, _, _, _): try arguments.makeTable(in: &graph)
-        case .transfer: nil
-        }
-    }
-
-    func encode(table: (any MTL4ArgumentTable)?, into scope: inout ComputePassScope) throws(RenderingError) {
+    func encode(into scope: inout ComputePassScope, in frame: inout FrameSlot) throws(RenderingError) {
         switch self {
         case .dispatch(let pipeline, let arguments, let grid, let group, let indirect):
+            let table = try arguments.table(in: &frame, residency: &scope.recording.residency)
             try scope.record(accessing: arguments.usages + [indirect].compactMap(\.self)) { scope in
                 scope.setComputePipelineState(pipeline)
                 scope.setArgumentTable(table)
@@ -40,15 +34,16 @@ struct RenderCommand: Sendable {
     let state: RenderState
     let invocation: Pass.RenderCommand.Invocation
     let groups: (mesh: MTLSize, object: MTLSize)
-    let arguments: [(stage: Pass.RenderCommand.Stage, bindings: ReflectedArguments)]
+    let arguments: [(stage: MTLRenderStages, bindings: ReflectedArguments)]
     let usages: [PassResourceUsage]
 
-    func tables(in graph: inout PassGraph) throws(RenderingError) -> [(any MTL4ArgumentTable)?] { try arguments.map { argument throws(RenderingError) in try argument.bindings.makeTable(in: &graph) } }
-
-    func encode(tables: [(any MTL4ArgumentTable)?], extent: SIMD2<Int>, into scope: inout RenderPassScope) throws(RenderingError) {
+    func encode(extent: SIMD2<Int>, into scope: inout RenderPassScope, in frame: inout FrameSlot) throws(RenderingError) {
         scope.setRenderPipelineState(pipeline)
         scope.configure(state, extent: extent)
-        zip(arguments, tables).forEach { argument, table in scope.setArgumentTable(table, atStages: argument.stage.stages.table) }
+        try arguments.encodeEach { stage, bindings throws(RenderingError) in
+            let table = try bindings.table(in: &frame, residency: &scope.recording.residency)
+            scope.setArgumentTable(table, atStages: stage)
+        }
         try scope.prepareDraw(usages)
         switch invocation {
         case .draw(let draw): draw.encode(in: scope.encoder)
@@ -137,14 +132,12 @@ struct PreparedPass: Sendable {
     // --- [ENCODING]
 
     static func encode(_ passes: [Self], into graph: inout PassGraph, label: String?) throws(RenderingError) {
-        _ = try passes.chunked { first, second in first.command != nil && second.command != nil }.map { passes throws(RenderingError) in
-            let commands = passes.compactMap(\.command)
+        try passes.lazy.chunked { first, second in first.command != nil && second.command != nil }.encodeEach { passes throws(RenderingError) in
             switch passes.first?.body {
             case .encoded(let encode)?: try encode(&graph)
             case .command?, nil:
-                let tables = try commands.map { command throws(RenderingError) in try command.table(in: &graph) }
-                try graph.computePass(label: label ?? passes.first?.label) { scope throws(RenderingError) in
-                    _ = try zip(commands, tables).map { command, table throws(RenderingError) in try command.encode(table: table, into: &scope) }
+                try graph.computePass(label: label ?? passes.first?.label, usages: []) { scope, frame throws(RenderingError) in
+                    try passes.encodeEach { pass throws(RenderingError) in try pass.command?.encode(into: &scope, in: &frame) }
                 }
             }
         }
@@ -166,11 +159,10 @@ struct PreparedPass: Sendable {
             let attempts = commands.map { command in Result { () throws(RenderingError) in try RenderCommand(command, attachments: attachments, device: device, load: load) } }
             let prepared = try attempts.map { attempt throws(RenderingError) in try attempt.get() }
             self.init(render.label, filling: attachments.usages.first?.resource as? any MTLTexture, weight: pass.weight) { graph throws(RenderingError) in
-                let tables = try prepared.map { command throws(RenderingError) in try command.tables(in: &graph) }
                 try render.descriptor.withLock { descriptor throws(RenderingError) in
                     descriptor.imageblockSampleLength = prepared.reduce(descriptor.imageblockSampleLength) { length, command in max(length, command.pipeline.imageblockSampleLength) }
-                    try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages) { scope throws(RenderingError) in
-                        _ = try zip(prepared, tables).map { command, tables throws(RenderingError) in try command.encode(tables: tables, extent: attachments.extent, into: &scope) }
+                    try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages) { scope, frame throws(RenderingError) in
+                        try prepared.encodeEach { command throws(RenderingError) in try command.encode(extent: attachments.extent, into: &scope, in: &frame) }
                     }
                 }
             }
@@ -222,12 +214,11 @@ extension RenderCommand {
             case .tile: ((.one, .one), [])
             case .mesh(let grid, let mesh, let object): try grid.launch(on: pipeline, mesh: mesh, object: object)
             }
-        let reflected = try command.invocation.stages.map { stage throws(RenderingError) in (stage: stage, bindings: try pipeline.reflection.bindings { stage.bindings(in: $0) }) }
+        let reflected = try command.stageArguments.map { stage, arguments throws(RenderingError) in (stage: stage, arguments: arguments, bindings: try pipeline.reflection.bindings(stage.bindings)) }
         try command.sharedArguments.validate(in: reflected.flatMap(\.bindings), allowsSpare: command.allowsSpareArguments)
-        let arguments = try reflected.map { stage, bindings throws(RenderingError) in
-            let bound = try ReflectedArguments(
-                bindings, arguments: command.stageArguments[stage] ?? [:], stages: stage.stages.hazards, device: device, shared: command.sharedArguments, allowsSpare: command.allowsSpareArguments)
-            return (stage: stage, bindings: bound)
+        let arguments = try reflected.map { stage, arguments, bindings throws(RenderingError) in
+            let bound = try ReflectedArguments(bindings, arguments: arguments, stages: stage.hazards, device: device, shared: command.sharedArguments, allowsSpare: command.allowsSpareArguments)
+            return (stage: stage.table, bindings: bound)
         }
         let bound = arguments.flatMap(\.bindings.usages)
         try PassResourceUsage.validateTextureBindings(bound)
@@ -238,6 +229,17 @@ extension RenderCommand {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Sequence {
+    func encodeEach(_ encode: (Element) throws(RenderingError) -> Void) throws(RenderingError) {
+        try firstNonNil { element -> Result<Void, RenderingError>? in
+            do throws(RenderingError) {
+                try encode(element)
+                return nil
+            } catch { return .failure(error) }
+        }?.get()
+    }
+}
 
 private func library(_ source: Pass.Library?, holding function: String, _ load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) -> PipelineLibrary {
     let stated = try load(source)

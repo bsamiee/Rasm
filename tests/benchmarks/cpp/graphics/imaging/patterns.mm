@@ -1,13 +1,11 @@
 #include <benchmark/state.h>
 
-#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <functional>
-#include <ranges>
 #include <span>
-#include <string>
-#include <utility>
+#include <string_view>
 
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/shading/fields/noise.h"
@@ -66,9 +64,10 @@ auto matter(const benchmark::State& state, const imaging_noise_density& formed) 
 auto clouded(const benchmark::State& state, shading_noise_basis basis) -> Work { return matter(state, {.noise = noise_of(basis, state.range(2)), .contrast = 1.0F}); }
 
 auto wound(const benchmark::State& state) -> Work {
+    const auto noise = noise_of(shading_noise_basis_perlin, 4);
     return matter(state,
-        {.noise = noise_of(shading_noise_basis_perlin, 4),
-            .bend = noise_of(shading_noise_basis_perlin, 4),
+        {.noise = noise,
+            .bend = noise,
             .bend_reach = 0.25F,
             .vortex_radius = 0.9F,
             .vortex_twist = 1.2F,
@@ -84,9 +83,8 @@ auto wound(const benchmark::State& state) -> Work {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_patterns() -> void {
-    const auto frame = std::span{frames}.first(1U);
-    const auto add = [frame](const std::string& basis, shading_noise_basis code, std::span<const std::int64_t> octaves) {
-        register_plan("imaging/patterns/density/" + basis, std::bind_back(clouded, code), frame, Parameter{.name = "octaves", .values = octaves});
+    const auto add = [](std::string_view basis, shading_noise_basis code, std::span<const std::int64_t> octaves) static {
+        register_plan(std::format("imaging/patterns/density/{}", basis), std::bind_back(clouded, code), frame, Parameter{.name = "octaves", .values = octaves});
     };
     add("perlin", shading_noise_basis_perlin, octave_counts);
     add("voronoi", shading_noise_basis_voronoi, octave_counts);

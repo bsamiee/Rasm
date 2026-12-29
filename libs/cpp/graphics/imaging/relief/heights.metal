@@ -96,31 +96,28 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
 // --- [MEASURES]
 
 [[kernel]] void height_normals(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> heights [[texture(1)]],
-    metal::texture2d<float, metal::access::write> moments [[texture(2)]],
+    metal::texture2d<float, metal::access::write> moments [[texture(1)]],
+    metal::texture2d<float, metal::access::read> heights [[texture(2)]],
     metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     metal::texture2d<float, metal::access::read> spreads [[texture(4)]],
     metal::texture2d<float, metal::access::read> positions [[texture(5)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(6)]],
     metal::texture2d<float, metal::access::read> mesh_normals [[texture(7)]],
     metal::texture2d<float, metal::access::read> tangents [[texture(8)]],
+    constant uint& channel [[buffer(0)]],
     constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const bool measured = metal::is_null_texture(normals);
-    const uint2 extent = measured ? texture_extent(heights) : texture_extent(normals);
-    const float2 ratio = float2(extent) / float2(texture_extent(output));
-    const auto rising = [&](const uint2 at) { return float4(raster_up(float3(surface_slope(heights, domain, at), 0.0F)), float(present(heights.read(at).r))); };
-    const auto framed = [&](const uint2 at) {
-        const float4 point = positions.read(at);
-        const float4 frame = tangents.read(at);
-        const float3 normal = safe_normalize(mesh_normals.read(at).xyz);
+    const auto framed = [&](const float center) {
+        const float4 point = positions.read(pixel);
+        const float4 frame = tangents.read(pixel);
+        const float3 normal = safe_normalize(mesh_normals.read(pixel).xyz);
         const float3 along = safe_normalize(frame.xyz);
         const auto solved = [&] {
-            const Surface_location here = surface_steps(positions, charts, at);
-            const auto connected = same_chart(charts, at);
-            const float2 rise = height_slope([&](const int2 step) {
-                const uint2 near = uint2(int2(at) + step);
-                return metal::all(near < extent) && connected(near) && positions.read(near).w > 0.0F ? heights.read(near).r : NAN;
+            const Surface_location here = surface_steps(positions, charts, pixel);
+            const auto connected = same_chart(pixel, charts);
+            const float2 rise = height_slope(center, [&](const int2 step) {
+                const uint2 near = uint2(int2(pixel) + step);
+                return metal::all(near < texture_extent(heights)) && connected(near) && positions.read(near).w > 0.0F ? heights.read(near)[channel] : NAN;
             });
             const metal::float3x3 axes = graphics::shading::basis(normal, along);
             const float2 right = here.differential(axes[0]);
@@ -128,36 +125,54 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
             return float4(safe_div(float2(wedge(rise, up), wedge(right, rise)), float2(wedge(right, up))), 0.0F, metal::saturate(point.w));
         };
         const bool upright = present(frame) && frame.w != 0.0F && metal::length_squared(metal::cross(normal, along)) > FLT_EPSILON;
-        return upright && point.w > 0.0F && present(point) && present(heights.read(at).r) ? solved() : float4(0.0F);
+        return upright && point.w > 0.0F && present(point) ? solved() : float4(0.0F);
     };
-    const auto stated = [&](const uint2 at) {
-        const float4 normal = normals.read(at);
-        const float2 slope = normal_slope(normal.xyz);
-        return present(slope) ? float4(slope, 0.0F, normal.w) : float4(0.0F);
+    const auto from_heights = [&] {
+        const float center = heights.read(pixel)[channel];
+        const auto flat = [&] { return float4(raster_up(float3(surface_slope(heights, domain, pixel, center, channel), 0.0F)), 1.0F); };
+        const float4 slope = !present(center) ? float4(0.0F) : metal::is_null_texture(positions) ? flat() : framed(center);
+        return metal::float2x4(slope, float4(0.0F, 0.0F, 0.0F, 1.0F));
     };
-    const auto summed =
-        fold_footprint(Footprint(graphics::shading::sample_position(pixel) * ratio, ratio), extent, metal::float2x4(0.0F), [&](const uint2 at, const float share, const metal::float2x4 held) {
-            const float4 slope = !measured ? stated(at) : metal::is_null_texture(positions) ? rising(at) : framed(at);
+    const auto from_normals = [&] {
+        const uint2 extent = texture_extent(normals);
+        const float2 ratio = float2(extent) / float2(texture_extent(output));
+        const auto gather = [&](const uint2 at, const float share, const metal::float2x4 held) {
+            const float4 normal = normals.read(at);
+            const float2 slope = normal_slope(normal.xyz);
             const float3 spread = read_or(spreads, at, float4(0.0F)).xyz + slope.xxy * slope.xyy;
-            return held + share * slope.w * metal::float2x4(float4(slope.xyz, 1.0F), float4(spread, 0.0F));
-        });
-    const float covered = summed[0].w;
-    const float2 mean = safe_div(summed[0].xy, float2(covered));
-    const float3 variance = metal::max(safe_div(summed[1].xyz, float3(covered)) - mean.xxy * mean.xyy, float3(0.0F, -INFINITY, 0.0F));
-    output.write(float4(slope_normal(mean), metal::saturate(covered)), pixel);
-    write_bound(moments, float4(variance, 1.0F), pixel);
+            return present(slope) ? held + share * normal.w * metal::float2x4(float4(slope, 0.0F, 1.0F), float4(spread, 0.0F)) : held;
+        };
+        const auto summed = fold_footprint(Footprint(graphics::shading::sample_position(pixel) * ratio, ratio), extent, metal::float2x4(0.0F), gather);
+        const float covered = summed[0].w;
+        const float2 mean = safe_div(summed[0].xy, float2(covered));
+        const float3 variance = metal::max(safe_div(summed[1].xyz, float3(covered)) - mean.xxy * mean.xyy, float3(0.0F, -INFINITY, 0.0F));
+        return metal::float2x4(float4(mean, 0.0F, metal::saturate(covered)), float4(variance, 1.0F));
+    };
+    const auto found = metal::is_null_texture(normals) ? from_heights() : from_normals();
+    output.write(float4(slope_normal(found[0].xy), found[0].w), pixel);
+    write_bound(moments, found[1], pixel);
 }
 
-[[host_name("imaging_relief_curvature")]] [[kernel]] void relief_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    metal::texture2d<float, metal::access::read> positions [[texture(2)]],
-    metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
-    constant imaging_relief_curvature& settings [[buffer(0)]],
+[[kernel]] void imaging_relief_shape(metal::texture2d<float, metal::access::write> curvature [[texture(0)]],
+    metal::texture2d<float, metal::access::write> flow [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> heights [[texture(2)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(3)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(4)]],
+    constant imaging_relief_downslope& settings [[buffer(0)]],
     constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const imaging_relief_domain own = domain_at(domain, positions, charts, pixel);
-    const auto [convexity, axis] = principal_curvature(relief_dual(heights, own, graphics::shading::sample_position(pixel), settings.radius), own.texel_size);
-    output.write(float4(convexity, axis), pixel);
+    const auto surface = relief_dual(heights, own, graphics::shading::sample_position(pixel), settings.radius);
+    const auto shape = [&] {
+        const auto [convexity, axis] = principal_curvature(surface, own.texel_size);
+        return float4(convexity, axis);
+    };
+    const auto downhill = [&] {
+        const float2 pull = float2(settings.drift) - surface.slope / float2(own.texel_size);
+        return float4(safe_div(pull, float2(metal::length(pull) + settings.steepness)), 0.0F, 1.0F);
+    };
+    metal::is_null_texture(curvature) ? void() : curvature.write(shape(), pixel);
+    metal::is_null_texture(flow) ? void() : flow.write(downhill(), pixel);
 }
 
 [[kernel]] void relief_level(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -167,14 +182,23 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
     constant uint& channel [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(source);
-    const float2 ratio = float2(extent) / float2(texture_extent(output));
-    const float3 pool = fold_footprint(Footprint(graphics::shading::sample_position(pixel) * ratio, ratio), extent, float3(0.0F), [&](const uint2 at, const float share, const float3 held) {
-        const float height = source.read(at)[channel & 3U];
+    const uint2 target = texture_extent(output);
+    const auto selected = [&] {
+        const float height = source.read(pixel)[channel & 3U];
+        return present(height, metal::isfinite(height));
+    };
+    const auto gather = [&](const uint2 at, const float share, const float3 held) {
+        const float height = source.read(at).r;
         const float origin = held.x > 0.0F ? held.z : height;
         return present(height) ? float3(held.xy + share * read_or(shares, at, float4(1.0F)).r * float2(1.0F, height - origin), origin) : held;
-    });
-    output.write(float4(present(pool.z + pool.y / pool.x, pool.x > 0.0F), 0.0F, 0.0F, 1.0F), pixel);
-    write_bound(filled, float4(pool.x), pixel);
+    };
+    const auto reduced = [&] {
+        const float2 ratio = float2(extent) / float2(target);
+        const float3 pool = fold_footprint(Footprint(graphics::shading::sample_position(pixel) * ratio, ratio), extent, float3(0.0F), gather);
+        write_bound(filled, float4(pool.x), pixel);
+        return present(pool.z + pool.y / pool.x, pool.x > 0.0F);
+    };
+    output.write(float4(metal::all(extent == target) ? selected() : reduced(), 0.0F, 0.0F, 1.0F), pixel);
 }
 
 [[kernel]] void imaging_height_fill(metal::texture2d<float, metal::access::read_write> heights [[texture(0)]],
@@ -205,15 +229,17 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
     const Covered_sites covered{sites_stated ? sites : nullptr, texture_extent(normals)};
     const uint2 site = covered.nearest(pixel);
     const float2 found = normal_slope(raster_up(normals.read(site).xyz));
+    const auto alike = same_chart(site, charts);
     const auto squared = [](const uint2 from, const uint2 to) { return metal::length_squared(float2(int2(to) - int2(from))); };
+    const float limit = metal::max(2.0F, squared(pixel, site));
+    const bool held = covered.covers(pixel);
     const auto joint = [&](const int2 step) {
         const int2 near = texel_index(domain, int2(pixel) - step, covered.extent);
         const auto weighed = [&] {
             const uint2 before = uint2(near);
             const uint2 other = covered.nearest(before);
-            const bool alike = metal::is_null_texture(charts) || charts.read(site).x == charts.read(other).x;
-            const bool beside = squared(site, other) <= metal::max3(2.0F, squared(pixel, site), squared(before, other));
-            return !alike ? 0.0F : covered.covers(pixel) && covered.covers(before) ? 1.0F : beside ? borrowed : 0.0F;
+            const bool beside = squared(site, other) <= metal::max(limit, squared(before, other));
+            return float(alike(other)) * (held && covered.covers(before) ? 1.0F : borrowed * float(beside));
         };
         return metal::all(near >= 0) ? weighed() : 1.0F;
     };
@@ -242,7 +268,7 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
             const auto difference = [&] {
                 const Covered_texels far = Covered_texels::around(float2(row.texel) - 0.5F, covered.extent, [&](const uint2 at) { return covered.covers(at) && charts.read(at).x == second; });
                 const float gap = far.sum(heights).x / far.total() - heights.read(past).x;
-                return !present(gap) ? Border_height{} : first < second ? Border_height{first, second, gap, 1U} : Border_height{second, first, -gap, 1U};
+                return Border_height{metal::min(first, second), metal::max(first, second), first < second ? gap : -gap, uint(present(gap))};
             };
             return second != 0U && first != second ? difference() : Border_height{};
         };
@@ -268,28 +294,31 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
             return held.first == sample.first && held.second == sample.second;
         });
         const uint entry = pairs[slot];
-        const auto inserted = [&] {
+        const auto added = [&] {
             pairs[slot] = size + 1U;
             borders[size] = sample;
             return size + 1U;
         };
-        const auto included = [&] {
+        const auto merged = [&] {
             device Border_height& edge = borders[entry - 1U];
             edge.samples += 1U;
             edge.difference += (sample.difference - edge.difference) / float(edge.samples);
             return size;
         };
-        return entry == 0U ? inserted() : included();
+        return entry == 0U ? added() : merged();
     };
     const uint edges = fold(Steps<UINT_MAX>(count), 0U, gathered);
     const auto named = [&](const uint at, const uint size) {
         const auto number = [&](device uint& name, const uint held) {
             const uint slot = chart_slot(entries, count, charts, name);
-            const uint next = held + uint(entries[slot] == 0U);
-            entries[slot] = entries[slot] == 0U ? next : entries[slot];
-            charts[entries[slot]].name = name;
-            name = entries[slot];
-            return next;
+            const uint entry = entries[slot];
+            const auto added = [&] {
+                entries[slot] = held + 1U;
+                charts[held + 1U].name = name;
+                return held + 1U;
+            };
+            name = entry == 0U ? added() : entry;
+            return held + uint(entry == 0U);
         };
         return number(borders[at].second, number(borders[at].first, size));
     };
@@ -310,22 +339,11 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
 
 // --- [TRANSPORT]
 
-[[host_name("imaging_relief_downslope")]] [[kernel]] void relief_downslope(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    metal::texture2d<float, metal::access::read> positions [[texture(2)]],
-    metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
-    constant imaging_relief_downslope& settings [[buffer(0)]],
-    constant imaging_relief_domain& domain [[buffer(1)]]) {
-    const uint2 pixel = grid_position();
-    const imaging_relief_domain own = domain_at(domain, positions, charts, pixel);
-    const float2 pull = float2(settings.drift) - relief_dual(heights, own, graphics::shading::sample_position(pixel), settings.radius).slope / float2(own.texel_size);
-    output.write(float4(safe_div(pull, float2(metal::length(pull) + settings.steepness)), 0.0F, 1.0F), pixel);
-}
-
 [[host_name("imaging_relief_transport")]] [[kernel]] void relief_transport(metal::array<metal::texture2d<float, metal::access::write>, imaging_relief_planes> outputs [[texture(0)]],
-    metal::array<metal::texture2d<float, metal::access::sample>, imaging_relief_planes> sources [[texture(8)]],
-    metal::texture2d<float, metal::access::sample> flow [[texture(16)]],
-    metal::texture2d<float, metal::access::read> controls [[texture(17)]],
+    metal::texture2d<float, metal::access::write> measured [[texture(imaging_relief_planes)]],
+    metal::array<metal::texture2d<float, metal::access::sample>, imaging_relief_planes> sources [[texture(imaging_relief_planes + 1)]],
+    metal::texture2d<float, metal::access::sample> flow [[texture(2 * imaging_relief_planes + 1)]],
+    metal::texture2d<float, metal::access::read> controls [[texture(2 * imaging_relief_planes + 2)]],
     constant imaging_relief_transport& settings [[buffer(0)]],
     constant imaging_relief_domain& domain [[buffer(1)]]) {
     struct Path {
@@ -334,16 +352,10 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
         float level;
     };
 
-    struct Load {
-        Path path;
-        Path found;
-        metal::array<float4, imaging_relief_planes> sums;
-        float weight MEANING("Sum of the shares for a mean, greatest rank for an extreme");
-    };
-
     const uint2 pixel = grid_position();
     const Steps<imaging_relief_steps> steps(settings.steps);
-    const float2 control = metal::is_null_texture(controls) ? float2(0.0F, 1.0F) : controls.read(pixel).xy;
+    metal::is_null_texture(measured) ? void() : measured.write(flow.read(pixel), pixel);
+    const float2 control = read_or(controls, pixel, float4(0.0F, 1.0F, 0.0F, 0.0F)).xy;
     const float step = safe_div(settings.distance * control.y, float(steps.count));
     const float2 scale = float2(texture_extent(flow)) / float2(texture_extent(sources[0]));
     const auto turn = rotation(settings.angle + control.x);
@@ -352,27 +364,51 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
         const float2 moved = step * midway(path.at, -step, velocity);
         return Path{path.at - moved, path.length + metal::length(moved * float2(domain.texel_size)), span_level(metal::length(moved))};
     };
-    const auto weight = [&](const Path path) __attribute__((always_inline)) { return metal::exp(-safe_div(path.length, settings.decay, INFINITY)); };
+    const auto weight = [&](const Path path) { return metal::exp(-safe_div(path.length, settings.decay, INFINITY)); };
     const auto sampled = [&](const uint plane, const Path path) { return domain_sample(sources[plane], domain, path.at, path.level); };
-    const auto planes = [&](const auto plane) { return collected<imaging_relief_planes>([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }); };
-    const auto here = planes([&](const uint plane) { return sources[plane].read(pixel); });
     const Path start{graphics::shading::sample_position(pixel), 0.0F, 0.0F};
-    const bool averages = settings.carried == imaging_transport_average;
-    const float sense = settings.carried == imaging_transport_highest ? 1.0F : -1.0F;
-    const uint channel = metal::min(settings.channel, 3U);
-    const float own = sources[0].read(pixel)[channel];
-    const Load load = fold(steps, Load{start, start, here, float(averages)}, [&](const uint, const Load held) {
-        const Path path = advanced(held.path);
-        const float share = weight(path);
-        const auto summed = [&] { return Load{path, path, planes([&](const uint plane) { return metal::fma(sampled(plane, path), float4(share), held.sums[plane]); }), held.weight + share}; };
-        const auto ranked = [&] {
-            const float rank = sense * share * (sampled(0U, path)[channel] - own);
-            return rank > held.weight ? Load{path, path, held.sums, rank} : Load{path, held.found, held.sums, held.weight};
+    const auto write = [&](const auto value) {
+        each(Steps<imaging_relief_planes>(), [&](const uint plane) { metal::is_null_texture(outputs[plane]) ? void() : outputs[plane].write(value(plane), pixel); });
+    };
+    const auto traced = [&](const thread auto& initial, const auto take) __attribute__((always_inline)) {
+        return fold(steps, initial, [&](const uint, const thread auto& held) __attribute__((always_inline)) {
+            const Path path = advanced(held.path);
+            return take(held, path, weight(path));
+        });
+    };
+    const auto averaged = [&] {
+        struct Mean {
+            Path path;
+            float weight;
+            metal::array<float4, imaging_relief_planes> sums;
         };
-        return averages ? summed() : ranked();
-    });
-    each(Steps<imaging_relief_planes>(), [&](const uint plane) {
-        const auto extreme = [&] { return load.weight > 0.0F ? metal::mix(here[plane], sampled(plane, load.found), weight(load.found)) : here[plane]; };
-        metal::is_null_texture(outputs[plane]) ? void() : outputs[plane].write(averages ? load.sums[plane] / load.weight : extreme(), pixel);
-    });
+
+        const auto planes = [&](const auto value) { return collected<imaging_relief_planes>([&](const uint plane) { return metal::is_null_texture(outputs[plane]) ? float4(0.0F) : value(plane); }); };
+        const auto here = planes([&](const uint plane) { return sources[plane].read(pixel); });
+        const auto found = traced(Mean{start, 1.0F, here}, [&](const thread Mean& held, const Path path, const float share) __attribute__((always_inline)) {
+            return Mean{path, held.weight + share, planes([&](const uint plane) { return metal::fma(sampled(plane, path), float4(share), held.sums[plane]); })};
+        });
+        write([&](const uint plane) { return found.sums[plane] / found.weight; });
+    };
+    const auto ranked = [&] {
+        struct Extreme {
+            Path path;
+            Path found;
+            float rank;
+            float share;
+        };
+
+        const float4 first = sources[0].read(pixel);
+        const float sense = settings.carried == imaging_transport_highest ? 1.0F : -1.0F;
+        const uint channel = metal::min(settings.channel, 3U);
+        const auto load = traced(Extreme{start, start, 0.0F, 1.0F}, [&](const Extreme held, const Path path, const float share) {
+            const float rank = sense * share * (sampled(0U, path)[channel] - first[channel]);
+            return rank > held.rank ? Extreme{path, path, rank, share} : Extreme{path, held.found, held.rank, held.share};
+        });
+        write([&](const uint plane) {
+            const float4 here = plane == 0U ? first : sources[plane].read(pixel);
+            return load.rank > 0.0F ? metal::mix(here, sampled(plane, load.found), load.share) : here;
+        });
+    };
+    settings.carried == imaging_transport_average ? averaged() : ranked();
 }

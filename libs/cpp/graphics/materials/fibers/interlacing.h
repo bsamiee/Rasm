@@ -6,6 +6,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/stage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -132,7 +133,7 @@ struct Strand_way {
         return {below(place - reach) + float(reach > 0.0F), below(place + reach) + float(reach <= 0.0F)};
     }
 
-    auto bending(const Strand_way other) const -> float { return (rise + other.rise) * (crimp + other.crimp > 0.0F ? crimp / (crimp + other.crimp) : 0.5F); }
+    auto bending(const Strand_way other) const -> float { return (rise + other.rise) * safe_div(crimp, crimp + other.crimp, 0.5F); }
 };
 
 struct Crossing_contact {
@@ -181,11 +182,10 @@ struct Strand_lap {
     }
 };
 
-template <typename Way_of>
+template <typename Owner>
 struct Strand_crossings {
+    const Owner& owner;
     uint count;
-    Way_of way_of;
-    material_crossing_rows crossings;
     metal::float2x2 stated MEANING("Takes a place on the tile to its place in the pattern");
     metal::float2x2 cell MEANING("Steps after which it comes round, in its own frame");
     metal::array<int2, 2> steps MEANING("Times each is taken from edge to edge of the tile");
@@ -195,13 +195,13 @@ struct Strand_crossings {
     MEANING("Folds the ways that hold strands") template <typename State, typename Step>
     [[gnu::always_inline]] auto folded(const State start, const Step step) const -> State {
         return fold(Steps<interlaced_ways_limit>(count), start, [&](const uint way, const State held) __attribute__((always_inline)) {
-            const Strand_way own = way_of(way);
+            const Strand_way own = owner.strand(way);
             return own.laid() ? step(held, way, own) : held;
         });
     }
 
     auto moved(const uint way, const float2 travel) const -> float {
-        const Strand_way own = way_of(way);
+        const Strand_way own = owner.strand(way);
         return metal::rint(metal::dot(own.turn()[1], travel) / own.pitch) * float(own.members);
     }
 
@@ -209,10 +209,15 @@ struct Strand_crossings {
 
     auto repeat() const -> metal::float2x2;
 
+    auto spacings() const -> shading_pattern_steps {
+        const metal::float2x2 grid = repeat();
+        return {grid[0], grid[1], 0.0F};
+    }
+
     MEANING("How the strands of a way come round on the tile") auto lap(const uint way) const -> Strand_lap {
         constexpr float finest = 0x1p-20F;
         const metal::float2x2 tile = sides();
-        const float2 run = way_of(way).turn()[0] * tile;
+        const float2 run = owner.strand(way).turn()[0] * tile;
         const float unit = metal::length(run) * finest;
         return Strand_lap::of({float2(safe_div(run.x, unit), moved(way, tile[0])), float2(safe_div(run.y, unit), moved(way, tile[1]))}, unit);
     }
@@ -220,15 +225,15 @@ struct Strand_crossings {
     auto numbered(const uint way, const float number) const -> uint {
         const metal::float2x2 tile = sides();
         const float round = float(shared_step(uint2(uint(metal::abs(moved(way, tile[0]))), uint(metal::abs(moved(way, tile[1]))))));
-        return as_type<uint>(int(round > 0.0F ? number - round * metal::floor(number / round) : number));
+        return as_type<uint>(int(number - round * metal::floor(safe_div(number, round))));
     }
 
     // --- [ORDER]
 
     template <typename Value, typename Asked>
     [[gnu::always_inline]] auto named(const uint way, const uint other, const Value none, const Asked asked) const -> Value {
-        return fold(Steps<field_rows_limit>(crossings.count), none, [&](const uint index, const Value held) {
-            const material_crossing order = crossings.first[index];
+        return fold(Steps<field_rows_limit>(owner.crossings.count), none, [&](const uint index, const Value held) {
+            const material_crossing order = owner.crossings.first[index];
             const bool turned = order.first == other + 1U && order.second == way + 1U;
             return turned || (order.first == way + 1U && order.second == other + 1U) ? asked(order, turned) : held;
         });
@@ -246,7 +251,7 @@ struct Strand_crossings {
     }
 
     MEANING("Meters a strand bends below and above the middle of the sheet where others cross it") auto bends(const uint way) const -> float2 {
-        const Strand_way own = way_of(way);
+        const Strand_way own = owner.strand(way);
         return folded(float2(0.0F), [&](const float2 most, const uint other, const Strand_way beyond) {
             const auto bent = [&] {
                 const float2 passed = named(way, other, float2(float(way < other), float(way > other)), [](const material_crossing order, const bool turned) {
@@ -260,7 +265,7 @@ struct Strand_crossings {
     }
 
     auto met(const uint way, const float number, const float along) const -> Crossing_contacts {
-        const Strand_way own = way_of(way);
+        const Strand_way own = owner.strand(way);
         const metal::float2x2 turn = own.turn();
         const float center = own.center(number);
         return folded(Crossing_contacts{}, [&](const Crossing_contacts found, const uint other, const Strand_way beyond) {
@@ -286,7 +291,7 @@ struct Strand_crossings {
 
     MEANING("A strand beside a place of the pattern that changes so much from one step to the next") [[gnu::always_inline]] auto strand(
         const uint way, const float number, const float2 site, const metal::float2x2 change) const -> Crossing_strand {
-        const Strand_way own = way_of(way);
+        const Strand_way own = owner.strand(way);
         const metal::float2x2 turn = own.turn();
         const Dual<2> along(metal::dot(site, turn[0]), turn[0] * change);
         return {way, number, along, {metal::dot(site, turn[1]) - own.center(number), turn[1] * change}, met(way, number, along.value)};
@@ -337,7 +342,7 @@ static inline auto stacked(const Ranking<Kept> ranked, const Dual<2> ground, con
             const float share = own.area.value;
             const float remaining = below.largest * (1.0F - share);
             return {
-                share < 1.0F ? mix(below.height, own.height, with<&Dual<2>::variance>(own.area, share * (1.0F - share))) : own.height,
+                share < 1.0F ? mix(below.height, own.height, binary_coverage(own.area)) : own.height,
                 below.area + own.area * (1.0F - below.area),
                 metal::max(remaining, share),
                 share >= remaining ? piece : below.front
@@ -355,29 +360,34 @@ inline auto material_crossing::side(const float followed, const float crossed) c
     return run > 0.0F ? (place - run * metal::floor(place / run) < float(over) ? 1.0F : -1.0F) : 0.0F;
 }
 
-template <typename Way_of>
-inline auto Strand_crossings<Way_of>::repeat() const -> metal::float2x2 {
+template <typename Owner>
+inline auto Strand_crossings<Owner>::repeat() const -> metal::float2x2 {
     constexpr uint none = ~0U;
     const Steps<interlaced_ways_limit> ways(count);
-    const uint lead = fold(ways, none, [&](const uint way, const uint found) { return found == none && way_of(way).laid() ? way : found; });
+    const auto looking = [](const uint found) { return found == none; };
+    const uint lead = fold(ways, none, [&](const uint way, const uint) { return owner.strand(way).laid() ? way : none; }, looking);
     const auto closed = [&]() -> metal::float2x2 {
-        const Strand_way own = way_of(lead);
+        const Strand_way own = owner.strand(lead);
         const metal::float2x2 turn = own.turn();
-        const uint second = fold(ways, none, [&](const uint way, const uint found) {
-            const Strand_way other = way_of(way);
-            return found == none && way != lead && other.laid() && metal::abs(metal::dot(turn[0], other.turn()[1])) > FLT_EPSILON ? way : found;
-        });
+        const uint second = fold(
+            ways,
+            none,
+            [&](const uint way, const uint) {
+                const Strand_way other = owner.strand(way);
+                return way != lead && other.laid() && metal::abs(metal::dot(turn[0], other.turn()[1])) > FLT_EPSILON ? way : none;
+            },
+            looking);
         const auto alone = [&] {
             const float wave = own.wavelength > 0.0F ? own.wavelength : own.pitch;
             return metal::float2x2(turn[0] * wave, turn[1] * own.pitch - turn[0] * (own.advance * own.wavelength));
         };
         const auto crossed = [&] {
-            const Strand_way other = way_of(second);
+            const Strand_way other = owner.strand(second);
             const float slant = metal::dot(turn[0], other.turn()[1]);
             const metal::float2x2 group(turn[0] * (other.pitch / slant), other.turn()[0] * (own.pitch / slant));
             const auto returning = [&](const float2 side) {
-                return float(fold(Steps<field_rows_limit>(crossings.count), 1U, [&](const uint index, const uint held) {
-                    const material_crossing order = crossings.first[index];
+                return float(fold(Steps<field_rows_limit>(owner.crossings.count), 1U, [&](const uint index, const uint held) {
+                    const material_crossing order = owner.crossings.first[index];
                     const uint cycle = order.over + order.under;
                     const bool named = order.first > 0U && order.second > 0U && metal::max(order.first, order.second) <= count;
                     const auto repeated = [&] {
@@ -385,7 +395,7 @@ inline auto Strand_crossings<Way_of>::repeat() const -> metal::float2x2 {
                         const uint rounds = cycle / shared_step(uint2(uint(metal::abs(change)) % cycle, cycle));
                         return held / shared_step(uint2(held, rounds)) * rounds;
                     };
-                    return named && cycle > 1U && way_of(order.first - 1U).laid() && way_of(order.second - 1U).laid() ? repeated() : held;
+                    return named && cycle > 1U && owner.strand(order.first - 1U).laid() && owner.strand(order.second - 1U).laid() ? repeated() : held;
                 }));
             };
             return metal::float2x2(group[0] * returning(group[0]), group[1] * returning(group[1]));
@@ -395,15 +405,15 @@ inline auto Strand_crossings<Way_of>::repeat() const -> metal::float2x2 {
     return lead != none ? closed() : metal::float2x2(0.0F);
 }
 
-MEANING("Crossings of a list of ways, closed over the sides of a tile") template <typename Way_of>
-[[gnu::always_inline]] static inline auto strand_crossings(const uint count, const Way_of way_of, const material_crossing_rows crossings, const Pattern_period period) -> Strand_crossings<Way_of> {
-    const Strand_crossings<Way_of> open{metal::min(count, interlaced_ways_limit), way_of, crossings, metal::float2x2(1.0F), metal::float2x2(0.0F), {{int2(0), int2(0)}}};
-    const auto closed = [&]() -> Strand_crossings<Way_of> {
+MEANING("Crossings of a list of ways, closed over the sides of a tile") template <typename Owner>
+[[gnu::always_inline]] static inline auto strand_crossings(const Owner& owner, const Pattern_period period = {}) -> Strand_crossings<Owner> {
+    const Strand_crossings<Owner> open{owner, metal::min(owner.ways.count, interlaced_ways_limit), metal::float2x2(1.0F), metal::float2x2(0.0F), {{int2(0), int2(0)}}};
+    const auto closed = [&]() -> Strand_crossings<Owner> {
         const metal::float2x2 cell = open.repeat();
         const Repeating_lattice lattice = repeating(cell, period);
-        return {open.count, way_of, crossings, lattice.stated, cell, lattice.steps};
+        return {owner, open.count, lattice.stated, cell, lattice.steps};
     };
-    return count > 0U && metal::any(period.length > 0.0F) ? closed() : open;
+    return open.count > 0U && metal::any(period.length > 0.0F) ? closed() : open;
 }
 
 // --- [STRANDS]
@@ -424,10 +434,7 @@ inline auto material_interlacing::strand(const uint way) const -> Strand_way {
     return own.laid() ? held : Strand_way{};
 }
 
-inline auto material_interlacing::step() const -> shading_pattern_steps {
-    const metal::float2x2 cell = strand_crossings(ways.count, [&](const uint way) { return strand(way); }, crossings, Pattern_period{}).repeat();
-    return {cell[0], cell[1], 0.0F};
-}
+inline auto material_interlacing::step() const -> shading_pattern_steps { return strand_crossings(*this).spacings(); }
 
 [[gnu::always_inline]] inline auto material_interlacing::operator()(const Surface_location at, const Pattern_period period) const -> Interlacing_sample {
     constexpr uint beside = 2U;
@@ -440,9 +447,9 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
         Dual<2> edge;
     };
 
-    const auto weave = strand_crossings(ways.count, [&](const uint way) { return strand(way); }, crossings, period.on(at));
+    const auto weave = strand_crossings(*this, period.on(at));
     const float2 site = weave.stated * at.point.xy;
-    const metal::float2x2 pixel = weave.stated * metal::float2x2(at.dx.xy, at.dy.xy);
+    const metal::float2x2 pixel = weave.stated * at.plane_jacobian();
     const auto axis = [&](const float2 heading) { return Dual<2>(metal::dot(site, heading), heading * pixel); };
     const float finest = weave.folded(INFINITY, [&](const float least, const uint way, const Strand_way) { return metal::min(least, ways.first[way].apart()); });
     const float rest = weave.folded(0.0F, [&](const float deepest, const uint way, const Strand_way) {
@@ -461,10 +468,9 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
             const Dual<2> path = own.course(phase, 0.0F);
             const Dual<2> raised = own.lift == 0.0F ? Dual<2>() : (own.lead > 0.0F ? own.course(phase, own.lead) : path) * own.lift;
             const float together = 1.0F - metal::smoothstep(0.0F, parted, metal::abs(own.sway * metal::dot(path.slope, forward)));
-            const auto coiled = [&](const float quarter, const float reach)
-                                    __attribute__((always_inline)) { return own.twist > 0.0F ? cospi(along * (2.0F / own.twist) + (laid.number - quarter)) * (0.5F * reach * together) : Dual<2>(); };
+            const auto coiled = own.twist > 0.0F ? bearing_pi(along * (2.0F / own.twist) + laid.number) * (0.5F * float2(own.width, own.thickness) * together) : Dual_vector<2, 2>{};
             const float drift = own.tolerance > 0.0F ? own.tolerance * normal_quantile(unit_draws(words)).x : 0.0F;
-            const Dual<2> aside = path * own.sway + coiled(0.0F, own.width) + drift;
+            const Dual<2> aside = path * own.sway + coiled[0] + drift;
             const float slant = metal::dot(aside.slope, forward);
             const float narrowing = metal::rsqrt(1.0F + slant * slant);
             const Dual<2> offset = (laid.across - aside) * Dual<2>(narrowing, aside.curvature * forward * (-slant * narrowing * narrowing * narrowing));
@@ -479,7 +485,7 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
             };
             const float2 near = crossed.side != 0.0F ? touching() : float2(INFINITY, 1.0F);
             return {
-                .height = laid.met.lift(along, level) + raised + coiled(0.5F, own.thickness) + rest + own.cut(offset),
+                .height = laid.met.lift(along, level) + raised + coiled[1] + rest + own.cut(offset),
                 .area = own.cover(offset),
                 .edge = abs(offset) - 0.5F * own.width,
                 .heading = bearing(2.0F * (own.direction + metal::atan(slant))),
@@ -494,14 +500,14 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
 
     const auto covered = [&](const uint way) -> Dual<2> {
         const material_interlaced_way own = ways.first[way];
-        const Strand_way strand = weave.way_of(way);
+        const Strand_way strand = this->strand(way);
         const bool regular = !own.bent() && own.twist <= 0.0F && strand.members == 1U;
         return regular ? own.cover(axis(strand.turn()[1]) - strand.center(0.0F), own.apart()) : Dual<2>(metal::min(own.width / own.apart() * metal::rsqrt(own.straightness()), 1.0F));
     };
     const auto distant = [&]() __attribute__((always_inline)) -> Interlacing_sample {
         const auto added = [&](const Interlacing_sample sum, const uint way, const Dual<2> front) __attribute__((always_inline)) -> Interlacing_sample {
             const material_interlaced_way own = ways.first[way];
-            const Strand_way strand = weave.way_of(way);
+            const Strand_way strand = this->strand(way);
             const Dual<2> across = axis(strand.turn()[1]);
             const float straightness = own.straightness();
             const float crossways = own.section.energy();
@@ -527,7 +533,7 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
     const auto interlaced = [&]() __attribute__((always_inline)) -> Interlacing_sample {
         const float seen = frequency_clamp(2.0F * at.footprint() / finest);
         const auto first = [&](const uint way) {
-            const Strand_way own = weave.way_of(way);
+            const Strand_way own = this->strand(way);
             return own.near(metal::dot(site, own.turn()[1]), 0.0F).x;
         };
         const auto ranked = [&](const uint visit) __attribute__((always_inline)) { return weave.strand(visit / beside, first(visit / beside) + float(visit % beside), site, pixel); };

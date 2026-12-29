@@ -33,7 +33,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Every hash draws lanes that fill th
     constexpr auto lanes = 4UZ;
     constexpr auto bins = 8UZ;
     const auto seed = GENERATE(0U, take(4, random(0U, UINT32_MAX)));
-    const auto samples = probe<std::array<float, lanes>, magic_enum::enum_values<shading_hash_case>()>("hash_probe", cells, std::array{side}, std::array{seed});
+    const auto samples = probe<std::array<float, lanes>, magic_enum::enum_values<shading_hash_case>()>("hash_probe", MTLSizeMake(side, side, 1), std::array{seed});
     const auto examined = [&]<shading_hash_case Hash>(magic_enum::enum_constant<Hash>) {
         const auto draws = samples.template values<Hash>();
         std::ranges::for_each(std::views::indices(lanes * lanes), [&](std::size_t pair) {
@@ -62,7 +62,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Stepping a seed moves no pattern by
     constexpr std::uint32_t side = 64;
     constexpr auto hashes = magic_enum::enum_values<shading_hash_case>();
     const auto seed = GENERATE(0U, take(4, random(0U, UINT32_MAX - 1U)));
-    const auto drawn = [&](std::uint32_t field) { return probe<std::array<float, 4>, hashes>("hash_probe", std::size_t{side} * side, std::array{side}, std::array{field}); };
+    const auto drawn = [&](std::uint32_t field) { return probe<std::array<float, 4>, hashes>("hash_probe", MTLSizeMake(side, side, 1), std::array{field}); };
     const auto held = drawn(seed);
     const auto stepped = drawn(seed + 1U);
     const auto examined = [&]<shading_hash_case Hash>(magic_enum::enum_constant<Hash>) {
@@ -83,7 +83,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Uniform draws keep the share of the
     constexpr auto count = 1U << 14U;
     const auto words =
         std::views::indices(count) | std::views::transform([](unsigned sample) static { return std::uint32_t((std::uint64_t{sample} * UINT32_MAX) / (count - 1U)); }) | std::ranges::to<std::vector>();
-    const auto draws = probe<float>("unit_draws_probe", words.size(), words);
+    const auto draws = probe<float>("unit_draws_probe", words);
     CHECK_THAT(draws, Catch::Matchers::RangeEquals(words | std::views::transform([](unsigned word) static { return double(word) * 0x1p-32; }), test::Tolerance{0x1p-23}));
     CHECK(std::ranges::all_of(draws, [](float draw) static { return draw > 0 && draw < 1; }));
 }

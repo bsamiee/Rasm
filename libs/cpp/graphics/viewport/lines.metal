@@ -71,15 +71,16 @@ struct Line_source {
     }
 
 private:
-    auto pen_of(const uint kinds) const -> uint {
+    template <typename Kinds>
+    auto pen_of(const Kinds kinds) const -> Kinds {
         struct Choice {
-            uint rank;
-            uint pen;
+            Kinds rank;
+            Kinds pen;
         };
 
-        return fold(Steps<viewport_most_pens>(lines->pens), Choice{metal::ctz(0U), viewport_none}, [&](const uint index, const Choice held) {
-            const uint rank = metal::ctz(uint(pens[index].kinds) & kinds);
-            return rank < held.rank ? Choice{rank, index} : held;
+        return fold(Steps<viewport_most_pens>(lines->pens), Choice{Kinds(metal::ctz(0U)), Kinds(viewport_none)}, [&](const uint index, const Choice held) {
+            const Kinds rank = metal::ctz(uint(pens[index].kinds) & kinds);
+            return Choice{metal::min(rank, held.rank), metal::select(held.pen, Kinds(index), rank < held.rank)};
         }).pen;
     }
 
@@ -144,7 +145,7 @@ private:
                                | flagged(viewport_line_flags_material, first.identity.material != second.identity.material)
                                | flagged(viewport_line_flags_crease, angle > lines->crease);
             const uint turned = plain | uint(viewport_line_flags_contour);
-            const uint2 choices(pen_of(plain), pen_of(turned));
+            const uint2 choices = pen_of(uint2(plain, turned));
             const float2 turning(first.turning(), second.turning());
             const bool ordered = turning.x <= turning.y;
             const bool parted = (first.turns() || second.turns()) && !(first.turns() && second.turns() && metal::abs(turning.x - turning.y) <= 0x1p-10F);
@@ -152,7 +153,8 @@ private:
             const uint2 faces = uint2(edge.faces[0], edge.faces[1]) | uint(viewport_turning);
             const float4 places(0.0F, split ? (ordered ? turning : turning.yx) : float2(0.0F), 1.0F);
             const uint4 marks(whole.x, split ? (ordered ? faces : faces.yx) : uint2(whole.x), whole.y);
-            return fold(Steps<3U>(), 0U, [&](const uint part, const uint rank) {
+            return fold(Steps<3U>(split ? 3U : 1U), 0U, [&](const uint step, const uint rank) {
+                const uint part = split ? step : 2U;
                 const float2 shares(places[part], places[part + 1U]);
                 const uint2 ends(shares.x == 0.0F ? whole.x : marks[part], marks[part + 1U]);
                 const float middle = 0.5F * (shares.x + shares.y);
@@ -290,10 +292,21 @@ struct Path_samples {
         return {first, starts[chain.first_curve + chain.curve_count] - first, chain.closed != 0U};
     }
 
-    auto holds(const int place) const -> bool { return closed || (place >= 0 && place < int(count)); }
-
-    auto at(const int place) const -> uint { return first + (closed ? uint(place + int(most_steadied * count)) % count : uint(metal::clamp(place, 0, int(count) - 1))); }
+    auto at(const uint place, const int offset) const -> uint {
+        const uint step = uint(metal::abs(offset));
+        const uint room = offset < 0 ? place : count - 1U - place;
+        const uint remaining = step <= room ? room - step : closed ? count - 1U - (step - room - 1U) % count : 0U;
+        return first + (offset < 0 ? remaining : count - 1U - remaining);
+    }
 };
+
+struct Run {
+    ushort state;
+    bool starting;
+    bool ending;
+};
+
+static_assert(sizeof(Run) == sizeof(uint));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -318,16 +331,6 @@ static inline auto junction_of(const uint key, const uint last, const Held held_
     };
     const Probe met = fold(Steps<most_probes>(), Probe{shading_mixed_word(key) & last, false}, probed, [](const Probe at) { return !at.found; });
     return met.found ? met.row : uint(viewport_none);
-}
-
-static inline auto turned(const viewport_segment held, const bool backward) -> viewport_segment {
-    viewport_segment made = held;
-    made.start = backward ? held.end : held.start;
-    made.end = backward ? held.start : held.end;
-    made.kept = backward ? packed_float4(1.0F - float4(held.kept).wzyx) : held.kept;
-    made.ends[0] = held.ends[backward ? 1U : 0U];
-    made.ends[1] = held.ends[backward ? 0U : 1U];
-    return made;
 }
 
 // --- [RUNS]
@@ -374,12 +377,6 @@ static inline auto station_values(const float distance, const viewport_line_samp
     constant viewport_level* const levels [[buffer(5)]]) {
     const uint index = grid_index().x;
     counts[index] = Line_source{bodies, topologies, lines, pens, levels}.each_line(index, [](const uint, const uint, const auto&) {});
-}
-
-[[kernel]] void viewport_line_room(
-    device uint& used [[buffer(0)]], const device uint* const sums [[buffer(1)]], constant uint& count [[buffer(2)]], constant uint& room [[buffer(3)]], constant uint& parts [[buffer(4)]]) {
-    const uint needed = sums[count] / parts;
-    used = needed <= room ? needed : 0U;
 }
 
 [[kernel]] void viewport_lines_found(device viewport_segment* const segments [[buffer(0)]],
@@ -466,7 +463,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
         };
         const auto any_of = [&](const device uint* const row, const uint mark, const uint edge, const float3 point) {
             return fold(
-                Steps<viewport_most_steps>(row[1] - row[0]),
+                Steps<viewport_most_levels * viewport_most_steps>(row[1] - row[0]),
                 uint(vector_none),
                 [&](const uint rank, const uint) { return touching(row[0] + rank, mark, edge, point); },
                 [](const uint way) { return way == vector_none; });
@@ -496,19 +493,24 @@ static inline auto station_values(const float distance, const viewport_line_samp
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_order(device viewport_segment* const ordered [[buffer(0)]],
-    device vector_contour* const chains [[buffer(1)]],
-    const device viewport_segment* const segments [[buffer(2)]],
-    const device Chain_place* const places [[buffer(3)]],
-    const device vector_contour* const contours [[buffer(4)]],
-    constant uint& count [[buffer(5)]],
+    const device viewport_segment* const segments [[buffer(1)]],
+    const device Chain_place* const places [[buffer(2)]],
+    constant uint& count [[buffer(3)]],
     const uint number [[thread_position_in_grid]]) {
     const auto placed = [&] {
         const Chain_place found = places[number];
-        const uint row = found.place / 2U;
-        viewport_segment segment = turned(segments[number], found.place % 2U != 0U);
+        const viewport_segment held = segments[number];
+        viewport_segment segment = held;
+        const auto reverse = [&] {
+            segment.start = held.end;
+            segment.end = held.start;
+            segment.ends[0] = held.ends[1];
+            segment.ends[1] = held.ends[0];
+            segment.kept = packed_float4(1.0F - float4(held.kept).wzyx);
+        };
+        (found.place & 1U) != 0U ? reverse() : void();
         segment.chain = found.contour;
-        ordered[row] = segment;
-        contours[found.contour].first_curve == row ? void(chains[found.contour] = contours[found.contour]) : void();
+        ordered[found.place / 2U] = segment;
     };
     number < count ? placed() : void();
 }
@@ -618,7 +620,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
 
 // --- [RUNS]
 
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_states(device uint* const states [[buffer(0)]],
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_states(device Run* const states [[buffer(0)]],
     device uint* const events [[buffer(1)]],
     device metal::atomic_uint* const parted [[buffer(2)]],
     const device viewport_line_sample* const samples [[buffer(3)]],
@@ -635,35 +637,38 @@ static inline auto station_values(const float distance, const viewport_line_samp
         const device viewport_segment& segment = segments[row_holding(starts, rows, index)];
         const viewport_pen pen = pens[segment.pen];
         const Path_samples path = Path_samples::of(chains[segment.chain], starts);
-        const int place = int(index - path.first);
-        const auto state = [&](const int at) {
-            const viewport_line_state own = samples[path.at(at)].state;
+        const uint place = index - path.first;
+        const int reach = int(metal::min(lines.steadied, most_steadied));
+        const uint3 choices(viewport_line_state_shown, viewport_line_state_hidden, viewport_line_state_within);
+        const auto vote = [&](const int offset) { return uint3(uint(samples[path.at(place, offset)].state) == choices); };
+        const uint3 votes = fold(Steps<2U * most_steadied + 1U>(uint(2 * reach + 1)), uint3(0U), [&](const uint step, const uint3 held) { return held + vote(int(step) - reach); });
+        const auto state = [&](const int offset) {
+            const uint own = uint(samples[path.at(place, offset)].state);
             const auto steadied = [&] {
-                const int reach = int(metal::min(lines.steadied, most_steadied));
-                const uint3 choices(viewport_line_state_shown, viewport_line_state_hidden, viewport_line_state_within);
-                const uint3 votes = fold(Steps<2U * most_steadied + 1U>(uint(2 * reach + 1)), uint3(0U), [&](const uint step, const uint3 held) {
-                    return held + uint3(uint(samples[path.at(at + int(step) - reach)].state) == choices);
-                });
-                const uint most = metal::max3(votes.x, votes.y, votes.z);
-                const uint voted = votes[uint(own) - 1U] == most ? uint(own) : choices[votes.x == most ? 0U : votes.y == most ? 1U : 2U];
+                const uint3 around = offset == 0 ? votes : votes - vote(-offset * reach) + vote(offset * (reach + 1));
+                const uint most = metal::max3(around.x, around.y, around.z);
+                const uint voted = around[own - 1U] == most ? own : choices[around.x == most ? 0U : around.y == most ? 1U : 2U];
                 return stroke_of(pen, viewport_line_state(voted)).stroke != viewport_none ? voted : uint(viewport_line_state_gone);
             };
-            return own != viewport_line_state_gone && path.holds(at) ? steadied() : uint(viewport_line_state_gone);
+            return own != viewport_line_state_gone ? steadied() : own;
         };
-        const auto entered = [&](const int at) { return samples[path.at(at)].entered != 0U; };
-        const uint own = state(place);
-        const bool starting = own != 0U && (own != state(place - 1) || entered(place));
-        const bool ending = own != 0U && (own != state(place + 1) || entered(place + 1));
-        states[index] = own;
-        events[index] = joined > 0U ? uint(starting) + uint(ending) : 0U;
+        const uint own = state(0);
+        const bool starting = own != 0U && ((!path.closed && place == 0U) || samples[index].entered != 0U || own != state(-1));
+        const bool ending = own != 0U && ((!path.closed && place + 1U == path.count) || samples[path.at(place, 1)].entered != 0U || own != state(1));
         starting || ending ? metal::atomic_store_explicit(&parted[segment.chain], 1U, metal::memory_order_relaxed) : void();
+        return Run{ushort(own), starting, ending};
     };
-    index < count ? read() : void();
+    const auto written = [&] {
+        const Run run = joined > 0U && samples[index].state != viewport_line_state_gone ? read() : Run{};
+        states[index] = run;
+        events[index] = uint(run.starting) + uint(run.ending);
+    };
+    index < count ? written() : void();
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_rounds(device uint* const events [[buffer(0)]],
     const device uint* const parted [[buffer(1)]],
-    const device uint* const states [[buffer(2)]],
+    const device Run* const states [[buffer(2)]],
     const device uint* const starts [[buffer(3)]],
     const device vector_contour* const chains [[buffer(4)]],
     constant uint& joined [[buffer(5)]],
@@ -671,13 +676,13 @@ static inline auto station_values(const float distance, const viewport_line_samp
     const uint row [[thread_position_in_grid]]) {
     const auto rounded = [&] {
         const uint first = starts[chains[row].first_curve];
-        parted[row] == 0U && states[first] != 0U ? void(events[first] = 2U) : void();
+        parted[row] == 0U && states[first].state != 0U ? void(events[first] = 2U) : void();
     };
     joined > 0U && row < count ? rounded() : void();
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_ribbons(device vector_ribbon* const ribbons [[buffer(0)]],
-    const device uint* const states [[buffer(1)]],
+    const device Run* const states [[buffer(1)]],
     const device uint* const events [[buffer(2)]],
     const device viewport_line_sample* const samples [[buffer(3)]],
     const device viewport_segment* const segments [[buffer(4)]],
@@ -690,39 +695,35 @@ static inline auto station_values(const float distance, const viewport_line_samp
     constant viewport_lines& lines [[buffer(11)]],
     constant viewport_pen* const pens [[buffer(12)]],
     const uint index [[thread_position_in_grid]]) {
-    const uint before = events[index];
     const auto written = [&] {
+        const uint before = events[index];
         const uint row = row_holding(starts, rows, index);
         const device viewport_segment& segment = segments[row];
         const vector_contour chain = chains[segment.chain];
         const Path_samples path = Path_samples::of(chain, starts);
         const uint first_joint = firsts[chain.first_curve];
-        const uint place = index - path.first;
+        const Run run = states[index];
         const uint first = events[path.first];
-        const uint total = events[path.first + path.count] - first;
-        const auto parts = [&](const uint one, const uint next) { return states[one] != states[next] || samples[next].entered != 0U; };
+        const graphics::viewport::View view = graphics::viewport::View::from(lines.section.camera);
+        const Drawn_part part = Drawn_part::of(view, segment, lines);
+        const Joint_places places = Joint_places::of(part.count, lines.stations);
+        const uint sample = index - starts[row];
+        const uint piece = places.piece_of(sample);
+        const float4 kept(segment.kept);
+        const float2 stretch = part.share(sample, 0.5F) < kept.y ? kept.xy : kept.zw;
+        const float2 ends(places.share(part, piece), places.share(part, piece + 1U));
         const auto anchored = [&](const bool ending) -> vector_ribbon_end {
-            const graphics::viewport::View view = graphics::viewport::View::from(lines.section.camera);
-            const Drawn_part part = Drawn_part::of(view, segment, lines);
-            const Joint_places places = Joint_places::of(part.count, lines.stations);
-            const uint sample = index - starts[row];
-            const uint piece = places.piece_of(sample);
-            const float4 kept(segment.kept);
-            const float2 stretch = part.share(sample, 0.5F) < kept.y ? kept.xy : kept.zw;
             const float at = ending ? stretch.y < part.share(sample, 1.5F) ? metal::min(stretch.y, sample + 1U == part.count ? part.shares.y : 1.0F) : part.share(sample + 1U)
                              : stretch.x > part.share(sample, -0.5F) ? metal::max(stretch.x, sample == 0U ? part.shares.x : 0.0F)
                                                                      : part.share(sample);
-            const float2 ends(places.share(part, piece), places.share(part, piece + 1U));
             const float distance = view.distance(metal::mix(float3(segment.start), float3(segment.end), at));
             return {firsts[row] - first_joint + piece, metal::saturate((at - ends.x) / (ends.y - ends.x)), station_values(distance, samples[index], segment.turn)};
         };
         const uint pieces = firsts[chain.first_curve + chain.curve_count] - first_joint;
-        const bool starting = parts(path.at(int(place) - 1), index) || (!path.closed && place == 0U);
-        const bool ending = parts(index, path.at(int(place) + 1)) || (!path.closed && place + 1U == path.count);
-        const bool rounded = !starting && !ending;
+        const bool rounded = !run.starting && !run.ending;
         const auto started = [&] {
             const uint ribbon = before / 2U;
-            const viewport_pen_stroke stroke = stroke_of(pens[segment.pen], viewport_line_state(states[index]));
+            const viewport_pen_stroke stroke = stroke_of(pens[segment.pen], viewport_line_state(run.state));
             const vector_ribbon_end start = anchored(false);
             ribbons[ribbon].path = segment.chain;
             ribbons[ribbon].stroke = stroke.stroke;
@@ -730,34 +731,31 @@ static inline auto station_values(const float distance, const viewport_line_samp
             ribbons[ribbon].beneath_paint = stroke.beneath_paint;
             ribbons[ribbon].paint = stroke.paint + (segment.material < stroke.paints ? segment.material : 0U);
             ribbons[ribbon].identity = segment.object;
+            ribbons[ribbon].lean = packed_float2(0.0F);
             ribbons[ribbon].start = rounded ? vector_ribbon_end{0U, 0.0F, start.values} : start;
             rounded ? void(ribbons[ribbon].end = vector_ribbon_end{pieces - 1U, 1.0F, start.values}) : void();
         };
         const auto ended = [&] {
-            const uint place_in_path = before + uint(starting) - first;
-            const bool over_seam = path.closed && place_in_path == 0U;
-            const uint ribbon = over_seam ? (first + total) / 2U - 1U : (first + place_in_path - uint(place_in_path % 2U == 0U)) / 2U;
+            const uint at = before + uint(run.starting);
+            const bool over_seam = path.closed && at == first;
+            const uint ribbon = ((over_seam ? events[path.first + path.count] : at) - 1U) / 2U;
             vector_ribbon_end end = anchored(true);
             end.piece += over_seam ? pieces : 0U;
             ribbons[ribbon].end = end;
         };
-        starting || rounded ? started() : void();
-        ending ? ended() : void();
+        run.starting || rounded ? started() : void();
+        run.ending ? ended() : void();
     };
-    (index < count && drawn > 0U && events[index + 1U] > before) ? written() : void();
+    (index < count && drawn > 0U && events[index + 1U] > events[index]) ? written() : void();
 }
 
 // --- [COUNTS]
 
 [[kernel]] void viewport_line_totals(device viewport_line_counts& counts [[buffer(0)]],
-    const device uint* const segment_starts [[buffer(1)]],
-    const device uint* const sample_starts [[buffer(2)]],
-    const device uint* const joint_starts [[buffer(3)]],
-    const device uint* const events [[buffer(4)]],
-    const device uint& chains [[buffer(5)]],
-    const device uint& segments [[buffer(6)]],
-    const device uint& samples [[buffer(7)]],
-    const device uint& drawn [[buffer(8)]],
-    constant uint& entries [[buffer(9)]]) {
-    counts = {segment_starts[entries], chains, sample_starts[segments], joint_starts[segments], events[samples] / 2U, drawn};
+    const device Chain_count& segments [[buffer(1)]],
+    const device Chain_count& chains [[buffer(2)]],
+    const device Chain_count& samples [[buffer(3)]],
+    const device Chain_count& joints [[buffer(4)]],
+    const device Chain_count& ribbons [[buffer(5)]]) {
+    counts = {segments.needed, chains.held, samples.needed, joints.needed, ribbons.needed, ribbons.held};
 }

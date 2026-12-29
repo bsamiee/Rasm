@@ -114,7 +114,7 @@ struct Film_run {
 // --- [PROJECTION]
 
 template <typename Layer, typename Read, typename Element>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_worn_film& record, const Layer_site<Layer> at, const Effect_mask<Read> mask, const Effect_elements<Element> elements) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_worn_film& record, const Layer_site<Layer> at, const Effect_mask<Read> mask, const Element elements) -> float4 {
     const Site site = at;
     const imaging_film_frame frame = Film_run{record, site}.scaled(record.gate.marking.frame);
     const float2 corner = float2(record.corner) / site.pixel;

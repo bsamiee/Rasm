@@ -27,9 +27,9 @@ public sealed class PictureTests {
     [Fact]
     public void ACompleteOrderedDitherTileConservesMeanLightAtEveryRepresentableCoverage() {
         PixelExtent extent = PixelExtent.Validated(8, 8 * 65).ThrowIfFail();
-        Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(new Vector3(p.Y / 8 / 64f), 1f));
+        Picture source = extent.Sampled(static p => new Vector4(new Vector3(p.Y / 8 / 64f), 1f));
         QuantizationScheme.Uniform screen = new(Quantizer.Validated(2).ThrowIfFail(), Dither.Bayer8, 1f);
-        PixelFrame frame = TestHost.Renderer.Rendered(new Picture.Quantized(TextureSamples.Pass(source, extent), screen), extent).Run();
+        PixelFrame frame = TestHost.Renderer.Rendered(new Picture.Quantized(source, screen), extent).Run();
 
         Vector4[] pixels = [.. frame.View.Span];
         Assert.All(pixels.Chunk(64), static (tile, lit) => {
@@ -62,9 +62,9 @@ public sealed class PictureTests {
             .Applied(new EffectEdit.Replace(replacement.Replacing(held))).ThrowIfFail();
         EffectChain opened = Assert.IsType<EffectChain>(JsonSerializer.SerializeToElement(edited, EffectCatalog.Standard.Info).Deserialize(EffectCatalog.Standard.Info));
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(TextureSamples.Pass([Vector4.One, Vector4.UnitW], extent)) };
-        Picture gray = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, new Vector4(new Vector3(0.5f), 1f)), extent);
+        Picture gray = extent.Solid(new Vector4(new Vector3(0.5f), 1f));
 
-        PixelFrame output = TestHost.Renderer.Rendered(opened.Graph(gray, context, EffectFiles.Create()).Run().Root, extent).Run();
+        PixelFrame output = TestHost.Rendered(gray, context, opened).Run();
 
         float screened = float.Sqrt(1.5f * 1.5f + 1.25f * 1.25f - 1f) - 1f;
         Expect.Close([new(new Vector3((0.5f + screened) / 4f), 1f), new(new Vector3(0.25f), 1f)], output.View.Span.GetRowSpan(0), 1e-6f);
@@ -76,7 +76,7 @@ public sealed class PictureTests {
     public void ASmallMatteAndItsOppositeShareTheLightAnExposureAddsThroughAnOffCenterCrop() {
         PixelExtent extent = PixelExtent.Validated(32, 16).ThrowIfFail();
         PixelExtent grid = PixelExtent.Validated(8, 4).ThrowIfFail();
-        Picture matte = TextureSamples.Pass(PixelSamples.Create(grid.Width, grid.Height, static p => new Vector4(new Vector3((p.X + 0.5f) / 32f + 0.75f * (p.Y + 0.5f) / 4f), 1f)), grid);
+        Picture matte = grid.Sampled(static p => new Vector4(new Vector3((p.X + 0.5f) / 32f + 0.75f * (p.Y + 0.5f) / 4f), 1f));
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(matte) };
 
         Expect.Close(Inside(static share => 1f + share), Exposed(inverted: false), 1e-3f);
@@ -85,7 +85,7 @@ public sealed class PictureTests {
         Vector4[] Exposed(bool inverted) {
             Coverage area = new(new CoverageLayer(new CoverageSource.Subject()) { Inverted = inverted });
             EffectChain chain = EffectChain.Validated([EffectSamples.Entry(new SceneExposure(1f)) with { Where = area }]).ThrowIfFail();
-            Picture white = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, Vector4.One), extent);
+            Picture white = extent.Solid(Vector4.One);
             Picture graded = chain.Graph(white, context, EffectFiles.Create()).Run().Root;
             return [.. TestHost.Renderer.Rendered(new Picture.Filtered(graded, new ImageFilter.Crop(new Rectangle(2, 3, 28, 10)))).Run().View.Span];
         }
@@ -97,8 +97,8 @@ public sealed class PictureTests {
     [Fact]
     public void ALocallyReversedWarpMovesOneImpulseInEachDirectionWithoutGhosts() {
         PixelExtent extent = PixelExtent.Validated(32, 3).ThrowIfFail();
-        Picture input = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => p.X is 16 ? Vector4.One : Vector4.UnitW), extent);
-        Picture share = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => new Vector4(new Vector3(p.Y / 2f), 1f)), extent);
+        Picture input = extent.Sampled(static p => p.X is 16 ? Vector4.One : Vector4.UnitW);
+        Picture share = extent.Sampled(static p => new Vector4(new Vector3(p.Y / 2f), 1f));
         WarpMap.Homography shift = new(Matrix3x2.CreateTranslation(8f, 0f)) { Share = new VaryingNumber(0.5f, -1f, Some(share)) };
         Picture moved = input.Through(new Warp(shift) { Sampler = new(Sampling.Nearest, WrapMode.Clamp, WrapMode.Clamp) });
         PixelFrame image = TestHost.Renderer.Rendered(moved, extent).Run();
@@ -113,7 +113,7 @@ public sealed class PictureTests {
     [Fact]
     public void DifferenceMeasuresStraightColorBeforeApplyingItsOwnOpacity() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
-        Picture reference = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.25f, 0.25f, 0.25f, 0.5f)), extent);
+        Picture reference = extent.Solid(new Vector4(0.25f, 0.25f, 0.25f, 0.5f));
         Picture source = TextureSamples.Pass([new(0.125f), new(0.15625f, 0.09375f, 0.125f, 0.25f), new(1f, 0f, 0.5f, 1f), new(0.125f, 0.125f, 0.125f, 0.25f)], extent);
         PositionalOperation.Difference view = new(new Measurement.Difference(reference), DifferenceGain.Fixed(2f)) { Alpha = new DifferenceAlpha(0.25f, 0.75f, 1f) };
 
@@ -126,8 +126,8 @@ public sealed class PictureTests {
     [Fact]
     public void ScaledDifferenceIgnoresAnOutlierWhenSettingItsGain() {
         PixelExtent extent = PixelExtent.Validated(8, 1).ThrowIfFail();
-        Picture black = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
-        Picture source = TextureSamples.Pass(PixelSamples.Create(8, 1, static p => p.X is 7 ? Vector4.One : new Vector4(0.0625f, 0f, 0f, 1f)), extent);
+        Picture black = extent.Solid(Vector4.UnitW);
+        Picture source = extent.Sampled(static p => p.X is 7 ? Vector4.One : new Vector4(0.0625f, 0f, 0f, 1f));
         PositionalOperation.Difference view = new(new Measurement.Difference(black) { Quantile = Fraction.Half }, new DifferenceGain(1f, 8f) { Target = 0.25f });
         PixelFrame result = TestHost.Renderer.Rendered(new Picture.Positional(source, view), extent).Run();
 
@@ -158,9 +158,9 @@ public sealed class PictureTests {
     [Fact]
     public void ContourLinesTakeOppositeInksAroundAWiderZeroLineOnMiddleGrayAndHatchOnlyAboveTheBurnStop() {
         PixelExtent extent = PixelExtent.Validated(25, 5).ThrowIfFail();
-        Picture light = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p =>
-            new Vector4(new Vector3(0.18f * float.Exp2((p.X - 12) / 4f)), 1f)), extent);
-        Picture black = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
+        Picture light = extent.Sampled(static p =>
+            new Vector4(new Vector3(0.18f * float.Exp2((p.X - 12) / 4f)), 1f));
+        Picture black = extent.Solid(Vector4.UnitW);
         Vector4 red = new(1f, 0f, 0f, 1f);
         Vector4 blue = new(0f, 0f, 1f, 1f);
         SignalLight warm = new(red, ColorTransform.Of([]));

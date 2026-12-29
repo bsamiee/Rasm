@@ -72,9 +72,11 @@ struct Terrazzo_floor {
     Dual<2> border MEANING("Meters into the strip around the nearest figure, below 0 past it") = -FLT_MAX;
 
     template <typename Face>
-    [[gnu::always_inline]] auto joined(const Dual<2> area, const Face laid) const -> Terrazzo_floor {
-        const auto beside = [&]() __attribute__((always_inline)) {
-            return with<&Terrazzo_floor::face, &Terrazzo_floor::filled>(*this, filled.value > 0.0F ? covered(face, laid(), area / (filled + area)) : laid(), filled + area);
+    [[gnu::always_inline]] auto joined(const Dual<2>& area, const Face& laid) const -> Terrazzo_floor {
+        const auto beside = [&]() __attribute__((always_inline)) -> Terrazzo_floor {
+            const Surface_state next = laid();
+            const Dual<2> total = filled + area;
+            return {filled.value > 0.0F ? covered(face, next, area / total) : next, total, bare, border};
         };
         return area.value > least ? beside() : *this;
     }

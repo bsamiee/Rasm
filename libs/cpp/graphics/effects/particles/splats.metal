@@ -71,8 +71,6 @@ inline auto harmonic_light(const device packed_half3* const coefficients, const 
     const device packed_half3* const harmonics [[buffer(2)]],
     constant effect_splats& drawing [[buffer(3)]]) {
     constexpr float probe = 0.25F;
-    constexpr float pixel_variance = 0.2025F;
-    constexpr float stated_deviations = 3.0F;
     const uint index = grid_index().x;
     const effect_splat splat = splats[index];
     const float3 center(splat.center);
@@ -89,7 +87,7 @@ inline auto harmonic_light(const device packed_half3* const coefficients, const 
         };
         const metal::float3x3 moved(along(0U), along(1U), along(2U));
         const metal::float3x2 flat(moved[0].xy, moved[1].xy, moved[2].xy);
-        const Ellipse ellipse = Ellipse::of(flat, metal::max(drawing.variance - pixel_variance, 0.0F));
+        const Ellipse ellipse = Ellipse::of(flat, metal::max(drawing.variance - sprite_variance, 0.0F));
         const float2 together = moved[0].z * flat[0] + moved[1].z * flat[1] + moved[2].z * flat[2];
         const uint bands = drawing.degree + 1U;
         const float3 light = harmonic_light(harmonics + ulong(index) * bands * bands, world_ray(drawing.view, middle.point).direction, drawing.degree);
@@ -99,13 +97,9 @@ inline auto harmonic_light(const device packed_half3* const coefficients, const 
             .place = middle.point,
             .depth = middle.depth,
             .number = index,
-            .axes = stated_deviations * float4(ellipse.major(), ellipse.minor()),
+            .axes = sprite_deviations * float4(ellipse.major(), ellipse.minor()),
             .slope = ellipse.slope(together),
-            .blur = 0.0F,
-            .softness = 0.0F,
-            .travel = float3(0.0F),
             .shape = effect_sprite_shape_gaussian,
-            .picture = 0U,
             .light = drawn ? strength * light : float3(0.0F),
             .opacity = drawn ? strength : 0.0F
         };

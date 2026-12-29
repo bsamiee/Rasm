@@ -11,14 +11,13 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void vector_page_heights(const metal::texture2d<float, metal::access::write> prepared [[texture(0)]], const metal::texture2d<float> picture [[texture(1)]]) {
-    constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
     constexpr uint taps = 4U;
     constexpr float gain = 16.0F;
     const uint2 pixel = grid_position();
     const float2 extent = float2(texture_extent(prepared));
-    const auto height = [&](const float2 offset) { return picture.sample(tiled, (graphics::shading::sample_position(pixel) + offset) / extent).r; };
+    const auto height = [&](const float2 offset) { return picture.sample(tile_linear, (graphics::shading::sample_position(pixel) + offset) / extent).r; };
     const float middle = fold(Steps<taps * taps>(), 0.0F, [&](const uint index, const float sum) {
-        return sum + picture.sample(tiled, (float2(uint2(index % taps, index / taps)) + 0.5F) / float(taps)).r;
+        return sum + picture.sample(tile_linear, (float2(uint2(index % taps, index / taps)) + 0.5F) / float(taps)).r;
     }) / float(taps * taps);
     const float raised = gain * (height(float2(0.0F)) - middle);
     const float2 slope = 0.5F * gain * central_difference(height, float2(0.0F), 1.0F);
@@ -48,11 +47,10 @@
         float4 contact;
     };
 
-    constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 pixel = grid_position();
     const float2 center = graphics::shading::sample_position(pixel);
     const uint2 extent = !metal::is_null_texture(picture) ? texture_extent(picture) : !metal::is_null_texture(deposits) ? texture_extent(deposits) : texture_extent(contacts);
-    const float4 stroke = strokes.sample(lookup, center / float2(extent));
+    const float4 stroke = strokes.sample(unit_linear, center / float2(extent));
     const float coverage = metal::saturate(stroke.x);
     const bool placed_along = !metal::is_null_texture(places);
     const auto hand = [&](const float along) {

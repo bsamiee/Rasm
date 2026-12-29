@@ -50,13 +50,13 @@ extension ImageContours {
         let pictures = marks.map(\.guide) + chains.flatMap(\.pictures)
         try RenderingError.requireDisjoint(pictures, from: drawing)
         let reading = try imaging_contour_role.guide.resources(following: pictures, beside: [.depth: depth, .under: under])
-        let fields = chains.map { chain in chain.record.chain }
-        let (lines, counts, guides, sheet) = (strokes.map(\.line), strokes.map { stroke in UInt32(stroke.marks.count) }, marks.map(\.record), sheet)
-        return Pass.Plan(reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging) { request, storage, size, refusal in
+        let lines = zip(strokes, chains).map { stroke, chain in (line: stroke.line, marks: UInt32(stroke.marks.count), fields: chain.record.chain) }
+        let guides = marks.map(\.record)
+        return Pass.Plan(reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging) { [sheet] request, storage, size, refusal in
             let arena = RecordArena()
             defer { withExtendedLifetime(arena) {} }
-            let rows = unsafe lines.indices.map { index in
-                unsafe imaging_contour_stroke(line: lines[index], marks: counts[index], fields: fields[index].isEmpty ? nil : UnsafeRawPointer(arena.copy(fields[index])))
+            let rows = unsafe lines.map { stroke in
+                unsafe imaging_contour_stroke(line: stroke.line, marks: stroke.marks, fields: stroke.fields.isEmpty ? nil : UnsafeRawPointer(arena.copy(stroke.fields)))
             }
             return rows.withUnsafeBufferPointer { rows in
                 guides.withUnsafeBufferPointer { guides in

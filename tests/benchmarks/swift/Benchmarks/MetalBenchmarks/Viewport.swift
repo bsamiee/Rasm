@@ -61,12 +61,7 @@ extension Stage {
 
     fileprivate func shade() async throws(any Error) -> ViewportAcceleration {
         let corners: [SIMD3<Float>] = [SIMD3(-2, -1, -4), SIMD3(2, -1, -4), SIMD3(0, 2, -4), SIMD3(-1.5, -0.5, -2.5), SIMD3(1.5, -0.5, -2.5), SIMD3(0, 1.5, -2.5)]
-        let vertices = try device.buffer(corners)
-        let triangles = MTL4AccelerationStructureTriangleGeometryDescriptor()
-        triangles.vertexBuffer = MTL4BufferRange(bufferAddress: vertices.gpuAddress, length: UInt64(vertices.length))
-        (triangles.vertexFormat, triangles.vertexStride, triangles.triangleCount) = (.float3, MemoryLayout<SIMD3<Float>>.stride, corners.count / 3)
-        let shape = MTL4PrimitiveAccelerationStructureDescriptor()
-        shape.geometryDescriptors = [triangles]
+        let (vertices, shape) = try device.triangles(corners)
         let built = try await renderer.buildAccelerationStructure(shape, reading: [vertices])
         let instance = MTLIndirectAccelerationStructureInstanceDescriptor(
             transformationMatrix: MTLPackedFloat4x3(columns: (MTLPackedFloat3Make(1, 0, 0), MTLPackedFloat3Make(0, 1, 0), MTLPackedFloat3Make(0, 0, 1), MTLPackedFloat3Make(0, 0, 0))),
@@ -201,7 +196,7 @@ extension Workload {
                 let wide = viewport_occlusion.standard.with { record in (record.occlusion.radius, record.occlusion.frame) = (1.2, UInt32(step)) }
                 try graph.encode(surface.bounced(stage.photograph(at: step), by: wide, into: stage.output, following: stream, graph: &graph))
             }
-        }.with { bounced in bounced.costs = [.timed, .counted] }.shows(light: 1e-7...1, detail: 1e-7...1, changed: 0.9...1)
+        }.shows(moving: [.timed, .counted], light: 1e-7...1, detail: 1e-7...1, changed: 0.9...1)
         Self(ViewportSurfaces.self, "relieved-at-an-edge") { stage in
             let surface = ViewportSurfaces(points: .depths(try await stage.depths { place in place.x < 0.5 ? 2 : 4 }), camera: try stage.camera())
             return { step, graph throws(RenderingError) in try graph.encode(.plan(surface.relieved(.edged, over: stage.photograph(at: step), into: stage.output))) }
@@ -277,10 +272,10 @@ extension Workload {
                 try graph.encode(ground.hillshaded(in: colors, by: lights, into: stage.output, graph: &graph))
             }
         }.shows(light: 0.02...2.5, detail: 1e-5...2, changed: 0.8...1)
-        Self.passes(Renderer.self, "4-passes-timed") { stage in
+        Self(passes: Renderer.self, "4-passes-timed", timingPasses: true) { stage in
             let (values, colors) = (try await stage.waves(), ColorScale(0...1, colors: heat).contoured(every: 0.1))
             return { _ throws(RenderingError) in try (0..<4).map { _ throws(RenderingError) in try colors.pass(values, into: stage.output) } }
-        }.with { timed in timed.timesPasses = true }.shows(light: 0.05...2.5, detail: 1e-3...3, changed: 0.8...1)
+        }.shows(light: 0.05...2.5, detail: 1e-3...3, changed: 0.8...1)
         let levels = 5
         let reductions: KeyValuePairs<String, imaging_pyramid_reduction> = ["mean": .mean, "least": .least]
         reductions.map { name, reduction in

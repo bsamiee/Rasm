@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/light/transport.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,12 +28,11 @@ struct Froxels {
     effect_froxels record;
 
     auto operator()(const float2 screen, const float distance) const -> graphics::shading::Transported<> {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const float slices(light.get_depth());
         const float passed = slices * record.share(distance);
         const float3 at(screen, (passed - 0.5F) / slices);
-        const float4 lit = light.sample(linear, at, metal::level(0.0F));
-        const float4 left = transmission.sample(linear, at, metal::level(0.0F));
+        const float4 lit = light.sample(unit_linear, at, metal::level(0.0F));
+        const float4 left = transmission.sample(unit_linear, at, metal::level(0.0F));
         const float entered = metal::saturate(passed);
         return {entered * lit.rgb, metal::mix(float3(1.0F), left.rgb, entered), entered * float2(lit.a, left.a)};
     }
@@ -51,10 +51,7 @@ struct Froxel_light {
     metal::texture3d<float> fluence;
     effect_froxels record;
 
-    auto operator()(const float2 screen, const float distance) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return fluence.sample(linear, float3(screen, record.share(distance)), metal::level(0.0F));
-    }
+    auto operator()(const float2 screen, const float distance) const -> float4 { return fluence.sample(unit_linear, float3(screen, record.share(distance)), metal::level(0.0F)); }
 };
 
 #endif

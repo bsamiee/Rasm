@@ -17,8 +17,6 @@ constant uint stripes_stage [[function_constant(stripes_constant_stage)]];
 
 namespace {
 
-constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Stripe_solution {
@@ -261,11 +259,11 @@ struct Stripe_solution {
     const float2 uv = axes.place(at) / float2(axes.whole);
     const Outline_marks marks{outlines};
     const auto closed = [&](const float2 step) { return marks.between(uv, axes.place(at + step) / float2(axes.whole)); };
-    const float4 found = metal::is_null_texture(directions) ? float4(0.0F) : directions.sample(picture_uv, uv);
+    const float4 found = metal::is_null_texture(directions) ? float4(0.0F) : directions.sample(unit_linear, uv);
     const float trust = record.course.following * Orientation::trust(metal::min(Orientation::of(found.xyz).coherence, found.w));
     const float2 form = Orientation::led(found.xyz, record.course.hand, record.course.following).along;
     const float2 facing = rotation(record.angle) * metal::copysign(1.0F, metal::dot(form, bearing(record.course.hand))) * form;
-    const float darkness = metal::is_null_texture(tone) ? record.middle : metal::saturate(record.ground + metal::dot(float4(record.tone), tone.sample(picture_uv, uv)));
+    const float darkness = metal::is_null_texture(tone) ? record.middle : metal::saturate(record.ground + metal::dot(float4(record.tone), tone.sample(unit_linear, uv)));
     const float2 closer = metal::clamp(metal::powr(float2(metal::max(darkness / record.middle, FLT_MIN)), float2(record.crowding)), float2(1.0F / record.reach), float2(record.reach)) / record.spacing;
     const bool4 links(closed(float2(1.0F, 0.0F)), closed(float2(-1.0F, 0.0F)), closed(float2(0.0F, 1.0F)), closed(float2(0.0F, -1.0F)));
     const float3 rates(scale * float2(-facing.y, facing.x) * closer.x, metal::sqrt(scale.x * scale.y) * closer.y / record.pitch);

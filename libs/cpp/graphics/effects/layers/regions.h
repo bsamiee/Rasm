@@ -68,26 +68,22 @@ static_assert(sizeof(effect_layer_region) == 96U && alignof(effect_layer_region)
 
 #ifndef __METAL_VERSION__
 static inline simd_float4 effect_layer_bounds_joined(const simd_float4 held, const simd_float4 added) {
-    const float right = held.x + held.z > added.x + added.z ? held.x + held.z : added.x + added.z;
-    const float bottom = held.y + held.w > added.y + added.w ? held.y + held.w : added.y + added.w;
-    simd_float4 joined = held;
-    joined.x = held.x < added.x ? held.x : added.x;
-    joined.y = held.y < added.y ? held.y : added.y;
-    joined.z = right - joined.x;
-    joined.w = bottom - joined.y;
+    const float left = __builtin_fminf(held.x, added.x);
+    const float top = __builtin_fminf(held.y, added.y);
+    const simd_float4 joined = {left, top, __builtin_fmaxf(held.x + held.z, added.x + added.z) - left, __builtin_fmaxf(held.y + held.w, added.y + added.w) - top};
     return joined;
 }
 
 MEANING("Regions that hold back light as a window or a blind does: the wall around its opening, then the bars between its panes") static inline uint32_t effect_layer_window_bars(
     const uint8_t columns, const uint8_t rows) {
-    return 1U + (columns > 1U ? columns - 1U : 0U) + (rows > 1U ? rows - 1U : 0U);
+    return (columns > 0U ? columns : 1U) + (rows > 0U ? rows : 1U) - 1U;
 }
 
 MEANING("One of those regions. The opening is an origin and size in points, the wall as wide as stated at least") static inline effect_layer_region effect_layer_window_bar(
     const simd_float4 opening, const uint8_t columns, const uint8_t rows, const float bar, const float wall, const uint16_t index) {
-    const float across = columns > 1 ? columns : 1;
-    const float down = rows > 1 ? rows : 1;
-    const float narrow = opening.z < opening.w ? opening.z : opening.w;
+    const float across = __builtin_fmaxf(columns, 1.0F);
+    const float down = __builtin_fmaxf(rows, 1.0F);
+    const float narrow = __builtin_fminf(opening.z, opening.w);
     const float hole = narrow / (narrow + 2.0F * wall);
     const float grown = 0.5F * (1.0F - 1.0F / hole);
     const float position = STATIC_CAST(float, index);
@@ -183,19 +179,20 @@ struct Region_shape {
 struct Outline_run {
     Shape_contour contour;
     Outline_place place MEANING("How far along the outline it is");
-    effect_layer_region region MEANING("What the way around is counted on");
+    float4 rectangle MEANING("What the way around is counted on");
+    float4 radii;
 };
 
 // --- [REGIONS]
 
-static inline auto region_middle(const effect_layer_region region) -> float2 { return region.rectangle.xy + 0.5F * region.rectangle.zw; }
+static inline auto region_middle(const float4 rectangle) -> float2 { return rectangle.xy + 0.5F * rectangle.zw; }
 
-static inline auto region_outside(const float2 point, const effect_layer_region region) -> float {
-    const float2 beyond = metal::max(region.rectangle.xy - point, point - region.rectangle.xy - region.rectangle.zw);
-    return metal::max(metal::max(beyond.x, beyond.y) - region.growth, 0.0F);
+static inline auto region_outside(const float2 point, const float4 rectangle, const float growth = 0.0F) -> float {
+    const float2 beyond = metal::max(rectangle.xy - point, point - rectangle.xy - rectangle.zw);
+    return metal::max(metal::max(beyond.x, beyond.y) - growth, 0.0F);
 }
 
-static inline auto region_contour(const Site& at, const effect_layer_region region) -> Shape_contour {
+[[gnu::noinline]] static inline auto region_contour(const Site& at, const effect_layer_region& region) -> Shape_contour {
     const float2 point = at.local();
     const auto walled = [&]() -> Shape_contour {
         const device effect_layer_side* const rows = reinterpret_cast<const device effect_layer_side*>(at.payload + region.first_side);
@@ -210,19 +207,19 @@ static inline auto region_contour(const Site& at, const effect_layer_region regi
     const auto traced = [&]() -> Shape_contour {
         const float4 part = region.part[2] > 0.0F ? float4(region.part) : float4(0.0F, 0.0F, 1.0F, 1.0F);
         const float2 inset = metal::min(0.5F / metal::max(at.image.size() * part.zw, 1.0F), 0.5F);
-        const auto measured = [&](const float2 local) {
+        const auto measured = [&](const float2 local) __attribute__((noinline)) {
             const float2 place = metal::clamp((local - region.rectangle.xy) / region.rectangle.zw, inset, 1.0F - inset);
             const float3 levels = at.image.sample(part.xy + part.zw * place).rgb;
             const float held = region.tracing == effect_layer_tracing_multichannel ? metal::median3(levels.r, levels.g, levels.b) : levels.r;
             const float distance = region.range * (region.tracing == effect_layer_tracing_level ? 2.0F * held - 1.0F : held);
-            const float beyond = region_outside(local, with<&effect_layer_region::growth>(region, 0.0F));
+            const float beyond = region_outside(local, region.rectangle);
             return beyond > 0.0F ? metal::max(distance, 0.0F) + beyond : distance;
         };
         const float2 step(at.pixel, 0.0F);
         const float2 rise(measured(point + step) - measured(point - step), measured(point + step.yx) - measured(point - step.yx));
         return {measured(point), rise / (2.0F * at.pixel)};
     };
-    const auto shaped = [&] { return Shape_contour::of(Region_shape::of(region), point - region_middle(region)); };
+    const auto shaped = [&] { return Shape_contour::of(Region_shape::of(region), point - region_middle(region.rectangle)); };
     const auto drawn = [&] { return region.sides > 0U ? walled() : region.tracing != effect_layer_tracing_none ? traced() : shaped(); };
     return metal::all(region.rectangle.zw > 0.0F) ? drawn().grown(region.growth) : Shape_contour{INFINITY, float2(0.0F), 0.0F};
 }
@@ -249,31 +246,38 @@ struct Layer_outline {
     }
 
     MEANING("The regions as they run together, each with what it carries into the joint") template <typename Carried, typename Fill>
-    [[gnu::always_inline]] auto joined(const Site& at, const Fill fill) const -> Shape_join<Carried> {
-        return fold(Steps<effect_layer_most_regions>(count), Shape_join<Carried>{flow, Carried(0.0F)}, [&](const uint index, const Shape_join<Carried> held) {
+    [[gnu::always_inline]] auto joined(const Site& at, const Fill fill) const {
+        struct Joined {
+            Shape_join<Carried> shape;
+            float4 corners = float4(INFINITY, INFINITY, -INFINITY, -INFINITY);
+        };
+
+        return fold(Steps<effect_layer_most_regions>(count), Joined{{flow, Carried(0.0F)}}, [&](const uint index, const Joined held) __attribute__((always_inline)) {
             const effect_layer_region region = regions[index];
+            const float4 box = region.rectangle;
             const auto nearby = [&] {
                 const Shape_contour own = region_contour(at, region);
-                return held.joined(own, fill(index, own));
+                return held.shape.joined(own, fill(index, region, own));
             };
-            return held.counts(region_outside(at.local(), region)) ? nearby() : held;
+            const auto shape = held.shape.counts(region_outside(at.local(), box, region.growth)) ? nearby() : held.shape;
+            return Joined{shape, float4(metal::min(held.corners.xy, box.xy), metal::max(held.corners.zw, box.xy + box.zw))};
         });
     }
 
-    MEANING("The one region it is, or the rectangle around all of it") auto around(const Site& at) const -> effect_layer_region {
-        const auto spanned = [&] {
-            const float4 corners = fold(Steps<effect_layer_most_regions>(count), float4(INFINITY, INFINITY, -INFINITY, -INFINITY), [&](const uint index, const float4 held) {
-                const float4 rectangle = regions[index].rectangle;
-                return float4(metal::min(held.xy, rectangle.xy), metal::max(held.zw, rectangle.xy + rectangle.zw));
-            });
-            return effect_layer_region{.rectangle = float4(corners.xy, corners.zw - corners.xy)};
+    MEANING("Distance to the stated outline and the region its length follows, the rectangle around all regions when several meet") [[gnu::always_inline]] auto traced(const Site& at) const {
+        struct Trace {
+            effect_layer_region region;
+            Shape_contour contour;
         };
-        return source == effect_layer_outline_source_bounds || !measured() ? effect_layer_region{.rectangle = float4(float2(0.0F), at.bounds.zw)} : count == 1U ? regions[0] : spanned();
-    }
 
-    MEANING("Distance to it as it is stated. Opacity has a distance where one region reads it from the picture beside the layer") auto contour(const Site& at) const -> Shape_contour {
-        const auto run_together = [&] { return joined<float>(at, [](const uint, const Shape_contour) { return 0.0F; }).contour(); };
-        return source == effect_layer_outline_source_bounds || count == 1U ? region_contour(at, around(at)) : run_together();
+        const effect_layer_region bounds{.rectangle = float4(float2(0.0F), at.bounds.zw)};
+        const auto single = [&](const effect_layer_region region) __attribute__((always_inline)) { return Trace{region, region_contour(at, region)}; };
+        const auto spanned = [&]() __attribute__((always_inline)) {
+            const auto [shape, corners] = joined<float>(at, [](const uint, const thread effect_layer_region&, const Shape_contour) { return 0.0F; });
+            return Trace{count > 0U ? effect_layer_region{.rectangle = float4(corners.xy, corners.zw - corners.xy)} : bounds, shape.contour()};
+        };
+        const bool whole = source == effect_layer_outline_source_bounds;
+        return whole || count == 1U ? single(whole ? bounds : regions[0]) : spanned();
     }
 };
 
@@ -282,7 +286,7 @@ struct Layer_mark {
     float cover MEANING("Share of the pixel inside it, by the opacity of the layer where that is the outline");
 
     static auto of(const Site& at, const effect_layer_shape shape, const device effect_layer_region* const regions) -> Layer_mark {
-        const Shape_contour contour = Layer_outline{shape.source, shape.flow, regions, shape.regions}.contour(at);
+        const Shape_contour contour = Layer_outline{shape.source, shape.flow, regions, shape.regions}.traced(at).contour;
         return {contour, shape.source == effect_layer_outline_source_alpha ? at.color.a : contour.area(float2(at.pixel))};
     }
 

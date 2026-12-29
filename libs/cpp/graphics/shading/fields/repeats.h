@@ -121,10 +121,11 @@ shading_pattern_fitted(const shading_pattern_turned lines, const float width, co
     const shading_pattern_fit open = {{0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, 0.0F, 0U};
     shading_pattern_fit fit = open;
     fit.change = __FLT_MAX__;
-    for (int32_t first = 0; first < 8 && repeats && width > 0.0F && height > 0.0F; first++) {
+    const int32_t start = shading_pattern_is_crossed(lines) ? 0 : 6;
+    for (int32_t first = start; first < 8 && repeats && width > 0.0F && height > 0.0F; first++) {
         const shading_pattern_reach down = shading_pattern_step(lines, 0.0F, height, 0.0F, height, false, first / 2 - 1, first % 2);
-        for (int32_t second = 0; second < 10; second++) {
-            const bool square = second > 7;
+        for (int32_t second = start; second < 10; second++) {
+            const bool square = second >= 8;
             const shading_pattern_reach across =
                 shading_pattern_step(lines, width, 0.0F, square ? width * down.y : width, square ? -width * down.x : 0.0F, true, square ? 0 : second / 2 - 1, second % 2);
             fit = shading_pattern_joined(fit, lines, across, down, shading_pattern_side_flags_across | shading_pattern_side_flags_down);
@@ -135,12 +136,12 @@ shading_pattern_fitted(const shading_pattern_turned lines, const float width, co
         const float wide = level ? width : 0.0F;
         const float high = level ? 0.0F : height;
         const bool sought = repeats && wide + high > 0.0F && fit.change > most;
-        for (int32_t trial = 0; trial < 8 && sought; trial++) {
+        for (int32_t trial = start; trial < 8 && sought; trial++) {
             const shading_pattern_reach reach = shading_pattern_step(lines, wide, high, wide, high, level, trial / 2 - 1, trial % 2);
             const shading_pattern_reach turned = {0.0F, 0.0F, level ? -reach.y : reach.y, level ? reach.x : -reach.x};
-            const shading_pattern_fit straight =
-                shading_pattern_joined(fit, lines, level ? reach : open.across, level ? open.down : reach, level ? shading_pattern_side_flags_across : shading_pattern_side_flags_down);
-            fit = shading_pattern_joined(straight, lines, level ? reach : turned, level ? turned : reach, level ? shading_pattern_side_flags_across : shading_pattern_side_flags_down);
+            const uint32_t flag = level ? shading_pattern_side_flags_across : shading_pattern_side_flags_down;
+            const shading_pattern_fit straight = shading_pattern_joined(fit, lines, level ? reach : open.across, level ? open.down : reach, flag);
+            fit = shading_pattern_joined(straight, lines, level ? reach : turned, level ? turned : reach, flag);
         }
     }
     return fit.change > most ? open : fit;
@@ -157,7 +158,7 @@ struct Pattern_period {
     Pattern_period(const float2 span = 0.0F, const float most = 1.0F)
         : length(span), stretch(most) {}
 
-    MEANING("What of it a pattern drawn at a place closes: the tile that place lies on, in its own frame, and nothing on a piece, which ends at its edges") auto on(const Surface_location at) const
+    MEANING("What of it a pattern drawn at a place closes: the tile that place lies on, in its own frame, and nothing on a piece, which ends at its edges") auto on(const Surface_location& at) const
         -> Pattern_period {
         return {metal::any(length > 0.0F) ? at.period().xy : length, stretch};
     }
@@ -211,34 +212,31 @@ struct Repeating_lattice {
     template <typename Product>
     static auto homeward(const int2 site, const int2 across, const int2 down) -> int2 {
         const auto crossed = [](const int2 a, const int2 b) { return Product(a.x) * Product(b.y) - Product(a.y) * Product(b.x); };
+        const auto dotted = [](const int2 a, const int2 b) { return Product(a.x) * Product(b.x) + Product(a.y) * Product(b.y); };
         const int2 first = metal::any(across != 0) ? across : int2(down.y, -down.x);
         const int2 second = metal::any(down != 0) ? down : int2(-across.y, across.x);
         const Product area = crossed(first, second);
         const auto turns = [](const Product share, const Product whole) { return int(share / whole) - int(share % whole != 0 && (share < 0) != (whole < 0)); };
         const auto rowed = [&] {
             const int2 row = site - down * turns(crossed(first, site), area);
-            return row - across * turns(Product(row.x) * Product(first.x) + Product(row.y) * Product(first.y), Product(first.x) * Product(first.x) + Product(first.y) * Product(first.y));
+            return row - across * turns(dotted(row, first), dotted(first, first));
         };
         return area != 0 ? rowed() : site;
     }
 
     auto wrapped(const int2 site, const int halvings = 0) const -> int2 {
-        constexpr int narrow = 1 << 15;
         const int cells = 1 << halvings;
-        const int2 halved(cells, cells);
-        const int2 across = steps[0] * halved;
-        const int2 down = steps[1] * halved;
+        const int2 across = steps[0] * cells;
+        const int2 down = steps[1] * cells;
         const int2 widest = metal::max3(metal::abs(site), metal::abs(across), metal::abs(down));
-        return metal::max(widest.x, widest.y) < narrow ? homeward<int>(site, across, down) : homeward<long>(site, across, down);
+        return metal::max(widest.x, widest.y) < (1 << 15) ? homeward<int>(site, across, down) : homeward<long>(site, across, down);
     }
 
-    MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do") auto rows() const -> int {
-        return int(shared_step(uint2(metal::abs(int2(steps[0].y, steps[1].y)))));
-    }
+    auto count(const int axis) const -> int { return int(shared_step(uint2(metal::abs(int2(steps[0][axis], steps[1][axis]))))); }
 
-    MEANING("Times its first step is taken before the tile comes round, for lines one step apart the lines that differ") auto columns() const -> int {
-        return int(shared_step(uint2(metal::abs(int2(steps[0].x, steps[1].x)))));
-    }
+    MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do") auto rows() const -> int { return count(1); }
+
+    MEANING("Times its first step is taken before the tile comes round, for lines one step apart the lines that differ") auto columns() const -> int { return count(0); }
 
     auto cells() const -> int2 {
         const int2 across = metal::abs(steps[0]);
@@ -269,7 +267,11 @@ static inline auto tile_axes(const metal::float2x3 sides) -> metal::float3x3 {
     return metal::float3x3(along, down, metal::cross(along, down));
 }
 
-static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); }
+static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 {
+    const float area = metal::determinant(held);
+    return area != 0.0F ? metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / area)
+                        : metal::transpose(held) * safe_div(1.0F, metal::length_squared(held[0]) + metal::length_squared(held[1]));
+}
 
 MEANING("Two shortest steps between the places two steps reach, one of them 0 where there is but one") static inline auto shortest_steps(const metal::float2x2 cell) -> metal::float2x2 {
     struct Reduced {
@@ -277,14 +279,18 @@ MEANING("Two shortest steps between the places two steps reach, one of them 0 wh
         bool settled;
     };
 
-    const auto reduced = [](const uint, const Reduced held) {
-        const bool ordered = metal::length_squared(held.steps[0]) <= metal::length_squared(held.steps[1]);
-        const float2 shorter = held.steps[int(!ordered)];
-        const float2 longer = held.steps[int(ordered)];
-        const float times = metal::rint(safe_div(metal::dot(shorter, longer), metal::length_squared(shorter)));
-        return Reduced{metal::float2x2(shorter, longer - times * shorter), times == 0.0F};
-    };
-    return fold(Steps<16U>(), Reduced{cell, false}, reduced, [](const Reduced held) { return !held.settled; }).steps;
+    return fold(
+        Steps<16U>(),
+        Reduced{cell, false},
+        [](const uint, const Reduced held) {
+            const bool ordered = metal::length_squared(held.steps[0]) <= metal::length_squared(held.steps[1]);
+            const float2 shorter = held.steps[int(!ordered)];
+            const float2 longer = held.steps[int(ordered)];
+            const float times = metal::rint(safe_div(metal::dot(shorter, longer), metal::length_squared(shorter)));
+            return Reduced{metal::float2x2(shorter, longer - times * shorter), times == 0.0F};
+        },
+        [](const Reduced held) { return !held.settled; })
+        .steps;
 }
 
 struct Lattice_tiling {
@@ -312,13 +318,12 @@ MEANING("Whole cells that lie nearest the two sides of a tile, each counted in c
         const float2 met = whole(tile[1]);
         const float beside = metal::copysign(metal::max(metal::rint(safe_div(metal::length(tile[1]), metal::length(first))), 1.0F), area);
         const float2 second = area == 0.0F || area * wedge(first, met) > 0.0F ? met : beside * float2(-first.y, first.x);
-        const auto inverse = [&] { return area != 0.0F ? inverted(tile) : metal::transpose(tile) * safe_div(1.0F, metal::length_squared(tile[0]) + metal::length_squared(tile[1])); };
 
         const auto stepped = [](const uint, const Shared held) { return Shared{held.level, held.up - held.up.y / held.level.y * held.level}; };
         const Shared last = fold(Steps<40U>(), Shared{int2(second), int2(first)}, stepped, [](const Shared held) { return held.level.y != 0; });
         const int across = metal::abs(last.level.x) + (last.up.y == 0 ? metal::abs(last.up.x) : 0);
         const int aside = last.up.y > 0 ? last.up.x : last.up.y < 0 ? -last.up.x : 0;
-        return Lattice_tiling{metal::float2x2(1.0F) + (metal::float2x2(first, second) - tile) * inverse(), int2(across, metal::abs(last.up.y)), across > 0 ? aside % across : aside};
+        return Lattice_tiling{metal::float2x2(1.0F) + (metal::float2x2(first, second) - tile) * inverted(tile), int2(across, metal::abs(last.up.y)), across > 0 ? aside % across : aside};
     };
     const Lattice_tiling open{metal::float2x2(1.0F), int2(0), 0};
     return metal::any(sides[0] != 0.0F) || metal::any(sides[1] != 0.0F) ? fitted() : open;
@@ -333,11 +338,10 @@ MEANING("Lattice of two steps as the tile takes it. A second step of 0 makes lin
     const metal::float2x2 frame = rotation(turn);
     const metal::float2x2 stated = metal::transpose(frame) * reach;
     const metal::float2x2 laid = inverted(reach) * frame;
-    const metal::float2x2 crossed = metal::any(cell[1] != 0.0F) ? cell : metal::float2x2(cell[0], float2(-cell[0].y, cell[0].x));
     const bool2 closed((fit.closes & shading_pattern_side_flags_across) != 0U, (fit.closes & shading_pattern_side_flags_down) != 0U);
     return {
         laid * cell,
-        inverted(crossed) * stated,
+        inverted(tile_sides(cell)) * stated,
         stated,
         laid,
         metal::select(float2(0.0F), period.length, closed),
@@ -371,17 +375,8 @@ struct Strand_guide {
     auto metric() const -> metal::float2x2 { return {along.slope * (closed ? math_tau * across.value : 1.0F), across.slope}; }
 
     auto location() const -> Surface_location {
-        const Dual<2> x = closed ? across * cospi(along * 2.0F) : along;
-        const Dual<2> y = closed ? across * cospi(along * 2.0F - 0.5F) : across;
-        const auto bend = [&](const int right, const int down) { return float3(x.curvature[right][down], y.curvature[right][down], 0.0F); };
-        return {
-            float3(x.value, y.value, 0.0F),
-            float3(x.slope.x, y.slope.x, 0.0F),
-            float3(x.slope.y, y.slope.y, 0.0F),
-            1.0F,
-            {{float3(closed ? float2(0.0F) : tile[0], 0.0F), float3(closed ? float2(0.0F) : tile[1], 0.0F)}},
-            metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1))
-        };
+        const Dual_vector<2, 2> point = closed ? bearing_pi(2.0F * along) * across : Dual_vector<2, 2>{{{along, across}}};
+        return Surface_location::of({{{point[0], point[1], Dual<2>()}}}, 1.0F, {{float3(closed ? float2(0.0F) : tile[0], 0.0F), float3(closed ? float2(0.0F) : tile[1], 0.0F)}});
     }
 
     auto footprint() const -> Dual_vector<2, 2> {
@@ -414,11 +409,12 @@ MEANING("Guide along and across two ways in the plane of a place, which closes t
 }
 
 MEANING("Guide whose pattern closes the tile, step holding the meters along and across it after which that pattern comes round, 0 where it never does") [[gnu::always_inline]] static inline auto
-straight_guide(const Surface_location at, const float angle, const float2 step, const Pattern_period period) -> Repeating_guide {
+straight_guide(const Surface_location& at, const float angle, const float2 step, const Pattern_period period) -> Repeating_guide {
     const bool beside = step.x <= 0.0F && step.y > 0.0F;
     const metal::float2x2 steps(float2(beside ? step.y : step.x, 0.0F), float2(0.0F, beside ? 0.0F : step.y));
     const Repeating_lattice tile = repeating(steps, period.on(at), beside ? angle + M_PI_2_F : angle);
-    const metal::float2x2 axes = metal::transpose(beside ? rotation(float2(0.0F, 1.0F)) * tile.stated : tile.stated);
+    const metal::float2x2 stated = metal::transpose(tile.stated);
+    const metal::float2x2 axes = beside ? metal::float2x2(-stated[1], stated[0]) : stated;
     const float2 change(metal::length(axes[0]), metal::length(axes[1]));
     const metal::float2x2 taken(axes[0] / change.x, axes[1] / change.y);
     return {straight_guide(at, taken, period), step / change, beside ? tile.columns() : tile.rows()};
@@ -440,11 +436,20 @@ MEANING("Folds the copies of a place around a point, up to two on each axis it r
     });
 }
 
+MEANING("Folds offsets in {-1, 0, 1} along each active axis, starting at 0") template <typename State, typename Visit>
+[[gnu::always_inline]] static inline auto over_neighbors(const bool2 active, const State start, const Visit visit) -> State {
+    const uint2 span = metal::select(uint2(1U), uint2(3U), active);
+    const uint count = span.x * span.y;
+    const int2 low = metal::select(int2(0), int2(1), active);
+    return fold(Steps<9U>(count), start, [&](const uint index, const State held) __attribute__((always_inline)) {
+        const uint at = (index + count / 2U) % count;
+        return visit(int2(uint2(at % span.x, at / span.x)) - low, held);
+    });
+}
+
 [[gnu::always_inline]] static inline auto round_guide(const Surface_location& at, const float2 center) -> Strand_guide {
-    const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F)) - center.x;
-    const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F)) - center.y;
-    const float squared = x.value * x.value + y.value * y.value;
-    return {squared > 0.0F ? turn(x, y) : Dual<2>(), length(x, y), true};
+    const Dual_vector<2, 2> offset = in_plane(at) - center;
+    return {metal::length_squared(offset.value()) > 0.0F ? turn(offset[0], offset[1]) : Dual<2>(), length(offset), true};
 }
 
 [[gnu::always_inline]] static inline auto arc_guide(const Surface_location& at, const float angle, const float radius) -> Strand_guide {

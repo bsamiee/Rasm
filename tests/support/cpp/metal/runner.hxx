@@ -21,10 +21,12 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "buffer.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
@@ -33,14 +35,9 @@
 
 namespace bench {
 
+using test::metal::Extent;
+
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Extent {
-    std::uint32_t width;
-    std::uint32_t height;
-
-    constexpr auto pixels() const noexcept -> std::size_t { return std::size_t{width} * height; }
-};
 
 struct Parameter {
     std::string_view name;
@@ -54,15 +51,30 @@ struct Texel {
 };
 
 struct Plan {
-    std::function<std::size_t(const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)> states;
+private:
+    template <typename Operation, typename Storage, typename Describe>
+    struct Request {
+        Operation plan;
+        Storage storage;
+        std::invoke_result_t<Describe, Storage&> settings;
 
-    template <typename Record>
-    Plan(std::size_t (*_Nonnull planner)(const Record* _Nonnull, const scheduling_request* _Nonnull, void* _Nullable, std::size_t, scheduling_refusal* _Nullable), std::shared_ptr<const Record> record)
-        : states{[planner, held = std::move(record)](auto... asked) { return planner(held.get(), asked...); }} {}
+        Request(Operation function, Storage&& source, Describe&& make)
+            : plan{function}, storage{std::move(source)}, settings(std::invoke(std::move(make), storage)) {}
 
-    template <typename Record>
-    Plan(std::size_t (*_Nonnull planner)(const Record* _Nonnull, const scheduling_request* _Nonnull, void* _Nullable, std::size_t, scheduling_refusal* _Nullable), const Record& record)
-        : Plan{planner, std::make_shared<const Record>(record)} {}
+        Request(const Request&) = delete;
+    };
+
+public:
+    scheduling_planner planner;
+    std::shared_ptr<const void> record;
+
+    template <typename Operation, typename Storage, std::invocable<Storage&> Describe = std::identity>
+    Plan(Operation operation, Storage input, Describe describe = {})
+        : planner{[](const void* held, const scheduling_request* request, void* _Nullable room, std::size_t bytes, scheduling_refusal* _Nullable refusal) static {
+              const auto& asked = *static_cast<const Request<Operation, Storage, Describe>*>(held);
+              return asked.plan(&asked.settings, request, room, bytes, refusal);
+          }},
+          record{std::make_shared<const Request<Operation, Storage, Describe>>(operation, std::move(input), std::move(describe))} {}
 };
 
 struct Given {
@@ -98,17 +110,17 @@ auto call(auto&&... arguments) -> std::expected<void, std::string> {
 
 auto extent_of(const benchmark::State& state) -> Extent;
 
-auto picture_of(id<MTLDevice> device, Extent extent) -> id<MTLTexture> _Nullable;
-
-auto picture_of(id<MTLDevice> device, Extent extent, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> id<MTLTexture> _Nullable;
-
-auto write_texels(id<MTLTexture> _Nullable target, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> void;
-
-auto texels_of(id<MTLTexture> picture) -> std::vector<Texel>;
+auto picture_of(id<MTLDevice> device, Extent extent, const auto& texel) -> id<MTLTexture> _Nullable {
+    const auto picture = extent.texture(device);
+    std::ranges::for_each(
+        graphics::scheduling::filled(picture), [&](id<MTLTexture> target) { test::metal::write_texels(target, test::metal::sampled(extent.width, extent.height, std::cref(texel))); });
+    return picture;
+}
 
 // --- [MEASUREMENT]
 
 auto measure_gpu(benchmark::State& state,
+    id<MTLDevice> device,
     const std::function<std::expected<double, std::string>()>& submit,
     benchmark::IterationCount batch = 1,
     std::chrono::steady_clock::time_point (&now)() noexcept = std::chrono::steady_clock::now) -> std::expected<void, std::string>;

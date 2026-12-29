@@ -72,25 +72,21 @@ public sealed class MetalRendererTests(TestHost host) {
     [Fact(Timeout = 15000)]
     public async Task CancellingAWaitLeavesTheWorkRunningForAnotherWait() {
         CancellationToken test = TestContext.Current.CancellationToken;
-        PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
+        PixelExtent extent = PixelExtent.Single;
         using IMTLTexture pending = TextureSamples.Texture(host.Device, extent, [new(0.5f, 0.25f, 0.125f, 1f)]);
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, [Vector4.Zero]);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, [Vector4.Zero]);
-        using IMTLSharedEvent gate = Assert.IsType<IMTLSharedEvent>(host.Device.CreateSharedEvent(), exactMatch: false);
-        using IMTLCommandBuffer held = TestHost.Held(gate, pending, input);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(test);
-        try {
+        await host.HeldAsync(pending, input, async held => {
             using Submission submission = await TestHost.Renderer.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(test);
             Task<OperationCanceledException> first = Assert.ThrowsAnyAsync<OperationCanceledException>(() => submission.Completed.RunAsync(stop.Token).AsTask());
             await stop.CancelAsync();
             _ = await first;
             Assert.Equal(Vector4.Zero, Assert.Single(TextureSamples.Read(output)));
 
-            gate.SignaledValue = 1;
+            held.Release();
             _ = await submission.Completed.RunAsync(test);
-        } finally {
-            gate.SignaledValue = 1;
-        }
+        });
 
         Assert.Equal(new Vector4(1f, 0.5f, 0.25f, 1f), Assert.Single(TextureSamples.Read(output)));
     }
@@ -102,11 +98,11 @@ public sealed class MetalRendererTests(TestHost host) {
         Vector4[] source = Samples(extent, 1f);
         using IMTLTexture pending = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
-        using IMTLSharedEvent gate = Assert.IsType<IMTLSharedEvent>(host.Device.CreateSharedEvent(), exactMatch: false);
-        using Submission submission = await Submission.Of(TestHost.Held(gate, pending, output)).RunAsync(token);
-        gate.SignaledValue = 1;
-
-        _ = await submission.Completed.RunAsync(token);
+        await host.HeldAsync(pending, output, async held => {
+            using Submission submission = await Submission.Of(held.Command).RunAsync(token);
+            held.Release();
+            _ = await submission.Completed.RunAsync(token);
+        });
 
         Assert.Equal(source, TextureSamples.Read(output));
     }
@@ -205,12 +201,10 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, sentinel);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, sentinel);
         using IMTLTexture shown = TextureSamples.Texture(host.Device, extent, sentinel);
-        using IMTLSharedEvent gate = Assert.IsType<IMTLSharedEvent>(host.Device.CreateSharedEvent(), exactMatch: false);
-        using IMTLCommandBuffer held = TestHost.Held(gate, pending, input);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         Picture pass = new Picture.Filtered(new Picture.Frame().Exposed(1f), new ImageFilter.Gaussian(8d, WrapMode.Clamp)).Exposed(1f);
         WorkPace resting = WorkPace.Validated(NodaTime.Duration.FromNanoseconds(1), 0.5d).ThrowIfFail();
-        try {
+        await host.HeldAsync(pending, input, async held => {
             Task<OperationCanceledException> export = Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 TestHost.Renderer.Submit(pass, new FrameTextures(input, output, []) { Pace = resting }).RunAsync(stop.Token).AsTask());
             using Submission frame = await TestHost.Renderer.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, shown, [])).RunAsync(token);
@@ -218,11 +212,9 @@ public sealed class MetalRendererTests(TestHost host) {
 
             await stop.CancelAsync();
             _ = await export;
-            gate.SignaledValue = 1;
+            held.Release();
             _ = await frame.Completed.RunAsync(token);
-        } finally {
-            gate.SignaledValue = 1;
-        }
+        });
 
         Assert.Equal(source.Select(static pixel => new Vector4(2f * pixel.AsVector3(), pixel.W)), TextureSamples.Read(shown));
         Assert.Equal(sentinel, TextureSamples.Read(output));
@@ -292,7 +284,7 @@ public sealed class MetalRendererTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
         ColorEncoding working = ColorEncoding.Linear(Gamut.StandardRgb);
         Vector3 light = new(0.25f, 0.5f, 4f);
-        Picture source = TextureSamples.Pass([.. Enumerable.Repeat(new Vector4(light, 1f), extent.Width * extent.Height)], extent);
+        Picture source = extent.Solid(new Vector4(light, 1f));
 
         Vector4[] stated = Shown(Vector3.Dot(Gamut.StandardRgb.Luminance, light));
         Vector4[] measured = Shown(FrameStatistic.Maximum);
@@ -307,20 +299,16 @@ public sealed class MetalRendererTests(TestHost host) {
 }
 
 public sealed class RendererOwnershipTests(TestHost host) {
-    private static readonly PixelExtent s_extent = PixelExtent.Validated(1, 1).ThrowIfFail();
-
     [Fact(Timeout = 15000)]
     public async Task ClosingARendererEndsNeitherItsOwnUnfinishedWorkNorThatOfAnother() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        using IMTLTexture pending = TextureSamples.Texture(host.Device, s_extent, [new(0.25f, 0.5f, 0.75f, 1f)]);
-        using IMTLTexture input = TextureSamples.Texture(host.Device, s_extent, [Vector4.Zero]);
-        using IMTLTexture closing = TextureSamples.Texture(host.Device, s_extent, [Vector4.Zero]);
-        using IMTLTexture staying = TextureSamples.Texture(host.Device, s_extent, [Vector4.Zero]);
-        using IMTLSharedEvent gate = Assert.IsType<IMTLSharedEvent>(host.Device.CreateSharedEvent(), exactMatch: false);
+        using IMTLTexture pending = TextureSamples.Texture(host.Device, PixelExtent.Single, [new(0.25f, 0.5f, 0.75f, 1f)]);
+        using IMTLTexture input = TextureSamples.Texture(host.Device, PixelExtent.Single, [Vector4.Zero]);
+        using IMTLTexture closing = TextureSamples.Texture(host.Device, PixelExtent.Single, [Vector4.Zero]);
+        using IMTLTexture staying = TextureSamples.Texture(host.Device, PixelExtent.Single, [Vector4.Zero]);
         using MetalRenderer closed = await MetalRenderer.For(host.Device).RunAsync(token);
         using MetalRenderer open = await closed.With(pace: WorkPace.Frame).RunAsync(token);
-        using IMTLCommandBuffer held = TestHost.Held(gate, pending, input);
-        try {
+        await host.HeldAsync(pending, input, async held => {
             using Submission submitted = await closed.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, closing, [])).RunAsync(token);
 
             closed.Dispose();
@@ -328,13 +316,11 @@ public sealed class RendererOwnershipTests(TestHost host) {
             Fin<Submission> refused = await Expect.RunSafeAsync(closed.Submit(new Picture.Frame(), new FrameTextures(input, closing, [])));
             using Submission kept = await open.Submit(new Picture.Frame().Exposed(2f), new FrameTextures(input, staying, [])).RunAsync(token);
             Assert.Equal(Vector4.Zero, Assert.Single(TextureSamples.Read(closing)));
-            gate.SignaledValue = 1;
+            held.Release();
             _ = await submitted.Completed.RunAsync(token);
             _ = await kept.Completed.RunAsync(token);
             Assert.True(refused.RequireFailure().HasException<ObjectDisposedException>());
-        } finally {
-            gate.SignaledValue = 1;
-        }
+        });
 
         Assert.Equal(new Vector4(0.5f, 1f, 1.5f, 1f), Assert.Single(TextureSamples.Read(closing)));
         Assert.Equal(new Vector4(1f, 2f, 3f, 1f), Assert.Single(TextureSamples.Read(staying)));
@@ -347,9 +333,9 @@ public sealed class RendererOwnershipTests(TestHost host) {
     [InlineData(true, 0.625f, 0.375f, 0.375f)]
     public async Task APictureOfATextureIsKeptWhileItsLeaseStatesTheSameContent(bool guided, float red, float green, float blue) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        using IMTLTexture input = TextureSamples.Texture(host.Device, s_extent, [new(0.25f, 0.5f, 0f, 1f)]);
-        using IMTLTexture guide = TextureSamples.Texture(host.Device, s_extent, [new(0.75f, 0.25f, 0.5f, 1f)]);
-        using IMTLTexture output = TextureSamples.Texture(host.Device, s_extent, [Vector4.Zero]);
+        using IMTLTexture input = TextureSamples.Texture(host.Device, PixelExtent.Single, [new(0.25f, 0.5f, 0f, 1f)]);
+        using IMTLTexture guide = TextureSamples.Texture(host.Device, PixelExtent.Single, [new(0.75f, 0.25f, 0.5f, 1f)]);
+        using IMTLTexture output = TextureSamples.Texture(host.Device, PixelExtent.Single, [Vector4.Zero]);
         using TextureLease statedFrame = await TestHost.Renderer.Identified(input).RunAsync(token);
         using TextureLease statedGuide = await TestHost.Renderer.Identified(guide).RunAsync(token);
         IMTLTexture painted = guided ? guide : input;

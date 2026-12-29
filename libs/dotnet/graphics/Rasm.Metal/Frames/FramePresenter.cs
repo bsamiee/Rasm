@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -22,8 +23,6 @@ namespace Rasm.Metal.Frames;
 
 public sealed partial record PassAttachments(
     Seq<MTLPixelFormat> Colors, MTLPixelFormat Depth = MTLPixelFormat.Invalid, MTLPixelFormat Stencil = MTLPixelFormat.Invalid, nuint Samples = 1) {
-    private const int MostColors = 8;
-
     public bool Metal4 { get; init; }
 
     public static PassAttachments Of(MTLRenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture, pass.DefaultRasterSampleCount);
@@ -31,7 +30,7 @@ public sealed partial record PassAttachments(
     public static PassAttachments Of(MTL4RenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture, pass.DefaultRasterSampleCount) with { Metal4 = true };
 
     private static PassAttachments Of(MTLRenderPassColorAttachmentDescriptorArray colors, IMTLTexture? depth, IMTLTexture? stencil, nuint samples) {
-        Seq<Option<IMTLTexture>> drawn = toSeq(Range(0, MostColors)).Map(slot => Optional(colors[slot].Texture)).Strict();
+        Seq<Option<IMTLTexture>> drawn = toSeq(Range(0, PaceTypes.scheduling_color_limit)).Map(slot => Optional(colors[slot].Texture)).Strict();
         return new(drawn.Map(static color => color.Map(static texture => texture.PixelFormat).IfNone(MTLPixelFormat.Invalid)).Strict(),
             depth?.PixelFormat ?? MTLPixelFormat.Invalid, stencil?.PixelFormat ?? MTLPixelFormat.Invalid,
             (drawn.Somes() + Seq(Optional(depth), Optional(stencil)).Somes()).Head.Map(static texture => SampleCount(texture.Handle, Selector.GetHandle("sampleCount"))).IfNone(samples));
@@ -85,8 +84,23 @@ public sealed class FramePresenter {
 
     private sealed record Drawing(
         nuint Vertices, Seq<Record> Records, Seq<(MTLRenderStages Stage, IMTLTexture Texture)> Textures,
-        Lifetime<IMTLRenderPipelineState> Pipeline, Lifetime<IMTLDepthStencilState> Depth) {
-        internal Unit Released() => Seq<IDisposable>(Pipeline, Depth).Iter(static owner => owner.Dispose());
+        Lifetime<IMTLRenderPipelineState> Pipeline, Lifetime<IMTLDepthStencilState> Depth) : IDisposable {
+        private readonly Stack<IDisposable> _held = new([Depth, Pipeline]);
+
+        internal T Hold<T>(T owner) where T : IDisposable {
+            _held.Push(owner);
+            return owner;
+        }
+
+        public void Dispose() {
+            Seq<IDisposable> owners;
+            lock (_held) {
+                owners = toSeq(_held).Strict();
+                _held.Clear();
+            }
+
+            _ = owners.Map(static owner => Try.lift(owner.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
+        }
     }
 
     private readonly PipelineCache _pipelines;
@@ -95,32 +109,33 @@ public sealed class FramePresenter {
     internal FramePresenter(PipelineCache pipelines, TexturePool textures) => (_pipelines, _textures) = (pipelines, textures);
 
     public IO<Unit> Prepare(PassAttachments pass, PresentedPicture picture)
-        => IO.liftAsync(environment => Task.Run(() => Prepared(_textures.Device, pass, picture), environment.Token)).Bind(static made => IO.lift(made.Map(static drawing => drawing.Released())));
+        => IO.liftAsync(environment => Task.Run(() => Prepared(_textures.Device, pass, picture).Map(static drawing => fun(drawing.Dispose)()), environment.Token))
+            .Bind(static made => IO.lift(made));
 
     public Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PassAttachments pass, PresentedPicture picture)
         => Prepared(encoder.Device, pass with { Metal4 = false }, picture).Map(drawing => {
-            using Lifetime<IMTLRenderPipelineState> pipeline = drawing.Pipeline;
-            using Lifetime<IMTLDepthStencilState> depth = drawing.Depth;
-            encoder.SetRenderPipelineState(pipeline.Value);
-            encoder.SetDepthStencilState(depth.Value);
-            encoder.SetCullMode(MTLCullMode.None);
-            drawing.Records.Iter(record => {
-                using System.Buffers.MemoryHandle pinned = record.Bytes.Pin();
-                unsafe {
-                    (record.Stage is MTLRenderStages.Vertex ? encoder.SetVertexBytes : (Action<nint, nuint, nuint>)encoder.SetFragmentBytes)(
-                        (nint)pinned.Pointer, (nuint)record.Bytes.Length, record.Slot);
-                }
-            });
-            drawing.Textures.Iter(row => (row.Stage is MTLRenderStages.Vertex ? encoder.SetVertexTexture : (Action<IMTLTexture, nuint>)encoder.SetFragmentTexture)(row.Texture, 0));
-            encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, drawing.Vertices);
-            return unit;
+            using (drawing) {
+                encoder.SetRenderPipelineState(drawing.Pipeline.Value);
+                encoder.SetDepthStencilState(drawing.Depth.Value);
+                encoder.SetCullMode(MTLCullMode.None);
+                drawing.Records.Iter(record => {
+                    using System.Buffers.MemoryHandle pinned = record.Bytes.Pin();
+                    unsafe {
+                        (record.Stage is MTLRenderStages.Vertex ? encoder.SetVertexBytes : (Action<nint, nuint, nuint>)encoder.SetFragmentBytes)(
+                            (nint)pinned.Pointer, (nuint)record.Bytes.Length, record.Slot);
+                    }
+                });
+                drawing.Textures.Iter(row => (row.Stage is MTLRenderStages.Vertex ? encoder.SetVertexTexture : (Action<IMTLTexture, nuint>)encoder.SetFragmentTexture)(row.Texture, 0));
+                encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, drawing.Vertices);
+                return unit;
+            }
         });
 
     public Fin<Unit> Draw(IMTL4RenderCommandEncoder encoder, GpuCommands commands, PassAttachments pass, PresentedPicture picture)
         => from buffer in Optional(encoder.CommandBuffer).ToFin(Fault.Of(MetalReason.Missing, nameof(IMTL4CommandEncoder.CommandBuffer)))
            from drawing in Prepared(buffer.Device, pass with { Metal4 = true }, picture)
-           from held in Encoded(encoder, buffer, drawing).MapFail(error => drawing.Released().Return(error))
-           select held.Iter(owner => commands.Keep(owner));
+           from held in Try.lift(Fin<Unit> () => Encoded(encoder, buffer, drawing).Map(_ => commands.Keep(drawing))).Run().MapFail(error => fun(drawing.Dispose)().Return(error))
+           select held;
 
     // --- [PLACES]
 
@@ -179,8 +194,7 @@ public sealed class FramePresenter {
 
     private static Option<shading_color_pixel> Encoding(PixelContent content, MTLPixelFormat format) {
         ColorEncoding color = content.Encoding.IfNone(ColorEncoding.LinearSrgb);
-        bool hardware = format is MTLPixelFormat.BGRA8Unorm_sRGB or MTLPixelFormat.RGBA8Unorm_sRGB or MTLPixelFormat.RG8Unorm_sRGB
-            or MTLPixelFormat.R8Unorm_sRGB or MTLPixelFormat.BGR10_XR_sRGB or MTLPixelFormat.BGRA10_XR_sRGB;
+        bool hardware = NativeMethods.imaging_pixel_format_layout((ulong)format, 0UL).srgb != default;
         bool stored = (color.Transfer is Transfer.Linear || color.Transfer == Transfer.Gamma.Srgb)
             && (color.Gamut == Gamut.StandardRgb || color.Gamut == Gamut.DisplayP3 || color.Gamut == Gamut.Rec2020);
         return content is PixelContent.Colors && stored
@@ -213,42 +227,42 @@ public sealed class FramePresenter {
 
     // --- [METAL_4]
 
-    private Fin<Seq<IDisposable>> Encoded(IMTL4RenderCommandEncoder encoder, IMTL4CommandBuffer commands, Drawing drawing) {
+    private Fin<Unit> Encoded(IMTL4RenderCommandEncoder encoder, IMTL4CommandBuffer commands, Drawing drawing) {
         Seq<int> offsets = drawing.Records.Scan(0, static (offset, record) => offset + (record.Bytes.Length + RecordAlignment - 1) / RecordAlignment * RecordAlignment).Strict();
         byte[] packed = new byte[offsets[^1]];
         drawing.Records.Zip(offsets).Iter(row => row.First.Bytes.CopyTo(packed.AsMemory(row.Second)));
-        return _textures.Leased(packed).Bind(values =>
-            (from tables in drawing.Records.Map(static record => record.Stage).Distinct().Traverse(stage => Table(stage, values.Buffer)).As()
-             from resident in Resident([values.Buffer, .. drawing.Textures.Map(static row => row.Texture)])
-             select Drawn(values, resident, tables)).MapFail(error => fun(values.Dispose)().Return(error)));
+        return from values in _textures.Leased(packed).Map(drawing.Hold)
+               from tables in drawing.Records.Map(static record => record.Stage).Distinct().TraverseM(stage => Table(stage, values.Buffer)).As()
+               from resident in Resident([values.Buffer, .. drawing.Textures.Map(static row => row.Texture)])
+               select Drawn(resident, tables);
 
         Fin<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> Table(MTLRenderStages stage, IMTLBuffer values) {
             Seq<(Record First, int Second)> bound = drawing.Records.Zip(offsets).Filter(row => row.First.Stage == stage).Strict();
             using MTL4ArgumentTableDescriptor descriptor = new() { MaxBufferBindCount = bound.Fold((nuint)0, static (most, row) => nuint.Max(most, row.First.Slot + 1)), MaxTextureBindCount = 1 };
-            return PipelineCache.Refused(_textures.Device.CreateArgumentTable(descriptor, out NSError? error), error, stage).Map(table => {
+            return PipelineCache.Refused(_textures.Device.CreateArgumentTable(descriptor, out NSError? error), error, stage).Map(drawing.Hold).Map(table => {
                 bound.Iter(row => table.SetAddress(values.GpuAddress + (ulong)row.Second, row.First.Slot));
                 drawing.Textures.Filter(row => row.Stage == stage).Iter(row => table.SetTexture(row.Texture.GpuResourceId, 0));
                 return (stage, table);
             });
         }
 
-        Seq<IDisposable> Drawn(BufferLease values, IMTLResidencySet resident, Seq<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> tables) {
+        Fin<IMTLResidencySet> Resident(IMTLAllocation[] allocations) {
+            using MTLResidencySetDescriptor descriptor = new() { InitialCapacity = (nuint)allocations.Length };
+            return PipelineCache.Refused(_textures.Device.CreateResidencySet(descriptor, out NSError error), error, allocations.Length).Map(drawing.Hold).Map(resident => {
+                resident.AddAllocations(allocations);
+                resident.Commit();
+                return resident;
+            });
+        }
+
+        Unit Drawn(IMTLResidencySet resident, Seq<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> tables) {
             commands.UseResidencySet(resident);
             encoder.SetRenderPipelineState(drawing.Pipeline.Value);
             encoder.SetDepthStencilState(drawing.Depth.Value);
             encoder.SetCullMode(MTLCullMode.None);
             tables.Iter(row => encoder.SetArgumentTable(row.Table, row.Stage));
             encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, drawing.Vertices);
-            return [drawing.Pipeline, drawing.Depth, values, resident, .. tables.Map(static row => row.Table)];
+            return unit;
         }
-    }
-
-    private Fin<IMTLResidencySet> Resident(IMTLAllocation[] allocations) {
-        using MTLResidencySetDescriptor descriptor = new() { InitialCapacity = (nuint)allocations.Length };
-        return PipelineCache.Refused(_textures.Device.CreateResidencySet(descriptor, out NSError error), error, allocations.Length).Map(resident => {
-            resident.AddAllocations(allocations);
-            resident.Commit();
-            return resident;
-        });
     }
 }

@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/paints.h"
 
@@ -23,11 +24,10 @@ enum : uint32_t { rhino_widget_inset_most_arcs = 1U << 12U };
 
 struct rhino_widget_surface_corner {
     packed_float4 clip;
-    packed_float3 world;
     packed_float2 plane;
 };
 
-static_assert(sizeof(rhino_widget_surface_corner) == 36U && alignof(rhino_widget_surface_corner) == 4U);
+static_assert(sizeof(rhino_widget_surface_corner) == 24U && alignof(rhino_widget_surface_corner) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -39,8 +39,6 @@ struct Surface_fragment {
 #endif
 
 // --- [STROKES]
-
-enum rhino_widget_stroke_cap : uint32_t { rhino_widget_stroke_cap_flat, rhino_widget_stroke_cap_round };
 
 enum __attribute__((flag_enum)) rhino_widget_stroke_ends : uint32_t { rhino_widget_stroke_ends_joined = 0U, rhino_widget_stroke_ends_start = 1U << 0U, rhino_widget_stroke_ends_finish = 1U << 1U };
 
@@ -83,14 +81,13 @@ struct rhino_widget_stroke_uniforms {
     uint32_t stop_count;
     uint32_t count MEANING("Points bound, with one neighbor at either end");
     rhino_widget_stroke_ends ends;
-    rhino_widget_stroke_cap cap;
     shading_texture_wrap across;
     vector_paint_kind gradient;
 };
 
 static_assert(sizeof(rhino_widget_stroke_point) == 32U && alignof(rhino_widget_stroke_point) == 16U);
 static_assert(sizeof(rhino_widget_dash_gap) == 16U && alignof(rhino_widget_dash_gap) == 8U);
-static_assert(sizeof(rhino_widget_stroke_uniforms) == 112U && alignof(rhino_widget_stroke_uniforms) == 16U && __builtin_offsetof(rhino_widget_stroke_uniforms, gradient) == 96U);
+static_assert(sizeof(rhino_widget_stroke_uniforms) == 96U && alignof(rhino_widget_stroke_uniforms) == 16U && __builtin_offsetof(rhino_widget_stroke_uniforms, gradient) == 92U);
 
 // --- [BURSTS]
 
@@ -123,12 +120,11 @@ struct rhino_widget_inset_uniforms {
     float opacity;
     uint32_t nearest;
     uint32_t clip_count;
-    uint32_t associated_alpha;
-    uint32_t opaque;
+    shading_color_alpha alpha;
     rhino_widget_inset_annotations annotations;
 };
 
-static_assert(sizeof(rhino_widget_inset_uniforms) == 112U && alignof(rhino_widget_inset_uniforms) == 16U && __builtin_offsetof(rhino_widget_inset_uniforms, annotations) == 96U);
+static_assert(sizeof(rhino_widget_inset_uniforms) == 96U && alignof(rhino_widget_inset_uniforms) == 16U && __builtin_offsetof(rhino_widget_inset_uniforms, annotations) == 92U);
 
 #ifndef __METAL_VERSION__
 }

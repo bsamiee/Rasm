@@ -1,8 +1,8 @@
 #pragma once
 
-enum { rhino_shading_most_maps = 12 };
-
-#ifndef __METAL_VERSION__
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+#else
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,12 +17,17 @@ extern "C" {
 #endif
 
 #pragma clang assume_nonnull begin
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
+
+enum { rhino_shading_most_maps = 12 };
 
 enum : uint32_t { rhino_shading_no_slot = 0xFFFFFFFFU };
 
 enum : uint8_t { rhino_shading_unused_lane = 0xFFU };
+
+#ifndef __METAL_VERSION__
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

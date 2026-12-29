@@ -21,51 +21,10 @@ public readonly record struct RoughnessLobe(float Roughness, float Anisotropy, O
     }
 }
 
-internal sealed record Derivation(Func<material_texel, Vector4> Value, Seq<(MaterialProperty Property, Func<material_texel, Vector4, Vector4> Value)> Inverse) {
-    internal static Derivation Color { get; } = new(
-        static texel => new Vector4(texel.surface.WeightedBase, texel.surface.opacity), [
-            (MaterialProperty.Base, static (texel, color) => new Vector4(color.AsVector3() / Vector3.Max(texel.surface.Returned, new Vector3(1e-3f)), 1f)),
-            (MaterialProperty.Conductor, static (texel, color) => color with { W = texel.surface.conductor[3] }),
-            (MaterialProperty.GeometryOpacity, static (_, color) => new Vector4(color.W, 0f, 0f, 0f)),
-        ]);
-
-    internal static Derivation Normal(MaterialProperty slope) => new(
-        texel => new Vector4(material_slope_normal(texel.Values(slope).AsVector2()), 0f),
-        [(slope, static (_, normal) => new Vector4(-normal.X, normal.Y, 0f, 0f) / float.Max(normal.Z, 1e-3f))]);
-
-    internal static Derivation Roughness(Func<shading_surface_properties, material_highlight> highlight, MaterialProperty stored, MaterialProperty variance) => new(
-        texel => new Vector4(material_highlight_resolved(highlight(texel.surface), texel.Values(variance).X, Vector2.Zero).roughness, 0f, 0f, 0f),
-        [(stored, (texel, seen) => new Vector4(float.RootN(float.Max(float.Pow(seen.X, 4f) - texel.Values(variance).X, 0f), 4), 0f, 0f, 0f))]);
-
-    internal static Derivation Direction(
-        Func<shading_surface_properties, material_highlight> highlight, MaterialProperty stored, MaterialProperty variance, MaterialProperty covariance) => new(
-        texel => new Vector4(material_moment_direction(
-            material_highlight_resolved(highlight(texel.surface), texel.Values(variance).X, texel.Values(covariance).AsVector2()).moment), 0f, 0f),
-        [(stored, static (_, seen) => shading_surface_properties.SlopeMoment(seen.X, Angle.FromRadians(-seen.Y)).ToVector128().AsVector4())]);
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MaterialTexels {
     private static readonly FrozenDictionary<MaterialProperty, TexelChannel> s_channels = MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Property);
-
-    internal static FrozenDictionary<MaterialProperty, Derivation> Derivations { get; } = new Dictionary<MaterialProperty, Derivation> {
-        [MaterialProperty.Color] = Derivation.Color,
-        [MaterialProperty.GeometryNormal] = Derivation.Normal(MaterialProperty.Slope),
-        [MaterialProperty.GeometryCoatNormal] = Derivation.Normal(MaterialProperty.CoatSlope),
-        [MaterialProperty.ResolvedRoughness] = Derivation.Roughness(static surface => surface.Core, MaterialProperty.SpecularRoughness, MaterialProperty.SlopeVariance),
-        [MaterialProperty.CoatResolvedRoughness] = Derivation.Roughness(static surface => surface.Coat, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance),
-        [MaterialProperty.HazeResolvedRoughness] = Derivation.Roughness(static surface => surface.Haze, MaterialProperty.HazeRoughness, MaterialProperty.SlopeVariance),
-        [MaterialProperty.JoinedRoughness] = Derivation.Roughness(static surface => surface.Highlight, MaterialProperty.SpecularRoughness, MaterialProperty.SlopeVariance),
-        [MaterialProperty.Direction] = Derivation.Direction(
-            static surface => surface.Core, MaterialProperty.Anisotropy, MaterialProperty.SlopeVariance, MaterialProperty.SlopeCovariance),
-        [MaterialProperty.CoatDirection] = Derivation.Direction(
-            static surface => surface.Coat, MaterialProperty.CoatAnisotropy, MaterialProperty.CoatSlopeVariance, MaterialProperty.CoatSlopeCovariance),
-        [MaterialProperty.HazeDirection] = Derivation.Direction(
-            static surface => surface.Haze, MaterialProperty.HazeAnisotropy, MaterialProperty.SlopeVariance, MaterialProperty.SlopeCovariance),
-        [MaterialProperty.JoinedDirection] = Derivation.Direction(
-            static surface => surface.Highlight, MaterialProperty.Anisotropy, MaterialProperty.SlopeVariance, MaterialProperty.SlopeCovariance),
-    }.ToFrozenDictionary();
 
     private static readonly Seq<TexelChannel> s_stored
         = toSeq(MaterialListing.Current.Channels).Filter(static channel => !channel.Derived && !MaterialListing.Current.Channels.Any(wider => wider.Covers(channel))).Strict();
@@ -79,6 +38,19 @@ public static class MaterialTexels {
     }
 
     // --- [PROPERTIES]
+
+    extension(TexelChannel channel) {
+        internal Seq<(MaterialProperty Property, Func<material_texel, Vector4, Vector4> Value)> Inverse => channel switch {
+            { Color: true } => [
+                (MaterialProperty.Base, static (texel, color) => new Vector4(color.AsVector3() / Vector3.Max(texel.surface.Returned, new Vector3(1e-3f)), 1f)),
+                (MaterialProperty.Conductor, static (texel, color) => color with { W = texel.surface.conductor[3] }),
+                (MaterialProperty.GeometryOpacity, static (_, color) => new Vector4(color.W, 0f, 0f, 0f)),
+            ],
+            { Transform: material_transform.direction_up } => [(channel.Sources[0], static (_, normal) => new Vector4(-normal.X, normal.Y, 0f, 0f) / float.Max(normal.Z, 1e-3f))],
+            { Transform: material_transform.axis } => [(channel.Sources[1], static (_, seen) => shading_surface_properties.SlopeMoment(seen.X, Angle.FromRadians(-seen.Y)).ToVector128().AsVector4())],
+            _ => [(channel.Sources[0], (texel, seen) => new Vector4(float.RootN(float.Max(float.Pow(seen.X, 4f) - texel.Values(channel.Sources[^1]).X, 0f), 4), 0f, 0f, 0f))],
+        };
+    }
 
     extension(MaterialProperty property) {
         internal TexelChannel Channel => s_channels[property];
@@ -96,7 +68,7 @@ public static class MaterialTexels {
 
         public Seq<MaterialProperty> Sources => property.Channel is { Derived: true } derived ? derived.Sources : [property];
 
-        public ulong Rows => property.Sources.Bind(static source => toSeq(source.Floats)).Fold(0ul, static (rows, lane) => rows | (1ul << (lane / Vector128<float>.Count)));
+        public ulong Rows => property.Sources.Fold(0ul, static (rows, source) => rows | (1ul << ((int)source / Vector128<float>.Count)));
 
         internal IEnumerable<int> Floats => Enumerable.Range((int)property, property.Lanes);
     }
@@ -151,7 +123,7 @@ public static class MaterialTexels {
 
     extension(material_texel texel) {
         public Vector4 Values(MaterialProperty property)
-            => Derivations.TryGetValue(property, out Derivation? derived) ? derived.Value(texel) : Padded(At(ref texel, property.Channel));
+            => property.Channel is { Derived: false } stored ? Padded(At(ref texel, stored)) : MaterialLibrary.Derived(ref texel, property);
 
         public material_texel With(MaterialProperty property, ReadOnlySpan<float> values) {
             values.CopyTo(At(ref texel, property.Channel));

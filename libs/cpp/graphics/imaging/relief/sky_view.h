@@ -14,6 +14,12 @@ typedef struct imaging_relief_sky_view {
 
 static_assert(sizeof(imaging_relief_sky_view) == 12U && alignof(imaging_relief_sky_view) == 4U);
 
+static inline uint32_t imaging_relief_count(uint32_t stated, uint32_t least) {
+    const uint32_t usual = imaging_relief_directions;
+    const uint32_t count = stated == 0U ? usual : stated;
+    return count < least ? least : count;
+}
+
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/numerics/iteration.h"
@@ -22,7 +28,7 @@ static_assert(sizeof(imaging_relief_sky_view) == 12U && alignof(imaging_relief_s
 
 MEANING("Mean direction of the open sky, right, down and outward, then the share of its light that arrives") template <typename Horizon>
 static inline auto sky_view(const float2 slope, const uint slices, const Horizon horizon) -> float4 {
-    const Steps<imaging_relief_slices> steps(slices > 0U ? slices : uint(imaging_relief_directions));
+    const Steps<imaging_relief_slices> steps(imaging_relief_count(slices, 1U));
     const metal::float2x3 found = fold(steps, metal::float2x3(0.0F), [&](const uint slice, const metal::float2x3 held) {
         const float2 along = bearing(M_PI_F * (float(slice) + 0.5F) / float(steps.count));
         const float2 tangent = metal::dot(slope, along) * float2(1.0F, -1.0F);
@@ -70,7 +76,7 @@ static inline auto horizon_slope(const Sampled sampled, const float2 texel_size,
     const float density = metal::length(direction);
     const float2 ray = safe_div(direction, float2(density));
     const float reach = metal::min(settings.radius * density, float(imaging_relief_side));
-    const uint samples = settings.steps > 0U ? metal::max(settings.steps, 2U) : uint(imaging_relief_directions);
+    const uint samples = imaging_relief_count(settings.steps, 2U);
     const Steps<imaging_relief_steps> steps(reach >= 1.0F ? samples : 0U);
     const float pace = metal::log2(metal::max(reach, 1.0F)) / float(metal::max(steps.count, 2U) - 1U);
     const float breadth = metal::log2(metal::max(M_LN2_F * pace, FLT_MIN));

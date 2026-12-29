@@ -2,55 +2,42 @@ internal import Testing
 
 @testable internal import Rendering
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-private final class Lender {
-    private var pool = FramePool<String, Int>(idleFrames: 2)
+final class FramePoolTests {
+    private var pool = FramePool<Int, Int>(idleFrames: 2)
     private var made = 0
 
-    var held: [Int] { pool.elements.sorted() }
-
-    func lend(_ key: String = "slab") throws(RenderingError) -> Int {
-        try pool.lend(key) { () throws(RenderingError) in
-            made += 1
-            return made
+    private func lend(_ keys: Int...) throws(RenderingError) -> [Int] {
+        try keys.map { key throws(RenderingError) in
+            try pool.lend(key) { () throws(RenderingError) in
+                made += 1
+                return made
+            }
         }
     }
 
-    func refuse() throws(RenderingError) { _ = try pool.lend("slab") { () throws(RenderingError) in throw .cancelled } }
-
-    func beginFrame() { pool.beginFrame() }
-
-    func discardFrame() { pool.discardFrame() }
-}
-
-// --- [TESTS] ---------------------------------------------------------------------------
-
-struct FramePoolTests {
     @Test func eachUseOfAFrameGetsItsOwnElementAndTheNextFrameTheSameOnes() throws {
-        let lender = Lender()
-        #expect(try [lender.lend(), lender.lend(), lender.lend("table")] == [1, 2, 3])
-        #expect(throws: RenderingError.cancelled) { try lender.refuse() }
-        lender.beginFrame()
-        #expect(try [lender.lend(), lender.lend("table"), lender.lend(), lender.lend()] == [1, 3, 2, 4])
+        #expect(try lend(0, 0, 1) == [1, 2, 3])
+        #expect(throws: RenderingError.cancelled) { try self.pool.lend(0) { () throws(RenderingError) in throw .cancelled } }
+        pool.beginFrame()
+        #expect(try lend(0, 1, 0, 0) == [1, 3, 2, 4])
     }
 
     @Test func aRefusedFrameTakesBackWhatItMadeAndLeavesTheRest() throws {
-        let lender = Lender()
-        _ = try lender.lend()
-        lender.beginFrame()
-        #expect(try [lender.lend(), lender.lend()] == [1, 2])
-        lender.discardFrame()
-        #expect(lender.held == [1])
+        _ = try lend(0)
+        pool.beginFrame()
+        #expect(try lend(0, 0) == [1, 2])
+        pool.discardFrame()
+        #expect(pool.elements.sorted() == [1])
     }
 
     @Test func anElementGoesOnceItStoodUnusedForLongerThanItsPoolKeepsIt() throws {
-        let lender = Lender()
-        _ = try [lender.lend(), lender.lend()]
+        _ = try lend(0, 0)
         let held = try (0..<5).map { _ in
-            lender.beginFrame()
-            _ = try lender.lend()
-            return lender.held
+            pool.beginFrame()
+            _ = try lend(0)
+            return pool.elements.sorted()
         }
         #expect(held == [[1, 2], [1, 2], [1], [1], [1]])
     }

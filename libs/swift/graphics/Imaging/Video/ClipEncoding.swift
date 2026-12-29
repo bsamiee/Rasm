@@ -13,6 +13,7 @@ internal import VideoToolbox
 // --- [VALUES] --------------------------------------------------------------------------
 
 let referenceWhite: Float = 203
+private let masteringScale: Float = 10_000
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -110,7 +111,7 @@ extension ClipEncoding.Range {
         switch (peak ?? measured?.x, average ?? measured?.y) {
         case (let peak?, let average?):
             let content = [peak, average].map { level in UInt16(min(max(level, 0), Float(UInt16.max)).rounded()) }
-            let brightest = UInt32((min(max(peak, 1), 10_000) * 10_000).rounded())
+            let brightest = UInt32((min(max(peak, 1), masteringScale) * masteringScale).rounded())
             let displayP3: [UInt16] = [13_250, 34_500, 7_500, 3_000, 34_000, 16_000, 15_635, 16_450]
             let display = displayP3 + [UInt16(brightest >> 16), UInt16(truncatingIfNeeded: brightest), 0, 1]
             return (content.bytes, transfer == .smpte_ST_2084_PQ ? display.bytes : nil)
@@ -119,7 +120,21 @@ extension ClipEncoding.Range {
     }
 }
 
-extension ClipEncoding { var pixelFormat: OSType { alpha == .opaque ? usesFullLevels ? codec.full ?? codec.format : codec.format : codec.isDeep ? codec.format : kCVPixelFormatType_32BGRA } }
+extension ClipEncoding {
+    var pixelFormat: OSType { alpha == .opaque ? usesFullLevels ? codec.full ?? codec.format : codec.format : codec.isDeep ? codec.format : kCVPixelFormatType_32BGRA }
+
+    func decodedBytes(at size: CMVideoDimensions) -> Int {
+        let (width, height) = (Int128(size.width), Int128(size.height))
+        let pixels = width * height
+        let bytes: Int128 =
+            switch pixelFormat {
+            case kCVPixelFormatType_64RGBAHalf: pixels * Int128(BitmapLayout.rgba16Float.bytesPerPixel)
+            case kCVPixelFormatType_32BGRA: pixels * Int128(BitmapLayout.rgba8.bytesPerPixel)
+            default: (pixels + 2 * ((width + 1) / 2) * ((height + 1) / 2)) * (codec.isDeep ? 2 : 1)
+            }
+        return Int(clamping: bytes * Int128(stereo == nil ? 1 : ImageFrame.Eye.allCases.count))
+    }
+}
 
 // --- [FORMATS]
 
@@ -179,15 +194,24 @@ extension ClipEncoding.Format {
 }
 
 extension ClipEncoding.Stereo {
+    private static let scales = (baseline: 1_000_000.0, fieldOfView: 180_000.0 / .pi, disparity: 10_000.0)
+
+    fileprivate init(_ spatial: AVSpatialVideoConfiguration) {
+        self.init(
+            baseline: spatial.cameraSystemBaseline.map { micrometers in Double(micrometers) / Self.scales.baseline },
+            fieldOfView: spatial.horizontalFieldOfView.map { degrees in Double(degrees) / Self.scales.fieldOfView },
+            disparity: spatial.disparityAdjustment.map { share in Double(share) / Self.scales.disparity })
+    }
+
     fileprivate var properties: [CFString: Any] {
         let eyes = ImageFrame.Eye.allCases.map(\.rawValue)
         var properties: [CFString: Any] = [
             kVTCompressionPropertyKey_MVHEVCVideoLayerIDs: eyes, kVTCompressionPropertyKey_MVHEVCViewIDs: eyes, kVTCompressionPropertyKey_MVHEVCLeftAndRightViewIDs: eyes,
             kVTCompressionPropertyKey_HasLeftStereoEyeView: true, kVTCompressionPropertyKey_HasRightStereoEyeView: true
         ]
-        properties[kVTCompressionPropertyKey_StereoCameraBaseline] = baseline.map { meters in (meters * 1_000_000).rounded() }
-        properties[kVTCompressionPropertyKey_HorizontalFieldOfView] = fieldOfView.map { radians in (radians * 180_000 / .pi).rounded() }
-        properties[kVTCompressionPropertyKey_HorizontalDisparityAdjustment] = disparity.map { share in (share * 10_000).rounded() }
+        properties[kVTCompressionPropertyKey_StereoCameraBaseline] = baseline.map { meters in (meters * Self.scales.baseline).rounded() }
+        properties[kVTCompressionPropertyKey_HorizontalFieldOfView] = fieldOfView.map { radians in (radians * Self.scales.fieldOfView).rounded() }
+        properties[kVTCompressionPropertyKey_HorizontalDisparityAdjustment] = disparity.map { share in (share * Self.scales.disparity).rounded() }
         return properties
     }
 }
@@ -203,14 +227,14 @@ extension Sequence<UInt8> { fileprivate var number: UInt32 { reduce(0) { number,
 extension CMFormatDescription {
     private func stated<Value>(_ key: Extensions.Key, as _: Value.Type = Value.self) -> Value? { extensions[key]?.propertyListRepresentation as? Value }
 
-    var clipHeadroom: Float {
+    private var hdrHeadroom: Float {
         let content = stated(.contentLightLevelInfo, as: Data.self).map { levels in Float(levels.prefix(2).number) }
-        let display = stated(.masteringDisplayColorVolume, as: Data.self).map { volume in Float(volume.dropFirst(16).prefix(4).number) / 10_000 }
-        let (peak, range) = ([content, display].compacted().first { level in level > 0 }, clipEncoding.range ?? .sdr)
-        return range == .hdr10() ? ClipEncoding.Range.hdr10(peak: peak ?? 1_000).headroom : range.headroom
+        let display = stated(.masteringDisplayColorVolume, as: Data.self).map { volume in Float(volume.dropFirst(16).prefix(4).number) / masteringScale }
+        let peak = [content, display].compacted().first { level in level > 0 }
+        return ClipEncoding.Range.hdr10(peak: peak ?? 1_000).headroom
     }
 
-    var clipEncoding: ClipEncoding {
+    var clipFormat: (encoding: ClipEncoding, headroom: Float) {
         let code = mediaSubType.rawValue
         let record = (stated(.sampleDescriptionExtensionAtoms, as: [String: Any].self)?["hvcC"] as? Data).map(Array.init) ?? []
         let bits: Int = record.count > 17 ? 8 + Int(record[17] & 7) : code == kCMVideoCodecType_H264 ? 8 : 10
@@ -232,15 +256,11 @@ extension CMFormatDescription {
             case (_, .p3_D65?), (_, .dci_P3?), (_, .itu_R_2020?): .displayP3
             default: .sdr
             }
-        let spatial = AVSpatialVideoConfiguration(formatDescription: self)
-        var eyes = ClipEncoding.Stereo()
-        eyes.baseline = spatial.cameraSystemBaseline.map { micrometers in Double(micrometers) / 1_000_000 }
-        eyes.fieldOfView = spatial.horizontalFieldOfView.map { degrees in Double(degrees) * Double.pi / 180_000 }
-        eyes.disparity = spatial.disparityAdjustment.map { share in Double(share) / 10_000 }
         let isStereo = [Extensions.Key.hasLeftStereoEyeView, .hasRightStereoEyeView].allSatisfy { key in stated(key, as: Bool.self) == true }
         let isFull = stated(.fullRangeVideo, as: Bool.self) == true && codec.full != nil
-        return ClipEncoding(
+        let encoding = ClipEncoding(
             codec: isClear && codec.withAlpha == nil ? .proRes4444 : codec, range: range, alpha: isClear ? isStraight ? .straight : .premultiplied : .opaque, usesFullLevels: !isClear && isFull,
-            stereo: isStereo ? eyes : nil)
+            stereo: isStereo ? ClipEncoding.Stereo(AVSpatialVideoConfiguration(formatDescription: self)) : nil)
+        return (encoding, transfer == .smpte_ST_2084_PQ ? hdrHeadroom : range.headroom)
     }
 }

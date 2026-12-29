@@ -98,7 +98,9 @@ inline auto effect_indirect_light::matter(const float4 color, const float share,
     return float4(light * (1.0F - (1.0F - bright) * open * clear), 1.0F - (1.0F - coverage * (1.0F - (1.0F - shade * bright) * open)) * clear);
 }
 
-static inline auto indirect_light_crossed(const float4 matter, const float length, const float falloff) -> float4 {
+static inline auto indirect_light_behind(const float4 nearer, const float4 farther) -> float4 { return float4(nearer.rgb + nearer.a * farther.rgb, nearer.a * farther.a); }
+
+static inline auto indirect_light_crossed(const float4 light, const float4 matter, const float length, const float falloff, const float attenuation) -> float4 {
     constexpr float faint = 0x1p-10F;
     const float held = metal::saturate(matter.a);
     const auto through = [&] {
@@ -106,10 +108,9 @@ static inline auto indirect_light_crossed(const float4 matter, const float lengt
         const float density = gain * held;
         return float4(matter.rgb * (gain * length * exprel(-(density + falloff) * length)), metal::exp(-density * length));
     };
-    return held == 1.0F ? float4(matter.rgb, 0.0F) : through();
+    const float4 passed = held == 1.0F ? float4(matter.rgb, 0.0F) : through();
+    return indirect_light_behind(light, float4(passed.rgb * metal::exp(-attenuation), passed.a));
 }
-
-static inline auto indirect_light_behind(const float4 nearer, const float4 farther) -> float4 { return float4(nearer.rgb + nearer.a * farther.rgb, nearer.a * farther.a); }
 
 // --- [JOINING]
 
@@ -131,8 +132,7 @@ template <typename Layer>
     const float turn = at.site.draw();
     const auto traced = [&](const float2 heading) {
         const auto stepped = [&](const uint step, const float4 held) {
-            const float4 crossed = indirect_light_crossed(matter(heading * width * (float(step) + 0.5F)), width, light.falloff);
-            return indirect_light_behind(held, float4(crossed.rgb * metal::exp(-light.falloff * width * float(step)), crossed.a));
+            return indirect_light_crossed(held, matter(heading * width * (float(step) + 0.5F)), width, light.falloff, light.falloff * width * float(step));
         };
         return fold(steps, float4(0.0F, 0.0F, 0.0F, 1.0F), stepped, [](const float4 held) { return held.a > 0.001F; });
     };

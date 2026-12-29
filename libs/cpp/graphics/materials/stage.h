@@ -427,9 +427,11 @@ struct Surface_state {
 
     auto spreading() const -> float4 { return {oxide, deposit, wear, heat}; }
 
-    auto varied(const uint property) const -> float {
-        return metal::dot(spread, float4(uint4(material_property_oxide, material_property_deposit, material_property_wear, material_property_heat) == property));
-    }
+    static auto spread_lanes(const uint property) -> bool4 { return uint4(material_property_oxide, material_property_deposit, material_property_wear, material_property_heat) == property; }
+
+    auto sky_visibility() const -> Dual<2> { return surroundings.visibility.field() * local_visibility; }
+
+    auto gravity() const -> float3 { return surface_axes(site) * (surroundings.facing * float3(1.0F, 1.0F, -1.0F)); }
 
     MEANING("Share of the face its open pores take, past the cells too fine for a filler. What a texel hides of that share stands in the depth of those pores") auto opened() const -> Dual<2> {
         const Dual<2> fine = cells.field();
@@ -630,6 +632,10 @@ struct Formed {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+MEANING("An area either covered or bare at any one point, retaining its variation across the pixel") static inline auto binary_coverage(const Dual<2> area) -> Dual<2> {
+    return with<&Dual<2>::variance>(area, area.value * (1.0F - area.value));
+}
+
 static inline auto reciprocal_steps(const Surface_location at) -> metal::float2x3 {
     const float3 area = metal::cross(at.dx, at.dy);
     const float inverse = safe_div(1.0F, metal::length_squared(area));
@@ -778,6 +784,7 @@ MEANING("Relief once its openings rise by that much, removing the hidden variati
         const float3 spread(surface.subsurface_radius.rgb);
         const float reach = surface.subsurface.a > 0.0F ? metal::max3(spread.x, spread.y, spread.z) : 0.0F;
         const Surface_piece piece = held.pieces.finest();
+        const auto& flakes = held.flakes;
         const Surface_wall wall = held.pieces.wall();
         const bool walled = metal::isfinite(wall.distance.value);
         const float2 way = walled ? metric_relief(held.site, wall.distance.field()).slope * -wall.distance.value : float2(FLT_MAX);

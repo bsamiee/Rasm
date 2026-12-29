@@ -92,9 +92,15 @@ auto each_way(const uint piece, const uint undirected, const Step step) -> void 
     piece < count ? each_way(piece, undirected, ended) : void();
 }
 
-[[kernel]] void vector_chain_count(device uint& contours [[buffer(0)]], const device uint* const starts [[buffer(1)]], constant uint& count [[buffer(2)]], constant uint& room [[buffer(3)]]) {
-    const uint needed = starts[count];
-    contours = needed <= room ? needed : 0U;
+[[kernel]] void vector_chain_count(device Chain_count& rows [[buffer(0)]],
+    const device uint* const sums [[buffer(1)]],
+    constant uint& count [[buffer(2)]],
+    constant uint& room [[buffer(3)]],
+    constant uint& parts [[buffer(4)]],
+    constant uint& stride [[buffer(5)]]) {
+    const bool wrapped = wrapped_sum(sums, count, stride);
+    const uint needed = wrapped ? uint(vector_none) : sums[count] / parts;
+    metal::simd_is_first() ? void(rows = {!wrapped && needed <= room ? needed : 0U, needed}) : void();
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_chain_sizes(device uint* const sizes [[buffer(0)]],
@@ -145,9 +151,12 @@ auto each_way(const uint piece, const uint undirected, const Step step) -> void 
     joint < count ? stepped() : void();
 }
 
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_length_starts(
-    device uint* const steps [[buffer(0)]], const device vector_ribbon_path* const paths [[buffer(1)]], constant uint& count [[buffer(2)]], const uint path [[thread_position_in_grid]]) {
-    (path < count && paths[path].joint_count > 0U) ? void(steps[paths[path].first_joint] = Path_length{0.0F, true}.stored()) : void();
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_length_starts(device uint* const steps [[buffer(0)]],
+    const device vector_ribbon_path* const paths [[buffer(1)]],
+    constant uint& joints [[buffer(2)]],
+    constant uint& count [[buffer(3)]],
+    const uint path [[thread_position_in_grid]]) {
+    path < count&& paths[path].joint_count > 0U && paths[path].first_joint < joints ? void(steps[paths[path].first_joint] = Path_length{0.0F, true}.stored()) : void();
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_length_totals(

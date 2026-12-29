@@ -1015,19 +1015,16 @@ auto draw_field(const Draw_pass& target, const Reader& reader, const rhino_field
             const simd_float4 tint = rgba(with_opacity(style.fill, style.opacity));
             const auto corner = [&](const ON_2dPoint& at) {
                 const ON_3dPoint world = model * plane.PointAt(at.x, at.y);
-                return rhino_widget_surface_corner{
-                    .clip = viewport::metal_clip(projection * ON_4dPoint{world}), .world = viewport::packed(world), .plane = {static_cast<float>(at.x), static_cast<float>(at.y)}
-                };
+                return rhino_widget_surface_corner{.clip = viewport::metal_clip(projection * ON_4dPoint{world}), .plane = {static_cast<float>(at.x), static_cast<float>(at.y)}};
             };
             const auto fan = [first = corner(footprint.front()), &corner](const ON_2dPoint& from, const ON_2dPoint& to) { return std::array{first, corner(from), corner(to)}; };
             const auto vertices = footprint | std::views::drop(1U) | std::views::pairwise_transform(fan) | std::views::join | std::ranges::to<std::vector>();
-            return shaders.pipelines()
-                .bind(pass, shaders.surface((__bridge id<MTLFunction>)field.program), {.shown = target.shown})
-                .and_then([&] { return scalars.empty() ? all<values::Rhino_error>() : viewport::bind_bytes(pass.encoder, std::as_bytes(std::span{scalars}), MTLRenderStageFragment, 1U); })
+            return shaders.bind(pass, shaders.surface((__bridge id<MTLFunction>)field.program), {.shown = target.shown})
+                .and_then([&] { return scalars.empty() ? all<values::Rhino_error>() : pass.bind(std::as_bytes(std::span{scalars}), MTLRenderStageFragment, 1U); })
                 .and_then([&] {
                     [pass.encoder setFragmentBytes:&pointer length:sizeof(pointer) atIndex:0U];
                     [pass.encoder setFragmentBytes:&tint length:sizeof(tint) atIndex:2U];
-                    return draw_surface(pass.encoder, MTLPrimitiveTypeTriangle, vertices);
+                    return draw_surface(pass, MTLPrimitiveTypeTriangle, vertices);
                 });
         };
         return present(pass.projection(), values::Rhino_error::invalid).and_then(encode);
@@ -1048,21 +1045,21 @@ auto draw_burst(const Draw_pass& target, const Reader& reader, const rhino_burst
         return draw_shaded(target, [&](Shaders& shaders, const viewport::Pass& pass) {
             const auto& port = pass.metadata.get().viewport_port;
             const auto encode = [&](const ON_3dPoint& center) {
-                return shaders.pipelines().bind(pass, shaders.burst()).transform([&] {
-                    const rhino_widget_burst_uniforms uniforms{
-                        .color = color,
-                        .center = {static_cast<float>(center.x), static_cast<float>(center.y)},
-                        .extent = {static_cast<float>(diameter / port.width), static_cast<float>(diameter / port.height)},
-                        .seed = burst.seed,
-                        .progress = elapsed,
-                        .point_size = static_cast<float>(style.dpi),
-                        .swelling = 3.0F,
-                        .solid = 0.3F
-                    };
-                    [pass.encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
-                    [pass.encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
-                    [pass.encoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:0U vertexCount:burst.count];
-                });
+                return shaders.bind(pass, shaders.burst())
+                    .and_then([&] {
+                        const rhino_widget_burst_uniforms uniforms{
+                            .color = color,
+                            .center = {static_cast<float>(center.x), static_cast<float>(center.y)},
+                            .extent = {static_cast<float>(diameter / port.width), static_cast<float>(diameter / port.height)},
+                            .seed = burst.seed,
+                            .progress = elapsed,
+                            .point_size = static_cast<float>(style.dpi),
+                            .swelling = 3.0F,
+                            .solid = 0.3F
+                        };
+                        return pass.bind(uniforms, MTLRenderStageVertex | MTLRenderStageFragment, 0U);
+                    })
+                    .transform([&] { [pass.encoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:0U vertexCount:burst.count]; });
             };
             return present(port.width > 0 && port.height > 0 ? pass.projection() : std::nullopt, values::Rhino_error::invalid).and_then([&](const ON_Xform& projection) {
                 return projected(projection, world).transform(encode).value_or(all<values::Rhino_error>());
@@ -1247,12 +1244,11 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
         const bool unfiltered = !pass.encoder.device.supports32BitFloatFiltering && is_among(texture.pixelFormat, MTLPixelFormatR32Float, MTLPixelFormatRG32Float, MTLPixelFormatRGBA32Float);
         const float share = picture.projection == rhino_picture_projection_worn && depth == nil ? picture.fallback_opacity : 1.0F;
         const auto submit = [&](const auto& placed, NSUInteger slot, NSUInteger count, const imaging_present_uniforms& uniforms, std::span<const simd_float4> sections) {
-            return shaders.pipelines()
-                .bind(pass, shaders.picture(flat, !sections.empty()), {.shown = target.shown})
-                .and_then([&] { return viewport::bind_bytes(pass.encoder, std::as_bytes(std::span{&placed, 1UZ}), MTLRenderStageVertex, slot); })
-                .and_then([&] { return viewport::bind_bytes(pass.encoder, std::as_bytes(std::span{&uniforms, 1UZ}), MTLRenderStageFragment, 0U); })
-                .and_then([&] { return sections.empty() ? all<values::Rhino_error>() : viewport::bind_bytes(pass.encoder, std::as_bytes(sections), MTLRenderStageFragment, 1U); })
+            return shaders.bind(pass, shaders.picture(flat, !sections.empty()), {.shown = target.shown})
+                .and_then([&] { return sections.empty() ? all<values::Rhino_error>() : pass.bind(std::as_bytes(sections), MTLRenderStageFragment, 1U); })
                 .transform([&] {
+                    [pass.encoder setVertexBytes:&placed length:sizeof(placed) atIndex:slot];
+                    [pass.encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
                     [pass.encoder setVertexTexture:depth != nil ? depth : texture atIndex:0U];
                     [pass.encoder setFragmentTexture:texture atIndex:0U];
                     [pass.encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0U vertexCount:count];

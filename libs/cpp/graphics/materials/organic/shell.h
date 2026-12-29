@@ -74,11 +74,9 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_shell {
 inline auto material_shell_growth::grown(const Surface_location& at) const -> Surface_location {
     constexpr float smallest = 1.0e-6F;
     const auto place = metal::transpose(rotation(heading)) * (in_plane(at) - float2(umbo));
-    const Dual<2> half_turns = log(max(length(place), smallest)) * (M_LOG2E_F * M_1_PI_F * winding);
-    const Dual<2> cosine = cospi(half_turns);
-    const Dual<2> sine = cospi(half_turns - 0.5F);
-    const Dual<2> ahead = place[0] * cosine + place[1] * sine;
-    const Dual<2> beside = (place[1] * cosine - place[0] * sine) * (1.0F / breadth);
+    const auto heading_at = bearing_pi(log(max(length(place), smallest)) * (M_LOG2E_F * M_1_PI_F * winding));
+    const Dual<2> ahead = dot(place, heading_at);
+    const Dual<2> beside = (place[1] * heading_at[0] - place[0] * heading_at[1]) * (1.0F / breadth);
     const Dual<2> reached = (length(ahead, beside * metal::sqrt(1.0F - eccentricity * eccentricity)) - ahead * eccentricity) * (1.0F / (1.0F - eccentricity));
     return Surface_location::of({{{turn(ahead, beside) * reached * math_tau, reached, at.along(float3(0.0F, 0.0F, 1.0F))}}}, -at.outward);
 }
@@ -142,7 +140,7 @@ inline auto material_shell_growth::grown(const Surface_location& at) const -> Su
     const auto ribbed = [&]() __attribute__((always_inline)) {
         const auto place = at.coordinates();
         const Dual<2> phase = place[0] / max(place[1], sharpest * sharpest) * (float(ribs) / math_tau);
-        const Dual<2> seen = frequency_clamp(length(gradient(phase.without_unresolved_variance())));
+        const Dual<2> seen = frequency_clamp(phase.resolved_span());
         return (0.5F + 0.5F * cospi(2.0F * phase) * seen) * place[1] * (relief * math_tau / float(ribs));
     };
     const Dual<2> hills = swell > 0.0F ? undulation(held.stock, float3(swelling), seed) * swell : Dual<2>();

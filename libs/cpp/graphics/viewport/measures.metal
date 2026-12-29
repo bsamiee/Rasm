@@ -63,8 +63,8 @@ inline auto curvature(const thread graphics::viewport::Surfaces<graphics::viewpo
     const float2 here = graphics::shading::sample_position(pixel);
     const float span = metal::max(reach, view.texel(center.position));
     const Fitted sum = fold(Steps<around>(), Fitted{float3(0.0F), float3(0.0F)}, [&](const uint index, const Fitted held) {
-        const float turn = float(index) * (2.0F / float(around));
-        const float2 moved = view.pixel(center.position + span * (metal::cospi(turn) * frame[0] + metal::sinpi(turn) * frame[1])) - here;
+        const float2 turn = bearing_pi(float(index) * (2.0F / float(around)));
+        const float2 moved = view.pixel(center.position + span * (turn.x * frame[0] + turn.y * frame[1])) - here;
         const float stretch = metal::max(1.0F / metal::length(moved), 1.0F);
         const float2 at = here + stretch * moved;
         const auto joined = [&] {

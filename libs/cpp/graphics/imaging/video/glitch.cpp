@@ -1,7 +1,6 @@
 #include "glitch.h"
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
@@ -17,8 +16,8 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::any_size;
-using scheduling::chain_of;
 using scheduling::every;
+using scheduling::fields_of;
 using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::Record;
@@ -45,7 +44,7 @@ auto accepted(const imaging_glitch& asked, const scheduling_request& request) ->
     const auto& glitch = asked.glitch;
     return every(scheduling::sized(request),
         motion_span(glitch.motion, scheduling::includes(request.held, imaging_glitch_role_motion)),
-        within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures),
+        within("fields", fields_of(asked.fields).header.pictures, 0.0, most_pictures),
         within_limits(glitch, glitch.aspect, glitch.blocks.levels, glitch.stops, glitch.smear))
         .and_then([&] { return fitted(glitch, request.width, request.height); });
 }
@@ -55,13 +54,13 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
         Plan plan{request, imaging_glitch_role_torn};
         const auto any = plan.picture(scheduling_format_any);
         const auto wanted = [&](imaging_glitch_role role, const scheduling_resource& content) { return plan.wants(role) ? plan.result(role, content) : Resource::none; };
-        const auto chain = chain_of(asked.fields);
+        const auto fields = fields_of(asked.fields);
         plan.add({.function = "imaging_glitch", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
             {texture(0U, wanted(imaging_glitch_role_torn, any), scheduling_access_written),
                 texture(1U, plan.required(imaging_glitch_role_picture, any)),
                 texture(2U, plan.supplied(imaging_glitch_role_motion, any_size(any))),
                 texture(3U, wanted(imaging_glitch_role_moves, plan.picture(scheduling_format_rgba32_float)), scheduling_access_written)},
-            {.records = {Record{asked.glitch}, Record{chain.bytes}, Record{asked.pixels}}, .constants = {chain.form, chain.kinds}, .handles = chain.handles(plan, imaging_glitch_role_followed, 1U)});
+            {.records = {Record{asked.glitch}, Record{fields}, Record{asked.pixels}}, .constants = {fields.form(), fields.kinds()}, .handles = fields.handles(plan, imaging_glitch_role_followed, 1U)});
         return plan;
     });
 }
@@ -70,9 +69,7 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
 
 // --- [PLANS]
 
-extern "C" auto imaging_glitch_plan(const imaging_glitch* glitch, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*glitch, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_glitch, imaging_glitch, glitch)
 
 extern "C" auto imaging_glitch_fits(const imaging_glitch_settings* glitch, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
     return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return fitted(*glitch, width, height); }), data::outcomes::borrowed(refusal));

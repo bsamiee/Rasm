@@ -15,49 +15,42 @@ internal import simd
 private struct Scene: Sendable {
     static let side = 64
     static let limit = Duration.milliseconds(500)
+    static let projection = simd_float4x4(rows: [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -1.001, -0.1), SIMD4(0, 0, -1, 0)])
 
     let ring: FrameRing
     let depth: any MTLTexture
     let still: any MTLTexture
     let upscaler = TemporalUpscaler()
 
-    init(on device: any MTLDevice) throws {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: Self.side, height: Self.side, mipmapped: false)
-        (descriptor.storageMode, descriptor.usage) = (.private, [.shaderRead, .renderTarget])
+    init() throws {
+        let device = try GPU.current.device
         ring = try FrameRing.alone(on: device, limit: Self.limit)
-        depth = try #require(device.makeTexture(descriptor: descriptor))
+        depth = try device.texture(.depth32Float, Self.side, Self.side, usage: [.shaderRead, .renderTarget], storage: .private)
         still = try device.texture(.rg16, Self.side, Self.side) { _, _ in .zero }
     }
 
-    func send(_ width: Int, _ height: Int, _ pass: (any MTLTexture) -> Pass) async throws -> (command: GPUSubmission, picture: any MTLTexture) {
+    func send(_ side: Int, _ pass: (any MTLTexture) -> Pass) async throws -> (command: GPUSubmission, picture: any MTLTexture) {
         let descriptor = MTL4RenderPassDescriptor()
         descriptor.depthAttachment.texture = depth
         (descriptor.depthAttachment.loadAction, descriptor.depthAttachment.storeAction, descriptor.depthAttachment.clearDepth) = (.clear, .store, 1)
-        let output = try ring.device.output(.rgba16, width, height, storage: .private)
-        let picture = try ring.device.output(.rgba16, width, height)
+        let output = try ring.device.output(.rgba16, side, side, storage: .private)
+        let picture = try ring.device.output(.rgba16, side, side)
         let passes = [Pass.render(descriptor: descriptor, label: "Depth"), pass(output), Pass.copy(from: output, to: picture)]
         return (try await ring.submit { graph throws(RenderingError) in try graph.encode(passes) }, picture)
     }
 
-    func board(_ phase: Int, at time: Double, after previous: Double?, side: Int = 128) async throws -> (command: GPUSubmission, picture: any MTLTexture) {
+    func board(_ phase: Int, at time: Double, after previous: Double?, side: Int = 2 * Self.side) async throws -> (command: GPUSubmission, picture: any MTLTexture) {
         let color = try ring.device.texture(.rgba16, Self.side, Self.side) { x, y in
             let level = Float16((x + y + phase) % 2)
             return SIMD4(level, level, level, 1)
         }
-        return try await send(side, side) { output in .upscale(TemporalUpscaler.Frame(color: color, depth: depth, motion: still, into: output, at: time, previousTime: previous), using: upscaler) }
+        return try await send(side) { output in .upscale(TemporalUpscaler.Frame(color: color, depth: depth, motion: still, into: output, at: time, previousTime: previous), using: upscaler) }
     }
 }
 
-extension MTLTexture { fileprivate var reds: [Float] { get throws { try raster(.rgba16).values.map { Float($0.x) } } } }
-
 private func meanDifference(_ first: [Float], _ second: [Float]) -> Float { zip(first, second).reduce(0) { total, pair in total + abs(pair.0 - pair.1) } / Float(first.count) }
 
-extension Trait where Self == Scoped<GPU> {
-    fileprivate static var spatialScaler: Self { .gpu("MetalFX spatial scaling", isMet: { MTLFXSpatialScalerDescriptor.supportsMetal4FX($0) }) }
-    fileprivate static var temporalScaler: Self { .gpu("MetalFX temporal scaling", isMet: { MTLFXTemporalScalerDescriptor.supportsMetal4FX($0) }) }
-    fileprivate static var denoiser: Self { .gpu("MetalFX denoising", isMet: { MTLFXTemporalDenoisedScalerDescriptor.supportsMetal4FX($0) }) }
-    fileprivate static var frameInterpolator: Self { .gpu("MetalFX frame interpolation", isMet: { MTLFXFrameInterpolatorDescriptor.supportsMetal4FX($0) }) }
-}
+private let temporal = Scoped<GPU>.gpu("MetalFX temporal scaling", isMet: { MTLFXTemporalScalerDescriptor.supportsMetal4FX($0) })
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -71,38 +64,35 @@ extension Trait where Self == Scoped<GPU> {
 
     private static func shown(_ frame: (command: GPUSubmission, picture: any MTLTexture)) async throws -> [Float] {
         _ = try await frame.command.completion()
-        return try frame.picture.reds
+        return try frame.picture.raster(.rgba16).values.map { Float($0.x) }
     }
 
     // --- [UPSCALER]
 
-    @Test(.temporalScaler) func aFrameOfEqualInputsChangesWithTheFramesBeforeIt() async throws {
-        let device = try GPU.current.device
-        let scene = try Scene(on: device)
+    @Test(temporal) func aFrameOfEqualInputsChangesWithTheFramesBeforeIt() async throws {
+        let scene = try Scene()
         let first = try await Self.shown(scene.board(0, at: 1, after: nil))
         _ = try await Self.shown(scene.board(1, at: 2, after: 1))
         let third = try await Self.shown(scene.board(0, at: 3, after: 2))
         #expect(meanDifference(first, third) > 0.01, "The scaler starts over at every frame")
     }
 
-    @Test(.temporalScaler, arguments: Restart.allCases) func aFrameWithoutItsHistoryEqualsAFirstFrame(_ restart: Restart) async throws {
-        let device = try GPU.current.device
-        let scene = try Scene(on: device)
-        let side = restart == .anotherSize ? 96 : 128
-        let first = try await Self.shown(Scene(on: device).board(1, at: 2, after: nil, side: side))
+    @Test(temporal, arguments: Restart.allCases) func aFrameWithoutItsHistoryEqualsAFirstFrame(_ restart: Restart) async throws {
+        let scene = try Scene()
+        let side = restart == .anotherSize ? 3 * Scene.side / 2 : 2 * Scene.side
+        let first = try await Self.shown(Scene().board(1, at: 2, after: nil, side: side))
         _ = try await Self.shown(scene.board(0, at: 1, after: nil))
         switch restart {
         case .reset: scene.upscaler.reset()
-        case .fault: try await scene.ring.faulted(after: Scene.limit, behind: #require(device.makeSharedEvent()))
+        case .fault: try await scene.ring.faulted(after: Scene.limit)
         case .anotherSize, .cut: ()
         }
         let restarted = try await Self.shown(scene.board(1, at: 2, after: restart == .cut ? nil : 1, side: side))
         #expect(meanDifference(first, restarted) < 0.001, "The frame shows what came before it")
     }
 
-    @Test(.temporalScaler) func framesSentAtOnceShowWhatFramesAwaitedInTurnShow() async throws {
-        let device = try GPU.current.device
-        let (together, inTurn) = (try Scene(on: device), try Scene(on: device))
+    @Test(temporal) func framesSentAtOnceShowWhatFramesAwaitedInTurnShow() async throws {
+        let (together, inTurn) = (try Scene(), try Scene())
         let frames = try await Array(
             (0..<3).async.map { index in
                 let (time, previous) = (Double(index), index == 0 ? nil : Double(index - 1))
@@ -110,66 +100,68 @@ extension Trait where Self == Scoped<GPU> {
                 return (sent: sent, expected: try await Self.shown(inTurn.board(index, at: time, after: previous)))
             })
         let differences = try await Array(frames.async.map { frame in meanDifference(try await Self.shown(frame.sent), frame.expected) })
-        #expect(differences.filter { $0 >= 0.001 } == [])
+        #expect(differences.allSatisfy { $0 < 0.001 })
     }
 
     // --- [DENOISER]
 
-    @Test(.denoiser) func aDenoiserHalvesTheNoiseOfAGrayWall() async throws {
-        let device = try GPU.current.device
-        let scene = try Scene(on: device)
+    @Test(.gpu("MetalFX denoising", isMet: { MTLFXTemporalDenoisedScalerDescriptor.supportsMetal4FX($0) })) func aDenoiserHalvesTheNoiseOfAGrayWall() async throws {
+        let scene = try Scene()
+        let device = scene.ring.device
         let denoiser = TemporalDenoiser()
         let side = Scene.side
         let white = try device.texture(.rgba16, side, side) { _, _ in .one }
         let dark = try device.texture(.rgba16, side, side) { _, _ in SIMD4(0.04, 0.04, 0.04, 1) }
         let facing = try device.texture(.rgba16, side, side) { _, _ in SIMD4(0, 0, 1, 0) }
         let rough = try device.texture(.r16, side, side) { _, _ in 1 }
-        let projection = simd_float4x4(rows: [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -1.001, -0.1), SIMD4(0, 0, -1, 0)])
         var generator = SeededGenerator(seed: 1)
-        let errors = try await (0..<8).async.reduce(into: (noisy: Float(0), denoised: Float(1))) { errors, index in
-            let noise = (0..<(side * side)).map { _ in Float16.random(in: 0.25...0.75, using: &generator) }
-            let color = try device.texture(.rgba16, side, side) { x, y in SIMD4(noise[y * side + x], noise[y * side + x], noise[y * side + x], 1) }
-            let frame = try await scene.send(128, 128) { output in
+        let errors: (noisy: Float, denoised: Float) = try await (0..<8).async.reduce((0, 1)) { _, index in
+            let noise = Raster(width: side, height: side) { _, _ in Float16.random(in: 0.25...0.75, using: &generator) }
+            let color = try device.texture(.rgba16, noise.map { SIMD4(SIMD3(repeating: $0), 1) })
+            let frame = try await scene.send(2 * side) { output in
                 .denoise(
                     TemporalDenoiser.Frame(
                         color: color, depth: scene.depth, motion: scene.still, diffuseAlbedo: white, specularAlbedo: dark, normal: facing, roughness: rough, into: output, at: Double(index),
-                        worldToView: matrix_identity_float4x4, viewToClip: projection, previousTime: index == 0 ? nil : Double(index - 1)), using: denoiser)
+                        worldToView: matrix_identity_float4x4, viewToClip: Scene.projection, previousTime: index == 0 ? nil : Double(index - 1)), using: denoiser)
             }
             let shown = try await Self.shown(frame)
-            errors = (meanDifference(noise.map { Float($0) }, noise.map { _ in 0.5 }), meanDifference(shown, shown.map { _ in 0.5 }))
+            let noisy = noise.values.reduce(Float.zero) { sum, level in sum + abs(Float(level) - 0.5) }
+            let denoised = shown.reduce(Float.zero) { sum, level in sum + abs(level - 0.5) }
+            return (noisy / Float(noise.values.count), denoised / Float(shown.count))
         }
         #expect(errors.denoised < errors.noisy / 2)
     }
 
     // --- [INTERPOLATOR]
 
-    @Test(.frameInterpolator) func aFrameBetweenTwoShowsAMovingSquareBetweenItsPlaces() async throws {
-        let device = try GPU.current.device
+    @Test(.gpu("MetalFX frame interpolation", isMet: { MTLFXFrameInterpolatorDescriptor.supportsMetal4FX($0) })) func aFrameBetweenTwoShowsAMovingSquareBetweenItsPlaces() async throws {
         let side = Scene.side
-        let scene = try Scene(on: device)
+        let scene = try Scene()
+        let device = scene.ring.device
         let interpolator = FrameInterpolator()
-        let squares = try [0, 8, 16, 24, 32].map { left in
-            try device.texture(.rgba16, side, side) { x, y in (left..<(left + 16)).contains(x) && (24..<40).contains(y) ? SIMD4<Float16>(1, 1, 1, 1) : SIMD4<Float16>(0, 0, 0, 1) }
+        let (step, edge) = (side / 8, side / 4)
+        let top = (side - edge) / 2
+        let squares = try stride(from: 0, through: side / 2, by: step).map { left in
+            try device.texture(.rgba16, side, side) { x, y in (left..<(left + edge)).contains(x) && (top..<(top + edge)).contains(y) ? SIMD4<Float16>.one : SIMD4<Float16>(0, 0, 0, 1) }
         }
-        let motion = try device.texture(.rg16, side, side) { _, _ in SIMD2(-8, 0) }
-        let projection = simd_float4x4(rows: [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -1.001, -0.1), SIMD4(0, 0, -1, 0)])
+        let motion = try device.texture(.rg16, side, side) { _, _ in SIMD2(-Float16(step), 0) }
         let shown = try await (1..<squares.count).async.reduce([Float]()) { _, index in
-            let frame = try await scene.send(side, side) { output in
+            let frame = try await scene.send(side) { output in
                 .interpolate(
                     FrameInterpolator.Frame(
                         color: squares[index], depth: scene.depth, motion: motion, into: output, between: Double(index - 1), and: Double(index), worldToView: matrix_identity_float4x4,
-                        viewToClip: projection, previousColor: squares[index - 1]), using: interpolator)
+                        viewToClip: Scene.projection, previousColor: squares[index - 1]), using: interpolator)
             }
             return try await Self.shown(frame)
         }
-        let light: Float = shown.reduce(0) { total, red in total + red }
-        let center: Float = shown.enumerated().reduce(0) { total, pixel in total + Float(pixel.offset % side) * pixel.element } / light
+        let moments = shown.enumerated().reduce(SIMD2<Float>.zero) { sum, pixel in sum + SIMD2(Float(pixel.offset % side), 1) * pixel.element }
+        let center = moments.x / moments.y
         #expect((32.5...38.5).contains(center), "The square stands at \(center) four frames after the reset, and at 31.5 and 39.5 in the two frames around it")
     }
 
     // --- [SPATIAL_SCALER]
 
-    @Test(.spatialScaler) func aScalerReadsWhatTheLastPassWroteAndTheNextPassReadsItsOutput() async throws {
+    @Test(.gpu("MetalFX spatial scaling", isMet: { MTLFXSpatialScalerDescriptor.supportsMetal4FX($0) })) func aScalerReadsWhatTheLastPassWroteAndTheNextPassReadsItsOutput() async throws {
         let device = try GPU.current.device
         let flat = SIMD4<UInt8>(51, 153, 204, 255)
         let source = try device.texture(.rgba8, 32, 32) { _, _ in flat }

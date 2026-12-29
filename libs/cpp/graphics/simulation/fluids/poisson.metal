@@ -24,33 +24,23 @@ struct Spectral_axis {
     bool below;
     bool above;
 
-    static auto of(const Grid grid, const uint axis, const uint cells) -> Spectral_axis { return {cells, grid.joined[axis], grid.open_below[axis], grid.open_above[axis]}; }
-
-    auto mixed() const -> bool { return !joined && below != above; }
-
-    auto turned() const -> bool { return !joined && below; }
+    auto mixed() const -> bool { return below != above; }
 
     auto line() const -> uint { return mixed() ? 2U * cells : cells; }
 
-    auto rate(const uint order, const float spacing) const -> float {
-        const float index = joined ? 2.0F * float(order) : mixed() ? float(order) + 0.5F : float(order) + float(turned());
-        const float swing = 2.0F * metal::sin(0.5F * M_PI_F * index / float(cells)) / spacing;
-        return swing * swing;
-    }
-
-    auto alternated(const uint cell) const -> float { return turned() && !mixed() && (cell & 1U) != 0U ? -1.0F : 1.0F; }
+    auto alternated(const uint cell) const -> float { return below && above && (cell & 1U) != 0U ? -1.0F : 1.0F; }
 
     auto shuffled(const uint at) const -> uint { return joined ? at : 2U * at < line() ? 2U * at : 2U * (line() - at) - 1U; }
 
-    auto landed(const uint at) const -> uint { return mixed() && turned() ? cells - 1U - shuffled(at) : shuffled(at); }
+    auto landed(const uint at) const -> uint { return below && !above ? cells - 1U - shuffled(at) : shuffled(at); }
 
-    auto placed(const uint order) const -> uint { return joined ? order : mixed() ? 2U * order + 1U : turned() ? cells - 1U - order : order; }
+    auto placed(const uint order) const -> uint { return mixed() ? 2U * order + 1U : below ? cells - 1U - order : order; }
 
     template <typename Read>
     auto extended(const uint at, const Read read) const -> float4 {
         const auto folded = [&] {
-            const uint cell = at < cells ? at : 2U * cells - 1U - at;
-            return (at < cells ? 1.0F : -1.0F) * read(turned() ? cells - 1U - cell : cell);
+            const uint cell = metal::min(at, 2U * cells - 1U - at);
+            return (at < cells ? 1.0F : -1.0F) * read(below ? cells - 1U - cell : cell);
         };
         return mixed() ? folded() : alternated(at) * read(at);
     }
@@ -64,42 +54,12 @@ struct Spectral_axis {
     template <typename Coefficient>
     auto wave(const uint place, const Coefficient coefficient_at) const -> float4 {
         const uint size = line();
-        const auto stored = [&](const uint at) {
-            const bool present = at < size && !(mixed() && (at & 1U) == 0U);
-            return present ? coefficient_at(mixed() ? at / 2U : placed(at)) : float4(0.0F);
-        };
+        const auto stored = [&](const uint at) { return mixed() && (at & 1U) == 0U ? float4(0.0F) : coefficient_at(mixed() ? at / 2U : placed(at)); };
         const auto cosines = [&] {
             const float4 mirrored = place == 0U ? float4(0.0F) : stored(size - place);
             return complex_product(bearing(0.5F * M_PI_F * float(place) / float(size)), stored(place) - complex_product(float2(0.0F, 1.0F), mirrored));
         };
         return joined ? complex_product(float2(0.5F, -0.5F), stored(place)) + complex_product(float2(0.5F), stored((size - place) % size)) : cosines();
-    }
-};
-
-struct Row_bundle {
-    uint3 origin;
-    uint3 along;
-    uint3 across;
-    uint3 cells;
-
-    static auto of(const Grid grid, const uint index) -> Row_bundle {
-        const uint first = pressure_axis == 0U ? 1U : 0U;
-        const uint second = pressure_axis == 2U ? 1U : 2U;
-        const uint3 across = uint3(axis_unit(first));
-        const uint rows = (uint(grid.cells[first]) + 3U) / 4U;
-        return {4U * (index % rows) * across + index / rows * uint3(axis_unit(second)), uint3(axis_unit(pressure_axis)), across, uint3(grid.cells)};
-    }
-
-    auto place(const uint at, const uint row) const -> uint3 { return origin + at * along + row * across; }
-
-    template <typename Value>
-    auto each_row(const uint at, const Value value) const -> float4 {
-        const auto held = [&](const uint row) { return metal::all(place(at, row) < cells) ? value(place(at, row)) : 0.0F; };
-        return {held(0U), held(1U), held(2U), held(3U)};
-    }
-
-    auto write(const metal::texture3d<float, metal::access::write> output, const uint at, const float4 value) const -> void {
-        each(Steps<4U>(), [&](const uint row) { metal::all(place(at, row) < cells) ? output.write(float4(value[row]), place(at, row)) : void(); });
     }
 };
 
@@ -112,24 +72,43 @@ struct Row_bundle {
     constant simulation_domain& domain [[buffer(0)]],
     threadgroup float4* const scratch [[threadgroup(0)]],
     const uint2 local [[thread_position_in_threadgroup]],
-    const uint2 threads [[threads_per_grid]]) {
-    const uint2 index = grid_index().xy;
+    const uint2 lanes [[threads_per_threadgroup]]) {
     const Grid grid = grid_over(domain, input);
-    const Spectral_axis axis = Spectral_axis::of(grid, pressure_axis, pressure_cells);
-    const Row_bundle rows = Row_bundle::of(grid, index.y);
-    const Fourier_line line{axis.line(), {index.x, threads.x}};
-    const auto sampled = [&](const uint at) { return rows.each_row(at, [&](const uint3 cell) { return input.read(cell).r; }); };
-    const auto response = [&](const uint3 cell) {
-        return safe_div(-1.0F, metal::dot(along_axes([&](const uint along) { return Spectral_axis::of(grid, along, uint(grid.cells[along])).rate(cell[along], grid.spacing[along]); }), 1.0F));
+    const Spectral_axis axis{pressure_cells, grid.joined[pressure_axis], grid.open_below[pressure_axis], grid.open_above[pressure_axis]};
+    const Fourier_line line{axis.line(), {local.x, lanes.x}};
+    const uint across = pressure_axis == 0U ? 1U : 0U;
+    const uint down = pressure_axis == 2U ? 1U : 2U;
+    const uint bundles = (uint(grid.cells[across]) + 3U) / 4U;
+    const uint index = grid_index().y;
+    const uint first = 4U * (index % bundles);
+    const uint row = index / bundles;
+    const Steps<4U> rows(uint(grid.cells[across]) - first);
+    const auto place = [&](const uint at, const uint lane) { return at * uint3(axis_unit(pressure_axis)) + (first + lane) * uint3(axis_unit(across)) + row * uint3(axis_unit(down)); };
+    const auto sampled = [&](const uint at) {
+        const auto held = [&](const uint lane) { return lane < rows.count ? input.read(place(at, lane)).r : 0.0F; };
+        return float4(held(0U), held(1U), held(2U), held(3U));
     };
+    const auto rate = [&](const uint dim, const auto order) {
+        const float shift = 0.5F * (float(grid.open_below[dim]) + float(grid.open_above[dim]));
+        const auto mode = order * (1.0F + float(grid.joined[dim])) + shift;
+        const auto swing = 2.0F * metal::sinpi(0.5F * mode / float(grid.cells[dim])) / grid.spacing[dim];
+        return swing * swing;
+    };
+    const uint4 offsets(0U, 1U, 2U, 3U);
+    const float4 transverse = pressure_forward != 0U && pressure_inverse != 0U ? rate(across, float4(first + offsets)) + rate(down, float(row)) : float4(0.0F);
     const Fourier_waves waves = fold(Steps<2U>(pressure_forward + pressure_inverse), Fourier_line::storage(scratch, line.size, local.y), [&](const uint leg, const Fourier_waves held) {
         const bool onward = pressure_forward != 0U && leg == 0U;
-        const auto coefficient = [&](const uint order) { return pressure_forward != 0U ? axis.coefficient(order, held) * rows.each_row(order, response) : sampled(order); };
+        const auto coefficient = [&](const uint order) {
+            return pressure_forward != 0U ? axis.coefficient(order, held) * safe_div(-float4(offsets < rows.count), transverse + rate(pressure_axis, float(order))) : sampled(order);
+        };
         return line(held, onward ? 1.0F : -1.0F, [&](const uint at) { return onward ? axis.extended(axis.shuffled(at), sampled) : axis.wave(at, coefficient); });
     });
     each_share<pressure_longest_line>(line.size, line.worker, [&](const uint at) {
         const uint cell = pressure_inverse != 0U ? axis.landed(at) : at;
-        const auto value = [&] { return pressure_inverse != 0U ? axis.alternated(cell) / float(line.size) * waves(at) : axis.coefficient(cell, waves); };
-        cell < axis.cells ? rows.write(output, cell, value()) : void();
+        const auto write = [&] {
+            const float4 value = pressure_inverse != 0U ? axis.alternated(cell) / float(line.size) * waves(at) : axis.coefficient(cell, waves);
+            each(rows, [&](const uint lane) { output.write(float4(value[lane]), place(cell, lane)); });
+        };
+        cell < axis.cells ? write() : void();
     });
 }

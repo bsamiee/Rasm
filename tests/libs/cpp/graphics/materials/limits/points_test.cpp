@@ -6,9 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <memory>
 #include <ranges>
-#include <span>
 #include <string_view>
 #include <vector>
 
@@ -24,22 +22,20 @@
 
 namespace {
 
+using material::compiled;
 using material::design_of;
 using material::finished;
 using material::made_by;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr scheduling_pace alone{.share = 1.0F};
+constexpr float step = 0.004F;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto program_of(std::string_view text, std::span<void* const> pictures = {}) -> std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>> {
-    const auto design = design_of(text);
-    return made_by<material_program, material_program_destroy>(
-        [&](material_program** made, void** error) { return material_design_compile(design.get(), pictures.data(), pictures.size(), nullptr, made, error); });
-}
-
 auto baked(material_program& program, const material_domain& domain, material_plane plane) -> std::vector<packed_float4> {
-    constexpr scheduling_pace alone{.share = 1.0F};
-    const auto bake =
-        made_by<material_bake, material_bake_destroy>([&](material_bake** made, void** error) { return material_bake_create(&program, nullptr, &domain, nullptr, 0U, alone, made, error); });
+    const auto bake = made_by<material_bake, material_bake_destroy>(material_bake_create, &program, nullptr, &domain, nullptr, 0.0F, alone);
     std::vector<packed_float4> pixels(std::size_t{domain.width} * domain.height);
     shading_texture_memory memory{.first = pixels.data(), .width = domain.width, .height = domain.height, .lanes = 4U, .scalar = shading_texture_scalar_float32};
     plane.texture = &memory;
@@ -49,8 +45,7 @@ auto baked(material_program& program, const material_domain& domain, material_pl
 }
 
 auto heights(material_program& program, const material_domain& domain, std::vector<packed_float4> places) -> std::vector<float> {
-    constexpr scheduling_pace alone{.share = 1.0F};
-    std::vector steps(places.size(), packed_float4{0.004F, 0.0F, 0.0F, 0.004F});
+    std::vector steps(places.size(), packed_float4{step, 0.0F, 0.0F, step});
     std::vector<packed_float4> texels(places.size());
     const auto memory_of = [](std::vector<packed_float4>& held) static {
         return shading_texture_memory{.first = held.data(), .width = static_cast<std::uint32_t>(held.size()), .height = 1U, .lanes = 4U, .scalar = shading_texture_scalar_float32};
@@ -60,8 +55,7 @@ auto heights(material_program& program, const material_domain& domain, std::vect
     auto memory = memory_of(texels);
     const material_plane plane{.texture = &memory, .lanes = {{.property = material_property_coat_height}}, .lane_count = 1U};
     const material_points points{.places = &place_memory, .steps = &step_memory};
-    const auto sampler = made_by<material_sampler, material_sampler_destroy>(
-        [&](material_sampler** made, void** error) { return material_sampler_create(&program, nullptr, &domain, nullptr, 0U, alone, made, error); });
+    const auto sampler = made_by<material_sampler, material_sampler_destroy>(material_sampler_create, &program, nullptr, &domain, nullptr, 0U, alone);
     finished([&](void** error) { return material_sampler_write(sampler.get(), &points, &plane, 1U, nullptr, 0U, 0U, nullptr, nullptr, nullptr, nullptr, error); });
     return texels | std::views::transform([](const packed_float4& texel) static { return texel.x; }) | std::ranges::to<std::vector>();
 }
@@ -75,14 +69,14 @@ TEST_CASE("ripples over bricks whose length follows a field lie as true at 90 m 
     constexpr auto close = 5.0e-4F;
     constexpr auto tall = 0.01F;
     constexpr material_domain courtyard{.placement = {.texel = 0x1p-7F}, .width = 12800U, .height = 12800U, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
-    const auto places = std::views::indices(2UZ * columns) | std::views::transform([](std::size_t index) static {
-        const auto from = index < columns ? 1.0F : 90.0F;
-        return packed_float4{from + static_cast<float>(index % columns) * 0.004F, from, 0.0F, 1.0F};
-    }) | std::ranges::to<std::vector>();
+    const auto line = [&](float from) {
+        return std::views::indices(columns) | std::views::transform([from](std::size_t column) { return packed_float4{from + static_cast<float>(column) * step, from, 0.0F, 1.0F}; });
+    };
+    const auto places = std::views::concat(line(1.0F), line(90.0F)) | std::ranges::to<std::vector>();
     const auto rippled = [&](std::string_view length) {
-        const auto program = program_of(std::format(
+        const auto program = compiled(*design_of(std::format(
             R"({{"fields": {{"along": {{"stage": "field_ramp", "start": [-150, 0, 0], "end": [250, 0, 0]}}}}, "formed": [{{"stage": "material_fired_clay", "base": "handmade"}}, {{"stage": "material_bed", "base": "sand"}}, {{"stage": "material_crests", "base": "raked_gravel", "wavelength": {}}}]}})",
-            length));
+            length)));
         return heights(*program, courtyard, places);
     };
     const auto stated = rippled("0.0625");
@@ -95,8 +89,9 @@ TEST_CASE("ripples over bricks whose length follows a field lie as true at 90 m 
 TEST_CASE("A compiled field keeps its two texels after the caller reuses the picture descriptor", "[materials]") {
     std::array values{0.25F, 0.75F};
     shading_texture_memory memory{.first = values.data(), .width = 2U, .height = 1U, .lanes = 1U, .scalar = shading_texture_scalar_float32};
-    const auto program = program_of(
-        R"({"fields":{"halves":{"stage":"field_picture","picture":{"path":"halves","content":"data"},"sampling":"nearest"}},"formed":[{"stage":"material_texture","base":"photograph","roughness":{"field":"halves","lane":"x","blend":"linear","knots":[[0,0.25],[1,0.75]]}}]})",
+    const auto program = compiled(
+        *design_of(
+            R"({"fields":{"halves":{"stage":"field_picture","picture":{"path":"halves","content":"data"},"sampling":"nearest"}},"formed":[{"stage":"material_texture","base":"photograph","roughness":{"field":"halves","lane":"x","blend":"linear","knots":[[0,0.25],[1,0.75]]}}]})"),
         std::array<void*, 1U>{&memory});
     memory.width = 1U;
     constexpr material_domain tile{.placement = {.texel = 0.001F}, .width = 32U, .height = 16U, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
@@ -106,7 +101,7 @@ TEST_CASE("A compiled field keeps its two texels after the caller reuses the pic
 }
 
 TEST_CASE("Rain on brick keeps the same light deposits across the finest flowing level", "[materials]") {
-    const auto program = program_of(material::pointed_wall);
+    const auto program = compiled(*design_of(material::pointed_wall));
     material::rain_on_brick([&](std::uint32_t side, float pitch) {
         const material_domain tile{.placement = {.texel = pitch}, .width = side, .height = side, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
         return baked(*program,

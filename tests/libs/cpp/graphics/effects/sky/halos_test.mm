@@ -74,11 +74,12 @@ TEST_CASE("Tumbling ice is brightest where its prisms turn light least, 22 degre
         };
         const auto bins = imaging::checked(image.gpu.upload(std::vector<std::uint32_t>(3 * side * side + 3)));
         const std::array<std::uint32_t, 2> extent{side, side};
-        const auto light = image.pass({.entry = "effect_crystal_scattering", .buffers = {{.index = 0, .buffer = bins}, {.index = 1, .buffer = image.uniform(ice)}}},
+        const auto crystals = image.uniform(ice);
+        const auto light = image.pass({.entry = "effect_crystal_scattering", .buffers = {{.index = 0, .buffer = bins}, {.index = 1, .buffer = crystals}}},
             {test::metal::Dispatch{
                 .entry = "effect_crystal_rays",
                 .grid = MTLSizeMake(2048, 1024, 1),
-                .buffers = {{.index = 0, .buffer = bins}, {.index = 1, .buffer = image.uniform(ice)}, {.index = 2, .buffer = image.uniform(extent)}}
+                .buffers = {{.index = 0, .buffer = bins}, {.index = 1, .buffer = crystals}, {.index = 2, .buffer = image.uniform(extent)}}
             }});
         const auto sample = [&](std::size_t at) {
             const auto row = at / side;

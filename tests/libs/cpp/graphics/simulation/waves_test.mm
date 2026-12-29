@@ -4,58 +4,45 @@
 
 #include <cmath>
 #include <cstddef>
-#include <functional>
-#include <memory>
 #include <numbers>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "graphics/simulation/waves.h"
 #include "library.hxx"
-#include "metal/operation.hxx"
 
 namespace {
 
 using Catch::Matchers::RangeEquals;
+using test::simulation::frame_step;
 using test::simulation::Library;
 using test::simulation::World;
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-struct Pond {
-    static constexpr auto cells = 32UZ;
-    static constexpr auto cell = 1.0F / float{cells};
-
-    World world;
-    std::unique_ptr<simulation_waves, std::constant_wrapper<simulation_waves_destroy>> waves;
-
-    Pond(const Library& library, simulation_side side, const simulation_wave_scene& scene)
-        : world{library, {.frame = 1.0 / 60.0, .history = 1ULL << 26U}} {
-        const simulation_domain water{.size = {.x = 1.0F, .y = 1.0F, .z = cell}, .lower = {side, side, simulation_side_closed}, .upper = {side, side, simulation_side_closed}};
-        test::metal::done(simulation_waves_create, world.held.get(), &water, cell, &scene, std::out_ptr(waves));
-    }
-
-    auto heights(double time) const -> std::vector<float> {
-        world.reach(time);
-        return world.stored(simulation_waves_field_read, waves, simulation_wave_quantity_slope)
-               | std::views::transform([](const auto& lanes) static { return lanes[0]; })
-               | std::ranges::to<std::vector>();
-    }
-};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE_METHOD(Library, "a swell raised from a picture of any size swings between closed sides at its speed, and leaves through open ones", "[native][gpu][simulation]") {
+    constexpr auto cells = 32UZ;
+    constexpr auto cell = 1.0F / float{cells};
+    constexpr auto samples = 64UZ;
     constexpr auto moment = 2.25;
     const auto [side, speed, left, margin] = GENERATE(table<simulation_side, float, double, double>(
         {{simulation_side_closed, 1.0F, std::numbers::sqrt2 / 2.0, 0.03}, {simulation_side_closed, 9.0F, std::numbers::sqrt2 / 2.0, 0.05}, {simulation_side_open, 1.0F, 0.0, 0.1}}));
     const auto swell = [](double x) static { return std::cos(std::numbers::pi * x); };
-    const auto raised = filled(64U, 1U, [&](NSUInteger column, NSUInteger) { return static_cast<float>(swell((static_cast<double>(column) + 0.5) / 64.0)); }, {.volume = true});
-    const auto expected = std::views::indices(Pond::cells * Pond::cells)
-                          | std::views::transform([&](std::size_t at) { return left * swell((static_cast<double>(at % Pond::cells) + 0.5) / double{Pond::cells}); })
+    const auto profile = std::views::indices(samples)
+                         | std::views::transform([&](std::size_t column) { return static_cast<float>(swell((static_cast<double>(column) + 0.5) / double{samples})); })
+                         | std::ranges::to<std::vector>();
+    NS_VALID_UNTIL_END_OF_SCOPE const id<MTLTexture> raised = test::metal::checked(
+        gpu.texture(MTLSizeMake(samples, 1U, 1U), MTLPixelFormatR32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, std::as_bytes(std::span{profile}), {.volume = true}));
+    const World world{*this, {.frame = frame_step, .history = 1ULL << 26U}};
+    const simulation_domain water{.size = {.x = 1.0F, .y = 1.0F, .z = cell}, .lower = {side, side, simulation_side_closed}, .upper = {side, side, simulation_side_closed}};
+    const simulation_wave_scene scene{.speed = speed, .absorption = 0.1F, .raised = raised};
+    const auto waves = world.create<simulation_waves, simulation_waves_destroy>(simulation_waves_create, &water, cell, &scene);
+    const auto heights = world.stored(moment, simulation_waves_field_read, waves, simulation_wave_quantity_slope);
+    const auto expected = std::views::indices(cells * cells)
+                          | std::views::transform([&](std::size_t at) { return left * swell((static_cast<double>(at % cells) + 0.5) / double{cells}); })
                           | std::ranges::to<std::vector>();
-    CHECK_THAT(Pond(*this, side, {.speed = speed, .absorption = 0.1F, .raised = raised}).heights(moment),
-        RangeEquals(expected, [&](float found, double stated) { return std::abs(double{found} - stated) < margin; }));
+    CHECK_THAT(heights | std::views::elements<0>, RangeEquals(expected, [&](float found, double stated) { return std::abs(double{found} - stated) < margin; }));
 }
 
 }

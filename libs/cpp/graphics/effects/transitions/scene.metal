@@ -19,9 +19,7 @@
 [[gnu::noinline]] static auto decoded(const float4 texel, const shading_color_pixel stored) -> float4 { return display_decoded(texel, stored); }
 
 static auto value(const metal::texture2d<float> image, const float2 uv, const bool smooth = true) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
-    return metal::is_null_texture(image) ? float4(0.0F) : smooth ? image.sample(linear, uv) : image.sample(nearest, uv);
+    return metal::is_null_texture(image) ? float4(0.0F) : smooth ? image.sample(unit_linear, uv) : image.sample(unit_nearest, uv);
 }
 
 struct Picture {
@@ -44,9 +42,7 @@ struct Picture {
         };
     }
 
-    auto placed(const float2 uv) const -> float2 { return float2(mirrored ? 1.0F - uv.x : uv.x, uv.y); }
-
-    auto mapped(const float2 uv) const -> float2 { return metal::fma(placed(uv) - 0.5F, scale, float2(0.5F)); }
+    auto mapped(const float2 uv) const -> float2 { return metal::fma(transition_oriented(uv, mirrored) - 0.5F, scale, float2(0.5F)); }
 
     auto absent(const float2 uv) const -> bool { return metal::is_null_texture(image) || (windowed && metal::any(metal::saturate(uv) != uv)); }
 
@@ -61,7 +57,7 @@ struct Picture {
 
     [[gnu::noinline]] auto operator()(const float2 uv, const metal::float2x2 steps = metal::float2x2(0.0F)) const -> float4 {
         const float2 at = mapped(metal::saturate(uv));
-        const float2 gradient = scale * float2(mirrored ? -1.0F : 1.0F, 1.0F);
+        const float2 gradient = transition_oriented(scale, mirrored, 0.0F);
         const bool inside = present(uv) && metal::all(at == metal::saturate(at));
         return absent(uv) ? float4(0.0F) : inside ? sampled(at, metal::float2x2(steps[0] * gradient, steps[1] * gradient)) : surround;
     }
@@ -94,15 +90,15 @@ struct Picture_pair {
         const float way = incoming ? -1.0F : 1.0F;
         const graphics::shading::Motion_reader own = incoming ? backward : forward;
         const graphics::shading::Motion_reader other = incoming ? forward : backward;
-        const float2 at = first.placed(uv) * extent;
+        const float2 at = transition_oriented(uv, first.mirrored) * extent;
         const auto stated = [](const graphics::shading::Motion_reader reader) { return !metal::is_null_texture(reader.picture) && reader.field.span != 0.0F; };
         const graphics::shading::Motion found = stated(own) ? own(at, way, way * moment) : stated(other) ? other(at, way, way * (moment - 1.0F)) : graphics::shading::Motion{float2(0.0F), 1.0F, 0.0F};
-        return float3(found.offset / extent * float2(first.mirrored ? -1.0F : 1.0F, 1.0F), found.confidence);
+        return float3(transition_oriented(found.offset / extent, first.mirrored, 0.0F), found.confidence);
     }
 
     auto has_depth(const bool incoming) const -> bool { return !metal::is_null_texture(incoming ? second_depth : first_depth); }
 
-    auto depth(const float2 uv, const bool incoming) const -> float { return value(incoming ? second_depth : first_depth, first.placed(uv), false).x; }
+    auto depth(const float2 uv, const bool incoming) const -> float { return value(incoming ? second_depth : first_depth, transition_oriented(uv, first.mirrored), false).x; }
 
     auto guided(const float2 uv, const bool smooth) const -> float4 { return value(guide, uv, smooth); }
 };
@@ -123,7 +119,7 @@ struct Transition_textures {
         const float4 stated(scene.frame.window);
         const float4 window = metal::all(stated.zw > 0.0F) ? stated : float4(0.0F, 0.0F, 1.0F, 1.0F);
         const float2 seen = ((float2(pixel) + 0.5F) / extent() - window.xy) / window.zw;
-        return located(scene, {.uv = float2(scene.frame.mirrored != 0U ? 1.0F - seen.x : seen.x, seen.y), .extent = extent() * window.zw});
+        return located(scene, {.uv = transition_oriented(seen, scene.frame.mirrored != 0U), .extent = extent() * window.zw});
     }
 
     [[gnu::always_inline]] auto pictures(const effect_transition_scene& scene, const float2 size) const -> Picture_pair {

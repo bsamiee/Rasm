@@ -46,7 +46,7 @@ struct EffectAgreementTests {
         let card = try await Self.viewed([])
         let shown = try await Self.viewed(effects)
         #expect(shown.difference(from: card, within: 6).share > 0.1)
-        let source = try GPU.current.device.texture(.rgba8, card.width, card.height) { x, y in card[x, y] }
+        let source = try GPU.current.device.texture(.rgba8, card)
         try await shown.expect(matches: ImageEffectChain(effects).drawn(over: source, as: .rgba8, context: Self.context), within: 6)
     }
 }

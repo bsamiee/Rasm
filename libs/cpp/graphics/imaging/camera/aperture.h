@@ -54,17 +54,17 @@ MEANING("Distance from the middle to a corner of an opening as large as a circle
 
 MEANING("The opening of a lens closed to this f-number. Its shape and turn pass evenly from stop to stop, and hold beyond the first and the last") static inline imaging_iris imaging_iris_closed(
     imaging_iris iris, const imaging_iris_closing closing, const float f_number) {
-    imaging_iris_stop from = closing.stops[0];
-    imaging_iris_stop to = closing.stops[0];
-    for (uint32_t at = 1U; at < closing.count; at++) {
-        const imaging_iris_stop next = closing.stops[at % imaging_iris_stop_limit];
-        to = to.f_number <= f_number ? next : to;
-        from = next.f_number <= f_number ? next : from;
+    const imaging_iris_stop open = {.f_number = 0.0F, .roundness = iris.roundness, .turn = 0.0F};
+    imaging_iris_stop from = closing.count > 0U ? closing.stops[0] : open;
+    imaging_iris_stop to = from;
+    for (uint32_t at = 1U; at < imaging_iris_stop_limit && at < closing.count && to.f_number <= f_number; ++at) {
+        to = closing.stops[at % imaging_iris_stop_limit];
+        from = to.f_number <= f_number ? to : from;
     }
     const float share =
         from.f_number > 0.0F && to.f_number > from.f_number && f_number > from.f_number ? __builtin_log2f(f_number / from.f_number) / __builtin_log2f(to.f_number / from.f_number) : 0.0F;
-    iris.roundness = closing.count > 0U ? from.roundness + share * (to.roundness - from.roundness) : iris.roundness;
-    iris.rotation += closing.count > 0U ? from.turn + share * (to.turn - from.turn) : 0.0F;
+    iris.roundness = from.roundness + share * (to.roundness - from.roundness);
+    iris.rotation += from.turn + share * (to.turn - from.turn);
     iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness);
     return iris;
 }
@@ -117,7 +117,7 @@ MEANING("Distance from the middle to the edge of one blade in a direction, the l
 MEANING("Distance from the middle to the rim in a direction") static inline float imaging_iris_rim(const imaging_iris_boundary boundary, const float angle) {
     const int32_t own = boundary.sector > 0.0F ? STATIC_CAST(int32_t, SCALAR(floor)((angle - boundary.phase) / boundary.sector)) : 0;
     float nearest = boundary.sector > 0.0F ? imaging_iris_reach(boundary, angle, own) : boundary.scale;
-    for (int32_t away = 1; away < 129 && away <= boundary.nearby; ++away) {
+    for (int32_t away = 1; away <= imaging_iris_most_blades / 2 && away <= boundary.nearby; ++away) {
         nearest = SCALAR(fmin)(nearest, SCALAR(fmin)(imaging_iris_reach(boundary, angle, own - away), imaging_iris_reach(boundary, angle, own + away)));
     }
     return nearest;
@@ -157,6 +157,13 @@ MEANING("Corner of the rim as so many straight parts follow it, counted around f
     const float rim = boundary.nearby > 0 ? imaging_iris_reach(boundary, angle, blade) : imaging_iris_rim(boundary, angle);
     const packed_float2 corner = {rim * SCALAR(cos)(angle) / boundary.iris.squeeze, rim * SCALAR(sin)(angle)};
     return corner;
+}
+
+MEANING("Segment along the rim in xy, and its midpoint in zw") static inline packed_float4 imaging_iris_edge(const imaging_iris_boundary boundary, const uint32_t at, const uint32_t count) {
+    const packed_float2 from = imaging_iris_corner(boundary, at, count);
+    const packed_float2 to = imaging_iris_corner(boundary, at + 1U, count);
+    const packed_float4 edge = {to.x - from.x, to.y - from.y, 0.5F * (to.x + from.x), 0.5F * (to.y + from.y)};
+    return edge;
 }
 
 MEANING("Blades on each side of a direction whose edges can still lie nearer than its own once they stray") static inline int32_t imaging_iris_nearby(

@@ -5,27 +5,24 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "inks.h"
-#include "processes.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[host_name("imaging_ink_table")]] [[kernel]] void ink_table(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const printing [[buffer(0)]]) {
-    const device imaging_print_process& process = print_process(printing);
-    const uint2 position = grid_position();
-    const device imaging_print_plate& plate = print_plates(process)[metal::min(position.y, uint(imaging_plate_limit_count) - 1U)];
-    const Ink_layer ink = ink_layer(plate.ink, plate.press.film);
-    const float3 facing = flakes_reflectance(plate.ink.metal, 1.0F).color();
-    const float3 edge = flakes_reflectance(plate.ink.metal, least_binder_cosine).color();
+[[host_name("imaging_ink_table")]] [[kernel]] void ink_table(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device imaging_ink* const inks [[buffer(0)]], constant float* const films [[buffer(1)]]) {
+    const uint row = grid_position().y;
+    const device imaging_ink& pigment = inks[row];
+    const Ink_layer ink = ink_layer(pigment, films[row]);
+    const float3 facing = flakes_reflectance(pigment.metal, 1.0F).color();
+    const float3 edge = flakes_reflectance(pigment.metal, least_binder_cosine).color();
     const metal::array<float4, imaging_ink_table_width> columns{
-        {ink.passed.shorter, ink.passed.longer, ink.reflected.shorter, ink.reflected.longer, float4(facing, solid_darkness(ink)), float4(edge, plate.ink.metal.roughness)}
+        {ink.passed.shorter, ink.passed.longer, ink.reflected.shorter, ink.reflected.longer, float4(facing, solid_darkness(ink)), float4(edge, pigment.metal.roughness)}
     };
-    output.write(columns[metal::min(position.x, uint(imaging_ink_table_width) - 1U)], position);
+    each(Steps<imaging_ink_table_width>(), [&](const uint column) { output.write(columns[column], uint2(column, row)); });
 }
 
 [[kernel]] void imaging_lamp_table(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const printing [[buffer(0)]], constant shading_viewing_lamp& lamp [[buffer(2)]]) {
-    const device imaging_print_process& process = print_process(printing);
-
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device imaging_ink* const inks [[buffer(0)]], constant shading_viewing_lamp& lamp [[buffer(1)]]) {
     struct Light {
         float3 seen;
         float3 white;
@@ -36,8 +33,7 @@
 
     constexpr float judging = 5003.0F;
     const uint2 at = grid_position();
-    const bool whole = at.y > process.count;
-    const device imaging_ink* const ink = at.y > 0U ? &print_plates(process)[(at.y - 1U) % process.count].ink : nullptr;
+    const device imaging_ink* const ink = at.y > 0U ? inks + (at.y - 1U) : nullptr;
     const auto integrated = [&] {
         constexpr uint rows = sizeof(shading_spectrum_observer_cie_1931.matching) / sizeof(packed_float3);
         const float start = shading_spectrum_observer_cie_1931.shortest;
@@ -69,7 +65,9 @@
         const metal::float3x3 adapting = white_conversion(seen_rgb * safe_div(total.white, float3(total.luminance.x)), float3(1.0F), lamp.adaptation);
         const float3 color = seen_rgb * safe_div(total.seen, float3(ink != nullptr ? total.emitted : total.luminance.x));
         const float3 given = ink != nullptr ? ink->fluorescence.efficiency * safe_div(total.absorbed, total.luminance.xyx) : float3(0.0F);
-        return whole ? float4(given.x, given.z, 0.0F, 0.0F) : float4(adapting * color, given.x - given.y);
+        return metal::float2x4(float4(adapting * color, given.x - given.y), float4(given.x, given.z, 0.0F, 0.0F));
     };
-    output.write(ink == nullptr || ink->fluorescence.efficiency > 0.0F ? integrated() : float4(0.0F), at);
+    const metal::float2x4 light = ink == nullptr || ink->fluorescence.efficiency > 0.0F ? integrated() : metal::float2x4(0.0F);
+    output.write(light[0], at);
+    ink != nullptr ? output.write(light[1], at + uint2(0U, output.get_height() / 2U)) : void();
 }

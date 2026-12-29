@@ -346,7 +346,7 @@ public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : Mat
         return MaterialMaps.Of(shape.Extent, shape.Window, written, Texel).Bind(maps => description.Completed(maps, written));
 
         ImmutableArray<(MaterialProperty Property, Func<material_texel, Vector4, Vector4> Value)> Outputs(MaterialProperty property)
-            => MaterialTexels.Derivations.TryGetValue(property, out Derivation? derived)
+            => property.Channel is { Derived: true } derived
                 ? [.. derived.Inverse.Filter(row => row.Property switch {
                     MaterialProperty.Conductor => metallic,
                     MaterialProperty.GeometryOpacity => parts.Exists(static part => part.Lane is { Property: MaterialProperty.Color, Index: 3 }),

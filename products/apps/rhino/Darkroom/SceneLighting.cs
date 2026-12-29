@@ -136,7 +136,7 @@ internal static class SceneLighting {
             .Filter(static row => row.Setup.Cards.IsEmpty && (row.Own || row.Setup.KeepsColor is not 0f || row.Setup.KeepsFill is not 0f)).Map(row => new Addition(row.Title, _ =>
             from file in Prompt.Of(Word("Match"), new FileRequest(new FileRules(FileChoice.Open) { Kinds = [(Word("Match"), toSeq(PictureFile.Extensions))] })).Ask(doc)
             from photograph in PictureFile.Read(file.To())
-            from renderer in MetalRenderer.Default
+            from renderer in GradeEffect.Renderer
             from rig in renderer.Measured(row.Setup.Following(photograph))
             from lights in IO.lift(rig.Lights)
             from placed in Rigged(doc, lights)

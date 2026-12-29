@@ -1,6 +1,5 @@
 #include "distance_transform.hxx"
 
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
@@ -14,7 +13,6 @@ namespace graphics::imaging {
 
 namespace {
 
-using scheduling::as_role;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::includes;
@@ -47,17 +45,14 @@ auto planned(const imaging_distance_transform& transform, const scheduling_reque
         };
         const auto charts = charted(plan, roles, transform.continuations, request);
         const auto nearest = Nearest_sites::of(plan, transform, plan.supplied(imaging_distance_role_mask), request.width, request.height, charts);
-        plan.deliver(imaging_distance_role_sites, nearest.labels(plan, as_role(imaging_distance_role_sites, plan.picture(scheduling_format_rgba16_unorm))));
-        plan.deliver(imaging_distance_role_field, nearest.field(plan, as_role(imaging_distance_role_field, plan.picture(scheduling_format_rgba32_float))));
+        plan.deliver(imaging_distance_role_sites, nearest.labels(plan, plan.picture(scheduling_format_rgba16_unorm)));
+        plan.deliver(imaging_distance_role_field, nearest.field(plan, plan.picture(scheduling_format_rgba32_float)));
         return std::move(plan);
     });
 }
 
 }
 
-extern "C" auto imaging_distance_plan(const imaging_distance_transform* transform, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*transform, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_distance, imaging_distance_transform, transform)
 
 }

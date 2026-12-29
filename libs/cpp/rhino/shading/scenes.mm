@@ -66,8 +66,6 @@ constexpr ON__UINT32 display_flags{RhRdk::CustomRenderMeshes::IManager::Flags::I
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-static_assert(std::to_underlying(rhino_shading_no_slot) == std::to_underlying(rhino_shading_absent));
-
 struct Triangulation {
     std::vector<ON_3dPoint> positions{};
     std::vector<ON_3fVector> normals{};
@@ -741,10 +739,7 @@ auto Shaded_view::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass
         const Layout& layout = *scene->layout;
         const ON_3dPoint origin = layout.meters * eye;
         const auto clipping = viewport::Clipping::of(pipeline);
-        const auto cutting = clipping.planes
-                             | std::views::filter([&](const ON_ClippingPlaneInfo& plane) { return clipping.enabled && plane.m_bEnabled; })
-                             | std::views::take(std::size_t{rhino_shading_most_planes})
-                             | std::ranges::to<std::vector>();
+        auto cutting = clipping.planes | std::views::filter(&ON_ClippingPlaneInfo::m_bEnabled) | std::views::take(clipping.enabled ? rhino_shading_most_planes : 0);
         auto ids = cutting | std::views::transform(&ON_ClippingPlaneInfo::m_plane_id) | std::ranges::to<std::vector>();
         const auto listed = [&] { return std::make_shared<const std::vector<rhino_shading_visible>>(shown_instances(pipeline, *scene, port_id, ids)); };
         auto placed_in_view = before && before->viewport_id == port_id && before->scene->layout == scene->layout && before->planes == ids ? before->instances : listed();

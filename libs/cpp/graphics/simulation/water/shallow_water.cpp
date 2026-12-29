@@ -3,10 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <ranges>
 
 #include "graphics/imaging/potentials/multigrid.hxx"
 #include "graphics/scheduling/plan.h"
@@ -38,7 +36,7 @@ auto dispersed(Plan& plan, const simulation_shallow_step& frame, Resource state,
     const auto& domain = frame.domain;
     const auto joined = (domain.lower[0] == simulation_side_periodic ? 1U : 0U) | (domain.lower[1] == simulation_side_periodic ? 2U : 0U);
     const Multigrid grid{plan, {.size = domain.size, .joined = joined}, {.cells = cells, .kind = scheduling_resource_kind_volume, .faces = faces, .drains = drains}};
-    grid.solve(plan, split, frame.water.cycles > 0U ? frame.water.cycles : 2U);
+    grid.solve(plan, split, frame.water.cycles > 0U ? frame.water.cycles : 2U, false);
 
     const auto spectrum = grid_of(scheduling_format_rgba32_float, cells);
     const auto transform = [&](Resource before, std::uint32_t axis, bool inverse) {
@@ -62,7 +60,7 @@ auto planned(const simulation_shallow_step& frame, const scheduling_request& req
     const auto speed = std::sqrt((double{shading_standard_gravity} + 0.008 * double{water.tension} / (pitch * pitch)) * double{water.depth});
     const auto steps = std::max(1.0, std::ceil(3.0 * speed * double{frame.interval} / pitch));
     const auto longest = static_cast<std::uint32_t>(water.dispersion > 0.0F ? +simulation_ocean_longest_side : +simulation_most_side);
-    const auto spectrum = [&](std::uint32_t length, std::uint32_t axis) { return within("cells", length, 1U, water.dispersion <= 0.0F || halves(length) ? longest : 0U, axis); };
+    const auto spectrum = [&](std::uint32_t length, std::uint32_t axis) { return within("cells", length, 1U, water.dispersion <= 0.0F || divisible_side(length) == length ? longest : 0U, axis); };
     return scheduling::every(
         bounded(frame.domain, cells), scheduling::within_limits(frame), spectrum(cells[0], 0U), spectrum(cells[1], 1U), within("cells[2]", cells[2], 1U, 1U), within("steps", steps, 1.0, 4096.0))
         .transform([&] {
@@ -82,26 +80,22 @@ auto planned(const simulation_shallow_step& frame, const scheduling_request& req
             auto step = frame;
             step.interval /= static_cast<float>(steps);
             const Record record{step};
-            const auto count = static_cast<std::uint32_t>(steps);
-            const auto advance = [&](Resource before, Resource after) {
-                const auto waves = water.dispersion > 0.0F && step.interval > 0.0F ? dispersed(plan, step, before, walls) : Resource::none;
-                const auto flow = plan.run({.function = "simulation_shallow_flow"}, sheet, {.resources = {before, walls, moving, pressure, waves, sea}, .records = {record}});
-                run(plan, "simulation_shallow_carry", cells, {after}, {.resources = {before, flow, bed, walls, inflow, sea}, .records = {record}});
-            };
-            const auto last = std::ranges::fold_left(std::views::indices(count - 1U), start, [&](Resource before, std::uint32_t) {
-                const auto after = plan.scratch(sheet);
-                advance(before, after);
-                return after;
-            });
-            advance(last, state.next);
+            evolve(
+                static_cast<std::uint32_t>(steps),
+                start,
+                state.next,
+                [&] { return plan.scratch(sheet); },
+                [&](Resource before, Resource after, std::uint32_t) {
+                    const auto waves = water.dispersion > 0.0F && step.interval > 0.0F ? dispersed(plan, step, before, walls) : Resource::none;
+                    const auto flow = plan.run({.function = "simulation_shallow_flow"}, sheet, {.resources = {before, walls, moving, pressure, waves, sea}, .records = {record}});
+                    run(plan, "simulation_shallow_carry", cells, {after}, {.resources = {before, flow, bed, walls, inflow, sea}, .records = {record}});
+                });
             return plan;
         });
 }
 
 }
 
-extern "C" auto simulation_shallow_plan(const simulation_shallow_step* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(simulation_shallow, simulation_shallow_step, frame)
 
 }

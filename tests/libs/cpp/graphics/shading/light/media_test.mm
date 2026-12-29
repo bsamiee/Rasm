@@ -59,7 +59,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Phase functions integrate to one an
         droplets(1.2e-5F),
         droplets(4e-5F)
     };
-    const auto result = probe<std::array<float, 4>>("phase_probe", media.size() * samples, media, std::array{samples}, std::array{depth});
+    const auto result = probe<std::array<float, 4>>("phase_probe", MTLSizeMake(samples, media.size(), 1), media, std::array{depth});
     std::ranges::for_each(std::views::indices(media.size()), [&](std::size_t medium) {
         CAPTURE(medium);
         const auto row = std::span{result}.subspan(medium * samples, samples);
@@ -81,7 +81,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A tabulated phase function interpol
         const auto level = static_cast<float>(at < width ? phase(cosine) : asymmetry);
         return std::array{level, level, level, static_cast<float>(cumulative(cosine))};
     }) | std::ranges::to<std::vector>();
-    const auto result = texture_probe<std::array<float, 2>>("tabulated_phase_probe", samples, MTLSizeMake(width, 2, 1), texels, std::array{samples});
+    const auto result = texture_probe<std::array<float, 2>>("tabulated_phase_probe", MTLSizeMake(samples, 1, 1), MTLSizeMake(width, 2, 1), texels);
     std::ranges::for_each(std::views::indices(result.size()), [&](std::size_t at) {
         CAPTURE(at);
         const double draw = (static_cast<double>(at) + 0.5) / samples;
@@ -96,7 +96,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Light entering a slab that absorbs 
             std::array{0.0F, 0.85F},
             std::array{0.5F, 4.0F, 60.0F},
             std::array{0.2F, 0.6F, 1.0F});
-    const auto result = probe<std::array<float, 2>>("slab_probe", slabs.size(), slabs);
+    const auto result = probe<std::array<float, 2>>("slab_probe", slabs);
     std::ranges::for_each(std::views::zip(slabs, result), [](const auto& entry) static {
         const auto& [slab, faces] = entry;
         CAPTURE(slab.asymmetry, slab.thickness, slab.cosine);
@@ -111,7 +111,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Marched transmittance, emission and
         std::array{1e-4F, 0.02F, 0.7F, 6.0F},
         std::array{0.0F, 0.4F},
         std::array{1U, 7U, 64U});
-    const auto result = probe<std::array<float, 3>>("march_probe", segments.size(), segments);
+    const auto result = probe<std::array<float, 3>>("march_probe", segments);
     std::ranges::for_each(std::views::zip(segments, result), [](const auto& entry) static {
         const auto& [segment, actual] = entry;
         CAPTURE(segment.extinction, segment.slope, segment.samples);
@@ -138,7 +138,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Samples toward a lamp average to it
     std::ranges::for_each(std::array{1U, 9U}, [&](std::uint32_t samples) {
         CAPTURE(samples);
         const shading_segment_input segment{.extinction = 0.4F, .slope = 0, .length = 10, .samples = samples};
-        const auto result = probe<float>("lamp_scattering_probe", draws, std::array{light}, std::array{segment}, std::array{draws});
+        const auto result = probe<float>("lamp_scattering_probe", MTLSizeMake(draws, 1, 1), std::array{light}, std::array{segment});
         constexpr std::size_t nodes = 200'000;
         const auto lit = std::views::indices(nodes) | std::views::transform([](std::size_t at) static {
             const double distance = 10 * (static_cast<double>(at) + 0.5) / nodes;

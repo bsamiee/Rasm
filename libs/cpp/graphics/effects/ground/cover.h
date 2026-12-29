@@ -62,16 +62,11 @@ typedef struct SUBJECT(form) effect_ground_cover {
     uint32_t seed SEED("Draw of the places, sizes and headings");
 } effect_ground_cover;
 
+#ifndef __METAL_VERSION__
 typedef struct SUBJECT(form) effect_ground_cover_scene {
-#ifdef __METAL_VERSION__
-    ulong time;
-    constant effect_ground_plant* plants;
-    uint comparison;
-#else
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
     const effect_ground_plant* _Nullable plants MEANING("Kinds that grow together, by share");
     scheduling_comparison comparison MEANING("Test a plant passes against the depth buffer, less for one that grows with distance");
-#endif
     shading_weather_storm storm;
     effect_ground_cover cover;
     effect_ground_snow snow MEANING("Snow that lies on the plants as on the ground beneath them");
@@ -81,8 +76,16 @@ typedef struct SUBJECT(form) effect_ground_cover_scene {
     effect_ground_light light;
 } effect_ground_cover_scene;
 
+static_assert(sizeof(effect_ground_cover_scene) == 840U && __builtin_offsetof(effect_ground_cover_scene, storm) == 20U);
+#endif
+
 typedef struct effect_ground_cover_frame {
-    effect_ground_cover_scene scene;
+    effect_ground_cover cover;
+    packed_float3 snow_color;
+    uint32_t plant_count;
+    packed_float4x4 clip;
+    packed_float3 eye;
+    effect_ground_light light;
     effect_storm_wind wind;
     float load MEANING("Kilograms of water or snow a square meter of plants carries");
     float snowed MEANING("Share of the light side of a blade that snow hides");
@@ -99,7 +102,7 @@ typedef struct effect_ground_cover_frame {
 
 static_assert(sizeof(effect_ground_plant) == 128U && alignof(effect_ground_plant) == 4U && __builtin_offsetof(effect_ground_plant, height) == 72U);
 static_assert(sizeof(effect_ground_cover) == 64U && alignof(effect_ground_cover) == 4U && __builtin_offsetof(effect_ground_cover, density) == 16U);
-static_assert(sizeof(effect_ground_cover_scene) == 840U && __builtin_offsetof(effect_ground_cover_scene, storm) == 20U && sizeof(effect_ground_cover_frame) == 960U);
+static_assert(sizeof(effect_ground_cover_frame) == 312U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

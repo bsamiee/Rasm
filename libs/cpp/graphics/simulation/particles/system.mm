@@ -34,17 +34,11 @@ namespace {
 
 class Particles {
 public:
-    struct Design {
-        Held_lists lists{};
-        simulation_particle_design stated{};
-        std::shared_ptr<const Track<Fluid>> air{};
-
-        explicit Design(const simulation_particle_design& design);
-    };
-
     struct Scene {
-        std::shared_ptr<const Design> design;
-        Needs needs;
+        simulation_particle_design stated;
+        std::shared_ptr<const Held_lists> lists;
+        std::shared_ptr<const Track<Fluid>> air;
+        Needs needs{};
     };
 
     struct State {
@@ -54,13 +48,13 @@ public:
     Particles(const simulation_domain& domain, std::uint32_t capacity)
         : domain_{domain}, capacity_{capacity} {}
 
-    auto scene(const simulation_particle_design& stated, double) const -> std::expected<Scene, scheduling::Failure>;
+    auto scene(const simulation_particle_design& stated, double frame) const -> std::expected<Scene, scheduling::Failure>;
 
     auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure>;
 
 private:
-    auto step_of(const Design& design, double time, double interval) const -> simulation_particle_step {
-        return {.design = &design.stated, .domain = design.air ? design.air->solver().domain() : domain_, .capacity = capacity_, .time = time, .interval = interval};
+    auto step_of(const Scene& scene, double time, double interval) const -> simulation_particle_step {
+        return {.design = &scene.stated, .domain = scene.air ? scene.air->solver().domain() : domain_, .capacity = capacity_, .time = time, .interval = interval};
     }
 
     simulation_domain domain_;
@@ -92,20 +86,18 @@ namespace graphics::simulation {
 
 // --- [SCENE]
 
-Particles::Design::Design(const simulation_particle_design& design)
-    : stated{design}, air{design.fluid != nullptr ? design.fluid->held.track : nullptr} {
-    stated.fields = lists.fields(borrowed(design.fields, design.field_count), particle_fields).data();
-    stated.sources = lists.nodes(borrowed(design.sources, design.source_count), [](const field_node& source) static { return Held_lists::Layout{.size = source_bytes(source)}; }).data();
-    stated.forces = lists.nodes(borrowed(design.forces, design.force_count), [](const field_node& force) static { return Held_lists::Layout{.size = force_bytes(force)}; }).data();
-    stated.fluid = nullptr;
-}
-
-auto Particles::scene(const simulation_particle_design& stated, double) const -> std::expected<Scene, Failure> {
-    const auto design = std::make_shared<const Design>(stated);
-    return plan_size(operation_of<simulation_particles_plan>(step_of(*design, 0.0, 1.0))).transform([&](std::size_t) {
-        Needs needs{.named = named(design->lists.textures(), "fields"), .passing = stated.passing != 0U};
-        needs.followed.append_range(std::views::repeat(design->air, design->air ? 1 : 0));
-        return Scene{.design = design, .needs = std::move(needs)};
+auto Particles::scene(const simulation_particle_design& stated, double frame) const -> std::expected<Scene, Failure> {
+    Scene made{.stated = stated, .air = stated.fluid != nullptr ? stated.fluid->held.track : nullptr};
+    return plan_size(operation_of<simulation_particles_plan>(step_of(made, 0.0, frame))).transform([&](std::size_t) {
+        const auto lists = std::make_shared<Held_lists>();
+        made.stated.fields = lists->fields(borrowed(stated.fields, stated.field_count), particle_fields).data();
+        made.stated.sources = lists->nodes(borrowed(stated.sources, stated.source_count), source_layout).data();
+        made.stated.forces = lists->nodes(borrowed(stated.forces, stated.force_count), force_layout).data();
+        made.stated.fluid = nullptr;
+        made.lists = lists;
+        made.needs = {.named = named(lists->textures(), "fields"), .passing = stated.passing != 0U};
+        made.needs.followed.append_range(std::views::repeat(made.air, made.air ? 1 : 0));
+        return std::move(made);
     });
 }
 
@@ -113,7 +105,7 @@ auto Particles::scene(const simulation_particle_design& stated, double) const ->
 
 auto Particles::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, Failure> {
     constexpr auto wanted = scheduling::role_mask(simulation_particles_role_particles, simulation_particles_role_homes, simulation_particles_role_order, simulation_particles_role_store);
-    const auto record = step_of(*scene.design, step.moment.start(), step.moment.interval);
+    const auto record = step_of(scene, step.moment.start(), step.moment.interval);
     const auto read = pictures(record);
     const auto solved = [&](const std::vector<field_picture_slot>& slots) {
         auto resources = bound_after(simulation_particles_role_pictures, slots);
@@ -122,7 +114,7 @@ auto Particles::stepped(Step& step, const Scene& scene, const State& before) con
         carry(before.made, simulation_particles_role_order_before, simulation_particles_role_order);
         carry(before.made, simulation_particles_role_store_before, simulation_particles_role_store);
         carry(before.made, simulation_particles_role_homes_before, simulation_particles_role_homes);
-        const auto air = scene.design->air != nullptr ? step.state(*scene.design->air) : std::nullopt;
+        const auto air = scene.air != nullptr ? step.state(*scene.air) : std::nullopt;
         std::ranges::for_each(air, [&](const Fluid::State& flow) {
             carry(flow.made, simulation_particles_role_velocity, simulation_fluid_role_velocity);
             carry(flow.made, simulation_particles_role_faces, simulation_fluid_role_faces);

@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdint>
 #include <ranges>
 
 #include "graphics/imaging/camera/diffraction.h"
@@ -23,19 +22,18 @@ TEST_CASE("White light keeps its whole energy and stays white in the star of any
         imaging_iris{.blades = 9, .rotation = -0.4F, .roundness = 0.7F, .squeeze = 1.33F, .skew = 0.03F, .play = 0.08F, .seed = 7U});
     const auto dispersion = GENERATE(0.0F, 1.0F);
     CAPTURE(iris.blades, iris.roundness, iris.seed, dispersion);
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{129U, 97U};
+    test::metal::with_stage(129U, 97U, [&](const test::metal::Operation_stage& stage) {
         const imaging_diffraction diffraction{.iris = iris, .radius = 0.003F, .scale = 1000.0F, .dispersion = dispersion, .gamut = shading_color_gamut_rec709};
-        const auto clear = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
         const auto alone = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture);
-        const auto hung = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture, {{.role = imaging_diffraction_role_aperture, .object = clear}});
+        const auto hung =
+            stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture, {{.role = imaging_diffraction_role_aperture, .object = stage.solid({1.0F, 1.0F, 1.0F, 1.0F})}});
         const auto total = std::ranges::fold_left(alone, std::array<double, 3>{}, [](std::array<double, 3> sum, const std::array<float, 4>& texel) static {
             return std::array{sum[0] + double{texel[0]}, sum[1] + double{texel[1]}, sum[2] + double{texel[2]}};
         });
         CHECK_THAT(total, Catch::Matchers::RangeEquals(std::array{1.0, 1.0, 1.0}, test::Tolerance{.absolute = 0.04}));
-        const auto green = std::views::transform([](const std::array<float, 4>& texel) static { return texel[1]; });
-        CHECK_THAT(hung | green, Catch::Matchers::RangeEquals(alone | green, test::Tolerance{.absolute = 0.01 * double{std::ranges::max(alone | green)}}));
-    }
+        const auto alone_green = alone | std::views::elements<1>;
+        CHECK_THAT(hung | std::views::elements<1>, Catch::Matchers::RangeEquals(alone_green, test::Tolerance{.absolute = 0.01 * double{std::ranges::max(alone_green)}}));
+    });
 }
 
 }

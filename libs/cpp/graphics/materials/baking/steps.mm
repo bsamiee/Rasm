@@ -5,12 +5,13 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
-#include <iterator>
+#include <numeric>
 #include <ranges>
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/materials/library.hxx"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hxx"
 
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
@@ -21,7 +22,6 @@ using graphics::scheduling::Kernel;
 using graphics::scheduling::Operation;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
-using graphics::scheduling::Recording;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::stopped;
 
@@ -34,7 +34,7 @@ namespace {
 // --- [ROLES]
 
 auto roles_of(std::ranges::input_range auto roles) -> std::uint64_t {
-    return std::ranges::fold_left(roles, std::uint64_t{}, [](std::uint64_t held, std::uint32_t role) static { return held | std::uint64_t{1U} << role; });
+    return std::ranges::fold_left(roles, std::uint64_t{}, [](std::uint64_t held, std::uint32_t role) static { return held | scheduling::role_mask(role); });
 }
 
 auto held_roles(const std::map<std::uint32_t, id<MTLResource> _Nullable>& given) -> std::uint64_t {
@@ -75,7 +75,9 @@ auto repeated(Remains remains, Advance advance) -> std::expected<void, Failure> 
 // --- [PASSES]
 
 auto Recorder::pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, std::initializer_list<Buffer> buffers, const material_region& constants) -> Pass {
-    std::vector<Argument> arguments{{.slot = 2U, .value = bytes(constants)}};
+    std::vector<Argument> arguments{};
+    arguments.reserve(buffers.size() + 1U);
+    arguments.push_back({.slot = 2U, .value = bytes(constants)});
     std::ranges::for_each(buffers, [&](const Buffer& bound) {
         std::ranges::for_each(bound.range, [&](const Range& range) {
             arguments.push_back({.slot = bound.slot, .value = range});
@@ -91,8 +93,8 @@ auto Recorder::pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> 
     };
 }
 
-auto Recorder::enqueue(const Pass& pass) -> void {
-    const scheduling::Step step{pass};
+auto Recorder::enqueue(Pass pass) -> void {
+    const scheduling::Step step{std::move(pass)};
     storing.outcome = storing.outcome.and_then([&] { return send(std::span{&step, 1UZ}); });
 }
 
@@ -105,7 +107,7 @@ auto Recorder::encode(Operation operation,
     operation.resources = bindings.bound;
     std::ranges::for_each(std::views::concat(given, outputs), [&](const auto& entry) { bindings.bound[entry.first].resource = entry.second; });
     operation.request = request_over(extent, held_roles(given), roles_of(outputs | std::views::keys) | roles_of(allocated));
-    storing.outcome = storing.outcome.and_then([&] { return queue->steps(std::span{&operation, 1UZ}); }).and_then([&](const Recording& recording) { return send(recording.steps); });
+    storing.outcome = storing.outcome.and_then([&] { return queue->steps(std::span{&operation, 1UZ}); }).and_then(send);
 }
 
 auto Recorder::footprint(const Operation& operation,
@@ -124,23 +126,25 @@ auto Recorder::footprint(const Operation& operation,
         std::ranges::for_each(data::outcomes::borrowed(pass.arguments, pass.argument_count), [&](const scheduling_argument& argument) {
             auto& [first, last] = alive[argument.resource];
             first = std::min(first, at);
-            last = std::max(last, at);
+            last = at;
         });
     });
-    const auto size_of = [&](std::size_t index) {
-        const auto& content = resources[index];
+    const auto size_of = [](const scheduling_resource& content) static {
         const auto levels = (1.0 - std::ldexp(1.0, -2 * static_cast<int>(std::max(content.levels, 1U)))) * 4.0 / 3.0;
         const auto texels = static_cast<double>(content.extent[0]) * content.extent[1] * std::max(content.extent[2], 1U) * levels;
         return static_cast<double>(content.bytes) + texels * static_cast<double>(texel_bytes(static_cast<MTLPixelFormat>(content.format)));
     };
-    const auto summed = [&](auto counts) { return std::ranges::fold_left(std::views::indices(resources.size()) | std::views::filter(counts) | std::views::transform(size_of), 0.0, std::plus{}); };
-    const auto scratch = [&](std::size_t at) {
-        return summed([&](std::size_t index) { return resources[index].source == scheduling_source_scratch && alive[index + 1U].first <= at && at <= alive[index + 1U].second; });
-    };
-    return {
-        .kept = summed([&](std::size_t index) { return resources[index].source == scheduling_source_caller && ((request.wanted & ~request.held) >> resources[index].role & 1U) != 0U; }),
-        .working = std::ranges::fold_left(std::views::indices(passes.size()) | std::views::transform(scratch), 0.0, std::ranges::max)
-    };
+    const auto kept = [&](const scheduling_resource& content) { return content.source == scheduling_source_caller && scheduling::includes(request.wanted & ~request.held, content.role); };
+    std::vector<double> working(passes.size() + 1U);
+    const auto active = [&](std::size_t index) { return resources[index].source == scheduling_source_scratch && alive[index + 1U].first < passes.size(); };
+    std::ranges::for_each(std::views::indices(resources.size()) | std::views::filter(active), [&](std::size_t index) {
+        const auto [first, last] = alive[index + 1U];
+        const auto size = size_of(resources[index]);
+        working[first] += size;
+        working[last + 1U] -= size;
+    });
+    std::partial_sum(working.begin(), working.end(), working.begin());
+    return {.kept = std::ranges::fold_left(resources | std::views::filter(kept) | std::views::transform(size_of), 0.0, std::plus{}), .working = std::ranges::max(working)};
 }
 
 auto Recorder::weight(const Operation& operation, std::initializer_list<std::uint32_t> held, std::initializer_list<std::uint32_t> wanted) -> double {
@@ -173,7 +177,7 @@ auto Recorder::restart(std::vector<Task> next) -> void {
 
 auto Recorder::add(std::vector<Task> next) -> void {
     queued += std::ranges::fold_left(next | std::views::transform(&Task::work), 0.0, std::plus{});
-    tasks.insert(tasks.begin(), std::make_move_iterator(next.begin()), std::make_move_iterator(next.end()));
+    tasks.insert_range(tasks.begin(), next | std::views::as_rvalue);
 }
 
 auto Recorder::advance(double most, id<NSObject> _Nullable backing, Progress progress) -> std::expected<void, Failure> {
@@ -219,7 +223,7 @@ auto Recorder::batch(double most, id<NSObject> _Nullable backing, const Progress
         std::ranges::for_each(taken | std::views::filter([](const Task& task) static { return static_cast<bool>(task.undone); }), [](const Task& task) static { task.undone(); });
         done -= std::ranges::fold_left(taken | std::views::transform(work_of), 0.0, std::plus{});
         std::erase_if(taken, [](const Task& task) static { return task.expands; });
-        tasks.insert(tasks.begin(), std::make_move_iterator(taken.begin()), std::make_move_iterator(taken.end()));
+        tasks.insert_range(tasks.begin(), taken | std::views::as_rvalue);
         storing.outcome = {};
         return std::unexpected{refusal};
     };

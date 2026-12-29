@@ -543,14 +543,12 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
                 const Dual<2> rotated = angle + math_tau * unit_draws(path.key, 2U).x;
                 const float strand = metal::round(rotated.value / sector);
                 const Dual<2> turn = rotated - sector * strand;
-                const float2 lobe = (1.0F - width) * bearing(turn.value);
-                const Dual<2> outward = turn.mapped(lobe.x, -lobe.y, -lobe.x);
-                const Dual<2> aside = turn.mapped(lobe.y, lobe.x, -lobe.y);
+                const auto lobe = bearing(turn) * (1.0F - width);
                 const Dual<2> shoulder = min(0.5F * fringe / radius, width);
-                const Dual<2> chord = sqrt(max(width * width - squared(aside), squared(shoulder)));
-                const Dual<2> opening = 1.0F + outward / chord;
-                const Dual<2> outline = mix(outward + chord, 1.0F, yarn.looseness);
-                const Dual<2> arc = angle_of(aside / width) + turn + opening * (offset - v) / facing;
+                const Dual<2> chord = sqrt(max(width * width - squared(lobe[1]), squared(shoulder)));
+                const Dual<2> opening = 1.0F + lobe[0] / chord;
+                const Dual<2> outline = mix(lobe[0] + chord, 1.0F, yarn.looseness);
+                const Dual<2> arc = angle_of(lobe[1] / width) + turn + opening * (offset - v) / facing;
                 const Dual<2> span = max(strand_width(rotated, footprint), fringe / radius);
                 const Dual<2> coherence = smoothstep(0.0F, 1.0F, (sector - 2.0F * abs(turn)) / span);
                 return {arc, outline, coherence, width, as_type<uint>(int(wrapped(strand, plies)))};
@@ -688,6 +686,14 @@ template <uint Count, typename Curve>
             return float4(at.x.value - x.value, at.y.value - y.value, at.lift.value, at.radius.value);
         };
 
+        const auto dome_of = [&](const auto gap, const auto radius, const bool below) __attribute__((always_inline)) {
+            using metal::min;
+            using metal::sqrt;
+            const auto width = radius * min(radius, pixel);
+            const auto extent = sqrt(gap * gap + width * width);
+            return below ? safe_div(width, sqrt(2.0F * (extent - gap))) : sqrt(0.5F * (extent + gap));
+        };
+
         struct Closest {
             float4 previous;
             float level;
@@ -709,9 +715,7 @@ template <uint Count, typename Curve>
             const float4 top = best.previous + crest * edge;
             const float radius = top.w * metal::rsqrt(flatness);
             const float gap = radius * radius - metal::length_squared(top.xy);
-            const float width = radius * metal::min(radius, pixel);
-            const float extent = metal::length(float2(gap, width));
-            const float dome = gap < 0.0F ? safe_div(width, metal::sqrt(2.0F * (extent - gap))) : metal::sqrt(0.5F * (extent + gap));
+            const float dome = dome_of(gap, radius, gap < 0.0F);
             const float level = top.z + flatness * (2.0F * dome + safe_div(gap, dome, -INFINITY)) / 3.0F;
             return level > best.level ? Closest{next, level, first + step * crest} : Closest{next, best.level, best.parameter};
         };
@@ -721,9 +725,7 @@ template <uint Count, typename Curve>
             const Dual<2> dy = v - at.y;
             const Dual<2> radius = at.radius * metal::rsqrt(flatness);
             const Dual<2> square = squared(radius) - squared(dx) - squared(dy);
-            const Dual<2> width = radius * min(radius, pixel);
-            const Dual<2> extent = sqrt(squared(square) + squared(width));
-            const Dual<2> dome = square.value < 0.0F ? width / sqrt(2.0F * (extent - square)) : sqrt(0.5F * (extent + square));
+            const Dual<2> dome = dome_of(square, radius, square.value < 0.0F);
             return at.climb * dome + at.radius * at.widening + flatness * (dx * at.dx + dy * at.dy);
         };
 
@@ -828,11 +830,12 @@ static inline auto average_yarn_color(const material_yarn& yarn, const float3 dy
     const auto evenly = [](const float share) { return share; };
     const Yarn_slub slubs = average_slubs(yarn);
     const float3 spun = metal::mix(spun_color(yarn, dyed, ~0U, evenly), slubs.color, slubs.share);
-    return fold(Steps<places>(), float3(0.0F), [&](const uint place, const float3 sum) {
+    const auto worn = [&](const uint place, const float3 sum) {
         const float across = (float(place) + 0.5F) / float(places);
         const float raised = 1.0F - across * across;
         return sum + worn_color(yarn, spun, raised, yarn.abrasion * raised, evenly) / float(places);
-    });
+    };
+    return yarn.abrasion > 0.0F || yarn.core_share > 0.0F ? fold(Steps<places>(), float3(0.0F), worn) : spun;
 }
 
 // --- [FROM_AFAR]
@@ -850,9 +853,8 @@ static inline auto average_yarn_appearance(const material_yarn& yarn, const floa
     const float rounded = yarn_rounding(yarn, 1.0F - compression, exposed);
     const float3 color = metal::mix(average_yarn_color(yarn, dyed), float3(yarn.core), yarn.skin.bared());
     const float scaled = yarn.skin.spacing > 0.0F ? yarn.skin.tilt * yarn.skin.tilt : 0.0F;
-    const Cloth_sample level =
-        Cloth_sample::lying(yarn.fiber, color, safe_normalize(float3(heading + lay * aside, 0.0F)), float3(0.0F, 0.0F, 1.0F), height, 0.5F * yarn.fiber.roundness * yarn.fiber.roundness, 0U);
-    return with<&Cloth_sample::power>(level, level.power + rounded * float3(aside * aside, aside.x * aside.y) + scaled * float3(heading * heading, heading.x * heading.y));
+    const Cloth_sample level = Cloth_sample::lying(yarn.fiber, color, safe_normalize(float3(heading + lay * aside, 0.0F)), float3(0.0F, 0.0F, 1.0F), height, yarn.fiber.packing(), 0U);
+    return with<&Cloth_sample::power>(level, level.power + rounded * Cloth_sample::moment(aside) + scaled * Cloth_sample::moment(heading));
 }
 
 // --- [SHADING]
@@ -890,7 +892,7 @@ static inline auto shade_yarn_section(const material_yarn& yarn, const Yarn_sect
         const float2 direction = metal::dot(along, section.heading) < 0.0F ? -along : along;
         const float3 laid = metal::normalize(float3(direction, metal::dot(direction, height.slope)));
         const float3 tangent = safe_normalize(metal::mix(laid, float3(section.lay.x * direction, section.lay.y), section.cut));
-        const float packing = 0.5F * fiber.roundness * fiber.roundness * metal::max(1.0F - finest.value, fiber.roughness * fiber.roughness);
+        const float packing = fiber.packing() * metal::max(1.0F - finest.value, fiber.roughness * fiber.roughness);
         return Cloth_sample::lying(fiber, color, tangent, normal, height, packing, section.key);
     };
     const auto averaged = [&] {

@@ -323,10 +323,9 @@ static inline auto opening_light(
 
 [[gnu::always_inline]] static inline auto opening_glass(const metal::texture2d<float, metal::access::sample> opening, const float circumradius) {
     return [=](const float2 point, const float spacing) {
-        constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
         const float across = 0.5F / circumradius;
         const float deviation = metal::rsqrt(12.0F) * across * spacing * float(uint(imaging_lens_opening_side));
-        return metal::is_null_texture(opening) ? float4(1.0F) : opening.sample(trilinear, across * point + 0.5F, metal::level(imaging_downsample_level(deviation)));
+        return metal::is_null_texture(opening) ? float4(1.0F) : opening.sample(edge_trilinear, across * point + 0.5F, metal::level(imaging_downsample_level(deviation)));
     };
 }
 

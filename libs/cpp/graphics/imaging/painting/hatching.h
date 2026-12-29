@@ -40,7 +40,7 @@ typedef struct SUBJECT(pattern) imaging_hatch_layer {
     float phase PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of the rows in spacings. At 0.5 they lie in the gaps of a layer with the same rows");
     uint32_t counted PARAMETER(parameter_unit_one,
         0.0F,
-        16.0F,
+        imaging_hatch_most_layers,
         "Layer whose rows count the strokes, from 1, so each lies in the middle of a gap of that layer, or across its line where a knife is counted by a pen. 0 counts them by the pitch");
     float tremor PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the width along a row, as a share of it") USUAL(0.0F, 0.3F);
     float tremor_length PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Distance between its swells, in spacings") USUAL(0.5F, 4.0F);
@@ -63,7 +63,7 @@ typedef struct SUBJECT(pattern) imaging_hatching {
     float toning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which widths are set so that all layers together leave as much ink as the picture is dark. 0 keeps the stated widths");
     float bend PARAMETER(parameter_unit_one, -256.0F, 256.0F, "Pixels a row moves for a full slope of the relief");
     imaging_hatch_relief relief MEANING("What the picture of relief holds");
-    uint32_t layers PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Layers bound");
+    uint32_t layers PARAMETER(parameter_unit_one, 0.0F, imaging_hatch_most_layers, "Layers bound");
     uint32_t seed;
 } imaging_hatching;
 
@@ -149,7 +149,7 @@ struct Hatched_rows {
 };
 
 struct Even_ground {
-    auto operator()(const uint, const imaging_hatch_layer) const -> float2 { return float2(1.0F); }
+    auto operator()(const uint, const imaging_hatch_layer&) const -> float2 { return float2(1.0F); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -189,22 +189,23 @@ MEANING("Strokes of the patch a point lies in, each from one side of it to the o
     }).cell;
     const float2 middle = middle_of(cell);
     const float4 draw = unit_draws(cell, branch(field, 1U));
-    const float2 along = rotation(bearing(layer.angle + layer.turning * (2.0F * draw.x - 1.0F))) * heading(middle);
+    const float2 along = rotation(layer.angle + layer.turning * (2.0F * draw.x - 1.0F)) * heading(middle);
     const float2 across(-along.y, along.x);
     const float row = metal::dot(across, point - middle) / layer.spacing + draw.y;
     const float ahead = strayed + metal::dot(across, shift) * pixel / layer.spacing - layer.phase;
     const float drawn = metal::rint(row + ahead) - ahead;
     const float line = layer.spacing * (drawn - draw.y);
-    const float2 ends = fold(Steps<around * around>(), float2(-side, side), [&](const uint index, const float2 held) {
-        const int2 step = beside(index, around);
-        const float2 way = middle_of(cell + step) - middle;
+    const float2 reach = fold(Steps<around * around>(), float2(side), [&](const uint index, const float2 held) {
+        const float2 way = middle_of(cell + beside(index, around)) - middle;
         const float rate = metal::dot(along, way);
-        const float end = safe_div(0.5F * metal::length_squared(way) - line * metal::dot(across, way), rate, INFINITY);
-        return metal::all(step == 0) ? held : rate > 0.0F ? float2(held.x, metal::min(held.y, end)) : float2(metal::max(held.x, end == INFINITY ? -INFINITY : end), held.y);
+        const float gap = 0.5F * metal::length_squared(way) - line * metal::dot(across, way);
+        const float limit = safe_div(gap, metal::abs(rate), side);
+        return metal::min(held, metal::select(float2(side), float2(limit), float2(-rate, rate) > 0.0F));
     });
-    const bool crosses = ends.y > ends.x;
-    const float length = crosses ? ends.y - ends.x : layer.spacing;
-    const float place = crosses ? (metal::dot(along, point - middle) - ends.x) / length - 0.5F : 0.0F;
+    const float span = reach.x + reach.y;
+    const bool crosses = span > 0.0F;
+    const float length = crosses ? span : layer.spacing;
+    const float place = crosses ? (metal::dot(along, point - middle) + reach.x) / length - 0.5F : 0.0F;
     const int2 key = int2(uint2(draw.zw * float2(255.0F, 1023.0F)));
     return {{{float2(key) + float2(place, crosses ? row : drawn + 0.5F), along * (pixel / length), across * (pixel / layer.spacing)}, 0.0F}, {}, length / layer.spacing};
 }
@@ -238,12 +239,13 @@ template <typename Layers, typename Rows, typename Ground = Even_ground>
 [[gnu::always_inline]] static inline auto hatched(const imaging_hatching record, const Layers stated_layers, const Rows rows, const float2 shift, const float darkness, const Ground ground = {})
     -> float {
     constexpr float darkest = 0.999F;
+    const Steps<imaging_hatch_most_layers> drawn(record.layers);
     const auto layers = [&](const uint index) {
         const imaging_hatch_layer layer = stated_layers(index);
-        const auto patched = [&] { return with<&imaging_hatch_layer::marks>(layer, with<&shading_stroke_marks::length, &shading_stroke_marks::jitter>(layer.marks, layer.pitch, 0.0F)); };
-        return layer.patch > 0.0F ? patched() : layer;
+        const auto marks = with<&shading_stroke_marks::length, &shading_stroke_marks::jitter>(layer.marks, layer.patch, 0.0F);
+        return layer.patch > 0.0F ? with<&imaging_hatch_layer::marks, &imaging_hatch_layer::pitch>(layer, marks, layer.patch) : layer;
     };
-    const auto crosses = [&](const uint index, const imaging_hatch_layer& layer) { return layer.counted > 0U && layer.counted <= record.layers && layer.counted != index + 1U; };
+    const auto crosses = [&](const uint index, const imaging_hatch_layer& layer) { return layer.counted > 0U && layer.counted <= drawn.count && layer.counted != index + 1U; };
     const auto parts = [](const imaging_hatch_layer& layer, const imaging_hatch_layer& by) { return layer.tool == imaging_hatch_tool_knife && by.tool == imaging_hatch_tool_pen; };
     const auto toned = [&](const imaging_hatch_layer& layer, const float area) { return (layer.tool == imaging_hatch_tool_knife ? 1.0F - darkness : darkness) * area; };
     const auto placed = [&](const imaging_hatch_layer& layer, const Ruled_place& found) {
@@ -259,25 +261,28 @@ template <typename Layers, typename Rows, typename Ground = Even_ground>
         };
         return crosses(index, layer) ? met() : own;
     };
-    const auto stated = [&](const uint index, const imaging_hatch_layer& layer, const float dark) {
+    const auto share_of = [&](const imaging_hatch_layer& layer, const float dark, const float pitch, const bool crossed) {
+        const float own = layer.marks.share(pitch, dark);
         const auto beside = [&] {
             const uint other = layer.counted - 1U;
             const imaging_hatch_layer by = layers(other);
             const float held = metal::min(by.marks.share(by.pitch, toned(by, ground(other, by).x)), darkest);
             const float room = parts(layer, by) ? metal::max(held, 1.0F - darkest) : 1.0F - held;
-            const float pitch = counted(index, layer, placed(layer, rows(index, layer).rows.place)).pitch();
-            return metal::min(layer.marks.share(pitch, dark) / room, layer.marks.width_at(dark));
+            return metal::min(own / room, layer.marks.width_at(dark));
         };
-        return metal::min(crosses(index, layer) ? beside() : layer.marks.share(layer.pitch, dark), darkest);
+        return metal::min(crossed ? beside() : own, darkest);
     };
-    const Steps<imaging_hatch_most_layers> drawn(record.layers);
-    const bool solid = record.layers > 0U && fold(drawn, true, [&](const uint index, const bool held) { return held && layers(index).tool == imaging_hatch_tool_knife; });
-    const auto left_bare = [&](const uint index, const float2 held) {
+    const float3 laid = fold(drawn, float3(0.0F), [&](const uint index, const float3 held) {
         const imaging_hatch_layer layer = layers(index);
-        const float left = metal::log(1.0F - stated(index, layer, toned(layer, ground(index, layer).x)));
-        return held + (layer.tool == imaging_hatch_tool_knife ? float2(0.0F, left) : float2(left, 0.0F));
-    };
-    const float2 laid = record.toning > 0.0F ? fold(drawn, float2(0.0F), left_bare) : float2(0.0F);
+        const auto left_bare = [&] {
+            const bool crossed = crosses(index, layer);
+            const float pitch = crossed ? counted(index, layer, placed(layer, rows(index, layer).rows.place)).pitch() : layer.pitch;
+            return metal::log(1.0F - share_of(layer, toned(layer, ground(index, layer).x), pitch, crossed));
+        };
+        const float left = record.toning > 0.0F ? left_bare() : 0.0F;
+        return held + (layer.tool == imaging_hatch_tool_knife ? float3(0.0F, left, 0.0F) : float3(left, 0.0F, 1.0F));
+    });
+    const bool solid = drawn.count > 0U && laid.z == 0.0F;
     const auto balanced = [&] {
         const float wanted = metal::clamp(darkness, 1.0F - darkest, darkest);
         const float start = metal::max(solid ? 0.0F : metal::log(1.0F - wanted) / laid.x, laid.y / metal::log(wanted));
@@ -293,18 +298,20 @@ template <typename Layers, typename Rows, typename Ground = Even_ground>
         const bool cuts = layer.tool == imaging_hatch_tool_knife;
         const float2 under = ground(index, layer);
         const float dark = toned(layer, under.x);
-        const float own = dark > 0.0F ? stated(index, layer, dark) : 0.0F;
+        const float base = dark > 0.0F ? layer.marks.width_at(dark) : 0.0F;
         const auto marked = [&] {
             const auto found = rows(index, layer);
             const Ruled_place place = counted(index, layer, placed(layer, found.rows.place));
-            const float width = layer.marks.width_at(dark) * (1.0F - metal::powr(1.0F - own, cuts ? 1.0F / share : share)) / own;
+            const bool crossed = crosses(index, layer);
+            const float own = share_of(layer, dark, crossed ? place.pitch() : layer.pitch, crossed && share != 1.0F);
+            const float width = share == 1.0F ? base : base * safe_div(1.0F - metal::powr(1.0F - own, cuts ? 1.0F / share : share), own);
             const float evened = layer.marks.ends(dark) ? width : found.rows.evened(width);
             const uint field = branch(record.seed, index);
             layer.marks.length = found.length > 0.0F ? found.length : layer.marks.length;
-            layer.marks.width *= evened * metal::max(under.y, 0.0F) / layer.marks.width_at(dark);
-            return crosses(index, layer) ? layer.marks.coverage(place, dark, field) : layer.marks.coverage(place, dark, field, found.number);
+            layer.marks.width *= evened * metal::max(under.y, 0.0F) / base;
+            return own > 0.0F ? (crossed ? layer.marks.coverage(place, dark, field) : layer.marks.coverage(place, dark, field, found.number)) : 0.0F;
         };
-        const float left = own > 0.0F ? 1.0F - marked() : 1.0F;
+        const float left = base > 0.0F ? 1.0F - marked() : 1.0F;
         return held * (cuts ? float2(1.0F, left) : float2(left, 1.0F));
     });
     return (solid ? 1.0F : 1.0F - bare.x) * bare.y;

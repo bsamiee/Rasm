@@ -65,7 +65,7 @@ public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, Frozen
         IMTLTexture target = Write.Texture;
         return (target.Drawn ? target.Supports(device, MTLTextureUsage.RenderTarget)
                 : target.Supports(device, MTLTextureUsage.ShaderWrite) && CommandStream.PresentationFormat(target.PixelFormat))
-            && !Guides.Values.AsIterable().Exists(guide => guide.Texture.SharesStorage(target)) && !Read.Texture.SharesStorage(target);
+            && !Guides.Values.AsIterable().Exists(guide => guide.Texture.SharesMemory(target)) && !Read.Texture.SharesMemory(target);
     }
 
     internal Option<FrameTexture> Bound(Work.Supplied work)

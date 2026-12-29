@@ -37,7 +37,7 @@ public import SimulationLayout
 
     var sides: [Sides] { [across, down, inward] }
 
-    func grid(in frame: EffectFrame) throws(RenderingError) -> Grid {
+    func grid(in frame: EffectFrame, halving: Bool = false) throws(RenderingError) -> Grid {
         let bounds = SIMD2(Float(frame.bounds.width), Float(frame.bounds.height))
         let cell = metersAcross / Float(max(cells, 1))
         let size = SIMD3(bounds / bounds.min() * metersAcross, depth > 0 ? depth : cell)
@@ -45,7 +45,8 @@ public import SimulationLayout
         try RenderingError.require(cell > 0 && bounds.min() > 0 && counts.x.isFinite && counts.y.isFinite && counts.z.isFinite, .parameters)
         let side = Int(exactly: counts.max()) ?? Int.max
         try RenderingError.require(side <= Int(simulation_most_side), .capacity(side, limit: Int(simulation_most_side)))
-        return Grid(size: size, cells: pointwiseMax(SIMD3<Int>(counts), .one), space: self)
+        let grid = Grid(size: size, cells: pointwiseMax(SIMD3<Int>(counts), .one), space: self)
+        return halving ? grid.with(cells: grid.domain.cells(near: cell)) : grid
     }
 }
 
@@ -58,6 +59,23 @@ extension SimulationSpace.Grid {
     var domain: simulation_domain {
         simulation_domain(
             origin: .init(), size: packed_float3(size), lower: (space.across.lower, space.down.lower, space.inward.lower), upper: (space.across.upper, space.down.upper, space.inward.upper))
+    }
+
+    func evolve<Source: Simulated & FieldSource, Role: Hashable>(
+        _ source: Source, as id: Int, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph, raising initial: (role: Role, field: Field?, format: MTLPixelFormat),
+        reading fields: [(role: Role, field: Field?, format: MTLPixelFormat)], begins: (SimulationStep) -> Bool = { $0.index == 0 },
+        plan: (SimulationStep, Pass.Plan.Stream, [Role: Pass.Plan.Resource?], Bool) -> Pass.Plan
+    ) throws(RenderingError) -> Evolved<Pass.Plan.Stream> {
+        let all = [initial] + fields
+        let content = try textures.content(for: all.map(\.field), in: frame, into: &graph)
+        return try textures.session.solver(Source.self, as: id, of: .init(source), in: graph).evolve(
+            Source.self, for: .init(space.sides), over: extent, clock: source.clock, to: frame.context.time, into: &graph,
+            make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(.first, stream, [:], true) } },
+            step: { stream, step, graph throws(RenderingError) in
+                let start = begins(step)
+                let supplied = try volumes(start ? all : fields, at: step, showing: content, of: textures, in: frame, into: &graph)
+                return [.plan(plan(step, stream, supplied, start))]
+            })
     }
 
     func volumes<Role: Hashable>(
@@ -88,6 +106,14 @@ extension SimulationSpace.Grid {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension simulation_domain {
+    func cells(near side: Float) -> SIMD3<Int> {
+        var counts = [UInt32](repeating: 1, count: 3)
+        withUnsafePointer(to: self) { domain in unsafe simulation_domain_cells_read(domain, side, &counts) }
+        return SIMD3(Int(counts[0]), Int(counts[1]), Int(counts[2]))
+    }
+}
 
 extension MTLTextureDescriptor {
     static func volume(_ format: MTLPixelFormat, of cells: SIMD3<Int>, storage: MTLStorageMode = .private) -> MTLTextureDescriptor {

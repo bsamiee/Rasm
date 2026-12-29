@@ -166,8 +166,7 @@ struct Follicle_relief {
                 const auto bordered = [&]() __attribute__((always_inline)) -> Crease_relief {
                     const Dual<2> away = borders.away();
                     const Dual<2> depth = borders.weight();
-                    const Dual<2> breadth = length(Dual<2>(reach), 0.5F * skin.pixel);
-                    const Dual<2> profile = (reach / breadth) * crease_profile(away, breadth, grain.fullness, 0.0F);
+                    const Dual<2> profile = crease_open(away, reach, grain.fullness, skin.pixel);
                     return {profile * depth, -away, profile * min(depth, 1.0F)};
                 };
                 return metal::isfinite(borders.least) ? bordered() : Crease_relief{};
@@ -227,20 +226,20 @@ struct Follicle_relief {
             const float extent = metal::max(set.radius * stretch.x + set.lean * set.nodule, faded * set.nodule * stretch.y);
             const float reach = living.value * lognormal(set.radius_spread, largest) * extent + skin.pixel.value;
             const auto groups = set.groups.around(skin, seed);
-            return fold(Steps<row_neighbors * material_follicle_members>(row_neighbors * set.members), before, [&](const uint index, const Follicle_relief held) __attribute__((always_inline)) {
-                const Row_member group = groups[index / set.members];
+            return fold(Steps<row_neighbors>(), before, [&](const uint index, const Follicle_relief held) __attribute__((always_inline)) {
+                const Row_member group = groups[index];
                 const auto place = group.apart(skin);
-                const float2 way = place.value();
-                const auto met = [&]() __attribute__((always_inline)) {
-                    const uint member = index % set.members;
+                const float spin = unit_draws(group.words).z;
+                const Steps<material_follicle_members> members(metal::length(place.value()) < gathered + reach ? set.members : 0U);
+                return fold(members, held, [&](const uint member, const Follicle_relief current) __attribute__((always_inline)) {
                     const float4 own = unit_draws(pcg(group.words + 1U + member + kind * material_follicle_members));
                     const float rank = float(member) - 0.5F * (count - 1.0F);
-                    const float2 ringed = bearing(math_tau * (unit_draws(group.words).z + float(member) / count)) * ring;
+                    const float2 ringed = bearing(math_tau * (spin + float(member) / count)) * ring;
                     const float2 center = float2(set.lag, 0.0F) + set.spacing * (metal::mix(float2(-set.arch * metal::abs(rank), rank), ringed, set.gathering) + set.scatter * (own.xy - 0.5F));
-                    return own.w >= set.closed && metal::distance(way, center) < reach ? grown(held, place - center, living * lognormal(set.radius_spread, metal::min(normal_quantile(own.z), largest)))
-                                                                                       : held;
-                };
-                return metal::length(way) < gathered + reach ? met() : held;
+                    return own.w >= set.closed && metal::distance(place.value(), center) < reach
+                               ? grown(current, place - center, living * lognormal(set.radius_spread, metal::min(normal_quantile(own.z), largest)))
+                               : current;
+                });
             });
         };
         const Follicle_relief near = seen > 0.0F ? stood() : before;

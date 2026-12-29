@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/light/media.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -69,8 +70,7 @@ struct Halo_map {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto crystal_phase(const metal::texture2d<float> scattered, const float3 toward, const float3 sun) -> float3 {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    return scattered.sample(smooth, Halo_map::place(toward, sun), metal::level(0.0F)).rgb;
+    return scattered.sample(unit_linear, Halo_map::place(toward, sun), metal::level(0.0F)).rgb;
 }
 
 #endif

@@ -26,17 +26,23 @@ private final class EncodedResources: Sendable {
 
     deinit { unsafe reconstruction_scaler_destroy(handle) }
 
-    @safe func encode(
-        reading textures: [(any MTLTexture)?], into output: any MTLTexture, through graph: inout PassGraph,
-        _ lower: (any MTLFence, (reconstruction_frame) throws(RenderingError) -> Void) throws(RenderingError) -> Void
+    @unsafe func encode(
+        _ color: any MTLTexture, into output: any MTLTexture, through graph: inout PassGraph, restarts: Bool = false, motion: (any MTLTexture)? = nil, depth: (any MTLTexture)? = nil,
+        exposure: TemporalUpscaler.Exposure? = nil, reactive: (any MTLTexture)? = nil, guides: UnsafePointer<reconstruction_guides>? = nil, interval: UnsafePointer<reconstruction_interval>? = nil,
+        reading extra: [(any MTLTexture)?] = [], view: shading_camera_view = shading_camera_view(), motionScale: SIMD2<Float> = .one, content: reconstruction_region = reconstruction_region(),
+        preExposure: Float = 1, mode: reconstruction_color_mode = .linear, motionIncludesJitter: Bool = false
     ) throws(RenderingError) {
-        let reads = textures.compactMap(\.self).map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) }
+        let textures: [(any MTLTexture)?] = [color, depth, motion, reactive, exposure?.texture] + extra
+        let reads = textures.lazy.compactMap(\.self).map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) }
         let encoded = try graph.frameworkPass(usages: reads + [PassResourceUsage(resource: output, access: .write(stages: .dispatch))]) { commands, fence throws(RenderingError) in
+            let vectors = shading_motion_field(across: SIMD2(motionScale.x, 0), down: SIMD2(0, motionScale.y), span: -1, moment: 0, confident: 0, fit: .stretched)
+            let frame = unsafe reconstruction_frame(
+                color: unretained(color), output: unretained(output), motion: motion.map(unretained), depth: depth.map(unretained), exposure: exposure?.texture.map(unretained),
+                reactive: reactive.map(unretained), guides: guides, interval: interval, fence: Unmanaged.passUnretained(fence), view: view, vectors: vectors, content: content,
+                pre_exposure: preExposure, color_mode: mode, motion_jittered: motionIncludesJitter ? 1 : 0, reset: restarts ? 1 : 0, exposed: exposure == nil ? 1 : 0)
             var resources: UnsafeMutableRawPointer?
-            try unsafe lower(fence) { frame throws(RenderingError) in
-                try withUnsafePointer(to: frame) { frame throws(RenderingError) in
-                    try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_encode(handle, frame, commands, &resources, error) }
-                }
+            try withUnsafePointer(to: frame) { frame throws(RenderingError) in
+                try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_encode(handle, frame, commands, &resources, error) }
             }
             nonisolated(unsafe) let held = unsafe resources.map { resources in unsafe Unmanaged<AnyObject>.fromOpaque(resources).takeRetainedValue() }
             return EncodedResources(unsafe held)
@@ -252,21 +258,6 @@ extension shading_camera_view {
     }
 }
 
-extension reconstruction_frame {
-    @unsafe fileprivate init(
-        _ color: any MTLTexture, into output: any MTLTexture, fence: any MTLFence, restarts: Bool = false, motion: (any MTLTexture)? = nil, depth: (any MTLTexture)? = nil,
-        exposure: TemporalUpscaler.Exposure? = nil, reactive: (any MTLTexture)? = nil, guides: UnsafePointer<reconstruction_guides>? = nil, interval: UnsafePointer<reconstruction_interval>? = nil,
-        view: shading_camera_view = shading_camera_view(), motionScale: SIMD2<Float> = .one, content: reconstruction_region = reconstruction_region(), preExposure: Float = 1,
-        mode: reconstruction_color_mode = .linear, motionIncludesJitter: Bool = false
-    ) {
-        let vectors = shading_motion_field(across: SIMD2(motionScale.x, 0), down: SIMD2(0, motionScale.y), span: -1, moment: 0, confident: 0, fit: .stretched)
-        unsafe self.init(
-            color: unretained(color), output: unretained(output), motion: motion.map(unretained), depth: depth.map(unretained), exposure: exposure?.texture.map(unretained),
-            reactive: reactive.map(unretained), guides: guides, interval: interval, fence: Unmanaged.passUnretained(fence), view: view, vectors: vectors, content: content, pre_exposure: preExposure,
-            color_mode: mode, motion_jittered: motionIncludesJitter ? 1 : 0, reset: restarts ? 1 : 0, exposed: exposure == nil ? 1 : 0)
-    }
-}
-
 // --- [ENCODING]
 
 extension PassGraph {
@@ -274,34 +265,25 @@ extension PassGraph {
         let depth = shading_camera_depth(scale: frame.depthReversed ? 1 : -1, offset: 0, empty: 0, reciprocal: 1)
         let view = shading_camera_view(camera: shading_camera_pose(), depth: depth, jitter: frame.jitter)
         let content = try frame.inputRegion.map { region throws(RenderingError) in try reconstruction_region(region) } ?? reconstruction_region()
-        let reads: [(any MTLTexture)?] = [frame.color, frame.depth, frame.motion, frame.reactiveMask, frame.exposure?.texture]
         try upscaler.stream.step(at: frame.time, after: frame.previousTime, through: &self) { scaler, restarts, graph throws(RenderingError) in
-            try scaler.encode(reading: reads, into: frame.output, through: &graph) { fence, encode throws(RenderingError) in
-                try unsafe encode(
-                    reconstruction_frame(
-                        frame.color, into: frame.output, fence: fence, restarts: restarts, motion: frame.motion, depth: frame.depth, exposure: frame.exposure, reactive: frame.reactiveMask, view: view,
-                        motionScale: frame.motionScale, content: content, preExposure: frame.preExposure, motionIncludesJitter: frame.motionIncludesJitter))
-            }
+            try unsafe scaler.encode(
+                frame.color, into: frame.output, through: &graph, restarts: restarts, motion: frame.motion, depth: frame.depth, exposure: frame.exposure, reactive: frame.reactiveMask, view: view,
+                motionScale: frame.motionScale, content: content, preExposure: frame.preExposure, motionIncludesJitter: frame.motionIncludesJitter)
         }
     }
 
     public mutating func encode(_ frame: TemporalDenoiser.Frame, using denoiser: TemporalDenoiser) throws(RenderingError) {
         let view = shading_camera_view(frame.worldToView, frame.viewToClip, jitter: frame.jitter)
-        let reads: [(any MTLTexture)?] = [
-            frame.color, frame.depth, frame.motion, frame.diffuseAlbedo, frame.specularAlbedo, frame.normal, frame.roughness, frame.specularHitDistance, frame.denoiseStrengthMask,
-            frame.transparencyOverlay, frame.reactiveMask, frame.exposure?.texture
-        ]
         try denoiser.stream.step(at: frame.time, after: frame.previousTime, through: &self) { scaler, restarts, graph throws(RenderingError) in
-            try scaler.encode(reading: reads, into: frame.output, through: &graph) { fence, encode throws(RenderingError) in
-                let guides = unsafe reconstruction_guides(
-                    diffuse_albedo: unretained(frame.diffuseAlbedo), specular_albedo: unretained(frame.specularAlbedo), normal: unretained(frame.normal), roughness: unretained(frame.roughness),
-                    reflections: frame.specularHitDistance.map(unretained), strength: frame.denoiseStrengthMask.map(unretained), overlay: frame.transparencyOverlay.map(unretained))
-                try withUnsafePointer(to: guides) { guides throws(RenderingError) in
-                    try unsafe encode(
-                        reconstruction_frame(
-                            frame.color, into: frame.output, fence: fence, restarts: restarts, motion: frame.motion, depth: frame.depth, exposure: frame.exposure, reactive: frame.reactiveMask,
-                            guides: guides, view: view, motionScale: frame.motionScale, preExposure: frame.preExposure))
-                }
+            let guides = unsafe reconstruction_guides(
+                diffuse_albedo: unretained(frame.diffuseAlbedo), specular_albedo: unretained(frame.specularAlbedo), normal: unretained(frame.normal), roughness: unretained(frame.roughness),
+                reflections: frame.specularHitDistance.map(unretained), strength: frame.denoiseStrengthMask.map(unretained), overlay: frame.transparencyOverlay.map(unretained))
+            try withUnsafePointer(to: guides) { guides throws(RenderingError) in
+                try unsafe scaler.encode(
+                    frame.color, into: frame.output, through: &graph, restarts: restarts, motion: frame.motion, depth: frame.depth, exposure: frame.exposure, reactive: frame.reactiveMask,
+                    guides: guides,
+                    reading: [frame.diffuseAlbedo, frame.specularAlbedo, frame.normal, frame.roughness, frame.specularHitDistance, frame.denoiseStrengthMask, frame.transparencyOverlay], view: view,
+                    motionScale: frame.motionScale, preExposure: frame.preExposure)
             }
         }
     }
@@ -309,18 +291,14 @@ extension PassGraph {
     public mutating func encode(_ frame: FrameInterpolator.Frame, using interpolator: FrameInterpolator) throws(RenderingError) {
         let view = shading_camera_view(frame.worldToView, frame.viewToClip, jitter: frame.jitter)
         let content = try frame.inputRegion.map { region throws(RenderingError) in try reconstruction_region(region) } ?? reconstruction_region()
-        let reads: [(any MTLTexture)?] = [frame.color, frame.depth, frame.motion, frame.previousColor, frame.overlay, frame.distortion]
         try interpolator.stream.step(at: frame.time, after: frame.previousTime, through: &self) { scaler, restarts, graph throws(RenderingError) in
-            try scaler.encode(reading: reads, into: frame.output, through: &graph) { fence, encode throws(RenderingError) in
-                let interval = unsafe reconstruction_interval(
-                    previous: frame.previousColor.map(unretained), overlay: frame.overlay.map(unretained), distortion: frame.distortion.map(unretained),
-                    seconds: Float(frame.time - frame.previousTime), overlay_composited: frame.overlayIncludesColor ? 1 : 0)
-                try withUnsafePointer(to: interval) { interval throws(RenderingError) in
-                    try unsafe encode(
-                        reconstruction_frame(
-                            frame.color, into: frame.output, fence: fence, restarts: restarts, motion: frame.motion, depth: frame.depth, interval: interval, view: view, motionScale: frame.motionScale,
-                            content: content))
-                }
+            let interval = unsafe reconstruction_interval(
+                previous: frame.previousColor.map(unretained), overlay: frame.overlay.map(unretained), distortion: frame.distortion.map(unretained), seconds: Float(frame.time - frame.previousTime),
+                overlay_composited: frame.overlayIncludesColor ? 1 : 0)
+            try withUnsafePointer(to: interval) { interval throws(RenderingError) in
+                try unsafe scaler.encode(
+                    frame.color, into: frame.output, through: &graph, restarts: restarts, motion: frame.motion, depth: frame.depth, interval: interval,
+                    reading: [frame.previousColor, frame.overlay, frame.distortion], view: view, motionScale: frame.motionScale, content: content)
             }
         }
     }
@@ -331,9 +309,7 @@ extension Pass {
         .recorded("MetalFX spatial", filling: target) { graph throws(RenderingError) in
             let device = graph.commandQueue.device
             let scaler = try graph.shared { () throws(RenderingError) in try FrameScaler(on: device) }
-            try scaler.encode(reading: [source], into: target, through: &graph) { fence, encode throws(RenderingError) in
-                try unsafe encode(reconstruction_frame(source, into: target, fence: fence, mode: mode))
-            }
+            try unsafe scaler.encode(source, into: target, through: &graph, mode: mode)
         }
     }
 
@@ -356,8 +332,7 @@ extension Camera { public static func jitter(sample: UInt32) -> SIMD2<Float> { r
 
 extension reconstruction_object_motion {
     public init(_ numbers: Range<UInt32>, previousFromCurrent transform: simd_float4x4, reactivity: Float = 0) {
-        let columns = transform.columns
-        self.init(previous_from_current: packed_float4x4(rows: (columns.0, columns.1, columns.2, columns.3)), first: numbers.lowerBound, count: UInt32(numbers.count), reactivity: reactivity)
+        self.init(previous_from_current: packed_float4x4(rows: transform.columns), first: numbers.lowerBound, count: UInt32(numbers.count), reactivity: reactivity)
     }
 }
 

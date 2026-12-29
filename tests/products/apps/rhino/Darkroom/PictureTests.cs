@@ -110,8 +110,9 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task SimultaneousReadersShareOneRenderAndAnotherSourceOrRevisionTakesItsOwn() {
+        using MetalRenderer renderer = await RhinoHost.RunAsync(MetalRenderer.Default);
+        using TextureLease texture = renderer.Textures.Leased(Painted(Vector4.One)).ThrowIfFail();
         using PictureCache cache = new();
-        using TextureLease texture = await RhinoHost.RunAsync(MetalRenderer.Default.Bind(static renderer => IO.lift(renderer.Textures.Leased(Painted(Vector4.One)))));
         PictureKey picture = new(Guid.NewGuid(), 1, new PictureKind.Graded(EffectChain.Empty), UnitRect.Unit, s_extent);
         Atom<int> renders = Atom(0);
         TaskCompletionSource<Unit> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);

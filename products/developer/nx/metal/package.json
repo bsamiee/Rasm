@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-metal",
     "version": "0.1.0",
-    "description": "Nx plugin inferring Metal static analysis and AIR recursion and instruction limit checks",
+    "description": "Nx plugin for Metal static analysis, AIR recursion and out-of-line call sizes",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",

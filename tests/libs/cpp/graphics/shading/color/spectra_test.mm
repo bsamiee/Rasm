@@ -37,7 +37,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A color returns from the spectrum r
     const std::vector<std::array<float, 4>> colors{
         {0.18F, 0.18F, 0.18F, 1.0F}, {0.9F, 0.1F, 0.05F, 1.0F}, {0.7F, 0.21F, -0.03F, 1.0F}, {0.648F, -0.019F, 0.012F, 1.0F}, {-0.274F, 0.807F, -0.014F, 1.0F}, {-0.143F, 0.25F, 0.55F, 1.0F}
     };
-    const auto result = probe<std::array<float, 4>>("color_spectrum_probe", colors.size(), colors);
+    const auto result = probe<std::array<float, 4>>("color_spectrum_probe", colors);
     std::ranges::for_each(std::views::zip(colors, result), [](const auto& entry) static {
         const auto& [color, actual] = entry;
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(color, test::Tolerance{4e-3}));
@@ -64,7 +64,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A chip of a chart takes under each 
         std::ranges::copy(row.chip, std::begin(input.bands));
         return input;
     }) | std::ranges::to<std::vector>();
-    const auto result = probe<std::array<float, 4>>("shown_probe", inputs.size(), inputs);
+    const auto result = probe<std::array<float, 4>>("shown_probe", inputs);
     std::ranges::for_each(std::views::zip(rows, result), [](const auto& entry) static {
         const auto& [row, actual] = entry;
         CAPTURE(row.chip, row.lamp.spectrum, row.lamp.temperature, actual);
@@ -82,7 +82,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A brightened sheet glows by the ult
     };
     const auto inputs =
         lamps | std::views::transform([](const Lamp& lamp) static { return shading_lamp_input{.lamp = lamp.emitter, .body = brightener, .radiance = lamp.radiance}; }) | std::ranges::to<std::vector>();
-    const auto result = probe<std::array<float, 4>>("fluorescence_probe", inputs.size(), inputs);
+    const auto result = probe<std::array<float, 4>>("fluorescence_probe", inputs);
     const auto daylit = result.front()[2];
     REQUIRE(daylit > 0.05F);
     std::ranges::for_each(std::views::zip(lamps, result), [daylit](const auto& entry) {

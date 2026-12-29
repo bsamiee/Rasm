@@ -117,18 +117,14 @@ struct Tile_frame {
 
     auto rim(const Surface_state& held) const -> Dual<2> {
         const auto measured = [&] {
-            const Surface_location at = on_tile(held);
-            const Dual<2> inside = max(abs(plane_axis(at, float2(1.0F, 0.0F))) - half_extent.x, abs(plane_axis(at, float2(0.0F, 1.0F))) - half_extent.y);
-            return min(inside, held.edge);
+            const auto local = in_plane(on_tile(held));
+            return min(max(abs(local[0]) - half_extent.x, abs(local[1]) - half_extent.y), held.edge);
         };
         return cut ? measured() : held.edge;
     }
 
 private:
-    static auto placed(const Surface_location& within, const metal::float2x2 turn, const float3 middle) -> Surface_location {
-        const metal::float3x3 frame(float3(turn[0], 0.0F), float3(turn[1], 0.0F), float3(0.0F, 0.0F, 1.0F));
-        return (frame * within).shifted(middle) * down;
-    }
+    static auto placed(const Surface_location& within, const metal::float2x2 turn, const float3 middle) -> Surface_location { return (turn * within).shifted(middle) * down; }
 };
 
 struct Motif_trace {
@@ -149,8 +145,7 @@ struct Motif_trace {
         const Surface_location fitted = at.shifted(-float3(placed, 0.0F)) * float3(fit, 1.0F);
         const auto folded = [&] {
             const float sector = symmetry.mirrored != 0U ? 0.5F * M_PI_F / float(metal::max(symmetry.turns, 1U)) : 0.0F;
-            const Pattern_copy own = repeating(symmetry, metal::float2x2(0.0F)).nearest(bearing(symmetry.axis - sector), fitted.point.xy);
-            return metal::float3x3(float3(own.inverse[0], 0.0F), float3(own.inverse[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * fitted;
+            return repeating(symmetry, metal::float2x2(0.0F)).nearest(bearing(symmetry.axis - sector), fitted.point.xy).inverse * fitted;
         };
         const Surface_location place = symmetry.turns > 1U || symmetry.mirrored != 0U ? folded() : fitted;
         const Dual<2> strayed = wander > 0.0F ? rough(at, reach, hurst, branch(seed, tile.key)) * wander : Dual<2>();

@@ -47,7 +47,7 @@ typedef struct material_stored_loss {
     MEANING("Meters gone under the marks") auto deep() const -> float { return depth.x / coverage; }
 
     MEANING("Which of the formings of a texel shows its marks: 1 up to that depth and 2 beyond, 0 where it left none") auto place(const float border) const -> uint {
-        return !marks() ? 0U : deep() > border ? 2U : 1U;
+        return marks() ? 1U + uint(deep() > border) : 0U;
     }
 #endif
 } material_stored_loss;
@@ -65,29 +65,23 @@ typedef struct material_worn_depth {
 typedef struct material_history {
 #ifdef __METAL_VERSION__
     device Differential* kept;
-    const device Differential* top;
-    const device Differential* base;
-    const device material_worn_depth* worn;
-    const device material_stored_loss* taken;
-    const device Surface_state* found;
-    const device float* reached;
-    device float* risen;
-    const device Surface_state* level;
-    const device Surface_state* second_level;
-    const device float* border;
 #else
     uint64_t kept MEANING("GPU address this step keeps the height it leaves at, 0 where nobody asks");
-    uint64_t top MEANING("Of the height the stage left before, 0 in the first forming");
-    uint64_t base MEANING("Of the height the surface before it left there, 0 for the start");
-    uint64_t worn MEANING("Of the depth later events take below it, 0 in the first forming");
-    uint64_t taken MEANING("Of the depth this event takes, 0 for any other stage");
-    uint64_t found MEANING("Of the surface a break was found on");
-    uint64_t reached MEANING("Of the share of each texel this forming stands for, 0 where it has nothing to show");
-    uint64_t risen MEANING("Of how far its height at that depth strays from the one before, 0 where nobody asks");
-    uint64_t level MEANING("Of the surface under it, formed at a footprint that evens it out, 0 where nothing asks for that");
-    uint64_t second_level MEANING("Of the second surface of a join, formed at the same footprint");
-    uint64_t border MEANING("Of the depth of each texel that parts its shallow marks from its deep ones, 0 in the first forming");
 #endif
+    DEVICE_POINTER(Differential) top MEANING("Of the height the stage left before, 0 in the first forming");
+    DEVICE_POINTER(Differential) base MEANING("Of the height the surface before it left there, 0 for the start");
+    DEVICE_POINTER(material_worn_depth) worn MEANING("Of the depth later events take below it, 0 in the first forming");
+    DEVICE_POINTER(material_stored_loss) taken MEANING("Of the depth this event takes, 0 for any other stage");
+    DEVICE_POINTER(Surface_state) found MEANING("Of the surface a break was found on");
+    DEVICE_POINTER(float) reached MEANING("Of the share of each texel this forming stands for, 0 where it has nothing to show");
+#ifdef __METAL_VERSION__
+    device float* risen;
+#else
+    uint64_t risen MEANING("Of how far its height at that depth strays from the one before, 0 where nobody asks");
+#endif
+    DEVICE_POINTER(Surface_state) level MEANING("Of the surface under it, formed at a footprint that evens it out, 0 where nothing asks for that");
+    DEVICE_POINTER(Surface_state) second_level MEANING("Of the second surface of a join, formed at the same footprint");
+    DEVICE_POINTER(float) border MEANING("Of the depth of each texel that parts its shallow marks from its deep ones, 0 in the first forming");
     float sunk MEANING("Depth the first forming takes the stage at, where every texel is known to lose about that");
     float spanned MEANING("Meters of relief that surface evens out");
     uint32_t place MEANING("Which marks this forming shows, as material_stored_loss.place counts them, 0 for the face between them");
@@ -209,16 +203,11 @@ struct Stage_history {
             after.coat = coat + rise;
             entry.risen != nullptr ? void(entry.risen[texel] = metal::abs(rise.value)) : void();
         };
-        const bool lies = entry.worn != nullptr ? entry.taken == nullptr || entry.worn[texel].depth.x > 0.0F : false;
+        const bool lies = entry.worn != nullptr && (entry.taken == nullptr || entry.worn[texel].depth.x > 0.0F);
         lies ? leveled() : void();
         entry.worn != nullptr || entry.sunk > 0.0F ? void(after.stock = carried(stock, given, after.stock)) : void();
         entry.kept != nullptr ? void(entry.kept[texel] = Differential(after.coat)) : void();
     }
 };
-
-template <typename Join>
-[[gnu::always_inline]] static inline auto broadened(const Join&, const Surface_state, const Surface_state second, const Surface_state, const Surface_state, const long) -> Surface_state {
-    return second;
-}
 
 #endif

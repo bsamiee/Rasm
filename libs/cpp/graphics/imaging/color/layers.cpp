@@ -5,8 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <limits>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -26,10 +26,9 @@ namespace graphics::imaging {
 namespace {
 
 using data::outcomes::borrowed;
-using scheduling::chain_of;
 using scheduling::constant;
 using scheduling::each_row;
-using scheduling::Field_chain;
+using scheduling::Field_view;
 using scheduling::Handle;
 using scheduling::Plan;
 using scheduling::plane;
@@ -40,24 +39,6 @@ using scheduling::within;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr imaging_layer ground_layer{.blending = {.mode = shading_blend_mode_normal, .space = shading_blend_space_signal, .white = 1.0F}, .opacity = 1.0F, .alpha = shading_blend_operator_source};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Chains {
-    std::vector<Field_chain> chains;
-    std::vector<std::uint32_t> starts;
-    std::vector<std::byte> bytes{};
-
-    explicit Chains(std::span<const void* const> fields)
-        : chains{std::from_range, fields | std::views::transform(chain_of)} {
-        std::ranges::for_each(chains, [this](const Field_chain& chain) {
-            constexpr auto alignment = 16UZ;
-            starts.push_back(static_cast<std::uint32_t>(bytes.size()));
-            bytes.append_range(chain.bytes);
-            bytes.resize((bytes.size() + alignment - 1UZ) / alignment * alignment);
-        });
-    }
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,29 +51,19 @@ constexpr auto numbers_of(const imaging_layer& layer) -> std::array<std::uint64_
 
 auto handles_of(std::span<const imaging_layer> layers, std::span<const Resource> pictures) -> std::vector<Handle> {
     constexpr auto lanes = numbers_of(ground_layer).size();
-    const auto bound = [&](const auto& entry) {
-        const auto& [index, handle] = entry;
-        const auto at = static_cast<std::size_t>(index);
-        return Handle{.record = 0U, .offset = at / lanes * sizeof(imaging_layer) + at % lanes * sizeof(shading_texture_table), .texture = pictures[handle - 1U]};
+    const auto bound = [&](std::size_t at, std::uint64_t handle) {
+        const auto offset = at / lanes * sizeof(imaging_layer) + at % lanes * sizeof(shading_texture_table);
+        return handle == 0U ? std::nullopt : std::optional{Handle{.offset = offset, .texture = pictures[handle - 1U]}};
     };
-    return layers
-           | std::views::transform(numbers_of)
-           | std::views::join
-           | std::views::enumerate
-           | std::views::filter([](const auto& entry) static {
-                 const auto& [_, handle] = entry;
-                 return handle != 0U;
-             })
-           | std::views::transform(bound)
-           | std::ranges::to<std::vector>();
+    return std::views::zip_transform(bound, std::views::iota(0UZ), layers | std::views::transform(numbers_of) | std::views::join) | std::views::join | std::ranges::to<std::vector>();
 }
 
 // --- [REFUSALS]
 
-auto carried(std::span<const imaging_layer> layers, std::uint64_t pictures, const Chains& chains) -> std::expected<void, scheduling_refusal> {
-    const auto followed = std::ranges::fold_left(chains.chains | std::views::transform(&Field_chain::pictures), std::uint64_t{}, std::plus{});
+auto carried(std::span<const imaging_layer> layers, std::uint64_t pictures, std::span<const Field_view> chains) -> std::expected<void, scheduling_refusal> {
+    const auto followed = std::ranges::fold_left(chains, std::uint64_t{}, [](std::uint64_t total, const Field_view& chain) static { return total + chain.header.pictures; });
     const auto drawable = [&](const imaging_layer& layer, std::uint32_t row) {
-        return within("layers.picture", layer.picture.handle, 1.0, pictures, row).and_then([&] { return within("layers.fields", layer.fields, 0.0, chains.chains.size(), row); });
+        return within("layers.picture", layer.picture.handle, 1.0, pictures, row).and_then([&] { return within("layers.fields", layer.fields, 0.0, chains.size(), row); });
     };
     return each_row(layers, drawable).and_then([&] {
         return within("layers", static_cast<double>(pictures) + static_cast<double>(followed), 0.0, std::numeric_limits<std::uint64_t>::digits - imaging_layers_role_laid);
@@ -105,25 +76,31 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
     const auto layers = borrowed(stack.layers, stack.layer_count);
     const auto highest = [](const imaging_layer& layer) static { return std::ranges::max(numbers_of(layer)); };
     const auto pictures = std::ranges::fold_left(layers | std::views::transform(highest), std::uint64_t{}, std::ranges::max);
-    const Chains chains{borrowed(stack.fields, stack.field_count)};
+    const auto chains = borrowed(stack.fields, stack.field_count) | std::views::transform(scheduling::fields_of) | std::ranges::to<std::vector>();
     return carried(layers, pictures, chains).transform([&] {
-        constexpr auto chains_record = 3UZ;
         Plan plan{request, imaging_layers_role_picture};
         auto role = std::uint32_t{imaging_layers_role_laid} + static_cast<std::uint32_t>(pictures);
         auto supplied = std::views::iota(std::uint32_t{imaging_layers_role_laid}, role)
                         | std::views::transform([&](std::uint32_t laid) { return plan.supplied(laid, plane(scheduling_format_any, 0U, 0U)); })
                         | std::ranges::to<std::vector>();
         supplied.push_back(plan.supplied(imaging_layers_role_ground));
-        std::vector<imaging_layer> records(supplied.back() == Resource::none ? 0UZ : 1UZ, ground_layer);
-        std::ranges::for_each(records, [&](imaging_layer& ground) { ground.picture.handle = supplied.size(); });
+        auto ground = ground_layer;
+        ground.picture.handle = supplied.size();
+        std::vector<imaging_layer> records(supplied.back() == Resource::none ? 0UZ : 1UZ, ground);
         records.append_range(layers);
-        std::ranges::for_each(records, [&](imaging_layer& layer) { layer.fields = layer.fields == 0U ? 0U : chains.starts[layer.fields - 1U] + 1U; });
         auto handles = handles_of(records, supplied);
-        std::ranges::for_each(std::views::zip(chains.chains, chains.starts), [&](const auto& row) {
-            const auto& [chain, start] = row;
-            handles.append_range(chain.handles(plan, role, chains_record, start));
-            role += chain.pictures;
+        Record fields{};
+        std::vector<std::uint32_t> starts{0U};
+        const auto kinds = std::ranges::fold_left(chains, 0U, [](std::uint32_t held, const Field_view& chain) static { return held | chain.kinds().value; });
+        std::ranges::for_each(chains, [&](const Field_view& chain) {
+            const auto start = fields.bytes.size();
+            starts.push_back(static_cast<std::uint32_t>(start + 1UZ));
+            fields.bytes.append_range(chain.bytes);
+            fields.bytes.resize(start + (chain.size() + field_alignment - 1UZ) / field_alignment * field_alignment);
+            handles.append_range(chain.handles(plan, role, 3UZ, start));
+            role += chain.header.pictures;
         });
+        std::ranges::for_each(records, [&](imaging_layer& layer) { layer.fields = starts[layer.fields]; });
         const scheduling_target target{
             .resource = std::to_underlying(plan.result(imaging_layers_role_picture, plan.picture(scheduling_format_any))),
             .access = stack.onto != 0U ? scheduling_access_updated : scheduling_access_written
@@ -132,30 +109,23 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
             .vertex = "imaging_layer_corners", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always
         };
         const std::array extent{request.width, request.height};
-        const bool follows = !chains.bytes.empty();
-        const auto kinds = std::ranges::fold_left(chains.chains, 0U, [](std::uint32_t held, const Field_chain& chain) static { return held | chain.kinds.value; });
-        plan.add({.function = "imaging_layer", .draw = &draw, .grid = {4U, static_cast<std::uint32_t>(records.size()), 1U}},
-            {},
-            {.records =
-                    {Record{records}.read_by(scheduling_stage_vertex, scheduling_stage_main),
-                        Record{extent}.read_by(scheduling_stage_vertex, scheduling_stage_main),
-                        follows ? Record{stack.canvas} : Record{},
-                        Record{chains.bytes}},
-                .constants = {constant(imaging_layer_constant_follow, follows), constant(field_kinds_constant, kinds)},
-                .handles = std::move(handles)});
+        const bool follows = !chains.empty();
+        scheduling::Reads reads{.constants = {constant(imaging_layer_constant_follow, follows), constant(field_kinds_constant, kinds)}, .handles = std::move(handles)};
+        reads.records.push_back(Record{records}.read_by(scheduling_stage_vertex, scheduling_stage_main));
+        reads.records.push_back(Record{extent}.read_by(scheduling_stage_vertex, scheduling_stage_main));
+        reads.records.push_back(follows ? Record{stack.canvas} : Record{});
+        reads.records.push_back(std::move(fields));
+        plan.add({.function = "imaging_layer", .draw = &draw, .grid = {4U, static_cast<std::uint32_t>(records.size()), 1U}}, {}, reads);
         return plan;
     });
 }
 
 }
 
+#pragma clang assume_nonnull end
+
 // --- [INTERFACE]
 
-extern "C" auto imaging_layers_plan(const imaging_layers* stack, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*stack, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_layers, imaging_layers, stack)
 
 }
-
-#pragma clang assume_nonnull end

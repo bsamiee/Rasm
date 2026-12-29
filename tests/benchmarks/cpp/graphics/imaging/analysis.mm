@@ -3,13 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
 #include <ranges>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "graphics/imaging/analysis/measurement.h"
@@ -30,28 +27,16 @@ namespace {
 
 constexpr std::array<std::int64_t, 2> palettes{8, 32};
 constexpr std::array<std::int64_t, 2> margins{0, 5};
+constexpr imaging_measured measured_pixels{
+    .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
+    .ranged = imaging_measure_light,
+    .alpha = shading_color_alpha_straight,
+    .light = {.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}}
+};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto folds(std::uint32_t x, std::uint32_t y) -> Texel {
-    const auto light = 0.5F + 0.2F * std::sin(0.11F * static_cast<float>(x) + 2.0F * std::sin(0.013F * static_cast<float>(y)));
-    return Texel::of(light, light, light);
-}
-
-struct Reading {
-    imaging_measured pixels{
-        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
-        .ranged = imaging_measure_light,
-        .alpha = shading_color_alpha_straight,
-        .light = {.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}}
-    };
-    imaging_scope_view view{};
-    imaging_palette palette{};
-    imaging_tiles tiles{};
-    imaging_measurement asked{.rows = &pixels, .row_count = 1U};
-};
-
-auto measurement(const std::shared_ptr<Reading>& reading) -> std::shared_ptr<const imaging_measurement> { return {reading, &reading->asked}; }
+auto folds(std::uint32_t x, std::uint32_t y) -> Texel { return gray(0.5F + 0.2F * std::sin(0.11F * static_cast<float>(x) + 2.0F * std::sin(0.013F * static_cast<float>(y)))); }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -61,29 +46,20 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
     constexpr auto middle = 64U;
     const auto [width, height] = extent_of(state);
     const bool ramped = state.range(2) != 0;
-    const auto columns = kind == imaging_scope_kind_histogram ? 1U : 512U;
-    const auto reading = std::make_shared<Reading>();
-    reading->view.drawing.scope = {
-        .kind = kind,
-        .columns = kind == imaging_scope_kind_histogram ? levels : columns,
-        .rows = kind == imaging_scope_kind_histogram ? 1U : levels,
-        .planes = planes,
-        .levels = {.stops = 0U, .start = 0.0F, .bins = static_cast<float>(levels), .toe = 0.0F},
-        .pixels = reading->pixels
-    };
-    reading->asked.scopes = &reading->view;
-    reading->asked.scope_count = 1U;
-    const auto content = [=](std::uint32_t, std::uint32_t y) {
-        const auto light = (static_cast<float>(ramped ? y * levels / height : middle) + 0.25F) / static_cast<float>(levels);
-        return Texel::of(light, light, light);
-    };
+    const auto bins = kind == imaging_scope_kind_histogram ? Extent{.width = levels, .height = 1U} : Extent{.width = 512U, .height = levels};
+    const auto columns = bins.width * bins.height / levels;
+    const auto content = [=](std::uint32_t, std::uint32_t y) { return gray((static_cast<float>(ramped ? y * levels / height : middle) + 0.25F) / static_cast<float>(levels)); };
     const auto first_row = [=](std::uint32_t level) { return (level * height + levels - 1U) / levels; };
     const auto pixels = [=](std::uint32_t bin) {
         const auto level = bin / columns % levels;
         return width / columns * (ramped ? first_row(level + 1U) - first_row(level) : level == middle ? height : 0U);
     };
+    const imaging_scope scope{.kind = kind, .columns = bins.width, .rows = bins.height, .planes = planes, .levels = {.bins = static_cast<float>(levels)}, .pixels = measured_pixels};
     return {
-        .plan = {imaging_measurement_plan, measurement(reading)},
+        .plan =
+            {imaging_measurement_plan,
+                imaging_scope_view{.drawing = {.scope = scope}},
+                [](const imaging_scope_view& view) static { return imaging_measurement{.rows = &measured_pixels, .row_count = 1U, .scopes = &view, .scope_count = 1U}; }},
         .given = {{.role = imaging_measurement_role_picture, .content = content}},
         .wanted = imaging_measurement_role_tallies,
         .expected = std::views::indices(columns * levels * planes) | std::views::transform(pixels) | std::ranges::to<std::vector>()
@@ -91,36 +67,34 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
 }
 
 auto measured(const benchmark::State&) -> Work {
-    const auto reading = std::make_shared<Reading>();
     return {
-        .plan = {imaging_measurement_plan, measurement(reading)},
+        .plan = {imaging_measurement_plan, imaging_measurement{.rows = &measured_pixels, .row_count = 1U}},
         .given = {{.role = imaging_measurement_role_picture, .content = [](std::uint32_t x, std::uint32_t) static { return Texel::of(x % 2U == 0U ? 0.25F : 0.75F, 0.25F, 0.5F); }}},
         .wanted = imaging_measurement_role_readings,
         .expected =
             [](std::span<const Texel> texels) static {
-                const auto near = [](_Float16 found, float stated) static { return std::abs(float{found} - stated) < 1.0e-3F; };
-                return near(texels[imaging_measured_column_mean].lanes[0], 0.5F) && near(texels[imaging_measured_column_deviation].lanes[0], 0.25F)
-                       && near(texels[imaging_measured_column_least].lanes[0], 0.25F) && near(texels[imaging_measured_column_greatest].lanes[0], 0.75F);
+                const auto near = [texels](imaging_measured_column column, float stated) { return std::abs(float{texels[column].lanes[0]} - stated) < 1.0e-3F; };
+                return near(imaging_measured_column_mean, 0.5F) && near(imaging_measured_column_deviation, 0.25F) && near(imaging_measured_column_least, 0.25F)
+                       && near(imaging_measured_column_greatest, 0.75F);
             },
         .size = Extent{.width = imaging_measured_columns, .height = 1U}
     };
 }
 
 auto clustered(const benchmark::State& state) -> Work {
-    const auto extent = extent_of(state);
+    const auto width = extent_of(state).width;
     const auto count = static_cast<std::uint32_t>(state.range(2));
-    const auto reading = std::make_shared<Reading>();
-    reading->palette = {.count = count, .turns = 16U, .perceived = 0U, .gamut = shading_color_gamut_rec709};
-    reading->asked.palette = &reading->palette;
     return {
-        .plan = {imaging_measurement_plan, measurement(reading)},
+        .plan =
+            {imaging_measurement_plan,
+                imaging_palette{.count = count, .turns = 16U, .gamut = shading_color_gamut_rec709},
+                [](const imaging_palette& palette) static { return imaging_measurement{.rows = &measured_pixels, .row_count = 1U, .palette = &palette}; }},
         .given =
             {{.role = imaging_measurement_role_picture,
                 .content =
-                    [count, width = extent.width](std::uint32_t x, std::uint32_t) {
+                    [count, width](std::uint32_t x, std::uint32_t) {
                         const auto band = x * count / width;
-                        const auto light = (static_cast<float>(band) + 0.5F) / static_cast<float>(count);
-                        return Texel::of(light, light, light);
+                        return gray((static_cast<float>(band) + 0.5F) / static_cast<float>(count));
                     }}},
         .wanted = imaging_measurement_role_palette,
         .expected =
@@ -135,12 +109,12 @@ auto tiled(const benchmark::State& state) -> Work {
     constexpr auto level = 0.5F;
     constexpr Extent tiles{.width = 16U, .height = 16U};
     const auto margin = 0.01F * static_cast<float>(state.range(2));
-    const auto reading = std::make_shared<Reading>();
-    reading->tiles = {.columns = tiles.width, .rows = tiles.height, .low = margin, .high = 1.0F - margin};
-    reading->asked.tiles = &reading->tiles;
     return {
-        .plan = {imaging_measurement_plan, measurement(reading)},
-        .given = {{.role = imaging_measurement_role_picture, .content = evenly(Texel::of(level, level, level))}},
+        .plan =
+            {imaging_measurement_plan,
+                imaging_tiles{.columns = tiles.width, .rows = tiles.height, .low = margin, .high = 1.0F - margin},
+                [](const imaging_tiles& held) static { return imaging_measurement{.rows = &measured_pixels, .row_count = 1U, .tiles = &held}; }},
+        .given = {{.role = imaging_measurement_role_picture, .content = evenly(level)}},
         .wanted = imaging_measurement_role_tones,
         .expected =
             [](std::span<const Texel> texels) static {
@@ -165,7 +139,7 @@ auto between(const benchmark::State& state) -> Work {
     auto flow = imaging_flow_footage;
     flow.halvings = static_cast<std::uint32_t>(state.range(2));
     return {
-        .plan = {imaging_frame_between_plan, imaging_frame_between{.flow = flow, .forward = {}, .backward = {}, .interval = 1.0F / 24.0F, .moment = 0.4F}},
+        .plan = {imaging_frame_between_plan, imaging_frame_between{.flow = flow, .interval = 1.0F / 24.0F, .moment = 0.4F}},
         .given = {{.role = imaging_flow_role_first, .content = folds}, {.role = imaging_flow_role_second, .content = [](std::uint32_t x, std::uint32_t y) static { return folds(x + 9U, y); }}},
         .wanted = imaging_flow_role_picture,
         .expected = varied
@@ -174,20 +148,22 @@ auto between(const benchmark::State& state) -> Work {
 
 auto followed(const benchmark::State& state) -> Work {
     constexpr auto border = 64U;
-    const auto side = [](std::uint32_t x) static { return x / border % 2U; };
     const auto form = [](std::uint32_t x, std::uint32_t y) static {
         const auto angle = 1.2F * std::sin(0.03F * static_cast<float>(x)) + 0.8F * std::sin(0.021F * static_cast<float>(y));
-        return Texel::of(std::sin(angle) * std::sin(angle), -std::sin(angle) * std::cos(angle), std::cos(angle) * std::cos(angle));
+        const auto sine = std::sin(angle);
+        const auto cosine = std::cos(angle);
+        return Texel::of(sine * sine, -sine * cosine, cosine * cosine);
     };
-    const auto outlines = [side, width = extent_of(state).width](std::uint32_t x, std::uint32_t) {
-        const bool leaves = side(x) != side(std::min(x + 1U, width - 1U)) || (x > 0U && side(x) != side(x - 1U));
-        return Texel::of(leaves && side(x) == 1U ? 1.0F : 0.0F, leaves && side(x) == 0U ? 1.0F : 0.0F, 0.0F);
+    const auto outlines = [width = extent_of(state).width](std::uint32_t x, std::uint32_t) {
+        const bool edge = (x > 0U && x % border == 0U) || (x + 1U < width && (x + 1U) % border == 0U);
+        const bool odd = x / border % 2U != 0U;
+        return Texel::of(edge && odd ? 1.0F : 0.0F, edge && !odd ? 1.0F : 0.0F, 0.0F);
     };
-    std::vector<Given> given{{.role = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_form, .content = form}};
-    given.resize(1UZ + static_cast<std::size_t>(state.range(2)), {.role = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_outlines, .content = outlines});
+    const Given guided{.role = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_form, .content = form};
+    const Given parted{.role = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_outlines, .content = outlines};
     return {
         .plan = {imaging_stripes_plan, imaging_stripes{.spacing = 4.0F, .pitch = 1.0F, .stagger = 0.5F, .middle = 0.5F, .reach = 4.0F, .ground = 0.5F, .course = {.hand = 0.4F, .following = 1.0F}}},
-        .given = std::move(given),
+        .given = state.range(2) != 0 ? std::vector{guided, parted} : std::vector{guided},
         .wanted = imaging_stripes_role_stripes,
         .expected = varied
     };
@@ -199,8 +175,6 @@ auto followed(const benchmark::State& state) -> Work {
 
 auto register_analysis() -> void {
     constexpr std::array<std::int64_t, 2> binary{0, 1};
-    const auto frame = std::span{frames}.first(1U);
-    const auto delivery = std::span{frames}.last(1U);
     const Parameter ramped{.name = "ramped", .values = binary};
     register_plan("imaging/analysis/histogram", std::bind_back(counted, imaging_scope_kind_histogram), delivery, ramped);
     register_plan("imaging/analysis/waveform", std::bind_back(counted, imaging_scope_kind_waveform), delivery, ramped);

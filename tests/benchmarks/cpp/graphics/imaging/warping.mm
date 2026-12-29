@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -28,11 +27,6 @@ constexpr std::array scans{frames.front(), Extent{.width = 16'384U, .height = 16
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto brushed(const benchmark::State& state) -> Work {
-    struct Brushing {
-        std::vector<imaging_warp_stroke> strokes;
-        imaging_warp_brushing brushing;
-    };
-
     const auto [width, height] = extent_of(state);
     const auto count = static_cast<std::uint32_t>(state.range(2));
     const auto laid = [count](std::uint32_t stroke) {
@@ -42,10 +36,13 @@ auto brushed(const benchmark::State& state) -> Work {
             .center = {0.5F + (0.45F * std::sqrt(along) * std::cos(angle)), 0.5F + (0.45F * std::sqrt(along) * std::sin(angle))}, .travel = {0.01F, -0.01F}, .radius = 0.05F, .falloff = 2.0F
         };
     };
-    const auto made = std::make_shared<Brushing>(Brushing{.strokes = std::views::indices(count) | std::views::transform(laid) | std::ranges::to<std::vector>()});
-    made->brushing = {.work = {.width = width, .height = height, .count = count, .kept = 1.0F}, .strokes = made->strokes.data()};
     return {
-        .plan = {imaging_warp_strokes_plan, std::shared_ptr<const imaging_warp_brushing>{made, &made->brushing}},
+        .plan =
+            {imaging_warp_strokes_plan,
+                std::views::indices(count) | std::views::transform(laid) | std::ranges::to<std::vector>(),
+                [width, height](const std::vector<imaging_warp_stroke>& strokes) {
+                    return imaging_warp_brushing{.work = {.width = width, .height = height, .count = static_cast<std::uint32_t>(strokes.size()), .kept = 1.0F}, .strokes = strokes.data()};
+                }},
         .given = {},
         .wanted = imaging_warp_strokes_role_offsets,
         .expected = [](std::span<const Texel> texels) static {
@@ -57,14 +54,9 @@ auto brushed(const benchmark::State& state) -> Work {
 auto sorted(const benchmark::State&) -> Work {
     static constexpr auto grains = 101U;
     static constexpr auto steps = 128.0F;
-    const auto grain = [](std::uint32_t x, std::uint32_t y) static {
-        const float light = static_cast<float>((37U * x + 53U * y) % grains) / steps;
-        return Texel::of(light, light, light);
-    };
+    const auto grain = [](std::uint32_t x, std::uint32_t y) static { return gray(static_cast<float>((37U * x + 53U * y) % grains) / steps); };
     return {
-        .plan =
-            {imaging_sort_plan,
-                imaging_sort{.spans = {.measure = imaging_measure_light, .light = {.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}}, .low = 0.0F, .high = 1.0F, .share = 1.0F}, .motion = nullptr}},
+        .plan = {imaging_sort_plan, imaging_sort{.spans = {.measure = imaging_measure_light, .light = {.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}}, .low = 0.0F, .high = 1.0F, .share = 1.0F}}},
         .given = {{.role = imaging_sort_role_scene, .content = grain}},
         .wanted = imaging_sort_role_picture,
         .expected = [](std::span<const Texel> texels) static {
@@ -81,7 +73,7 @@ auto sorted(const benchmark::State&) -> Work {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_warping() -> void {
-    register_plan("imaging/warping/strokes", brushed, std::span{frames}.first(1U), Parameter{.name = "strokes", .values = stroke_counts});
+    register_plan("imaging/warping/strokes", brushed, frame, Parameter{.name = "strokes", .values = stroke_counts});
     register_plan("imaging/warping/sort", sorted, scans);
 }
 

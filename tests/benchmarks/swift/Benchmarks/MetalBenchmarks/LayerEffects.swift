@@ -35,7 +35,7 @@ extension Workload {
         Self(clearGlass(frost: 12, lamps: [.key]), "frosted-glass").shows(light: 0.6...1.8, detail: 0...0.5, changed: 0.4...1)
         Self(LayerBody.liquidLens, "liquid-lens").shows(light: 0.6...1.8, detail: 0.2...1.6, changed: 0.2...1)
         Self(LayerBody.enclosureBevel, "bevel").shows(light: 0.7...1.6, detail: 0.5...1.5, changed: 0.2...1)
-        Self(LayerBody.reliefSurface, "embossed").with { relief in relief.subject = .cutout }.shows(light: 0.7...1.8, detail: 0.7...1.6, changed: 0.0005...1)
+        Self(LayerBody.reliefSurface, "embossed").shows(.cutout, light: 0.7...1.8, detail: 0.7...1.6, changed: 0.0005...1)
         Self(LayerBody.flutedGlass, "fluted-glass").shows(light: 0.5...1.5, detail: 0.05...1.2)
         Self(LayerBody.organicLiquidGlass, "liquid-glass").shows(light: 0.6...1.8, changed: 0.3...1)
         Self(LayerBody.orbitingDrops, "3-drops").shows(light: 0.98...1.02, detail: 0.97...1.03, changed: 0.0004...0.02)
@@ -46,9 +46,9 @@ extension Workload {
 
         // --- [LIGHT]
 
-        Self(LayerBody.rimLight, "rim-light").with { rim in rim.subject = .cutout }.shows(light: 1.0005...1.1, detail: 0.9...1.3, changed: 0.0005...0.02)
-        Self(LayerBody.glowing, "glow").with { glow in glow.subject = .cutout }.shows(light: 1.0005...1.1, detail: 0.9...1.3, changed: 0.002...0.05)
-        Self(LayerBody.backlitIconTile, "backlit-tile").with { tile in tile.subject = .cutout }.shows(light: 1...3, detail: 0.8...1.2, changed: 0.3...0.8)
+        Self(LayerBody.rimLight, "rim-light").shows(.cutout, light: 1.0005...1.1, detail: 0.9...1.3, changed: 0.0005...0.02)
+        Self(LayerBody.glowing, "glow").shows(.cutout, light: 1.0005...1.1, detail: 0.9...1.3, changed: 0.002...0.05)
+        Self(LayerBody.backlitIconTile, "backlit-tile").shows(.cutout, light: 1...3, detail: 0.8...1.2, changed: 0.3...0.8)
         Self(IndirectLight(), "glow-32-points").shows(light: 1.001...3, detail: 0.9...1.6, changed: 0.1...1)
         Self(IndirectLight.neonLight, "neon-whole-side").shows(light: 1.001...4, detail: 0.5...2, changed: 0.1...1)
         Self(IndirectLight.bouncedLight, "bounce-14-points").shows(light: 0.5...1.6, detail: 0.5...1.6, changed: 0.1...1)
@@ -71,7 +71,7 @@ extension Workload {
             let disc = try await stage.disc { distance in SIMD4(Float16(distance), Float16(max(0, distance)), Float16(max(0, -distance)), distance < 0 ? 1 : 0) }
             return LayerBody(outline: .shape(.texture(disc), range: 0), surface: nil, styles: .ants())
         }.shows(light: 0.98...1.02, detail: 0.98...1.05, changed: 0.0003...0.01)
-        Self(AlphaOutline(side: 0), "both-sides").with { outline in outline.subject = .cutout }.shows(light: 0.8...1.2, detail: 0.8...1.3, changed: 0.0005...0.05)
+        Self(AlphaOutline(side: 0), "both-sides").shows(.cutout, light: 0.8...1.2, detail: 0.8...1.3, changed: 0.0005...0.05)
         let side = 8
         let cell = CGSize(width: canvas.width / CGFloat(side), height: canvas.height / CGFloat(side))
         Self(
@@ -81,7 +81,7 @@ extension Workload {
                     let card = CGRect(origin: origin, size: cell).insetBy(dx: cell.width / 4, dy: cell.height / 5)
                     return RegionGroup(effect_layer_region(card), layer: LayerBody(surface: nil, styles: [.fill(.white)]))
                 }), "\(side * side)-groups"
-        ).with { sheet in sheet.costs = [.timed, .instructions] }.shows(light: 1.25...1.4, detail: 0.6...0.8, changed: 0.299...0.301)
+        ).shows(moving: [.timed, .instructions], light: 1.25...1.4, detail: 0.6...0.8, changed: 0.299...0.301)
     }
 
     // --- [BACKGROUNDS]
@@ -101,7 +101,7 @@ extension Workload {
         Self(Backdrop<effect_background_silk>.foldedColor.with { silk in silk.scale = 9 }, "folded-color").shows(light: 0.02...4, detail: 1e-5...4)
         Self(Backdrop<effect_background_strands>.lightThreads, "threads").shows(light: 0.02...4, detail: 1e-5...4)
         Self(Backdrop<effect_background_ridges>.layeredRidges, "mountains").shows(light: 0.02...4, detail: 1e-5...4)
-        Self(Ornament(), "fine-stars").with { stars in stars.costs = [.timed, .instructions] }.shows(light: 0.02...4, detail: 1e-3...4)
+        Self(Ornament(), "fine-stars").shows(moving: [.timed, .instructions], light: 0.02...4, detail: 1e-3...4)
         Self(Ornament.truchet, "truchet").shows(light: 0.02...4, detail: 1e-3...4)
         Self(Ornament.hexPulse.with { ornament in ornament.pulses = [Float(0), 0.2].map { time in Ornament.Pulse(origin: SIMD2(0.3 + time, 0.7 - time), time: Double(time)) } }, "2-waves").shows(
             light: 1e-3...4, detail: 1e-3...4)

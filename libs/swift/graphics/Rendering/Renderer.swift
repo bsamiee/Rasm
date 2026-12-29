@@ -27,7 +27,6 @@ public final class Renderer: Sendable {
     private let pipelineArchive: URL?
 
     public init(device: any MTLDevice, configuration: FrameRing.Configuration = FrameRing.Configuration(label: "Rendering.Offscreen"), pipelineArchive: URL? = nil) throws(RenderingError) {
-        device.shouldMaximizeConcurrentCompilation = true
         self.device = device
         self.pipelineArchive = pipelineArchive
         self.configuration = configuration
@@ -126,32 +125,26 @@ public final class Renderer: Sendable {
         try await ring.waitForEvents(waitingFor)
         return try await ring.inTurn { () async throws(RenderingError) in
             let (passes, transients) = early.transients.plans.follows ? try await program(passes, on: ring, bundle: bundle) : early
-            func send(_ passes: [PreparedPass], _ request: SubmissionRequest, keeping plans: PlanChanges = PlanChanges()) async throws(RenderingError) -> GPUSubmission {
-                let request = measured(request, works: passes.map(\.work))
-                return try await SubmissionWaits.retrying { compiling async throws(RenderingError) in
+            let final = SubmissionRequest(pace: pace, drawable: drawable, presentation: presentation, label: label, signaling: signaling)
+            var earlier = prior
+            func send(_ pending: ArraySlice<PreparedPass>, after previous: GPUSubmission? = nil) async throws(RenderingError) -> GPUSubmission {
+                (try await previous?.completion()).map { earlier.append($0) }
+                let (command, rest) = pacer.next(of: pending, within: TimeInterval(pace.command))
+                let last = rest.isEmpty
+                let request = measured(last ? final : SubmissionRequest(pace: pace, label: label), works: command.map(\.work))
+                try RenderingError.checkCancellation()
+                let ticket = try await SubmissionWaits.retrying { compiling async throws(RenderingError) in
                     try await ring.waitingForMemory { () async throws(RenderingError) in
                         try await ring.submit(request) { graph throws(RenderingError) in
-                            try validate()
-                            graph.retain(object: transients)
-                            graph.plans = plans
-                            try compiling.collecting { () throws(RenderingError) in try Self.encode(passes, into: &graph, label: label, measured: measurePasses) }
-                            try validate()
+                            try compiling.collecting { () throws(RenderingError) in
+                                try Self.encode(command, into: &graph, label: label, transients: transients, final: last, measured: measurePasses, validate: validate)
+                            }
                         }
                     }
                 }
+                return last ? ticket.following(earlier) : try await send(rest, after: ticket)
             }
-            func sendAll(_ passes: [PreparedPass], after earlier: [GPUCommitMetrics]) async throws(RenderingError) -> GPUSubmission {
-                switch pacer.next(of: passes, within: TimeInterval(pace.command)) {
-                case (let command, let rest) where rest.isEmpty:
-                    let request = SubmissionRequest(pace: pace, drawable: drawable, presentation: presentation, label: label, signaling: signaling)
-                    return try await send(command, request, keeping: transients.plans).following(earlier)
-                case (let command, let rest):
-                    try RenderingError.checkCancellation()
-                    let ended = try await send(command, SubmissionRequest(pace: pace, label: label)).completion()
-                    return try await sendAll(rest, after: earlier + [ended])
-                }
-            }
-            return try await sendAll(passes, after: prior)
+            return try await send(passes[...])
         }
     }
 
@@ -160,19 +153,15 @@ public final class Renderer: Sendable {
         validate: () throws(RenderingError) -> Void = {}
     ) throws(RenderingError) -> FrameAttempt {
         try RenderingError.require(ring.device === device, .sameDevice)
-        let transients = ring.transients.lease()
-        let ready = try prepare(transients.place(passes, in: ring.history), bundle: bundle)
+        let (placed, transients) = try ring.transients.place(passes, in: ring.history)
+        let ready = try prepare(placed, bundle: bundle)
         let passes = ready.compactMap(\.self)
         let request = measured(SubmissionRequest(presentation: presentation, label: label), works: passes.map(\.work))
-        return switch passes.count == ready.count && pacer.next(of: passes, within: TimeInterval(scheduling_pace.frame.command)).rest.isEmpty {
+        return switch passes.count == ready.count && pacer.next(of: passes[...], within: TimeInterval(scheduling_pace.frame.command)).rest.isEmpty {
         case false: .mustWait
         case true:
             try ring.trySubmit(request, drawable: drawable.map { drawable in { drawable } }) { graph throws(RenderingError) in
-                try validate()
-                graph.retain(object: transients)
-                graph.plans = transients.plans
-                try PreparedPass.encode(passes, into: &graph, label: label)
-                try validate()
+                try Self.encode(passes, into: &graph, label: label, transients: transients, final: true, measured: false, validate: validate)
             }.map(FrameAttempt.submitted) ?? .skipped
         }
     }
@@ -186,16 +175,22 @@ public final class Renderer: Sendable {
         return request
     }
 
-    private static func encode(_ passes: [PreparedPass], into graph: inout PassGraph, label: String?, measured: Bool) throws(RenderingError) {
+    private static func encode(
+        _ passes: [PreparedPass], into graph: inout PassGraph, label: String?, transients: TransientLease, final: Bool, measured: Bool, validate: () throws(RenderingError) -> Void
+    ) throws(RenderingError) {
+        try validate()
+        graph.retain(object: transients)
+        graph.plans = final ? transients.plans : PlanChanges(mappingsFrom: transients.plans)
         switch measured && !passes.isEmpty ? graph.measurePasses(labels: passes.map(\.label)) : nil {
         case let measurements?:
             graph.writeTimestamp(counterHeap: measurements.heap, index: 0)
-            _ = try passes.enumerated().map { index, pass throws(RenderingError) in
+            try passes.enumerated().encodeEach { index, pass throws(RenderingError) in
                 try PreparedPass.encode([pass], into: &graph, label: nil)
                 graph.writeTimestamp(counterHeap: measurements.heap, index: index + 1)
             }
         case nil: try PreparedPass.encode(passes, into: &graph, label: label)
         }
+        try validate()
     }
 
     // --- [PREPARATION]
@@ -216,34 +211,31 @@ public final class Renderer: Sendable {
     }
 
     private func program(_ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle?) async throws(RenderingError) -> (passes: [PreparedPass], transients: TransientLease) {
-        let transients = ring.transients.lease()
-        return (try await prepared(passes, on: ring, bundle: bundle, transients: transients), transients)
-    }
-
-    private func prepare(_ passes: [Pass], bundle: ShaderBundle?) throws(RenderingError) -> [PreparedPass?] {
-        try passes.prepared(on: device) { source throws(RenderingError) in try pipelineLibrary(for: source, bundle: bundle) }
-    }
-
-    private func prepared(_ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle?, transients: TransientLease) async throws(RenderingError) -> [PreparedPass] {
-        let passes = try transients.place(passes, in: ring.history)
+        let (passes, transients) = try ring.transients.place(passes, in: ring.history)
         let ready = try await SubmissionWaits.retrying { compiling async throws(RenderingError) in
             try RenderingError.checkCancellation()
             return try compiling.collecting { () throws(RenderingError) in try prepare(passes, bundle: bundle) }
         }
         let immediate = ready.compactMap(\.self)
-        return switch immediate.count {
-        case passes.count: immediate
-        default:
-            try await Array(zip(passes, ready)).concurrentMap { [self] entry async throws(RenderingError) in
-                let (pass, ready) = entry
-                return switch (ready, pass.operation) {
-                case (let ready?, _): ready
-                case (nil, .model(let name, let arguments, let dimensions, let source)):
-                    try await prepareModel(name, arguments: arguments, dimensions: dimensions, library: pipelineLibrary(for: source, bundle: bundle))
-                case (nil, _): throw .unmet(.parameters)
+        let prepared: [PreparedPass] =
+            switch immediate.count {
+            case passes.count: immediate
+            default:
+                try await Array(zip(passes, ready)).concurrentMap { [self] entry async throws(RenderingError) in
+                    let (pass, ready) = entry
+                    return switch (ready, pass.operation) {
+                    case (let ready?, _): ready
+                    case (nil, .model(let name, let arguments, let dimensions, let source)):
+                        try await prepareModel(name, arguments: arguments, dimensions: dimensions, library: pipelineLibrary(for: source, bundle: bundle))
+                    case (nil, _): throw .unmet(.parameters)
+                    }
                 }
             }
-        }
+        return (prepared, transients)
+    }
+
+    private func prepare(_ passes: [Pass], bundle: ShaderBundle?) throws(RenderingError) -> [PreparedPass?] {
+        try passes.prepared(on: device) { source throws(RenderingError) in try pipelineLibrary(for: source, bundle: bundle) }
     }
 
     private func prepareModel(_ name: String, arguments: [Pass.Binding: Pass.Argument], dimensions: [Int: [Int]], library: PipelineLibrary) async throws(RenderingError) -> PreparedPass {
@@ -252,19 +244,19 @@ public final class Renderer: Sendable {
             case let reflection?: reflection.bindings
             case nil: try await library.pipeline(for: ModelRequest(name, inputDimensions: dimensions)).reflection.bindings(\.bindings)
             }
-        let shapes = bindings.compactMap { binding -> (index: Int, actual: [Int], reflected: [Int]?)? in
+        let inputs = bindings.compactMap { binding -> (Int, (actual: [Int], reflected: [Int]?))? in
             switch (binding as? any MTLTensorBinding, binding.access, arguments[binding]) {
-            case (let tensor?, .readOnly, .tensor(let input)): (binding.index, input.dimensions.extents, tensor.dimensions?.extents)
+            case (let tensor?, .readOnly, .tensor(let input)): (binding.index, (input.dimensions.extents, tensor.dimensions?.extents))
             default: nil
             }
         }
-        let actual = Dictionary(uniqueKeysWithValues: shapes.map { ($0.index, $0.actual) })
-        try RenderingError.require(dimensions.allSatisfy { index, stated in actual[index] == stated }, .parameters)
-        let specialized = Dictionary(uniqueKeysWithValues: shapes.filter { $0.reflected != $0.actual }.map { ($0.index, $0.actual) }).merging(dimensions) { _, stated in stated }
+        let shapes = Dictionary(uniqueKeysWithValues: inputs)
+        try RenderingError.require(dimensions.allSatisfy { index, stated in shapes[index]?.actual == stated }, .parameters)
+        let specialized = shapes.compactMapKeyedValues { index, shape in dimensions[index] ?? (shape.reflected == shape.actual ? nil : shape.actual) }
         let pipeline = try await library.pipeline(for: ModelRequest(name, inputDimensions: specialized))
         let bound = try ReflectedArguments(pipeline.reflection.bindings(\.bindings), arguments: arguments, stages: .machineLearning, device: device)
         return PreparedPass(name) { graph throws(RenderingError) in
-            let table = try bound.makeTable(in: &graph)
+            let table = try bound.table(in: &graph.slot, residency: &graph.residency)
             let heap = try graph.slot.transients.intermediates(for: pipeline)
             try graph.machineLearningPass(label: name, usages: bound.usages + [PassResourceUsage(resource: heap, access: .readWrite(stages: .machineLearning))]) { scope in
                 scope.setPipelineState(pipeline)

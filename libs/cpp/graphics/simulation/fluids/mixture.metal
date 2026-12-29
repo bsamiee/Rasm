@@ -3,6 +3,7 @@
 #include "graphics/shading/numerics/grid.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "graphics/simulation/domain.h"
 #include "transport.hxx"
 
@@ -30,19 +31,13 @@ auto phase(const Grid grid, const float share) -> float4 {
     const Grid grid = grid_over(step.domain, output);
     const float3 point = grid.center(int3(index));
     const float own = metal::is_null_texture(mixture) ? 0.0F : mixture.read(index).r;
-    const float given = step.mixture.density > 0.0F
-                            ? fold_feeds(step,
-                                  rows,
-                                  grid,
-                                  point,
-                                  mixture_followed != 0U,
-                                  own,
-                                  [&](const Fed& fed, const float held) {
-                                      return metal::mix(held, metal::saturate(fed.feed.source.fraction), -expm1(-fed.share * fed.feed.active * metal::max(0.0F, fed.feed.source.replacement)));
-                                  })
-                            : 0.0F;
-    const bool open = metal::is_null_texture(faces) || faces.sample(grid_linear, grid.coordinate(float3(index) + 0.5F)).w > 0.0F;
-    output.write(phase(grid, open ? given : 0.0F), index);
+    const auto supplied = [](const Fed& fed, const float held) {
+        const float replaced = -expm1(-fed.share * fed.feed.active * metal::max(0.0F, fed.feed.source.replacement));
+        return metal::mix(held, metal::saturate(fed.feed.source.fraction), replaced);
+    };
+    const bool open = metal::is_null_texture(faces) || faces.sample(tile_linear, grid.coordinate(float3(index) + 0.5F)).w > 0.0F;
+    const float given = open && step.mixture.density > 0.0F ? fold_feeds(step, rows, grid, point, mixture_followed != 0U, own, supplied) : 0.0F;
+    output.write(phase(grid, given), index);
 }
 
 // --- [TENSION] -------------------------------------------------------------------------
@@ -63,8 +58,10 @@ auto phase(const Grid grid, const float share) -> float4 {
         const bool wet = inside ? metal::is_null_texture(faces) || faces.read(uint3(near)).w > 0.0F : open;
         return float2(inside && wet ? loads.read(uint3(near)).w : own, float(wet));
     };
-    const float3 normal = safe_normalize(volume_slope(grid.spacing, [&](const int3 offset) { return beside(offset).x; }));
-    const float3 wall = safe_normalize(volume_slope(grid.spacing, [&](const int3 offset) { return beside(offset).y; }));
+    const auto deltas = collected<3U>([&](const uint axis) { return beside(axis_unit(axis)) - beside(-axis_unit(axis)); });
+    const auto direction = [&](const uint lane) { return safe_normalize(along_axes([&](const uint axis) { return deltas[axis][lane]; }) / (2.0F * grid.spacing)); };
+    const float3 normal = direction(0U);
+    const float3 wall = direction(1U);
     const float3 tangent = safe_normalize(normal - metal::dot(normal, wall) * wall);
     const float angle = step.mixture.angle;
     const float3 tilted = metal::sin(angle) * tangent - metal::cos(angle) * wall;
@@ -90,7 +87,7 @@ auto phase(const Grid grid, const float share) -> float4 {
     const Grid grid = grid_over(step.domain, mixture);
     const Transport transport = Transport::of(step, grid, velocity, faces, provisional, pressure, loads);
     const auto fraction = [&](const int3 at) { return grid.holds(at) ? mixture.read(uint3(at)).r : 0.0F; };
-    const auto gradient = [&](const int3 at) { return volume_slope(grid.spacing, [&](const int3 offset) { return grid.beside(at, offset, fraction(at), fraction); }); };
+    const auto gradient = [&](const int3 at, const float own) { return volume_slope(grid.spacing, [&](const int3 offset) { return grid.beside(at, offset, own, fraction); }); };
     const auto across = [&](const int3 at, const uint axis) {
         const Exchange met = transport.boundary(at, axis);
         const int3 donor = met.carried > 0.0F ? met.lower : met.upper;
@@ -103,15 +100,13 @@ auto phase(const Grid grid, const float share) -> float4 {
             const float mean = 0.5F * (lower + upper);
             const float slope = (upper - lower) / spacing;
             const float3 along = float3(axis_unit(axis));
-            const float3 change = 0.5F * (gradient(met.lower) + gradient(met.upper));
+            const float3 change = 0.5F * (gradient(met.lower, lower) + gradient(met.upper, upper));
             const float direction = safe_normalize(change + along * (slope - change[axis]))[axis];
             const float mobility = metal::max(metal::abs(amount), 1.0F / float(step.parts)) * grid.narrowest() / spacing;
-            const float aperture = Transport::aperture(grid, transport.flow, float3(met.upper) + 0.5F - 0.5F * along, axis);
-            const float restoring = aperture * mobility * (mean * (1.0F - mean) * direction - thickness(grid) * slope);
+            const float restoring = met.interior * mobility * (mean * (1.0F - mean) * direction - thickness(grid) * slope);
             return amount * mean - upwind + restoring;
         };
-        const bool joined = grid.cells[axis] > 1 && grid.holds(met.lower) && grid.holds(met.upper) && transport.opened(met.lower) && transport.opened(met.upper);
-        return float2(upwind, joined ? corrected() : 0.0F);
+        return float2(upwind, met.interior > 0.0F ? corrected() : 0.0F);
     };
     const auto low = collected<3U>([&](const uint axis) { return across(cell, axis); });
     const auto budget = [](const float2 flux) { return float3(flux.x, metal::max(flux.y, 0.0F), metal::max(-flux.y, 0.0F)); };

@@ -16,6 +16,7 @@ const SYSTEM = { c: ['C_INCLUDE_PATH'], cpp: ['CPLUS_INCLUDE_PATH'], 'objective-
 
 class Includes extends Data.Class<{ readonly root: string }> {
     static readonly extensions = [...LANGUAGES.keys()];
+    static readonly headers: ReadonlySet<string> = new Set(['.h', '.hh', '.hpp', '.hxx', '.h++', '.hp', '.H', '.def', '.inc', '.inl', '.ipp', '.tpp']);
     static readonly language = (file: string) => LANGUAGES.get(extname(file).slice(1)) ?? 'cpp';
     static readonly environment = ['CPATH', ...new Set(Object.values(SYSTEM).flat())] as const;
     static readonly Database = Schema.fromJsonString(Schema.Array(Schema.Struct({ ...Struct.Record(['directory', 'file'], Schema.String), output: Schema.optionalKey(Schema.String), arguments: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)), command: Schema.optionalKey(Schema.String) })));

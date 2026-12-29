@@ -24,17 +24,18 @@ private let shaders = """
         let device = try GPU.current.device
         let renderer = try Renderer(device: device)
         let library = try await PipelineLibrary.compiled(from: shaders, on: device)
-        let output = try device.output(of: UInt8.self, count: 80)
-        let program = Pass.transient(bytes: 40) { first in
-            Pass.transient(bytes: 40) { second in
-                Pass.fill(first, range: 0..<40, value: 1)
-                Pass.fill(second, range: 0..<40, value: 2)
-                Pass(
-                    "joined", bindings: [.buffer(0): .buffer(first), .buffer(1): .buffer(second), .buffer(2): .buffer(output)], library: .pipeline(library),
-                    grid: .threads(MTLSize(width: 40, height: 1, depth: 1)))
+        let bytes = 0..<40
+        let expected: [UInt8] = bytes.flatMap { _ in [1, 2] }
+        let output = try device.output(of: UInt8.self, count: expected.count)
+        let grid = Pass.Grid.threads(MTLSize(width: bytes.count, height: 1, depth: 1))
+        let program = Pass.transient(bytes: bytes.count) { first in
+            Pass.transient(bytes: bytes.count) { second in
+                Pass.fill(first, range: bytes, value: 1)
+                Pass.fill(second, range: bytes, value: 2)
+                Pass("joined", bindings: Pass.bindings(buffers: [.buffer(first), .buffer(second), .buffer(output)]), library: .pipeline(library), grid: grid)
             }
         }
         _ = try await inAFrame ? renderer.offscreen.submit { graph throws(RenderingError) in try graph.encode(program) }.completion() : renderer.run([program])
-        #expect(try output.values(UInt8.self, count: 80) == (0..<40).flatMap { _ in [1, 2] })
+        #expect(try output.values(UInt8.self, count: expected.count) == expected)
     }
 }

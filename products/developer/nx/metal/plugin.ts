@@ -1,4 +1,4 @@
-import { extname, posix } from 'node:path';
+import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { Includes } from '@rasm/compilation/includes';
@@ -9,14 +9,10 @@ import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Record, Schema, Struct } from 'effect';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const INPUTS = '*.{metal,h,hh,hpp,hxx,h++,hp,H,def,inc,inl,ipp,tpp}';
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({
-    ...Struct.Record(['includes', 'headers'], NxWorkspace.listOf(Schema.NonEmptyString)),
+    ...Struct.Record(['includes', 'headerRoots'], NxWorkspace.listOf(Schema.NonEmptyString)),
     manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(['**/Package.swift']))),
     checks: Schema.Array(Schema.NonEmptyString),
     cmakePreset: Schema.optionalKey(Schema.NonEmptyString),
@@ -33,16 +29,16 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options, workspaceRoot, glob, executor, targetName } = context;
         const { includes, textures } = options;
-        const [manifestGlobs, shaderGlobs, [metalFiles = []]] = yield* Effect.all([glob(options.manifests), glob(options.checks), glob(['**/Metal/**/*'])], { concurrency: 'unbounded' });
-        const manifests = manifestGlobs.flat();
-        const reader = yield* SwiftPackage.open(context, manifests);
+        const inputs = (folder: string) => posix.join(escapeGlob(folder), '**', `*{.metal,${[...Includes.headers].join(',')}}`);
+        const [manifestGlobs, shaderGlobs] = yield* Effect.all([glob(options.manifests), glob(options.checks)], { concurrency: 'unbounded' });
+        const reader = yield* SwiftPackage.open(context, manifestGlobs.flat());
         const packages = yield* Effect.forEach(reader.manifests, reader.read, { concurrency: 'unbounded' });
         const modules = packages.map((manifest) => {
             const targets = new Map(
                 manifest.targets.map((target) => {
                     const folder = posix.join(target.path, 'Metal');
-                    const local = metalFiles.filter((file) => file.startsWith(`${folder}/`));
-                    return [target.name, { ...target, manifest: manifest.inputs, metal: local.length > 0 ? [folder] : [], local }] as const;
+                    const metal = target.files.some((file) => file.startsWith(`${folder}/`)) ? [folder] : [];
+                    return [target.name, { ...target, manifest: manifest.inputs, metal }] as const;
                 }),
             );
             const targetsNamed = (names: readonly string[]) => Array.flatMapNullishOr(names, (name) => targets.get(name));
@@ -62,29 +58,27 @@ const plugin = Plugin({
         const targets = [...dependencies.keys()];
         const direct = (target: (typeof targets)[number]) => dependencies.get(target) ?? [];
         const isNative = ({ headerRoot }: (typeof targets)[number]) => headerRoot !== undefined;
-        const nativeModules = targets.filter((target) => isNative(target) && target.hasShaders);
-        const kernels = new Map(Array.zip(nativeModules, yield* glob(nativeModules.map(({ path }) => posix.join(escapeGlob(path), '**/*.metal')))));
         const entries = targets.filter(({ targetDependencies, productDependencies }) => [...targetDependencies, ...productDependencies.map(Struct.get('used'))].includes('MetalShaderPlugin'));
         const libraries = entries.map((entry) => {
             const reachable = Traversal.from([entry], direct);
-            const imported = reachable.filter((dep) => dep !== entry && dep.moduleType === 'SwiftTarget' && (dep.metal.length > 0 || (entries.includes(dep) && direct(dep).some((module) => kernels.has(module)))));
+            const imported = reachable.filter((dep) => dep !== entry && dep.moduleType === 'SwiftTarget' && (dep.metal.length > 0 || (entries.includes(dep) && direct(dep).some((module) => isNative(module) && module.shaders.length > 0))));
             const inherited = new Set(imported.flatMap(direct).filter(isNative));
             const directNative = direct(entry).filter((dep) => isNative(dep) && !inherited.has(dep));
             const nativeTargets = [entry, ...Traversal.from([...directNative, ...inherited], direct)].filter(isNative);
-            const declaredShaders = entry.sources.filter((file) => extname(file) === '.metal').map((file) => posix.join(entry.path, file));
-            const foundShaders = [...entry.local.filter((file) => extname(file) === '.metal'), ...directNative.flatMap((module) => kernels.get(module) ?? [])];
+            const configuration = entry.metal.map((folder) => posix.join(folder, 'compile.cfg')).filter((file) => entry.files.includes(file));
+            const definitions = nativeTargets.flatMap(Struct.get('preprocessorDefinitions'));
             const headerRoots = nativeTargets.filter(({ hasCMakeLists }) => !hasCMakeLists).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot));
-            const ownFolders = [...entry.metal, ...declaredShaders.map(posix.dirname), ...headerRoots, ...imported.flatMap(Struct.get('metal'))];
+            const ownFolders = [...entry.metal, ...entry.shaders.filter((file) => !entry.metal.some((folder) => file.startsWith(`${folder}/`))).map(posix.dirname), ...headerRoots, ...imported.flatMap(Struct.get('metal'))];
             const searchFolders = Array.dedupe([...ownFolders, ...nativeTargets.flatMap(Struct.get('searchPaths')), ...(nativeTargets.length > 0 ? includes : [])]);
             return {
                 name: entry.name,
                 root: entry.path,
-                units: Array.dedupe([...foundShaders, ...declaredShaders]).toSorted(),
+                units: Array.dedupe([...entry.shaders, ...directNative.flatMap(Struct.get('shaders'))]).toSorted(),
                 includes: searchFolders,
                 pkgConfig: Array.dedupe(reachable.flatMap(Struct.get('pkgConfig'))),
-                options: Array.dedupe(nativeTargets.flatMap(({ compilerFlags }) => compilerFlags.cxx.filter((flag) => flag.startsWith('-D')))),
-                manifests: Array.dedupe(reachable.flatMap(Struct.get('manifest'))),
-                headers: searchFolders.map((folder) => posix.join(escapeGlob(folder), '**', INPUTS)),
+                options: [...Array.dedupe(definitions), ...configuration.map((file) => `@${file}`)],
+                manifests: Array.dedupe([...reachable.flatMap(Struct.get('manifest')), ...configuration.map((file) => NxWorkspace.fileset(file))]),
+                headers: searchFolders.map(inputs),
             };
         });
         const empty = libraries.filter(({ units }) => units.length === 0).map(({ name }) => `${name}: applies MetalShaderPlugin and holds no shader to check`);
@@ -95,7 +89,9 @@ const plugin = Plugin({
             libraries.flatMap(({ root, units }) => units.filter((unit) => NxWorkspace.isContained(posix.relative(root, unit)))),
         );
         const preset = native.length > 0 ? options.cmakePreset : undefined;
-        const loose = { name: undefined, root: undefined, units: unowned, includes, pkgConfig: [], options: [], manifests: [], headers: [...options.headers, ...unowned.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', INPUTS))] };
+        const roots = Array.dedupe([...includes, ...options.headerRoots]);
+        const local = Array.dedupe(native.map(posix.dirname)).filter((folder) => !roots.some((root) => NxWorkspace.isContained(posix.relative(root, folder))));
+        const loose = { name: undefined, root: undefined, units: unowned, includes, pkgConfig: [], options: [], manifests: [], headers: [...roots, ...local].map(inputs) };
         const groups = [...libraries.filter(({ units }) => units.length > 0), ...(unowned.length > 0 || preset !== undefined ? [loose] : [])];
         return (configFile: string) => {
             const folder = NxWorkspace.normalizeRoot(posix.dirname(configFile));
@@ -122,7 +118,7 @@ const plugin = Plugin({
                                     inputs: [
                                         { runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' },
                                         ...MetalCompiler.environment.map((env) => ({ env })),
-                                        ...Array.fromNullishOr(textures).map((source) => NxWorkspace.fileset(source, '*')),
+                                        ...Array.fromNullishOr(textures).map((source) => NxWorkspace.fileset(source, '**/*')),
                                         ...Array.dedupe(members.flatMap(Struct.get('pkgConfig')))
                                             .map(quoteShellArg)
                                             .map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags ${library}` })),
@@ -135,7 +131,7 @@ const plugin = Plugin({
                                             .map((pattern) => posix.join('{workspaceRoot}', pattern)),
                                     ],
                                     options: { config: configFile, ...(textures !== undefined && { textures }), groups: members.filter(({ units }) => units.length > 0).map(Struct.pick(['units', 'includes', 'pkgConfig', 'options'])), ...(cmake !== undefined && { cmake }) },
-                                    metadata: { description: 'Runs Metal static analysis and checks LLVM AIR for recursion, instruction limits and oversized values passed to or returned from out-of-line calls' },
+                                    metadata: { description: 'Runs Metal static analysis and checks LLVM AIR for recursion and oversized values passed to or returned from out-of-line calls' },
                                 },
                             },
                         ],

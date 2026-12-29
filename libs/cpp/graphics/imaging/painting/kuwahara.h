@@ -5,7 +5,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
 #else
@@ -64,15 +63,10 @@ static_assert(sizeof(imaging_kuwahara) == 32U && alignof(imaging_kuwahara) == 4U
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Brush_taps {
-    metal::float2x3 light;
-    float2 share;
-};
-
 struct Brush_sectors {
     metal::float4x4 near = metal::float4x4(0.0F);
     metal::float4x4 far = metal::float4x4(0.0F);
-    metal::float2x4 weight = metal::float2x4(0.0F);
+    metal::float2x4 weight = metal::float2x4(float4(0.125F), float4(0.125F));
 
     static auto weights(const float2 disk) -> metal::float2x4 {
         constexpr float overlap = 0.33F;
@@ -87,11 +81,15 @@ struct Brush_sectors {
         return metal::fast::exp(-2.0F * metal::length_squared(disk)) / norm * metal::float2x4(low * low, high * high);
     }
 
-    [[gnu::always_inline]] auto with(const metal::float2x4 sectors, const Brush_taps taps) const -> Brush_sectors {
-        const auto moments =
-            metal::transpose(metal::float2x4(taps.share.x * float4(taps.light[0], metal::length_squared(taps.light[0])), taps.share.y * float4(taps.light[1], metal::length_squared(taps.light[1]))));
+    [[gnu::always_inline]] auto with(const metal::float2x4 sectors, const float4 center, const float4 first, const float4 second) const -> Brush_sectors {
+        const float2 share = metal::saturate(float2(first.a, second.a) / center.a);
+        const auto measured = [&](const float4 pixel) {
+            const float3 light = unpremultiply(pixel).rgb - center.rgb;
+            return float4(light, metal::length_squared(light));
+        };
+        const auto moments = metal::transpose(metal::float2x4(share.x * measured(first), share.y * measured(second)));
         const metal::float2x4 opposite(sectors[1], sectors[0]);
-        return {near + sectors * moments, far + opposite * moments, {weight[0] + sectors * taps.share, weight[1] + opposite * taps.share}};
+        return {near + sectors * moments, far + opposite * moments, {weight[0] + sectors * share, weight[1] + opposite * share}};
     }
 
     auto flattened(const float4 pixel, const float3 straight, const float sharpness) const -> float4 {
@@ -112,23 +110,6 @@ struct Brush_sectors {
         return total > 0.0F ? float4(metal::fma((toward * near + behind * far).rgb, float3(pixel.a / total), pixel.rgb), pixel.a) : pixel;
     }
 };
-
-template <typename Tap>
-struct Brush_reader {
-    Tap tap;
-    float4 pixel;
-    float3 straight;
-
-    auto operator()(const float2 offset) const -> Brush_taps {
-        const metal::float2x4 pair(tap(offset), tap(-offset));
-        return {metal::float2x3(unpremultiply(pair[0]).rgb - straight, unpremultiply(pair[1]).rgb - straight), metal::saturate(float2(pair[0].a, pair[1].a) / pixel.a)};
-    }
-
-    [[gnu::always_inline]] auto start() const -> Brush_sectors { return Brush_sectors{}.with(0.5F * Brush_sectors::weights(float2(0.0F)), {metal::float2x3(0.0F), float2(1.0F)}); }
-};
-
-template <typename Tap>
-Brush_reader(Tap, float4, float3) -> Brush_reader<Tap>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -154,12 +135,12 @@ template <typename Tap>
         const float2 reach = brush.reach(flow);
         const metal::float2x2 spread(reach.x * flow.along, reach.y * float2(-flow.along.y, flow.along.x));
         const Steps<64U> pairs(metal::max(0.5F * M_PI_F * brush.radius * brush.radius / (pixel * pixel), 1.0F));
-        const float3 straight = unpremultiply(center).rgb;
-        const Brush_reader read{tap, center, straight};
-        return fold(pairs, read.start(), [&](const uint index, const Brush_sectors held) __attribute__((always_inline)) {
+        const float4 straight = unpremultiply(center);
+        return fold(pairs, Brush_sectors{}, [&](const uint index, const Brush_sectors& held) __attribute__((always_inline)) {
             const float2 disk = fibonacci_point(index, pairs.count).disc();
-            return held.with(Brush_sectors::weights(disk), read(spread * disk));
-        }).flattened(center, straight, brush.sharpness);
+            const float2 at = spread * disk;
+            return held.with(Brush_sectors::weights(disk), straight, tap(at), tap(-at));
+        }).flattened(center, straight.rgb, brush.sharpness);
     };
     return brush.radius >= 0.75F * pixel && center.a > 0.0F ? painted() : center;
 }

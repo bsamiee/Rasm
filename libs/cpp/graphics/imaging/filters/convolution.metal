@@ -13,8 +13,8 @@
 
 constant uint tile_side [[function_constant(imaging_convolution_constant_side)]];
 constant uint correlation_joining [[function_constant(imaging_convolution_constant_joining)]];
-constant uint residual_denoised [[function_constant(imaging_residual_constant_denoised)]];
-constexpr metal::sampler linear_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+constant bool residual_denoised [[function_constant(imaging_residual_constant_denoised)]];
+constant bool scene_tiles [[function_constant(imaging_convolution_constant_scene)]];
 constexpr constant uint tile_texels = uint(imaging_convolution_tile_bytes) / sizeof(float4);
 
 namespace {
@@ -221,8 +221,8 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const float2 first = float2(uint2(record.origin.x, record.origin.y)) + 0.5F;
     const float2 whole = float2(metal::max(uint2(record.whole.x, record.whole.y), texture_extent(source)));
     const auto matched = [&](const metal::texture2d<float, metal::access::sample> image, const int2 at, const float coverage) {
-        const float4 coarse = image.sample(linear_uv, (float2(at) + first) / whole);
-        return residual_denoised != 0U && coarse.a > 0.0F ? coarse.rgb * (coverage / coarse.a) : coarse.rgb;
+        const float4 coarse = image.sample(unit_linear, (float2(at) + first) / whole);
+        return residual_denoised && coarse.a > 0.0F ? coarse.rgb * (coverage / coarse.a) : coarse.rgb;
     };
     const float3 detail = pixel.rgb - matched(reference, int2(position), pixel.a);
     const auto filtered = [&] {
@@ -237,7 +237,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
         const float signal = metal::max(0.0F, metal::dot(detail, mean));
         return metal::mix(mean, detail, safe_div(signal, signal + metal::length_squared(detail - mean)));
     };
-    const auto restored = [&] { return float4(matched(estimate, int2(position), pixel.a) + (residual_denoised != 0U ? filtered() : detail), pixel.a); };
+    const auto restored = [&] { return float4(matched(estimate, int2(position), pixel.a) + (residual_denoised ? filtered() : detail), pixel.a); };
     output.write(pixel.a > 0.0F ? restored() : pixel, position);
 }
 
@@ -274,25 +274,35 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     Line::of(scratch, tile_side, local).transformed(record.sense, [&](const uint at) { return held[at]; }).stored([&](const uint at, const float4 wave) { held[at] = wave; });
 }
 
-[[kernel]] void imaging_convolution_spread(device float4* const spectrum [[buffer(0)]],
-    metal::texture2d<float, metal::access::read> spread [[texture(0)]],
+[[kernel]] void imaging_convolution_rows(device float4* const spectrum [[buffer(0)]],
+    metal::texture2d<float, metal::access::read> picture [[texture(0)]],
     constant imaging_convolution_tiles& record [[buffer(1)]],
+    constant imaging_convolution* stated [[buffer(2), function_constant(scene_tiles)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 size [[threads_per_threadgroup]],
     const uint2 local [[thread_position_in_threadgroup]]) {
     threadgroup float4 scratch[2U * uint(imaging_convolution_line_samples)];
     const Tiles tiles{record, tile_side};
     const uint2 at = grid_group(group, size);
-    const uint index = at.x / 2U;
     const uint plane = at.x % 2U;
-    const uint row = at.y * size.y + local.y;
-    const uint2 block(index % record.blocks_across, index / record.blocks_across);
+    const uint line = at.y * size.y + local.y;
+    const uint2 tile(at.x / 2U, record.first_row + line / tile_side);
+    const uint row = line % tile_side;
+    const uint2 block(tile.x % record.blocks_across, tile.x / record.blocks_across);
+    const Laid laid{scene_tiles ? *stated : imaging_convolution{}};
+    const int2 origin = (int2(tile) - int2(tiles.blocks() - 1U)) * int2(tiles.hop()) - int2(tiles.lead()) + laid.middle();
     const auto weight = [&](const uint column) {
-        const uint3 tap = tiles.spread_tap(block, uint2(column, row), texture_extent(spread));
-        const float4 share = weighed(tap.z != 0U ? spread.read(tap.xy).rgb : float3(0.0F));
-        return plane == 0U ? float4(share.r, 0.0F, share.g, 0.0F) : float4(share.b, 0.0F, share.a, 0.0F);
+        const uint3 tap = tiles.spread_tap(block, uint2(column, row), texture_extent(picture));
+        return weighed(tap.z != 0U ? picture.read(tap.xy).rgb : float3(0.0F));
     };
-    Line::of(scratch, tile_side, local).transformed(1.0F, weight).stored([&](const uint column, const float4 wave) { spectrum[tiles.line(index, plane, column) + row] = wave; });
+    const auto light = [&](const uint column) {
+        const int2 first = origin + int2(uint2(column, row));
+        const float4 real = scene_tiles ? laid.light(picture, first) : weight(column);
+        const float4 imaginary = scene_tiles ? laid.light(picture, first + int2(int(record.partner * record.hop_across), 0)) : float4(0.0F);
+        return plane == 0U ? float4(real.r, imaginary.r, real.g, imaginary.g) : float4(real.b, imaginary.b, real.a, imaginary.a);
+    };
+    const uint place = scene_tiles ? tiles.place(tile) : tile.x;
+    Line::of(scratch, tile_side, local).transformed(1.0F, light).stored([&](const uint column, const float4 wave) { spectrum[tiles.line(place, plane, column) + row] = wave; });
 }
 
 [[kernel]] void imaging_convolution_total(device float4* const spectrum [[buffer(0)]], constant imaging_convolution_tiles& record [[buffer(1)]]) {
@@ -300,32 +310,6 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     spectrum[tiles.spread_total()] = fold(Steps<uint(imaging_convolution_block_limit)>(record.blocks_across * record.blocks_down), float4(0.0F), [&](const uint index, const float4 sum) {
         return sum + float4(spectrum[tiles.line(index, 0U, 0U)].xz, spectrum[tiles.line(index, 1U, 0U)].xz);
     });
-}
-
-[[kernel]] void imaging_convolution_rows(device float4* const spectrum [[buffer(0)]],
-    metal::texture2d<float, metal::access::read> picture [[texture(0)]],
-    constant imaging_convolution& stated [[buffer(1)]],
-    constant imaging_convolution_tiles& record [[buffer(2)]],
-    const uint2 group [[threadgroup_position_in_grid]],
-    const uint2 size [[threads_per_threadgroup]],
-    const uint2 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 scratch[2U * uint(imaging_convolution_line_samples)];
-    const Laid laid{stated};
-    const Tiles tiles{record, tile_side};
-    const uint2 at = grid_group(group, size);
-    const uint plane = at.x % 2U;
-    const uint line = at.y * size.y + local.y;
-    const uint2 tile(at.x / 2U, record.first_row + line / tile_side);
-    const uint row = line % tile_side;
-    const int2 origin = (int2(tile) - int2(tiles.blocks() - 1U)) * int2(tiles.hop()) - int2(tiles.lead()) + laid.middle();
-    const auto light = [&](const uint column) {
-        const int2 first = origin + int2(uint2(column, row));
-        const float4 real = laid.light(picture, first);
-        const float4 imaginary = laid.light(picture, first + int2(int(record.partner * record.hop_across), 0));
-        return plane == 0U ? float4(real.r, imaginary.r, real.g, imaginary.g) : float4(real.b, imaginary.b, real.a, imaginary.a);
-    };
-    const uint place = tiles.place(tile);
-    Line::of(scratch, tile_side, local).transformed(1.0F, light).stored([&](const uint column, const float4 wave) { spectrum[tiles.line(place, plane, column) + row] = wave; });
 }
 
 [[kernel]] void imaging_convolution_product(device float4* const landed [[buffer(0)]],
@@ -437,7 +421,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const float3 room = record.overshoot * (high - low);
     const float3 most = metal::select(high + room, float3(INFINITY), clipped(light, record.clipping));
     const float3 bounded = metal::clamp(restored.read(position).rgb, metal::max(low - room, 0.0F), most);
-    const float strength = metal::is_null_texture(strengths) ? 1.0F : metal::saturate(strengths.sample(linear_uv, graphics::shading::sample_position(position) / float2(texture_extent(picture))).r);
+    const float strength = metal::saturate(sampled_or(strengths, graphics::shading::sample_position(position) / float2(texture_extent(picture)), float4(1.0F)).r);
     output.write(float4(strength < 1.0F ? metal::mix(light.rgb, bounded, strength) : bounded, light.a), position);
 }
 

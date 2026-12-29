@@ -18,6 +18,8 @@ struct Worker {
     uint lanes;
 
     static auto active() -> Worker { return {metal::simd_prefix_exclusive_sum(1U), metal::simd_sum(1U)}; }
+
+    auto share(const uint count) const -> uint { return count / lanes + uint(lane < count % lanes); }
 };
 
 template <typename T>
@@ -45,8 +47,7 @@ static inline auto reserved(device metal::atomic_uint& used, const uint wanted) 
 
 template <uint Most, typename State, typename Step>
 [[gnu::always_inline]] static inline auto fold_share(const uint count, const Worker worker, const State start, const Step step) -> State {
-    return fold(
-        Steps<Most>((metal::subsat(count, worker.lane) + worker.lanes - 1U) / worker.lanes), start, [&](const uint turn, const State held) { return step(worker.lane + turn * worker.lanes, held); });
+    return fold(Steps<Most>(worker.share(count)), start, [&](const uint turn, const State held) { return step(worker.lane + turn * worker.lanes, held); });
 }
 
 template <uint Most, typename Body>
@@ -101,14 +102,16 @@ template <typename T>
 
 template <uint Most, typename Read, typename Write>
 [[gnu::always_inline]] static inline auto simd_scan(const uint count, const Read read, const Write write) {
-    const auto [lane, width] = Worker::active();
+    const Worker worker = Worker::active();
     const auto zero = decltype(read(0U))(0U);
-    return fold(Steps<Most>((count + width - 1U) / width), zero, [&, lane = lane, width = width](const uint turn, const auto prior) {
-        const uint index = turn * width + lane;
-        const auto own = index < count ? read(index) : zero;
+    return fold(Steps<Most>(Worker{0U, worker.lanes}.share(count)), zero, [&](const uint turn, const auto prior) {
+        const uint start = turn * worker.lanes;
+        const uint index = start + worker.lane;
+        const bool present = worker.lane < count - start;
+        const auto own = present ? read(index) : zero;
         const auto through = prior + metal::simd_prefix_inclusive_sum(own);
         const auto total = prior + metal::simd_sum(own);
-        return index < count ? (write(index, through), total) : total;
+        return present ? (write(index, through, own), total) : total;
     });
 }
 
@@ -162,7 +165,7 @@ template <uint Bins, typename Count, typename Observe>
         return simd_scan<Bins>(
             Bins,
             [&](const uint bin) { return metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed); },
-            [&](const uint bin, const uint through) { cumulative[bin] = as_type<Count>(through); });
+            [&](const uint bin, const uint through, const uint) { cumulative[bin] = as_type<Count>(through); });
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     return recorded;

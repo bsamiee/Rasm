@@ -19,7 +19,7 @@ public sealed class FiltersAndConvolutionTests {
     [Fact]
     public void ACorrelationWeighsColumnsAcrossAndRowsDownFromTheMiddleOfItsKernel() {
         PixelExtent extent = PixelExtent.Validated(9, 7).ThrowIfFail();
-        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f)), extent);
+        Picture source = extent.Sampled(static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f));
         ImageFilter.Correlation filter = new(2, 3, [0.5f, 0.125f, 0.125f, 0.125f, 0f, 0.125f], WrapMode.Clamp);
 
         PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, filter), extent).Run();
@@ -42,8 +42,8 @@ public sealed class FiltersAndConvolutionTests {
     [MemberData(nameof(AsymmetricBorders), DisableDiscoveryEnumeration = true)]
     public void AnAsymmetricPointSpreadConvolvesWithoutFlippingTheTapsOrLosingTheOuterColumns(WrapMode border, int width, int first, int last) {
         PixelExtent extent = PixelExtent.Validated(width, 3).ThrowIfFail();
-        Picture source = TextureSamples.Pass(PixelSamples.Create(width, extent.Height, static p => new Vector4(p.X + 1f, p.Y + 1f, 0f, 1f)), extent);
-        Picture spread = TextureSamples.Pass([new(1f), new(2f), new(4f), new(8f), new(16f)], PixelExtent.Validated(5, 1).ThrowIfFail());
+        Picture source = extent.Sampled(static p => new Vector4(p.X + 1f, p.Y + 1f, 0f, 1f));
+        Picture spread = TextureSamples.Pass([new(1f), new(2f), new(4f), new(8f), new(16f)]);
 
         PixelFrame convolved = TestHost.Renderer.Rendered(new Picture.Convolved(source, spread, border), extent).Run();
 
@@ -53,7 +53,7 @@ public sealed class FiltersAndConvolutionTests {
     [Fact]
     public void AFilterRefusesAnIncompleteKernelByItsCount() {
         PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
-        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
+        Picture source = extent.Solid(Vector4.One);
         Fin<PixelFrame> Filtered(ImageFilter filter) => TestHost.Renderer.Rendered(new Picture.Filtered(source, filter), extent).RunSafe();
 
         Fault<MetalReason> refused = Expect.FailedReason(Filtered(new ImageFilter.Correlation(2, 3, [1f, 0f, 1f, 0f, 1f], WrapMode.Clamp)), MetalReason.Invalid);
@@ -73,7 +73,7 @@ public sealed class FiltersAndConvolutionTests {
     public void NearestScalingPicksTheSourceTexelUnderEachOutputPixelCenter(int width, int scaledWidth, float[] expected) {
         PixelExtent extent = PixelExtent.Validated(width, 1).ThrowIfFail();
         PixelExtent scaled = PixelExtent.Validated(scaledWidth, 1).ThrowIfFail();
-        Picture source = TextureSamples.Pass(PixelSamples.Create(width, 1, static p => new Vector4(p.X, 0f, 0f, 1f)), extent);
+        Picture source = extent.Sampled(static p => new Vector4(p.X, 0f, 0f, 1f));
 
         PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Scale(scaled, Resampling.Nearest)), scaled).Run();
 
@@ -90,8 +90,7 @@ public sealed class FiltersAndConvolutionTests {
     public void AScalingKernelWithSidelobesUsesNeighborsBeyondTheBilinearFootprint(Resampling sampling) {
         PixelExtent extent = PixelExtent.Validated(8, 3).ThrowIfFail();
         PixelExtent enlarged = PixelExtent.Validated(16, 6).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X < 4 ? Vector4.UnitW : Vector4.One);
-        Picture source = TextureSamples.Pass(pixels, extent);
+        Picture source = extent.Sampled(static p => p.X < 4 ? Vector4.UnitW : Vector4.One);
 
         PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Scale(enlarged, sampling)), enlarged).Run();
 
@@ -129,8 +128,7 @@ public sealed class FiltersAndConvolutionTests {
     [MemberData(nameof(DarkTexelResponses), DisableDiscoveryEnumeration = true)]
     public void AnEdgeOperatorWeighsADarkTexelByItsPublishedTapsAndGain(EdgeOperator edge, float beside, float diagonal) {
         PixelExtent extent = PixelExtent.Validated(32, 16).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p is { X: 16, Y: 8 } ? Vector4.UnitW : Vector4.One);
-        Picture input = TextureSamples.Pass(pixels, extent);
+        Picture input = extent.Sampled(static p => p is { X: 16, Y: 8 } ? Vector4.UnitW : Vector4.One);
 
         PixelFrame response = TestHost.Renderer.Rendered(edge.Detected(input, EdgeChannel.Luma, Gamut.StandardRgb, 0d), extent).Run();
 
@@ -143,8 +141,8 @@ public sealed class FiltersAndConvolutionTests {
     public void ObjectContoursUseLocalWidthEvenWhenDepthDoesNotChangeAtTheBoundary() {
         PixelExtent extent = PixelExtent.Validated(48, 16).ThrowIfFail();
         Picture matte = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        Picture ids = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X is >= 9 and < 39 ? 1f : 2f)), extent);
-        Picture flat = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
+        Picture ids = extent.Sampled(static p => new Vector4(p.X is >= 9 and < 39 ? 1f : 2f));
+        Picture flat = extent.Solid(Vector4.One);
         ContourLine outline = new(Vector4.UnitW, new VaryingNumber(6f, Coverage: Some(matte)), (new ContourMarks.Identity(), ids));
         Outlines draw = new(outline) { Depth = Some(flat), Paper = Vector4.One };
 

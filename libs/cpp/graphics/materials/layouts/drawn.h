@@ -60,25 +60,25 @@ struct Drawn_outlines {
         const bool2 repeated = squared > 0.0F;
         const float2 turns = metal::floor(safe_div((upright.point.xy - corner) * repeat, squared));
         const auto moved = [&](const float2 copy) { return float3(upright.point.xy + copy, 0.0F); };
-        const Image nearest = fold(Steps<9U>(metal::any(repeated) ? 9U : 1U), Image{float2(0.0F), Path_place::beyond(INFINITY)}, [&](const uint index, const Image held) {
-            const uint middle = (index + 4U) % 9U;
-            const int2 step = int2(uint2(middle % 3U, middle / 3U)) - 1;
+        const int2 radius = int2(repeated);
+        const uint2 span = uint2(2 * radius + 1);
+        const uint copies = span.x * span.y;
+        const Image nearest = fold(Steps<9U>(copies), Image{float2(0.0F), Path_place::beyond(INFINITY)}, [&](const uint index, const Image held) {
+            const uint middle = (index + copies / 2U) % copies;
+            const int2 step = int2(uint2(middle % span.x, middle / span.x)) - radius;
             const float2 copy = repeat * (float2(step) - turns);
-            const auto image = [&] {
-                const float3 point = moved(copy);
-                const Path_place start = Path_place::beyond(held.edge.distance + seam);
-                const auto beside = [&] {
-                    return outlines.walked(
-                        start,
-                        [&](const device field_tree_node& node) { return outlines.apart(node, point); },
-                        [&](const Path_place best) { return best.distance + seam; },
-                        [&](const field_tree_leaf leaf, const uint entry, const Path_place best) { return leaf.source == skip ? best : outlines.nearer(point, Path_search{}, leaf, entry, best); });
-                };
-                const Path_place edge = skip != field_none && metal::length_squared(copy - other) <= seam * seam ? beside() : outlines.nearest(point, Path_search{}, start);
-                const bool tied = metal::abs(edge.distance - held.edge.distance) <= seam;
-                return edge.found() && (tied ? edge.side < held.edge.side : edge.distance < held.edge.distance) ? Image{copy, edge} : held;
+            const float3 point = moved(copy);
+            const Path_place start = Path_place::beyond(held.edge.distance + seam);
+            const auto beside = [&] {
+                return outlines.walked(
+                    start,
+                    [&](const device field_tree_node& node) { return outlines.apart(node, point); },
+                    [&](const Path_place best) { return best.distance + seam; },
+                    [&](const field_tree_leaf leaf, const uint entry, const Path_place best) { return leaf.source == skip ? best : outlines.nearer(point, Path_search{}, leaf, entry, best); });
             };
-            return metal::any(step != 0 && !repeated) ? held : image();
+            const Path_place edge = skip != field_none && metal::length_squared(copy - other) <= seam * seam ? beside() : outlines.nearest(point, Path_search{}, start);
+            const bool tied = metal::abs(edge.distance - held.edge.distance) <= seam;
+            return edge.found() && (tied ? edge.side < held.edge.side : edge.distance < held.edge.distance) ? Image{copy, edge} : held;
         });
         const field_nearest found = outlines.answer(moved(nearest.copy), nearest.edge);
         return {Dual<2>(metal::min(found.distance, FLT_MAX), upright.differential(float3(found.direction))), found.source, nearest.copy};
@@ -91,7 +91,8 @@ struct Drawn_unit {
     Dual<2> lift;
 
     [[gnu::always_inline]] static auto of(const material_set_unit unit, const imaging_region_stock cut, const Surface_location place, const float2 copy) -> Drawn_unit {
-        const float2 along = metal::any(float2(unit.along) != 0.0F) ? float2(unit.along) : float2(1.0F, 0.0F);
+        const float2 given(unit.along);
+        const float2 along = metal::any(given != 0.0F) ? given : float2(1.0F, 0.0F);
         const float4 draws = normal_draws(int4(int(unit.element), 0, 0, 0), cut.seed);
         const float3 leant = normal_draws(int4(int(unit.element), 1, 0, 0), cut.seed).xyz;
         const Surface_location beside = (place * wall_axes).shifted(float3(copy - float2(unit.middle), 0.0F));

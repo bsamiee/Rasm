@@ -2,15 +2,23 @@
 #include "corrosion.h"
 #include "fabrication.h"
 #include "finishes.h"
-#include "graphics/materials/forming.h"
 #include "mail.h"
 #include "pattern_welding.h"
 #include "solidification.h"
 
+#ifdef __METAL_VERSION__
+template <auto Part, typename Stage>
+static inline auto clear_absent_part(thread Stage& own) -> decltype(void(own.system.*Part = {})) {
+    own.system.*Part = {};
+}
+#endif
+
+#include "graphics/materials/forming.h"
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_alloy);
-MATERIAL_STAGE(material_corrosion);
+MATERIAL_STAGE(material_corrosion, &material_corrosion_system::pitting, &material_corrosion_system::shedding, &material_corrosion_system::streaking);
 MATERIAL_STAGE(material_glow);
 MATERIAL_STAGE(material_grain_structure);
 MATERIAL_STAGE(material_mail);
@@ -21,10 +29,10 @@ MATERIAL_LOSS(material_metal_finish);
 MATERIAL_SPACINGS(material_metal_finish);
 MATERIAL_STAGE(material_pattern_weld);
 MATERIAL_SPACINGS(material_pattern_weld);
-MATERIAL_STAGE(material_pool);
+MATERIAL_STAGE(material_pool, &material_pool::crystals, &material_pool::skin);
 MATERIAL_STAGE(material_profile);
 MATERIAL_SPACINGS(material_profile);
-MATERIAL_STAGE(material_protective_paint, &material_protective_paint::leaks);
+MATERIAL_STAGE(material_protective_paint, &material_protective_paint::leaks, &material_corrosion_system::pitting, &material_corrosion_system::shedding, &material_corrosion_system::streaking);
 MATERIAL_STAGE(material_raised_seam);
 MATERIAL_SPACINGS(material_raised_seam);
 MATERIAL_STAGE(material_tarnish);

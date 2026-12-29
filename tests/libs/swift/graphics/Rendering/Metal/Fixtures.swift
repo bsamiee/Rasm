@@ -20,8 +20,8 @@ extension FrameRing {
         return try await body()
     }
 
-    func faulted(after limit: Duration, behind gate: any MTLSharedEvent, _ refused: (GPUSubmission) async throws -> Void = { _ in }) async throws {
-        try await held(by: gate) {
+    func faulted(after limit: Duration, _ refused: (GPUSubmission) async throws -> Void = { _ in }) async throws {
+        try await held(by: #require(device.makeSharedEvent())) {
             let command = try await submit { _ in }
             await #expect(throws: RenderingError.renderTimedOut(limit)) { try await command.completion() }
             try await refused(command)

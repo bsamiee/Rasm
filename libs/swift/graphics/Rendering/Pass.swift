@@ -146,51 +146,27 @@ public struct Pass: Sendable {
     }
 
     public struct RenderCommand: Sendable {
-        enum Stage: Hashable, Sendable {
-            case vertex
-            case object
-            case mesh
-            case fragment
-            case tile
+        struct Stage: Sendable {
+            let hazards: MTLStages
+            let table: MTLRenderStages
+            let bindings: @Sendable (MTLRenderPipelineReflection) -> [any MTLBinding]
 
-            var stages: (hazards: MTLStages, table: MTLRenderStages) {
-                switch self {
-                case .vertex: (.vertex, .vertex)
-                case .object: (.object, .object)
-                case .mesh: (.mesh, .mesh)
-                case .fragment: (.fragment, .fragment)
-                case .tile: (.tile, .tile)
-                }
-            }
-
-            func bindings(in reflection: MTLRenderPipelineReflection) -> [any MTLBinding] {
-                switch self {
-                case .vertex: reflection.vertexBindings
-                case .object: reflection.objectBindings
-                case .mesh: reflection.meshBindings
-                case .fragment: reflection.fragmentBindings
-                case .tile: reflection.tileBindings
-                }
-            }
+            static let vertex = Self(hazards: .vertex, table: .vertex, bindings: \.vertexBindings)
+            static let object = Self(hazards: .object, table: .object, bindings: \.objectBindings)
+            static let mesh = Self(hazards: .mesh, table: .mesh, bindings: \.meshBindings)
+            static let fragment = Self(hazards: .fragment, table: .fragment, bindings: \.fragmentBindings)
+            static let tile = Self(hazards: .tile, table: .tile, bindings: \.tileBindings)
         }
 
         enum Invocation: Sendable {
             case draw(Draw)
             case mesh(MeshGrid, meshThreads: MTLSize?, objectThreads: MTLSize?)
             case tile(MTLSize?)
-
-            var stages: [Stage] {
-                switch self {
-                case .draw: [.vertex, .fragment]
-                case .mesh: [.object, .mesh, .fragment]
-                case .tile: [.tile]
-                }
-            }
         }
 
         let shader: RenderShader
         let invocation: Invocation
-        let stageArguments: [Stage: [Binding: Argument]]
+        let stageArguments: [(stage: Stage, arguments: [Binding: Argument])]
         var sharedArguments: [Binding: Argument] = [:]
         let state: RenderState
         var allowsSpareArguments = false
@@ -198,7 +174,7 @@ public struct Pass: Sendable {
         public static func draw(
             _ shader: RenderShader, _ geometry: Draw, vertexBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:],
             state: RenderState = RenderState()
-        ) -> Self { Self(shader: shader, invocation: .draw(geometry), stageArguments: [.vertex: vertexBindings, .fragment: fragmentBindings], sharedArguments: sharedBindings, state: state) }
+        ) -> Self { Self(shader: shader, invocation: .draw(geometry), stageArguments: [(.vertex, vertexBindings), (.fragment, fragmentBindings)], sharedArguments: sharedBindings, state: state) }
 
         public static func mesh(
             _ shader: RenderShader, _ grid: MeshGrid, meshThreads: MTLSize? = nil, objectThreads: MTLSize? = nil, objectBindings: [Binding: Argument] = [:], meshBindings: [Binding: Argument] = [:],
@@ -206,11 +182,11 @@ public struct Pass: Sendable {
         ) -> Self {
             Self(
                 shader: shader, invocation: .mesh(grid, meshThreads: meshThreads, objectThreads: objectThreads),
-                stageArguments: [.object: objectBindings, .mesh: meshBindings, .fragment: fragmentBindings], sharedArguments: sharedBindings, state: state)
+                stageArguments: [(.object, objectBindings), (.mesh, meshBindings), (.fragment, fragmentBindings)], sharedArguments: sharedBindings, state: state)
         }
 
         public static func tile(_ shader: RenderShader, threads: MTLSize? = nil, bindings: [Binding: Argument] = [:], state: RenderState = RenderState()) -> Self {
-            Self(shader: shader, invocation: .tile(threads), stageArguments: [.tile: bindings], state: state)
+            Self(shader: shader, invocation: .tile(threads), stageArguments: [(.tile, bindings)], state: state)
         }
     }
 

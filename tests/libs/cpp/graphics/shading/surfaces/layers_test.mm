@@ -84,14 +84,6 @@ struct Item {
     packed_float4 view;
 };
 
-struct Fissure {
-    float distance;
-    float depth;
-    float side;
-    float followed = 0;
-    bool mirrors;
-};
-
 struct Strike {
     float metal;
     float roughness;
@@ -137,10 +129,6 @@ auto direction(double cosine, double turn) -> packed_float4 {
     return {static_cast<float>(sine * std::cos(turn)), static_cast<float>(sine * std::sin(turn)), static_cast<float>(cosine), 0};
 }
 
-auto small_lamp(packed_float4 toward) -> shading_light {
-    return {.shape = shading_light_shape_distant, .center = {.x = toward.x, .y = toward.y, .z = toward.z}, .angular_radius = 0.04F, .radiance = {.x = 1, .y = 1, .z = 1}};
-}
-
 auto sampled_mean(std::span<const std::array<float, 2>> drawn) -> double {
     return std::ranges::fold_left(drawn, 0.0, [](double held, const std::array<float, 2>& next) static { return held + double(next[1]); }) / static_cast<double>(drawn.size());
 }
@@ -150,41 +138,42 @@ auto items(auto roughnesses, auto cosines) -> std::vector<Item> {
         [](float roughness, const Finish& finish, double cosine) static { return Item{.finish = finish, .roughness = roughness, .view = direction(cosine, 0.4)}; }, roughnesses, finishes, cosines);
 }
 
-auto averaged(const std::vector<std::array<float, 4>>& values, std::size_t repeats) -> std::vector<std::array<double, 4>> {
+template <std::size_t Channels>
+auto averaged(const std::vector<std::array<float, Channels>>& values, std::size_t repeats) {
     return std::views::indices(values.size() / repeats) | std::views::transform([&, repeats](std::size_t group) {
-        return std::ranges::fold_left(std::span{values}.subspan(group * repeats, repeats), std::array<double, 4>{}, [repeats](std::array<double, 4> held, const auto& value) {
-            std::ranges::transform(held, value, held.begin(), [repeats](double sum, float next) { return sum + (double(next) / static_cast<double>(repeats)); });
-            return held;
+        const auto add = [repeats](double sum, float sample) { return sum + double{sample} / static_cast<double>(repeats); };
+        return std::ranges::fold_left(std::span{values}.subspan(group * repeats, repeats), std::array<double, Channels>{}, [&](const auto& held, const auto& value) -> std::array<double, Channels> {
+            std::array<double, Channels> next{};
+            std::ranges::transform(held, value, next.begin(), add);
+            return next;
         });
     }) | std::ranges::to<std::vector>();
 }
 
-auto stacks(std::mt19937& engine, std::size_t count) -> std::vector<shading_surface_properties> {
-    std::uniform_real_distribution<float> unit;
-    const auto draw = [&] { return unit(engine); };
-    const auto between = [&](float low, float high) { return low + (high - low) * draw(); };
-    return std::views::indices(count) | std::views::transform([&](std::size_t) {
+auto stacks(const auto& draw, std::size_t count) -> std::vector<shading_surface_properties> {
+    const auto tint = [&] { return simd_float4{draw(), draw(), draw(), draw()}; };
+    return std::views::indices(count) | std::views::transform([&](std::size_t) -> shading_surface_properties {
         auto at = shading_surface_properties_dielectric;
         at.base = {draw(), draw(), draw(), 1};
-        at.conductor = {draw(), draw(), draw(), draw()};
+        at.conductor = tint();
         at.edge = {.x = draw(), .y = draw(), .z = draw()};
-        at.specular = {draw(), draw(), draw(), draw()};
-        at.roughness = between(0.2F, 1);
+        at.specular = tint();
+        at.roughness = draw(0.2F, 1);
         at.diffuse_roughness = draw();
-        at.ior = between(1, 2.5F);
-        at.anisotropy = {between(-0.6F, 0.6F), between(-0.6F, 0.6F)};
-        at.haze = {draw(), draw(), draw(), draw()};
+        at.ior = draw(1, 2.5F);
+        at.anisotropy = {draw(-0.6F, 0.6F), draw(-0.6F, 0.6F)};
+        at.haze = tint();
         at.haze_roughness = std::lerp(at.roughness, 1.0F, draw());
         at.haze_anisotropy = at.anisotropy;
         at.haze_within = draw();
         at.retroreflection = draw();
-        at.subsurface = {draw(), draw(), draw(), draw()};
-        at.coat = {draw(), draw(), draw(), draw()};
-        at.coat_roughness = between(0.2F, 0.8F);
-        at.coat_ior = between(1.2F, 2);
+        at.subsurface = tint();
+        at.coat = tint();
+        at.coat_roughness = draw(0.2F, 0.8F);
+        at.coat_ior = draw(1.2F, 2);
         at.coat_darkening = draw();
-        at.fuzz = {draw(), draw(), draw(), draw()};
-        at.fuzz_roughness = between(0.2F, 1);
+        at.fuzz = tint();
+        at.fuzz_roughness = draw(0.2F, 1);
         at.film_weight = draw();
         at.film_thickness = draw();
         return at;
@@ -197,33 +186,35 @@ auto exact_reflectance(std::complex<double> index, double cosine) -> double {
     return 0.5 * (std::norm((cosine - axial) / (cosine + axial)) + std::norm((squared * cosine - axial) / (squared * cosine + axial)));
 }
 
-auto surfaces_of(const std::vector<Item>& all) {
-    return all | std::views::transform([](const Item& item) static { return item.finish.surface(item.roughness); }) | std::ranges::to<std::vector>();
-}
+struct Surfaces : graphics::shading::Probes {
+    auto albedo(const auto& surfaces, const auto& views, std::uint32_t repeats, std::uint32_t methods = 1) const {
+        return averaged(probe<std::array<float, 4>>("albedo_probe", MTLSizeMake(repeats, surfaces.size(), methods), surfaces, views), repeats);
+    }
+
+    auto albedo(const std::vector<Item>& all, std::uint32_t repeats, std::uint32_t methods = 1) const {
+        const auto surfaces = all | std::views::transform([](const Item& item) static { return item.finish.surface(item.roughness); }) | std::ranges::to<std::vector>();
+        return albedo(surfaces, all | std::views::transform(&Item::view) | std::ranges::to<std::vector>(), repeats, methods);
+    }
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(graphics::shading::Probes, "A white surface under uniform light returns that light through every layer", "[gpu][shading][reflectance]") {
-    constexpr std::uint32_t repeats = 256;
+TEST_CASE_METHOD(Surfaces, "A white surface under uniform light returns that light through every layer", "[gpu][shading][reflectance]") {
     const auto all = items(std::array{0.05F, 0.3F, 0.6F, 1.0F}, std::array{0.2, 0.5, 0.95});
-    const auto views = all | std::views::transform(&Item::view) | std::ranges::to<std::vector>();
-    const auto result = averaged(probe<std::array<float, 4>>("albedo_probe", all.size() * repeats, surfaces_of(all), views, std::array{repeats, 1U}), repeats);
+    const auto result = albedo(all, 256U);
     std::ranges::for_each(std::views::zip(all, result), [](const auto& entry) static {
-        const auto& [item, albedo] = entry;
+        const auto& [item, reflected] = entry;
         CAPTURE(item.finish.name, item.roughness, item.view.z);
-        std::ranges::for_each(albedo | std::views::take(3), [&](double channel) { CHECK_THAT(channel, WithinAbs(1.0, item.finish.tolerance)); });
+        std::ranges::for_each(reflected | std::views::take(3), [&](double channel) { CHECK_THAT(channel, WithinAbs(1.0, item.finish.tolerance)); });
     });
 }
 
-TEST_CASE_METHOD(graphics::shading::Probes, "Sampling and brute force integrate the same light, and the density of samples sums to one", "[gpu][shading][reflectance]") {
-    constexpr std::uint32_t repeats = 1024;
+TEST_CASE_METHOD(Surfaces, "Sampling and brute force integrate the same light, and the density of samples sums to one", "[gpu][shading][reflectance]") {
     constexpr auto narrow = [](const Item& item) static { return item.finish.transmission > 0 && item.finish.coat > 0; };
     auto all = items(std::array{0.5F, 1.0F}, std::array{0.4, 0.9});
     std::erase_if(all, narrow);
     std::ranges::for_each(all, [](Item& item) static { item.finish.coat_roughness = item.roughness; });
-    const auto views = all | std::views::transform(&Item::view) | std::ranges::to<std::vector>();
-    constexpr std::uint32_t methods = 2;
-    const auto result = averaged(probe<std::array<float, 4>>("albedo_probe", methods * all.size() * repeats, surfaces_of(all), views, std::array{repeats, methods}), repeats);
+    const auto result = albedo(all, 1024U, 2U);
     const auto sampled = std::span{result}.first(all.size());
     const auto uniform = std::span{result}.last(all.size());
     std::ranges::for_each(std::views::zip(all, sampled, uniform), [](const auto& entry) static {
@@ -234,25 +225,23 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Sampling and brute force integrate 
     });
 }
 
-TEST_CASE_METHOD(graphics::shading::Probes, "Random stacks reflect the same light with view and lamp exchanged and never more than arrives", "[native][gpu][shading][reflectance]") {
+TEST_CASE_METHOD(Surfaces, "Random stacks reflect the same light with view and lamp exchanged and never more than arrives", "[native][gpu][shading][reflectance]") {
     constexpr std::size_t count = 512;
-    constexpr std::uint32_t repeats = 64;
     std::mt19937 engine{7};
-    const auto surfaces = stacks(engine, count);
     std::uniform_real_distribution<float> unit;
-    const auto between = [&](float low, float high) { return low + (high - low) * unit(engine); };
+    const auto draw = [&](float low = 0, float high = 1) { return low + (high - low) * unit(engine); };
+    const auto surfaces = stacks(draw, count);
     const auto headings = [&] {
-        return std::views::indices(count) | std::views::transform([&](std::size_t) { return direction(double(between(0.1F, 1)), double(between(0, 6))); }) | std::ranges::to<std::vector>();
+        return std::views::indices(count) | std::views::transform([&](std::size_t) { return direction(double(draw(0.1F, 1)), double(draw(0, 6))); }) | std::ranges::to<std::vector>();
     };
     const auto views = headings();
     const auto lights = headings();
-    const auto exchanged = probe<std::array<float, 4>>("reciprocity_probe", 2U * count, surfaces, views, lights);
+    const auto exchanged = probe<std::array<float, 4>>("reciprocity_probe", MTLSizeMake(2, count, 1), surfaces, views, lights);
     std::ranges::for_each(std::views::indices(count), [&](std::size_t item) {
         CHECK(std::ranges::min(exchanged[2U * item]) >= 0);
         CHECK_THAT(exchanged[2U * item], Catch::Matchers::RangeEquals(exchanged[(2U * item) + 1U], test::Tolerance{0, 2e-3}));
     });
-    const auto albedo = averaged(probe<std::array<float, 4>>("albedo_probe", count * repeats, surfaces, views, std::array{repeats, 1U}), repeats);
-    std::ranges::for_each(albedo, [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
+    std::ranges::for_each(albedo(surfaces, views, 64U), [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
 }
 
 TEST_CASE_METHOD(
@@ -276,9 +265,11 @@ TEST_CASE_METHOD(
     };
     const auto surfaces = strikes | std::views::transform(struck) | std::ranges::to<std::vector>();
     const auto views = strikes | std::views::transform([](const Strike& at) static { return direction(std::cos(at.angle * degree), 0); }) | std::ranges::to<std::vector>();
-    const auto lamps =
-        strikes | std::views::transform([](const Strike& at) static { return small_lamp(direction(std::cos((at.angle - at.inside) * degree), std::numbers::pi)); }) | std::ranges::to<std::vector>();
-    const auto result = probe<std::array<float, 2>>("lamp_probe", views.size() * repeats, surfaces, views, lamps, std::array{repeats});
+    const auto lamps = strikes | std::views::transform([](const Strike& at) static {
+        const auto toward = direction(std::cos((at.angle - at.inside) * degree), std::numbers::pi);
+        return shading_light{.shape = shading_light_shape_distant, .center = {.x = toward.x, .y = toward.y, .z = toward.z}, .angular_radius = 0.04F, .radiance = {.x = 1, .y = 1, .z = 1}};
+    }) | std::ranges::to<std::vector>();
+    const auto result = probe<std::array<float, 2>>("lamp_probe", MTLSizeMake(repeats, strikes.size(), 1), surfaces, views, lamps);
     std::ranges::for_each(std::views::indices(views.size()), [&](std::size_t item) {
         const auto drawn = std::span{result}.subspan(item * repeats, repeats);
         CAPTURE(strikes[item].metal, strikes[item].roughness, strikes[item].brushed, strikes[item].coat, strikes[item].angle, strikes[item].inside);
@@ -306,7 +297,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A metal under a clear coat mirrors 
                           | std::ranges::to<std::vector>();
     const auto views = divides | std::views::transform([](const Divide& at) static { return direction(std::cos(at.angle * degree), 0); }) | std::ranges::to<std::vector>();
     const auto sides = divides | std::views::transform([](const Divide& at) static { return direction(-std::sin(at.middle * degree), std::numbers::pi); }) | std::ranges::to<std::vector>();
-    const auto seen = probe<std::array<float, 2>>("divided_probe", divides.size() * repeats, surfaces, views, sides, std::array{repeats});
+    const auto seen = probe<std::array<float, 2>>("divided_probe", MTLSizeMake(repeats, divides.size(), 1), surfaces, views, sides);
     std::ranges::for_each(std::views::indices(divides.size()), [&](std::size_t item) {
         const auto drawn = std::span{seen}.subspan(item * repeats, repeats);
         CAPTURE(divides[item].roughness, divides[item].angle);
@@ -328,24 +319,18 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Gloss lacquer mirrors the bars of a
         return std::array{passed, passed, passed, 1.0F};
     }) | std::ranges::to<std::vector>();
     const auto view = direction(std::cos(30 * degree), 0);
+    const float middle = 0.5F * half;
     const auto window = [&](float shift) {
         return shading_light{
             .shape = shading_light_shape_rectangle,
-            .center = {.x = -distance * view.x, .y = shift, .z = distance * view.z},
+            .center = {.x = -distance * view.x + middle * view.z, .y = shift, .z = distance * view.z + middle * view.x},
             .across = {.x = 0, .y = half, .z = 0},
             .up = {.x = half * view.z, .y = 0, .z = half * view.x},
             .radiance = {.x = 1, .y = 1, .z = 1}
         };
     };
-    const float middle = 0.5F * half;
-    const auto raised = [&](shading_light held) {
-        held.center.x += middle * view.z;
-        held.center.z += middle * view.x;
-        return held;
-    };
-    const std::array windows{raised(window(0)), raised(window(middle))};
-    const auto seen =
-        texture_probe<std::array<float, 2>>("window_probe", windows.size() * repeats, MTLSizeMake(side, side, 1), panes, std::array{lacquer}, std::array{view}, windows, std::array{repeats});
+    const std::array windows{window(0), window(middle)};
+    const auto seen = texture_probe<std::array<float, 2>>("window_probe", MTLSizeMake(repeats, windows.size(), 1), MTLSizeMake(side, side, 1), panes, std::array{lacquer}, std::array{view}, windows);
     const auto on_bar = std::span{seen}.first(repeats);
     const auto on_pane = std::span{seen}.last(repeats);
     CHECK(on_bar.front()[0] < 0.5F * on_pane.front()[0]);
@@ -362,22 +347,17 @@ TEST_CASE_METHOD(
     const float bent = view.x / glass.ior;
     const float band = thickness * bent / std::sqrt(1 - (bent * bent));
     const float shallow = thickness / 6;
-    const std::array fissures{
-        Fissure{.distance = 0.95F * band, .depth = through, .side = 1, .followed = 0, .mirrors = true},
-        Fissure{.distance = 1.05F * band, .depth = through, .side = 1, .followed = 0, .mirrors = false},
-        Fissure{.distance = 0.15F * band, .depth = shallow, .side = 1, .followed = 0, .mirrors = true},
-        Fissure{.distance = 0.2F * band, .depth = shallow, .side = 1, .followed = 0, .mirrors = false},
-        Fissure{.distance = 0.95F * band, .depth = shallow, .side = -1, .followed = 0, .mirrors = true},
-        Fissure{.distance = 0.75F * band, .depth = shallow, .side = -1, .followed = 0, .mirrors = false},
-        Fissure{.distance = 0.95F * band, .depth = through, .side = 1, .followed = 1, .mirrors = true},
-        Fissure{.distance = 1.05F * band, .depth = through, .side = 1, .followed = 1, .mirrors = false}
+    const auto pair = [band](float mirrored, float direct, float depth, float side, float followed = 0) {
+        return std::array{std::array{mirrored * band, depth, side, followed}, std::array{direct * band, depth, side, followed}};
     };
-    const auto walls = fissures | std::views::transform([](const Fissure& at) static { return packed_float4{at.distance, at.depth, at.side, at.followed}; }) | std::ranges::to<std::vector>();
-    const auto seen = probe<std::array<float, 2>>("wall_probe", walls.size(), std::array{glass}, walls, std::array{view});
-    std::ranges::for_each(std::views::zip(fissures, seen), [](const auto& row) static {
-        const auto& [fissure, light] = row;
-        CAPTURE(fissure.distance, fissure.depth, fissure.side, fissure.followed, light);
-        CHECK(light[fissure.mirrors ? 1 : 0] > 100 * light[fissure.mirrors ? 0 : 1]);
+    const std::array fissures{pair(0.95F, 1.05F, through, 1), pair(0.15F, 0.2F, shallow, 1), pair(0.95F, 0.75F, shallow, -1), pair(0.95F, 1.05F, through, 1, 1)};
+    const auto walls = fissures | std::views::join | std::ranges::to<std::vector>();
+    const auto seen = probe<std::array<float, 2>>("wall_probe", walls, std::array{glass}, std::array{view});
+    std::ranges::for_each(std::views::zip(std::views::indices(walls.size()), walls, seen), [](const auto& row) static {
+        const auto& [index, wall, light] = row;
+        const auto [distance, depth, side, followed] = wall;
+        CAPTURE(distance, depth, side, followed, light);
+        CHECK(light[1U - index % 2U] > 100 * light[index % 2U]);
     });
 }
 
@@ -400,7 +380,7 @@ TEST_CASE_METHOD(
     const std::array footprints{footprint(1, 1, 0), footprint(1, 1.2, 0.4), footprint(1, 2, 0.7), footprint(1, 3, 2.5), footprint(1, 1, 0)};
     constexpr std::array shares{0.0F, 0.0F, 0.0F, 0.0F, 0.25F};
     const packed_float4 crowds{crowd(fine), crowd(coarse), static_cast<float>(flake_roughness), static_cast<float>(surface_roughness)};
-    const auto drawn = probe<float>("glint_probe", footprints.size() * repeats, footprints, shares, std::array{crowds}, std::array{repeats});
+    const auto drawn = probe<float>("glint_probe", MTLSizeMake(repeats, footprints.size(), 1), footprints, shares, std::array{crowds});
     std::ranges::for_each(std::views::indices(footprints.size()), [&](std::size_t item) {
         CAPTURE(item);
         const auto row = std::span{drawn}.subspan(item * repeats, repeats);
@@ -422,14 +402,12 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A fiber that absorbs nothing return
             std::array{0.3F, 0.8F},
             std::array{0.0F, 0.05F});
     constexpr std::array strikes{packed_float2{0, 0}, packed_float2{0.5F, 0.6F}, packed_float2{-0.4F, -0.9F}};
-    const auto struck = graphics::shading::crossed([](const shading_surface_fiber& fiber, packed_float2) static { return fiber; }, fibers, strikes);
-    const auto places = graphics::shading::crossed([](const shading_surface_fiber&, packed_float2 strike) static { return strike; }, fibers, strikes);
-    const auto drawn = probe<std::array<float, 2>>("fiber_probe", struck.size() * repeats, struck, places, std::array{repeats});
-    std::ranges::for_each(std::views::indices(struck.size()), [&](std::size_t item) {
-        const auto [light, density] = std::ranges::fold_left(std::span{drawn}.subspan(item * repeats, repeats),
-            std::array<double, 2>{},
-            [](std::array<double, 2> held, const std::array<float, 2>& next) static { return std::array{held[0] + (double(next[0]) / repeats), held[1] + (double(next[1]) / repeats)}; });
-        CAPTURE(struck[item].roughness, struck[item].spread, struck[item].tilt, places[item].x, places[item].y);
+    const auto [struck, places] = graphics::shading::pairs(fibers, strikes);
+    const auto means = averaged(probe<std::array<float, 2>>("fiber_probe", MTLSizeMake(repeats, struck.size(), 1), struck, places), repeats);
+    std::ranges::for_each(std::views::zip(struck, places, means), [](const auto& row) static {
+        const auto& [fiber, place, mean] = row;
+        const auto [light, density] = mean;
+        CAPTURE(fiber.roughness, fiber.spread, fiber.tilt, place.x, place.y);
         CHECK_THAT(light, WithinAbs(1, 0.04));
         CHECK_THAT(density, WithinAbs(1, 0.04));
     });
@@ -440,9 +418,8 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A conductor built from its measured
         packed_float4{1.09F, 6.57F, 0, 0}, packed_float4{0.16F, 3.47F, 0, 0}, packed_float4{0.90F, 2.58F, 0, 0}, packed_float4{2.88F, 3.05F, 0, 0}, packed_float4{3.16F, 3.30F, 0, 0}
     };
     constexpr std::array cosines{1.0F, 0.7F, 0.4F, 1.0F / 7.0F};
-    const auto indices = graphics::shading::crossed([](packed_float4 index, float) static { return index; }, measured, cosines);
-    const auto angles = graphics::shading::crossed([](packed_float4, float cosine) static { return cosine; }, measured, cosines);
-    const auto result = probe<std::array<float, 4>>("conductor_probe", indices.size(), indices, angles);
+    const auto [indices, angles] = graphics::shading::pairs(measured, cosines);
+    const auto result = probe<std::array<float, 4>>("conductor_probe", indices, angles);
     std::ranges::for_each(std::views::zip(indices, angles, result), [](const auto& entry) static {
         const auto& [index, cosine, actual] = entry;
         CAPTURE(index.x, index.y, cosine);

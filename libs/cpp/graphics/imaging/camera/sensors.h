@@ -18,6 +18,10 @@ extern "C" {
 #endif
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { imaging_sensor_radius = 2 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_role : uint32_t {

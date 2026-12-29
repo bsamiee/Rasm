@@ -156,7 +156,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         };
         const auto [eaten, interior] = fold(Steps<field_rows_limit>(pits.count), Crust{}, [&](const uint i, const Crust& before) __attribute__((always_inline)) -> Crust {
             const material_marks grade = pits.first[i];
-            const Impression fresh = grade.landed(held.stock);
+            const Impression fresh = grade.landed(held.stock, 0.0F, Even_content{}, 1.0F, 0.0F);
             const float pressed = metal::saturate(fresh.pressed.value);
             const auto remaining = [&] {
                 const float width = grade.size * metal::exp2(-grade.stretch);
@@ -169,18 +169,18 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
                         const float high = metal::fdim(1.0F, inset);
                         const float low = metal::fdim(least, inset);
                         const float span = metal::saturate(safe_div(high, 1.0F - least, 1.0F));
-                        return span * (high * high + high * low + low * low) / (1.0F + least + least * least);
+                        return span * (high * high + high * low + low * low);
                     };
                     const float2 areas = fold(Steps<material_mark_halvings>(grade.halvings), float2(inside(margin), 1.0F), [&](const uint level, const float2 sum) {
-                        const float scale = float(level + 1U);
-                        return sum + metal::powr(grade.abundance, scale) * float2(inside(margin * metal::exp2(scale)), 1.0F);
+                        return sum + metal::powr(grade.abundance, float(level + 1U)) * float2(inside(metal::ldexp(margin, int(level + 1U))), 1.0F);
                     });
-                    return areas.x <= 0.0F ? 0.0F : pressed < 1.0F ? -expm1(log1p(-pressed) * (areas.x / areas.y)) : 1.0F;
+                    const float norm = areas.y * (1.0F + least + least * least);
+                    return areas.x <= 0.0F ? 0.0F : pressed < 1.0F ? -expm1(log1p(-pressed) * (areas.x / norm)) : 1.0F;
                 };
                 return seen < 1.0F ? metal::mix(distant(), near, seen) : near;
             };
             const float core = halo > 0.0F && pressed > 0.0F ? remaining() : pressed;
-            return {before.marks.joined(fresh, grade.ridge), before.interior + (1.0F - before.interior) * core};
+            return {before.marks.joined(fresh, grade.ridge), metal::mix(before.interior, 1.0F, core)};
         });
         const Dual<2> mask = screen(held);
         const Dual<2> open = mask * (pits.count > 0U ? eaten.pressed : Dual<2>(1.0F));
@@ -189,15 +189,17 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const Layer_loss lost = loss.lost(held);
         const float gone = lost.share.value;
         const float bitten = pits.count > 0U ? metal::saturate(safe_div(eaten.pressed.value - interior, eaten.pressed.value)) : lost.beside(halo).value;
-        const auto matter = [&](const material_constituent made) __attribute__((always_inline)) {
+        const auto matter = [&](const material_constituent& made) __attribute__((always_inline)) {
             return with<&shading_surface_properties::fluorescence>(made.surface(held.surface), held.surface.fluorescence * float4(float3(1.0F), depth));
         };
         const auto painted = [&]() __attribute__((always_inline)) {
-            const auto aged = spoiled.stated() ? phase_mixed(matter(body), matter(spoiled), bitten) : matter(body);
+            const auto base = matter(body);
+            const auto aged = spoiled.stated() && bitten > 0.0F ? phase_mixed(base, matter(spoiled), bitten) : base;
             const auto sulfide = with<&material_tarnish::thickness>(tarnish, tarnish.thickness * metal::mix(veil, 1.0F, bitten));
             const auto reached = with<&Surface_surroundings::worn>(held.surroundings, held.surroundings.worn * (1.0F - depth));
             const auto sound = body.metalness > 0.0F ? sulfide.over(held.with<&Surface_state::surface, &Surface_state::surroundings>(aged, reached), 0.0F).surface : aged;
-            return behind_glass(held, depth, phase_mixed(sound, matter(backing), gone), area * share, gone > 0.5F ? material_glass_constituent_backing : material_glass_constituent_coating)
+            const auto repaired = gone > 0.0F ? phase_mixed(sound, matter(backing), gone) : sound;
+            return behind_glass(held, depth, repaired, area * share, gone > 0.5F ? material_glass_constituent_backing : material_glass_constituent_coating)
                 .with<&Surface_state::oxide>(metal::max(held.oxide, bitten * area.value))
                 .raised(area * (1.0F - lost.share) * (thickness * micrometer * (1.0F - depth)));
         };
@@ -240,44 +242,47 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
     const auto leaded = [&]() __attribute__((always_inline)) {
         const float core = 0.5F * heart;
         const Dual<2> beside = core - held.edge;
-        const Dual<2> crossing = length(core - held.corner.across.field(), core - held.corner.along.field());
-        const Dual<2> soldered = blob > 0.0F ? shape_coverage(crossing - blob) * held.corner.visibility : Dual<2>();
-        const Dual<2> risen = blob > 0.0F ? mound<2>(crossing, 0.6F * blob, held.site.footprint()) * (swell * held.corner.visibility) : Dual<2>();
-        const bool strapped = unit_draws(held.unit.own.element, seed, 1U).x < mended;
+        const Dual<2> crossing = blob > 0.0F ? length(core - held.corner.across.field(), core - held.corner.along.field()) : Dual<2>(INFINITY);
+        const Dual<2> blob_edge = crossing - blob;
+        const Dual<2> soldered = blob > 0.0F ? shape_coverage(blob_edge) * held.corner.visibility : Dual<2>();
+        const Dual<2> risen = blob > 0.0F && swell != 0.0F ? mound<2>(crossing, 0.6F * blob, held.site.footprint()) * (swell * held.corner.visibility) : Dual<2>();
+        const bool strapped = mended > 0.0F && unit_draws(held.unit.own.element, seed, 1U).x < mended;
         const Dual<2> away = strapped ? min(beside, held.pieces.crack.distance.field()) : beside;
+        const Dual<2> edge = away - 0.5F * width;
 
         const auto bulged = [&](const Surface_location& at) { return sag(at, branch(seed, 2U)); };
         const Dual<2> bulge = sag.active() ? bulged(held.site) : Dual<2>();
-        const Surface_piece piece = held.unit.piece(held.edge);
+        const Surface_piece piece = sag.active() ? held.unit.piece(held.edge) : Surface_piece{};
         const auto leaned = [&]() -> Dual<2> {
             const float2 middle(piece.middle);
             const Dual<2> seat = bulged(held.site.shifted(held.site.dx * middle.x + held.site.dy * middle.y));
             return {seat.value - metal::dot(seat.slope, middle), seat.slope};
         };
-        const Surface_state glass = held.raised(sag.active() && piece.shaped() ? leaned() : bulge);
-        const Dual<2> brushed = smear > 0.0F ? shape_coverage(away - 0.5F * width - smear) : Dual<2>();
+        const Surface_state glass = held.raised(piece.shaped() ? leaned() : bulge);
+        const Dual<2> brushed = smear > 0.0F ? shape_coverage(edge - smear) : Dual<2>();
         const Surface_state cemented = glass.replaced(cement.surface(held.surface), brushed, material_glass_constituent_filler).raised(brushed * fillet);
 
         const Dual<2> top = held.bed + crowned(fullness, true)(away * (2.0F / width)) * crown + risen + bulge;
         const Surface_state cast = held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::part, &Surface_state::pieces>(held.site, 0U, 0U, Surface_pieces{});
         const Surface_state leaf = cast.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::constituent>(
             phase_mixed(metal.surface(), solder.surface(), soldered.value), top, top, soldered.value > 0.5F ? uint(material_glass_constituent_solder) : uint(material_glass_constituent_came));
-        return covered(cemented, leaf, shape_coverage(blob > 0.0F ? min(away - 0.5F * width, crossing - blob) : away - 0.5F * width))
-            .with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, 0.0F);
+        return covered(cemented, leaf, shape_coverage(min(edge, blob_edge))).with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, 0.0F);
     };
     return width > 0.0F && metal::isfinite(held.bed.value) ? by_reference(leaded) : held;
 }
 
 [[gnu::always_inline]] inline auto material_spacer::operator()(const Surface_state held) const -> Surface_state {
     const auto barred = [&]() __attribute__((always_inline)) {
-        const auto& within = held.unit.within;
-        const float2 left = float3(held.unit.half_extent).xy - metal::abs(within.point.xy);
-        const Dual<2> along = plane_axis(within, left.x < left.y ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F));
         const Dual<2> from_bar = held.edge + inset;
         const Dual<2> under_bar = unit_coverage(from_bar) * unit_coverage(-(from_bar + width));
         const Dual<2> under_seal = unit_coverage(-from_bar) * unit_coverage(held.edge);
-        const Dual<2> breathing =
-            perforation > 0.0F && hole > 0.0F ? shape_coverage(length(from_bar + 0.5F * width, along - metal::rint(along.value / perforation) * perforation) - 0.5F * hole) : Dual<2>();
+        const auto perforated = [&] {
+            const auto& within = held.unit.within;
+            const float2 left = float3(held.unit.half_extent).xy - metal::abs(within.point.xy);
+            const Dual<2> along = plane_axis(within, left.x < left.y ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F));
+            return shape_coverage(length(from_bar + 0.5F * width, along - metal::rint(along.value / perforation) * perforation) - 0.5F * hole);
+        };
+        const Dual<2> breathing = perforation > 0.0F && hole > 0.0F ? perforated() : Dual<2>();
         return held.replaced(seal.surface(held.surface), under_seal, material_glass_constituent_seal)
             .replaced(phase_mixed(bar.surface(held.surface), beneath(held.surface, float3(0.0F)), breathing.value), under_bar, material_glass_constituent_spacer)
             .raised((under_bar + under_seal) * rise);

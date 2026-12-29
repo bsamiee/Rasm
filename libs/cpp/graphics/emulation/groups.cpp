@@ -8,7 +8,9 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
+#include <latch>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -59,7 +61,7 @@ public:
     Group(const std::uint32_t most, const std::uint32_t lanes)
         : lanes_(most), width_(std::clamp(lanes, 1U, most_lanes)) {}
 
-    auto placed(const std::uint32_t index) -> std::span<Lane> { return index < count_ ? std::span{lanes_}.subspan(index, 1UZ) : std::span<Lane>{}; }
+    auto placed(const std::uint32_t index) -> std::optional<Lane&> { return data::outcomes::at(std::span{lanes_}.first(count_), index); }
 
     auto whole() const -> bool { return whole_; }
 
@@ -78,7 +80,8 @@ public:
                 .lanes = std::min(width_, count - (simdgroup * width_)),
             };
         });
-        memory_.clear();
+        std::erase_if(memory_, [](const auto& entry) static { return entry.second.empty(); });
+        std::ranges::for_each(memory_ | std::views::values, [](auto& blocks) static { blocks.clear(); });
     }
 
     auto meet(Lane& own, const Meeting& at) -> void {
@@ -97,9 +100,11 @@ public:
         settle(own);
     }
 
-    auto memory(std::uintptr_t key, std::size_t size) -> std::span<graphics::emulation::Block> {
+    auto memory(std::uintptr_t key, std::size_t size) [[clang::lifetimebound]] -> std::span<graphics::emulation::Block> {
         const std::scoped_lock held{guard_};
-        return memory_.try_emplace(key, graphics::emulation::Block::count(size)).first->second;
+        auto& blocks = memory_[key];
+        blocks.resize(graphics::emulation::Block::count(size));
+        return blocks;
     }
 
 private:
@@ -168,16 +173,58 @@ constinit thread_local Seat Seat::seat{};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <std::predicate Step>
-auto exhausted(Step step) -> void {
-    while (std::invoke(step)) {
+template <std::invocable Take, std::invocable<std::uint64_t> Work>
+auto consume(const Take& take, const Work& work) -> void {
+    while (const auto index = std::invoke(take)) {
+        std::invoke(work, *index);
     }
 }
 
+template <typename Work, typename... Args>
+auto completed(const Work& work, const Args&... args) noexcept -> bool try {
+    return std::invoke(work, args...);
+} catch (const std::exception&) {
+    return false;
+}
+
+template <typename Work, std::invocable<bool> Caller>
+auto assisted(std::uint32_t count, const Work& work, Caller caller) {
+    std::vector<std::jthread> threads;
+    const bool launched = completed([&] {
+        threads.reserve(count - 1U);
+        std::ranges::for_each(std::views::iota(1U, count), [&](std::uint32_t index) { threads.emplace_back(std::cref(work), index); });
+        return true;
+    });
+    return std::invoke(std::move(caller), launched);
+}
+
 template <typename Work>
-auto together(const std::uint32_t count, const Work& work) -> void {
-    const auto helpers = std::views::iota(1U, count) | std::views::transform([&work](const std::uint32_t index) { return std::jthread{std::cref(work), index}; }) | std::ranges::to<std::vector>();
-    work(0U);
+auto together(std::uint32_t count, const Work& work) -> bool {
+    std::latch ready{1};
+    std::optional<const Work&> scheduled;
+    const auto member = [&](std::uint32_t index) {
+        ready.wait();
+        std::ranges::for_each(scheduled, [index](const Work& run) { run(index); });
+    };
+    return assisted(count, member, [&](bool launched) {
+        scheduled = launched ? std::optional<const Work&>{work} : std::nullopt;
+        ready.count_down();
+        member(0U);
+        return launched;
+    });
+}
+
+template <typename Work>
+auto distribute(std::uint64_t count, std::uint32_t width, std::uint32_t workers, const Work& work) -> void {
+    std::atomic<std::uint64_t> next{0U};
+    const auto take = [&] noexcept -> std::optional<std::uint64_t> {
+        const auto at = next.fetch_add(1U, std::memory_order_relaxed);
+        return at < count ? std::optional{at} : std::nullopt;
+    };
+    const auto wanted = std::max(workers != 0U ? workers : std::thread::hardware_concurrency(), 1U);
+    const auto teams = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(count, 1U, 1U + (wanted - 1U) / width));
+    const auto run = [&](std::uint32_t) { work(take); };
+    assisted(teams, run, [&](bool) { run(0U); });
 }
 
 }
@@ -206,52 +253,54 @@ auto emulation_group_memory(const void* const key, const std::size_t size) noexc
 
 auto emulation_lane_absent(const char*, std::uint32_t) noexcept -> void { __builtin_verbose_trap("Metal emulation", "A kernel reading another lane must run in a threadgroup"); }
 
-auto emulation_rows_dispatch(const std::uint32_t count, const std::uint32_t workers, void (*const form)(const void* kernel, std::uint32_t row), const void* const kernel) noexcept -> void {
-    std::atomic<std::uint32_t> next{0U};
-    const auto wanted = workers > 0U ? workers : std::thread::hardware_concurrency();
-    together(std::clamp(wanted, 1U, std::max(count, 1U)), [&](std::uint32_t) {
-        exhausted([&] {
-            const auto row = next.fetch_add(1U, std::memory_order_relaxed);
-            const auto draw = [&] {
-                form(kernel, row);
-                return true;
-            };
-            return row < count && draw();
-        });
+auto emulation_rows_dispatch(const std::uint32_t rows,
+    const std::uint32_t layers,
+    const std::uint32_t workers,
+    void (*const form)(const void* kernel, std::uint32_t row, std::uint32_t layer),
+    const void* const kernel) noexcept -> void {
+    distribute(std::uint64_t{rows} * layers, 1U, workers, [&](const auto& take) {
+        consume(take, [&](std::uint64_t at) { form(kernel, static_cast<std::uint32_t>(at % rows), static_cast<std::uint32_t>(at / rows)); });
     });
 }
 
-auto emulation_groups_dispatch(const std::uint32_t groups,
+auto emulation_groups_dispatch(const std::uint64_t groups,
     const std::uint32_t most,
     const std::uint32_t lanes,
     const std::uint32_t workers,
-    std::uint32_t (*const counted)(const void* kernel, std::uint32_t group),
-    void (*const form)(const void* kernel, std::uint32_t group, std::uint32_t index),
-    const void* const kernel) noexcept -> bool {
-    std::atomic<std::uint32_t> next{0U};
-    std::atomic<std::uint32_t> parted{0U};
-    const auto team = [&](std::uint32_t) {
+    std::uint32_t (*const counted)(const void* kernel, std::uint64_t group),
+    void (*const form)(const void* kernel, std::uint64_t group, std::uint32_t index),
+    const void* const kernel) noexcept -> emulation_dispatch {
+    std::atomic<std::uint32_t> started{};
+    std::atomic<std::uint32_t> parted{};
+    const auto team = [&](const auto& next) {
         Group group{most, lanes};
-        std::uint32_t chosen = 0U;
+        std::optional<std::uint64_t> chosen;
         const auto take = [&] noexcept {
-            chosen = next.fetch_add(1U, std::memory_order_relaxed);
-            group.open(chosen < groups ? counted(kernel, chosen) : 0U);
+            chosen = next();
+            group.open(chosen ? counted(kernel, *chosen) : 0U);
         };
         std::barrier<std::remove_const_t<decltype(take)>> start{static_cast<std::ptrdiff_t>(most), take};
+        const auto wait = [&] {
+            start.arrive_and_wait();
+            return chosen;
+        };
         const auto member = [&](const std::uint32_t index) {
-            exhausted([&] {
-                start.arrive_and_wait();
+            consume(wait, [&](std::uint64_t at) {
                 std::ranges::for_each(group.placed(index), [&](Lane& lane) {
-                    Seat{.group = &group, .lane = &lane}.run([&] { form(kernel, chosen, index); });
+                    Seat{.group = &group, .lane = &lane}.run([&] { form(kernel, at, index); });
                     group.leave(lane);
                 });
-                return chosen < groups;
             });
         };
-        together(most, member);
-        parted.fetch_add(group.whole() ? 0U : 1U, std::memory_order_relaxed);
+        const bool ran = together(most, member);
+        parted.fetch_add(!group.whole(), std::memory_order_relaxed);
+        return ran;
     };
-    const auto wanted = workers > 0U ? workers : std::thread::hardware_concurrency();
-    together(std::clamp((wanted + most - 1U) / most, 1U, std::max(groups, 1U)), team);
-    return parted.load(std::memory_order_relaxed) == 0U;
+    const auto dispatch = [&] {
+        distribute(groups, most, workers, [&](const auto& next) { started.fetch_add(completed(team, next), std::memory_order_relaxed); });
+        return started.load(std::memory_order_relaxed) == 0U  ? emulation_dispatch_unavailable
+               : parted.load(std::memory_order_relaxed) != 0U ? emulation_dispatch_divergent
+                                                              : emulation_dispatch_complete;
+    };
+    return groups == 0U ? emulation_dispatch_complete : most == 0U ? emulation_dispatch_unavailable : dispatch();
 }

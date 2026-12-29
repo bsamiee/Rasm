@@ -1,5 +1,7 @@
 #pragma once
 
+enum { shading_gamma_terms = 64U };
+
 #ifdef __METAL_VERSION__
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -30,7 +32,8 @@ struct Quadratic_roots {
 template <typename T>
 static inline auto exprel(const T x, const T exponential) -> T {
     const T near = 1.0F + x * (0.5F + x * (1.0F / 6.0F + x * (1.0F / 24.0F + x * (1.0F / 120.0F + x * (1.0F / 720.0F + x * (1.0F / 5040.0F + x * (1.0F / 40320.0F)))))));
-    return metal::select((exponential - 1.0F) / x, near, metal::abs(x) < 0.5F);
+    const auto close = metal::abs(x) < 0.5F;
+    return metal::select((exponential - 1.0F) / metal::select(x, T(1.0F), close), near, close);
 }
 
 template <typename T>
@@ -53,7 +56,8 @@ static inline auto log1p(const T x) -> T {
 #pragma METAL fp math_mode(safe)
     const T sum = 1.0F + x;
     const T added = sum - 1.0F;
-    return metal::select(metal::log(sum) * (x / added), x, added == 0.0F);
+    const auto rounded = added == 0.0F || x == INFINITY;
+    return metal::select(metal::log(sum) * (x / metal::select(added, T(1.0F), rounded)), x, rounded);
 }
 
 static inline auto inverse_box_cox(const float value, const float power) -> float { return metal::exp(power == 0.0F ? value : log1p(power * value) / power); }
@@ -219,13 +223,11 @@ static inline auto poisson_reach(const float mean, const float tail) -> float {
     return 2.0F / 3.0F * folds + metal::sqrt(2.0F * folds * mean);
 }
 
-constexpr constant uint gamma_terms = 64U;
-
 [[gnu::noinline]] static inline auto gamma_tails(const float shape, const float value) -> float2 {
     const float x = metal::clamp(value, 0.0F, FLT_MAX);
     const auto series = [&] {
         constexpr uint together = 4U;
-        const Steps<gamma_terms / together> steps(1.0F + (1.0F + poisson_reach(x, FLT_EPSILON)) / float(together));
+        const Steps<shading_gamma_terms / together> steps(1.0F + (1.0F + poisson_reach(x, FLT_EPSILON)) / float(together));
         return fold(steps, 1.0F, [&](const uint index, const float held) {
             const float last = shape + float(together * (steps.count - index));
             return unrolled<0, int(together)>(held, [&](const int term, const float sum) { return 1.0F + sum * x / (last - float(term)); });
@@ -248,9 +250,9 @@ constexpr constant uint gamma_terms = 64U;
     const auto peaked = [&] {
         const float ninth = 1.0F / (9.0F * shape);
         const float standard = (metal::powr(x / shape, 1.0F / 3.0F) - 1.0F + ninth) / metal::sqrt(ninth);
-        return float2(normal_survival(-standard), normal_survival(standard));
+        return normal_survival(float2(-standard, standard));
     };
-    return metal::saturate(shape < float(gamma_terms) ? summed() : peaked());
+    return metal::saturate(shape < float(shading_gamma_terms) ? summed() : peaked());
 }
 
 [[gnu::noinline]] static inline auto gamma_quantile(const float shape, const float tail) -> float {
@@ -260,16 +262,18 @@ constexpr constant uint gamma_terms = 64U;
         const float root = 1.0F - ninth - normal_quantile(tail) * metal::sqrt(ninth);
         return shape * metal::max(root * root * root, FLT_EPSILON);
     };
-    const float whole = log_gamma(shape + 1.0F);
-    const auto shallow = [&] {
-        const float lift = metal::exp((metal::log(below) + whole) / shape) / (shape + 1.0F);
-        return lift * (shape + 1.0F) * (1.0F + lift * (1.0F + 0.5F * lift * (3.0F * shape + 5.0F) / (shape + 2.0F)));
-    };
-    const auto deep = [&] {
-        const float decay = metal::log(shape / tail) - whole;
-        return decay - (1.0F - shape) * metal::log(metal::max(decay + 1.0F - shape, FLT_EPSILON));
-    };
-    const auto refined = [&](const float held) {
+    const auto refined = [&] {
+        const float whole = log_gamma(shape + 1.0F);
+        const auto shallow = [&] {
+            const float lift = metal::exp((metal::log(below) + whole) / shape) / (shape + 1.0F);
+            return lift * (shape + 1.0F) * (1.0F + lift * (1.0F + 0.5F * lift * (3.0F * shape + 5.0F) / (shape + 2.0F)));
+        };
+        const auto deep = [&] {
+            const float decay = metal::log(shape / tail) - whole;
+            return decay - (1.0F - shape) * metal::log(metal::max(decay + 1.0F - shape, FLT_EPSILON));
+        };
+        const bool central = shape > 1.0F && (below > 0.1F || shape > 4.0F);
+        const float held = central ? peaked() : shape > 1.0F || metal::log(tail / shape) + whole > metal::log(0.35F) ? shallow() : deep();
         const float x = metal::max(held, FLT_MIN);
         const float2 tails = metal::max(gamma_tails(shape, x), FLT_MIN);
         const float rate = shape * poisson_mass(shape, x);
@@ -278,8 +282,7 @@ constexpr constant uint gamma_terms = 64U;
         const float2 step = missed / metal::max(1.0F + 0.5F * missed * float2(shape - x - steep.x, shape - 1.0F - x + steep.y), 0.25F);
         return tail < 0.5F ? x + x * step.y : x * metal::exp(step.x);
     };
-    const float start = shape > 1.0F ? (below > 0.1F || shape > 4.0F ? peaked() : shallow()) : metal::log(tail / shape) + whole > metal::log(0.35F) ? shallow() : deep();
-    return shape < float(gamma_terms) ? refined(start) : peaked();
+    return shape < float(shading_gamma_terms) ? refined() : peaked();
 }
 
 [[gnu::noinline]] static inline auto poisson_quantile(const float mean, const float tail) -> float {
@@ -289,19 +292,18 @@ constexpr constant uint gamma_terms = 64U;
     struct Count {
         float at;
         float mass;
-        float beyond;
         float next;
 
-        static auto of(const float at, const float mass, const float beyond) -> Count { return {at, mass, beyond, beyond + metal::exp(mass)}; }
+        static auto of(const float at, const float mass, const float beyond) -> Count { return {at, mass, beyond + metal::exp(mass)}; }
     };
 
     const float deviate = -normal_quantile(tail);
-    const uint expected = uint(metal::max(mean + deviate * metal::sqrt(mean) + (deviate * deviate - 1.0F) / 6.0F, 0.0F));
-    const float last = float(expected + above);
+    const float expected = mean + deviate * metal::sqrt(mean) + (deviate * deviate - 1.0F) / 6.0F;
+    const float last = metal::floor(metal::max(expected, 0.0F)) + float(above);
     const float rate = metal::log(mean);
     const Count top = Count::of(last, last * rate - mean - log_gamma(last + 1.0F), gamma_tails(last + 1.0F, mean).x);
     const auto lower = [&](const uint, const Count held) { return Count::of(held.at - 1.0F, held.mass + metal::log(held.at) - rate, held.next); };
-    return fold(Steps<below + above>(expected + above), top, lower, [&](const Count held) { return held.next <= tail; }).at;
+    return fold(Steps<below + above>(last), top, lower, [&](const Count held) { return held.next <= tail; }).at;
 }
 
 // --- [POLYNOMIALS]

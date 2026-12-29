@@ -359,7 +359,7 @@ inline auto imaging_print_screen::place(const float2 point, const Plate_tone ton
         const float sense = metal::dot(bent.swell.along, axes.right) < 0.0F ? -1.0F : 1.0F;
         const float turns = counted ? sense * bent.swell.cell.x - 0.25F : axes.local.x / wave.length;
         const float folded = metal::fract(turns) - 0.5F;
-        const float2 round(metal::cospi(2.0F * turns), -math_tau * metal::sinpi(2.0F * turns));
+        const float2 round = float2(1.0F, -math_tau) * bearing_pi(2.0F * turns);
         const float2 sharp(4.0F * metal::abs(folded) - 1.0F, metal::copysign(4.0F, folded));
         const float2 swung = wave.amplitude * metal::mix(round, sharp, wave.sharpness);
         return float3(swung.x, swung.y * (counted ? sense * bent.swell.along : axes.right / wave.length));
@@ -429,8 +429,7 @@ struct Mark_growth {
         const auto pictured = [&] {
             const float2 place = at / float2(mark.size) + 0.5F;
             const bool inside = metal::all(place >= 0.0F && place <= 1.0F);
-            return inside ? luminance(sampled(picture, place * float2(texture_extent(picture)), {shading_texture_filter_linear, 1, shading_texture_wrap_clamp, shading_texture_wrap_clamp}))
-                          : 1.0F + metal::length(at);
+            return inside ? luminance(bilinear(picture, place * float2(texture_extent(picture)))) : 1.0F + metal::length(at);
         };
         return metal::is_null_texture(picture) ? mark.reached(at) : pictured();
     }
@@ -477,28 +476,33 @@ template <uint Samples, typename Name, typename Shape>
     });
 }
 
-template <typename Table>
-static inline auto order_share(const Table thresholds, const uint plate, const float order) -> float {
+template <typename Read>
+static inline auto order_range(const Read held, const float order, const float tolerance = 0.0F) -> uint2 {
+    const uint below = partition_point(0U, imaging_screen_tile_side, [&](const uint at) { return held(at) < order - tolerance; });
+    const auto within = [&](const uint at) { return held(at) <= order + tolerance; };
+    return uint2(below, below < imaging_screen_tile_side && within(below) ? partition_point(below + 1U, imaging_screen_tile_side, within) : below);
+}
+
+static inline auto order_share(const shading_texture_table thresholds, const uint plate, const float order) -> float {
     constexpr uint side = imaging_screen_tile_side;
     const auto held = [&](const uint at) { return thresholds.read(uint2(side, side * plate + at)).x; };
     const float alike = 0x1p-18F * (held(side - 1U) - held(0U));
-    const uint below = partition_point(0U, side, [&](const uint at) { return held(at) < order - alike; });
-    const uint through = partition_point(below, side, [&](const uint at) { return held(at) <= order + alike; });
+    const uint2 range = order_range(held, order, alike);
+    const uint below = range.x;
     const auto between = [&] { return float(below) - 0.5F + linearstep(held(below - 1U), held(below), order); };
-    return metal::saturate((through > below ? 0.5F * float(below + through) : below > 0U && below < side ? between() : float(below)) / float(side));
+    return metal::saturate((range.y > below ? 0.5F * float(below + range.y) : below > 0U && below < side ? between() : float(below)) / float(side));
 }
 
-template <typename Table, typename Shape>
+template <typename Shape>
 [[gnu::always_inline]] static inline auto named_order(
-    const Table thresholds, const uint plate, const imaging_print_screen& screen, const metal::texture2d<float, metal::access::read> picture, const Screen_names& names, const Shape shape) -> float3 {
+    const shading_texture_table thresholds, const uint plate, const imaging_print_screen& screen, const shading_texture_table picture, const Screen_names& names, const Shape shape) -> float3 {
     constexpr float step = 1.0F / 64.0F;
     const auto orders = marks_order<3U>(screen, names.place.cell, picture, names, shape, step);
     const float3 share = lanes_of<3, float>([&](const int lane) { return order_share(thresholds, plate, orders[uint(lane)]); });
     return float3(share.x, (share.yz - share.x) / step);
 }
 
-template <typename Table>
-[[gnu::always_inline]] static inline auto tile_order(const Table thresholds, const uint plate, const imaging_print_screen screen, const Screen_place place) -> float3 {
+[[gnu::always_inline]] static inline auto tile_order(const shading_texture_table thresholds, const uint plate, const imaging_print_screen screen, const Screen_place place) -> float3 {
     constexpr int side = int(imaging_screen_tile_side);
     const float2 at = metal::fract(place.cell / float(screen.lattice.columns)) * float(side) - 0.5F;
     const int2 low = int2(metal::floor(at));

@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <tuple>
 #include <type_traits>
@@ -145,10 +146,11 @@ MTLTexture::MTLTexture(const shading_texture_memory& stated, std::vector<Image_l
 
 auto MTLTexture::pixelFormat() const -> MTLPixelFormat { return static_cast<MTLPixelFormat>(graphics::emulation::format_of({.scalar = image_.scalar, .lanes = image_.lanes})); }
 
+auto MTLTexture::allocatedSize() const -> std::uint64_t { return std::ranges::fold_left(levels_ | std::views::transform(&Image_level::bytes), std::uint64_t{}, std::plus{}); }
+
 auto MTLTexture::occupied() const -> Occupied {
-    const auto& [first, row, slice, width, height, depth, lanes, scalar] =
-        std::tie(memory_.first, memory_.row, memory_.slice, memory_.width, memory_.height, image_.level->depth, memory_.lanes, image_.scalar);
-    const auto across = std::size_t{width} * lanes * graphics::emulation::scalar_size(scalar);
+    const auto& [first, row, slice, width, height, depth] = levels_.front();
+    const auto across = std::size_t{width} * image_.lanes * graphics::emulation::scalar_size(image_.scalar);
     return {.first = static_cast<const std::byte*>(first), .length = (depth - 1U) * slice + (height - 1U) * row + across, .row = row, .width = across};
 }
 

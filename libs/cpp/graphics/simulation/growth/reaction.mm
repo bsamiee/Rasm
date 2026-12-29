@@ -4,14 +4,10 @@
 
 #include <array>
 #include <cstdint>
-#include <memory>
 
-#include "graphics/scheduling/errors.hxx"
-#include "graphics/scheduling/queue.h"
 #include "graphics/simulation/bodies.hxx"
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/fields.hxx"
-#include "graphics/simulation/world.hxx"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,11 +15,11 @@ namespace graphics::simulation {
 
 namespace {
 
-struct Reaction {
+struct Reaction : Grid_problem<> {
     id<MTLTexture> _Nullable raised{};
     float height{};
 
-    static constexpr std::uint32_t openness = simulation_reaction_role_openness;
+    static constexpr std::array walls{simulation_reaction_role_openness};
 
     static auto kept(const simulation_reaction_scene& scene) -> Reaction { return {.raised = scene.raised, .height = scene.parameters.height}; }
 
@@ -48,15 +44,7 @@ struct Reaction {
     }
 
     auto quantities(double time) const -> std::array<Quantity, simulation_reaction_quantity_count> {
-        constexpr std::uint32_t role = simulation_reaction_role_state;
-        return {{
-            {.role = role},
-            {.role = role, .first = 1U},
-            {.role = role, .unit = parameter_unit_meter, .scale = height},
-            {.role = role, .unit = parameter_unit_second, .first = 2U},
-            {.role = role, .unit = parameter_unit_second, .scale = -1.0F, .offset = static_cast<float>(time), .first = 2U},
-            {.role = role, .unit = parameter_unit_meter, .first = 3U},
-        }};
+        return growth_quantities(simulation_reaction_role_state, {.role = simulation_reaction_role_state, .unit = parameter_unit_meter, .scale = height}, time);
     }
 };
 
@@ -64,27 +52,4 @@ struct Reaction {
 
 }
 
-extern "C" struct simulation_reaction {
-    graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Reaction, simulation_reaction_scene, simulation_reaction_plan>> held;
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-using graphics::scheduling::reported;
-using graphics::simulation::created;
-
-auto simulation_reaction_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_reaction_scene* scene, simulation_reaction** reaction, void** error) noexcept
-    -> scheduling_status {
-    return created(*world, *scene, reaction, error, *domain, cell);
-}
-
-auto simulation_reaction_edit(simulation_reaction* reaction, const simulation_reaction_scene* scene, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] { return reaction->held.edit(*scene); });
-}
-
-auto simulation_reaction_field_read(const simulation_reaction* reaction, const simulation_frame* frame, simulation_reaction_quantity quantity, field_picture* volume, void** error) noexcept
-    -> scheduling_status {
-    return reported(error, [&] { return reaction->held.read(*frame, quantity, *volume); });
-}
-
-auto simulation_reaction_destroy(simulation_reaction* _Nullable reaction) noexcept -> void { std::default_delete<simulation_reaction>{}(reaction); }
+SIMULATION_GRID(reaction, reaction, Reaction, simulation_reaction_scene, simulation_reaction_quantity)

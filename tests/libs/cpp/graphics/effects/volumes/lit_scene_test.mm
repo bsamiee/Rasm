@@ -67,13 +67,12 @@ TEST_CASE("A lit bank of fog attenuates and scatters by its closed form up to th
     const auto surface = GENERATE(4.0F, 6.5F, 40.0F);
     const auto samples = GENERATE(1U, 24U);
     CAPTURE(surface, samples);
-    @autoreleasepool {
+    test::metal::with_stage(side, side, [&](const test::metal::Operation_stage& stage) {
         constexpr auto radius = std::numeric_limits<float>::epsilon();
         const auto radiance = static_cast<float>(2 / (std::numbers::pi * std::pow(std::sin(double{radius}), 2.0)));
         const shading_light sun{.shape = shading_light_shape_distant, .center = {.x = 0, .y = 1, .z = 0}, .angular_radius = radius, .radiance = {.x = radiance, .y = radiance, .z = radiance}};
         const auto scene = lit_bank(sun, samples);
-        const test::metal::Operation_stage stage{side, side};
-        const auto depth = stage.plane([surface](std::uint32_t, std::uint32_t) { return std::array{surface, 0.0F, 0.0F, 0.0F}; });
+        const auto depth = stage.solid({surface, 0, 0, 0});
         const auto seen = [&](effect_volume_role role) { return stage.picture(effect_volume_plan, scene, role, {{.role = effect_volume_role_depth, .object = depth}}); };
         const auto light = seen(effect_volume_role_light);
         const auto transmission = seen(effect_volume_role_transmission);
@@ -90,7 +89,7 @@ TEST_CASE("A lit bank of fog attenuates and scatters by its closed form up to th
             CHECK_THAT(double{transmission[at][index]}, WithinRel(passed, 1e-3));
             CHECK_THAT(double{light[at][index]}, WithinRel(2 / (4 * std::numbers::pi) * channel(fog.scattering) / extinction * (1 - passed) * std::exp(-extinction * buried), 1e-3));
         });
-    }
+    });
 }
 
 }

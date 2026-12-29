@@ -100,6 +100,8 @@ static inline auto exposed_reach(const effect_transition_timing& timing) -> floa
 
 // --- [PICTURES]
 
+static inline auto transition_oriented(const float2 point, const bool mirrored, const float width = 1.0F) -> float2 { return float2(metal::select(point.x, width - point.x, mirrored), point.y); }
+
 static inline auto dimmed(const float4 color, const float amount) -> float4 { return float4(color.rgb * (1.0F - amount), color.a); }
 
 static inline auto backed(const float4 color, const float4 back) -> float4 { return float4(metal::mix(color.rgb, back.rgb * color.a, back.a), color.a); }

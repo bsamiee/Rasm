@@ -2,6 +2,7 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/textures.h"
 #include "overlays.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -11,7 +12,6 @@ namespace {
 auto inked(const float4 color, const shading_texture_table ink, const float opacity) -> float4 { return opacity > 0.0F ? source_over(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color; }
 
 auto overlaid(const float4 color, const uint2 position, const uint2 extent, const thread imaging_overlay& drawn) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr float longest_footprint = 0x1p24F;
     const float2 point = graphics::shading::sample_position(position);
     const auto steepest = [](const auto field, const float2 at, const float reach) {
@@ -20,7 +20,7 @@ auto overlaid(const float4 color, const uint2 position, const uint2 extent, cons
         return metal::length(float2(rise(float2(reach, 0.0F)), rise(float2(0.0F, reach)))) / reach;
     };
     const auto read = [&](const float2 at) {
-        const float value = measured(drawn.measure, drawn.light, straight_color(drawn.field.sample(linear, at / float2(extent)), drawn.alpha));
+        const float value = measured(drawn.measure, drawn.light, straight_color(drawn.field.sample(unit_linear, at / float2(extent)), drawn.alpha));
         return drawn.reference > 0.0F ? light_stops(value) - metal::log2(drawn.reference) : value;
     };
     const auto level = [&](const float2 at) { return drawn.detail != 0U ? steepest(read, at, 1.0F) : read(at); };

@@ -12,6 +12,8 @@
 
 enum { shading_light_daylight_heights = 9, shading_light_daylight_depths = 6, shading_light_most_dapples = 256, shading_light_rig_added_lamps = 3, shading_light_rig_set_areas = 8 };
 
+CONSTANT float shading_light_matte = 1.2337006F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -272,8 +274,7 @@ shading_light_daylight_read(const shading_light_daylight* days, const float elev
 // --- [LAMPS]
 
 MEANING("Gel no brighter than white that lets a light through, white for none") static inline shading_light_gel shading_light_gel_of(const packed_float3 light) {
-    const float wider = light.x > light.y ? light.x : light.y;
-    const float most = wider > light.z ? wider : light.z;
+    const float most = __builtin_fmaxf(__builtin_fmaxf(light.x, light.y), light.z);
     const float share = most > 0.0F ? 1.0F / most : 0.0F;
     const float none = most > 0.0F ? 0.0F : 1.0F;
     const shading_light_gel gel = {{share * light.x + none, share * light.y + none, share * light.z + none}};
@@ -284,28 +285,23 @@ MEANING("Lamp whose glow in a picture has this middle, sharpness and light, line
         "behind") static inline shading_light_rig_lamp
 shading_light_lamp_of(const packed_float2 center, const float sharpness, const packed_float3 light) {
     const float half_turn = 3.1415927F;
-    const float matte = 1.2337006F;
     const float least = 0.0092502F;
     const float widest = 1.2217305F;
     const float length = __builtin_sqrtf(center.x * center.x + center.y * center.y);
-    const float turn = 0.5F * half_turn * (length < 2.0F ? length : 2.0F);
+    const float turn = 0.5F * half_turn * __builtin_fminf(length, 2.0F);
     const float side = length > 0.0F ? __builtin_sinf(turn) / length : 0.0F;
-    const float rise = side * center.y;
-    const float spread = sharpness > 0.0F ? 2.0F / sharpness - 2.0F / matte : 1.0F;
-    const float covered = spread > 0.0F ? half_turn * __builtin_sqrtf(spread) : 0.0F;
-    const float size = covered < least ? least : covered > widest ? widest : covered;
+    const float spread = sharpness > 0.0F ? 2.0F / sharpness - 2.0F / shading_light_matte : 1.0F;
+    const float size = __builtin_fminf(__builtin_fmaxf(spread > 0.0F ? half_turn * __builtin_sqrtf(spread) : 0.0F, least), widest);
     const shading_light_rig_lamp lamp = {
         .role = shading_light_rig_role_accent,
         .shape = shading_light_shape_ellipse,
         .azimuth = __builtin_atan2f(side * center.x, __builtin_cosf(turn)),
-        .elevation = __builtin_asinf(rise < -1.0F  ? -1.0F
-                                     : rise > 1.0F ? 1.0F
-                                                   : rise),
+        .elevation = __builtin_asinf(__builtin_fminf(__builtin_fmaxf(side * center.y, -1.0F), 1.0F)),
         .size = size,
         .aspect = 1.0F,
         .edge = 1.0F,
         .fade = 1.0F,
-        .focus = sharpness / matte - 1.0F / (1.0F + 0.5F * matte * size * size / (half_turn * half_turn)),
+        .focus = sharpness / shading_light_matte - 1.0F / (1.0F + 0.5F * shading_light_matte * size * size / (half_turn * half_turn)),
         .beam = 2.0F * half_turn,
         .blend = 0.15F,
         .stops = __builtin_log2f(shading_luminance(light)),
@@ -322,9 +318,7 @@ MEANING("What a rig is exposed for, and what the sun and the sky of a clear day 
     const shading_light_day dark = {{0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F}};
     const shading_light_day day = sky.kind == shading_light_sky_kind_clear ? shading_light_daylight_read(days, sky.elevation, sky.haze, sky.altitude) : dark;
     const float sun = sky.elevation >= 0.0F ? sky.sun : 0.0F;
-    const float direct = sun * shading_luminance(day.sun);
-    const float diffuse = sky.level * shading_luminance(day.sky);
-    const float whole = rig->illuminance > 0.0F ? rig->illuminance : direct > diffuse ? direct : diffuse;
+    const float whole = rig->illuminance > 0.0F ? rig->illuminance : __builtin_fmaxf(sun * shading_luminance(day.sun), sky.level * shading_luminance(day.sky));
     const float shone = whole > 0.0F ? sun / whole : 0.0F;
     const float open = whole > 0.0F ? sky.level / whole : 0.0F;
     const shading_light_rig_exposure exposure = {whole, {{shone * day.sun.x, shone * day.sun.y, shone * day.sun.z}, {open * day.sky.x, open * day.sky.y, open * day.sky.z}}};
@@ -346,27 +340,32 @@ MEANING("Sky of a rig over its exposure, that of a clear day as even light in it
 MEANING("Lamp of a rig around the subject: its own in their order, then the sun of a clear sky, the slope and the rim, whose stops are minus infinity where it has "
         "none") static inline shading_light_rig_lamp
 shading_light_rig_lamp_at(const shading_light_rig* rig, const shading_light_daylight* days, const uint32_t index) {
-    const shading_light_sky sky = shading_light_rig_sky(rig, days);
-    const packed_float2 slope = rig->gradient;
-    const packed_float2 behind = {0.0F, 1.55F};
-    shading_light_rig_lamp sun = shading_light_lamp_of(behind, 0.0F, shading_light_rig_exposed(rig, days).day.sun);
-    sun.role = shading_light_rig_role_key;
-    sun.shape = shading_light_shape_distant;
-    sun.azimuth = sky.azimuth;
-    sun.elevation = sky.elevation;
-    sun.size = 0.0092502F;
-    sun.focus = 0.0F;
-    const float steepness = __builtin_sqrtf(slope.x * slope.x + slope.y * slope.y);
-    const float share = steepness > 0.0F ? 1.0F / steepness : 0.0F;
-    const packed_float2 edge = {share * slope.x, share * slope.y};
-    shading_light_rig_lamp wide = shading_light_lamp_of(edge, 0.0F, sky.gel.color);
-    wide.stops = __builtin_log2f(steepness);
-    wide.temperature = sky.temperature;
-    shading_light_rig_lamp back = shading_light_lamp_of(behind, 1.2337006F, rig->rim.gel.color);
-    back.role = shading_light_rig_role_rim;
-    back.stops = __builtin_log2f(rig->rim.amount);
     const uint32_t own = rig->lamps.count;
-    shading_light_rig_lamp lamp = index < own ? rig->lamps.first[index] : index == own ? sun : index == own + 1U ? wide : back;
+    const packed_float2 behind = {0.0F, 1.55F};
+    shading_light_rig_lamp lamp;
+    if (index < own) {
+        lamp = rig->lamps.first[index];
+    } else if (index == own) {
+        lamp = shading_light_lamp_of(behind, 0.0F, shading_light_rig_exposed(rig, days).day.sun);
+        lamp.role = shading_light_rig_role_key;
+        lamp.shape = shading_light_shape_distant;
+        lamp.azimuth = rig->sky.azimuth;
+        lamp.elevation = rig->sky.elevation;
+        lamp.size = 0.0092502F;
+        lamp.focus = 0.0F;
+    } else if (index == own + 1U) {
+        const shading_light_sky sky = shading_light_rig_sky(rig, days);
+        const float steepness = __builtin_sqrtf(rig->gradient.x * rig->gradient.x + rig->gradient.y * rig->gradient.y);
+        const float share = steepness > 0.0F ? 1.0F / steepness : 0.0F;
+        const packed_float2 edge = {share * rig->gradient.x, share * rig->gradient.y};
+        lamp = shading_light_lamp_of(edge, 0.0F, sky.gel.color);
+        lamp.stops = __builtin_log2f(steepness);
+        lamp.temperature = sky.temperature;
+    } else {
+        lamp = shading_light_lamp_of(behind, shading_light_matte, rig->rim.gel.color);
+        lamp.role = shading_light_rig_role_rim;
+        lamp.stops = __builtin_log2f(rig->rim.amount);
+    }
     lamp.azimuth = rig->mirrored != 0U ? -lamp.azimuth : lamp.azimuth;
     lamp.distance = lamp.distance > 0.0F ? lamp.distance : rig->distance;
     return lamp;

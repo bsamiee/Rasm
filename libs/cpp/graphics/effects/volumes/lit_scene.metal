@@ -50,7 +50,7 @@ struct Volume_lighting {
         const uint near = frame.view.near_samples;
         const float reach = near > 0U ? cells * metal::max3(spacing.x, spacing.y, spacing.z) : 0.0F;
         const float3 boundary = own.box.share(point + toward * reach);
-        const auto read = [&](const float3 share) { return kept.sample(bounded, share, metal::level(0.0F)); };
+        const auto read = [&](const float3 share) { return kept.sample(unit_linear, share, metal::level(0.0F)); };
         const float ahead = metal::all(boundary >= 0.0F && boundary <= 1.0F) ? read(boundary)[first] : 0.0F;
         const float3 extinction = here.medium.extinction();
         const float3 share = safe_div(extinction, float3(graphics::shading::channel_mean(extinction)));
@@ -97,13 +97,13 @@ struct Volume_lighting {
             const float3 point = sight.origin + sight.direction * segment.place;
             const auto reaching = [&] {
                 const device Volume_matter& own = volumes.matter[here.densest - 1U];
-                return flames[own.places.cells - 1U].sample(bounded, own.box.share(point), metal::level(0.0F)).rgb;
+                return flames[own.places.cells - 1U].sample(unit_linear, own.box.share(point), metal::level(0.0F)).rgb;
             };
             const float3 arriving = over_flames(float3(0.0F), [&](const uint, const Volume_emitter source) {
                 const graphics::shading::Closest_approach met = graphics::shading::Closest_approach::of(float3(source.center), source.spread, sight, segment);
                 return met.angle / (metal::sqrt(met.squared) * segment.width) * here.phase(metal::dot(sight.direction, safe_normalize(float3(source.center) - point)));
             });
-            return here.medium.scattering * (here.densest != 0U ? reaching() : float3(1.0F)) * arriving * segment.attenuated();
+            return here.medium.scattering * (here.densest != 0U ? reaching() : float3(1.0F)) * arriving * segment.integral;
         };
         return frame.burning != 0U && metal::any(here.medium.scattering > 0.0F) ? lit() : float3(0.0F);
     }
@@ -258,7 +258,6 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
     metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(1)]],
     const device Volume_matter* matter [[buffer(0)]],
     constant uint& volume [[buffer(1)]]) {
-    constexpr uint across = 3U;
     const uint3 cell = grid_index();
     const float3 cells = float3(volume_extent(output));
     const device Volume_matter& held = matter[volume];
@@ -267,13 +266,10 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
     const float reach = held.stated.billows.turbulence;
     const float3 share = (float3(cell) + 0.5F) / cells;
     const auto level = [&](const float3 at) { return metal::all(at >= 0.0F && at <= 1.0F) ? volumes.given(held, held.box.point(at)) : 0.0F; };
-    const float3 rise = unrolled<0, 3>(float3(0.0F), [&](const int axis, float3 before) {
-        const float3 step = metal::select(float3(0.0F), 1.0F / cells, int3(0, 1, 2) == axis);
-        before[axis] = (level(share + step) - level(share - step)) * cells[axis] / (2.0F * size[axis]);
-        return before;
-    });
-    const float2 around = fold(Steps<across * across * across>(), float2(0.0F), [&](const uint tap, const float2 sum) {
-        const float found = level(share + 0.5F * reach * float3(cell_at(tap, uint3(across)) - 1) / size);
+    const float3 rise = central_difference(level, share, 1.0F / cells) * cells / (2.0F * size);
+    const float2 around = fold(Steps<volume_samples>(), float2(0.0F), [&](const uint tap, const float2 sum) {
+        const float3 offset = float3(cell_at(tap, uint3(volume_samples_across))) / float(volume_samples_across - 1U) - 0.5F;
+        const float found = level(share + reach * offset / size);
         return sum + found * float2(found, 1.0F);
     });
     const float inside = safe_div(around.x, around.y);
@@ -283,12 +279,13 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
 
 // --- [LIGHT_OF_FLAMES]
 
-[[kernel]] void effect_fire_glow(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Volume_fire* fires [[buffer(0)]]) {
+[[kernel, required_threads_per_threadgroup(effect_fire_temperatures, 1, 1)]] void effect_fire_glow(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Volume_fire* fires [[buffer(0)]]) {
     constexpr shading_spectrum_samples visible{.shortest = 0.38F, .longest = 0.78F, .count = 200U, .offset = 0.5F, .averaging = 0.0F};
     constexpr float finest = (visible.longest - visible.shortest) / float(visible.count);
     constexpr float opaque = 100.0F;
     const uint2 index = grid_position();
-    const Volume_fire held = fires[index.y / effect_fire_rows];
+    const constant Volume_fire& held = fires[index.y];
     const float step = held.fire.hottest / float(effect_fire_temperatures - 1);
     const auto absorbed = [&](const Wavelengths at) -> float4 {
         const shading_medium_smoke smoke = held.medium.smoke;
@@ -303,23 +300,24 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
             return sum + own.energy / width * normal_density((at.length - own.center) / width);
         });
     };
-    const auto radiating = [&](const uint at) { return shading_spectrum_thermal{.temperature = step * float(at), .optical_depth = opaque, .absorption_exponent = 0.0F}; };
-    const auto sooty = [&](const uint at) { return observed(visible, radiating(at), absorbed).light(); };
-    const auto lit = [&]() -> float3 {
-        switch (effect_fire_row(index.y % effect_fire_rows)) {
-        case effect_fire_row_soot:
-            return held.fire.brightness * sooty(index.x);
-        case effect_fire_row_gathered:
-            return held.fire.brightness * step
-                   * fold(Steps<effect_fire_temperatures>(index.x), float3(0.0F), [&](const uint below, const float3 sum) { return sum + (below + 1U == index.x ? 0.5F : 1.0F) * sooty(below + 1U); });
-        case effect_fire_row_blackbody:
-            return observed(visible, radiating(index.x)).light();
-        case effect_fire_row_reaction:
-        case effect_fire_rows:
-            return held.fire.brightness * observed(visible, reacting).light();
-        }
+    const auto store = [&](const uint at, const effect_fire_row row, const float3 light) { output.write(float4(light, 1.0F), uint2(at, index.y * uint(effect_fire_rows) + uint(row))); };
+    const shading_spectrum_thermal heat{.temperature = step * float(index.x), .optical_depth = opaque, .absorption_exponent = 0.0F};
+    const Tristimulus spectrum = heat.temperature > 0.0F ? observed(visible, heat, absorbed) : Tristimulus{};
+    threadgroup float3 soot[effect_fire_temperatures];
+    soot[index.x] = spectrum.light();
+    store(index.x, effect_fire_row_soot, held.fire.brightness * soot[index.x]);
+    store(index.x, effect_fire_row_blackbody, Tristimulus{spectrum.emitted, spectrum.emitted}.light());
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto gathered = [&] {
+        const float3 reaction = held.fire.brightness * observed(visible, reacting).light();
+        fold(Steps<effect_fire_temperatures>(), float3(0.0F), [&](const uint at, const float3 sum) {
+            const float3 light = soot[at];
+            store(at, effect_fire_row_reaction, reaction);
+            store(at, effect_fire_row_gathered, held.fire.brightness * step * (sum + 0.5F * light));
+            return sum + light;
+        });
     };
-    output.write(float4(lit(), 1.0F), index);
+    index.x == 0U ? gathered() : void();
 }
 
 [[kernel]] void effect_volume_emission(metal::texture3d<float, metal::access::write> output [[texture(0)]],
@@ -328,19 +326,19 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
     const device Volume_matter* matter [[buffer(0)]],
     constant Volume_frame& frame [[buffer(1)]],
     constant uint& volume [[buffer(2)]]) {
-    constexpr uint across = 3U;
     const uint3 cell = grid_index();
     const float3 cells = float3(volume_extent(output));
     const Volumes volumes{matter, volume + 1U, glow, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
     const device Volume_box& box = matter[volume].box;
     const float3 way = box.edge(2U) / cells.z;
-    const float width = metal::length(way) / float(across);
-    const float3 mean = fold(Steps<across * across * across>(), float3(0.0F), [&](const uint tap, const float3 held) {
-        const float3 place((float(tap % across) + 0.5F) / float(across), (float(tap / across % across) + 0.5F) / float(across), 0.0F);
+    const float width = metal::length(way) / float(volume_samples_across);
+    const float3 mean = fold(Steps<volume_samples>(), float3(0.0F), [&](const uint tap, const float3 held) {
+        const float3 sample = float3(cell_at(tap, uint3(volume_samples_across)));
+        const float3 place((sample.xy + 0.5F) / float(volume_samples_across), 0.0F);
         const Ray sight{box.point((float3(cell) + place) / cells), safe_normalize(way)};
-        const float first = width * float(tap / (across * across));
+        const float first = width * sample.z;
         return held + volumes.between(volume, sight, first, width, first + 0.5F * width).emission;
-    }) / float(across * across * across);
+    }) / float(volume_samples);
     output.write(float4(mean, 1.0F), cell);
 }
 
@@ -581,14 +579,13 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     metal::texture2d<float, metal::access::read> transmission [[texture(3)]],
     metal::texture2d<float, metal::access::read> deflection [[texture(4)]],
     constant Volume_frame& frame [[buffer(0)]]) {
-    constexpr metal::sampler texels(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const float2 pixel = graphics::shading::sample_position(position);
     const auto bent = [&] {
         const float2 found(effect_volume_bent(frame.view.camera.camera.lens, frame.view.backdrop, packed_float2(pixel), packed_float2(deflection.read(position).xy)));
         return present(found) ? found : pixel;
     };
-    const float4 seen = metal::is_null_texture(behind) ? float4(0.0F) : behind.sample(texels, metal::is_null_texture(deflection) ? pixel : bent(), metal::level(0.0F));
+    const float4 seen = metal::is_null_texture(behind) ? float4(0.0F) : behind.sample(edge_linear, metal::is_null_texture(deflection) ? pixel : bent(), metal::level(0.0F));
     const float3 passed = read_or(transmission, position, float4(1.0F)).rgb;
     output.write(float4(metal::fma(seen.rgb, passed, read_or(light, position, float4(0.0F)).rgb), metal::mix(1.0F, seen.a, graphics::shading::channel_mean(passed))), position);
 }

@@ -8,6 +8,7 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "trails.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -55,7 +56,6 @@ constexpr constant uint placement_attempts = 8U;
     constant effect_trails_step& step [[buffer(3)]],
     metal::texture2d<float, metal::access::sample> trail [[texture(0)]],
     metal::texture2d<float, metal::access::sample> food [[texture(1)]]) {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
     const uint index = grid_index().x;
     const effect_trails trails = step.trails;
     const uint2 size(trail.get_width(), trail.get_height());
@@ -70,8 +70,8 @@ constexpr constant uint placement_attempts = 8U;
             const auto spread = rotation(trails.angle);
             const auto response = [&](const float2 toward) {
                 const float2 p = (agent.xy + toward * trails.sense * step.scale) / extent;
-                const float level = trail.sample(linear, p).r;
-                return metal::is_null_texture(food) ? level : metal::fma(food.sample(linear, p).r, trails.hunger, level);
+                const float level = trail.sample(tile_linear, p).r;
+                return metal::is_null_texture(food) ? level : metal::fma(food.sample(tile_linear, p).r, trails.hunger, level);
             };
             const float center = response(heading);
             const float left = response(heading * spread);
@@ -105,14 +105,13 @@ constexpr constant uint placement_attempts = 8U;
     const device uint* const deposits [[buffer(0)]],
     constant effect_trails_step& step [[buffer(1)]]) {
     const uint2 gid = grid_position();
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
     const uint2 size(trail.get_width(), trail.get_height());
     const float2 center = float2(gid) + 0.5F;
     const float radius = 0.5F * step.trails.width * step.scale;
     const float share = -expm1(-step.trails.spreading * step.interval);
     const float current = trail.read(gid).r;
     const auto diffused_level = [&] {
-        const auto corner = [&](const float2 offset) { return trail.sample(linear, (center + offset * radius) / float2(size)).r; };
+        const auto corner = [&](const float2 offset) { return trail.sample(tile_linear, (center + offset * radius) / float2(size)).r; };
         const float blur = 0.25F * (corner(float2(-1.0F)) + corner(float2(1.0F, -1.0F)) + corner(float2(-1.0F, 1.0F)) + corner(float2(1.0F)));
         return metal::mix(current, blur, share);
     };

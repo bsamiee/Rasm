@@ -116,14 +116,13 @@ struct Step {
     const scheduling::Queue& queue;
     scheduling::Schedule& schedule;
     Pool& pool;
-    std::vector<std::shared_ptr<const void>>& retained;
     Moment moment;
     std::uint64_t order;
     bool begins{};
     std::size_t bytes{};
 
-    Step(const scheduling::Queue& device, scheduling::Schedule& submission, Pool& memory, std::vector<std::shared_ptr<const void>>& kept, Moment at, std::uint64_t index)
-        : queue{device}, schedule{submission}, pool{memory}, retained{kept}, moment{at}, order{index} {}
+    Step(const scheduling::Queue& device, scheduling::Schedule& submission, Pool& memory, Moment at, std::uint64_t index)
+        : queue{device}, schedule{submission}, pool{memory}, moment{at}, order{index} {}
 
     Step(Step&&) = delete("a solver borrows this step until its commands are recorded");
 

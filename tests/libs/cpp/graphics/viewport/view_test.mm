@@ -23,7 +23,7 @@ namespace graphics::viewport {
 namespace {
 
 auto refused(auto planner, const auto& record) -> std::string {
-    const scheduling_request request{.width = 32, .height = 32, .kept = 0, .held = 0, .wanted = 0};
+    constexpr scheduling_request request{.width = 32, .height = 32};
     scheduling_refusal refusal{};
     CHECK(planner(&record, &request, nullptr, 0, &refusal) == 0);
     return graphics::scheduling::spelled(refusal.control);

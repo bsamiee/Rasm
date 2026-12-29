@@ -6,6 +6,7 @@
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "graphics/simulation/domain.h"
 #include "matter.h"
 #include "transport.hxx"
@@ -292,7 +293,7 @@ struct Standing {
         const Matter own = Matter::of(matter.read(at));
         const auto warmed = [&] {
             const float place = Steam_mixing::place(own.smoke, step.vapor.undiluted);
-            const float rise = heat.sample(grid_linear, float3((place + 0.5F) / float(volume_steam_steps + 1U), 0.5F, 0.5F)).x;
+            const float rise = heat.sample(tile_linear, float3((place + 0.5F) / float(volume_steam_steps + 1U), 0.5F, 0.5F)).x;
             return with<&Matter::excess>(own, own.excess + rise);
         };
         const float first = gas.surplus(metal::is_null_texture(heat) ? own : warmed());

@@ -52,7 +52,7 @@ struct Phasor {
 
     static auto turned(const float4 turns) -> Phasor {
         float4 cosine;
-        const float4 sine = metal::fast::sincos(2.0F * M_PI_F * (turns - metal::rint(turns)), cosine);
+        const float4 sine = metal::fast::sincos(math_tau * (turns - metal::rint(turns)), cosine);
         return {cosine, sine};
     }
 
@@ -71,6 +71,8 @@ struct Phasor {
 #pragma METAL fp math_mode(fast)
         return {a.real + b.real, a.imaginary + b.imaginary};
     }
+
+    friend auto operator-(const Phasor a) -> Phasor { return {-a.real, -a.imaginary}; }
 
     friend auto operator-(const Phasor a, const Phasor b) -> Phasor {
 #pragma METAL fp math_mode(fast)
@@ -113,9 +115,13 @@ struct Band_spectrum {
     template <typename Spectrum>
     static auto sampled(const Spectrum& spectrum) -> Band_spectrum;
 
+    auto operator[](const int index) const -> float { return index < 4 ? shorter[index] : longer[index - 4]; }
+
     auto operator()(const Wavelengths at) const -> float4;
 
-    auto color(const Band_spectrum light = 1.0F) const -> float3;
+    auto color() const -> float3;
+
+    auto color(const Band_spectrum light) const -> float3 { return safe_div((*this * light).color(), light.color()); }
 
     auto metamerism() const -> float4;
 
@@ -334,16 +340,16 @@ typedef struct SUBJECT(light) shading_optical_grating {
     float duty PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the period that is ridge");
 #ifdef __METAL_VERSION__
     auto efficiency(const float4 order, const float cosines, const Wavelengths at, const float grouped = 1.0F) const -> float4 {
-        const float4 lift = metal::sin(M_PI_F * depth * cosines / at.length);
-        const float beat = safe_div(metal::sin(M_PI_F * duty * grouped), grouped * metal::sin(M_PI_F * duty), 1.0F);
-        const float4 share = 0.5F * (1.0F - beat * metal::cos(2.0F * M_PI_F * duty * order));
+        const float4 lift = metal::sinpi(depth * cosines / at.length);
+        const float beat = safe_div(metal::sinpi(duty * grouped), grouped * metal::sinpi(duty), 1.0F);
+        const float4 share = 0.5F * (1.0F - beat * metal::cospi(2.0F * duty * order));
         return metal::select(4.0F * lift * lift * share / (M_PI_F * M_PI_F * order * order), 1.0F - 4.0F * duty * (1.0F - duty) * lift * lift, order == 0.0F);
     }
 
     auto directed(const float3 incident, const float order, const Wavelengths at) const -> metal::float4x3 {
         const float4 across = order * at.length / period - incident.x;
         const float4 up = metal::sqrt(1.0F - across * across - incident.y * incident.y);
-        return {float3(across[0], -incident.y, up[0]), float3(across[1], -incident.y, up[1]), float3(across[2], -incident.y, up[2]), float3(across[3], -incident.y, up[3])};
+        return metal::transpose(metal::float3x4(across, float4(-incident.y), up));
     }
 #endif
 } shading_optical_grating;
@@ -636,18 +642,21 @@ MEANING("Shares of four evenly spaced readings in the curve through them, at a p
 }
 
 MEANING("Quantity of a measured spectrum at a wavelength in um, none outside its steps") static inline float shading_spectrum_power(const shading_spectrum_table spectrum, const float wavelength) {
-    const float place = shading_table_place(wavelength, spectrum.shortest, spectrum.interval, 15.0F);
-    const int32_t row = place < 14.0F ? STATIC_CAST(int32_t, place) : 14;
+    const int32_t last = STATIC_CAST(int32_t, sizeof(spectrum.values) / sizeof(float)) - 1;
+    const float place = shading_table_place(wavelength, spectrum.shortest, spectrum.interval, STATIC_CAST(float, last));
+    const int32_t row = place < STATIC_CAST(float, last - 1) ? STATIC_CAST(int32_t, place) : last - 1;
     const packed_float4 shares = shading_curve_shares(place - STATIC_CAST(float, row));
-    const float power = shares.x * spectrum.values[row > 0 ? row - 1 : 0] + shares.y * spectrum.values[row] + shares.z * spectrum.values[row + 1] + shares.w * spectrum.values[row < 14 ? row + 2 : 15];
-    return power > 0.0F && spectrum.interval > 0.0F && wavelength >= spectrum.shortest && wavelength <= spectrum.shortest + 15.0F * spectrum.interval ? power : 0.0F;
+    const float power =
+        shares.x * spectrum.values[row > 0 ? row - 1 : 0] + shares.y * spectrum.values[row] + shares.z * spectrum.values[row + 1] + shares.w * spectrum.values[row < last - 1 ? row + 2 : last];
+    return power > 0.0F && spectrum.interval > 0.0F && wavelength >= spectrum.shortest && wavelength <= spectrum.shortest + STATIC_CAST(float, last) * spectrum.interval ? power : 0.0F;
 }
 
 MEANING("Share of one of the eight bands in a spectrum read in them, at a wavelength in um") static inline float shading_band_share(const int32_t band, const float wavelength) {
-    const float place = shading_table_place(wavelength, shading_band_places.x, shading_band_places.y, 7.0F);
-    const int32_t row = place < 6.0F ? STATIC_CAST(int32_t, place) : 6;
+    const int32_t last = shading_spectral_bands - 1;
+    const float place = shading_table_place(wavelength, shading_band_places.x, shading_band_places.y, STATIC_CAST(float, last));
+    const int32_t row = place < STATIC_CAST(float, last - 1) ? STATIC_CAST(int32_t, place) : last - 1;
     const packed_float4 shares = shading_curve_shares(place - STATIC_CAST(float, row));
-    return (band == (row > 0 ? row - 1 : 0) ? shares.x : 0.0F) + (band == row ? shares.y : 0.0F) + (band == row + 1 ? shares.z : 0.0F) + (band == (row < 6 ? row + 2 : 7) ? shares.w : 0.0F);
+    return (band == (row > 0 ? row - 1 : 0) ? shares.x : 0.0F) + (band == row ? shares.y : 0.0F) + (band == row + 1 ? shares.z : 0.0F) + (band == (row < last - 1 ? row + 2 : last) ? shares.w : 0.0F);
 }
 
 // --- [POWER]
@@ -657,16 +666,26 @@ MEANING("Radiance a blackbody has at a wavelength in um, in W/(m2 sr um)") stati
     return 1.191042972e+8F / (squared * squared * wavelength * (PRECISE(exp)(14387.76877F / (wavelength * temperature)) - 1.0F));
 }
 
-MEANING("The same for a phase of daylight with a luminance of 1 cd/m2") static inline float shading_daylight_power(const float temperature, const float wavelength) {
+MEANING("Basis weights of a phase of daylight with a luminance of 1 cd/m2") static inline packed_float3 shading_daylight_weights(const float temperature) {
     const float inverse = 1.0e+3F / temperature;
     const float x = temperature <= 7000.0F ? 0.244063F + inverse * (0.09911F + inverse * (2.9678F - inverse * 4.6070F)) : 0.237040F + inverse * (0.24748F + inverse * (1.9018F - inverse * 2.0064F));
     const float y = x * (2.870F - 3.000F * x) - 0.275F;
     const packed_float3 shares = {0.0241F + 0.2562F * x - 0.7341F * y, -1.3515F - 1.7703F * x + 5.9114F * y, 0.0300F - 31.4424F * x + 30.0717F * y};
-    const float place = shading_table_place(wavelength, 0.3F, 0.01F, 48.0F);
-    const int32_t row = place < 47.0F ? STATIC_CAST(int32_t, place) : 47;
-    const packed_float3 parts = shading_between(shading_daylight_components[row], shading_daylight_components[row + 1], place - STATIC_CAST(float, row));
     const float luminance = shading_luminous_efficacy * (10.67666F * shares.x + 0.1930196F * shares.y + 0.07642117F * shares.z);
-    return (shares.x * parts.x + shares.y * parts.y + shares.z * parts.z) / luminance;
+    const packed_float3 weights = {shares.x / luminance, shares.y / luminance, shares.z / luminance};
+    return weights;
+}
+
+static inline float shading_daylight_at(const packed_float3 weights, const float wavelength) {
+    const int32_t last = STATIC_CAST(int32_t, sizeof(shading_daylight_components) / sizeof(shading_daylight_components[0])) - 1;
+    const float place = shading_table_place(wavelength, 0.3F, 0.01F, STATIC_CAST(float, last));
+    const int32_t row = place < STATIC_CAST(float, last - 1) ? STATIC_CAST(int32_t, place) : last - 1;
+    const packed_float3 parts = shading_between(shading_daylight_components[row], shading_daylight_components[row + 1], place - STATIC_CAST(float, row));
+    return weights.x * parts.x + weights.y * parts.y + weights.z * parts.z;
+}
+
+MEANING("The same for a phase of daylight with a luminance of 1 cd/m2") static inline float shading_daylight_power(const float temperature, const float wavelength) {
+    return shading_daylight_at(shading_daylight_weights(temperature), wavelength);
 }
 
 MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own unit and gives nothing outside its steps") static inline float shading_lamp_power(
@@ -797,8 +816,7 @@ MEANING("Light a red, a green and a blue body of 1 give back at each wavelength,
 
 inline auto shading_spectrum_observer::operator()(const Wavelengths at) const constant -> metal::float4x3 {
     constexpr int last = sizeof(matching) / sizeof(packed_float3) - 1;
-    const constant packed_float3* const rows = &matching[0];
-    return each_wavelength(at, [rows, grid = float2(shortest, interval)](const float length) {
+    return each_wavelength(at, [rows = &matching[0], grid = float2(shortest, interval)](const float length) {
         const float place = shading_table_place(length, grid.x, grid.y, float(last));
         const int row = metal::min(int(place), last - 1);
         return float3(shading_between(rows[row], rows[row + 1], place - float(row)));
@@ -861,35 +879,46 @@ static inline auto air_passed(const float4 share) -> float3 { return metal::satu
 // --- [EMITTERS]
 
 inline auto shading_spectrum_thermal::spectral_values(const Wavelengths at) const -> float4 {
-    const float held = temperature;
-    return each_wavelength(at, [held](const float length) { return shading_thermal_power(held, length); }) * -expm1(-optical_depth * metal::powr(photopic_wavelength / at.length, absorption_exponent));
+    const float4 squared = at.length * at.length;
+    const float4 ratio = float4(14387.76877F / temperature) / at.length;
+    const float4 planck = 1.191042972e+8F / (squared * squared * at.length * expm1(ratio, metal::precise::exp(ratio)));
+    return metal::isinf(optical_depth) ? planck : planck * -expm1(-optical_depth * metal::powr(photopic_wavelength / at.length, absorption_exponent));
 }
 
 inline auto shading_spectrum_daylight::spectral_values(const Wavelengths at) const -> float4 {
-    const float held = temperature;
-    return luminance * each_wavelength(at, [held](const float length) { return shading_daylight_power(held, length); });
+    const packed_float3 weights(luminance * float3(shading_daylight_weights(temperature)));
+    return each_wavelength(at, [weights](const float length) { return shading_daylight_at(weights, length); });
 }
 
 // --- [LAMPS]
 
 inline auto shading_lamp::spectral_values(const Wavelengths at) const -> float4 {
-    const shading_lamp lamp = *this;
-    return each_wavelength(at, [&](const float length) { return shading_lamp_power(lamp, length); });
+    switch (spectrum) {
+    case shading_lamp_spectrum_color:
+        return shading_spectrum_daylight_d65(at);
+    case shading_lamp_spectrum_thermal:
+        return shading_spectrum_thermal{temperature, INFINITY, 0.0F}(at);
+    case shading_lamp_spectrum_daylight:
+        return shading_spectrum_daylight{temperature, 1.0F}(at);
+    case shading_lamp_spectrum_sampled:
+        return sampled.interval > 0.0F
+                   ? metal::select(float4(0.0F), sampled(at), at.length >= sampled.shortest && at.length <= sampled.shortest + float(sizeof(sampled.values) / sizeof(float) - 1U) * sampled.interval)
+                   : float4(0.0F);
+    }
 }
 
 inline auto shading_lamp::visible() const -> shading_spectrum_samples {
-    const float2 steps = spectrum == shading_lamp_spectrum_sampled ? sampled.shortest + sampled.interval * float2(0.0F, 15.0F)
+    const float2 steps = spectrum == shading_lamp_spectrum_sampled ? sampled.shortest + sampled.interval * float2(0.0F, float(sizeof(sampled.values) / sizeof(float) - 1U))
                                                                    : float2(shading_spectrum_samples_visible.shortest, shading_spectrum_samples_visible.longest);
     return with<&shading_spectrum_samples::shortest, &shading_spectrum_samples::longest>(
         shading_spectrum_samples(shading_spectrum_samples_visible), metal::max(steps.x, shading_spectrum_samples_visible.shortest), metal::min(steps.y, shading_spectrum_samples_visible.longest));
 }
 
 inline auto shading_lamp::fluoresced(const shading_fluorescence body, const float3 radiance) const -> float3 {
-    const shading_lamp lamp = *this;
     return float3(body.color) * shading_fluorescence_gain<float4>(body, [&](const float4 wavelengths) {
         const Wavelengths at{wavelengths, 0.0F};
         return spectrum == shading_lamp_spectrum_color ? shading_luminous_efficacy * shading_spectrum_daylight_d65(at) * (radiance * primary_spectra(at))
-                                                       : safe_div(luminance(radiance), observed(visible(), lamp).emitted.y) * lamp(at);
+                                                       : safe_div(luminance(radiance), observed(visible(), *this).emitted.y) * (*this)(at);
     });
 }
 
@@ -905,32 +934,27 @@ inline auto Band_spectrum::reflecting(const float3 color, const float4 metameris
 
 template <typename Spectrum>
 inline auto Band_spectrum::sampled(const Spectrum& spectrum) -> Band_spectrum {
-    const auto read = [&](const float4 band) { return spectrum(Wavelengths{shading_band_places.x + shading_band_places.y * band, 0.0F}); };
-    return {read(float4(0.0F, 1.0F, 2.0F, 3.0F)), read(float4(4.0F, 5.0F, 6.0F, 7.0F))};
-}
-
-inline auto Band_spectrum::operator()(const Wavelengths at) const -> float4 {
-    const metal::array<float, shading_spectral_bands> readings{{shorter.x, shorter.y, shorter.z, shorter.w, longer.x, longer.y, longer.z, longer.w}};
-    return spectral_curve(&readings[0], shading_spectral_bands, float2(shading_band_places), at);
-}
-
-inline auto Band_spectrum::color(const Band_spectrum light) const -> float3 {
-    const auto part = [](const uint first) {
-        return metal::float4x3(float3(shading_band_weights[first]), float3(shading_band_weights[first + 1U]), float3(shading_band_weights[first + 2U]), float3(shading_band_weights[first + 3U]));
+    return {
+        spectrum(Wavelengths{shading_band_places.x + shading_band_places.y * float4(0.0F, 1.0F, 2.0F, 3.0F), 0.0F}),
+        spectrum(Wavelengths{shading_band_places.x + shading_band_places.y * float4(4.0F, 5.0F, 6.0F, 7.0F), 0.0F})
     };
-    const metal::float4x3 blue = part(0U);
-    const metal::float4x3 red = part(4U);
-    const float3 received = blue * (shorter * light.shorter) + red * (longer * light.longer);
-    return safe_div(received, blue * light.shorter + red * light.longer);
 }
+
+inline auto Band_spectrum::operator()(const Wavelengths at) const -> float4 { return spectral_curve(*this, shading_spectral_bands, float2(shading_band_places), at); }
+
+template <int N, typename Row>
+static inline auto band_projected(const Band_spectrum spectrum, const constant Row (&rows)[shading_spectral_bands]) -> metal::vec<float, N> {
+    const auto part = [&](const uint first) {
+        return metal::matrix<float, 4, N>(metal::vec<float, N>(rows[first]), metal::vec<float, N>(rows[first + 1U]), metal::vec<float, N>(rows[first + 2U]), metal::vec<float, N>(rows[first + 3U]));
+    };
+    return part(0U) * spectrum.shorter + part(4U) * spectrum.longer;
+}
+
+inline auto Band_spectrum::color() const -> float3 { return band_projected<3>(*this, shading_band_weights); }
 
 inline auto Band_spectrum::metamerism() const -> float4 {
     const float3 seen = color();
-    const Band_spectrum left = *this - reflecting(seen);
-    const auto blacks = [](const uint first) {
-        return metal::float4x4(float4(shading_band_blacks[first]), float4(shading_band_blacks[first + 1U]), float4(shading_band_blacks[first + 2U]), float4(shading_band_blacks[first + 3U]));
-    };
-    return safe_div(blacks(0U) * left.shorter + blacks(4U) * left.longer, float4(mean_level(seen)));
+    return safe_div(band_projected<4>(*this - reflecting(seen), shading_band_blacks), float4(mean_level(seen)));
 }
 
 // --- [DISPERSION]
@@ -958,10 +982,10 @@ static inline auto dispersed(const uint count, const Tap& tap, const shading_col
         const metal::float4x3 matching = shading_spectrum_observer_cie_1931(sample.at);
         const metal::float4x3 primaries = primary_spectra(sample.at);
         const float4 power = sample.width * shading_spectrum_daylight_d65(sample.at);
-        return fold(Steps<4U>(), held, [&](const uint lane, const Spread sum) {
+        return unrolled<0, 4>(held, [&](const int lane, const Spread sum) {
             const metal::float2x4 light = weighed(tap(sample.at.length[lane]));
-            const float3 shown = matching[int(lane)] * power[lane];
-            const float3 share = primaries[int(lane)] * entering;
+            const float3 shown = matching[lane] * power[lane];
+            const float3 share = primaries[lane] * entering;
             return Spread{
                 sum.seen + shown.y * light[0],
                 sum.color + shown * metal::dot(share, light[0].rgb),
@@ -980,8 +1004,7 @@ static inline auto dispersed(const uint count, const Tap& tap, const shading_col
 
 inline auto shading_optical_index::spectral_values(const Wavelengths at) const -> float4 {
     const float4 squared = at.length * at.length;
-    const auto term = [&](const float strength, const float resonance) { return strength * squared / (squared - resonance); };
-    const float4 terms = term(strengths.x, resonances.x) + term(strengths.y, resonances.y) + term(strengths.z, resonances.z) + term(strengths.w, resonances.w);
+    const float4 terms = unrolled<0, 4>(float4(0.0F), [&](const int term, const float4 sum) { return sum + strengths[term] * squared / (squared - resonances[term]); });
     return metal::sqrt(1.0F + terms) + (cauchy.x + cauchy.y / squared) / squared;
 }
 
@@ -1005,8 +1028,7 @@ static inline auto refracted(const float3 direction, const float3 normal, const 
 }
 
 static inline auto refracted(const float3 direction, const float3 normal, const float4 index) -> metal::float4x3 {
-    const auto lane = [&](const float at) { return refracted(direction, normal, at); };
-    return {lane(index.x), lane(index.y), lane(index.z), lane(index.w)};
+    return {refracted(direction, normal, index.x), refracted(direction, normal, index.y), refracted(direction, normal, index.z), refracted(direction, normal, index.w)};
 }
 
 // --- [INTERFERENCE]
@@ -1031,12 +1053,15 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
         }
     };
 
+    struct Wave {
+        Phasor amplitude;
+        float4 passed;
+    };
+
     struct Reflecting_stack {
         Admittance medium;
-        Phasor across;
-        Phasor along;
-        float4 across_passed;
-        float4 along_passed;
+        Wave across;
+        Wave along;
     };
 
     const float incidence = metal::clamp(cosine, FLT_EPSILON, 1.0F);
@@ -1047,39 +1072,32 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
         const auto film = layer(count - 1U - step);
         const Admittance medium = Admittance::of(film.medium(at), lateral);
         const float4 turns = 2.0F * film.thickness / at.length;
-        const Phasor passage = Phasor::turned(medium.across.real * turns) * metal::exp(-2.0F * M_PI_F * medium.across.imaginary * turns);
-        const float4 dimming = metal::fast::sqrt(passage.power());
-        const auto seen = [&](const Phasor above, const Phasor below, const Phasor held, const float4 passed) {
+        const float4 dimming = metal::exp(-math_tau * medium.across.imaginary * turns);
+        const Phasor passage = Phasor::turned(medium.across.real * turns) * dimming;
+        const auto seen = [&](const Phasor above, const Phasor below, const Wave& held) {
             const Phasor face = contrast(above, below);
-            const Phasor resonance = unit + face * held;
-            struct Seen {
-                Phasor amplitude;
-                float4 passed;
-            };
-            return Seen{(face + held) / resonance * passage, passed * (unit + face).power() / resonance.power() * dimming};
+            const Phasor resonance = unit + face * held.amplitude;
+            return Wave{(face + held.amplitude) / resonance * passage, held.passed * (unit + face).power() / resonance.power() * dimming};
         };
-        const auto [across, across_passed] = seen(medium.across, stack.medium.across, stack.across, stack.across_passed);
-        const auto [along, along_passed] = seen(medium.along, stack.medium.along, stack.along, stack.along_passed);
-        return Reflecting_stack{medium, across, along, across_passed, along_passed};
+        return Reflecting_stack{medium, seen(medium.across, stack.medium.across, stack.across), seen(medium.along, stack.medium.along, stack.along)};
     };
     const Admittance base = Admittance::of(substrate, lateral);
     const Admittance air = Admittance::of(Phasor(ambient), lateral);
-    const Reflecting_stack stack = fold(Steps<Most>(count), Reflecting_stack{base, Phasor(), Phasor(), 1.0F, 1.0F}, deeper);
-    const float4 cycles = 2.0F * layer(0U).thickness * stack.medium.across.real * at.spacing / (at.length * at.length);
+    const Reflecting_stack stack = fold(Steps<Most>(count), Reflecting_stack{base, {Phasor(), 1.0F}, {Phasor(), 1.0F}}, deeper);
+    const float4 cycles = count > 0U ? 2.0F * layer(0U).thickness * stack.medium.across.real * at.spacing / (at.length * at.length) : float4(0.0F);
     const auto fringed = [&](const float order) { return 1.0F - metal::smoothstep(0.5F, 1.0F, order * cycles); };
-    const auto averaged = [&](const Phasor& above, const Phasor below, const Phasor held, const float4 passed, const Phasor beneath) {
+    const auto averaged = [&](const Phasor& above, const Phasor below, const Wave& held, const Phasor beneath) {
         const Phasor face = contrast(above, below);
-        const Phasor swing = face * held * -1.0F;
+        const Phasor swing = -(face * held.amplitude);
         const Phasor harmonics = Phasor(fringed(1.0F)) + swing * fringed(2.0F) + swing * swing / (unit - swing) * fringed(3.0F);
         const Phasor entered = unit - face * face;
         const float4 trapped = 1.0F / metal::max(1.0F - swing.power(), FLT_EPSILON);
-        const float4 returned = entered.power() * held.power() * trapped;
-        const Phasor crossed = harmonics * held * (entered * face.conjugate() - face * returned);
-        const float4 escaped = (unit + face).power() * passed * trapped * (1.0F + 2.0F * (swing * harmonics).real);
+        const float4 returned = entered.power() * held.amplitude.power() * trapped;
+        const Phasor crossed = harmonics * held.amplitude * (entered * face.conjugate() - face * returned);
+        const float4 escaped = (unit + face).power() * held.passed * trapped * (1.0F + 2.0F * (swing * harmonics).real);
         return metal::float2x4(face.power() + returned + 2.0F * crossed.real, escaped * beneath.real / above.real);
     };
-    const metal::float2x4 light =
-        0.5F * (averaged(air.across, stack.medium.across, stack.across, stack.across_passed, base.across) + averaged(air.along, stack.medium.along, stack.along, stack.along_passed, base.along));
+    const metal::float2x4 light = 0.5F * (averaged(air.across, stack.medium.across, stack.across, base.across) + averaged(air.along, stack.medium.along, stack.along, base.along));
     return Layered_light{metal::saturate(light[0]), metal::saturate(light[1])};
 }
 

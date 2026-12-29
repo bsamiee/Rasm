@@ -46,6 +46,23 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_for
 typedef struct SUBJECT(motion) simulation_medium {
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, INFINITY, "Mass of the air over its volume") USUAL(0.2F, 1000.0F);
     float viscosity PARAMETER(parameter_unit_pascal_second, 0.0F, INFINITY, "Dynamic viscosity of the air") USUAL(1e-5F, 1e-3F);
+
+#ifdef __METAL_VERSION__
+    auto reynolds(const float radius, const float speed) const -> float { return safe_div(2.0F * density * radius * speed, viscosity); }
+
+    auto drag(const simulation_particle particle, const float3 flow) const -> float {
+        constexpr float blunt_drag = 0.44F;
+        const float speed = metal::length(flow - float3(particle.velocity));
+        const float viscous = 9.0F * viscosity * (1.0F + 0.15F * metal::powr(reynolds(particle.radius, speed), 0.687F));
+        const float inertial = 0.75F * blunt_drag * density * particle.radius * speed;
+        return metal::max(viscous, inertial) / metal::max(2.0F * particle.density * particle.radius * particle.radius, FLT_MIN);
+    }
+
+    auto exchange(const simulation_particle particle, const float3 flow) const -> float {
+        constexpr float forced = 0.6F * 0.8921F;
+        return 2.0F + forced * metal::sqrt(reynolds(particle.radius, metal::length(flow - float3(particle.velocity))));
+    }
+#endif
 } simulation_medium;
 
 #ifdef __METAL_VERSION__
@@ -87,34 +104,17 @@ struct Particle_surroundings {
     metal::texture3d<float> walls;
     float3 size;
     simulation_medium medium;
-    uint seconds;
+    float seconds;
     float time;
     uint seed;
     bool flat;
 
     auto turns(const float period) const -> float2 {
-        const float whole = float(seconds) / period;
-        const float rest = metal::fma(-whole, period, float(seconds)) / period;
+        const float whole = seconds / period;
+        const float rest = metal::fma(-whole, period, seconds) / period;
         const float turn = metal::floor(whole);
         const float within = (whole - turn) + rest + time / period;
         return float2(turn + metal::floor(within), metal::fract(within));
-    }
-
-    auto reynolds(const simulation_particle particle, const float3 air) const -> float {
-        return safe_div(2.0F * medium.density * particle.radius * metal::length(air - float3(particle.velocity)), medium.viscosity);
-    }
-
-    auto drag(const simulation_particle particle, const float3 air) const -> float {
-        constexpr float blunt_drag = 0.44F;
-        const float flow_number = reynolds(particle, air);
-        const float viscous = 9.0F * medium.viscosity * (1.0F + 0.15F * metal::powr(flow_number, 0.687F));
-        const float inertial = 0.75F * blunt_drag * medium.density * particle.radius * metal::length(air - float3(particle.velocity));
-        return metal::max(viscous, inertial) / metal::max(2.0F * particle.density * particle.radius * particle.radius, FLT_MIN);
-    }
-
-    auto exchange(const simulation_particle particle, const float3 air) const -> float {
-        constexpr float forced = 0.6F * 0.8921F;
-        return 2.0F + forced * metal::sqrt(reynolds(particle, air));
     }
 };
 
@@ -389,17 +389,16 @@ inline auto simulation_particle_air::operator()(const Particle_flight held, cons
     const Flow flow = around.flow;
     const float3 solved = metal::is_null_texture(flow.velocity) ? float3(0.0F) : flow(flow.grid.place(float3(held.particle.position)));
     const float3 air = held.air + solved + float3(wind);
-    return with<&Particle_flight::air, &Particle_flight::drag>(held, air, held.drag + (rate > 0.0F ? rate : strength * around.drag(held.particle, air)));
+    return with<&Particle_flight::air, &Particle_flight::drag>(held, air, held.drag + (rate > 0.0F ? rate : strength * around.medium.drag(held.particle, air)));
 }
 
-inline auto simulation_particle_water::operator()(const Particle_flight held, const thread Particle_surroundings& around) const -> Particle_flight {
+inline auto simulation_particle_water::operator()(const Particle_flight held, const thread Particle_surroundings&) const -> Particle_flight {
     const float radius = metal::max(held.particle.radius, FLT_EPSILON);
     const float depth = level - held.particle.position.y;
     const float wet = metal::smoothstep(-radius, radius, depth);
     const float3 flow(velocity);
     const auto below = [&] {
-        Particle_surroundings water = around;
-        water.medium = {.density = density, .viscosity = viscosity};
+        const simulation_medium water{density, viscosity};
         const float carried = metal::max(held.particle.density, 0.5F * density);
         const float lift = shading_standard_gravity * density / carried;
         const float drag = water.drag(with<&simulation_particle::density>(held.particle, carried), flow);
@@ -500,7 +499,7 @@ inline auto simulation_particle_burning::operator()(const Particle_flight held, 
     const simulation_particle grain = held.particle;
     const float share = left(grain.density);
     const float whole = grain.density * grain.radius * grain.radius * grain.radius / mass(share);
-    const float rate = 1.5F * supply * around.exchange(grain, held.air) * grain.radius / metal::max(whole, FLT_MIN);
+    const float rate = 1.5F * supply * around.medium.exchange(grain, held.air) * grain.radius / metal::max(whole, FLT_MIN);
     const float lost = grain.temperature >= ignition ? metal::min(share, rate * held.interval) : 0.0F;
     const auto burning = [&] {
         Particle_flight next = held;
@@ -521,7 +520,7 @@ inline auto simulation_particle_heat::operator()(const Particle_flight held, con
     const simulation_particle grain = held.particle;
     const float inertia = grain.density * grain.radius * capacity;
     const float conductance = around.medium.viscosity * air_heat_capacity / prandtl;
-    const float cooling = 1.5F * around.exchange(grain, held.air) * conductance / metal::max(inertia * grain.radius, FLT_MIN);
+    const float cooling = 1.5F * around.medium.exchange(grain, held.air) * conductance / metal::max(inertia * grain.radius, FLT_MIN);
     const float glow = 9.0F * stefan_boltzmann * emissivity / metal::max(inertia, FLT_MIN);
     const float interval = held.interval / float(parts);
     const auto passed = [&](const uint, const float hot) {
@@ -609,7 +608,7 @@ inline auto simulation_particle_collision::operator()(const Particle_flight held
             const float4 beside = surface(slid);
             return flown.going(slid + metal::max(grain - beside.w, 0.0F) * beside.xyz, left);
         };
-        return metal::any(float3(extent) != 0.0F) && (share < 1.0F || near.w <= grain) ? touched() : flown;
+        return share < 1.0F || near.w <= grain ? touched() : flown;
     };
     const auto confined = [&](const Particle_flight flown) {
         const float3 margin = metal::min(0.5F * around.size, flown.particle.radius);
@@ -623,7 +622,8 @@ inline auto simulation_particle_collision::operator()(const Particle_flight held
         const float glide = metal::any(hit) ? 1.0F - grip : 1.0F;
         return flown.going(sides.origin + landed, speed * metal::select(float3(glide), float3(-bounce), hit));
     };
-    return confined(blocked(metal::is_null_texture(flow.faces) ? held : enclosed()));
+    const Particle_flight flown = metal::is_null_texture(flow.faces) ? held : enclosed();
+    return confined(metal::any(float3(extent) != 0.0F) ? blocked(flown) : flown);
 }
 
 inline auto simulation_particle_end::operator()(const Particle_flight held, const thread Particle_surroundings&) const -> Particle_flight { return held.ended(when >= 0.5F); }

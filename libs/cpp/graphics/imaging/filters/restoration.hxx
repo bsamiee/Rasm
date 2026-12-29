@@ -12,7 +12,6 @@ namespace graphics::imaging {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Noise_seen {
-    std::vector<scheduling_resource> contents;
     std::vector<scheduling::Resource> levels;
     scheduling::Resource profile;
 };

@@ -96,8 +96,7 @@ extension Workload {
     // --- [SIMULATION]
 
     @ListBuilder<Workload> static var simulation: [Self] {
-        Self(Reaction(space: SimulationSpace(cells: Stage.fullHD.y)), "\(Stage.fullHD.y)-cells").with { reaction in reaction.costs = [.timed, .counted] }.shows(
-            light: 0.1...2, detail: 0.1...1.5, changed: 0.3...1)
+        Self(Reaction(space: SimulationSpace(cells: Stage.fullHD.y)), "\(Stage.fullHD.y)-cells").shows(moving: [.timed, .counted], light: 0.1...2, detail: 0.1...1.5, changed: 0.3...1)
         Self(smoke(cells: 128, refinement: 1), "smoke-128-cells").shows(light: 0.3...2, detail: 0.3...1.5, changed: 1e-3...0.9)
         Self(smoke(cells: 256, refinement: 2), "smoke-refined-twice").shows(light: 0.3...2, detail: 0.3...1.5, changed: 1e-3...0.9)
         let (side, depth) = (4, 10)
@@ -111,10 +110,7 @@ extension Workload {
             source.shape.extent = source.shape.center
             (source.matter.smoke, source.rates.smoke) = (0.1, 20)
             let smoke = Fluid(sources: [SimulationRow(source)], gravity: .zero, space: space, refinement: 1, sleep: 1e-5)
-            return Self(smoke, "smoke-awake-\(share)-percent").with { run in
-                run.size = SIMD2(repeating: 1_024)
-                run.costs = [.timed, .counted]
-            }.shows(light: 0.3...2, detail: 0.3...1.5, changed: 1e-4...0.9)
+            return Self(smoke, "smoke-awake-\(share)-percent").shows(size: SIMD2(repeating: 1_024), moving: [.timed, .counted], light: 0.3...2, detail: 0.3...1.5, changed: 1e-4...0.9)
         }
         Self(Waves.self, "1-meter-a-second") { stage in
             let bump = try await stage.picture(.r32) { place in 0.1 * exp(-60 * simd_distance_squared(place, SIMD2(repeating: 0.5))) }
@@ -124,7 +120,7 @@ extension Workload {
                 let height = try waves.field(.height, of: textures, in: frame.at(Stage.time(at: step)), into: &graph)
                 try graph.encode(Pass.fields([FieldTarget(height, into: stage.output)], over: FieldBox(SIMD2(1, 1))).passes)
             }
-        }.with { waves in waves.size = SIMD2(512, 512) }.shows(light: -0.1...0.1, detail: 1e-6...0.1, changed: 0.9...1)
+        }.shows(size: SIMD2(repeating: 512), light: -0.1...0.1, detail: 1e-6...0.1, changed: 0.9...1)
     }
 
     @ListBuilder<Workload> static var particles: [Self] {
@@ -144,7 +140,7 @@ extension Workload {
         ).shows(light: 0.9...2, detail: 0.9...1.6, changed: 1e-4...0.5)
         Self(Population.bokeh, "lens-discs").shows(light: 0.7...3, detail: 0.3...1.5, changed: 0.02...1)
         Self(Population.dust, "motes").shows(light: 1.00001...1.3, detail: 0.9...1.5, changed: 1e-4...0.8)
-        Self(ribbons(.swirls(across: 1.0 / 6)), "2048-by-swirls").with { ribbons in ribbons.costs = [.timed, .counted] }.shows(light: 1.00001...3, detail: 0.9...2, changed: 5e-4...0.98)
+        Self(ribbons(.swirls(across: 1.0 / 6)), "2048-by-swirls").shows(moving: [.timed, .counted], light: 1.00001...3, detail: 0.9...2, changed: 5e-4...0.98)
         Self("2048-by-field") { stage in ribbons(.field(.picture(.texture(try await stage.vortex())))) }.shows(light: 1.00001...3, detail: 0.9...2, changed: 5e-4...0.98)
         Self("2048-by-volume") { stage in
             let (corner, size) = (SIMD3<Float>(-2, -2, -6), SIMD3<Float>(4, 4, 5))
@@ -154,6 +150,6 @@ extension Workload {
         Self(
             TrailAgents(count: 32_768, food: .picture(.content).combined(.product, with: .value(1), lanes: (.luminance, .each)), color: .stated(Color(red: 0.95, green: 0.85, blue: 0.3)), seed: 17),
             "32768-agents"
-        ).with { agents in agents.costs = [.timed, .counted] }.shows(light: 0.5...3, detail: 0.5...2, changed: 5e-4...0.98)
+        ).shows(moving: [.timed, .counted], light: 0.5...3, detail: 0.5...2, changed: 5e-4...0.98)
     }
 }

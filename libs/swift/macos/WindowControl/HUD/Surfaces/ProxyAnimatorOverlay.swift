@@ -6,6 +6,7 @@ public import CoreGraphics
 public import Desktop
 public import Effects
 internal import EffectsLayout
+internal import Imaging
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -183,9 +184,9 @@ struct WindowMove: Identifiable, Equatable, Sendable {
     }
 
     @concurrent nonisolated static func capture(_ moves: [WindowMove], on connection: ServerConnection, pixelBudget: Int?) async -> [CGWindowID: any MTLTexture] {
-        switch (moves.isEmpty || (pixelBudget.map { $0 <= 0 } ?? false), MTLCreateSystemDefaultDevice()) {
-        case (false, let device?):
-            let capture = CaptureService(connection: connection, method: .backingStore, includesChildWindows: false)
+        switch (moves.isEmpty || (pixelBudget.map { $0 <= 0 } ?? false), CaptureService.sharedQueue) {
+        case (false, .success(let queue)):
+            let capture = CaptureService(connection: connection, imagingQueue: queue, method: .backingStore, includesChildWindows: false)
             let area = moves.reduce(CGFloat.zero) { total, item in total + item.from.width * item.from.height }
             let budget: CGFloat =
                 switch pixelBudget {
@@ -207,7 +208,7 @@ struct WindowMove: Identifiable, Equatable, Sendable {
                     return image.bounds == bounds ? try await capture.makeTexture(from: image) : nil
                 }
                 return switch texture {
-                case .success(let sample?) where sample.device === device: (item.id, sample)
+                case .success(let sample?) where sample.device === queue.device: (item.id, sample)
                 case .success, .failure: (item.id, nil)
                 }
             }
@@ -300,10 +301,10 @@ extension WindowTravel {
             RegionGroup(frame: frame.insetBy(dx: -margin, dy: -margin), picture: .change(transition, from: leaving, to: arriving, progress: share), opacity: opacity)
         }
         let leaves: Bool = share < 0.5
-        switch (moves, look.transition, look.way, first, second) {
+        switch (moves && share > 0 && share < 1, look.transition, look.way, first, second) {
         case (false, _, _, _, _):
-            let seen: Double = leaves ? 1 - 2 * share : 2 * share - 1
-            return vanishes && !leaves ? [] : [leaves ? window(from, first, opacity * seen) : window(to, second, opacity * seen)]
+            let (frame, picture) = leaves ? (from, first) : (to, second)
+            return vanishes && !leaves ? [] : [window(frame, picture, opacity * abs(1 - 2 * share))]
         case (true, let transition?, .handedOver, let first?, let second?):
             let (gone, come) = (changing(from, transition, dressed(from, first), nil), changing(to, transition, .sheet([]), dressed(to, second)))
             return vanishes ? [gone] : [gone, come]
@@ -367,9 +368,9 @@ extension WindowProxyStyle {
             return WindowProxyLook(transition: circle, way: .handedOver, layer: layer)
         case .burn:
             let burn = PictureTransition<FlatGeometry>.burn.with { picture in
-                let (width, ember, light) = (burnEmberWidth, picture.scene.fronts.1, burnColor.linearRGBA(.displayP3))
-                let gain: Float = light.w * (1 + hdrBoost) * ember.emission.max()
-                let glow: SIMD4<Float> = light * gain
+                let (width, ember) = (burnEmberWidth, picture.scene.fronts.1)
+                let gain: Float = (1 + hdrBoost) * ember.emission.max()
+                let glow: SIMD4<Float> = burnColor.linearRGBA(.sRGB, premultiplied: true) * gain
                 (picture.scene.wipe.angle, picture.scene.wipe.roughness) = (heading + .pi, 1 - min(1, clampedHUDMetric(pattern.burnDirectionalShare)))
                 picture.scene.wipe.grain = grain.map { grain in grain * picture.scene.frame.side } ?? picture.scene.wipe.grain
                 picture.scene.fronts.0.ahead = softness

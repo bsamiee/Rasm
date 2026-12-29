@@ -119,15 +119,14 @@ auto Step::run(scheduling::Operation operation, scheduling::Stream frames) -> st
     operation.stream = &frames;
     operation.allocate = [&](const scheduling_resource& content, const Shape& shape) { return pool.resource(content, shape, lease); };
     return queue.steps(std::span{&operation, 1UZ})
-        .and_then([&](const scheduling::Recording& recording) {
-            lease->bytes = std::ranges::fold_left(recording.steps, lease->bytes, [&](std::size_t total, const scheduling::Step& command) {
+        .and_then([&](std::span<const scheduling::Step> steps) {
+            lease->bytes = std::ranges::fold_left(steps, lease->bytes, [&](std::size_t total, const scheduling::Step& command) {
                 return command.visit(data::outcomes::Overloaded{
                     [&](const scheduling::Mapping& mapping) { return std::ranges::contains(frames.pairs(), mapping.texture, &scheduling::Stream::Pair::held) ? total + mapping.heap.size : total; },
                     [total](const auto&) { return total; }
                 });
             });
-            retained.push_back(recording.retained);
-            return schedule.run(recording.steps);
+            return schedule.run(steps);
         })
         .transform([&] {
             auto made = std::views::enumerate(operation.resources) | std::views::transform([&](const auto& row) {
@@ -407,17 +406,14 @@ auto World::runs(std::int64_t target) const -> std::vector<Run> {
 }
 
 auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t target, std::optional<double&> share) -> std::expected<void, Failure> {
-    std::vector<std::shared_ptr<const void>> retained{};
     const auto reach = [&](std::int64_t frame, bool opens) {
         return [&, frame, opens](const Run& run) {
-            Step step{*queue_, schedule, pool_, retained, {.frame = opens ? run.start.frame : frame, .interval = clock_->frame}, run.member->order()};
+            Step step{*queue_, schedule, pool_, {.frame = opens ? run.start.frame : frame, .interval = clock_->frame}, run.member->order()};
             return run.member->reach(step, opens ? std::optional{run.start.settled} : std::nullopt);
         };
     };
     const auto finished = [&](std::ranges::input_range auto& due, auto work) {
-        return each(due, work).and_then([&] { return schedule.wait(); }).and_then([&] { return each(due, [](const Run& run) static { return run.member->keep(); }); }).transform([&] {
-            retained.clear();
-        });
+        return each(due, work).and_then([&] { return schedule.wait(); }).and_then([&] { return each(due, [](const Run& run) static { return run.member->keep(); }); });
     };
     const auto first = std::ranges::fold_left(runs, target, [](std::int64_t held, const Run& run) static { return std::min(held, run.start.frame); });
     const auto passed = [&](std::int64_t frame) {

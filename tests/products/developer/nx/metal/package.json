@@ -1,13 +1,12 @@
 {
     "name": "@rasm/test-nx-metal",
     "private": true,
-    "description": "@rasm/nx-metal suites over Metal shader analysis of Swift packages and loose shaders, its AIR recursion check, and the projects and targets it infers",
+    "description": "@rasm/nx-metal suites for project inference, shader analysis, AIR recursion and out-of-line call sizes",
     "os": [
         "darwin"
     ],
     "type": "module",
     "devDependencies": {
-        "@nx/devkit": "catalog:",
         "@rasm/compilation": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-metal": "workspace:*",

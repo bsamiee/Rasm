@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <numbers>
@@ -81,18 +80,19 @@ auto planned(const imaging_difference& difference, const scheduling_request& req
         const auto content = plan.picture(scheduling_format_rgba16_float);
         const auto seen = [&](imaging_difference_role role, const imaging_difference& settings) {
             const auto motion = role == imaging_difference_role_second ? plan.supplied(imaging_difference_role_motion, any) : scheduling::Resource::none;
-            const auto aligned = plan.run({.function = "imaging_difference_seen"},
-                plan.picture(scheduling_format_rgba16_float),
-                {.resources = {plan.required(role, any), selection, motion}, .records = {Record{settings}}, .reached = scheduling::everywhere});
+            const auto aligned = plan.run(
+                {.function = "imaging_difference_seen"}, content, {.resources = {plan.required(role, any), selection, motion}, .records = {Record{settings}}, .reached = scheduling::everywhere});
             const auto filtered = [&] {
-                const auto weight = static_cast<float>(filter.size());
-                const auto horizontal = plan.run({.function = "imaging_difference_across", .weight = weight},
-                    std::array{content, content},
-                    {.resources = {aligned}, .records = {Record{filter}, Record{std::uint32_t{radius}}}, .reached = scheduling::Reach{.across = radius}});
-                const auto vertical = plan.run({.function = "imaging_difference_down", .weight = weight},
-                    std::array{content, plan.picture(scheduling_format_rg16_float)},
-                    {.resources = {horizontal.front(), horizontal.back(), aligned}, .records = {Record{filter}, Record{std::uint32_t{radius}}}, .reached = scheduling::Reach{.down = radius}});
-                return Impression{.color = vertical.front(), .features = vertical.back()};
+                const auto pass = [&](Impression input, bool down) {
+                    const auto result = plan.run({.function = "imaging_difference_filtered", .weight = static_cast<float>(filter.size())},
+                        std::array{content, down ? plan.picture(scheduling_format_rg16_float) : content},
+                        {.resources = {input.color, input.features, down ? aligned : Resource::none},
+                            .records = {Record{filter}, Record{std::uint32_t{radius}}},
+                            .constants = {scheduling::constant(imaging_difference_constant_down, down)},
+                            .reached = down ? scheduling::Reach{.down = radius} : scheduling::Reach{.across = radius}});
+                    return Impression{.color = result.front(), .features = result.back()};
+                };
+                return pass(pass({.color = aligned, .features = Resource::none}, false), true);
             };
             return radius > 0U ? filtered() : Impression{.color = aligned, .features = Resource::none};
         };
@@ -104,7 +104,7 @@ auto planned(const imaging_difference& difference, const scheduling_request& req
         const auto second = seen(imaging_difference_role_second, moved);
         const auto reach = 2U * difference.reach + 1U;
         plan.output({.function = "imaging_difference", .weight = static_cast<float>(2U * reach * reach)},
-            as_role(imaging_difference_role_picture, plan.picture(scheduling_format_rgba16_float)),
+            as_role(imaging_difference_role_picture, content),
             {.resources = {first.color, second.color, first.features, second.features}, .records = {Record{moved}}, .reached = scheduling::around(static_cast<std::uint16_t>(difference.reach))});
         return plan;
     });
@@ -112,8 +112,6 @@ auto planned(const imaging_difference& difference, const scheduling_request& req
 
 }
 
-extern "C" auto imaging_difference_plan(const imaging_difference* difference, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*difference, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_difference, imaging_difference, difference)
 
 }

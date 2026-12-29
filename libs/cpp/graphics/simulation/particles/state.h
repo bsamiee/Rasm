@@ -61,7 +61,7 @@ typedef struct simulation_particle_batch {
 } simulation_particle_batch;
 
 typedef struct simulation_particle_births {
-    uint32_t count MEANING("Births there is room for");
+    uint32_t places MEANING("Threads to order the previous particles and place new births together");
     uint32_t entries MEANING("Batches, with the cells of grids as one");
     uint32_t living MEANING("Particles before this step");
     uint32_t survivors;

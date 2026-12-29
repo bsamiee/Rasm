@@ -49,13 +49,12 @@ struct Layer_site {
     }
 
     auto read(const metal::texture2d<float, metal::access::sample> image, const float2 at, const float4 beyond) const -> float4 {
-        constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
         const uint2 extent = texture_extent(image);
         const auto sampled = [&] {
             const float2 pitch = picture / float2(extent);
             const float level = metal::clamp(metal::log2(texel / metal::min(pitch.x, pitch.y)), 0.0F, float(image.get_num_mip_levels() - 1U));
             const float2 inside = metal::max(0.5F * shown - 0.5F * metal::exp2(metal::ceil(level)) * pitch, 0.0F);
-            return image.sample(smooth, middle + metal::clamp(at, -inside, inside) / picture, metal::level(level));
+            return image.sample(edge_trilinear, middle + metal::clamp(at, -inside, inside) / picture, metal::level(level));
         };
         const uint2 pixel = uint2(at + 0.5F * shown);
         return placed ? sampled() : metal::all(pixel < extent) ? image.read(pixel) : beyond;
@@ -78,7 +77,6 @@ struct Layer_site {
     constant uint2& extent [[buffer(1)]],
     constant imaging_canvas& canvas [[buffer(2), function_constant(chains_stated)]],
     const device uchar* chains [[buffer(3), function_constant(chains_stated)]]) -> float4 {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const imaging_layer layer = layers[from.layer];
     const Layer_site site = Layer_site::of(layer);
     const float2 pixels = float2(extent);
@@ -93,7 +91,7 @@ struct Layer_site {
         return selected(chain, laid.site(from.position.xy, pixels), Selection_host{Field_textures::behind(chain, lengths), under, piece});
     };
     const auto masked = [&]() {
-        const float matte = metal::is_null_texture(layer.mask) ? 1.0F : metal::saturate(layer.mask.sample(smooth, from.position.xy / pixels).r);
+        const float matte = metal::is_null_texture(layer.mask) ? 1.0F : metal::saturate(layer.mask.sample(unit_linear, from.position.xy / pixels).r);
         const bool layers_follow = is_function_constant_defined(chains_stated) && chains_stated;
         return layers_follow && layer.fields != 0U && matte > 0.0F ? matte * followed() : matte;
     };

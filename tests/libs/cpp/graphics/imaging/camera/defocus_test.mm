@@ -14,8 +14,8 @@
 #include <vector>
 
 #include "graphics/imaging/camera/defocus.h"
-#include "graphics/shading/fields/lowering.h"
-#include "metal/chains.hxx"
+#include "graphics/imaging/masks/chains.hxx"
+#include "graphics/shading/fields/control.h"
 #include "metal/operation.hxx"
 
 namespace imaging {
@@ -39,16 +39,14 @@ constexpr std::uint32_t frame = 256U;
 constexpr std::uint32_t middle = frame / 2U;
 constexpr imaging_lens_focus portrait{.focal_length = 0.085F, .f_number = 1.4F, .sensor_height = 0.024F, .distance = 2.0F, .tilt = {}, .curvature = 0.0F};
 
-auto round_lens() -> imaging_defocus {
-    return {
-        .lens = {.focus = portrait, .pupil = {.iris = {.blades = 6, .roundness = 1.0F, .squeeze = 1.0F}}},
-        .strength = {1.0F, 1.0F},
-        .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
-        .limit = 0.15F,
-        .detail = 16.0F,
-        .border = shading_texture_wrap_clamp
-    };
-}
+constexpr imaging_defocus round_lens{
+    .lens = {.focus = portrait, .pupil = {.iris = {.blades = 6, .roundness = 1.0F, .squeeze = 1.0F}}},
+    .strength = {1.0F, 1.0F},
+    .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
+    .limit = 0.15F,
+    .detail = 16.0F,
+    .border = shading_texture_wrap_clamp
+};
 
 auto thin_lens_radius(double distance) -> double {
     const auto focal = double{portrait.focal_length};
@@ -93,30 +91,28 @@ TEST_CASE("A blur changes sign through the focus, and its limit holds after the 
     constexpr float far = 10.0F;
     constexpr float limit = 6.0F;
     constexpr std::array shares{0.2F, 0.4F, 0.8F, 1.0F};
-    @autoreleasepool {
-        const Operation_stage stage{shares.size(), height};
-        auto defocus = round_lens();
+    test::metal::with_stage(shares.size(), height, [&](const Operation_stage& stage) {
+        auto defocus = round_lens;
         defocus.lens.focus = {.focal_length = 0.5F, .f_number = 2.0F, .sensor_height = 0.125F * float{height} / (8.0F * far), .distance = 4.5F};
         defocus.limit = limit / float{height};
         const auto radii = stage.picture(imaging_defocus_plan,
             imaging_defocus_shot{.defocus = defocus},
             imaging_defocus_role_radius,
-            {{.role = imaging_defocus_role_depth, .object = stage.plane([distance](std::uint32_t, std::uint32_t) { return std::array{distance, 0.0F, 0.0F, 1.0F}; })},
+            {{.role = imaging_defocus_role_depth, .object = stage.solid({distance, 0.0F, 0.0F, 1.0F})},
                 {.role = imaging_defocus_role_share, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{shares[x], 0.0F, 0.0F, 1.0F}; })}});
-        std::ranges::for_each(std::views::indices(radii.size()), [&](std::size_t at) {
-            CAPTURE(at);
-            CHECK_THAT(radii[at][0], WithinAbs(double{std::clamp(shares[at % shares.size()] * far * ratio, -limit, limit)}, 1e-5));
+        stage.each_pixel(radii, [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& pixel) {
+            CAPTURE(x, y);
+            CHECK_THAT(pixel[0], WithinAbs(double{std::clamp(shares[x] * far * ratio, -limit, limit)}, 1e-5));
         });
-    }
+    });
 }
 
 TEST_CASE("A point widens evenly to a disk of its radius in each color as the focus is pulled, and loses no light", "[gpu][optics]") {
     const auto side = GENERATE(-1.0F, 1.0F);
     CAPTURE(side);
-    @autoreleasepool {
+    test::metal::with_stage(frame, frame, [&](const Operation_stage& stage) {
         constexpr std::array scales{1.0F, 0.5F, 0.0F};
-        const Operation_stage stage{frame, frame};
-        auto defocus = round_lens();
+        auto defocus = round_lens;
         defocus.channel_scale = {scales[0], scales[1], scales[2], 1.0F};
         std::ranges::for_each(std::views::iota(10U, 39U) | std::views::stride(2), [&](std::uint32_t radius) {
             const auto column = 100U + radius;
@@ -130,7 +126,7 @@ TEST_CASE("A point widens evenly to a disk of its radius in each color as the fo
                 CHECK_THAT(found.radius, WithinRel(double{scale} * radius, 0.04) || WithinAbs(0.0, 0.1));
             });
         });
-    }
+    });
 }
 
 TEST_CASE("A share of the blur holds it back where the light leaves, whether a number, a radius, a depth or a field states it", "[gpu][optics]") {
@@ -139,28 +135,18 @@ TEST_CASE("A share of the blur holds it back where the light leaves, whether a n
     const auto source = GENERATE(imaging_defocus_role_grain, imaging_defocus_role_radius, imaging_defocus_role_depth, imaging_defocus_role_followed);
     const auto side = GENERATE(-1.0F, 1.0F);
     CAPTURE(int(source), side);
-    @autoreleasepool {
-        const Operation_stage stage{frame, frame};
+    test::metal::with_stage(frame, frame, [&](const Operation_stage& stage) {
         const bool measures = source == imaging_defocus_role_radius;
         const bool follows = source == imaging_defocus_role_followed;
         const float distance = side < 0.0F ? 1.0F : 100.0F;
         const float radius = side * measured / float{frame};
         const float stated = source == imaging_defocus_role_depth ? distance : measures ? side * measured : follows ? radius : 0.0F;
-        const auto even = stage.plane([stated](std::uint32_t, std::uint32_t) { return std::array{stated, 0.0F, 0.0F, 1.0F}; });
+        const auto even = stage.solid({stated, 0.0F, 0.0F, 1.0F});
         const auto shares = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{x < middle ? 0.0F : share, 0.0F, 0.0F, 1.0F}; });
-        auto defocus = round_lens();
+        auto defocus = round_lens;
         defocus.radius = source == imaging_defocus_role_grain ? radius : 0.0F;
         defocus.strength = measures ? packed_float2{} : packed_float2{1.0F, 1.0F};
-        const field_picture picture{
-            .picture = {.texture = (__bridge void*)even, .content = field_picture_content_data},
-            .sides = {shading_texture_wrap_clamp, shading_texture_wrap_clamp, shading_texture_wrap_clamp},
-            .fit = shading_picture_fit_stretched,
-            .sampling = field_sampling_nearest
-        };
-        const field_node node{.type = field_kind_picture, .record = &picture};
-        const field_control followed{.field = 1U, .lane = field_lane_x, .reach = field_reach_texel, .offset = offsetof(imaging_defocus, radius), .lanes = 1U, .scalar = parameter_scalar_float32};
-        const field_graph graph{.fields = &node, .field_count = 1U, .controls = &followed, .control_count = 1U, .extent = {float{frame}, float{frame}}};
-        const auto chain = test::metal::lowered(graph, std::as_writable_bytes(std::span{&defocus, 1UZ}));
+        const auto chain = controlled(defocus, offsetof(imaging_defocus, radius), picture_field(even), field_reach_texel, packed_float2{float{frame}, float{frame}});
         const auto actual = stage.picture(imaging_defocus_plan,
             imaging_defocus_shot{.fields = follows ? chain.data() : nullptr, .defocus = defocus},
             imaging_defocus_role_picture,
@@ -171,14 +157,13 @@ TEST_CASE("A share of the blur holds it back where the light leaves, whether a n
         CHECK_THAT(sharp.radius, WithinAbs(0.0, 0.1));
         CHECK_THAT(blurred.light, WithinRel(64.0, 0.01));
         CHECK_THAT(blurred.radius, WithinRel(double{share} * (source == imaging_defocus_role_depth ? thin_lens_radius(double{distance}) : double{measured}), 0.03));
-    }
+    });
 }
 
 TEST_CASE("A solid thing out of focus before a dusty lens lets no lamp through", "[gpu][optics]") {
     constexpr float thing = 0.2F;
-    @autoreleasepool {
-        const Operation_stage stage{frame, frame};
-        auto defocus = round_lens();
+    test::metal::with_stage(frame, frame, [&](const Operation_stage& stage) {
+        auto defocus = round_lens;
         defocus.detail = 8.0F;
         defocus.highlight_detail = 64.0F;
         defocus.lens.glass = {.dust = 0.1F, .speck = 0.1F};
@@ -192,7 +177,7 @@ TEST_CASE("A solid thing out of focus before a dusty lens lets no lamp through",
             CAPTURE(x);
             CHECK_THAT(double{actual[std::size_t{middle} * frame + x][1]}, WithinAbs(double{thing}, 0.01));
         });
-    }
+    });
 }
 
 }

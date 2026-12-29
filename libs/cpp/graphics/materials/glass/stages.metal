@@ -20,7 +20,7 @@ MATERIAL_SPACINGS(material_temper);
 // --- [FINISHES]
 
 MATERIAL_STAGE(material_glass_edge);
-MATERIAL_STAGE(material_glass_coating);
+MATERIAL_STAGE(material_glass_coating, &material_glass_coating::pits, &material_glass_coating::loss, &material_glass_coating::tarnish);
 
 // --- [GLAZING]
 

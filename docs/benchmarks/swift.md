@@ -42,25 +42,25 @@ BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instr
 
 ## [04]-[METAL]
 
-`Workload` states what one family of effects alone knows. `Stage` makes the pictures every family draws over, and `Frames` owns the queue, the warm-up, the clock and the answer. An effect and the choice it stands for make a row:
+`Workload` pairs an operation with the choice a case measures. `Stage` supplies the pictures and `Frames` owns the queue, warm-up and measurements.
 
 ```swift
 Self(Blur(radius: 64), "64-points").shows(detail: 0.0007...0.004)
 ```
 
-Work that is no single effect prepares what it needs once and returns what it records in each frame:
+For a sequence of passes, prepare the resources once and return a closure that records each frame. This atlas holds 32 outlines in four rows of eight tiles.
 
 ```swift
-Self("GlyphAtlas", "32-outlines") { stage in
+Self(GlyphAtlas.self, "32-outlines") { stage in
     let built = try GlyphAtlas.build(outlines, tile: SIMD2(64, 64), columns: 8, distanceRange: 6, on: stage.device)
     return { _, graph throws(RenderingError) in try graph.encode([built.pass, .copy(from: built.atlas.texture, to: stage.output)]) }
-}.with { atlas in atlas.size = SIMD2(512, 256) }.shows(light: 0.05...2, detail: 0.01...1, changed: 0.8...1)
+}.shows(size: SIMD2(512, 256), light: 0.05...2, detail: 0.01...1, changed: 0.8...1)
 ```
 
-- Names read `<Type>/<choice>/<size>-pixels`, the type coming from the effect
+- Names read `<Type>/<choice>/<size>-pixels`. The initializer takes the type from the effect or the supplied metatype
 - Rows differ by a branch, a kernel or a loop count of the shader. A second size of one loop is the same row, and so is a chain of effects each measured alone
-- `Workload.passes` takes work that waits for the GPU before it knows its passes (`VectorScene`, `HandDrawing`)
-- `costs` is `timed` alone by default. Add `instructions` or `counted` to the rows whose named change is on the host, as every row records its frame through the same calls
+- Use `Self(passes: VectorScene.self, choice) { … }` when a frame supplies its passes directly
+- Cases measure time by default. Use `.shows(moving: [.timed, .instructions])` or `.shows(moving: [.timed, .counted])` when the choice also affects work on the host
 - Calls that return to the host (`VectorDrawing`, `SurfaceLumaSensor`, `PipelineLibrary`) are plain `BenchmarkCase` values in `HostCalls.swift`
 
 Frames:

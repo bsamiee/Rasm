@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "chains.hxx"
 #include "coverage.hxx"
 #include "data/parameters/vectors.h"
 #include "drawings.h"
@@ -344,7 +345,27 @@ struct Clip_cover {
 
 // --- [PLACING]
 
-[[kernel]] void vector_window_open(device vector_totals& totals [[buffer(0)]], constant vector_window& window [[buffer(1)]]) { totals = {window.room, {}, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U}; }
+[[kernel]] void vector_window_open(device vector_totals& totals [[buffer(0)]],
+    const device uint* const places [[buffer(1)]],
+    const device uint* const strips [[buffer(2)]],
+    const device uint* const curves [[buffer(3)]],
+    constant vector_window& window [[buffer(4)]]) {
+    const uint count = window.instance_count;
+    vector_totals made{};
+    made.room = window.room;
+    const auto opened = [&] {
+        const bool wrapped = wrapped_sum(strips, count, ~0U / (vector_window_tiles * vector_window_strips));
+        const auto fits = [&](const uint end) { return places[end] <= window.room.placed && strips[end] <= window.room.strips; };
+        const uint last = wrapped ? 0U : fits(count) ? count : partition_point(0U, count, [&](const uint index) { return fits(index + 1U); });
+        made.found.placed = places[count];
+        made.found.strips = strips[count];
+        made.found.curves = curves[count];
+        made.strips = strips[last];
+        made.most = wrapped ? uint(vector_none) : 0U;
+    };
+    count > 0U ? opened() : void();
+    totals = made;
+}
 
 [[kernel]] void vector_place_levels(const device uchar* const drawing [[buffer(0)]],
     device vector_level* const levels [[buffer(1)]],
@@ -401,7 +422,7 @@ struct Clip_cover {
     device vector_placed* const placed [[buffer(4)]],
     device vector_strip* const strips [[buffer(5)]],
     device vector_level* const levels [[buffer(6)]],
-    device vector_totals& totals [[buffer(7)]],
+    const device vector_totals& totals [[buffer(7)]],
     constant vector_window& window [[buffer(8)]],
     constant vector_batch* const batches [[buffer(9)]],
     constant vector_measured_instance* const spans [[buffer(10)]]) {
@@ -415,7 +436,7 @@ struct Clip_cover {
     const uint first = strip_rows[index];
     const uint count = strip_rows[index + 1U] - first;
     const bool drawn = places[index + 1U] != at && at < window.room.placed;
-    const bool fits = first + count <= window.room.strips;
+    const bool fits = first < totals.strips;
     const uint level = arrangement.placed_level(item.level, own.batch, own.copy);
     const auto measured = [&] {
         const uint found = partition_point(0U, window.span_count, [&](const uint row) { return spans[row].instance < index; });
@@ -446,14 +467,8 @@ struct Clip_cover {
         };
         each(Steps<vector_window_tiles * vector_window_strips>(fits ? count : 0U), [&](const uint strip) { strips[first + strip] = {0U, 0U, 0, vector_none, at}; });
     };
-    const auto counted = [&] {
-        totals.found.placed = places[window.instance_count];
-        totals.found.strips = strip_rows[window.instance_count];
-        totals.found.curves = curves[window.instance_count];
-    };
     drawn ? stored() : void();
     item.paint == vector_none ? void(levels[level].clip = drawn ? at : uint(vector_none)) : void();
-    index == 0U ? counted() : void();
 }
 
 // --- [OUTLINES]
@@ -602,7 +617,7 @@ struct Clip_cover {
 [[kernel]] void vector_tile_rows(
     device vector_strip* const strips [[buffer(0)]], device vector_tile* const tiles [[buffer(1)]], device vector_totals& totals [[buffer(2)]], constant vector_window& window [[buffer(3)]]) {
     const uint index = grid_index().x;
-    const bool held = index < metal::min(totals.found.strips, window.room.strips) && strips[index].crossed != 0U;
+    const bool held = index < totals.strips && strips[index].crossed != 0U;
     const uint count = held ? metal::popcount(strips[index].crossed) : 0U;
     const uint first = reserved(counter(totals.found.tiles), count);
     const bool fits = held && first + count <= window.room.tiles;
@@ -645,7 +660,6 @@ struct Clip_cover {
         uint most;
         uint dense;
         uint partitioned;
-        uint words;
     };
 
     struct Walk {
@@ -656,33 +670,33 @@ struct Clip_cover {
         uint slot;
         uint dense;
         uint partitioned;
-        uint words;
+        uint area;
     };
 
     const uint index = grid_index().x;
-    const bool held = index < metal::min(totals.found.strips, window.room.strips);
+    const bool held = index < totals.strips;
     const vector_strip strip = held ? strips[index] : vector_strip{0U, 0U, 0, vector_none, 0U};
     const device vector_placed& shape = placed[strip.placed];
-    const device vector_item& item = Drawing_block{drawing}.items()[shape.item];
+    const device vector_item& item = Drawing_block{drawing}.items()[held ? shape.item : 0U];
+    const vector_tile_range range = held ? shape.tiles : vector_tile_range{};
     const vector_fill_rule rule = held ? item.fill_rule : vector_fill_rule_nonzero;
     const uint count = strip.first_tile != vector_none ? metal::popcount(strip.crossed) : 0U;
-    const uint2 within = held ? uint2((index - shape.first_strip) % strips_across(shape.tiles), (index - shape.first_strip) / strips_across(shape.tiles)) : uint2(0U);
-    const uint base = (shape.tiles.first.x / vector_strip_tiles + within.x) * vector_strip_tiles;
-    const uint low = metal::max(shape.tiles.first.x, base) - base;
-    const uint high = metal::min(shape.tiles.first.x + shape.tiles.extent.x, base + vector_strip_tiles) - base;
+    const uint2 within = held ? uint2((index - shape.first_strip) % strips_across(range), (index - shape.first_strip) / strips_across(range)) : uint2(0U);
+    const uint base = (range.first.x / vector_strip_tiles + within.x) * vector_strip_tiles;
+    const uint low = metal::max(range.first.x, base) - base;
+    const uint high = metal::min(range.first.x + range.extent.x, base + vector_strip_tiles) - base;
     const auto partitioned = [](const uint segments) { return uint(segments > vector_dense_segments); };
     const auto dense = [](const uint segments) { return uint(segments > vector_pixel_segments && segments <= vector_dense_segments); };
     const Counts counts = fold(Steps<vector_strip_tiles>(count), Counts{}, [&](const uint tile, const Counts sum) {
         const uint segments = tiles[strip.first_tile + tile].count;
-        return Counts{metal::addsat(sum.segments, segments), metal::max(sum.most, segments), sum.dense + dense(segments), sum.partitioned + partitioned(segments), sum.words + area_words(segments)};
+        return Counts{metal::addsat(sum.segments, segments), metal::max(sum.most, segments), sum.dense + dense(segments), sum.partitioned + partitioned(segments)};
     });
     const uint slot = reserved(counter(totals.found.segments), counts.segments);
     const uint first_dense = reserved(counter(totals.dense), counts.dense);
     const uint first_partitioned = reserved(counter(totals.partitioned), counts.partitioned);
-    const uint first_word = reserved(counter(totals.areas), counts.words);
-    reserved(counter(totals.found.crowded), counts.dense + counts.partitioned);
+    const uint first_area = reserved(counter(totals.found.crowded), counts.dense + counts.partitioned);
     const auto filled = [&](const int winding, const uint from, const uint to) { return winding_filled(winding, rule) ? columns_between(from, to) : 0U; };
-    const Walk start{strip.crossed, strip.winding, low, 0U, slot, first_dense, first_partitioned, first_word};
+    const Walk start{strip.crossed, strip.winding, low, 0U, slot, first_dense, first_partitioned, first_area};
     const Walk ended = fold(Steps<vector_strip_tiles>(count), start, [&](const uint tile, const Walk at) {
         const uint row = strip.first_tile + tile;
         const uint column = metal::ctz(at.left);
@@ -690,8 +704,8 @@ struct Clip_cover {
         const bool listed = own.count > vector_pixel_segments;
         const bool late = own.count > vector_dense_segments;
         const uint place = late ? window.room.crowded - 1U - at.partitioned : at.dense;
-        tiles[row] = {at.winding, at.slot + own.count, own.count, listed ? at.words : uint(vector_none)};
-        (listed && place < window.room.crowded) ? void(crowded[place] = {strip.placed, row, (base + column) | ((shape.tiles.first.y + within.y) << 16U)}) : void();
+        tiles[row] = {at.winding, at.slot + own.count, own.count, listed ? at.area : uint(vector_none)};
+        (listed && place < window.room.crowded) ? void(crowded[place] = {strip.placed, row, (base + column) | ((range.first.y + within.y) << 16U)}) : void();
         return Walk{
             at.left & (at.left - 1U),
             at.winding + own.backdrop,
@@ -700,7 +714,7 @@ struct Clip_cover {
             at.slot + own.count,
             at.dense + dense(own.count),
             at.partitioned + partitioned(own.count),
-            at.words + area_words(own.count)
+            at.area + uint(listed)
         };
     });
     const uint covered = held ? ended.covered | filled(ended.winding, ended.next, high) : 0U;

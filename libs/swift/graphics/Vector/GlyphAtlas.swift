@@ -27,9 +27,11 @@ internal import VectorLayout
         let atlas = vector_distance_atlas(tile: SIMD2<UInt32>(truncatingIfNeeded: tile), columns: UInt32(wide), reach: distanceRange)
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
-        func write(_ outline: GlyphOutline, into storage: UnsafeMutableRawPointer?, _ size: Int) throws(RenderingError) -> (size: Int, frame: SIMD4<Float>) {
+        let paths = unsafe outlines.map { outline in unsafe VectorPath.lent([outline.path], by: arena) }
+        func write(_ index: Int, into storage: UnsafeMutableRawPointer?, _ size: Int) throws(RenderingError) -> (size: Int, frame: SIMD4<Float>) {
+            let outline = outlines[index]
             var (refusal, frame) = unsafe (scheduling_refusal(), SIMD4<Float>.zero)
-            let written = unsafe withUnsafePointer(to: VectorPath.lent([outline.path], by: arena)) { letter in
+            let written = unsafe withUnsafePointer(to: paths[index]) { letter in
                 withUnsafePointer(to: atlas) { atlas in unsafe vector_outline_tree_write(letter, atlas, outline.cubicTolerance, acos(outline.cornerCosine), &frame, storage, size, &refusal) }
             }
             switch written {
@@ -37,13 +39,15 @@ internal import VectorLayout
             default: return (size: written, frame: frame)
             }
         }
-        let placed = try outlines.map { outline throws(RenderingError) in try write(outline, into: nil, 0) }
-        let lengths = placed.map(\.size)
-        let offsets = lengths.reductions(0) { offset, length in offset + length }
+        let lengths = try outlines.indices.map { index throws(RenderingError) in try write(index, into: nil, 0).size }
+        let offsets = lengths.reductions(0, +)
         let written = offsets.last ?? 0
         try RenderingError.require(written <= Int(UInt32.max), .capacity(written, limit: Int(UInt32.max)))
         let trees = try device.buffer(of: UInt8.self, count: written, options: .storageModeShared, label: "GlyphTrees")
-        _ = try zip(outlines, zip(offsets, lengths)).map { outline, place throws(RenderingError) in try unsafe write(outline, into: trees.contents().advanced(by: place.0), place.1) }
+        let frames = try outlines.indices.map { index throws(RenderingError) in
+            let frame = try unsafe SIMD4<Double>(write(index, into: trees.contents().advanced(by: offsets[index]), lengths[index]).frame)
+            return CGRect(x: frame.x, y: frame.y, width: frame.z, height: frame.w)
+        }
         let sheet = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: wide * bounds.x, height: high * bounds.y, mipmapped: false)
         (sheet.storageMode, sheet.usage) = (.private, [.shaderRead, .shaderWrite])
         let texture = try device.texture(sheet, label: "GlyphAtlas")
@@ -52,10 +56,6 @@ internal import VectorLayout
         let pass = Pass(
             "vector_multichannel_distance", bindings: Pass.bindings([texture], buffers: [.buffer(trees), .buffer(starts), .value(atlas)]), library: .bundle(VectorScene.shaders),
             grid: .threads(MTLSize(width: bounds.x, height: bounds.y, depth: outlines.count)))
-        let frames = placed.map { entry -> CGRect in
-            let frame = SIMD4<Double>(entry.frame)
-            return CGRect(x: frame.x, y: frame.y, width: frame.z, height: frame.w)
-        }
         return (Self(texture: texture, tile: bounds, columns: wide, frames: frames, distanceRange: distanceRange), pass)
     }
 }

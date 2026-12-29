@@ -6,7 +6,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Frames;
 using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks.Passes;
@@ -21,11 +20,8 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
     [Params(false, true)]
     public bool FlatExposure { get; init; }
 
-    private protected override PixelExtent Output => s_histogramExtent;
-
-    private protected override int ExpectedStages => 3;
-
-    private protected override Picture PassAt(int slot) => new Picture.Measured(new Picture.Frame(), new Measurement.Histogram(s_scale) { Working = Gamut.Acescg });
+    private protected override Pass PassAt(int slot)
+        => new(new Picture.Measured(new Picture.Frame(), new Measurement.Histogram(s_scale) { Working = Gamut.Acescg }), 3) { Output = s_histogramExtent };
 
     private protected override FramePixels Source(int seed) {
         Random random = new(seed);
@@ -41,8 +37,7 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
     [Benchmark]
     public Unit Measure() => SubmitNextFrame();
 
-    private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
-        Vector4[] source = ReadPixels(frame.Read);
+    private protected override void RequireResult(Vector4[] source, Vector4[] pixels) {
         float[] boundaries = [.. Enumerable.Range(0, s_scale.Bins).Select(s_scale.LowerBound)];
         DigestValidator.Require(nameof(Measure), (from lane in Enumerable.Range(0, 4)
                                                   let counts = (from index in Enumerable.Range(0, source.Length)

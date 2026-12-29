@@ -196,8 +196,7 @@ inline auto material_slack::hung(const Surface_location& at, const float thickne
         });
     };
     const auto stretched = [&]() __attribute__((always_inline)) -> Taut_sheet {
-        const auto axis = rotation(-direction);
-        const Surface_location own = metal::float3x3(float3(axis[0], 0.0F), float3(axis[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at;
+        const Surface_location own = rotation(-direction) * at;
         const float width = stiffness * metal::sqrt(span) * metal::powr(strain, -0.25F);
         const float height = amplitude * metal::sqrt(gathering * narrowing * strain) * width;
         const Dual<2> folds = height > 0.0F ? undulation(own, float3(unbroken * span, cell * width, 1.0F), branch(seed, 1U)) * (M_SQRT1_2_F * height) : Dual<2>();

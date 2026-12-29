@@ -7,7 +7,6 @@
 #include "filtered.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
@@ -70,15 +69,22 @@ struct Paper_relief {
     Dual<2> seen MEANING("Height within the pixel in meters, with its slope and what of both the pixel hides");
     Dual<2> whole MEANING("Variance of the height and of the slope over the whole sheet");
 
-    friend auto operator+(const Paper_relief& a, const Paper_relief b) -> Paper_relief { return {a.seen + b.seen, a.whole + b.whole}; }
+    [[gnu::always_inline]] friend auto operator+(const Paper_relief& a, const Paper_relief& b) -> Paper_relief { return {a.seen + b.seen, a.whole + b.whole}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto grained_relief(const uint seed, const metal::float2x2 axes, const shading_octaves spectrum, const float2 at, const metal::float2x2 step, const float deviation) -> Paper_relief {
-    constexpr float everything = 0x1p20F;
+[[gnu::always_inline]] static inline auto grained_relief(
+    const uint seed, const metal::float2x2 axes, const shading_octaves spectrum, const float2 at, const metal::float2x2 step, const float deviation) -> Paper_relief {
     const auto noise = fbm(seed, spectrum).turned(axes);
-    return {noise(placed(at, step)) * deviation, noise(placed(float2(0.0F), metal::float2x2(everything))) * deviation};
+    const auto whole = [&]() __attribute__((always_inline)) {
+        const float requested = spectrum.roughness == 0.0F ? 0.0F : spectrum.detail;
+        const float octaves = metal::isfinite(requested) ? metal::clamp(requested + 1.0F, 0.0F, float(shading_octaves_limit_count)) : 0.0F;
+        const float gain = spectrum.roughness * spectrum.roughness;
+        const float slope = Lattice_kernel::over(2).steepness(2) * safe_div(summed_octaves(gain * spectrum.lacunarity * spectrum.lacunarity, octaves), summed_octaves(gain, octaves));
+        return octaves > 0.0F ? Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 1.0F, metal::transpose(axes) * axes * slope) : Dual<2>();
+    };
+    return {noise(placed(at, step)) * deviation, (spectrum.damping == 0.0F ? whole() : noise(placed(float2(0.0F), metal::float2x2(0x1p20F)))) * deviation};
 }
 
 inline auto shading_paper_tooth::operator()(const float2 at, const metal::float2x2 step, const metal::texture2d<float> heights, const uint field) const -> Paper_relief {
@@ -96,14 +102,14 @@ inline auto shading_paper_tooth::operator()(const float2 at, const metal::float2
         const float4 seen = read(at);
         const float4 whole = heights.sample(tiled, float2(0.5F), metal::level(float(heights.get_num_mip_levels() - 1U)));
         const float2 texels = float2(texture_extent(heights)) / whole_size;
+        const float2 squared_texels = texels * texels;
         const float reach = metal::max(0.5F * metal::max(metal::length(step[0]), metal::length(step[1])), 1.0F / metal::min(texels.x, texels.y));
         const float2 slope = 0.5F / reach * central_difference([&](const float2 place) { return read(place).x; }, at, reach);
         const float variance = metal::max(whole.y - whole.x * whole.x, FLT_MIN);
         const float gain = height * metal::rsqrt(variance);
-        const auto hidden = Dual<2>::diagonal(metal::max(seen.zw * texels * texels - slope * slope, 0.0F));
         return {
-            Dual<2>(seen.x - whole.x, slope, metal::float2x2(0.0F), metal::max(seen.y - seen.x * seen.x, 0.0F), hidden) * gain,
-            Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), variance, Dual<2>::diagonal(whole.zw * texels * texels)) * gain
+            Dual<2>(seen.x - whole.x, slope, metal::float2x2(0.0F), metal::fdim(seen.y, seen.x * seen.x), Dual<2>::diagonal(metal::fdim(seen.zw * squared_texels, slope * slope))) * gain,
+            Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), variance, Dual<2>::diagonal(whole.zw * squared_texels)) * gain
         };
     };
     const auto crossed = [&] {
@@ -111,20 +117,19 @@ inline auto shading_paper_tooth::operator()(const float2 at, const metal::float2
         constexpr float octave_turn = 0.6F;
         const uint ways = metal::clamp(crossings, 1U, uint(shading_paper_tooth_limit_crossings));
         const float2 rate = 1.0F / float2(size);
-        return fold(Steps<shading_paper_tooth_limit_crossings>(ways), Paper_relief{}, [&](const uint way, const Paper_relief held) {
+        return fold(Steps<shading_paper_tooth_limit_crossings>(ways), Paper_relief{}, [&](const uint way, const Paper_relief& held) __attribute__((always_inline)) {
             const metal::float2x2 turn = rotation(M_PI_F * float(way) / float(ways));
             const metal::float2x2 axes(turn[0] * rate, turn[1] * rate);
             return held + grained_relief(branch(own, way), axes, {detail, roughness, lacunarity, 0.0F, 0.0F, octave_turn}, at, step, height * metal::rsqrt(float(ways)));
         });
     };
-    const auto felted = [&] { return pictured() && !metal::is_null_texture(heights) ? shown() : crossed(); };
-    const auto ribbed = [&] { return ruled(Repeated<Profile<Sine_shape>>{}, float2(0.0F, 1.0F / laid)); };
     const auto chained = [&] {
         const float slope = metal::clamp(laid / chain, 0x1p-5F, 0.5F);
         return ruled(wave_form(slope, 0.0F, slope), float2(1.0F / chain, 0.0F));
     };
     const bool molded = mark > 0.0F;
-    return (height > 0.0F ? felted() : Paper_relief{}) + (molded && laid > 0.0F ? ribbed() : Paper_relief{}) + (molded && chain > 0.0F ? chained() : Paper_relief{});
+    return (height > 0.0F ? (pictured() && !metal::is_null_texture(heights) ? shown() : crossed()) : Paper_relief{})
+           + (molded && laid > 0.0F ? ruled(Repeated<Profile<Sine_shape>>{}, float2(0.0F, 1.0F / laid)) : Paper_relief{}) + (molded && chain > 0.0F ? chained() : Paper_relief{});
 }
 
 #endif

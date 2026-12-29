@@ -9,24 +9,27 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto distribution_reached(const float value, device field_distribution& distribution) -> void {
+    const bool valid = metal::isfinite(value);
     const uint order = ordered_float(value);
+    const uint2 limits = metal::simd_max(valid ? uint2(~order, order) : uint2(0U));
+    const uint count = metal::simd_sum(uint(valid));
     const auto reached = [&] {
-        metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&distribution.below), ~order, metal::memory_order_relaxed);
-        metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&distribution.above), order, metal::memory_order_relaxed);
-        metal::atomic_fetch_add_explicit(reinterpret_cast<device metal::atomic_uint*>(&distribution.count), 1U, metal::memory_order_relaxed);
+        metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&distribution.below), limits.x, metal::memory_order_relaxed);
+        metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&distribution.above), limits.y, metal::memory_order_relaxed);
+        metal::atomic_fetch_add_explicit(reinterpret_cast<device metal::atomic_uint*>(&distribution.count), count, metal::memory_order_relaxed);
     };
-    metal::isfinite(value) ? reached() : void();
+    metal::simd_is_first() && count != 0U ? reached() : void();
 }
 
 static inline auto distribution_counted(const float value, device field_distribution& distribution) -> void {
     const float least = float_of(~distribution.below);
     const float most = float_of(distribution.above);
-    const float share = safe_div(value - least, most - least);
     const auto counted = [&] {
+        const float share = linearstep(least, most, value);
         const uint bin = metal::min(uint(share * float(field_distribution_bins)), uint(field_distribution_bins) - 1U);
-        metal::atomic_fetch_add_explicit(reinterpret_cast<device metal::atomic_uint*>(&distribution.bins[bin]), 1U, metal::memory_order_relaxed);
+        return histogram_vote(reinterpret_cast<device metal::atomic_uint*>(distribution.bins), bin, 1U);
     };
-    metal::isfinite(value) ? counted() : void();
+    static_cast<void>(metal::isfinite(value) ? counted() : 0U);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

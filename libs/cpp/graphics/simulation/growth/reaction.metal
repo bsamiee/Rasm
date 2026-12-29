@@ -65,9 +65,15 @@ struct Tile {
 
 static inline auto resting() -> float2 { return float2(0.0F, reaction_model == simulation_reaction_model_gray_scott ? 1.0F : 0.0F); }
 
-static inline auto passed_level() -> float { return reaction_model == simulation_reaction_model_gray_scott ? 0.35F : 0.5F; }
-
-static inline auto activity(const float2 amounts) -> float { return reaction_model == simulation_reaction_model_gray_scott ? 1.0F - amounts.y : amounts.x; }
+template <typename Distance>
+static inline auto arrival(const float4 held, const float2 amounts, constant simulation_reaction_leg& leg, const Distance distance) -> float2 {
+    const bool spots = reaction_model == simulation_reaction_model_gray_scott;
+    const float level = spots ? 0.35F : 0.5F;
+    const float2 activity = spots ? 1.0F - float2(held.y, amounts.y) : float2(held.x, amounts.x);
+    const bool passes = activity.x < level && activity.y >= level && (held.w < 0.0F || !spots);
+    const auto crossed = [&] { return float2(leg.start + metal::saturate((level - activity.x) / (activity.y - activity.x)) * leg.duration, distance()); };
+    return passes ? crossed() : held.w < 0.0F && leg.steps > 0U ? float2(leg.start + leg.duration, held.w) : held.zw;
+}
 
 // --- [GROUND]
 
@@ -85,18 +91,17 @@ static inline auto spread_links(const float2 cell, const float2 grain, const flo
 // --- [FRONT]
 
 static inline auto traveled(const metal::texture3d<float, metal::access::read> before, const Grid grid, const int3 cell) -> float {
-    constexpr uint3 sides(3U, 3U, 1U);
-    const auto offset = [&](const uint index) { return int3(cell_of(index, sides)) - int3(1, 1, 0); };
-    const auto distances = collected<9U>([&](const uint index) { return grid.beside(cell, offset(index), -1.0F, [&](const int3 at) { return before.read(uint3(at)).w; }); });
-    const auto outward = [&](const uint index) { return -float2(offset(index).xy) * grid.spacing.xy; };
-    const float2 way = fold(Steps<9U>(), float2(0.0F), [&](const uint index, const float2 sum) {
+    const auto distances = collected<8U>([&](const uint index) { return grid.beside(cell, int3(surrounding_step(index), 0), -1.0F, [&](const int3 at) { return before.read(uint3(at)).w; }); });
+    const auto outward = [&](const uint index) { return -float2(surrounding_step(index)) * grid.spacing.xy; };
+    const float2 way = fold(Steps<8U>(), float2(0.0F), [&](const uint index, const float2 sum) {
         const float2 step = outward(index);
-        return distances[index] >= 0.0F && index != 4U ? sum + step * metal::fast::rsqrt(metal::length_squared(step)) : sum;
+        return distances[index] >= 0.0F ? sum + step * metal::fast::rsqrt(metal::length_squared(step)) : sum;
     });
     const float length = metal::length(way);
-    const float2 sum = fold(Steps<9U>(), float2(0.0F), [&](const uint index, const float2 held) {
-        const float along = length > 0.0F ? metal::max(metal::dot(outward(index), way / length), 0.0F) : 0.0F;
-        return distances[index] >= 0.0F && index != 4U ? held + along * along * float2(distances[index] + along, 1.0F) : held;
+    const float2 normal = length > 0.0F ? way / length : float2(0.0F);
+    const float2 sum = fold(Steps<8U>(), float2(0.0F), [&](const uint index, const float2 held) {
+        const float along = metal::max(metal::dot(outward(index), normal), 0.0F);
+        return distances[index] >= 0.0F ? held + along * along * float2(distances[index] + along, 1.0F) : held;
     });
     return safe_div(sum.x, sum.y);
 }
@@ -130,7 +135,7 @@ static inline auto traveled(const metal::texture3d<float, metal::access::read> b
     const Grid grid = grid_over(leg.domain, after);
     const float4 held = metal::is_null_texture(before) ? float4(resting(), leg.start, -1.0F) : before.read(cell);
     const float2 reach = start_share * leg.parameters.spacing / grid.spacing.xy;
-    const uint2 taps = metal::min(uint2(reach), most_reach);
+    const uint2 taps = uint2(metal::min(reach, float(most_reach)));
     const uint2 span = 2U * taps + 1U;
     constexpr uint most_span = 2U * most_reach + 1U;
     const auto widest = [&](const uint index, const float2 most) {
@@ -141,8 +146,7 @@ static inline auto traveled(const metal::texture3d<float, metal::access::read> b
     const bool lays = !metal::is_null_texture(raised) && is_open(openness, cell);
     const float2 start = lays ? metal::saturate(fold(Steps<most_span * most_span>(span.x * span.y), float2(0.0F), widest)) : float2(0.0F);
     const float2 amounts = reaction_model == simulation_reaction_model_gray_scott ? float2(metal::max(held.x, 0.25F * start.x), metal::min(held.y, 1.0F - 0.5F * start.x)) : metal::max(held.xy, start);
-    const bool passes = activity(amounts) >= passed_level() && activity(held.xy) < passed_level() && (held.w < 0.0F || reaction_model != simulation_reaction_model_gray_scott);
-    after.write(metal::any(start > 0.0F) ? float4(amounts, passes ? float2(leg.start, 0.0F) : held.zw) : held, cell);
+    after.write(metal::any(start > 0.0F) ? float4(amounts, arrival(held, amounts, leg, [] { return 0.0F; })) : held, cell);
 }
 
 [[kernel, required_threads_per_threadgroup(padded, padded, 1)]] void simulation_reaction_advance(metal::texture3d<float, metal::access::write> after [[texture(0)]],
@@ -168,20 +172,14 @@ static inline auto traveled(const metal::texture3d<float, metal::access::read> b
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const Reaction_ground own = ground[slot];
     const bool open = inside && own.open();
-    const uint last = fold(Steps<rings>(leg.steps), 0U, [&](const uint step, const uint) {
+    const uint last = each(Steps<rings>(leg.steps), [&](const uint step) {
         const threadgroup float2* const from = amounts + (step % 2U) * padded_cells;
         const bool known = open && metal::all(lane > step) && metal::all(lane + step + 1U < padded);
         amounts[((step + 1U) % 2U) * padded_cells + slot] = known ? Tile{ground, from, even_links, leg.parameters.ratio, leg.interval}.advanced(slot) : from[slot];
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return step + 1U;
     });
     const float2 ended = amounts[(last % 2U) * padded_cells + slot];
-    const auto arrived = [&] {
-        const float2 level(activity(held.xy), activity(ended));
-        const bool passes = level.x < passed_level() && level.y >= passed_level() && (held.w < 0.0F || reaction_model != simulation_reaction_model_gray_scott);
-        const float share = metal::saturate((passed_level() - level.x) / (level.y - level.x));
-        return passes ? float2(leg.start + share * leg.duration, traveled(before, grid, cell)) : held.w < 0.0F ? float2(leg.start + leg.duration, held.w) : held.zw;
-    };
+    const auto distance = [&] { return traveled(before, grid, cell); };
     const bool kept = grid.holds(at) && metal::all(lane >= rings) && metal::all(lane < rings + tile_side);
-    kept ? after.write(float4(ended, arrived()), uint3(cell)) : void();
+    kept ? after.write(float4(ended, arrival(held, ended, leg, distance)), uint3(cell)) : void();
 }

@@ -10,7 +10,7 @@ include(metallib)
 
 add_library(rasm-test-metal-compute STATIC compute.mm)
 target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hxx compute.hxx)
-target_link_libraries(rasm-test-metal-compute PUBLIC rasm-outcomes PRIVATE rasm-imaging)
+target_link_libraries(rasm-test-metal-compute PUBLIC rasm-outcomes PRIVATE rasm-imaging rasm-scheduling-abi)
 target_frameworks(rasm-test-metal-compute PUBLIC Foundation Metal NEEDED CoreGraphics)
 
 # --- [BENCHMARKS]

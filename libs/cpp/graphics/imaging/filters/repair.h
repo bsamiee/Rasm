@@ -20,7 +20,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { imaging_repair_most_donors = 2U, imaging_repair_most_radius = 4U, imaging_repair_most_levels = 14U };
+enum : uint32_t { imaging_repair_most_donors = 2U, imaging_repair_most_radius = 4U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

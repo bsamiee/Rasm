@@ -112,13 +112,7 @@ auto planned(const imaging_neural_network& network, const scheduling_request& re
     Plan plan{request, grade ? imaging_neural_role_graded : imaging_neural_role_target};
     const auto any = plan.picture(scheduling_format_any);
     const auto content = grade ? plane(scheduling_format_rgba16_float, grade->across, grade->down) : plan.picture(scheduling_format_rgba16_float);
-    const auto sliced = [&] {
-        auto cells = content;
-        cells.kind = scheduling_resource_kind_planes;
-        cells.extent[2] = layers.back().targets;
-        return plan.scratch(cells);
-    };
-    const auto cells = grade ? sliced() : Resource::none;
+    const auto cells = grade ? plan.scratch(scheduling::planes(content.format, grade->across, grade->down, layers.back().targets)) : Resource::none;
     const auto guides = std::views::indices(std::ranges::max(layers | std::views::transform(&imaging_neural_layer::guides)))
                         | std::views::transform([&](std::uint32_t guide) { return plan.required(imaging_neural_role_guide + guide, plane(scheduling_format_any, 0U, 0U)); })
                         | std::ranges::to<std::vector>();
@@ -128,7 +122,7 @@ auto planned(const imaging_neural_network& network, const scheduling_request& re
         const bool last = index + 1U == layers.size();
         const auto pass = imaging_neural_pass_after(static_cast<std::uint32_t>(held.pictures.size()), layer);
         const auto own = weights.subspan(held.weights, imaging_neural_weight_count(pass));
-        const auto made = std::views::indices(layer.targets) | std::views::transform([&](std::uint32_t target) {
+        auto made = std::views::indices(layer.targets) | std::views::transform([&](std::uint32_t target) {
             return !last ? plan.scratch(content) : grade ? cells : plan.result(imaging_neural_role_target + target, any);
         }) | std::ranges::to<std::vector>();
         std::vector arguments{
@@ -140,8 +134,9 @@ auto planned(const imaging_neural_network& network, const scheduling_request& re
             written.plane = last && grade ? target + 1U : 0U;
             return written;
         }));
-        const auto read = std::views::concat(guides | std::views::take(layer.guides), held.pictures) | std::ranges::to<std::vector>();
-        arguments.append_range(std::views::indices(pass.pictures) | std::views::transform([&](std::uint32_t picture) { return texture(imaging_neural_pictures + picture, read[picture]); }));
+        const auto reads = std::views::concat(guides | std::views::take(layer.guides), held.pictures);
+        arguments.append_range(
+            std::views::zip_transform([](std::uint32_t slot, Resource picture) static { return texture(slot, picture); }, std::views::iota(std::uint32_t{imaging_neural_pictures}), reads));
         plan.add({.function = "imaging_neural_pass",
                      .grid = {groups(content.extent[0], imaging_neural_group_width), groups(content.extent[1], imaging_neural_group_height), 1U},
                      .unit = scheduling_unit_groups,
@@ -150,7 +145,7 @@ auto planned(const imaging_neural_network& network, const scheduling_request& re
                      .weight = static_cast<float>(imaging_neural_columns(pass)) / 32.0F},
             std::move(arguments),
             {.records = {Record{pass}}, .constants = {constant(imaging_neural_constant_width, layer.width), constant(imaging_neural_constant_weighs, layer.weighs != 0U)}});
-        return Evaluated{.pictures = made, .weights = held.weights + own.size()};
+        return Evaluated{.pictures = std::move(made), .weights = held.weights + own.size()};
     };
     const auto result = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(layers.size())), Evaluated{}, evaluated);
     std::ranges::for_each(grade, [&](const imaging_neural_grade& stated) {

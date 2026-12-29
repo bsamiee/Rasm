@@ -1,32 +1,38 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
-#include <span>
 #include <utility>
 #include <vector>
 
 #include "graphics/reconstruction/frames.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/camera.h"
+#include "metal/buffer.hxx"
 #include "metal/compute.hxx"
 #include "metal/compute_harness.hxx"
+#include "metal/operation.hxx"
 
 namespace {
 
 using test::metal::checked;
 using test::metal::Compute_failure;
+using test::metal::default_device;
+using test::metal::pixel_format;
 using test::metal::present;
+using test::metal::supporting;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -37,72 +43,83 @@ constexpr shading_camera_view ahead{
     .depth = {.scale = 10.0F, .reciprocal = 1U}
 };
 
-struct Shown {
-    MTLPixelFormat format;
-    std::uint32_t side;
-    bool cut;
-};
+auto metal4_device() -> id<MTLDevice> {
+    const auto device = checked(default_device());
+    checked(supporting(device, "MTLGPUFamilyMetal4 command queues", [device supportsFamily:MTLGPUFamilyMetal4]));
+    return device;
+}
 
 struct Stage {
-    test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
-    id<MTLCommandQueue> classic = checked(present([gpu.device() newCommandQueue], Compute_failure::queue, "Cannot create a command queue"));
-    id<MTL4CommandQueue> modern = checked(present([gpu.device() newMTL4CommandQueue], Compute_failure::queue, "Cannot create a Metal 4 command queue"));
-    id<MTL4CommandAllocator> allocator = checked(present([gpu.device() newCommandAllocator], Compute_failure::command, "Cannot create a command allocator"));
-    id<MTLResidencySet> resident = checked(present([gpu.device() newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil], Compute_failure::binding, "Cannot create a residency set"));
+    id<MTLDevice> device = metal4_device();
+    id<MTLCommandQueue> classic = checked(present([device newCommandQueue], Compute_failure::queue, "Cannot create a command queue"));
+    id<MTL4CommandQueue> modern = checked(present([device newMTL4CommandQueue], Compute_failure::queue, "Cannot create a Metal 4 command queue"));
+    id<MTL4CommandAllocator> allocator = checked(present([device newCommandAllocator], Compute_failure::command, "Cannot create a command allocator"));
+    id<MTLSharedEvent> ended = checked(present([device newSharedEvent], Compute_failure::command, "Cannot create a completion event"));
+    id<MTLResidencySet> resident = [this] {
+        NSError* error = nil;
+        const auto made = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&error];
+        return checked(present(made, Compute_failure::binding, "Cannot create a residency set", error));
+    }();
+    NSMutableArray<id<MTLTexture>>* textures = [NSMutableArray new];
     std::unique_ptr<reconstruction_scaler, std::constant_wrapper<reconstruction_scaler_destroy>> scaler{};
+    std::uint64_t ticket{};
 
-    Stage() { REQUIRE(reconstruction_scaler_create(gpu.device(), std::out_ptr(scaler), nullptr) == scheduling_status_done); }
+    Stage() { test::metal::done(reconstruction_scaler_create, device, std::out_ptr(scaler)); }
 
-    auto plane(NSUInteger side, MTLPixelFormat format, std::optional<std::array<float, 4>> value = {}, MTLTextureUsage usage = MTLTextureUsageShaderRead) const -> id<MTLTexture> {
-        const auto channels = format == MTLPixelFormatRGBA32Float ? 4UZ : format == MTLPixelFormatRG32Float ? 2UZ : 1UZ;
-        const auto texels = std::views::indices(value ? side * side * channels : 0UZ) | std::views::transform([&](std::size_t at) { return (*value)[at % channels]; }) | std::ranges::to<std::vector>();
-        const auto made = checked(gpu.texture(MTLSizeMake(side, side, 1U), format, usage, std::as_bytes(std::span{texels})));
+    auto plane(NSUInteger side, MTLPixelFormat format, MTLTextureUsage usage = MTLTextureUsageShaderRead) const -> id<MTLTexture> {
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:side height:side mipmapped:NO];
+        descriptor.storageMode = MTLStorageModeShared;
+        descriptor.usage = usage;
+        const auto made = checked(present([device newTextureWithDescriptor:descriptor], Compute_failure::texture, "Cannot allocate shared texture"));
+        [textures addObject:made];
         [resident addAllocation:made];
-        [resident commit];
+        return made;
+    }
+
+    template <typename Texel>
+    auto solid(NSUInteger side, Texel value, MTLTextureUsage usage = MTLTextureUsageShaderRead) const -> id<MTLTexture> {
+        const auto made = plane(side, pixel_format<Texel>, usage);
+        test::metal::write_texels(made, std::vector(side * side, value));
         return made;
     }
 
     auto command_buffer() const -> id<MTLCommandBuffer> { return checked(present([classic commandBuffer], Compute_failure::command, "Cannot create a command buffer")); }
 
-    auto run(const reconstruction_frame& frame, reconstruction_commands kind) const -> scheduling_status {
-        const auto submit = [&](id<NSObject> _Nonnull commands, auto finish) {
+    auto run(const reconstruction_frame& frame, reconstruction_commands kind) -> scheduling_status {
+        const auto encode = [&](id<NSObject> _Nonnull commands) -> std::expected<id, scheduling_status> {
             void* held = nullptr;
             const auto status = reconstruction_scaler_encode(scaler.get(), &frame, commands, &held, nullptr);
-            const id resources = (__bridge_transfer id)held;
-            finish();
+            const id _Nullable resources = (__bridge_transfer id)held;
             CHECK((status == scheduling_status_done) == (resources != nil));
-            return status;
+            return status == scheduling_status_done && resources != nil ? std::expected<id, scheduling_status>{resources} : std::unexpected{status};
         };
         const auto older = [&] {
             const auto commands = command_buffer();
-            return submit(commands, [&] {
+            return encode(commands).transform([commands](id) {
                 [commands commit];
                 [commands waitUntilCompleted];
                 REQUIRE(commands.status == MTLCommandBufferStatusCompleted);
             });
         };
         const auto newer = [&] {
-            const id<MTL4CommandBuffer> commands = checked(present([gpu.device() newCommandBuffer], Compute_failure::command, "Cannot create a Metal 4 command buffer"));
-            const id<MTLSharedEvent> ended = checked(present([gpu.device() newSharedEvent], Compute_failure::command, "Cannot create a completion event"));
+            const auto commands = checked(present([device newCommandBuffer], Compute_failure::command, "Cannot create a Metal 4 command buffer"));
+            [resident commit];
             [commands beginCommandBufferWithAllocator:allocator];
             [commands useResidencySet:resident];
-            return submit(commands, [&] {
-                [commands endCommandBuffer];
-                [modern commit:&commands count:1U];
-                [modern signalEvent:ended value:1U];
-                REQUIRE([ended waitUntilSignaledValue:1U timeoutMS:60'000U]);
+            const auto encoded = encode(commands);
+            [commands endCommandBuffer];
+            return encoded.transform([&](id resources) {
+                constexpr auto timeout_ms = 60'000U;
+                checked(test::metal::commit(modern, commands, allocator, @ [resident, textures, resources], std::chrono::milliseconds { timeout_ms }));
+                const auto signal = ++ticket;
+                [modern signalEvent:ended value:signal];
+                REQUIRE([ended waitUntilSignaledValue:signal timeoutMS:timeout_ms]);
                 [allocator reset];
             });
         };
-        return kind == reconstruction_commands_metal4 ? newer() : older();
-    }
-
-    auto stays_grey(id<MTLTexture> image) const -> bool {
-        const auto grey_throughout = [](const auto& texels) static {
-            return std::ranges::all_of(texels, [](const auto& texel) static { return std::abs(static_cast<float>(texel[0]) - grey) < 0.05F; });
-        };
-        return image.pixelFormat == MTLPixelFormatRGBA16Float ? grey_throughout(checked(gpu.read_texture<std::array<_Float16, 4>>(image)))
-                                                              : grey_throughout(checked(gpu.read_texture<std::array<float, 4>>(image)));
+        @autoreleasepool {
+            return (kind == reconstruction_commands_metal4 ? newer() : older()).error_or(scheduling_status_done);
+        }
     }
 };
 
@@ -115,48 +132,41 @@ TEST_CASE("A view rendered at a third of its size is cleaned, enlarged and inter
         const auto kind = GENERATE(reconstruction_commands_metal3, reconstruction_commands_metal4);
         const bool direct = GENERATE(true, false);
         CAPTURE(std::to_underlying(kind), direct);
-        const Stage stage{};
-        const auto support = reconstruction_support_read(stage.gpu.device());
+        Stage stage{};
+        const auto support = reconstruction_support_read(stage.device);
         const auto serves = [&](const reconstruction_effect_support& effect) { return (kind == reconstruction_commands_metal4 ? effect.metal4 : effect.metal3) != 0U; };
-        const auto check = [&](const reconstruction_frame& frame, bool served, bool readable) {
-            CHECK(stage.run(frame, kind) == (served ? scheduling_status_done : scheduling_status_unsupported));
-            CHECK((!readable || stage.stays_grey(frame.output)));
-        };
-        std::ranges::for_each(
-            std::array{
-                Shown{.format = MTLPixelFormatRGBA16Float, .side = 96U, .cut = false},
-                Shown{.format = MTLPixelFormatRGBA16Float, .side = 96U, .cut = false},
-                Shown{.format = MTLPixelFormatRGBA32Float, .side = 128U, .cut = true},
-                Shown{.format = MTLPixelFormatRGBA32Float, .side = 128U, .cut = false}
-            },
-            [&](const Shown& shown) {
-                const auto rendered = reconstruction_render_size(stage.gpu.device(), {.width = shown.side, .height = shown.side}, 3.0F);
-                const auto plane = [&](MTLPixelFormat format, std::array<float, 4> value) {
-                    return stage.plane(rendered.width, format, value, direct ? MTLTextureUsageShaderRead : MTLTextureUsageRenderTarget);
-                };
-                const auto albedo = plane(MTLPixelFormatRGBA32Float, even);
-                const reconstruction_guides guides{
-                    .diffuse_albedo = albedo, .specular_albedo = albedo, .normal = plane(MTLPixelFormatRGBA32Float, {0, 0, 1, 0}), .roughness = plane(MTLPixelFormatR32Float, {1, 0, 0, 0})
-                };
-                const reconstruction_interval interval{.seconds = 1.0F / 60.0F};
+        const bool cleans = serves(support.denoised_enlargement);
+        const bool interpolates = serves(support.interpolation);
+        const auto usage = direct ? MTLTextureUsageShaderRead : MTLTextureUsageRenderTarget;
+        const reconstruction_interval interval{.seconds = 1.0F / 60.0F};
+        const auto sequence = [&]<typename Channel>(Channel, std::uint32_t side, bool cut) {
+            const auto rendered = reconstruction_render_size(stage.device, {.width = side, .height = side}, 3.0F);
+            const auto input = [&](auto value) { return stage.solid(rendered.width, value, usage); };
+            const auto output = [&] { return stage.plane(side, pixel_format<std::array<Channel, 4>>); };
+            const auto stays_grey = [&](id<MTLTexture> image) {
+                return image.device == stage.device && image.storageMode == MTLStorageModeShared && image.pixelFormat == pixel_format<std::array<Channel, 4>>
+                       && std::ranges::all_of(test::metal::texels<std::array<Channel, 4>>(image), [](const auto& texel) static { return std::abs(static_cast<float>(texel[0]) - grey) < 0.05F; });
+            };
+            const auto check = [&](const reconstruction_frame& frame, bool served, bool readable) {
+                CHECK(stage.run(frame, kind) == (served ? scheduling_status_done : scheduling_status_unsupported));
+                CHECK((!readable || stays_grey(frame.output)));
+            };
+            std::ranges::for_each(std::array{cut, false}, [&](bool reset) {
+                const auto albedo = input(even);
+                const reconstruction_guides guides{.diffuse_albedo = albedo, .specular_albedo = albedo, .normal = input(std::array{0.0F, 0.0F, 1.0F, 0.0F}), .roughness = input(1.0F)};
                 const reconstruction_frame enlarged{
-                    .color = plane(MTLPixelFormatRGBA32Float, even),
-                    .output = stage.plane(shown.side, shown.format),
-                    .motion = plane(MTLPixelFormatRG32Float, {0, 0, 0, 0}),
-                    .depth = plane(MTLPixelFormatR32Float, even),
-                    .guides = &guides,
-                    .view = ahead,
-                    .reset = shown.cut ? 1U : 0U
+                    .color = input(even), .output = output(), .motion = input(std::array{0.0F, 0.0F}), .depth = input(grey), .guides = &guides, .view = ahead, .reset = reset
                 };
                 auto between = enlarged;
                 between.color = enlarged.output;
-                between.output = stage.plane(shown.side, shown.format);
+                between.output = output();
                 between.interval = &interval;
-                const bool cleans = serves(support.denoised_enlargement);
-                const bool interpolates = serves(support.interpolation);
                 check(enlarged, cleans, cleans);
                 check(between, interpolates, cleans && interpolates);
             });
+        };
+        sequence(_Float16{}, 96U, false);
+        sequence(float{}, 128U, true);
     }
 }
 
@@ -165,27 +175,29 @@ TEST_CASE("A refused frame names the field at fault", "[gpu][reconstruction]") {
         static constexpr NSUInteger side = 64U;
         const auto [depth_side, output_side, field, status] = GENERATE(table<std::optional<NSUInteger>, NSUInteger, const char*, scheduling_status>(
             {{std::nullopt, 128U, "depth", scheduling_status_missing}, {128U, 128U, "depth", scheduling_status_invalid}, {side, 16U * side, "output", scheduling_status_invalid}}));
+        CAPTURE(output_side, field);
         const Stage stage{};
         const reconstruction_frame frame{
-            .color = stage.plane(side, MTLPixelFormatRGBA32Float, even),
+            .color = stage.solid(side, even),
             .output = stage.plane(output_side, MTLPixelFormatRGBA32Float),
-            .motion = stage.plane(side, MTLPixelFormatRG32Float, even),
-            .depth = depth_side ? stage.plane(*depth_side, MTLPixelFormatR32Float, even) : nil,
+            .motion = stage.solid(side, std::array{grey, grey}),
+            .depth = depth_side ? stage.solid(*depth_side, grey) : nil,
             .view = ahead
         };
-        void* refused = nullptr;
-        CHECK(reconstruction_scaler_encode(stage.scaler.get(), &frame, stage.command_buffer(), nullptr, &refused) == status);
-        NSError* const error = (__bridge_transfer NSError*)refused;
+        const auto [refused, error] = test::metal::answered(reconstruction_scaler_encode, stage.scaler.get(), &frame, static_cast<id<NSObject>>(stage.command_buffer()), nullptr);
+        CHECK(refused == status);
         NSString* const control = error.userInfo[@SCHEDULING_ERROR_CONTROL_KEY];
         CHECK(graphics::scheduling::text(control) == field);
     }
 }
 
 TEST_CASE("The size to render at stays within the enlargement asked for, on sides it does not divide too", "[gpu][reconstruction]") {
-    const auto gpu = checked(test::metal::Compute_harness::open({}));
-    constexpr reconstruction_size output{.width = 1'919U, .height = 1'081U};
-    const auto rendered = reconstruction_render_size(gpu.device(), output, 3.0F);
-    CAPTURE(rendered.width, rendered.height);
-    CHECK((3U * rendered.width >= output.width && 3U * rendered.height >= output.height));
-    CHECK((2U * rendered.width <= output.width && 2U * rendered.height <= output.height));
+    @autoreleasepool {
+        const auto device = metal4_device();
+        constexpr reconstruction_size output{.width = 1'919U, .height = 1'081U};
+        const auto rendered = reconstruction_render_size(device, output, 3.0F);
+        CAPTURE(rendered.width, rendered.height);
+        CHECK((3U * rendered.width >= output.width && 3U * rendered.height >= output.height));
+        CHECK((2U * rendered.width <= output.width && 2U * rendered.height <= output.height));
+    }
 }

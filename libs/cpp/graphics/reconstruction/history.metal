@@ -16,9 +16,8 @@ constant bool objects_stated [[function_constant(reconstruction_frame_motion_con
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto reflectance(const float4 scattered, const float4 mirrored) -> float4 {
+static inline auto reflectance(const float3 share) -> float4 {
     constexpr float least = 0x1p-5F;
-    const float3 share = scattered.rgb + mirrored.rgb;
     return float4(metal::any(share > 0.0F) ? metal::max(share, least) : float3(1.0F), 1.0F);
 }
 
@@ -50,9 +49,7 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     const shading_camera_pose earlier = record.previous;
     const shading_camera_depth meters = record.current.depth;
     const float2 steady = graphics::shading::sample_position(id) - float2(record.current.jitter);
-    const auto distance = [&](const int2 step) { return meters(clamped(depth, int2(id), step).r); };
-    const auto facing = [&](const int2 step) { return metal::is_null_texture(normal) ? float3(0.0F) : safe_normalize(clamped(normal, int2(id), step).xyz); };
-    const float away = distance(int2(0));
+    const float away = meters(depth.read(id).r);
     const bool surface = metal::isfinite(away);
     const bool near = surface || camera.lens.kind == shading_camera_projection_orthographic;
     const float3 toward = world_ray(camera, steady).direction;
@@ -66,18 +63,23 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     const bool moves = objects_move && object < record.objects && number - objects[object].first < objects[object].count;
     const metal::float4x4 carried = moves ? transform(objects[object].previous_from_current) : metal::float4x4(1.0F);
     const auto stood = [&](const float3 point) { return (carried * float4(point, 1.0F)).xyz; };
-    const auto turned = [&](const float3 axis) { return safe_normalize((carried * float4(axis, 0.0F)).xyz); };
+    const auto turned = [&](const float3 axis) {
+        const metal::float3x3 facing(metal::cross(carried[1].xyz, carried[2].xyz), metal::cross(carried[2].xyz, carried[0].xyz), metal::cross(carried[0].xyz, carried[1].xyz));
+        return safe_normalize(facing * axis);
+    };
 
     // --- [REFLECTION]
 
-    const float3 axis = facing(int2(0));
-    const float rough = metal::saturate(read_or(roughness, id, float4(0.0F)).r);
+    const bool reflects = surface && !metal::is_null_texture(reflections);
+    const float rough = reflects ? metal::saturate(read_or(roughness, id, float4(0.0F)).r) : 1.0F;
     const float follows = (1.0F - rough) * (metal::sqrt(1.0F - rough) + rough);
     const auto strength = [&](const metal::texture2d<float, metal::access::read> albedo) { return metal::dot(read_or(albedo, id, float4(0.0F)).rgb, float3(1.0F)); };
-    const bool mirrors = surface && !metal::is_null_texture(reflections) && follows * strength(specular) >= strength(diffuse);
+    const bool mirrors = reflects && follows * strength(specular) >= strength(diffuse);
+    const float3 axis = mirrors ? safe_normalize(read_or(normal, id, float4(0.0F)).xyz) : float3(0.0F);
     const auto bend = [&](const int2 step) {
-        const float3 along = world_point(camera, steady + float2(step), metal::min(distance(step), depth_background_limit)) - world;
-        return safe_div(metal::dot(facing(step) - axis, along), metal::length_squared(along));
+        const float3 along = world_point(camera, steady + float2(step), metal::min(meters(clamped(depth, int2(id), step).r), depth_background_limit)) - world;
+        const float3 side = safe_normalize(clamped(normal, int2(id), step).xyz);
+        return safe_div(metal::dot(side - axis, along), metal::length_squared(along));
     };
     const auto flatter = [&](const int2 step) {
         const float2 sides(bend(step), bend(-step));
@@ -85,18 +87,21 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     };
     const auto image_distance = [&] {
         const float reach = reflections.read(id).r;
-        return follows * metal::clamp(safe_div(reach, 1.0F + (flatter(int2(1, 0)) + flatter(int2(0, 1))) * reach, reach), -float(HALF_MAX), float(HALF_MAX));
+        const float curvature = metal::is_null_texture(normal) ? 0.0F : flatter(int2(1, 0)) + flatter(int2(0, 1));
+        return follows * metal::clamp(safe_div(reach, 1.0F + curvature * reach, reach), -float(HALF_MAX), float(HALF_MAX));
     };
     const float3 image = mirrors ? world + image_distance() * toward : world;
 
     // --- [PLACES]
 
     const Projected now = camera_pixel(camera, near ? float4(image, 1.0F) : float4(toward, 0.0F));
-    const float3 led = mirrors && moves ? across_plane(across_plane(image, world, axis), stood(world), turned(axis)) : stood(image);
+    const float3 earlier_axis = mirrors && moves ? turned(axis) : axis;
+    const float3 earlier_world = moves ? stood(world) : world;
+    const float3 led = !moves ? image : mirrors ? across_plane(across_plane(image, world, axis), earlier_world, earlier_axis) : earlier_world;
     const Projected before = camera_pixel(earlier, near ? float4(led, 1.0F) : float4(toward, 0.0F));
     const float2 offset = before.point * (extent_of(camera.lens) / extent_of(earlier.lens)) - now.point;
     const bool found = present(offset) && (near || earlier.lens.kind != shading_camera_projection_orthographic);
-    const auto receded = [&] { return mirrors ? plane_depth(earlier, before.point, stood(world), turned(axis)) - plane_depth(camera, now.point, world, axis) : before.depth - now.depth; };
+    const auto receded = [&] { return mirrors ? plane_depth(earlier, before.point, earlier_world, earlier_axis) - plane_depth(camera, now.point, world, axis) : before.depth - now.depth; };
     const float kept = (1.0F - metal::saturate(moves ? objects[object].reactivity : 0.0F)) * (1.0F - metal::saturate(read_or(changes, id, float4(0.0F)).r));
     motion.write(found ? float4(offset, kept, surface ? receded() : 0.0F) : float4(0.0F), id);
     write_bound(reactive, float4(found && graphics::shading::inside_extent(steady + offset, texture_extent(motion)) ? 1.0F - kept : 1.0F), id);
@@ -115,33 +120,36 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     metal::texture2d<float, metal::access::read> diffuse [[texture(10)]],
     metal::texture2d<float, metal::access::read> specular [[texture(11)]],
     metal::texture2d<float, metal::access::read> reflected [[texture(12)]],
-    constant reconstruction_frame_history& stated [[buffer(0)]]) {
+    constant reconstruction_accumulation& settings [[buffer(0)]],
+    constant shading_camera_depth& depth_coding [[buffer(1)]],
+    constant shading_motion_field& field [[buffer(2)]]) {
     const uint2 id = grid_position();
     const float2 extent = float2(texture_extent(current));
-    const reconstruction_accumulation settings = stated.accumulation;
-    const shading_camera_depth meters = stated.view.current.depth;
-    const shading_motion_field field = stated.motion;
+    const shading_camera_depth meters = depth_coding;
 
     // --- [LIGHT]
 
     const auto cleared = [](const float4 light, const float4 apart, const float4 scattered, const float4 mirrored) {
-        return float4(light.rgb - apart.rgb, light.a) / reflectance(scattered, mirrored);
+        return float4(light.rgb - apart.rgb, light.a) / reflectance(scattered.rgb + mirrored.rgb);
     };
     const auto here = [&](const metal::texture2d<float, metal::access::read> plane) { return read_or(plane, id, float4(0.0F)); };
-    const auto around = [&](const metal::texture2d<float, metal::access::read> plane)
-                            __attribute__((always_inline)) { return metal::is_null_texture(plane) ? metal::array<float4, 9>{} : clamped_window(plane, int2(id), plane.read(id)); };
+    const float4 center = current.read(id);
+    const float4 reflection = here(reflected);
+    const float4 scattered = here(diffuse);
+    const float4 mirrored = here(specular);
+    const auto around = [&](const metal::texture2d<float, metal::access::read> plane, const float4 middle)
+                            __attribute__((always_inline)) { return metal::is_null_texture(plane) ? metal::array<float4, 9>{} : clamped_window(plane, int2(id), middle); };
     const auto window = [&]() __attribute__((always_inline)) {
-        const auto light = around(current);
-        const auto apart = around(reflected);
-        const auto scattered = around(diffuse);
-        const auto mirrored = around(specular);
-        return graphics::shading::Neighborhood<9U>{collected<9U>([&](const uint tap) { return cleared(light[tap], apart[tap], scattered[tap], mirrored[tap]); })};
+        const auto light = clamped_window(current, int2(id), center);
+        const auto apart = around(reflected, reflection);
+        const auto diffuse_light = around(diffuse, scattered);
+        const auto specular_light = around(specular, mirrored);
+        return graphics::shading::Neighborhood<9U>{collected<9U>([&](const uint tap) { return cleared(light[tap], apart[tap], diffuse_light[tap], specular_light[tap]); })};
     };
 
     // --- [HISTORY]
 
-    const auto distance = [&](const int2 offset) { return meters(clamped(depth, int2(id), offset).r); };
-    const graphics::shading::Surface shown{distance(int2(0)), here(normal)};
+    const graphics::shading::Surface shown{meters(depth.read(id).r), here(normal)};
     const auto matching = [](const auto first, const auto second) { return metal::all(texture_extent(first) == texture_extent(second)); };
     const bool retained =
         settings.half_life > 0.0F && !metal::is_null_texture(mean) && !metal::is_null_texture(surface) && matching(mean, surface) && (metal::is_null_texture(state) || matching(mean, state));
@@ -152,11 +160,11 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     const bool carries = confidence > 0.0F && (!covered || is_surface(previous));
     const float2 scale = retained ? float2(texture_extent(mean)) / extent : float2(1.0F);
     const float2 place = (graphics::shading::sample_position(id) + offset) * scale;
-    const float2 lean = carries && covered ? graphics::shading::Surface::lean(distance, shown.distance) : float2(0.0F);
+    const float2 lean = carries && covered ? graphics::shading::Surface::lean(depth, int2(id), [&](const float4 stored) { return meters(stored.r); }, shown.distance) : float2(0.0F);
     const auto matches = graphics::shading::Surface{previous, shown.normal}.matching(lean, settings);
     const auto agreement = [&](const uint2 texel) { return matches(graphics::shading::Surface::from(surface.read(texel).xy), (graphics::shading::sample_position(texel) - place) / scale); };
-    const float4 center = cleared(current.read(id), here(reflected), here(diffuse), here(specular));
-    const graphics::shading::History history = graphics::shading::accumulated(settings, center, window, mean, state, place, agreement, carries ? confidence : 0.0F);
+    const float4 level = cleared(center, reflection, scattered, mirrored);
+    const graphics::shading::History history = graphics::shading::accumulated(settings, level, window, mean, state, place, agreement, carries ? confidence : 0.0F);
     output.write(history.mean, id);
     output_state.write(history.state(), id);
     write_bound(output_surface, uint4(shown.stored(), 0U, 0U), id);
@@ -167,8 +175,9 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     metal::texture2d<float, metal::access::read> mean [[texture(2)]],
     metal::texture2d<float, metal::access::read> state [[texture(3)]],
     metal::texture2d<uint, metal::access::read> surface [[texture(4)]],
-    constant reconstruction_frame_history& settings [[buffer(0)]],
-    constant uint& stride [[buffer(1)]]) {
+    constant reconstruction_accumulation& accumulation [[buffer(0)]],
+    constant float& settled [[buffer(1)]],
+    constant uint& stride [[buffer(2)]]) {
     struct Neighbor {
         float4 level = float4(0.0F);
         float weight = 0.0F;
@@ -178,24 +187,26 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
 
     const uint2 id = grid_position();
     const uint2 extent = texture_extent(mean);
-    const reconstruction_accumulation accumulation = settings.accumulation;
     const graphics::shading::History held = graphics::shading::History::from(mean.read(id), state.read(id).xyz);
-    const graphics::shading::Surface here = graphics::shading::Surface::from(surface.read(id).xy);
-    const auto distance = [&](const int2 offset) { return graphics::shading::Surface::from(clamped(surface, int2(id), offset).xy).distance; };
-    const auto matches = here.matching(is_surface(here.distance) ? graphics::shading::Surface::lean(distance, here.distance) : float2(0.0F), accumulation);
+    const float borrows = 1.0F - metal::smoothstep(0.5F * settled, settled, held.samples);
+    const bool blends = held.samples < settled || (!metal::is_null_texture(output_state) && held.samples < 4.0F);
+    const graphics::shading::Surface here = blends ? graphics::shading::Surface::from(surface.read(id).xy) : graphics::shading::Surface{1.0F, float4(0.0F)};
+    const auto distance = [](const uint4 stored) { return graphics::shading::Surface::from(stored.xy).distance; };
+    const auto matches = here.matching(blends && is_surface(here.distance) ? graphics::shading::Surface::lean(surface, int2(id), distance, here.distance) : float2(0.0F), accumulation);
     const auto measured = [](const float samples) { return metal::smoothstep(1.0F, 4.0F, samples); };
     const auto neighbor = [&](const uint tap) {
         const int2 step = graphics::shading::Neighborhood<9U>::offset(tap).xy;
         const int2 offset = step * int(stride);
         const uint2 at = as_type<uint2>(int2(id) + offset);
-        const int2 tent = 2 - int2(metal::abs(step));
         const auto read = [&] {
-            const graphics::shading::History other = graphics::shading::History::from(mean.read(at), state.read(at).xyz);
-            const float share = 0.25F * float(tent.x * tent.y) * matches(graphics::shading::Surface::from(surface.read(at).xy), float2(offset));
+            const graphics::shading::History other = tap == 4U ? held : graphics::shading::History::from(mean.read(at), state.read(at).xyz);
+            const graphics::shading::Surface ground = tap == 4U ? here : graphics::shading::Surface::from(surface.read(at).xy);
+            const int2 tent = 2 - int2(metal::abs(step));
+            const float share = 0.25F * float(tent.x * tent.y) * matches(ground, float2(offset));
             const bool lit = other.samples > 0.0F && present(other.mean);
-            return lit ? Neighbor{other.mean, metal::min(other.samples, settings.settled), share, measured(other.samples) * other.variance / other.samples} : Neighbor{};
+            return lit ? Neighbor{other.mean, metal::min(other.samples, settled), share, measured(other.samples) * other.variance / other.samples} : Neighbor{};
         };
-        return metal::all(at < extent) ? read() : Neighbor{};
+        return tap == 4U || (blends && metal::all(at < extent)) ? read() : Neighbor{};
     };
     const metal::array<Neighbor, 9> window = collected<9U>(neighbor);
     const Neighbor own = window[4];
@@ -206,7 +217,6 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     const float scatter = metal::max(safe_div(moments[1].x, moments[0].w) - graphics::shading::mean_square(safe_div(moments[0].rgb, float3(moments[0].w))), 0.0F);
     const float samples = metal::max(held.samples, 1.0F);
     const float error = metal::mix(scatter, held.variance / samples, measured(held.samples));
-    const float borrows = 1.0F - metal::smoothstep(0.5F * settings.settled, settings.settled, held.samples);
 
     struct Shared {
         float4 level = float4(0.0F);
@@ -236,8 +246,8 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     metal::texture2d<float, metal::access::read> mirroring [[texture(5)]]) {
     const uint2 id = grid_position();
     const auto here = [&](const metal::texture2d<float, metal::access::read> plane) { return read_or(plane, id, float4(0.0F)); };
-    const float4 surface = light.read(id) * reflectance(here(diffuse), here(specular));
-    output.write(float4(surface.rgb + here(reflected).rgb * reflectance(float4(0.0F), here(mirroring)).rgb, surface.a), id);
+    const float4 surface = light.read(id) * reflectance(here(diffuse).rgb + here(specular).rgb);
+    output.write(float4(surface.rgb + here(reflected).rgb * reflectance(here(mirroring).rgb).rgb, surface.a), id);
 }
 
 [[kernel]] void reconstruction_refine(metal::texture2d<float, metal::access::write> picture [[texture(0)]],
@@ -276,7 +286,6 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     metal::texture3d<float> state [[texture(4)]],
     constant reconstruction_froxel_history& settings [[buffer(0)]]) {
     const uint3 id = grid_index();
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const auto extent = [](const auto volume) { return uint3(texture_extent(volume), volume.get_depth()); };
     const float3 size = float3(extent(current));
     const reconstruction_froxel_grid now = settings.current;
@@ -294,10 +303,10 @@ static inline auto plane_depth(const shading_camera_pose& camera, const float2 p
     const auto held = [&] {
         const float3 texel = 1.0F / float3(extent(mean));
         const float3 place(window_point, graphics::shading::step_edge(share, 1.0F / before.growth) - 0.5F * texel.z);
-        const float3 corners =
-            fold(Steps<8U>(), float3(0.0F), [&](const uint tap, const float3 sum) { return sum + mean.sample(linear, place + (float3(uint3(tap, tap >> 1U, tap >> 2U) & 1U) - 0.5F) * texel).rgb; });
+        const float3 corners = fold(
+            Steps<8U>(), float3(0.0F), [&](const uint tap, const float3 sum) { return sum + mean.sample(unit_linear, place + (float3(uint3(tap, tap >> 1U, tap >> 2U) & 1U) - 0.5F) * texel).rgb; });
         return graphics::shading::Reprojected_history{
-            graphics::shading::History::from(mean.sample(linear, place), state.sample(linear, place).xyz), graphics::shading::History::from(float4(corners / 8.0F, 1.0F), float3(0.0F))
+            graphics::shading::History::from(mean.sample(unit_linear, place), state.sample(unit_linear, place).xyz), graphics::shading::History::from(float4(corners / 8.0F, 1.0F), float3(0.0F))
         };
     };
     const graphics::shading::Neighborhood<27U> window{collected<27U>([&](const uint tap) { return current.read(edge_texels, int3(id), graphics::shading::Neighborhood<27U>::offset(tap)); })};

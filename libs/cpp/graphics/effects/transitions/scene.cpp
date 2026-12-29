@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -308,8 +307,6 @@ extern "C" auto effect_transition_duration(const effect_transition_scene* scene,
     return scene->wipe.speed > 0.0F && scene->wipe.cell <= 0.0F ? crossing(*scene, width, height) : scene->timing.seconds;
 }
 
-extern "C" auto effect_transition_plan(const effect_transition* transition, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*transition, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_transition, effect_transition, transition)
 
 }

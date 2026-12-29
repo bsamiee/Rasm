@@ -3,10 +3,11 @@
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
+
+#include "plan.h"
 #endif
 
 #include "data/parameters/parameter.h"
-#include "plan.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,7 +17,14 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { scheduling_group_threads = 256, scheduling_sum_block = 1024, scheduling_sort_block = 4096, scheduling_sort_digits = 256, scheduling_sort_digit_bits = 8, scheduling_rank_bits = 3 };
+enum : uint32_t {
+    scheduling_group_threads = 256,
+    scheduling_sum_block = scheduling_group_threads * 4,
+    scheduling_sort_block = scheduling_group_threads * 16,
+    scheduling_sort_digit_bits = 8U,
+    scheduling_sort_digits = 1U << scheduling_sort_digit_bits,
+    scheduling_rank_bits = 3
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

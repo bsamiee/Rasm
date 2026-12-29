@@ -50,7 +50,13 @@ struct Charts {
 
     MEANING("Number of the chart a texel lies in or past") auto operator()(const uint2 at) const -> uint {
         const uint own = read_or(numbers, at, uint4(0U)).x;
-        return own != 0U || metal::is_null_texture(numbers) ? own : numbers.read(covered.nearest(at)).x;
+        return covered_stated && own == 0U && !metal::is_null_texture(numbers) ? numbers.read(covered.nearest(at)).x : own;
+    }
+
+    template <typename Visit>
+    auto runs(const uint length, const uint2 origin, const uint2 step, const Visit visit) const -> void {
+        const auto chart = [&](const uint place, const uint) { return (*this)(origin + place * step); };
+        metal::is_null_texture(numbers) ? visit(0U, 0U, length) : each_run(length, chart, visit);
     }
 };
 
@@ -138,8 +144,7 @@ struct Columns {
         const uint pitch = sets * extent.x;
         const uint place = sets * line.x + line.y;
         const float aspect = metal::precise::divide(transform.texel_size.x, transform.texel_size.y);
-        const auto numbered = [&](const uint row, const uint) { return charts(uint2(line.x, row)); };
-        each_run(extent.y, numbered, [&](const uint, const uint start, const uint length) {
+        charts.runs(extent.y, uint2(line.x, 0U), uint2(0U, 1U), [&](const uint, const uint start, const uint length) {
             const uint first = start * pitch + place;
             visit(start, Site_column{offsets + first, sites + first, pitch, length, length == extent.y ? imaging_distance_laps(transform.down) : 1U, aspect * aspect});
         });
@@ -205,8 +210,7 @@ MEANING("Distance to the piece of edge that runs through a texel, times the sens
     const Marks marks = Marks::of(transform, line.y);
     const Charts charts{numbers, {covered_stated ? covered : nullptr, extent}};
     device short* const row = offsets + sets * line.x * extent.x + line.y;
-    const auto numbered = [&](const uint column, const uint) { return charts(uint2(column, line.x)); };
-    each_run(extent.x, numbered, [&](const uint, const uint start, const uint length) {
+    charts.runs(extent.x, uint2(0U, line.x), uint2(1U, 0U), [&](const uint, const uint start, const uint length) {
         const uint laps = length == extent.x ? imaging_distance_laps(transform.across) : 1U;
         site_offsets(length, laps, row + sets * start, sets, [&](const uint column) { return marks.holds(mask.read(charts.covered.nearest(uint2(start + column, line.x)))); });
     });
@@ -262,10 +266,10 @@ MEANING("Distance to the piece of edge that runs through a texel, times the sens
         const int2 near = texel_beside(transform, int2(at) + offset, extent);
         return marks.inset(fetched(mask, metal::all(near >= 0) ? beside_or_own(uint2(near)) : near));
     };
-    const auto across = [&](const int2 step) { return 2.0F * (inset(-step) - inset(step)) + inset(-step - step.yx) - inset(step - step.yx) + inset(step.yx - step) - inset(step + step.yx); };
-    const float2 outward = safe_normalize(float2(across(int2(1, 0)), across(int2(0, 1))));
-    const float own = inset(int2(0));
+    const float own = marks.inset(mask.read(charts.covered.nearest(at)));
     const float4 beside(inset(int2(-1, 0)), inset(int2(1, 0)), inset(int2(0, -1)), inset(int2(0, 1)));
+    const float4 corners(inset(int2(-1, -1)), inset(int2(1, -1)), inset(int2(-1, 1)), inset(int2(1, 1)));
+    const float2 outward = safe_normalize(2.0F * (beside.xz - beside.yw) + corners.xx - corners.yz + corners.zy - corners.ww);
     const float4 partial = metal::select(float4(0.0F), float4(1.0F), metal::abs(beside) < 0.5F);
     const float seen = safe_div(metal::dot(partial, beside + float4(-outward, outward).xzyw), metal::dot(partial, float4(1.0F)), own);
     const float held = metal::abs(own) < 0.5F ? own : 2.0F * own * metal::clamp(2.0F * own * seen, 0.5F, 1.5F);

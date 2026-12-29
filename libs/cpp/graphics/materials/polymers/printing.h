@@ -100,7 +100,7 @@ static inline auto coursed(const Dual<2> across, const float pitch, const float2
         const Dual<2> swing = exp(since * (-1.0F / ringing.decay)) * ringing.height;
         const float seen = frequency_clamp(pixel / ringing.wavelength);
         const float steep = math_tau * swing.value / ringing.wavelength;
-        return swing * cospi(since * (2.0F / ringing.wavelength) - 0.5F) * seen + unresolved_slopes(path.along, 0.5F * steep * steep, seen);
+        return swing * bearing_pi(since * (2.0F / ringing.wavelength))[1] * seen + unresolved_slopes(path.along, 0.5F * steep * steep, seen);
     };
     const auto pixelled = [&] {
         const float2 axis = bearing(facing);

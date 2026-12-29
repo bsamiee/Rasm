@@ -139,10 +139,7 @@ struct Link_pose {
     float tone;
     uint key;
 
-    auto across(const float2 place = 0.0F) const -> float2 {
-        const float2 offset = place - center.xy;
-        return float2(metal::dot(offset, heading), wedge(heading, offset));
-    }
+    auto across(const float2 place = 0.0F) const -> float2 { return (place - center.xy) * rotation(heading); }
 
     auto strayed(const float2 spoke) const -> float { return metal::dot(oval, float2(spoke.x * spoke.x - spoke.y * spoke.y, 2.0F * spoke.x * spoke.y)); }
 };
@@ -187,13 +184,15 @@ inline auto material_link::crossing(const float2 at, const Link_pose pose, const
     constexpr float least = 0x1p-12F;
     constexpr float overrun = 0.25F;
     const float2 leaned = pose.lean;
+    const metal::float2x2 turned = rotation(leaned);
     const float straight = 0.5F * length;
     const float run = metal::clamp(at.x, -straight, straight);
     const float reach = at.x - run;
     const float2 half_wire = wire.half_size();
     const float start = side * metal::sqrt(metal::max(radius * radius - reach * reach, 0.0F));
     return fold(Steps<3U>(), Link_crossing{.rise = start * leaned.y}, [&](const uint, const Link_crossing before) -> Link_crossing {
-        const float lower = side * (at.y * leaned.x + before.rise * leaned.y);
+        const float2 tilted = metal::transpose(turned) * float2(at.y, before.rise);
+        const float lower = side * tilted.x;
         const float down = side * metal::max(lower, 0.0F);
         const float span = metal::length(float2(reach, down));
         const float2 spoke = span > 0.0F ? float2(reach, down) / span : float2(0.0F, side);
@@ -202,7 +201,7 @@ inline auto material_link::crossing(const float2 at, const Link_pose pose, const
         const float swollen = 1.0F + (join.length > 0.0F ? join.swell * join.spread(pose.hand * (beside - whole * metal::rint(beside / whole)), wire.width) : 0.0F);
         const float half_width = half_wire.x * swollen;
 
-        const float2 spot(span - radius - pose.strayed(spoke), before.rise * leaned.x - at.y * leaned.y);
+        const float2 spot(span - radius - pose.strayed(spoke), tilted.y);
         const float share = metal::clamp(spot.x / half_width, -1.0F, 1.0F);
         const float face = half_wire.y * (1.0F - wire.crown * share * share);
         const float corner = wire.edge(float2(half_width, face)) / swollen;
@@ -227,9 +226,9 @@ inline auto material_link::crossing(const float2 at, const Link_pose pose, const
         const float2 rounded = safe_normalize(spot + travel * ray - middle);
         const float2 normal = level ? metal::normalize(float2(2.0F * wire.crown * half_wire.y * share / half_width, 1.0F)) : flank ? float2(ahead, 0.0F) : rounded;
 
-        const float aside = spot.x * unit.y - spot.y * unit.x;
+        const float aside = wedge(spot, unit);
         return {
-            .normal = float3(normal.x * spoke.x, normal.x * spoke.y * leaned.x - normal.y * leaned.y, normal.x * spoke.y * leaned.y + normal.y * leaned.x),
+            .normal = float3(normal.x * spoke.x, turned * float2(normal.x * spoke.y, normal.y)),
             .rise = before.rise + travel,
             .outside = lower < -overrun * half_wire.y ? INFINITY : metal::abs(aside) - (core.x * metal::abs(unit.y) + core.y * metal::abs(unit.x) + corner),
             .beside = metal::copysign(1.0F, aside) * float2(leaned.x * spoke.x, spoke.y) / pace,
@@ -240,11 +239,10 @@ inline auto material_link::crossing(const float2 at, const Link_pose pose, const
 
 inline auto material_link::separation(const float3 at, const Link_pose pose) const -> float {
     const float2 local = pose.across(at.xy);
-    const float up = at.z - pose.center.z;
-    const float2 plane(local.x, local.y * pose.lean.x + up * pose.lean.y);
-    const float2 spoke(plane.x - metal::clamp(plane.x, -0.5F * length, 0.5F * length), plane.y);
+    const float2 tilted = metal::transpose(rotation(pose.lean)) * float2(local.y, at.z - pose.center.z);
+    const float2 spoke(local.x - metal::clamp(local.x, -0.5F * length, 0.5F * length), tilted.x);
     const float corner = wire.edge(wire.half_size());
-    const float2 beyond = metal::abs(float2(metal::length(spoke) - radius, up * pose.lean.x - local.y * pose.lean.y)) - (wire.half_size() - corner);
+    const float2 beyond = metal::abs(float2(metal::length(spoke) - radius, tilted.y)) - (wire.half_size() - corner);
     return metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max(beyond.x, beyond.y), 0.0F) - corner;
 }
 
@@ -314,26 +312,24 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
                             __attribute__((always_inline)) { return guide.stated() ? guide(held.stock).without_unresolved_variance() : plane_axis(held.stock, axes[axis]); };
     const Dual<2> course = guided(around, 0);
     const Dual<2> drop = guided(fall, 1);
-    const auto spreading = [&]() -> float2 {
-        const Dual<2> way = metric_relief(held.stock, course);
-        const float steep = metal::length(way.slope);
+    const Dual<2> along_metric = metric_relief(held.stock, course);
+    const float along_steep = metal::length(along_metric.slope);
+    const float along_scale = safe_div(1.0F, along_steep, 1.0F);
+    const auto spreading = [&] {
         const float2 heading = safe_normalize(metric_relief(held.stock, drop).slope);
-        return {safe_div(1.0F, steep, 1.0F), -safe_div(metal::dot(way.slope, way.curvature * heading), steep * steep * steep)};
+        return -safe_div(metal::dot(along_metric.slope, along_metric.curvature * heading), along_steep * along_steep * along_steep);
     };
-    const Strand_guide laid{course, rows(drop, closing > 0.0F ? spreading() : float2(1.0F, 0.0F)), false};
-    const auto meters = [&](const Dual<2> way) { return safe_div(1.0F, metal::length(metric_relief(held.stock, way).slope), 1.0F); };
-    const float2 scale(meters(laid.along), meters(laid.across));
+    const Strand_guide laid{course, rows(drop, float2(along_scale, closing > 0.0F ? spreading() : 0.0F)), false};
+    const float2 scale(along_scale, safe_div(1.0F, metal::length(metric_relief(held.stock, laid.across).slope), 1.0F));
     const auto leaning = [&](const material_link& own) { return metal::copysign(metal::acos(metal::saturate(metal::cos(own.lean) * (draped ? scale.y : 1.0F))), own.lean); };
 
     const auto linked = [&](const Extent extent) __attribute__((always_inline)) -> Surface_state {
         const float2 size(cell);
         const auto swayed = [&](const uint stream) { return drift > 0.0F ? undulation(laid.location(), float3(reach), branch(seed, stream)) * drift : Dual<2>(); };
-        const Dual<2> along = laid.along + swayed(1U);
-        const Dual<2> across = laid.across + swayed(2U);
-        const float2 site(along.value, across.value);
-        const Dual<2> right_of = (along - site.x) * scale.x;
-        const Dual<2> below_of = (across - site.y) * scale.y;
-        const metal::float2x2 pixels = inverted(metal::transpose(metal::float2x2(right_of.slope, below_of.slope)));
+        const Dual_vector<2, 2> position{{{laid.along + swayed(1U), laid.across + swayed(2U)}}};
+        const float2 site = position.value();
+        const auto relative = (position - site) * scale;
+        const metal::float2x2 pixels = inverted(metal::transpose(metal::float2x2(relative[0].slope, relative[1].slope)));
         const float3 bends = held.stock.normal() * held.stock.curvature;
         const auto proud = [&](const float2 beside) __attribute__((always_inline)) {
             const float2 away = pixels * beside;
@@ -378,11 +374,11 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
             const material_link own = link(place >> 1U);
             const Link_pose pose = posed(place >> 1U, own);
             const float side = (place & 1U) != 0U ? -1.0F : 1.0F;
-            const Dual<2> right = right_of - pose.center.x;
-            const Dual<2> below = below_of - pose.center.y;
-            const Dual<2> u = right * pose.heading.x + below * pose.heading.y;
-            const Dual<2> v = below * pose.heading.x - right * pose.heading.y;
-            const Link_crossing hit = own.crossing(float2(u.value, v.value), pose, side);
+            const metal::float2x2 frame = rotation(pose.heading);
+            const Dual_vector<2, 2> local = metal::transpose(frame) * (relative - pose.center.xy);
+            const Dual<2>& u = local[0];
+            const Dual<2>& v = local[1];
+            const Link_crossing hit = own.crossing(local.value(), pose, side);
             const float2 half_wire = own.wire.half_size();
             const float flattest = metal::min(metal::sqrt(0.5F * pixel / metal::min(half_wire.x, half_wire.y)), 0.5F);
             const Dual<2> rise(hit.rise, safe_div(-(hit.normal.x * u.slope + hit.normal.y * v.slope), float2(metal::max(hit.normal.z, flattest))));
@@ -390,9 +386,10 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
             const Dual<2> down = v * pose.lean.x + rise * pose.lean.y;
 
             const float straight = 0.5F * own.length;
+            const bool on_straight = metal::abs(u.value) < straight;
             const float run = metal::clamp(u.value, -straight, straight);
-            const Dual<2> reached = metal::abs(u.value) < straight ? Dual<2>() : u - run;
-            const Dual<2> passed = metal::abs(u.value) < straight ? u : Dual<2>(run);
+            const Dual<2> reached = on_straight ? Dual<2>() : u - run;
+            const Dual<2> passed = on_straight ? u : Dual<2>(run);
             const Dual<2> offset = ::length(reached, down) - own.radius;
             const float whole = own.around();
             const Dual<2> round = turn(reached, down) * (math_tau * own.radius) + (straight - passed) * side - pose.seat * whole;
@@ -416,7 +413,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
             const Dual<2> worked = join.rivet > 0.0F ? ended + join.head(from, join.rivet) : ended;
             constexpr float shallowest = 0.35F;
             const Dual<2> height = pose.center.z + rise + worked * (hit.facing * hit.facing / metal::max(hit.normal.z, shallowest));
-            const float3 normal(hit.normal.x * pose.heading - hit.normal.y * float2(pose.heading.y, -pose.heading.x), hit.normal.z);
+            const float3 normal(frame * hit.normal.xy, hit.normal.z);
             return {
                 .height = height,
                 .area = shape_coverage(outside),

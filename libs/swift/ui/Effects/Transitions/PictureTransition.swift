@@ -104,7 +104,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         with { transition in transition.paints = paints.filter { paint in !(paint.place == place) } + [Paint(place: place, color: color)] }
     }
 
-    public var drivers: EffectDriver { EffectDriver([guide?.field?.drivers, density?.drivers, light?.drivers].compactMap(\.self)) }
+    public var drivers: EffectDriver { EffectDriver([guide?.input.field?.drivers, density?.drivers, light?.drivers].compactMap(\.self)) }
     public var authoredColors: [EffectColor] { [light?.color].compactMap(\.self) + paints.map(\.color) }
     public var duration: TimeInterval? { duration(in: CGSize(width: 1, height: 1)) }
 
@@ -126,7 +126,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
     }
 
     public func refusals(in stage: TransitionStage) -> [RenderingError.Refusal] {
-        let parts: [[RenderingError.Refusal]] = [stated(in: stage).scene.refusals, geometry.refusals, guide?.field?.refusals ?? [], density?.refusals ?? []]
+        let parts: [[RenderingError.Refusal]] = [stated(in: stage).scene.refusals, geometry.refusals, guide?.input.field?.refusals ?? [], density?.refusals ?? []]
         return Array(parts.joined())
     }
 
@@ -150,7 +150,8 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         record.scene.frame.side = measuresPoints ? Float(max(1, min(size.width, size.height))) : scene.frame.side
         record.scene.frame.mirrored = followsLayoutDirection && context.isRTL ? 1 : scene.frame.mirrored
         (record.scene.light.direction, record.scene.light.color) = (lamp?.direction ?? scene.light.direction, lamp?.color ?? record.scene.light.color)
-        (record.scene.wipe.light, record.scene.wipe.influence) = (guide?.levels ?? scene.wipe.light, guide?.influence ?? scene.wipe.influence)
+        let input = guide?.input
+        (record.scene.wipe.light, record.scene.wipe.influence) = (input?.levels ?? scene.wipe.light, input?.influence ?? scene.wipe.influence)
         return record
     }
 }
@@ -164,30 +165,11 @@ extension PictureTransition: Equatable {
 }
 
 extension TransitionGuide {
-    var field: Field? {
+    var input: (field: Field?, grid: TransitionFieldGrid?, levels: SIMD2<Float>, influence: Float) {
         switch self {
-        case .field(let field, _): field
-        case .sampled, .light: nil
-        }
-    }
-
-    var grid: TransitionFieldGrid? {
-        switch self {
-        case .sampled(let grid, _): grid
-        case .field, .light: nil
-        }
-    }
-
-    fileprivate var levels: SIMD2<Float> {
-        switch self {
-        case .light(let first, let last, _): SIMD2(first, last)
-        case .field, .sampled: .zero
-        }
-    }
-
-    fileprivate var influence: Float {
-        switch self {
-        case .field(_, let influence), .sampled(_, let influence), .light(_, _, let influence): influence
+        case .field(let field, let influence): (field, nil, .zero, influence)
+        case .sampled(let grid, let influence): (nil, grid, .zero, influence)
+        case .light(let first, let last, let influence): (nil, nil, SIMD2(first, last), influence)
         }
     }
 }

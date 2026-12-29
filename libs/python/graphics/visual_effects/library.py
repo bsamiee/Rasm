@@ -60,8 +60,7 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
         ordered = reachable(operations, lambda operation: (source.operation for source in operation.sources), postorder=True)
         requested = dict.fromkeys(operations)
         results = dict.fromkeys(source for operation in ordered for source in operation.sources if source.role not in source.operation.targets)
-        references = grouped((result.operation, (result.role, number)) for number, result in enumerate(results, 1))
-        passed = {operation: dict(entries) for operation, entries in references.items()}
+        passed = grouped((result.operation, (result.role, {"passed": number, "format": result.operation.format})) for number, result in enumerate(results, 1))
         clashes = (
             Error(Fault.of(Reason.INVALID, f"{result.role} of {result.operation.name}", "It is both read by a later operation and handed back, so give it a target"))
             for result in results
@@ -81,13 +80,21 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
 
             def picture(operation: Operation, role: str, number: int, /) -> Outcome[Texture]:
                 target = operation.targets.get(role)
-                return present(operation.name, role, resources[operation][number].object).bind(self.queue.texture) if target is None else Ok(target)
+                return present(operation.name, role, resources[operation][number].object).bind(self.texture) if target is None else Ok(target)
 
             pictures = ((operation, keyed((role, picture(operation, role, number)) for role, number in plans[operation].outputs.items())) for operation in requested)
             return ran.bind(lambda _: keyed(pictures)).map(lambda held: tuple(map(held.__getitem__, operations)))
 
         def run(plans: Mapping[Operation, OperationPlan], /) -> Outcome[tuple[Mapping[str, Texture], ...]]:
-            stated = (self._stated(operation, plan, frozenset(plan.outputs.values() if operation in requested else ()), passed) for operation, plan in plans.items())
+            outputs: dict[Operation, dict[int, Mapping[str, object]]] = {
+                operation: {
+                    **{role: {"format": operation.format} for role in (plan.outputs.values() if operation in requested else ())},
+                    **{role: {"object": target} for role, target in plan.targets.items()},
+                    **{self.catalog.roles(operation.name)[role]: resource for role, resource in passed.get(operation, ())},
+                }
+                for operation, plan in plans.items()
+            }
+            stated = (self._stated(operation, plan, outputs) for operation, plan in plans.items())
             return accumulated(stated).bind(partial(drawn, plans))
 
         return accumulated(chain(clashes, unknown)).bind(lambda _: keyed((operation, planned(index, operation)) for index, operation in enumerate(ordered))).bind(run)
@@ -123,7 +130,7 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
             stated = partial(StreamResource, pair=row.pair, role=row.role, identity=row.identity)
             if row.bytes:
                 return Ok(stated(values=self.queue.buffer(row.object, numpy.dtype(numpy.uint8), keeper=stream).read()[: row.bytes]))
-            return self.queue.texture(row.object, keeper=stream).map(lambda held: stated(values=held.read(), layered=held.layered))
+            return self.texture(row.object, keeper=stream).map(lambda held: stated(values=held.read(), layered=held.layered))
 
         return accumulated(map(copied, rows))
 
@@ -171,11 +178,9 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
 
         return lowered().bind(placed)
 
-    def _stated(self, operation: Operation, planned: OperationPlan, outputs: frozenset[int], passed: Mapping[Operation, Mapping[str, int]], /) -> Outcome[ctypes.Structure]:
+    def _stated(self, operation: Operation, planned: OperationPlan, outputs: Mapping[Operation, Mapping[int, Mapping[str, object]]], /) -> Outcome[ctypes.Structure]:
         """States one operation with a resource for each role, the ones nothing fills left empty and a number for each picture passed on."""
-        roles, (columns, rows) = self.catalog.roles(operation.name), operation.size
-        handed = {roles[role]: number for role, number in passed.get(operation, {}).items()}
-        wanted = outputs | planned.targets.keys() | handed.keys()
+        wanted, (columns, rows) = outputs[operation], operation.size
 
         def resource(role: int, /) -> Mapping[str, object]:
             match planned.inputs.get(role):
@@ -184,14 +189,9 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
                 case Buffer() as rows:
                     return {"object": rows}
                 case Result(operation=producer, role=output):
-                    target = producer.targets.get(output)
-                    return {"object": target} if target is not None else {"passed": passed[producer][output], "format": producer.format}
-                case None if role in handed:
-                    return {"passed": handed[role], "format": operation.format}
-                case None if role in planned.targets:
-                    return {"object": planned.targets[role]}
+                    return outputs[producer][self.catalog.roles(producer.name)[output]]
                 case None:
-                    return {"format": operation.format} if role in outputs else {}
+                    return wanted.get(role, {})
 
         values = {
             "planner": self.functions[f"{operation.name}_plan"],

@@ -59,10 +59,10 @@
         <BindingHeader Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/design.h;$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)materials/sampler.h;$(NativeSources)materials/scene.h;$(NativeSources)materials/search.h;$(NativeSources)materials/spacings.h;$(NativeSources)materials/unit_lists.h;$(NativeSources)materials/processor/printing.h"
             Access="Public" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
         <BindingHeader Update="$(NativeSources)materials/scene.h" Presets="true" />
-        <BindingHeader Include="@(InterfaceHeader);$(NativeSources)imaging/pixel_format.h" Exclude="@(BindingHeader)" MethodClassName="MaterialTypes" Access="Public" Bodies="true" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Media;Rasm.Imaging.Relief;Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" />
+        <BindingHeader Include="@(InterfaceHeader)" Exclude="@(BindingHeader)" MethodClassName="MaterialTypes" Access="Public" Bodies="true" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Media;Rasm.Imaging.Relief;Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" />
         <InterfaceHeader Include="@(InterfaceHeader)" MethodClassName="MetalInterface" />
-        <BindingHeader Include="$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h" MethodClassName="MetalInterface" LibraryPath="$(MetalLibrary)" Using="Rasm.Imaging" />
-        <BindingExport Include="material_interface_read;material_interface_verify" MethodClassName="MetalInterface" />
+        <BindingHeader Include="$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)imaging/pixel_format.h" MethodClassName="MetalInterface" LibraryPath="$(MetalLibrary)" Using="Rasm.Imaging" />
+        <BindingExport Include="material_interface_read;material_interface_verify;imaging_pixel_maximum_texture_side" MethodClassName="MetalInterface" />
     </ItemGroup>
 
     <ItemGroup Label="Enumerations">

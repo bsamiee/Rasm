@@ -51,11 +51,11 @@ struct Built {
     std::vector<Node> fields{};
     std::size_t formed{};
     std::uint32_t seed{};
+
+    static auto of(const Graph& graph) -> Built { return {.nodes = graph.nodes, .fields = graph.fields, .formed = graph.graph.formed, .seed = graph.graph.seed}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto built(const Catalog& catalog, const Document& document) -> std::expected<Built, Refusal>;
 
 auto bound(const material_design& design, const material_instance& instance) -> std::expected<Built, scheduling::Failure>;
 

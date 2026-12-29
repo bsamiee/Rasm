@@ -25,6 +25,7 @@ enum {
     effect_precipitation_most_doublings = 14,
     effect_precipitation_most_sheets = 8,
     effect_precipitation_most_lamps = 64,
+    effect_precipitation_most_sources = 64,
     effect_precipitation_most_visits = 2048,
     effect_precipitation_widest_window = 6,
     effect_precipitation_cycle = 64
@@ -95,14 +96,10 @@ typedef struct effect_precipitation_population {
     uint32_t key;
 } effect_precipitation_population;
 
+#ifndef __METAL_VERSION__
 typedef struct SUBJECT(form) effect_precipitation_scene {
-#ifdef __METAL_VERSION__
-    ulong time;
-    constant shading_light* lamps;
-#else
     double time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment at the middle of the exposure, from the start of the storm. The same moment gives the same drops");
     const shading_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
-#endif
     shading_light_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     shading_weather_storm storm;
     effect_precipitation look;
@@ -114,9 +111,18 @@ typedef struct SUBJECT(form) effect_precipitation_scene {
     shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_precipitation_scene;
 
+static_assert(sizeof(effect_precipitation_scene) == 1248U && __builtin_offsetof(effect_precipitation_scene, view) == 760U);
+#endif
+
 typedef struct effect_precipitation_frame {
-    effect_precipitation_scene scene MEANING("The scene as the caller states it, its lens sized to the picture. Gusts and the light of drops lie over its whole");
+    shading_light_environment surroundings;
+    effect_precipitation look;
+    shading_camera_view view;
+    shading_camera_view whole MEANING("Camera over which gusts and the light of drops lie");
+    shading_camera_view shelter;
     shading_camera_view seen MEANING("Camera of the picture whose light drops show");
+    uint32_t lamp_count;
+    shading_color_encoding encoding;
     effect_storm_wind wind;
     float carried MEANING("Seconds over which a gust has moved a drop off its course");
     float mist MEANING("Light lost to droplets along a meter");
@@ -129,7 +135,7 @@ typedef struct effect_precipitation_frame {
 static_assert(sizeof(effect_precipitation_streak) == 24U && alignof(effect_precipitation_streak) == 4U);
 static_assert(sizeof(effect_precipitation) == 104U && alignof(effect_precipitation) == 4U && __builtin_offsetof(effect_precipitation, tint) == 52U);
 static_assert(sizeof(effect_precipitation_population) == 144U && alignof(effect_precipitation_population) == 4U && __builtin_offsetof(effect_precipitation_population, velocity) == 72U);
-static_assert(sizeof(effect_precipitation_scene) == 1248U && __builtin_offsetof(effect_precipitation_scene, view) == 760U && sizeof(effect_precipitation_frame) == 1512U);
+static_assert(sizeof(effect_precipitation_frame) == 904U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

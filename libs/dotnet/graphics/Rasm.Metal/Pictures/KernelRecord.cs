@@ -38,6 +38,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     internal Seq<(int Index, uint Value)> Constants { get; init; } = [];
     internal Option<KernelGrid> Grid { get; init; }
     internal int GroupBytes { get; init; }
+    internal Option<BoundRecord> Parameters => Record.Bytes.IsEmpty ? None : Some(Record);
 
     // --- [RECORDS]
 
@@ -50,58 +51,53 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     // --- [ENCODING]
 
-    internal IO<Unit> Encode(CommandStream stream, Seq<KernelArgument> written, Seq<KernelArgument> read, Seq<(int Buffer, int Offset, IMTLTexture Texture)> handles = default) {
-        return (from program in use(stream.Kernel(this))
-                from textures in IO.lift(Placed(program.Value, MTLBindingType.Texture, Textures(written), Textures(read)))
-                from buffers in IO.lift(Placed(program.Value, MTLBindingType.Buffer, Stored(written), Arguments(Stored(read), handles)))
-                from encoded in Encoded(stream, program.Value, textures.Choose(static bound => bound.Held.Map(image => (bound.Slot, Held: image))).Strict(), buffers, handles)
+    internal IO<Unit> Encode(CommandScope scope, Seq<KernelArgument> written, Seq<KernelArgument> read) {
+        Seq<KernelBuffer> rows = Parameters.Map(static record => new KernelBuffer(record)).ToSeq() + Stored(read);
+        return (from bound in rows.MapM(Bound)
+                from program in use(scope.Stream.Kernel(this))
+                from textures in IO.lift(program.Value.Placed(MTLBindingType.Texture, Textures(written), Textures(read)))
+                from buffers in IO.lift(program.Value.Placed(MTLBindingType.Buffer, Stored(written), bound.Map(static row => row.Buffer)))
+                from encoded in Encoded(scope.Stream, program.Value, textures.Choose(static slot => slot.Held.Map(image => (slot.Binding, Held: image))).Strict(),
+                    buffers.Filter(static slot => !slot.Held.IsEmpty).Strict(), bound.Bind(static row => row.Textures).Distinct().Strict())
                 select encoded).Bracket();
-
-        static Fin<Seq<(nuint Slot, TResource Held)>> Placed<TResource>(ComputeProgram program, MTLBindingType type, Seq<TResource> written, Seq<TResource> read)
-            => (program.Placed(type, written, Some(value: true)), program.Placed(type, read, Some(value: false))).Apply(static (targets, sources) => (targets + sources).Strict()).As();
 
         static Seq<Option<IMTLTexture>> Textures(Seq<KernelArgument> arguments) => arguments.Choose(static argument => argument is Option<IMTLTexture> texture ? Some(texture) : None).Strict();
 
         static Seq<KernelBuffer> Stored(Seq<KernelArgument> arguments) => arguments.Choose(static argument => argument is KernelBuffer rows ? Some(rows) : None).Strict();
+
+        IO<(KernelBuffer Buffer, Seq<IMTLTexture> Textures)> Bound(KernelBuffer buffer)
+            => buffer is BoundRecord { Handles.IsEmpty: false } record
+                ? record.Handles.MapM(handle => scope.Texture(handle.Source)).Map(textures => {
+                    byte[] bytes = record.Bytes.ToArray();
+                    record.Handles.AsIterable().Iter((handle, index) => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(handle.Offset), textures[index].GpuResourceId.Impl));
+                    return (new KernelBuffer(record with { Bytes = bytes }), textures);
+                })
+                : IO.pure((buffer, Seq<IMTLTexture>()));
     }
 
-    internal Seq<KernelBuffer> Stated(Seq<KernelBuffer> rows) => Record.Bytes.IsEmpty ? rows : new KernelBuffer(Record).Cons(rows).Strict();
-
-    private Seq<KernelBuffer> Arguments(Seq<KernelBuffer> rows, Seq<(int Buffer, int Offset, IMTLTexture Texture)> handles) {
-        return Stated(rows).Map((buffer, index) => buffer is BoundRecord record && handles.Exists(handle => handle.Buffer == index)
-            ? Written(record, record.Bytes.ToArray(), handles.Filter(handle => handle.Buffer == index)) : buffer).Strict();
-
-        static KernelBuffer Written(BoundRecord record, byte[] bytes, Seq<(int Buffer, int Offset, IMTLTexture Texture)> handles) {
-            handles.Iter(handle => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(handle.Offset), handle.Texture.GpuResourceId.Impl));
-            return record with { Bytes = bytes };
-        }
-    }
-
-    private IO<Unit> Encoded(
-        CommandStream stream, ComputeProgram program, Seq<(nuint Slot, IMTLTexture Held)> textures, Seq<(nuint Slot, KernelBuffer Held)> buffers,
-        Seq<(int Buffer, int Offset, IMTLTexture Texture)> handles)
-        => from images in textures.MapM(bound => Viewed(program, bound))
-           let drawn = (textures.Find(bound => program.Writes(MTLBindingType.Texture, bound.Slot)) || textures.Head).Map(static bound => bound.Held.DispatchSize)
+    private IO<Unit> Encoded(CommandStream stream, ComputeProgram program, Seq<(ProgramBinding Binding, IMTLTexture Held)> textures,
+        Seq<(ProgramBinding Binding, KernelBuffer Held)> buffers, Seq<IMTLTexture> tables)
+        => from images in textures.MapM(Viewed)
+           let drawn = (textures.Find(static bound => bound.Binding.Written) || textures.Head).Map(static bound => bound.Held.DispatchSize)
            from size in IO.lift(Grid.Match(
                Some: grid => grid.Tiled ? drawn.Map(size => new MTLSize((size.Width - 1) / grid.Width + 1, (size.Height - 1) / grid.Height + 1, 1)) : Some(new MTLSize(grid.Width, grid.Height, grid.Depth)),
                None: () => drawn).ToFin(Fault.Of(MetalReason.Missing, (Function, nameof(Grid)))))
            let work = Work(textures.Map(static bound => bound.Held))
            from pieces in IO.lift(Pieces(stream, program, work, size))
-           let stated = buffers.Filter(static bound => !bound.Held.IsEmpty).Strict()
-           from arguments in stated.MapM(bound => Argument(program.State.Device, bound.Held, bound.Slot))
-           let tables = handles.Map(static handle => handle.Texture).Distinct().Strict()
-           let touched = (textures.Map(bound => ((IMTLResource)bound.Held, program.Writes(MTLBindingType.Texture, bound.Slot)))
-               + stated.Choose(bound => bound.Held is BufferRange range ? Some(((IMTLResource)range.Buffer, program.Writes(MTLBindingType.Buffer, bound.Slot))) : None)
-               + tables.Map(static table => ((IMTLResource)table, false))).ToArray()
-           from issued in IO.lift(() => Issued(program.Bound(textures.Map(static bound => bound.Slot), stated.Map(static bound => bound.Slot)) ? stream : stream.Settled(),
+           from arguments in buffers.MapM(bound => Argument(program.State.Device, bound.Held, bound.Binding.Slot))
+           let touched = (textures.Map(static bound => ((IMTLResource)bound.Held, bound.Binding.Written))
+               + buffers.Choose(static bound => bound.Held is BufferRange range ? Some(((IMTLResource)range.Buffer, bound.Binding.Written)) : None)
+               + tables.Map(static table => ((IMTLResource)table, Written: false))).ToArray()
+           let complete = textures.Filter(static slot => slot.Binding.Used).Count + buffers.Filter(static slot => slot.Binding.Used).Count == program.Required
+           from issued in IO.lift(() => Issued(complete ? stream : stream.Settled(),
                work, program.State, pieces, images, tables, touched, arguments))
            select issued;
 
-    private IO<(nuint Slot, IMTLTexture Held)> Viewed(ComputeProgram program, (nuint Slot, IMTLTexture Held) bound)
-        => bound.Held.TextureType is MTLTextureType.k2D && program.Layered(bound.Slot)
+    private IO<(nuint Slot, IMTLTexture Held)> Viewed((ProgramBinding Binding, IMTLTexture Held) bound)
+        => bound.Held.TextureType is MTLTextureType.k2D && bound.Binding.Layered
             ? use(IO.lift(() => Optional(bound.Held.CreateTextureView(bound.Held.PixelFormat, MTLTextureType.k2DArray, new NSRange(0, 1), new NSRange(0, 1)))
-                .ToFin(Fault.Of(MetalReason.Refused, (Function, bound.Slot))))).Map(view => (bound.Slot, Held: view))
-            : IO.pure(bound);
+                .ToFin(Fault.Of(MetalReason.Refused, (Function, bound.Binding.Slot))))).Map(view => (bound.Binding.Slot, Held: view))
+            : IO.pure((bound.Binding.Slot, bound.Held));
 
     private static IO<Action<IMTLComputeCommandEncoder>> Argument(IMTLDevice device, KernelBuffer held, nuint slot)
         => held switch {
@@ -144,7 +140,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     // --- [GRID]
 
     private WorkKey Work(Seq<IMTLTexture> images) {
-        XxHash128 settings = Constants.Fold(Stated([]).Fold(new XxHash128(), static (held, buffer) => buffer is BoundRecord record ? held.Bytes(record.Bytes.Span) : held),
+        XxHash128 settings = Constants.Fold(Parameters.Fold(new XxHash128(), static (held, record) => held.Bytes(record.Bytes.Span)),
             static (held, constant) => held.Integer(constant.Index).Integer(constant.Value));
         return new(Function, images.Tail.Fold(settings, (held, image) =>
             held.Integer((ulong)(16 * image.Width / images[0].Width)).Integer((ulong)(16 * image.Height / images[0].Height))).GetCurrentHashAsUInt128());
@@ -169,7 +165,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
                     Grid: new MTLSize(region.Size.Width, region.Size.Height, grid.Depth), Group: threadgroup, Grouped: grouped)));
     }
 
-    internal static MTLSize Group(IMTLComputePipelineState pipeline, MTLSize grid, bool grouped = false) {
+    private static MTLSize Group(IMTLComputePipelineState pipeline, MTLSize grid, bool grouped) {
         MTLSize stated = pipeline.RequiredThreadsPerThreadgroup;
         nint most = nint.Min((nint)pipeline.MaxTotalThreadsPerThreadgroup, pipeline.Device.MaxThreadsPerThreadgroup.Width);
         nint lanes = (nint)pipeline.ThreadExecutionWidth;

@@ -65,17 +65,24 @@ struct Film {
 
     template <typename Beneath>
     [[gnu::noinline]] auto coated(const float cosine, const float ambient, const Beneath& beneath, const Seen_bundle& light, const bool split, const float3 bare) const -> float3 {
+        const float incidence = metal::clamp(cosine, FLT_EPSILON, 1.0F);
+        const auto reflected = [](const Phasor above, const Phasor below) { return (above - below).power() / (above + below).power(); };
         const auto changed = [&](const Wavelengths at) {
             const Phasor under = beneath(at);
-            return film_light(cosine, at, layer, under, ambient).reflected - film_light(cosine, at, shading_thin_film{.index = ambient}, under, ambient).reflected;
+            const Phasor squared = under * under;
+            const Phasor axial = (squared - Phasor(ambient * ambient * (1.0F - incidence * incidence))).root();
+            return film_light(cosine, at, layer, under, ambient).reflected
+                   - metal::saturate(0.5F * (reflected(Phasor(ambient * incidence), axial) + reflected(axial * float4(ambient), squared * float4(incidence))));
         };
         const float3 change = split ? light(changed(light.at)) : observed(shading_spectrum_samples(shading_spectrum_samples_visible), shading_spectrum_daylight_d65, changed).reflectance();
         return metal::clamp(bare + weight * change, 0.0F, metal::max(bare, 1.0F));
     }
 
+    auto active() const -> bool { return weight > 0.0F && layer.thickness > 0.0F; }
+
     template <typename Beneath>
     auto operator()(const float cosine, const float ambient, const Beneath& beneath, const Seen_bundle& light, const bool split, const float3 bare) const -> float3 {
-        return weight > 0.0F && layer.thickness > 0.0F ? coated(cosine, ambient, beneath, light, split, bare) : bare;
+        return active() ? coated(cosine, ambient, beneath, light, split, bare) : bare;
     }
 };
 
@@ -102,8 +109,7 @@ struct Conductor {
 
     auto dip() const -> float3 {
         constexpr float away = 1.0F - conductor_edge_cosine;
-        constexpr float depth = conductor_edge_cosine * (away * away * away) * (away * away * away);
-        return grazing() * (1.0F - edge) / depth;
+        return grazing() * (1.0F - edge) / (conductor_edge_cosine * away * away * away * away * away * away);
     }
 
     auto operator()(const float cosine) const -> float3 {

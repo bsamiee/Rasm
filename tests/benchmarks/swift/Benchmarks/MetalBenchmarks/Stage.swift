@@ -112,14 +112,17 @@ extension Renderer {
     fileprivate func photograph(of subject: Stage.Subject, _ size: SIMD2<Int>, warm isWarm: Bool) async throws(any Error) -> any MTLTexture {
         var random = SeededGenerator(seed: isWarm ? 1 : 0)
         let extent = SIMD2<Float>(size)
+        let radius: Float = (isWarm ? 0.36 : 0.42) * extent.y
         return try await picture(.rgba16, size) { place in
-            let square: Float = (place * extent / 16).rounded(.down).sum().truncatingRemainder(dividingBy: 2) == 0 ? 0.65 : 0.25
             let ramp: SIMD3<Float> = SIMD3(0.4, 0.4, 0.8) + SIMD3(0.6, 0.6, -0.5) * SIMD3(place.x, place.y, place.x)
-            let banded: SIMD3<Float> = (200 * ramp).rounded(.down) / 200
-            let grain: SIMD3<Float> = SIMD3.random(in: 0..<0.2, using: &random)
-            let color = subject == .gradient ? banded : ramp * SIMD3(square, square, 1) + grain
-            let edge: Float = (isWarm ? 0.36 : 0.42) * extent.y - simd_distance(place * extent, extent / 2)
-            let cover: Float = subject == .cutout ? simd_clamp(edge + 0.5, 0, 1) : 1
+            let color: SIMD3<Float>
+            switch subject {
+            case .gradient: color = (200 * ramp).rounded(.down) / 200
+            case .photograph, .cutout:
+                let square: Float = (place * extent / 16).rounded(.down).sum().truncatingRemainder(dividingBy: 2) == 0 ? 0.65 : 0.25
+                color = ramp * SIMD3(square, square, 1) + SIMD3.random(in: 0..<0.2, using: &random)
+            }
+            let cover: Float = subject == .cutout ? simd_clamp(radius - simd_distance(place * extent, extent / 2) + 0.5, 0, 1) : 1
             return SIMD4<Float16>(cover * SIMD4(isWarm ? SIMD3(color.z, color.y, color.x) : color, 1))
         }
     }
@@ -140,10 +143,12 @@ extension Raster<SIMD4<Float16>> {
     }
 
     var detail: Double {
-        let steps = values.indices.dropLast(width).reduce(0.0) { total, index in
-            let (texel, right, below) = (SIMD4<Float>(values[index]), SIMD4<Float>(values[index + 1]), SIMD4<Float>(values[index + width]))
-            let step: SIMD4<Float> = index % width == width - 1 ? .zero : simd_abs(right - texel) + simd_abs(below - texel)
-            return total + Double(step.x + step.y + step.z)
+        let steps = stride(from: 0, to: values.count - width, by: width).reduce(0.0) { total, row in
+            (row..<(row + width - 1)).reduce(total) { sum, index in
+                let texel = SIMD4<Float>(values[index])
+                let step: SIMD4<Float> = simd_abs(SIMD4<Float>(values[index + 1]) - texel) + simd_abs(SIMD4<Float>(values[index + width]) - texel)
+                return sum + Double(step.x + step.y + step.z)
+            }
         }
         return steps / Double(3 * (width - 1) * (height - 1))
     }

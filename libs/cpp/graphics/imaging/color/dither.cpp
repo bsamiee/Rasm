@@ -61,8 +61,8 @@ auto ranked_noise(Plan& plan, const imaging_noise_mask& mask, const scheduling_r
     return order;
 }
 
-auto noise_values(Plan& plan, const imaging_noise_mask& mask, Resource ranks, const scheduling_resource& values) -> Resource {
-    return plan.run({.function = "imaging_noise_mask_values"}, values, {.resources = {ranks}, .records = {Record{imaging_noise_mask_pass{.mask = mask, .first = 0U, .steps = 0U}}}});
+auto noise_values(Plan& plan, imaging_noise_mask_domain domain, Resource ranks, const scheduling_resource& values) -> Resource {
+    return plan.run({.function = "imaging_noise_mask_values"}, values, {.resources = {ranks}, .records = {Record{domain}}});
 }
 
 auto planned(const imaging_noise_mask& mask, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -75,7 +75,7 @@ auto planned(const imaging_noise_mask& mask, const scheduling_request& request) 
             const auto content = plan.picture(scheduling_format_rgba32_float);
             const auto ranks = as_role(imaging_noise_mask_role_ranks, content);
             const auto order = plan.holds(imaging_noise_mask_role_ranks) ? plan.supplied(imaging_noise_mask_role_ranks, content) : ranked_noise(plan, mask, ranks);
-            plan.deliver(imaging_noise_mask_role_mask, noise_values(plan, mask, order, content));
+            plan.deliver(imaging_noise_mask_role_mask, noise_values(plan, mask.domain, order, content));
             return plan;
         });
 }
@@ -86,11 +86,7 @@ auto dithered(Plan& plan, const imaging_dither& dither, Resource scene, Resource
     auto rounding = dither.rounding;
     const bool masks = rounding.dither.source == imaging_threshold_masks;
     const auto content = plane(scheduling_format_rgba32_float, dither.mask_side, dither.mask_side * dither.mask.frames);
-    const auto made = [&](Plan& apart) {
-        auto mask = dither.mask;
-        mask.domain = imaging_noise_mask_domain_uniform;
-        return noise_values(apart, mask, ranked_noise(apart, mask, content), as_role(imaging_dither_role_thresholds, content));
-    };
+    const auto made = [&](Plan& apart) { return noise_values(apart, imaging_noise_mask_domain_uniform, ranked_noise(apart, dither.mask, content), as_role(imaging_dither_role_thresholds, content)); };
     const auto thresholds = masks ? plan.prepared(imaging_dither_role_thresholds, content, made) : plan.supplied(imaging_dither_role_thresholds, plane(scheduling_format_any, 0U, 0U));
     rounding.dither.frames = masks && !plan.holds(imaging_dither_role_thresholds) ? dither.mask.frames : rounding.dither.frames;
     const Handle handle{.record = 0U, .offset = offsetof(imaging_quantized, dither) + offsetof(imaging_dither_thresholds, thresholds), .texture = thresholds};
@@ -115,12 +111,7 @@ auto planned(const imaging_dither& dither, const scheduling_request& request) ->
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_dither_plan(const imaging_dither* dither, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*dither, *request); }, storage, size, refusal);
-}
-
-extern "C" auto imaging_noise_mask_plan(const imaging_noise_mask* mask, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*mask, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_dither, imaging_dither, dither)
+SCHEDULING_PLAN(imaging_noise_mask, imaging_noise_mask, mask)
 
 }

@@ -1,15 +1,16 @@
+import { isAbsolute, join } from 'node:path';
 import { Array, Graph, Number, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const NAME = String.raw`"[^"]+"|[\w$\-.]+`;
-const DEFINITION = new RegExp(String.raw`^define (?<internal>(?:internal|private) )?(?<result>[^\n@]*)@(?<name>${NAME})\((?<parameters>[^\n]*?)(?: !dbg (?<scope>!\d+))? \{\n`, 'gmv');
+const DEFINITION = new RegExp(String.raw`^define (?<internal>(?:internal|private) )?(?<result>[^\n@]*)@(?<name>${NAME})\((?<parameters>[^\n]*) \{\n`, 'gmv');
 const DELIMITER = /"[^"]*"|(?<open>[\(<\[\{])|(?<close>[\)>\]\}])|(?<gap>, | (?!addrspace\())/gv;
 const BY_VALUE = /^byval\((?<type>.+)\)$/v;
 const ALLOCATION = /^ +value\.(?<callee>\d+)\.(?<slot>\d+)\[(?<bytes>\d+)\]:/gmv;
 const VALUE_LIMIT = 128;
 const CALL = new RegExp(String.raw`\bcall\b[^\n@]*@(?<callee>${NAME})\(`, 'gv');
-const SOURCE = /^(?<file>!\d+) = !DIFile\(filename: "(?<path>[^"]+)"/gmv;
+const SOURCE = /^(?<file>!\d+) = !DIFile\(filename: "(?<path>[^"]+)"(?:, directory: "(?<directory>[^"]*)")?/gmv;
 const SCOPE = /^(?<scope>!\d+) = (?:distinct )?!DI(?:Subprogram|LexicalBlock\w*)\([^\n]*? file: (?<file>!\d+)(?:, line: (?<line>\d+))?/gmv;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -41,11 +42,12 @@ const Air = {
         return slots.length > 0 ? [air, 'define private void @"call layout"() {', ...slots, '  ret void', '}'].join('\n') : air;
     },
     inspect: (air: string, stack: string) => {
-        const files = new Map(groups(air, SOURCE).map(({ file, path }) => [file, path]));
+        const files = new Map(groups(air, SOURCE).map(({ file, path = '', directory = '' }) => [file, isAbsolute(path) ? path : join(directory, path)]));
         const scopes = new Map(groups(air, SCOPE).map(({ scope, file, line }) => [scope, { path: files.get(file), line }]));
         const sizes = Map.groupBy(groups(stack, ALLOCATION), ({ callee }) => globalThis.Number(callee));
         const functions = Array.fromIterable(air.matchAll(DEFINITION)).map((match) => {
-            const { name = '', internal, scope } = match.groups ?? {};
+            const { name = '', internal } = match.groups ?? {};
+            const scope = / !dbg (?<scope>!\d+)/v.exec(match[0])?.groups?.['scope'];
             const start = match.index + match[0].length;
             const body = air.slice(start, air.indexOf('\n}', start - 1));
             const calls = groups(body, CALL).flatMap(({ callee }) => Array.fromNullishOr(callee));
@@ -61,7 +63,11 @@ const Air = {
             return (!exported || Graph.inDegree(graph, index) > 0) && Math.max(parameters, returned) > VALUE_LIMIT ? [{ ...place, parameters, returned }] : [];
         });
         const components = Graph.stronglyConnectedComponents(graph);
-        return { recursive: components.filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first))).flatMap(([first = 0]) => Array.fromNullishOr(functions[first]?.place)), oversized };
+        const recursive = components
+            .filter(Array.isArrayNonEmpty)
+            .filter(([first, ...rest]) => rest.length > 0 || Graph.hasEdge(graph, first, first))
+            .map((component) => component.map((index) => functions[index]?.place).find((place) => place !== undefined) ?? {});
+        return { recursive, oversized };
     },
     passes: ['-S', '-passes=function(print<stack-safety-local>)', '-o', '/dev/null', '-'],
 } as const;

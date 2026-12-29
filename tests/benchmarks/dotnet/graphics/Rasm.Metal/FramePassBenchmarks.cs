@@ -3,9 +3,11 @@ using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarking;
+using Rasm.Editing.Values;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
@@ -16,106 +18,125 @@ namespace Rasm.Metal.Benchmarks;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
+public abstract class RendererBenchmarks : MetalBenchmarks<MetalRenderer> {
+    protected sealed override IO<MetalRenderer> Open => MetalRenderer.Default;
+
+    private protected static T[] ReadPixels<T>(IMTLTexture texture, int lanes = 1) where T : unmanaged {
+        nuint row = texture.Width * (nuint)lanes;
+        T[] pixels = GC.AllocateUninitializedArray<T>(checked((int)(row * texture.Height)));
+        unsafe {
+            fixed (T* start = pixels)
+                texture.GetBytes((nint)start, row * (nuint)sizeof(T), MTLRegion.Create2D(0, 0, (int)texture.Width, (int)texture.Height), 0);
+        }
+
+        return pixels;
+    }
+}
+
 [BenchmarkCategory("Metal", CpuCounterDiagnoser.ProcessCounters)]
-public abstract class FramePassBenchmarks {
+public abstract class FramePassBenchmarks : RendererBenchmarks {
     private const int RingDepth = 3;
-    private static readonly TimeSpan s_patience = TimeSpan.FromSeconds(8);
-    private readonly ITimer _watch = TimeProvider.System.CreateTimer(static _ => {
-        Console.Error.WriteLine("The GPU kept a benchmark waiting past its patience, and the run ends before it sends more work.");
-        using Process current = Process.GetCurrentProcess();
-        current.Kill();
-    }, state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
 
-    private EnvIO? _scope;
+    private sealed record Frame(Pass Pass, FrameTextures Textures) {
+        internal ulong Digest { get; init; }
+        internal Option<Vector4[]> Reference { get; init; }
+    }
 
-    private MetalRenderer? _renderer;
-    private Seq<KernelResource> _readings;
-
-    private ImmutableArray<(Picture Pass, FrameTextures Textures)> _frames;
-    private ImmutableArray<(ulong Digest, Option<ImmutableArray<Vector4>> Reference)> _expected;
-
+    private ImmutableArray<Frame> _frames;
+    private ITimer? _watch;
+    private TimeSpan _patience;
     private Submission? _pending;
     private int _next;
 
-    private protected PixelExtent Extent { get; private set; } = PixelExtent.Reference;
-    private protected virtual PixelExtent Output => Extent;
-    private protected virtual Reading<Unit> Readings => Reading.Pure(unit).As();
-    private protected virtual bool ReusesSource => false;
-    private protected virtual bool Approximate => false;
-    private protected abstract int ExpectedStages { get; }
-    private protected virtual Option<Picture> Equivalent(int slot) => None;
-    private protected abstract Picture PassAt(int slot);
+    private protected static PixelExtent Extent { get; } = Plates.Extent(PictureSize.FullHd);
+
+    private protected sealed record Pass(Picture Root, int ExpectedStages, Option<Picture> Equivalent = default) {
+        internal PixelExtent Output { get; init; } = Extent;
+        internal Reading<Unit> Readings { get; init; } = Reading.Pure(unit).As();
+        internal bool ReusesSource { get; init; }
+        internal bool Approximate { get; init; }
+    }
+
+    private protected abstract Pass PassAt(int slot);
 
     private protected virtual FramePixels Source(int seed) => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
 
+    internal static Reading<Unit> LiveReadings(Picture root) => (
+            root.Read(new Measurement.Luminance(FrameStatistic.MeanColor) { Working = Gamut.Acescg }),
+            root.Read(new Measurement.Percentiles(Fraction.Create(0.01f), Fraction.Create(0.99f)) { Working = Gamut.Acescg }),
+            root.Read(new Measurement.Clipping(new LevelRange(0.01f, 0.99f))),
+            root.Read(new Measurement.Histogram(HistogramScale.Highlights(binsPerStop: 16, topStop: 8).ThrowIfFail()) { Working = Gamut.Acescg }))
+        .Apply(static (_, _, _, _) => unit).As();
+
     // --- [LIFECYCLE]
 
-    [GlobalSetup]
-    public void Prepare() {
-        Extent = Plates.Extent(PictureSize.FullHd);
-        _readings = Readings.Reads;
-        EnvIO scope = EnvIO.New(token: CancellationToken.None);
-        _scope = scope;
-        try {
-            IMTLDevice device = MTLDevice.SystemDefault ?? throw new PlatformNotSupportedException(nameof(MTLDevice.SystemDefault));
-            MetalRenderer renderer = use(MetalRenderer.For(device)).Run(scope);
-            _renderer = renderer;
-            TextureLease Upload(PixelFrame frame) => use(IO.lift(() => renderer.Textures.Leased(frame))).Run(scope);
-            TextureLease AllocateTarget()
-                => use(IO.lift(() => renderer.Textures.Leased(Output, 4, TargetKind.Written, MTLStorageMode.Shared))).Run(scope);
+    protected override void Begin() {
+        EnvIO scope = Scope;
+        MetalRenderer renderer = Resource;
+        BenchHost.Metal host = Host;
+        _patience = host.CompletionTimeout;
+        _watch = use(() => host.Clock.CreateTimer(static _ => {
+            Console.Error.WriteLine("The GPU kept a benchmark waiting past its patience, and the run ends before it sends more work.");
+            using Process current = Process.GetCurrentProcess();
+            current.Kill();
+        }, state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan)).Run(scope);
+        TextureLease Upload(PixelFrame frame) => use(IO.lift(() => renderer.Textures.Leased(frame))).Run(scope);
+        TextureLease AllocateTarget(Pass pass)
+            => use(IO.lift(() => renderer.Textures.Leased(pass.Output, 4, TargetKind.Written, MTLStorageMode.Shared))).Run(scope);
 
-            FrameTextures PreparedSource(int seed) {
-                FramePixels source = Source(seed);
-                PixelFrame frame = source.Frame.IfNone(static () => throw new InvalidOperationException(nameof(FramePixels.Frame)));
-                return new FrameTextures(Upload(frame), AllocateTarget(),
-                    source.Guides.AsIterable().ToFrozenDictionary(static guide => guide.Key, guide => (FrameTexture)Upload(guide.Value)));
-            }
+        Frame Prepared(int seed, FrameTextures? first = null) {
+            Pass pass = PassAt(seed);
+            if (pass.ReusesSource && first is not null)
+                return new(pass, first with { Write = AllocateTarget(pass) });
 
-            FrameTextures first = PreparedSource(seed: 0);
-            _frames = [.. Enumerable.Range(0, RingDepth).Select(index => (PassAt(index), index is 0 ? first
-                : ReusesSource ? first with { Write = AllocateTarget() } : PreparedSource(index)))];
-
-            _ = toSeq(_frames).Iter(_ => ignore(SubmitNextFrame()));
-            _ = Retire(submitted: null);
-
-            int observedStages = 0;
-            using ActivityListener listener = new() {
-                ShouldListenTo = static source => source.Name is MetalRenderer.InstrumentationName,
-                Sample = static (ref _) => ActivitySamplingResult.AllData,
-                ActivityStopped = activity => Volatile.Write(ref observedStages, (int?)activity.GetTagItem("metal.stages") ?? 0),
-            };
-            ActivitySource.AddActivityListener(listener);
-
-            _expected = [.. Enumerable.Range(0, RingDepth).Select(slot => {
-                (Picture pass, FrameTextures textures) = _frames[slot];
-                using Submission submission = renderer.Submit(pass, textures, _readings).Run();
-                _ = Finished(submission);
-                MetalGpuDiagnoser.ExpectCommandBuffers();
-                DigestValidator.RequireEqual(nameof(ExpectedStages), ExpectedStages, Volatile.Read(ref observedStages));
-                DigestValidator.Require(nameof(Readings), submission.Measured(Readings).RunSafe().IsSucc);
-                Vector4[] pixels = ReadPixels(textures.Write);
-                RequireResult(textures, pixels);
-                _ = Equivalent(slot).Iter(reference => {
-                    FrameTextures twin = textures with { Write = AllocateTarget() };
-                    using Submission check = renderer.Submit(reference, twin).Run();
-                    _ = Finished(check);
-                    MetalGpuDiagnoser.ExpectCommandBuffers();
-                    Vector4[] expected = ReadPixels(twin.Write);
-                    DigestValidator.Require(nameof(Equivalent), pixels.AsSpan().SequenceEqual(expected));
-                });
-                return (Plates.Digest(nameof(SubmitNextFrame), pixels), Approximate ? Some<ImmutableArray<Vector4>>([.. pixels]) : None);
-            })];
-            DigestValidator.RequireEqual(nameof(SubmitNextFrame), _frames.Length, _expected.DistinctBy(static frame => frame.Digest).Count());
-        } catch {
-            using EnvIO released = scope;
-            _ = Retire(submitted: null);
-            throw;
+            FramePixels source = Source(seed);
+            PixelFrame frame = source.Frame.IfNone(static () => throw new InvalidOperationException(nameof(FramePixels.Frame)));
+            return new(pass, new FrameTextures(Upload(frame), AllocateTarget(pass),
+                source.Guides.AsIterable().ToFrozenDictionary(static guide => guide.Key, guide => (FrameTexture)Upload(guide.Value))));
         }
+
+        Frame first = Prepared(seed: 0);
+        _frames = [first, .. Enumerable.Range(1, RingDepth - 1).Select(index => Prepared(index, first.Textures))];
+
+        try {
+            _ = toSeq(_frames).Iter(_ => ignore(SubmitNextFrame()));
+        } finally {
+            _ = Retire(submitted: null);
+        }
+
+        int observedStages = 0;
+        using ActivityListener listener = new() {
+            ShouldListenTo = static source => source.Name is MetalRenderer.InstrumentationName,
+            Sample = static (ref _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity => Volatile.Write(ref observedStages, (int?)activity.GetTagItem("metal.stages") ?? 0),
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        _frames = [.. _frames.Select(frame => {
+            (Pass pass, FrameTextures textures) = frame;
+            using Submission submission = renderer.Submit(pass.Root, textures, pass.Readings.Reads).Run();
+            _ = Finished(submission);
+            MetalGpuDiagnoser.ExpectCommandBuffers();
+            DigestValidator.RequireEqual(nameof(pass.ExpectedStages), pass.ExpectedStages, Volatile.Read(ref observedStages));
+            DigestValidator.Require(nameof(pass.Readings), submission.Measured(pass.Readings).RunSafe().IsSucc);
+            Vector4[] pixels = ReadPixels<Vector4>(textures.Write.Texture);
+            RequireResult(ReadPixels<Vector4>(textures.Read.Texture), pixels);
+            _ = pass.Equivalent.Iter(reference => {
+                FrameTextures twin = textures with { Write = AllocateTarget(pass) };
+                using Submission check = renderer.Submit(reference, twin).Run();
+                _ = Finished(check);
+                MetalGpuDiagnoser.ExpectCommandBuffers();
+                Vector4[] expected = ReadPixels<Vector4>(twin.Write.Texture);
+                DigestValidator.Require(nameof(pass.Equivalent), pixels.AsSpan().SequenceEqual(expected));
+            });
+            return frame with { Digest = Plates.Digest(nameof(SubmitNextFrame), pixels), Reference = pass.Approximate ? Some(pixels) : None };
+        })];
+        DigestValidator.RequireEqual(nameof(SubmitNextFrame), _frames.Length, _frames.DistinctBy(static frame => frame.Digest).Count());
     }
 
     private protected Unit SubmitNextFrame() {
-        (Picture pass, FrameTextures textures) = _frames[_next];
-        Submission submission = DigestValidator.Required(_renderer).Submit(pass, textures, _readings).Run();
+        (Pass pass, FrameTextures textures) = _frames[_next];
+        Submission submission = Resource.Submit(pass.Root, textures, pass.Readings.Reads).Run();
         MetalGpuDiagnoser.ExpectCommandBuffers();
         _next = (_next + 1) % _frames.Length;
         return Retire(submission);
@@ -127,44 +148,30 @@ public abstract class FramePassBenchmarks {
     }
 
     private Unit Finished(Submission submission) {
-        _ = _watch.Change(s_patience, Timeout.InfiniteTimeSpan);
+        ITimer watch = DigestValidator.Required(_watch);
+        _ = watch.Change(_patience, Timeout.InfiniteTimeSpan);
         try {
             return submission.Completed.Run();
         } finally {
-            _ = _watch.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _ = watch.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
     }
 
-    [GlobalCleanup]
-    public void Verify() {
-        using EnvIO released = DigestValidator.Required(_scope);
+    protected override void Verify() {
         _ = Retire(submitted: null);
-        _watch.Dispose();
-        _ = toSeq(_frames.Index()).Iter(entry => {
-            Vector4[] pixels = ReadPixels(entry.Item.Textures.Write);
-            (ulong digest, Option<ImmutableArray<Vector4>> reference) = _expected[entry.Index];
+        _ = toSeq(_frames).Iter(frame => {
+            Vector4[] pixels = ReadPixels<Vector4>(frame.Textures.Write.Texture);
             ulong actual = Plates.Digest(nameof(SubmitNextFrame), pixels);
-            DigestValidator.Require(nameof(SubmitNextFrame), reference.Match(
+            DigestValidator.Require(nameof(SubmitNextFrame), frame.Reference.Match(
                 Some: before => before.Zip(pixels, static (prior, current) => {
                     Vector3 error = Vector3.Abs(prior.AsVector3() - current.AsVector3()) / Vector3.Max(Vector3.One, Vector3.Abs(prior.AsVector3()));
                     return prior.W == current.W && float.Max(error.X, float.Max(error.Y, error.Z)) <= 1e-5f;
                 }).All(static close => close),
-                None: () => actual == digest));
+                None: () => actual == frame.Digest));
         });
     }
 
     // --- [VERIFICATION]
 
-    private protected virtual void RequireResult(FrameTextures frame, Vector4[] pixels) => DigestValidator.Require(nameof(SubmitNextFrame), !pixels.AsSpan().SequenceEqual(ReadPixels(frame.Read)));
-
-    private protected static Vector4[] ReadPixels(FrameTexture source) {
-        IMTLTexture texture = source.Texture;
-        Vector4[] pixels = GC.AllocateUninitializedArray<Vector4>(checked((int)(texture.Width * texture.Height)));
-        unsafe {
-            fixed (Vector4* start = pixels)
-                texture.GetBytes((nint)start, texture.Width * (nuint)sizeof(Vector4), MTLRegion.Create2D(0, 0, (int)texture.Width, (int)texture.Height), 0);
-        }
-
-        return pixels;
-    }
+    private protected virtual void RequireResult(Vector4[] source, Vector4[] pixels) => DigestValidator.Require(nameof(SubmitNextFrame), !pixels.AsSpan().SequenceEqual(source));
 }

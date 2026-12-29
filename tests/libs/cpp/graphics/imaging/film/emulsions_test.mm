@@ -1,4 +1,3 @@
-#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -9,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <numeric>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -19,6 +17,7 @@
 #include "graphics/imaging/film/photograph.h"
 #include "graphics/imaging/film/stocks.h"
 #include "graphics/imaging/presets.h"
+#include "metal/image.hxx"
 #include "metal/operation.hxx"
 
 namespace imaging {
@@ -45,10 +44,6 @@ auto photographed(const imaging_film_stock& stock) -> imaging_film_photograph {
     return photograph;
 }
 
-auto even(const Operation_stage& stage, float light) -> id<MTLTexture> {
-    return stage.plane([light](std::uint32_t, std::uint32_t) { return std::array{light, light, light, 1.0F}; });
-}
-
 auto averaged(std::span<const std::array<float, 4>> pixels, std::size_t block) -> std::vector<double> {
     const auto across = side / block;
     return std::views::indices(across * across) | std::views::transform([=](std::size_t at) {
@@ -59,34 +54,26 @@ auto averaged(std::span<const std::array<float, 4>> pixels, std::size_t block) -
     }) | std::ranges::to<std::vector>();
 }
 
-auto mean(std::span<const double> values) -> double { return std::ranges::fold_left(values, 0.0, std::plus{}) / static_cast<double>(values.size()); }
-
-auto covariance(std::span<const double> first, std::span<const double> second) -> double {
-    const auto product = [left = mean(first), right = mean(second)](double one, double other) { return (one - left) * (other - right); };
-    return std::transform_reduce(first.begin(), first.end(), second.begin(), 0.0, std::plus{}, product) / static_cast<double>(first.size());
-}
-
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A metered gray card on a slide lets through about a tenth of the light", "[gpu][film]") {
     const auto stock = GENERATE(std::cref(imaging_film_stock_ektachrome_100d), std::cref(imaging_film_stock_kodachrome_64));
-    @autoreleasepool {
-        const Operation_stage stage{8U, 8U};
-        const auto light = stage.picture(imaging_film_plan, photographed(stock), imaging_film_role_transmitted, {{.role = imaging_film_role_scene, .object = even(stage, 0.18F)}}).front();
+    test::metal::with_stage(8U, 8U, [&](const Operation_stage& stage) {
+        const auto light =
+            stage.picture(imaging_film_plan, photographed(stock), imaging_film_role_transmitted, {{.role = imaging_film_role_scene, .object = stage.solid({0.18F, 0.18F, 0.18F, 1.0F})}}).front();
         CHECK(light[1] > 0.05F);
         CHECK(light[1] < 0.2F);
-    }
+    });
 }
 
 TEST_CASE("Even Tri-X at a density of 1 has the rms granularity of 17 its data sheet states through 48 um, in the same clumps at two pitches", "[gpu][film]") {
-    @autoreleasepool {
+    test::metal::with_stage(side, side, [](const Operation_stage& stage) static {
         constexpr double published = 0.017;
         constexpr double aperture = 42.5;
         constexpr float exposure = 3.31F;
-        const Operation_stage stage{side, side};
-        const auto light = even(stage, exposure);
+        const auto light = stage.solid({exposure, exposure, exposure, 1.0F});
         const auto scanned = [&](std::uint32_t pixel) {
             auto photograph = photographed(imaging_film_stock_tri_x_400);
             photograph.whole = {.x = 36'000U / pixel, .y = 24'000U / pixel};
@@ -96,17 +83,20 @@ TEST_CASE("Even Tri-X at a density of 1 has the rms granularity of 17 its data s
         const auto coarse = scanned(8U);
         const auto fine = scanned(4U);
         const auto granularity = [&](std::span<const std::array<float, 4>> density, double pixel) {
-            const auto readings = averaged(density, static_cast<std::size_t>(std::lround(aperture / pixel)));
-            CHECK_THAT(mean(readings), Catch::Matchers::WithinAbs(1.0, 0.05));
-            CHECK_THAT(std::sqrt(covariance(readings, readings)), Catch::Matchers::WithinRel(published, 0.2));
+            const auto [mean, deviation] = moments(averaged(density, static_cast<std::size_t>(std::lround(aperture / pixel))));
+            CHECK_THAT(mean, Catch::Matchers::WithinAbs(1.0, 0.05));
+            CHECK_THAT(deviation, Catch::Matchers::WithinRel(published, 0.2));
         };
         granularity(coarse, 8.0);
         granularity(fine, 4.0);
         const auto halved = averaged(fine, 2UZ);
-        const auto same =
-            std::views::indices(halved.size()) | std::views::transform([&](std::size_t at) { return double{coarse[at / (side / 2U) * side + at % (side / 2U)][0]}; }) | std::ranges::to<std::vector>();
-        CHECK(covariance(halved, same) / std::sqrt(covariance(halved, halved) * covariance(same, same)) > 0.9);
-    }
+        const auto same = std::views::indices(halved.size()) | std::views::transform([&](std::size_t at) { return double{coarse[at / (side / 2U) * side + at % (side / 2U)][0]}; });
+        const auto [left, fine_grain] = moments(halved);
+        const auto [right, coarse_grain] = moments(same);
+        const auto product = [&](double one, double other) { return (one - left) * (other - right); };
+        const auto covariance = std::ranges::fold_left(std::views::zip_transform(product, halved, same), 0.0, std::plus{}) / static_cast<double>(halved.size());
+        CHECK(covariance / (fine_grain * coarse_grain) > 0.9);
+    });
 }
 
 }

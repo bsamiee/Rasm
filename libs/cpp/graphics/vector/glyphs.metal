@@ -8,6 +8,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/textures.h"
 #include "paths.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -64,14 +65,22 @@ struct Glyph_vertex_out {
     const float2 blur(glyph.blur);
     const float opacity = glyph.color.w * reveal_opacity(input.position.xy, glyph.shown, glyph.grain, glyph.softness);
     const auto outlined = [&] {
-        const float covered = pixel.valid() ? Glyph_outlines{set}.coverage(glyph.outline, pixel, blur, glyph.weight) : 0.0F;
+        const Glyph_outlines letters{set};
+        const vector_glyph_outline outline = letters.outlines()[glyph.outline];
+        const float covered = pixel.valid() && outline.band_count > 0U ? letters.coverage(outline, pixel, blur, glyph.weight) : 0.0F;
         return covered * float4(float4(glyph.color).rgb, 1.0F);
     };
     const auto pictured = [&] {
-        const Glyph_picture picture{texels, pictures[glyph.picture]};
+        const vector_glyph_picture picture = pictures[glyph.picture];
+        const float4 bounds(picture.bounds);
+        const Sample_grid grid{uint2(picture.width, picture.height), [&](const uint2 at) { return float4(texels[picture.first_texel + at.y * picture.width + at.x]); }};
         const float reach = metal::max(blur.x, blur.y);
         const float2 moving = float2(blur.x >= blur.y, blur.y > blur.x);
-        const auto sample = [&](const float2 offset) { return picture(input.local + pixel.sides * offset); };
+        const auto sample = [&](const float2 offset) {
+            const float2 uv = (input.local + pixel.sides * offset - bounds.xy) / bounds.zw;
+            const float2 at = float2(uv.x, 1.0F - uv.y) * float2(grid.extent);
+            return metal::all(uv >= 0.0F && uv <= 1.0F) ? bilinear(grid, at, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black) : float4(0.0F);
+        };
         const float4 color = swept([&](const float shift) { return sample(shift * moving); }, reach);
         const auto strengthened = [&] {
             const float2 step(glyph.weight, 0.0F);

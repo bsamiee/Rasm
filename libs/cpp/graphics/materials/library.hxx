@@ -32,6 +32,7 @@
 #include "graphics/shading/fields/pictures.h"
 #include "library.h"
 #include "loss.h"
+#include "processor/layouts.hxx"
 #include "spacings.h"
 
 #pragma clang assume_nonnull begin
@@ -42,12 +43,12 @@ namespace graphics::materials {
 
 struct Library : std::enable_shared_from_this<Library> {
     Library(std::shared_ptr<const Catalog> listed, std::shared_ptr<scheduling::Queue> opened)
-        : catalog{std::move(listed)}, queue{std::move(opened)}, state_size{stride("material_placed", 4U)}, losses{found_losses()} {}
+        : catalog{std::move(listed)}, queue{std::move(opened)} {}
 
     std::shared_ptr<const Catalog> catalog;
     std::shared_ptr<scheduling::Queue> queue;
-    std::size_t state_size;
-    std::map<std::string, material_loss, std::less<>> losses;
+    material_layouts layouts{layouts_of(*queue)};
+    std::map<std::string, material_loss, std::less<>> losses{found_losses()};
 
     auto device() const -> id<MTLDevice> { return queue->device(); }
 
@@ -56,11 +57,9 @@ struct Library : std::enable_shared_from_this<Library> {
 #ifdef __OBJC__
     auto longest_side() const -> std::uint32_t;
     auto accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) const -> bool;
-    auto stride(const std::string& kernel, NSUInteger slot) const -> std::size_t;
 #else
     static auto longest_side() -> std::uint32_t;
     static auto accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) -> bool;
-    static auto stride(const std::string& kernel, NSUInteger slot) -> std::size_t;
 #endif
 
     auto rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool;
@@ -68,6 +67,7 @@ struct Library : std::enable_shared_from_this<Library> {
     auto loss_of(std::string_view stage) const -> material_loss;
 
 private:
+    static auto layouts_of(const scheduling::Queue& queue) -> material_layouts;
     auto found_losses() const -> std::map<std::string, material_loss, std::less<>>;
 };
 
@@ -123,6 +123,7 @@ inline auto lost_kernel(const std::string& stage, material_loss kind) -> std::st
 inline constexpr auto absent_constant = 2U;
 
 struct Stage_parts {
+    material_loss loss{material_loss_none};
     std::uint32_t absent{};
     std::optional<scheduling::Constant> join{};
 };
@@ -138,6 +139,8 @@ inline auto stage_kernel(std::string name, bool varied, bool losing, Stage_parts
 }
 
 auto stage_parts(const Library& library, const Node& node) -> Stage_parts;
+
+auto parts_in(const Library& library, const Node& node) -> std::vector<Part>;
 
 auto pictured(std::vector<Node> nodes, std::vector<id<MTLTexture>>& images) -> std::vector<Node>;
 
@@ -164,10 +167,6 @@ auto asked(const Library& library, std::span<const Question> questions, std::siz
 
 auto spans_of(const Library& library, std::span<const Node> nodes) -> std::expected<std::vector<float>, scheduling::Failure>;
 
-auto remembers(const Library& library, std::span<const Node> nodes, std::span<const float> spans) -> bool;
-
-auto prepare(const Library& library, std::span<const Node> nodes, std::span<const float> spans) -> std::expected<void, scheduling::Failure>;
-
 struct Program {
     Program(const Library& held, Built made, std::vector<float> stated, id<NSObject> _Nullable owner)
         : library{held.shared_from_this()},
@@ -181,8 +180,18 @@ struct Program {
     Graph surfaces;
     std::vector<float> spans;
     std::vector<Stage_parts> parts{surfaces.nodes | std::views::transform([this](const Node& node) { return stage_parts(*library, node); }) | std::ranges::to<std::vector>()};
+    bool losing{
+        std::ranges::any_of(parts, [](const Stage_parts& stage) static { return stage.loss != material_loss_none; }) || std::ranges::any_of(spans, [](float span) static { return span > 0.0F; })
+    };
     mutable std::mutex spacings_guard{};
     mutable std::shared_ptr<const std::vector<material_spacing>> spacings{};
+
+    auto prepare() const -> std::expected<void, scheduling::Failure>;
+
+    auto kernel(std::size_t index, bool varied, bool loss) const -> scheduling::Kernel {
+        const auto& stage = surfaces.nodes[index].stage;
+        return stage_kernel(loss ? lost_kernel(stage, parts[index].loss) : stage, varied, losing, parts[index]);
+    }
 
     auto width() const -> float {
         constexpr auto unstated = 1.0F;

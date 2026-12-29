@@ -28,6 +28,13 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_shape : u
     effect_sprite_shape_outline MEANING("One of the caller's pictures of distance to an outline, in half axes and negative inside. Crisp at any size")
 } effect_sprite_shape;
 
+#ifdef __METAL_VERSION__
+constexpr constant float sprite_deviations = 3.0F;
+constexpr constant float sprite_variance = 0.2025F;
+
+static inline auto rounded_sprite(const effect_sprite_shape shape) -> bool { return shape == effect_sprite_shape_disc || shape == effect_sprite_shape_sphere || shape == effect_sprite_shape_gaussian; }
+#endif
+
 typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_order : uint32_t {
     effect_sprite_order_middle MEANING("Near to far by the middle of each sprite"),
     effect_sprite_order_pixel MEANING("Near to far at each pixel by slope and bulge, for pieces that cross each other"),
@@ -106,7 +113,7 @@ static_assert(sizeof(effect_sprite_grid) == 68U && alignof(effect_sprite_grid) =
 
 MEANING("Pixels a sprite covers in full where it is sharp") static inline float effect_sprite_area(const effect_sprite sprite) {
     const float side = sprite.axes.x * sprite.axes.w - sprite.axes.y * sprite.axes.z;
-    const float whole = side < 0.0F ? -side : side;
+    const float whole = __builtin_fabsf(side);
     switch (sprite.shape) {
     case effect_sprite_shape_disc:
     case effect_sprite_shape_sphere:

@@ -10,18 +10,7 @@
 
 typedef enum shading_figure : uint32_t { shading_figure_box, shading_figure_disc, shading_figure_cross, shading_figure_ring } shading_figure;
 
-typedef enum shading_distortion_case : uint32_t {
-    shading_distortion_case_distorted,
-    shading_distortion_case_undistorted,
-    shading_distortion_case_round_trip,
-    shading_distortion_case_inverse_round_trip
-} shading_distortion_case;
-
-typedef enum shading_projection_case : uint32_t { shading_projection_case_traced, shading_projection_case_placed } shading_projection_case;
-
 typedef enum shading_sample_case : uint32_t { shading_sample_case_straight, shading_sample_case_associated } shading_sample_case;
-
-typedef enum shading_association_case : uint32_t { shading_association_case_unpremultiplied, shading_association_case_premultiplied, shading_association_case_associated } shading_association_case;
 
 typedef enum shading_hash_case : uint32_t {
     shading_hash_case_three_words,
@@ -30,8 +19,6 @@ typedef enum shading_hash_case : uint32_t {
     shading_hash_case_volume,
     shading_hash_case_four_axes
 } shading_hash_case;
-
-typedef enum shading_spectral_case : uint32_t { shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral } shading_spectral_case;
 
 typedef struct shading_figure_input {
     float extent;

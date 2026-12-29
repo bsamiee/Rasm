@@ -24,11 +24,12 @@ auto dispatch(const uint3 extent, const Kernel& kernel, const uint workers = 0U)
 
     const Grid grid{extent, kernel};
     emulation_rows_dispatch(
-        extent.y * extent.z,
+        extent.y,
+        extent.z,
         workers,
-        [](const void* const shared, const uint row) {
+        [](const void* const shared, const uint row, const uint layer) {
             const Grid& held = *static_cast<const Grid*>(shared);
-            each(held.extent.x, [&](const uint column) { held.kernel(uint3(column, row % held.extent.y, row / held.extent.y)); });
+            each(held.extent.x, [&](const uint column) { held.kernel(uint3(column, row, layer)); });
         },
         &grid);
 }

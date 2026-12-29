@@ -52,18 +52,10 @@ struct PlanContent: Equatable, Sendable {
     fileprivate init(_ stated: scheduling_resource) {
         unsafe (source, role, pair, identity, isZeroed) = (stated.source, stated.role, stated.pair, stated.identity, stated.zeroed != 0)
         content = unsafe PlanContent(
-            regions: listed(stated.regions, stated.region_count), kind: stated.kind, format: MTLPixelFormat(rawValue: UInt(stated.format.rawValue)) ?? .invalid,
+            regions: Array(listed(stated.regions, stated.region_count)), kind: stated.kind, format: MTLPixelFormat(rawValue: UInt(stated.format.rawValue)) ?? .invalid,
             extent: SIMD3(Int(stated.extent.0), Int(stated.extent.1), Int(stated.extent.2)), levels: max(Int(stated.levels), 1), bytes: Int(clamping: stated.bytes))
         unsafe made = stated.made
     }
-}
-
-private struct PlanTouch {
-    let number: UInt32
-    let access: ResourceAccess
-    var isTarget = false
-
-    var usage: MTLTextureUsage { isTarget ? .renderTarget : access.textureUsage }
 }
 
 private struct PlanUse {
@@ -76,26 +68,28 @@ private struct PlanUse {
 }
 
 private struct PlanTouches {
-    let bound: [PlanTouch]
+    let bound: [(number: UInt32, access: scheduling_access)]
     let targets: [scheduling_target]
     let hasDepth: Bool
 
     init(_ step: scheduling_pass) {
-        let arguments = unsafe listed(step.arguments, step.argument_count).map { argument in unsafe PlanTouch(number: argument.resource, access: ResourceAccess(argument.access)) }
+        let arguments = unsafe listed(step.arguments, step.argument_count).map { argument in unsafe (number: argument.resource, access: argument.access) }
         let draw = unsafe step.draw?.pointee
-        bound = unsafe (arguments + [PlanTouch(number: step.counted, access: .read(stages: .dispatch))]).filter { $0.number > 0 }
-        targets = unsafe listed(draw?.targets, draw?.target_count ?? 0) + listed(draw?.depth, 1)
+        bound = unsafe (arguments + [(number: step.counted, access: .read)]).filter { $0.number > 0 }
+        targets = unsafe Array(listed(draw?.targets, draw?.target_count ?? 0)) + listed(draw?.depth, 1)
         hasDepth = unsafe draw?.depth != nil
     }
 
-    var all: [PlanTouch] { bound + targets.map { target in PlanTouch(number: target.resource, access: ResourceAccess(target.access), isTarget: true) } }
-
-    private var places: [SIMD3<UInt32>] { targets.map { target in SIMD3(target.resource, max(target.level, 1), max(target.plane, 1)) } }
+    var all: [(number: UInt32, access: scheduling_access, usage: MTLTextureUsage)] {
+        bound.map { ($0.number, $0.access, ResourceAccess($0.access).textureUsage) } + targets.map { ($0.resource, $0.access, .renderTarget) }
+    }
 
     func joins(_ group: ArraySlice<Self>) -> Bool {
-        let isContinued = !targets.isEmpty && places == group.first?.places && hasDepth == group.first?.hasDepth && targets.allSatisfy { $0.access != .written }
-        let read = Set(bound.map(\.number))
-        return isContinued && read.isDisjoint(with: targets.lazy.map(\.resource)) && !group.contains { step in step.bound.contains { !$0.access.writes.isEmpty && read.contains($0.number) } }
+        func place(_ target: scheduling_target) -> SIMD3<UInt32> { SIMD3(target.resource, max(target.level, 1), max(target.plane, 1)) }
+        let first = group[group.startIndex]
+        let read = Set(bound.lazy.map(\.number))
+        return !targets.isEmpty && hasDepth == first.hasDepth && targets.elementsEqual(first.targets) { next, prior in next.access != .written && place(next) == place(prior) }
+            && read.isDisjoint(with: targets.lazy.map(\.resource)) && !group.contains { step in step.bound.contains { $0.access != .read && read.contains($0.number) } }
     }
 }
 
@@ -143,7 +137,7 @@ extension [PlanTouches] {
         return Dictionary(grouping: touched) { entry in Int(entry.touch.number) - 1 }.mapValues { entries in
             PlanUse(
                 groups: entries[0].group...entries[entries.count - 1].group, usage: entries.reduce([]) { usage, entry in usage.union(entry.touch.usage) },
-                isWritten: entries.contains { !$0.touch.access.writes.isEmpty }, needsContent: entries.contains { $0.step == entries[0].step && !$0.touch.access.reads.isEmpty })
+                isWritten: entries.contains { $0.touch.access != .read }, needsContent: entries.contains { $0.step == entries[0].step && $0.touch.access != .written })
         }
     }
 }
@@ -216,14 +210,16 @@ extension TransientPool {
             case (let use?, .next), (let use?, .caller): return try bound(resource, as: use, of: plan, filling: filled)
             }
         }
-        places.compactMap { $0?.texture }.forEach { texture in VolumePages.of(texture).map { pages in changes.mappings[ObjectIdentifier(texture)] = (texture, pages) } }
+        let settled = zip(resources, places).compactMap { resource, place in place.map { (resource: resource, place: $0) } }
+        settled.lazy.compactMap(\.place.texture).forEach { texture in VolumePages.of(texture).map { pages in changes.mappings[ObjectIdentifier(texture)] = (texture, pages) } }
         let isLent = zip(resources, places).map { resource, place in place == nil && resource.source != .previous }
-        let ordered = uses.sorted { left, right in left.key < right.key }
+        let ordered = resources.indices.compactMap { index in uses[index].map { (key: index, value: $0) } }
         let starts = Dictionary(grouping: ordered, by: \.value.groups.lowerBound)
         let ends = Dictionary(grouping: ordered.filter { isLent[$0.key] }, by: \.value.groups.upperBound)
         let passes = try groups.enumerated().map { number, group throws(RenderingError) -> [Pass] in
             let entering = starts[number] ?? []
-            _ = try entering.filter { index, _ in isLent[index] }.map { index, use throws(RenderingError) in places[index] = try lend(resources[index].content, use.usage, storage: use.storage) }
+            try entering.lazy.filter { index, _ in isLent[index] }.encodeEach { index, use throws(RenderingError) in places[index] = try lend(resources[index].content, use.usage, storage: use.storage)
+            }
             let clears = entering.filter { index, _ in resources[index].isZeroed }.compactMap { index, _ in
                 places[index]?.placement.map { placed in Pass.fill(placed.buffer, range: placed.offset..<(placed.offset + resources[index].content.bytes), value: 0) }
             }
@@ -231,9 +227,6 @@ extension TransientPool {
             let pass = try unsafe pass(running: steps[group], in: places, ending: ending, of: plan)
             ending.compactMap { places[$0]?.allocation }.forEach { giveBack($0) }
             return clears + [pass]
-        }
-        let settled = zip(resources, zip(places, isLent)).compactMap { resource, place -> (resource: PlanResource, place: Pass.Plan.Resource)? in
-            place.1 ? nil : place.0.map { held in (resource, held) }
         }
         let supplied = Set(resources.filter { resource in resource.source == .caller }.map(\.role))
         let following = settled.filter { entry in entry.resource.source == .next }
@@ -307,7 +300,7 @@ extension TransientPool {
 
     // --- [PASSES]
 
-    private mutating func pass(running group: ArraySlice<scheduling_pass>, in places: [Pass.Plan.Resource?], ending: [Int], of plan: Pass.Plan) throws(RenderingError) -> Pass {
+    private mutating func pass(running group: Slice<UnsafeBufferPointer<scheduling_pass>>, in places: [Pass.Plan.Resource?], ending: [Int], of plan: Pass.Plan) throws(RenderingError) -> Pass {
         let step = unsafe group[group.startIndex]
         let function = unsafe String(cString: step.function)
         let weight = unsafe group.reduce(0.0) { total, step in unsafe total + (step.weight > 0 ? Double(step.weight) : 1) }
@@ -333,7 +326,7 @@ extension TransientPool {
 
     private mutating func command(_ step: scheduling_pass, drawing draw: scheduling_draw, in places: [Pass.Plan.Resource?], of plan: Pass.Plan) throws(RenderingError) -> Pass.RenderCommand {
         let compare = unsafe MTLCompareFunction(rawValue: UInt(draw.comparison.rawValue)) ?? .always
-        let depth = unsafe listed(draw.depth, 1).first
+        let depth = unsafe draw.depth?.pointee
         let state = RenderState(depthStencil: try depth.map { depth throws(RenderingError) in try device.depthStencilState(compare, writes: depth.access != .read) })
         let targets = unsafe listed(draw.targets, draw.target_count).map { target in RenderRequest.Attachment(blend: PipelineBlendMode(target.blend), writeMask: target.access == .read ? [] : .all) }
         let (geometry, object) = unsafe (String(cString: draw.vertex), draw.object.map { name in unsafe String(cString: name) })
@@ -393,15 +386,14 @@ extension TransientPool {
 
 // --- [DECODING]
 
-@unsafe private func listed<Item>(_ first: UnsafePointer<Item>?, _ count: Int) -> [Item] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : count)) }
+@unsafe private func listed<Item>(_ first: UnsafePointer<Item>?, _ count: Int) -> UnsafeBufferPointer<Item> { unsafe UnsafeBufferPointer(start: first, count: first == nil ? 0 : count) }
 
 @unsafe private func texts(_ first: UnsafePointer<UnsafePointer<CChar>>?, _ count: Int) -> [String] { unsafe listed(first, count).map { name in unsafe String(cString: name) } }
 
 private func statedResources(of plan: scheduling_plan) -> [PlanResource] { unsafe listed(plan.resources, plan.resource_count).map { resource in unsafe PlanResource(resource) } }
 
 @unsafe private func constants(_ first: UnsafePointer<scheduling_constant>?, _ count: Int) -> [Int: FunctionConstantValue] {
-    let stated = unsafe listed(first, count)
-    let entries = stated.map { constant in
+    let entries = unsafe listed(first, count).map { constant in
         let type = MTLDataType(rawValue: UInt(constant.type.rawValue)) ?? MTLDataType.none
         return (Int(constant.index), type == .bool ? FunctionConstantValue.bool(constant.value != 0) : FunctionConstantValue(type: type, bits: constant.value))
     }
@@ -450,7 +442,7 @@ extension MTL4RenderPassDescriptor {
             attach(target, to: descriptor.colorAttachments[index])
             descriptor.colorAttachments[index]?.clearColor = MTLClearColorMake(Double(target.clear.x), Double(target.clear.y), Double(target.clear.z), Double(target.clear.w))
         }
-        unsafe listed(draw.depth, 1).forEach { target in
+        unsafe (draw.depth?.pointee).map { target in
             attach(target, to: descriptor.depthAttachment)
             descriptor.depthAttachment.clearDepth = Double(target.clear.x)
         }

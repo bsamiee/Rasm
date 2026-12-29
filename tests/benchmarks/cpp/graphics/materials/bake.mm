@@ -9,7 +9,6 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <format>
 #include <memory>
 #include <ranges>
@@ -17,11 +16,11 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
 #include "data/outcomes/borrowed.hxx"
+#include "graphics/materials/texel.h"
 #include "materials/library.hxx"
 #include "metal/compute.hxx"
 #include "metal/runner.hxx"
@@ -32,7 +31,6 @@ namespace {
 
 using test::material::Baked;
 using test::material::Library;
-using test::material::Node;
 using test::material::Region;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -47,36 +45,32 @@ constexpr std::array recipes{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto square(std::uint32_t side, std::uint64_t rows = Region{}.row_mask) -> Region { return {.texel = 1.0F / static_cast<float>(side), .width = side, .height = side, .row_mask = rows}; }
+constexpr auto square(std::uint32_t side, std::uint64_t rows = Region{}.row_mask) -> Region { return {.texel = 1.0F / static_cast<float>(side), .width = side, .row_mask = rows}; }
 
 auto tarnished(std::size_t layers) -> std::string {
-    return std::ranges::fold_left(
-        std::views::indices(layers), std::string{"material_alloy/copper"}, [](const std::string& held, std::size_t) static { return std::format("{}+material_tarnish/fresh", held); });
+    const auto finish = std::views::repeat(std::string_view{"+material_tarnish/fresh"}, layers) | std::views::join;
+    return std::views::concat(std::string_view{"material_alloy/copper"}, finish) | std::ranges::to<std::string>();
 }
 
-auto detail_of(test::metal::Compute_error error) -> std::string { return std::move(error.detail); }
-
-auto program_of(const Library& library, const std::string& name) -> std::expected<std::shared_ptr<material_program>, test::metal::Compute_error> {
-    return library.chain(name).and_then([&](const std::vector<Node>& chain) { return library.program(chain); });
-}
+auto detail(test::metal::Compute_error error) -> std::string { return std::move(error.detail); }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto bake(benchmark::State& state, const std::string& name, const Region& region) -> void {
     @autoreleasepool {
-        const auto measured = Library::open().transform_error(detail_of).and_then([&](const Library& library) {
-            return program_of(library, name).transform_error(detail_of).and_then([&](const std::shared_ptr<material_program>& program) {
-                return test::material::target_for(region)
-                    .transform_error(detail_of)
+        const auto measured = Library::open().transform_error(detail).and_then([&](const Library& library) {
+            return library.program(name).transform_error(detail).and_then([&](const std::shared_ptr<material_program>& program) {
+                return library.target_for(region)
+                    .transform_error(detail)
                     .and_then([&](id<MTLTexture> output) {
-                        return measure_gpu(state, [&] {
+                        return measure_gpu(state, library.device(), [&] {
                             const auto before = library.usage().seconds;
-                            return test::material::bake(*program, region, output).transform_error(detail_of).transform([&] { return library.usage().seconds - before; });
+                            return test::material::bake(*program, region, output).transform_error(detail).transform([&] { return library.usage().seconds - before; });
                         });
                     })
                     .and_then([&] {
                         state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(library.usage().peak)};
-                        return test::material::bake(*program, region).transform_error(detail_of);
+                        return library.bake(*program, region).transform_error(detail);
                     });
             });
         });
@@ -92,7 +86,7 @@ auto build(benchmark::State& state, const std::string& name) -> void {
     @autoreleasepool {
         const auto made = measure(state, [&] {
             @autoreleasepool {
-                return Library::open().and_then([&](const Library& library) { return program_of(library, name).transform([](const auto&) static {}); }).transform_error(detail_of);
+                return Library::open().and_then([&](const Library& library) { return library.program(name).transform([](const auto&) static {}); }).transform_error(detail);
             }
         });
         verify(state, made.has_value(), made.error_or(""));
@@ -106,7 +100,7 @@ auto build(benchmark::State& state, const std::string& name) -> void {
 auto register_benchmarks() -> void {
     @autoreleasepool {
         record_gpu_context();
-        const auto baked = [](const std::string& kind, const std::string& name, const Region& region) static {
+        const auto baked = [](std::string_view kind, const std::string& name, const Region& region) static {
             benchmark::RegisterBenchmark(std::format("materials/{}/{}", kind, name), bake, name, region)->UseManualTime()->Unit(benchmark::kMicrosecond);
         };
         const auto opened = Library::open();
@@ -116,10 +110,13 @@ auto register_benchmarks() -> void {
             benchmark::RegisterBenchmark(std::format("materials/build/{}", stage.name), build, std::format("{}/{}", stage.name, presets.front().name))->Unit(benchmark::kMillisecond);
             std::ranges::for_each(presets, [&](const material_preset& preset) { baked("bake", std::format("{}/{}", stage.name, preset.name), square(512U)); });
         });
-        auto chains = std::array{0UZ, 1UZ, 2UZ, 4UZ, 8UZ} | std::views::transform(tarnished) | std::ranges::to<std::vector>();
-        chains.append_range(recipes | std::views::transform([](std::string_view recipe) static { return std::string{recipe}; }));
-        std::ranges::for_each(
-            std::array{1024U, 4096U}, [&](std::uint32_t side) { std::ranges::for_each(chains, [&](const std::string& chain) { baked(std::format("chain/{}", side), chain, square(side, 1U)); }); });
+        constexpr std::array layers{0UZ, 1UZ, 2UZ, 4UZ, 8UZ};
+        const auto chains = std::views::concat(layers | std::views::transform(tarnished), recipes | std::views::transform([](std::string_view recipe) static { return std::string{recipe}; }));
+        std::ranges::for_each(std::array{1024U, 4096U}, [&](std::uint32_t side) {
+            const auto kind = std::format("chain/{}", side);
+            const auto region = square(side, material_stored_rows(material_property_base));
+            std::ranges::for_each(chains, [&](const std::string& chain) { baked(kind, chain, region); });
+        });
     }
 }
 

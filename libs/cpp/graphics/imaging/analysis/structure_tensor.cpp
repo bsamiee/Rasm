@@ -1,6 +1,5 @@
 #include "structure_tensor.h"
 
-#include <cstddef>
 #include <expected>
 
 #include "graphics/scheduling/plan.h"
@@ -31,8 +30,6 @@ auto planned(const imaging_structure& structure, const scheduling_request& reque
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_structure_plan(const imaging_structure* structure, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*structure, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_structure, imaging_structure, structure)
 
 }

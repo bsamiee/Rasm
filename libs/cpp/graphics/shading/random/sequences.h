@@ -77,7 +77,8 @@ static inline auto sequence_depth(const uint count) -> uint { return uint(sizeof
 
 static inline auto sample_sequence(const uint2 pixel, const uint frame, const uint key, const uint count = 1U) -> Sample_sequence { return {morton_code(pixel), frame, key, sequence_depth(count)}; }
 
-static inline auto blue_noise(const shading_texture_table masks, const uint frames, const uint2 pixel, const uint frame, const uint key) -> float4 {
+template <typename Masks>
+static inline auto blue_noise(const Masks masks, const uint frames, const uint2 pixel, const uint frame, const uint key) -> float4 {
     const uint4 seeds = pcg(uint4(key, 0U, 0U, 1U));
     const uint2 extent(masks.get_width(), masks.get_height() / frames);
     const float4 stored = masks.read((pixel + (seeds.xy >> 16U)) % extent + uint2(0U, extent.y * (frame % frames)));

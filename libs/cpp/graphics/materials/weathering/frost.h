@@ -104,11 +104,9 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             const Dual<2> turn = math_tau * front.draws.y - curl * distance * (2.0F * front.draws.x - 1.0F);
             const float count = metal::max(metal::rint(stems), 1.0F);
             const float stem = distance.value > 0.0F ? metal::rint((metal::precise::atan2(front.offset[1].value, front.offset[0].value) - turn.value) * count / math_tau) : 0.0F;
-            const float2 heading = bearing(stem * math_tau / count + turn.value);
-            const Dual<2> cosine = turn.mapped(heading.x, -heading.y, -heading.x);
-            const Dual<2> sine = turn.mapped(heading.y, heading.x, -heading.y);
-            const Dual<2> along = front.offset[0] * cosine + front.offset[1] * sine;
-            const Dual<2> across = front.offset[1] * cosine - front.offset[0] * sine;
+            const auto heading = bearing(turn + stem * math_tau / count);
+            const Dual<2> along = dot(front.offset, heading);
+            const Dual<2> across = front.offset[1] * heading[0] - front.offset[0] * heading[1];
             return {.along = along, .across = across, .length = max(front.depth + distance, pixel), .pitch = pitch, .name = branch(front.parent, uint(wrapped_index(int(stem), int(count))))};
         };
         const auto comb = [&]() __attribute__((always_inline)) -> Branch {
@@ -138,14 +136,14 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         const Branch stem = front.from_line ? comb() : radial();
         const Dual<2> taper = saturate(safe_div(stem.along, stem.length, Dual<2>(1.0F)));
         const float2 lean = bearing(angle);
-        const auto ridged = [&](const Dual<2> offset, const float spacing, const Dual<2> left) __attribute__((always_inline)) {
+        const auto formed = [&](const Dual<2>& offset, const float spacing, const float gap, const float level, const Dual<2>& left) __attribute__((always_inline)) -> Dual_vector<2, 2> {
+            const float seen = frequency_clamp(pixel / spacing);
             const Dual<2> width = left * (0.5F * breadth * spacing);
-            return width.value > 0.0F ? crowned(2.0F)(offset / width).without_unresolved_variance() * frequency_clamp(pixel / spacing) : Dual<2>();
+            const Dual<2> ridge = width.value > 0.0F ? crowned(2.0F)(offset / width).without_unresolved_variance() * seen * level : Dual<2>();
+            return {{{ridge, unresolved_slopes(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), seen)}}};
         };
-        const auto unresolved = [&](const Dual<2> offset, const float spacing, const float gap, const float level) {
-            return unresolved_slopes(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), frequency_clamp(pixel / spacing));
-        };
-        const Branch trunk = with<&Branch::ridge, &Branch::hidden>(stem, ridged(stem.across, pitch, 1.0F - taper), unresolved(stem.across, pitch, pitch, 1.0F));
+        const auto root_relief = formed(stem.across, pitch, pitch, 1.0F, 1.0F - taper);
+        const Branch trunk = with<&Branch::ridge, &Branch::hidden>(stem, root_relief[0], root_relief[1]);
         const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch& parent) __attribute__((always_inline)) {
             const float2 lesser = metal::powr(float2(slimming, lowering), float(step + 1U));
             const float hand = metal::copysign(1.0F, parent.across.value);
@@ -157,10 +155,9 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             const Dual<2> offset = (root - index - (0.5F + disorder * (draw.x - 0.5F))) * (parent.pitch * lean.y);
             const Dual<2> out = beside * (1.0F / lean.y);
             const Dual<2> longest = max(parent.length - index * parent.pitch, 0.0F) * (reach * (1.0F - variety * draw.y));
-            const float spacing = lesser.x * parent.pitch;
             const Dual<2> left = out.value < longest.value ? 1.0F - out / longest : Dual<2>();
-            const Dual<2> ridge = ridged(offset, spacing, left) * lesser.y;
-            return Branch{out, offset, max(parent.ridge, ridge), parent.hidden + unresolved(offset, spacing, parent.pitch, lesser.y), longest, ratio * parent.pitch, words.x};
+            const auto relief = formed(offset, lesser.x * parent.pitch, parent.pitch, lesser.y, left);
+            return Branch{out, offset, max(parent.ridge, relief[0]), parent.hidden + relief[1], longest, ratio * parent.pitch, words.x};
         });
         const float dusted = metal::saturate(rime * uneven(held.site, 0.25F * pitch, 0.5F, branch(growth.seed, 9U)).value);
         const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), frequency_clamp(pixel / pitch));
@@ -171,8 +168,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             const Dual<2> outside = shape_coverage(front.depth + max(front.depth + front.radius, 0.0F) * (2.0F * margin));
             const float seen = front.size > 0.0F ? frequency_clamp(pixel / front.size) : 1.0F;
             const Dual<2> room = mix(powr(saturate(1.0F - front.covered), spread * spread), outside, seen);
-            const Dual<2> inward = saturate(grains.depth / max(grains.depth + grains.radius, FLT_EPSILON));
-            const Dual<2> crown = inward * (2.0F - inward);
+            const Dual<2> crown = domed(grains.depth / max(grains.depth + grains.radius, FLT_EPSILON));
             const Dual<2> share = min(room, 1.0F - front.covered) * grains.covered;
             return Dual_vector<2, 2>{{{share, share * crown * grain_height}}};
         };
@@ -182,7 +178,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         const float fraction = safe_div(mist[0].value, total.value);
         const float thickness = metal::mix(height, grain_height, fraction);
         const float returned = thickness * matter.scattering;
-        const material_tone tone = matter.tone({thickness, front.age.value / hours_a_year, {}, 0.0F});
+        const material_tone tone = matter.tone({thickness, front.age.value / hours_a_year});
         const float3 color(tone.color);
         const float stopped = metal::min(returned / (1.0F + returned) * metal::mix(thin.value, 1.0F, fraction), densest);
         const float returning = stopped / (1.0F - stopped);
@@ -193,7 +189,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         const auto sheeted = [&]() __attribute__((always_inline)) {
             return graphics::shading::lit_through(iced, laid_over(graphics::shading::layer_light(Pigment::from(color, returning)), graphics::shading::sheet_light(held.surface)));
         };
-        const auto solid = [&]() __attribute__((always_inline)) { return shade_deposit(held.surface, matter, {safe_div(returning, matter.scattering), front.age.value / hours_a_year, {}, 0.0F}); };
+        const auto solid = [&]() __attribute__((always_inline)) { return shade_deposit(held.surface, matter, Deposit{safe_div(returning, matter.scattering)}, tone); };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
         const Dual<2> rise = ((grown.ridge + grown.hidden) * thin * height + thinnest) * front.covered + mist[1];
         const Dual<2> cover = total * (1.0F - held.surroundings.bared(rise.value));
@@ -220,6 +216,9 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             float coverage;
         };
 
+        const float touched = metal::saturate(2.0F * open);
+        const float lift = metal::saturate(2.0F * open - 1.0F);
+        const float mean = 0.5F * touched * touched + lift * (1.0F - 0.5F * lift);
         const auto broken = [&](const Scaled before, const Boolean_element<2>& scale) {
             const float loosened = metal::saturate(2.0F * open - scale.draw.z);
             const Chipped chip = Chipped::bitten(scale, held.stock, raggedness, brownian, 2.0F * thickness);
@@ -231,9 +230,6 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             Scaled{},
             broken,
             [&](const Scaled& before, const Scaled drawn, const Boolean_level sieve) -> Scaled {
-                const float touched = metal::saturate(2.0F * open);
-                const float lift = metal::saturate(2.0F * open - 1.0F);
-                const float mean = 0.5F * touched * touched + lift * (1.0F - 0.5F * lift);
                 const float hidden = with<&Boolean_level::share>(sieve, touched * sieve.share).covered().value;
                 return {
                     before.depth + drawn.depth * sieve.seen + thickness * sieve.radius * mean * sieve.share * (1.0F - sieve.seen),

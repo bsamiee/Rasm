@@ -73,10 +73,7 @@ internal sealed record MaterialValue<T>(Func<T, Seq<double>> Lanes, Func<Seq<dou
             ("measure", MaterialEdit.Text(response.Measure.Key)),
         ];
 
-    private JsonNode Json(T value) => Lanes(value) switch {
-        [var only] => JsonValue.Create(only),
-        var lanes => new JsonArray([.. lanes.Map(static lane => (JsonNode)JsonValue.Create(lane))]),
-    };
+    private JsonNode Json(T value) => MaterialValue.Json(Lanes(value));
 }
 
 // --- [CONTROLS]
@@ -138,7 +135,7 @@ public sealed class MaterialControl<T> where T : unmanaged {
     public Option<Field<MaterialDesign>> Field(MaterialDesign design) => Held(design).Bind(static held => MaterialEditor.Field(held.Step, held.Path));
 
     public Seq<Row<MaterialDesign>> Fields(MaterialDesign design, params Seq<MeasuredProperty> measures)
-        => (from held in Held(design) from record in _listing.Record(typeof(T).Name) select MaterialEditor.Fields(design, held.Step, record, held.Path, measures)).IfNone([]);
+        => Held(design).ToSeq().Bind(held => MaterialEditor.Fields<T>(design, held.Step, held.Path, measures));
 
     private Option<(MaterialStep Step, string Path)> Held(MaterialDesign design) => from path in _path.ToOption() from step in design.Step(Step) select (step, path);
 
@@ -306,8 +303,7 @@ public sealed class MaterialRows {
 
     internal static Option<Field<MaterialDesign, CellGrid<string>>> Drawn(MaterialStep step, MaterialPlace place)
         => from record in place is { IsList: true, Parameter: MaterialParameter.Rows } ? step.Listing.Inside(place.Parameter) : None
-           from around in place.Within.Match(Some: outer => step.Listing.Inside(outer.Parameter), None: () => Some(step.Stage))
-           where record.Parameters is [MaterialParameter.Entry] && around.Parameters.Exists(static member => string.Equals(member.Name, Columns, StringComparison.Ordinal))
+           where record.Parameters is [MaterialParameter.Entry] && place.Record.Parameters.Exists(static member => string.Equals(member.Name, Columns, StringComparison.Ordinal))
            select new Field<MaterialDesign, CellGrid<string>>(new MaterialRows(step.Listing, step.Key, place.Path, record).Squares with {
                Name = place.Parameter.Title,
                Help = place.Parameter.Meaning,
@@ -368,8 +364,13 @@ internal static class MaterialValue {
 
     internal static MaterialValue<Seq<double>> Lanes(MaterialParameter.Valued parameter) => new(identity, static lanes => Some(lanes)) { Counts = Named(parameter) };
 
-    internal static MaterialValue<Unicolour> Color(MaterialParameter.Color color)
-        => new(color.To, static lanes => lanes.Count >= 3 ? Some(MaterialParameter.Color.From(lanes)) : None);
+    internal static MaterialValue<Unicolour> Color(int count)
+        => new(color => MaterialParameter.Color.To(color, count), static lanes => lanes.Count >= 3 ? Some(MaterialParameter.Color.From(lanes)) : None);
+
+    internal static JsonNode Json(Seq<double> lanes) => lanes switch {
+        [var only] => JsonValue.Create(only),
+        _ => new JsonArray([.. lanes.Map(static lane => (JsonNode)JsonValue.Create(lane))]),
+    };
 
     internal static MaterialValue<MaterialCase> Case(MaterialParameter.Choice choice)
         => new(static held => [held.Value], lanes => lanes is [var value] ? choice.Cases.Find(held => held.Value == value) : None);

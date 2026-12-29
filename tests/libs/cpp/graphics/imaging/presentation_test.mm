@@ -29,6 +29,19 @@ auto presented(const Image& image, test::metal::Render_draw draw, std::optional<
     return image.read(target, std::array{Step{test::metal::Render_pass{.colors = {{.texture = target}}, .draws = {std::move(draw)}, .depth = depth}}}, source);
 }
 
+auto presented(const Image& image, const imaging_present_uniforms& settings, id<MTLTexture> _Nonnull texture, std::source_location source = std::source_location::current())
+    -> std::vector<std::array<float, 4>> {
+    const auto uniforms = image.uniform(settings, source);
+    return presented(image,
+        {.vertex_entry = "imaging_present_vertex",
+            .fragment_entry = "imaging_present_fragment",
+            .vertex_buffers = {{.buffer = uniforms}},
+            .fragment_buffers = {{.buffer = uniforms}},
+            .fragment_textures = {{.texture = texture}}},
+        {},
+        source);
+}
+
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -40,18 +53,12 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
         const imaging_present_uniforms settings{
             .opacity = 0.5F, .flipped = flipped, .software_linear = 1, .sections = 0, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}, .color = {}
         };
-        const auto uniforms = image.uniform(settings);
         const auto input = std::views::indices(side * side) | std::views::transform([](std::size_t pixel) static {
             constexpr auto step = 1.0F / static_cast<float>(side);
             const auto row = pixel / side;
             return std::array{static_cast<float>(pixel % side) * step, static_cast<float>(row) * step, 0.25F, 1.0F};
         }) | std::ranges::to<std::vector>();
-        const auto actual = presented(image,
-            {.vertex_entry = "imaging_present_vertex",
-                .fragment_entry = "imaging_present_fragment",
-                .vertex_buffers = {{.buffer = uniforms}},
-                .fragment_buffers = {{.buffer = uniforms}},
-                .fragment_textures = {{.texture = image.plane(input, side)}}});
+        const auto actual = presented(image, settings, image.plane(input, side));
         constexpr std::array first_column{8U, 1U, 1U, 3U, 5U, 8U, 8U, 8U};
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
             const auto source_row = flipped == 0 ? y : side - 1 - y;
@@ -70,17 +77,11 @@ TEST_CASE("A picture shown smaller keeps the light of a line between two samples
     constexpr auto scale = 8UZ;
     with_image(side, side, [&](const Image& image) {
         const imaging_present_uniforms settings{.opacity = 1, .flipped = flipped, .software_linear = software, .sections = 0, .half_plane = {}, .clip = {0, 0, 1, 1}, .color = {}};
-        const auto uniforms = image.uniform(settings);
         const auto source = image.plane(side * scale, side * scale, [](NSUInteger x, NSUInteger y) static {
             const auto row = y / scale;
             return std::array{x % scale == 0 ? 1.0F : 0.0F, static_cast<float>(row) / side, 0.0F, 1.0F};
         });
-        const auto actual = presented(image,
-            {.vertex_entry = "imaging_present_vertex",
-                .fragment_entry = "imaging_present_fragment",
-                .vertex_buffers = {{.buffer = uniforms}},
-                .fragment_buffers = {{.buffer = uniforms}},
-                .fragment_textures = {{.texture = source}}});
+        const auto actual = presented(image, settings, source);
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
             CAPTURE(x, y);
             const auto row = static_cast<float>(flipped != 0 ? side - 1 - y : y);

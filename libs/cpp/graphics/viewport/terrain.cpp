@@ -8,7 +8,6 @@
 #include <expected>
 #include <limits>
 #include <ranges>
-#include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
@@ -65,9 +64,8 @@ auto ceilings_over(Plan& plan, const viewport_terrain_view& view, const scheduli
     levels.levels = static_cast<std::uint32_t>(std::bit_width(std::max(view.columns, view.rows)));
     return plan.prepared(viewport_terrain_role_ceilings, levels, [=](Plan& made) {
         const auto target = made.result(viewport_terrain_role_ceilings, levels);
-        const auto each_level = std::views::indices(levels.levels)
-                                | std::views::transform([target](std::uint32_t level) { return imaging::Pyramid_level{.halvings = level, .target = target, .mip = level}; })
-                                | std::ranges::to<std::vector>();
+        const auto each_level =
+            std::views::indices(levels.levels) | std::views::transform([target](std::uint32_t level) { return imaging::Pyramid_level{.halvings = level, .target = target, .mip = level}; });
         const auto highest = made.run({.function = "viewport_terrain_ceiling"}, peaks, {.resources = {made.required(viewport_terrain_role_heights, stored)}});
         imaging::fill_levels(made, highest, peaks, each_level, {.reduction = imaging_pyramid_reduction_greatest});
         return target;
@@ -161,16 +159,8 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
 
 }
 
-extern "C" auto viewport_water_lines_plan(const viewport_water_lines* water, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*water, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_hachures_plan(const viewport_hachures* strokes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*strokes, *request); }, storage, size, refusal);
-}
-
-extern "C" auto viewport_terrain_plan(const viewport_terrain_view* view, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*view, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(viewport_water_lines, viewport_water_lines, water)
+SCHEDULING_PLAN(viewport_hachures, viewport_hachures, strokes)
+SCHEDULING_PLAN(viewport_terrain, viewport_terrain_view, view)
 
 }

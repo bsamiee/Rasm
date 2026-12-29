@@ -33,6 +33,10 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct ImagingQueueTests {
+    private let queue: ImagingQueue
+
+    init() throws { queue = try ImagingQueue(device: GPU.current.device, depth: .double) }
+
     private static let frames: [(OSType, [MTLPixelFormat], [Int])] = [
         (kCVPixelFormatType_32BGRA, [.bgra8Unorm], [16]), (kCVPixelFormatType_64RGBAHalf, [.rgba16Float], [16]), (kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [.r8Unorm, .rg8Unorm], [16, 8])
     ]
@@ -40,18 +44,15 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
     // --- [ORDER]
 
     @Test func aPassReadsWhatCoreImageDrewBeforeIt() async throws {
-        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
-        let (drawn, copied) = try (queue.makeTexture(width: 1, height: 2), queue.makeTexture(width: 1, height: 2, storageMode: .shared))
+        let drawn = try queue.makeTexture(width: 1, height: 2)
         let black = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 2))
         try await queue.render(CIImage(color: .white).cropped(to: CGRect(x: 0, y: 1, width: 1, height: 1)).composited(over: black), to: drawn)
-        _ = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(.copy(from: drawn, to: copied)) }.completion()
-        expectNoDifference(try copied.raster(.rgba16).values.map { pixel in pixel.x > 0.5 }, [true, false])
+        let copied = try await pixels(of: drawn)
+        expectNoDifference(copied.values.map { pixel in pixel.x > 0.5 }, [true, false])
     }
 
     @Test func coreImageReadsWhatAPassWroteBeforeIt() async throws {
-        let device = try GPU.current.device
-        let queue = try ImagingQueue(device: device, depth: .double)
-        let (uploaded, drawn) = try (device.output(.rgba8, 1, 1), queue.makeTexture(width: 1, height: 1, storageMode: .shared))
+        let (uploaded, drawn) = try (queue.device.output(.rgba8, 1, 1), queue.makeTexture(width: 1, height: 1, storageMode: .shared))
         let pixels = [SIMD4<UInt8>(51, 102, 204, 255)]
         let upload = try Pass.upload(pixels.span.bytes, bytesPerRow: MemoryLayout<SIMD4<UInt8>>.stride, to: uploaded)
         let submission = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(upload) }
@@ -66,7 +67,6 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
     // --- [PYRAMIDS]
 
     @Test func readsAPictureOnceForAllLevelsOfItsPyramid() async throws {
-        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
         let pictures = (0..<2).map { _ in CountedPicture() }
         let revisions = try pictures.map { picture in
             try RasterRevision(CIImage(imageProvider: picture, size: 8, 8, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3), options: nil))
@@ -79,28 +79,24 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
     }
 
     @Test func aPyramidKeepsItsTopAtTheTop() async throws {
-        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
         let bottom = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 4))
         let picture = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 4, width: 8, height: 4)).composited(over: bottom)
         let pyramid = try await queue.pyramid(of: RasterRevision(picture), levels: 3)
-        let smallest = try #require(pyramid.last)
-        let pixels = try await self.pixels(of: smallest, using: queue)
+        let pixels = try await self.pixels(of: #require(pyramid.last))
         #expect(pixels[0, 0].x < 0.3)
         #expect(pixels[0, 1].x > 0.7)
     }
 
     @Test func aPyramidEndsAtOnePixelAndFadesNoEdge() async throws {
-        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
         let picture = CIImage(color: .white).cropped(to: CGRect(x: 3, y: 5, width: 11, height: 5))
         let pyramid = try await queue.pyramid(of: RasterRevision(picture))
         expectNoDifference(pyramid.map { level in SIMD2(level.width, level.height) }, [SIMD2(11, 5), SIMD2(5, 2), SIMD2(2, 1), SIMD2(1, 1)])
         let white = SIMD4<Float16>(repeating: 1)
-        let smallest = try #require(pyramid.last)
-        let pixels = try await self.pixels(of: smallest, using: queue)
+        let pixels = try await self.pixels(of: #require(pyramid.last))
         expectNoDifference(pixels[0, 0].snapped(to: white, within: 0.002), white)
     }
 
-    private func pixels(of level: any MTLTexture, using queue: ImagingQueue) async throws -> Raster<SIMD4<Float16>> {
+    private func pixels(of level: any MTLTexture) async throws -> Raster<SIMD4<Float16>> {
         let copied = try queue.makeTexture(width: level.width, height: level.height, storageMode: .shared)
         _ = try await queue.ring.submit { graph throws(RenderingError) in try graph.encode(.copy(from: level, to: copied)) }.completion()
         return try copied.raster(.rgba16)
@@ -109,7 +105,6 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
     // --- [SIZES]
 
     @Test func aPictureIsDrawnNoLargerThanItsLimit() async throws {
-        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
         let picture = CIImage(color: .white).cropped(to: CGRect(x: 3, y: 5, width: 11, height: 5))
         let drawn = try await queue.picture(of: RasterRevision(picture), longestSide: 8).texture
         expectNoDifference([drawn.width, drawn.height], [8, 4])
@@ -118,7 +113,6 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
     // --- [VIDEO]
 
     @Test(arguments: frames) func everyPlaneOfASurfaceIsATexture(format: OSType, planes: [MTLPixelFormat], widths: [Int]) throws {
-        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
         let buffer = try frame(format)
         let held = withExtendedLifetime(buffer) { unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() }
         let surface = try #require(held)
@@ -129,7 +123,6 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
     }
 
     @Test(arguments: frames) func theLastPlaneOfAPixelBufferIsATexture(format: OSType, planes: [MTLPixelFormat], widths: [Int]) throws {
-        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
         let last = try queue.makeTexture(from: frame(format), planeIndex: planes.count - 1)
         expectNoDifference(last.texture.pixelFormat, planes.last)
         expectNoDifference(last.texture.width, widths.last)
@@ -138,7 +131,7 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
 
     // --- [BITMAPS]
 
-    @Test(arguments: [(.bgra8Unorm, 8), (.bgr10a2Unorm, 16), (.rgba16Float, 16), (.rgba32Float, 32)] as [(MTLPixelFormat, Int)]) func aBitmapHoldsTheDepthOfItsDrawable(
+    @Test(arguments: [(.bgra8Unorm, 8), (.bgr10a2Unorm, 16), (.rgba16Float, 16), (.rgba32Float, 32)] as [(MTLPixelFormat, Int)]) static func aBitmapHoldsTheDepthOfItsDrawable(
         format: MTLPixelFormat, bits: Int
     ) async throws {
         let contract = PixelContract(drawablePixelFormat: format, colorSpace: .displayP3, dynamicRange: .sdr)

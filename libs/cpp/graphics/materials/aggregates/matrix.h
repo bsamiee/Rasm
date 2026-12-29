@@ -26,7 +26,7 @@ struct Particle_bed {
     Surface_state state;
     Dual<2> grains;
     Dual<2> covered MEANING("Share of the face its skin still closes over the bodies, 0 where they lie bare to the depth washed around them") = 0.0F;
-    float3 host MEANING("Dry color of the matter bodies lie in, without its skin and the tone between its grains") = state.surface.base.rgb;
+    float3 host MEANING("Dry color of the matter bodies lie in, without its skin and the tone between its grains");
 
     [[gnu::always_inline]] auto surface() const -> Surface_state { return state.raised(grains); }
 };
@@ -96,14 +96,16 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
         const Surface_location at = held.stock;
         const auto set = [&]() __attribute__((always_inline)) -> Particle_bed {
             const bool closed = skin.thickness > 0.0F;
-            const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
             const auto fractured = [&]() __attribute__((noinline)) {
                 return self_affine<shading_octaves_limit_count>(
                     placed(at.coordinates()), at.tile(), float3(pitch), hurst, finest_relief, face.diameter, facet_steepness, facet_noise(branch(seed, 1U)));
             };
             const Relief_bands<> bands = pitch > 0.0F && (closed || relief > 0.0F || speckle > 0.0F) ? fractured() : Relief_bands<>{};
-            const Dual<2> margin = closed ? (2.0F * (face.pressed - depth / skin.thickness) - 1.0F) * steadiness - bands.height : Dual<2>();
-            const Dual<2> covered = closed ? positive_share(margin, 1.0F) : Dual<2>();
+            const auto pressed = [&] {
+                const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
+                return positive_share((2.0F * (face.pressed - depth / skin.thickness) - 1.0F) * steadiness - bands.height, 1.0F);
+            };
+            const Dual<2> covered = closed ? pressed() : Dual<2>();
 
             const float variation = mottle * patch > 0.0F ? rough(at, float3(patch), mottle_hurst, branch(seed, 2U)).value : 0.0F;
             const float level = relief > 0.0F ? bands.height.value * face.standing.value * (1.0F - covered.value * skin.leveling) : 0.0F;
@@ -146,14 +148,10 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
 
             const Dual<2> over = laid.coat - laid.height;
             const Surface_state filled = spots.settled(laid.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), over), 1.0F, 1.0F, over);
-            return {
-                .state = hollowed(filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat), face.bubbles, max(-face.sunk, 0.0F)),
-                .grains = (bands.height - bands.support) * amplitude + filled.height + face.sunk,
-                .covered = covered,
-                .host = host
-            };
+            const Surface_state face_up = filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat);
+            return {hollowed(face_up, face.bubbles, max(-face.sunk, 0.0F)), (bands.height - bands.support) * amplitude + filled.height + face.sunk, covered, host};
         };
-        return body.stated() ? set() : Particle_bed{.state = held};
+        return body.stated() ? set() : Particle_bed{.state = held, .host = held.surface.base.rgb};
     });
 }
 

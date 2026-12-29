@@ -3,10 +3,6 @@
 #ifdef __METAL_VERSION__
 #include "iteration.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr metal::sampler grid_linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Grid {

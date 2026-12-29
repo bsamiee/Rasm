@@ -177,24 +177,26 @@ internal import simd
         try RenderingError.require(aurora == nil || (!picture || given[.aurora, default: nil] != nil) && (!map || given[.curtains, default: nil] != nil), .requiredInput)
         let device = writing.values.firstNonNil { made in made.texture?.device }
         func held(_ picture: FieldPicture?) throws(RenderingError) -> Pass.Plan.Resource? { try picture.map { picture throws(RenderingError) in try open(picture, device) } }
-        var named = SkyTextures(bound: clouds?.textures ?? [])
-        let above = try clouds?.bound(at: time, among: &named)
+        var named = try SkyTextures(bound: clouds?.textures ?? [])
+        let above = try clouds?.decks.map { deck throws(RenderingError) in try unsafe named.followed(deck.form, deck.members, at: time) }
         let veils = try fogs.map { fog throws(RenderingError) in try fog.bound(at: time, among: &named) }
         let faces = try bodies.prefix(picture ? Int(effect_sky_most_bodies) : 0).map { body throws(RenderingError) in try held(body.face) }
         let rows: [effect_sky_role: [Pass.Plan.Resource?]] = [.faces: faces, .cloud_textures: try named.bound.map { picture throws(RenderingError) in try held(picture) }]
         let numbered = rows.flatMap { first, pictures in
             pictures.enumerated().compactMap { index, picture -> (effect_sky_role, Pass.Plan.Resource?)? in effect_sky_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, picture) } }
         }
-        let shaded = try shade.map { shade throws(RenderingError) in try open(shade.depth.holding(.data), device) }
-        let cast = try shade.flatMap { shade in shaded.map { depth in (shade, depth) } }.map { shade, depth throws(RenderingError) in try shade.record(over: depth) }
+        let cast = try shade.map { shade throws(RenderingError) in
+            let depth = try open(shade.depth.holding(.data), device)
+            return (depth: depth, record: try shade.record(over: depth))
+        }
         let stars = night?.stars ?? []
         let own: [effect_sky_role: Pass.Plan.Resource?] = [
-            .cover: picture ? try held(cover?.holding(.data)) : nil, .galaxy: try held(night?.galaxy), .stars: stars.isEmpty ? nil : .array(stars), .shade: shaded
+            .cover: picture ? try held(cover?.holding(.data)) : nil, .galaxy: try held(night?.galaxy), .stars: stars.isEmpty ? nil : .array(stars), .shade: cast?.depth
         ]
         let reading = own.merging(numbered) { _, picture in picture }.merging(given) { own, given in given ?? own }
         let most = writing.values.contains { $0.texture?.pixelFormat == .rgba16Float } ? Float(Float16.greatestFiniteMagnitude) : .infinity
         return Pass.Plan(size: size, reading: reading, writing: writing, making: making, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
-            withScene(seen: view, at: time, after: interval, under: above, through: veils, shadedBy: cast, encoding: encoding, most: most) { scene in
+            withScene(seen: view, at: time, after: interval, under: above, through: veils, shadedBy: cast?.record, encoding: encoding, most: most) { scene in
                 unsafe effect_sky_plan(scene, request, storage, bytes, refusal)
             }
         }
@@ -246,21 +248,12 @@ internal import simd
         (stars.count, stars.time) = (UInt32(clamping: night?.stars.count ?? 0), Float(time))
         let arena = RecordArena()
         let painted = unsafe zip(fogs, veils).map { fog, bound in unsafe fog.record(bound, in: arena) }
-        unsafe scene.shade = arena.list([cast].compactMap(\.self)).map { first in unsafe UnsafePointer(first) }
-        unsafe (scene.fogs, scene.fog_count) = (arena.list(painted).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: painted.count))
-        return withExtendedLifetime(arena) {
-            withUnsafePointer(to: stars.held) { stars in
-                unsafe scene.night = night.map { _ in unsafe stars }
-                switch (clouds, above) {
-                case (let clouds?, let above?):
-                    return unsafe clouds.withDrawing(above, at: time, after: interval) { drawing in
-                        unsafe scene.clouds = drawing
-                        return unsafe withUnsafePointer(to: scene.held, read)
-                    }
-                case (nil, _), (_, nil): return unsafe withUnsafePointer(to: scene.held, read)
-                }
-            }
-        }
+        let drawing = unsafe above.flatMap { rows in unsafe clouds.map { clouds in unsafe clouds.record(rows, at: time, after: interval, in: arena) } }
+        unsafe scene.shade = UnsafePointer(arena.list(cast))
+        unsafe scene.clouds = UnsafePointer(arena.list(drawing))
+        unsafe scene.night = UnsafePointer(arena.list(night.map { _ in stars.held }))
+        unsafe (scene.fogs, scene.fog_count) = (UnsafePointer(arena.list(painted)), UInt32(clamping: painted.count))
+        return withExtendedLifetime(arena) { unsafe withUnsafePointer(to: scene.held, read) }
     }
 
     private static func lay<Row: BitwiseCopyable, Rows>(_ rows: [Row], in held: inout Rows) -> UInt32 {

@@ -24,28 +24,24 @@ internal static class TextureStorage {
         internal MTLSize DispatchSize => new((nint)texture.Width, (nint)texture.Height, (nint)nuint.Max(texture.Depth, texture.ArrayLength));
 
         private IMTLTexture Allocation => texture.ParentTexture?.Allocation ?? texture;
-
-        internal bool SharesStorage(IMTLTexture other) {
-            IMTLTexture read = texture.Allocation;
-            IMTLTexture write = other.Allocation;
-            IMTLBuffer? readBuffer = read.Buffer;
-            IMTLBuffer? writeBuffer = write.Buffer;
-            return read.Handle == write.Handle
-                || (readBuffer is { } buffer && writeBuffer?.Handle == buffer.Handle
-                    ? read is not { TextureType: MTLTextureType.k2D, BufferBytesPerRow: > 0 }
-                        || write is not { TextureType: MTLTextureType.k2D, BufferBytesPerRow: > 0 }
-                        || Overlaps(read.BufferOffset, read.BufferBytesPerRow * read.Height, write.BufferOffset, write.BufferBytesPerRow * write.Height)
-                    : HeapOverlaps((IMTLResource?)readBuffer ?? read, (IMTLResource?)writeBuffer ?? write))
-                || (read.IOSurface is { } surface && write.IOSurface?.SurfaceId == surface.SurfaceId && read.IOSurfacePlane == write.IOSurfacePlane);
-        }
     }
 
     extension(IMTLResource resource) {
-        internal bool SharesMemory(IMTLResource other)
-            => (resource, other) switch {
-                (IMTLTexture read, IMTLTexture write) => read.SharesStorage(write),
-                _ => resource.Handle == other.Handle || HeapOverlaps(resource, other),
-            };
+        internal bool SharesMemory(IMTLResource other) {
+            IMTLTexture? read = (resource as IMTLTexture)?.Allocation;
+            IMTLTexture? write = (other as IMTLTexture)?.Allocation;
+            IMTLResource first = (IMTLResource?)read?.Buffer ?? read ?? resource;
+            IMTLResource second = (IMTLResource?)write?.Buffer ?? write ?? other;
+            return (first.Handle == second.Handle
+                ? read is not { TextureType: MTLTextureType.k2D, BufferBytesPerRow: > 0 }
+                    || write is not { TextureType: MTLTextureType.k2D, BufferBytesPerRow: > 0 }
+                    || Overlaps(read.BufferOffset, read.BufferBytesPerRow * read.Height, write.BufferOffset, write.BufferBytesPerRow * write.Height)
+                : first.Heap is { } heap && second.Heap?.Handle == heap.Handle
+                    && (heap.Type is MTLHeapType.Placement
+                        ? Overlaps(first.HeapOffset, first.AllocatedSize, second.HeapOffset, second.AllocatedSize)
+                        : first.IsAliasable || second.IsAliasable))
+                || (read?.IOSurface is { } surface && write?.IOSurface is { } target && surface.SurfaceId == target.SurfaceId && read.IOSurfacePlane == write.IOSurfacePlane);
+        }
     }
 
     extension(IGpuResource resource) {
@@ -66,12 +62,6 @@ internal static class TextureStorage {
                 ? lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Length)).Map(kept => resources.Hold(kept).Buffer)
                 : Fault.Of(ImagingReason.Unsupported, resource.GetType());
     }
-
-    private static bool HeapOverlaps(IMTLResource read, IMTLResource write)
-        => read.Heap is { } heap && write.Heap?.Handle == heap.Handle
-            && (heap.Type is MTLHeapType.Placement
-                ? Overlaps(read.HeapOffset, read.AllocatedSize, write.HeapOffset, write.AllocatedSize)
-                : read.IsAliasable || write.IsAliasable);
 
     private static bool Overlaps(nuint first, nuint firstLength, nuint second, nuint secondLength)
         => firstLength is 0 || secondLength is 0 || (first <= second ? second - first < firstLength : first - second < secondLength);

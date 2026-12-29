@@ -14,6 +14,10 @@ extern "C" {
 #endif
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { imaging_stipple_constant_stretches };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(pattern) imaging_stipple {

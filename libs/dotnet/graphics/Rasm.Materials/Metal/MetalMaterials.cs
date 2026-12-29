@@ -59,19 +59,14 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
         IO<MetalMaterials> Library(PinnedMemory pins, ShaderSources sources)
             => (from renderer in device.Match(Some: held => use(MetalRenderer.For(held)).Map(Some), None: static () => IO.pure(Option<MetalRenderer>.None))
                 from native in use(Apart(_ => renderer.Match(
-                    Some: held => held.Opened((Shaders: sources.Digest, Pipelines: kept), queue => Compiled(pins, sources, queue, held.Textures.NativeRoom))
+                    Some: held => held.Opened((Shaders: sources.Digest, Pipelines: kept), queue => Compiled(pins, sources, queue, held.Textures))
                         .Map(static cached => new NativeResource(cached.DangerousGetHandle(), static _ => { }, cached)),
-                    None: () => Compiled(pins, sources, queue: null, default))))
+                    None: () => Compiled(pins, sources))))
                 select new MetalMaterials(native, renderer, sources)).BracketFail();
 
-        Fin<NativeResource> Compiled(PinnedMemory pins, ShaderSources sources, IMTL4CommandQueue? queue, (nint Function, nint Context) room) {
-            scheduling_opening opening = new() {
-                archives = Text(kept.Folder), shipped = Text(kept.Shipped), script = Text(kept.Script),
-                memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room.Function, context = (void*)room.Context },
-            };
+        Fin<NativeResource> Compiled(PinnedMemory pins, ShaderSources sources, IMTL4CommandQueue? queue = null, TexturePool? textures = null) {
+            scheduling_opening opening = kept.Opening(path => (nint)pins.Text(path), textures);
             return Opened(Interface, queue is null ? null : (void*)(nint)queue.Handle, pins, sources, &opening);
-
-            sbyte* Text(Option<string> path) => (sbyte*)path.Map(stated => (nint)pins.Text(stated)).IfNone(0);
         }
     }
 

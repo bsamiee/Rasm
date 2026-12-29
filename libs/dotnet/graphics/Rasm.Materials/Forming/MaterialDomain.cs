@@ -278,8 +278,6 @@ public closed record MaterialDomain {
 
     public MaterialSurroundings Surroundings { get; init; } = new();
 
-    internal Seq<SurfaceTexture> Textures => (this is Object { Atlas: var atlas } ? atlas.Textures : []) + Surroundings.Textures;
-
     internal unsafe material_domain Parameters(MaterialProgram program, PinnedMemory pins) {
         material_domain stated = this switch {
             Tile tile => Closed(tile, program.Domain(tile.Width.IfNone(UnitsNet.Length.Zero), tile.Extent)),

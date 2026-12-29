@@ -9,7 +9,6 @@
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/textures.h"
 #else
 #include <stddef.h>
 #include <stdint.h>
@@ -203,13 +202,12 @@ struct Glyph_outlines {
 
     auto entries() const -> const device uint* { return reinterpret_cast<const device uint*>(bands() + header().band_count); }
 
-    auto coverage(const uint index, const Glyph_footprint pixel, const float2 blur = 0.0F, const float weight = 0.0F) const -> float {
+    auto coverage(const vector_glyph_outline outline, const Glyph_footprint pixel, const float2 blur, const float weight) const -> float {
         struct Walk {
             float winding;
             bool within;
         };
 
-        const vector_glyph_outline outline = outlines()[index];
         const Pixel_parallelogram parallelogram = Pixel_parallelogram::of(pixel.widened(blur).sides);
         const float turned_area = metal::determinant(pixel.sides);
         const metal::float2x2 to_pixels = (1.0F / turned_area) * metal::float2x2(float2(pixel.sides[1].y, -pixel.sides[0].y), float2(-pixel.sides[1].x, pixel.sides[0].x));
@@ -232,7 +230,7 @@ struct Glyph_outlines {
         };
         const float count = float(outline.band_count);
         const float2 rows = count * (float2(low.y, high.y) - outline.bounds.y) / outline.bounds.w;
-        const uint2 span = uint2(metal::clamp(rows, 0.0F, metal::max(count - 1.0F, 0.0F)));
+        const uint2 span = uint2(metal::clamp(rows, 0.0F, count - 1.0F));
         const vector_glyph_band opening = bands()[outline.first_band + span.x];
         const uint end = bands()[outline.first_band + span.y].end;
         const auto visited = [&](const uint step, const Walk held) {
@@ -248,28 +246,9 @@ struct Glyph_outlines {
             };
             return at >= opening.end && (entry & vector_glyph_entry_continued) != 0U ? held : crossed();
         };
-        const bool drawn = outline.band_count > 0U && rows.x < count && rows.y > 0.0F;
+        const bool drawn = rows.x < count && rows.y > 0.0F;
         const Walk walk = fold(Steps<vector_glyph_entry_limit>(drawn ? metal::subsat(end, opening.first) : 0U), Walk{0.0F, true}, visited, [](const Walk held) { return held.within; });
         return metal::saturate(metal::abs(walk.winding));
-    }
-};
-
-struct Glyph_picture {
-    const device half4* texels;
-    vector_glyph_picture picture;
-
-    auto get_width() const -> uint { return picture.width; }
-
-    auto get_height() const -> uint { return picture.height; }
-
-    auto read(const uint2 at) const -> float4 { return float4(texels[picture.first_texel + at.y * picture.width + at.x]); }
-
-    auto operator()(const float2 local) const -> float4 {
-        const float4 bounds(picture.bounds);
-        const float2 uv = (local - bounds.xy) / bounds.zw;
-        const bool inside = metal::all(uv >= 0.0F && uv <= 1.0F);
-        return inside ? bilinear(*this, float2(uv.x, 1.0F - uv.y) * float2(picture.width, picture.height), shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black)
-                      : float4(0.0F);
     }
 };
 

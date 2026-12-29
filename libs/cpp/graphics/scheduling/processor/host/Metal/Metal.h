@@ -207,7 +207,7 @@ class MTLAllocation : public NSObject {
 public:
     virtual auto occupied() const -> Occupied;
 
-    auto allocatedSize() const -> std::uint64_t { return occupied().length; }
+    virtual auto allocatedSize() const -> std::uint64_t { return occupied().length; }
 };
 
 class MTLResource : public MTLAllocation {
@@ -255,6 +255,8 @@ public:
 
     auto gpuResourceID() -> MTLResourceID;
 
+    auto allocatedSize() const -> std::uint64_t override;
+
     auto occupied() const -> Occupied override;
 
     auto handle() [[clang::lifetimebound]] -> shading_texture_memory* { return &memory_; }
@@ -284,15 +286,18 @@ class MTLComputePipelineState final : public NSObject {};
 
 class MTLLibrary final : public NSObject {
 public:
-    explicit MTLLibrary(std::optional<const graphics::emulation::Kernel&> kernels)
-        : kernels_{kernels} {}
+    MTLLibrary()
+        : kernels_{std::shared_ptr<void>{}, &graphics::emulation::emulation_kernels} {}
+
+    explicit MTLLibrary(std::shared_ptr<const graphics::emulation::Kernel_list> kernels)
+        : kernels_{std::move(kernels)} {}
 
     ~MTLLibrary() override;
 
-    auto kernel(std::string_view name) const -> std::optional<const graphics::emulation::Kernel&> { return graphics::emulation::kernel_named(name, kernels_); }
+    auto kernel(std::string_view name) const [[clang::lifetimebound]] -> std::optional<const graphics::emulation::Kernel&> { return graphics::emulation::kernel_named(name, *kernels_); }
 
 private:
-    std::optional<const graphics::emulation::Kernel&> kernels_;
+    std::shared_ptr<const graphics::emulation::Kernel_list> kernels_;
 };
 
 class MTLFence final : public NSObject {};

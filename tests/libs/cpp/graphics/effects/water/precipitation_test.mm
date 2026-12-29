@@ -74,15 +74,14 @@ TEST_CASE("Rain hides the share of a flat view its drops cross", "[gpu][precipit
 }
 
 TEST_CASE("The drops Marshall and Palmer counted in a shower of 8 mm an hour leave 0.51 of the contrast of a hill 500 m away", "[gpu][precipitation]") {
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
+    test::metal::with_stage(side, side, [](const test::metal::Operation_stage& stage) static {
         auto scene = rain_seen(0, 0);
         scene.storm.spells[0].fall.rate = 8;
         scene.look.count = 1;
         scene.look.farthest = 2;
-        const auto hill = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{500.0F, 0.0F, 0.0F, 1.0F}; });
+        const auto hill = stage.solid({500, 0, 0, 1});
         CHECK_THAT(1.0 - mean_cover(scene, stage, {{.role = effect_precipitation_role_depth, .object = hill}}), WithinRel(0.51, 0.03));
-    }
+    });
 }
 
 }

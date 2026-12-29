@@ -1,5 +1,6 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/textures.h"
 #include "graphics/simulation/particles/forces.h"
 #include "ocean.hxx"
 
@@ -31,17 +32,16 @@ struct Crest {
     const float2 place = window.place(at.xy, at.z, side);
     const float width = window.size(at.z) / float(side);
     const auto sea = [&] {
-        constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
         const Water_surface water{waves, step.bands};
         const Water_relief shape = water.relief(place, width);
         const float4 speed = water.over(width, float4(0.0F), [&](const float4 held, const uint band, const float share) {
-            return metal::is_null_texture(motion) ? held : held + share * motion.sample(tiled, place / step.bands.sizes[band], band);
+            return metal::is_null_texture(motion) ? held : held + share * motion.sample(tile_linear, place / step.bands.sizes[band], band);
         });
         return Crest{float4(speed.xyz, shape.displacement().y), float2(shape.squeeze(), -speed.w / shading_standard_gravity)};
     };
     const auto sheet = [&] {
         const float2 uv = (place - float3(step.domain.origin).xy) / float3(step.domain.size).xy;
-        const float4 here = shallow.sample(grid_linear, float3(uv, 0.5F));
+        const float4 here = shallow.sample(tile_linear, float3(uv, 0.5F));
         return metal::all(uv >= 0.0F && uv <= 1.0F) && here.w > 0.0F ? Crest{float4(here.y, 0.0F, here.z, here.x), float2(0.0F)} : Crest{};
     };
     const auto pour = [&] {
@@ -51,7 +51,7 @@ struct Crest {
         const uint count = liquid.get_height();
         const auto highest = [&](const uint index, const Crest held) {
             const float y = 1.0F - (float(index) + 0.5F) / float(count);
-            const float4 here = liquid.sample(grid_linear, float3(uv.x, y, uv.y));
+            const float4 here = liquid.sample(tile_linear, float3(uv.x, y, uv.y));
             const float height = origin.y + size.y * (y + (here.w - 0.5F) / float(count));
             return here.w >= 0.5F ? Crest{float4(here.xyz, height), float2(metal::max(here.w - 1.0F, 0.0F), 1.0F)} : held;
         };
@@ -96,7 +96,7 @@ struct Crest {
     const float2 left = previous.folded(place - float2(step.drifted) - step.interval * (step.bands.count == 0U ? here.xz : float2(0.0F)));
     const auto falling = [&] {
         const float2 uv = (left - float2(previous.held.center)) / previous.held.size + 0.5F;
-        const float4 last = earlier.sample(grid_linear, float3(uv, 0.5F));
+        const float4 last = earlier.sample(tile_linear, float3(uv, 0.5F));
         return metal::all(uv >= 0.0F && uv <= 1.0F) ? safe_div(last.y - here.y, shading_standard_gravity * step.interval) : 0.0F;
     };
     const float fall = metal::is_null_texture(earlier) ? mark.y : metal::max(mark.y, falling());
@@ -149,8 +149,8 @@ struct Crest {
         const float2 origin = float2(step.before.center);
         const float width = step.before.size;
         const float2 uv = prior.ended() ? draw.xy : location(step.before, float3(prior.position).xz);
-        const float4 flow = current.sample(grid_linear, float3(uv, 0.5F));
-        const float4 birth = emission.sample(grid_linear, float3(uv, 0.5F));
+        const float4 flow = current.sample(tile_linear, float3(uv, 0.5F));
+        const float4 birth = emission.sample(tile_linear, float3(uv, 0.5F));
         const float chance = (birth.x + birth.y) * width * width / float(step.foam.capacity);
         const auto born = [&] {
             const bool drop = draw.z * (birth.x + birth.y) < birth.x;
@@ -186,7 +186,7 @@ struct Crest {
         const float2 place = float3(point.position).xz;
         const float2 earlier = location(step.before, place);
         const float2 uv = location(step.window, place);
-        const float depth = current.sample(grid_linear, float3(earlier, 0.5F)).w - point.position.y;
+        const float depth = current.sample(tile_linear, float3(earlier, 0.5F)).w - point.position.y;
         const bool inside = metal::all(earlier >= 0.0F && earlier < 1.0F && uv >= 0.0F && uv < 1.0F);
         const bool touches = point.density > 500.0F ? depth >= -point.radius : depth <= point.radius;
         const uint2 cell = uint2(metal::saturate(uv) * float(side));

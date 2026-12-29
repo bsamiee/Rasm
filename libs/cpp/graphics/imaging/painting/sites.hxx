@@ -8,7 +8,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
-#include "graphics/shading/textures.h"
 #else
 #include <algorithm>
 #include <array>
@@ -55,9 +54,10 @@ struct Site_ground {
 
     auto holds(const int2 at) const -> bool { return metal::all(at >= 0 && at < int2(extent())); }
 
-    MEANING("Room a texel stands for, against that of a coarse one, and none in the margin") auto room(const uint2 at) const -> float {
-        const float2 share = axes.scale(graphics::shading::sample_position(at) - float(margin)) / float2(axes.coarse);
-        return metal::all(at - margin < uint2(columns, rows)) ? share.x * share.y : 0.0F;
+    auto moments(const uint2 pixel, const float2 weight) const -> float4 {
+        const float2 at = graphics::shading::sample_position(pixel);
+        const float2 share = axes.scale(at) / float2(axes.coarse);
+        return share.x * share.y * float4(weight.x * axes.place(at), weight);
     }
 #endif
 };
@@ -82,11 +82,11 @@ struct Laid_site {
     float2 along;
     uint key;
 
-    auto laid() const -> bool { return half_extent.x > 0.0F && half_extent.y > 0.0F; }
+    auto laid() const -> bool { return metal::all(half_extent > 0.0F); }
 
-    auto framed(const float2 offset) const -> float2 { return float2(metal::dot(offset, along), wedge(along, offset)); }
+    auto framed(const float2 offset) const -> float2 { return offset * rotation(along); }
 
-    auto turned(const float2 local) const -> float2 { return local.x * along + local.y * float2(-along.y, along.x); }
+    auto turned(const float2 local) const -> float2 { return rotation(along) * local; }
 
     auto apart(const float2 offset) const -> float {
         const float2 shares = metal::abs(framed(offset)) / half_extent;
@@ -106,7 +106,9 @@ struct Site_table {
 
     auto side() const -> float { return metal::min(whole.x, whole.y); }
 
-    auto number(const uint2 at) const -> uint { return 1U + at.y * texels.x + at.x; }
+    auto index(const uint2 at) const -> uint { return at.y * texels.x + at.x; }
+
+    auto number(const uint2 at) const -> uint { return index(at) + 1U; }
 
     auto texel(const uint number) const -> uint2 { return uint2((number - 1U) % texels.x, (number - 1U) / texels.x); }
 
@@ -130,8 +132,9 @@ struct Site_table {
         };
 
         constexpr float hidden = 0x1p10F;
-        return fold(Steps<9U>(), Nearest{INFINITY, 0U}, [&](const uint index, const Nearest held) {
-            const int2 at = ground.cell(point) + int(ground.stride) * (int2(uint2(index % 3U, index / 3U)) - 1);
+        const int2 center = ground.cell(point);
+        return fold(Steps<9U>(), Nearest{INFINITY, 0U}, [&](const uint step, const Nearest held) {
+            const int2 at = center + int(ground.stride) * (int2(uint2(step % 3U, step / 3U)) - 1);
             const uint number = ground.holds(at) ? owner(uint2(at)) : 0U;
             const auto measured = [&] {
                 const Laid_site site = read(sites, number);
@@ -198,16 +201,17 @@ struct Site_work {
 
     auto grid() const -> Stripe_grid {
         const auto plain = std::max(1.0F, 1.0F / proportion);
-        const bool refines = detailed.z > detailed.x && detailed.w > detailed.y && closest() > plain;
-        const auto over = Stripe_grid::over(whole.extent[0], whole.extent[1], height, refines ? plain : closest());
-        return refines ? over.refined(height / imaging_stripes_texels(closest()), detailed) : over;
+        const auto density = closest();
+        const bool refines = detailed.z > detailed.x && detailed.w > detailed.y && density > plain;
+        const auto over = Stripe_grid::over(whole.extent[0], whole.extent[1], height, refines ? plain : density);
+        return refines ? over.refined(height / imaging_stripes_texels(density), detailed) : over;
     }
 
-    auto ground(std::uint32_t count = 0U) const -> Site_ground {
+    auto ground() const -> Site_ground {
         const auto over = grid();
         const auto left = shading_grid_longest_side - std::min<std::uint32_t>(std::max(over.width, over.height), shading_grid_longest_side);
         const auto margin = std::min(static_cast<std::uint32_t>(std::ceil(farthest() / std::min(over.axes.coarse.x, over.axes.coarse.y))), left / 2U);
-        return {.axes = over.axes, .columns = over.width, .rows = over.height, .margin = margin, .stride = 1U, .count = count};
+        return {.axes = over.axes, .columns = over.width, .rows = over.height, .margin = margin, .stride = 1U};
     }
 };
 
@@ -237,11 +241,10 @@ auto lies_in_whole(const Work& work, const scheduling_request& request, std::uin
         scheduling::sized(request, std::numeric_limits<std::uint16_t>::max()), scheduling::inside_whole(work, request), motion_span(work.course.motion, moves, "course.motion.span"));
 }
 
-inline auto fitted(std::uint32_t pixels, float pitch) -> std::uint32_t {
-    return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / pitch), 1.0F, static_cast<float>(pixels)));
-}
-
 inline auto counted_cells(const shading_kernel_origin& stated, const shading_kernel_origin& whole, float width, float height) -> shading_kernel_origin {
+    const auto fitted = [](std::uint32_t pixels, float pitch) static {
+        return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / pitch), 1.0F, static_cast<float>(pixels)));
+    };
     return stated.x != 0U && stated.y != 0U ? stated : shading_kernel_origin{.x = fitted(whole.x, width), .y = fitted(whole.y, height)};
 }
 
@@ -251,7 +254,7 @@ inline auto table_of(std::uint32_t width, std::uint32_t height) -> scheduling_re
 
 inline auto lead_of(scheduling::Plan& plan, const Site_work& work, scheduling::Resource picture) -> Rows_lead {
     auto lead = led(plan, work.stripes(), work.roles.guides, picture, work.whole.extent[0], work.whole.extent[1]);
-    lead.contours = lead.contours == scheduling::Resource::none ? lead.contours : plan.delivered(work.roles.contours, lead.contours);
+    lead.contours = plan.delivered(work.roles.contours, lead.contours);
     return lead;
 }
 
@@ -266,8 +269,7 @@ inline auto sites_along_rows(scheduling::Plan& plan, const Site_work& work, cons
     return {.content = table, .table = laid, .contours = lead.contours};
 }
 
-inline auto owners_of(scheduling::Plan& plan, const Site_work& work, const Laid_sites& laid) -> scheduling::Resource {
-    auto ground = work.ground();
+inline auto owners_of(scheduling::Plan& plan, Site_ground ground, float farthest, const Laid_sites& laid) -> scheduling::Resource {
     const auto columns = ground.columns + 2U * ground.margin;
     const auto rows = ground.rows + 2U * ground.margin;
     const auto claims = plan.scratch(scheduling::buffer(std::uint64_t{columns} * rows * sizeof(std::uint32_t), true));
@@ -281,7 +283,7 @@ inline auto owners_of(scheduling::Plan& plan, const Site_work& work, const Laid_
             {.resources = {laid.table, owners, laid.contours, claims}, .records = {scheduling::Record{ground}}});
     };
     const auto finest = ground.axes.length.x > 0.0F ? ground.axes.fine.x : ground.axes.coarse.x;
-    const auto halvings = std::bit_width(static_cast<std::uint32_t>(std::ceil(work.farthest() / finest)));
+    const auto halvings = std::bit_width(static_cast<std::uint32_t>(std::ceil(farthest / finest)));
     const auto flooded = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(halvings)) | std::views::reverse,
         scheduling::Resource::none,
         [&](scheduling::Resource held, std::uint32_t halving) { return searched(held, 1U << halving); });
@@ -291,21 +293,16 @@ inline auto owners_of(scheduling::Plan& plan, const Site_work& work, const Laid_
 // --- [SUMS]
 
 inline auto pixels_of(const scheduling_resource& picture, std::uint32_t count) -> Site_ground {
-    const auto grid = Stripe_grid::over(picture.extent[0], picture.extent[1], imaging_stripes_texels(1.0F));
-    return {.axes = grid.axes, .columns = grid.width, .rows = grid.height, .margin = 0U, .stride = 1U, .count = count};
+    const packed_float2 whole{static_cast<float>(picture.extent[0]), static_cast<float>(picture.extent[1])};
+    return {.axes = {.whole = whole, .coarse = {1.0F, 1.0F}, .fine = {1.0F, 1.0F}}, .columns = picture.extent[0], .rows = picture.extent[1], .stride = 1U, .count = count};
 }
 
 inline auto numbered_sums(scheduling::Plan& plan, scheduling::Resource values, scheduling::Resource numbers, const Site_ground& ground, bool moments) -> scheduling::Resource {
     const auto sums = plan.scratch(scheduling::buffer(std::uint64_t{ground.count} * sizeof(Numbered_sum), true));
-    const auto columns = ground.columns + 2U * ground.margin;
-    plan.update({.function = "imaging_numbered_sums", .grid = {(columns + sites_strip - 1U) / sites_strip, ground.rows + 2U * ground.margin, 1U}, .cut = scheduling_axis_flags_all},
+    plan.update({.function = "imaging_numbered_sums", .grid = {(ground.columns + sites_strip - 1U) / sites_strip, ground.rows, 1U}, .cut = scheduling_axis_flags_all},
         sums,
         {.resources = {values, numbers}, .records = {scheduling::Record{ground}}, .constants = {scheduling::constant(sites_constant_moments, moments)}});
     return sums;
-}
-
-inline auto rooms_of(scheduling::Plan& plan, const Site_work& work, const Laid_sites& laid) -> scheduling::Resource {
-    return numbered_sums(plan, scheduling::Resource::none, owners_of(plan, work, laid), work.ground(laid.content.extent[0] * laid.content.extent[1]), true);
 }
 
 }

@@ -114,13 +114,6 @@ struct Melt_front {
 
 // --- [FILLING]
 
-[[gnu::always_inline]] static inline auto dulled(const shading_surface_properties& surface, const float added, const float share = 1.0F, const float kept = 1.0F) -> shading_surface_properties {
-    const float bare = share * (1.0F - surface.coat.a);
-    const auto rougher = [&](const float own, const float part) { return mixed_roughness(own, metal::min(own * kept + added, 1.0F), part); };
-    return with<&shading_surface_properties::roughness, &shading_surface_properties::haze_roughness, &shading_surface_properties::coat_roughness>(
-        surface, rougher(surface.roughness, bare), rougher(surface.haze_roughness, bare), rougher(surface.coat_roughness, share * surface.coat.a));
-}
-
 [[gnu::always_inline]] inline auto material_molding::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.site;
     const float pixel = at.footprint();
@@ -167,7 +160,7 @@ struct Melt_front {
     };
     const auto stalled = [&](const Surface_state& so) __attribute__((always_inline)) {
         const Dual<2> front = filling.time / surge + wave(straying * surge, 1U);
-        const Dual<2> seen = frequency_clamp(length(gradient(front.without_unresolved_variance())));
+        const Dual<2> seen = frequency_clamp(front.resolved_span());
         const float strength = unit_draws(as_type<uint>(int(metal::rint(front.value))), seed, 2U).x;
         const Dual<2> stall = (cospi(front * 2.0F) + 1.0F) * (0.5F * strength);
         const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + unresolved_slopes(front, M_PI_F * M_PI_F / 6.0F, seen.value);
@@ -190,9 +183,9 @@ struct Melt_front {
     };
     const auto jetted = [&](const Surface_state& so) __attribute__((always_inline)) {
         const auto path = filling.offset.turned<2>(bearing(-jet.turn));
-        const Dual<2> phase = path[0] * (2.0F / jet.fold);
-        const Dual<2> steep = cospi(phase) * (math_tau * jet.swing / jet.fold);
-        const Dual<2> beside = abs((path[1] - cospi(phase - 0.5F) * jet.swing) / sqrt(1.0F + squared(steep))) - 0.5F * jet.width;
+        const auto folded = bearing_pi(path[0] * (2.0F / jet.fold));
+        const Dual<2> steep = folded[0] * (math_tau * jet.swing / jet.fold);
+        const Dual<2> beside = abs((path[1] - folded[1] * jet.swing) / sqrt(1.0F + squared(steep))) - 0.5F * jet.width;
         const Dual<2> shot = shape_coverage(-path[0]) * shape_coverage(path[0] - jet.length, jet.fold);
         return so.with<&Surface_state::surface>(dulled(so.surface, jet.dulling, (shape_coverage(beside) * shot).value)).raised(mound(beside, weld_width, pixel) * shot * -weld_depth);
     };

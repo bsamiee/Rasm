@@ -55,7 +55,7 @@ extension Workload {
             let depth = LocalTone.Haze.Depth(distances: .texture(try await stage.distances()), density: 0.8, refinement: GuidedFilter(radius: 8, tolerance: 0.06))
             return LocalTone(haze: .init(strength: 0.85, air: SIMD3(0.85, 0.88, 0.92), minimumTransmission: 0.15, depth: depth))
         }.shows(light: 0.2...1, detail: 0.9...5, changed: 0.3...1)
-        Self(Debanding(), "banded-ramp").with { banded in banded.subject = .gradient }.shows(light: 0.98...1.02, detail: 2...200, changed: 0.0005...0.9)
+        Self(Debanding(), "banded-ramp").shows(.gradient, light: 0.98...1.02, detail: 2...200, changed: 0.0005...0.9)
         Self(EdgeAntialias(threshold: 0.05, searchLength: 24), "24-texels").shows(detail: 0.4...1, changed: 0.1...1)
         Self("protected") { stage in EdgeAntialias(threshold: 0.05, searchLength: 24, protection: .texture(try await stage.waves())) }.shows(detail: 0.4...1, changed: 0.05...1)
     }
@@ -100,7 +100,7 @@ extension Workload {
     // --- [COLOR]
 
     @ListBuilder<Workload> static var color: [Self] {
-        Self(Grade([.exposure(stops: 0.5)]), "exposure").with { grade in grade.costs = [.timed, .instructions] }.shows(light: 1.4...1.43, detail: 1.4...1.43)
+        Self(Grade([.exposure(stops: 0.5)]), "exposure").shows(moving: [.timed, .instructions], light: 1.4...1.43, detail: 1.4...1.43)
         Self(Grade([.exposure(stops: 0, .varying(\.stops, following: Following(across, at: [.init(0, 0), .init(1, 2)], blend: .linear)))]), "exposure-by-field").shows(
             light: 2.05...2.2, detail: 2.1...2.25)
         Self(Grade([.mixer(red: SIMD3(0.9, 0.1, 0), green: SIMD3(0.05, 0.9, 0.05), blue: SIMD3(0, 0.15, 0.85))]), "mixer").shows(light: 0.97...1.01, detail: 0.88...0.93)
@@ -165,7 +165,7 @@ extension Workload {
     @ListBuilder<Workload> static var film: [Self] {
         Self(WornFilm(leaks: [.init(tint: .stated(.orange))], camera: nil, print: nil), "leak").shows(light: 1.001...4, detail: 0.9...1.6, changed: 0.02...1)
         Self(WornFilm(print: nil), "grain").shows(light: 0.8...1.2, detail: 1.001...6, changed: 0.3...1)
-        Self(WornFilm(camera: nil), "marks").with { marks in marks.costs = [.timed, .instructions] }.shows(light: 0.8...1.2, detail: 0.9...1.2, changed: 0.0001...0.5)
+        Self(WornFilm(camera: nil), "marks").shows(moving: [.timed, .instructions], light: 0.8...1.2, detail: 0.9...1.2, changed: 0.0001...0.5)
         Self(WornFilm(camera: nil, print: nil, gate: .projector), "gate").shows(light: 0.7...1.1, detail: 0.4...1.2)
         Self(FilmPhotograph(camera: .init(grain: SIMD3(repeating: 1))), "development").shows(light: 0.3...3, detail: 0.3...6)
         Self(FilmPhotograph(stop: imaging_film_stop(start: 0, length: 0, crawl: 0, settling: 0), burn: .stuckFrame), "burn").shows(light: 0.01...3, detail: 0.01...6)
@@ -251,7 +251,7 @@ extension Workload {
             let way = try await stage.picture(.rgba16, SIMD2(4, 4)) { _ in SIMD4(1.0 / 30, 0, 1, 1) }
             return Warp.Motion(vectors: .picture(.texture(way)), field: shading_motion_field_displacement(1.0 / 24), seconds: 1.0 / 24)
         }.shows(light: 0.99...1.01, detail: 0.9...1.1)
-        Self.passes(ImageWarp.self, "4-planes") { stage in
+        Self(passes: ImageWarp.self, "4-planes") { stage in
             let contents: [imaging_warp_content] = [.color, .depth, .normal, .averaged]
             let mirrored = packed_float4x4(rows: (SIMD4(-1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(Float(stage.size.x), 0, 0, 1)))
             let warp = try ImageWarp(.init(.linear)) { _ throws(RenderingError) in [.init(imaging_warp_homography(map: .init(), matrix: mirrored))] }

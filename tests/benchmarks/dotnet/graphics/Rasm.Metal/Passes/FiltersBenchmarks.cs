@@ -7,7 +7,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Frames;
 using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks.Passes;
@@ -28,22 +27,20 @@ public class FiltersBenchmarks : FramePassBenchmarks {
     [ParamsAllValues]
     public FilterRegime Regime { get; init; }
 
-    private protected override bool Approximate => Regime is FilterRegime.LocalToneSurrounds;
-
-    private protected override int ExpectedStages => Regime is FilterRegime.Defocused ? 3 : 2;
-
-    private protected override Picture PassAt(int slot)
-        => Regime switch {
-            FilterRegime.GaussianPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
-            FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new GlareFilter(GlareScene.Bloom, Radian: 1d, Gamut.Acescg)),
-            FilterRegime.LocalToneSurrounds => new Picture.Filtered(new Picture.Frame(), new LocalToneFilter([(Extent.Share(1d), 0.1f), (Extent.Share(2d), 0f)], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
-            FilterRegime.Defocused => new Picture.Filtered(new Picture.Frame(), new DefocusFilter(LensPupil.SevenBlades with { AxialColor = 0.05f }, 16d) {
+    private protected override Pass PassAt(int slot) {
+        ImageFilter filter = Regime switch {
+            FilterRegime.GaussianPyramid => new ImageFilter.Gaussian(24d, WrapMode.Clamp),
+            FilterRegime.BloomPyramid => new GlareFilter(GlareScene.Bloom, Radian: 1d, Gamut.Acescg),
+            FilterRegime.LocalToneSurrounds => new LocalToneFilter([(Extent.Share(1d), 0.1f), (Extent.Share(2d), 0f)], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) },
+            FilterRegime.Defocused => new DefocusFilter(LensPupil.SevenBlades with { AxialColor = 0.05f }, 16d) {
                 Share = Some<Picture>(DistanceField.Shape.Box(new Vector2(0.25f, 0.125f), 0.25f).Drawn(FieldPlacement.Default, Extent).ThrowIfFail()
                     .Through(static share => share * share, 0.25f).Measured(Extent)),
-            }),
+            },
         };
+        return new(new Picture.Filtered(new Picture.Frame(), filter), filter is DefocusFilter ? 3 : 2) { Approximate = filter is LocalToneFilter };
+    }
 
-    private (int Dark, int Bright) Probes => (Extent.Width / 4, 3 * Extent.Width / 4);
+    private static (int Dark, int Bright) Probes => (Extent.Width / 4, 3 * Extent.Width / 4);
 
     private protected override FramePixels Source(int seed)
         => Regime switch {
@@ -63,8 +60,7 @@ public class FiltersBenchmarks : FramePassBenchmarks {
     [Benchmark]
     public Unit Filter() => SubmitNextFrame();
 
-    private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
-        Vector4[] source = ReadPixels(frame.Read);
+    private protected override void RequireResult(Vector4[] source, Vector4[] pixels) {
         int middle = Extent.Height / 2 * Extent.Width;
         DigestValidator.Require(nameof(Filter), Regime switch {
             FilterRegime.GaussianPyramid => Step(24),
@@ -90,7 +86,7 @@ public class FiltersBenchmarks : FramePassBenchmarks {
         }
     }
 
-    private double Roughness(Vector4[] plane)
+    private static double Roughness(Vector4[] plane)
         => Enumerable.Range(0, plane.Length).Where(index => (index + 1) % Extent.Width is not 0)
             .Sum(index => (double)Vector3.DistanceSquared(plane[index].AsVector3(), plane[index + 1].AsVector3()));
 }

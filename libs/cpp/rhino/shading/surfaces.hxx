@@ -19,8 +19,6 @@ extern "C" {
 
 enum { rhino_shading_most_lights = 16, rhino_shading_most_planes = 32 };
 
-enum : uint32_t { rhino_shading_absent = 0xFFFFFFFFU };
-
 typedef enum rhino_shading_constant : uint32_t { rhino_shading_constant_channels = 0U, rhino_shading_constant_clipped = 3U, rhino_shading_constant_composited = 4U } rhino_shading_constant;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -94,11 +92,19 @@ typedef struct rhino_shading_grid {
 } rhino_shading_grid;
 
 typedef struct rhino_shading_bound {
+#ifdef __METAL_VERSION__
+    metal::atomic_uint left;
+    metal::atomic_uint top;
+    metal::atomic_uint right;
+    metal::atomic_uint bottom;
+    metal::atomic_uint pixels;
+#else
     uint32_t left;
     uint32_t top;
     uint32_t right;
     uint32_t bottom;
     uint32_t pixels;
+#endif
 } rhino_shading_bound;
 
 // --- [LIGHT]
@@ -119,7 +125,7 @@ typedef struct rhino_shading_light {
 } rhino_shading_light;
 
 typedef struct rhino_shading_lighting {
-    shading_light distant MEANING("Distant light that one without a size becomes at the place it lights");
+    shading_light distant;
     shading_light_environment environment;
     packed_float3 ambient MEANING("Light from every direction");
     float white MEANING("Luminance drawn as white, in cd/m²");

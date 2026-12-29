@@ -84,31 +84,30 @@ public:
 
     template <typename Other, typename Sides, typename Descriptor, typename... Tags>
     auto load(const tensor<Other, Sides, Descriptor, Tags...>& from) -> void {
-        each_within(from, [&](const uint index, const Other& stored) { held[index] = value_type(stored); });
+        for (uint index = 0U; index < get_capacity(); ++index) {
+            const auto at = get_multidimensional_index(index);
+            held[index] = [&]<std::size_t... Axis>(index_sequence<Axis...>) { return value_type(from.get(at[Axis]...)); }(make_index_sequence<Sides::rank()>{});
+        }
     }
 
     template <typename Other, typename Sides, typename Descriptor, typename... Tags>
     auto store(const tensor<Other, Sides, Descriptor, Tags...>& to) const -> void {
-        each_within(to, [&](const uint index, Other& stored) { stored = Other(held[index]); });
-    }
-
-private:
-    template <typename Tensor, typename Visit>
-    auto each_within(const Tensor& other, const Visit visit) const -> void {
-        for (uint index = 0U; index < owned.count * columns; ++index) {
-            const auto place = get_multidimensional_index(index);
-            if constexpr (Tensor::get_rank() == 1U) {
-                if (place[0U] < other.get_extent(0U)) {
-                    visit(index, other[place[0U]]);
-                }
-            } else {
-                if (place[0U] < other.get_extent(0U) && place[1U] < other.get_extent(1U)) {
-                    visit(index, other[place[0U], place[1U]]);
+        const uint height = Sides::rank() == 1U ? 1U : uint(to.get_extent(1U));
+        const uint end = rows == 1U ? owned.count * height : min(height, owned.first + owned.count);
+        const uint width = columns == 1U ? uint(to.get_extent(0U)) : min(columns, uint(to.get_extent(0U)));
+        for (uint row = owned.first; row < end; ++row) {
+            for (uint column = 0U; column < width; ++column) {
+                const auto value = Other(at(column % columns, row % rows));
+                if constexpr (Sides::rank() == 1U) {
+                    to[column] = value;
+                } else {
+                    to[column, row] = value;
                 }
             }
         }
     }
 
+private:
     Element held[columns * rows]{};
     emulation::Row_share owned = Layout::of(rows);
 };

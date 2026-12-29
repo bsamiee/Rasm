@@ -12,7 +12,7 @@ import { CMakeLists } from '#/cmake-lists';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HEADERS = ['**', '*.{h,hh,hpp,hxx,h++,hp,H,def,inc,inl,ipp,tpp,modulemap}'] as const;
+const HEADERS = ['**', `*{${[...Includes.headers].join(',')},.modulemap}`] as const;
 const BUILDSYSTEM_FILES = ['**/{.cmake,CMakeFiles,Testing}/**', '**/{*.ninja,.ninja_*,CMakeCache.txt,compile_commands.json,cmake_install.cmake,CTestTestfile.cmake}'] as const;
 const TRAVERSAL_COMMANDS = new Set(['add_subdirectory', 'foreach', 'include']);
 const TARGET_COMMANDS = new Set(['add_library', 'add_executable']);

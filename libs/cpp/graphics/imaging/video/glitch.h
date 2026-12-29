@@ -250,9 +250,10 @@ template <typename Read, typename Drag>
 template <typename Tap>
 [[gnu::always_inline]] inline auto imaging_glitch_settings::shown(const float2 point, const float2 extent, const Glitch_place moved, const Tap tap) const -> float4 {
     const float side = metal::min(extent.x, extent.y);
+    const uint seed = seeded(blocks.seed);
     const float3 across = point.x - stepped(moved.block.x * float3(follow) + moved.line.x, side);
     const float3 down = point.y - stepped(moved.block.y * float3(follow) + moved.line.y, side);
-    const auto wavering = [&] { return metal::mix(1.0F, 2.0F * unit_draws(int4(0), branch(seeded(blocks.seed), 3U)).y - 1.0F, jitter); };
+    const auto wavering = [&] { return metal::mix(1.0F, 2.0F * unit_draws(int4(0), branch(seed, 3U)).y - 1.0F, jitter); };
     const float2 parted = (jitter > 0.0F ? wavering() : 1.0F) * side * float2(split);
     const auto channels = [&](const float share) {
         const float3 x = across - share * parted.x * float3(lean);
@@ -280,7 +281,7 @@ template <typename Tap>
         const auto wrapped = [&] {
             const auto change = [&](const float2 step) { return component_signal(unpremultiply(tap(float2(across.g, down.g) + step)).rgb, weights).x - signal.x; };
             const float rate = moved.wraps * metal::length(float2(change(float2(1.0F, 0.0F)), change(float2(0.0F, 1.0F))));
-            const float stray = grain * (unit_draws(int4(int2(metal::floor(point + 0.5F * extent)), 0, 0), branch(seeded(blocks.seed), 5U)).x - 0.5F);
+            const float stray = grain * (unit_draws(int4(int2(metal::floor(point + 0.5F * extent)), 0, 0), branch(seed, 5U)).x - 0.5F);
             return wave_form(1.0F - fall, 0.0F, fall).averaged(moved.wraps * powered.x + stray, Blur::of(float2(rate, 0.0F), 0.0F)).level;
         };
         const float3 striped = moved.wraps > 0.0F ? float3(wrapped(), powered.yz) : powered;

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <concepts>
 #include <cstdint>
 #include <functional>
@@ -16,7 +17,6 @@
 #include <ranges>
 #include <span>
 #include <string_view>
-#include <vector>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -26,6 +26,7 @@
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/picture.h"
+#include "metal/buffer.hxx"
 #include "metal/compute.hxx"
 #include "metal/compute_harness.hxx"
 #include "metal/operation.hxx"
@@ -47,43 +48,23 @@ using test::vector::Outline;
 constexpr std::uint32_t side = 48;
 constexpr simd_double4 box{9.25, 7.5, 33.75, 36.125};
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Route {
-    std::string_view name;
-    void (*draw)(const Canvas&, vector_picture&, id<MTLTexture>);
-};
-
-struct Refused {
-    void (*change)(Drawing&);
-    std::string_view control;
-    std::uint32_t row;
-};
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 auto square(simd_double2 shift = simd_double2{0, 0}) -> Drawing {
     Drawing drawing{side, side, simd_float4{0, 0, 1, 1}};
-    drawing.draw(drawing.path(Outline::rectangle(box.x, box.y, box.z - box.x, box.w - box.y)), drawing.solid(1, 0, 0, 1));
+    drawing.draw(Outline::rectangle(box.x, box.y, box.z - box.x, box.w - box.y), drawing.solid(1, 0, 0, 1));
     drawing.view.transform.c2 = {.x = static_cast<float>(shift.x), .y = static_cast<float>(shift.y), .z = 1};
     return drawing;
 }
 
-auto prepared(const Canvas& canvas, const Drawing& drawing) {
-    auto picture = canvas.picture(drawing);
-    Canvas::prepare(*picture, std::span{&drawing.view, 1UZ});
-    return picture;
-}
-
 auto check_square(id<MTLTexture> drawn, simd_double2 shift = simd_double2{0, 0}) -> void {
-    const auto expected = std::views::indices(side * side) | std::views::transform([=](std::uint32_t pixel) {
-        const auto row = pixel / side;
-        const simd_double2 low{static_cast<double>(pixel % side), static_cast<double>(row)};
+    const auto expected = test::metal::sampled(side, side, [=](std::uint32_t x, std::uint32_t y) {
+        const simd_double2 low{static_cast<double>(x), static_cast<double>(y)};
         const simd_double2 shared = simd_max(simd_min(box.zw + shift, low + 1) - simd_max(box.xy + shift, low), simd_double2{0, 0});
         const auto area = static_cast<float>(shared.x * shared.y);
         return std::array{area, 0.0F, 1 - area, 1.0F};
-    }) | std::ranges::to<std::vector>();
-    CHECK_THAT(Canvas::texels(drawn) | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{.absolute = 2e-3}));
+    });
+    CHECK_THAT(test::metal::texels(drawn) | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{.absolute = 2e-3}));
 }
 
 // --- [ROUTES]
@@ -98,51 +79,58 @@ auto on_metal_3(const Canvas& canvas, std::invocable<id<MTLCommandBuffer>> auto 
 }
 
 auto on_metal_4(const Canvas& canvas, id<MTLTexture> output, std::invocable<id<MTL4CommandBuffer>> auto encode) -> void {
-    const auto allocator = checked(present([canvas.device newCommandAllocator], Compute_failure::command, "Cannot create a Metal 4 command allocator"));
-    const id<MTL4CommandBuffer> commands = checked(present([canvas.device newCommandBuffer], Compute_failure::command, "Cannot create a Metal 4 command buffer"));
-    const auto ended = checked(present([canvas.device newSharedEvent], Compute_failure::command, "Cannot create a Metal completion event"));
-    const auto resident = checked(present([canvas.device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil], Compute_failure::command, "Cannot create a Metal residency set"));
+    const auto queue = checked(present(canvas.queue, Compute_failure::queue, "The canvas has no Metal 4 command queue"));
+    const auto device = queue.device;
+    const auto allocator = checked(present([device newCommandAllocator], Compute_failure::command, "Cannot create a Metal 4 command allocator"));
+    const id<MTL4CommandBuffer> commands = checked(present([device newCommandBuffer], Compute_failure::command, "Cannot create a Metal 4 command buffer"));
+    const auto ended = checked(present([device newSharedEvent], Compute_failure::command, "Cannot create a Metal completion event"));
+    const auto resident = checked(present([device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil], Compute_failure::command, "Cannot create a Metal residency set"));
     [resident addAllocation:output];
     [resident commit];
     [commands beginCommandBufferWithAllocator:allocator];
     [commands useResidencySet:resident];
     const id retained = std::invoke(encode, commands);
     [commands endCommandBuffer];
-    [canvas.queue commit:&commands count:1U];
-    [canvas.queue signalEvent:ended value:1U];
-    REQUIRE([ended waitUntilSignaledValue:1U timeoutMS:5000U]);
-    CHECK(retained != nil);
+    REQUIRE(retained != nil);
+    constexpr auto timeout_ms = 5000U;
+    checked(test::metal::commit(queue, commands, allocator, @ [resident, output, retained], std::chrono::milliseconds { timeout_ms }));
+    [queue signalEvent:ended value:1U];
+    REQUIRE([ended waitUntilSignaledValue:1U timeoutMS:timeout_ms]);
 }
 
-auto recorded(vector_picture& picture, std::optional<const vector_results&> results, id<NSObject> commands, std::optional<const scheduling_attachments&> attachments = std::nullopt) -> id {
-    scheduling_commands lent{.current = commands, .attachments = attachments ? &*attachments : nullptr};
+auto recorded(vector_picture& picture, scheduling_commands lent, std::optional<const vector_results&> results = {}) -> id {
     void* retained = nullptr;
     done(vector_picture_draw, &picture, results ? &*results : nullptr, &lent, &retained);
     return (__bridge_transfer id)retained;
 }
 
-auto blended(vector_picture& picture, id<NSObject> encoder, std::uint32_t samples) -> id {
-    const scheduling_attachments attachments{.color_formats = {MTLPixelFormatRGBA32Float}, .sample_count = samples};
-    return recorded(picture, std::nullopt, encoder, attachments);
+auto blended(vector_picture& picture, std::convertible_to<id> auto commands, std::convertible_to<id> auto pass, id<MTLTexture> texture, id<MTLTexture> resolve = nil) -> id {
+    MTLRenderPassColorAttachmentDescriptor* const color = pass.colorAttachments[0];
+    color.texture = texture;
+    color.resolveTexture = resolve;
+    color.loadAction = MTLLoadActionClear;
+    color.storeAction = resolve == nil ? MTLStoreActionStore : MTLStoreActionMultisampleResolve;
+    color.clearColor = MTLClearColorMake(0, 0, 1, 1);
+    const auto encoder = checked(present([commands renderCommandEncoderWithDescriptor:pass], Compute_failure::command, "Cannot create a render command encoder"));
+    const scheduling_attachments attachments{.color_formats = {static_cast<std::uint32_t>(texture.pixelFormat)}, .sample_count = static_cast<std::uint32_t>(texture.sampleCount)};
+    const id retained = recorded(picture, {.current = encoder, .attachments = &attachments});
+    [encoder endEncoding];
+    return retained;
 }
 
 template <std::uint32_t Samples>
 auto blended_3(const Canvas& canvas, vector_picture& picture, id<MTLTexture> output) -> void {
-    MTLTextureDescriptor* const samplings = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:output.pixelFormat width:side height:side mipmapped:NO];
-    samplings.usage = MTLTextureUsageRenderTarget;
-    samplings.textureType = MTLTextureType2DMultisample;
-    samplings.sampleCount = Samples;
-    samplings.storageMode = MTLStorageModePrivate;
     on_metal_3(canvas, [&](id<MTLCommandBuffer> commands) {
         MTLRenderPassDescriptor* const pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture = Samples > 1U ? [canvas.device newTextureWithDescriptor:samplings] : output;
-        pass.colorAttachments[0].resolveTexture = Samples > 1U ? output : nil;
-        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-        pass.colorAttachments[0].storeAction = Samples > 1U ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 1, 1);
-        const id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
-        const id retained = blended(picture, encoder, Samples);
-        [encoder endEncoding];
+        const auto multisampled = [&] {
+            MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:output.pixelFormat width:output.width height:output.height mipmapped:NO];
+            descriptor.usage = MTLTextureUsageRenderTarget;
+            descriptor.textureType = MTLTextureType2DMultisample;
+            descriptor.sampleCount = Samples;
+            descriptor.storageMode = MTLStorageModePrivate;
+            return blended(picture, commands, pass, [canvas.device newTextureWithDescriptor:descriptor], output);
+        };
+        const id retained = Samples > 1U ? multisampled() : blended(picture, commands, pass, output);
         [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
             static_cast<void>(retained);
         }];
@@ -150,17 +138,7 @@ auto blended_3(const Canvas& canvas, vector_picture& picture, id<MTLTexture> out
 }
 
 auto blended_4(const Canvas& canvas, vector_picture& picture, id<MTLTexture> output) -> void {
-    on_metal_4(canvas, output, [&](id<MTL4CommandBuffer> commands) {
-        MTL4RenderPassDescriptor* const pass = [MTL4RenderPassDescriptor new];
-        pass.colorAttachments[0].texture = output;
-        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 1, 1);
-        const id<MTL4RenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
-        const id retained = blended(picture, encoder, 1U);
-        [encoder endEncoding];
-        return retained;
-    });
+    on_metal_4(canvas, output, [&](id<MTL4CommandBuffer> commands) { return blended(picture, commands, [MTL4RenderPassDescriptor new], output); });
 }
 
 auto written_3(const Canvas& canvas, vector_picture& picture, id<MTLTexture> output) -> void {
@@ -174,7 +152,7 @@ auto written_3(const Canvas& canvas, vector_picture& picture, id<MTLTexture> out
 auto written_4(const Canvas& canvas, vector_picture& picture, id<MTLTexture> output) -> void {
     on_metal_4(canvas, output, [&](id<MTL4CommandBuffer> commands) {
         const vector_results results{.color = output};
-        return recorded(picture, results, commands);
+        return recorded(picture, {.current = commands}, results);
     });
 }
 
@@ -183,7 +161,7 @@ auto waited(const Canvas&, vector_picture& picture, id<MTLTexture> output) -> vo
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A picture has the exact area of its outline in every pixel by every route into a target", "[gpu][vector]") {
-    const auto [name, draw] = GENERATE(values<Route>(
+    const auto [name, draw] = GENERATE(table<std::string_view, decltype(&waited)>(
         {{"waited", waited},
             {"written by Metal 3", written_3},
             {"written by Metal 4", written_4},
@@ -194,7 +172,7 @@ TEST_CASE("A picture has the exact area of its outline in every pixel by every r
     CAPTURE(name, shift.x, shift.y);
     @autoreleasepool {
         const Canvas canvas{side, side};
-        const auto picture = prepared(canvas, square(shift));
+        const auto picture = canvas.prepared(square(shift));
         const auto target = canvas.target();
         draw(canvas, *picture, target);
         check_square(target, shift);
@@ -207,10 +185,10 @@ TEST_CASE("New paint shows without a new outline", "[native][gpu][vector]") {
         const auto red = square();
         auto green = red;
         green.paints.front().tint = {0, 1, 0, 1};
-        const auto picture = prepared(canvas, green);
+        const auto picture = canvas.prepared(green);
         const auto target = canvas.target();
         Canvas::draw(*picture, {.color = target});
-        REQUIRE(Canvas::texels(target)[side * side / 2U + side / 2U][1] > 0.99F);
+        REQUIRE(test::metal::texels(target)[side * side / 2U + side / 2U][1] > 0.99F);
         const auto stated = red.stated();
         done(vector_picture_update, picture.get(), &stated, nullptr);
         Canvas::prepare(*picture, std::span{&red.view, 1UZ});
@@ -222,7 +200,7 @@ TEST_CASE("New paint shows without a new outline", "[native][gpu][vector]") {
 // --- [REFUSALS]
 
 TEST_CASE("A drawing is refused by the row that cannot be drawn", "[vector]") {
-    const auto [change, control, row] = GENERATE(values<Refused>(
+    const auto [change, control, row] = GENERATE(table<void (*)(Drawing&), std::string_view, std::uint32_t>(
         {{[](Drawing& drawing) static { drawing.shapes.front().path = 1U; }, "shapes.path", 1U},
             {[](Drawing& drawing) static { drawing.shapes.front().stroke = 0U; }, "shapes.stroke", 1U},
             {[](Drawing& drawing) static { drawing.shapes.front().paint = 1U; }, "shapes.paint", 1U},

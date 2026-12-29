@@ -33,16 +33,15 @@ auto disc(float x, float y, float radius) {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A lamp of any size lights a place by the angle it covers there, and holds steady as it moves between pixels", "[gpu][light]") {
-    @autoreleasepool {
-        const auto radius = GENERATE(1.0F, 4.0F);
-        const auto shift = GENERATE(0.0F, 0.25F, 0.5F, 0.75F);
-        CAPTURE(radius, shift);
-        const test::metal::Operation_stage stage{side, side};
+    const auto radius = GENERATE(1.0F, 4.0F);
+    const auto shift = GENERATE(0.0F, 0.25F, 0.5F, 0.75F);
+    CAPTURE(radius, shift);
+    test::metal::with_stage(side, side, [&](const test::metal::Operation_stage& stage) {
         const auto light = stage.picture(
             effect_indirect_light_plan, plain_light, effect_indirect_light_role_light, {{.role = effect_indirect_light_role_scene, .object = stage.plane(disc(64.5F + shift, 24.5F, radius))}});
         const auto covered = std::asin(double{radius} / std::hypot(double{shift}, 40.0)) * std::numbers::inv_pi;
         CHECK_THAT(double{light[(64U * side) + 64U][0]}, Catch::Matchers::WithinRel(covered, 0.15));
-    }
+    });
 }
 
 }

@@ -47,12 +47,7 @@ public enum DynamicRangeMode: Hashable, Sendable {
     case sdr
     case edr(headroom: Float)
 
-    public var isExtended: Bool {
-        switch self {
-        case .sdr: false
-        case .edr: true
-        }
-    }
+    public var isExtended: Bool { self != .sdr }
 
     public var effectiveHeadroom: Float {
         switch self {
@@ -65,6 +60,18 @@ public enum DynamicRangeMode: Hashable, Sendable {
 public enum HighlightMapping: Sendable {
     case clip(peakHeadroom: Float? = nil)
     case compress(sourceHeadroom: Float? = nil, peakHeadroom: Float? = nil)
+
+    func peaks(from input: Float? = nil, to output: Float = 1) throws(RenderingError) -> (source: Float, destination: Float) {
+        let allowed: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
+        let (source, destination): (Float?, Float) =
+            switch (self, input) {
+            case (.clip(let peak), _): (nil, peak ?? output)
+            case (.compress(nil, _), nil): throw RenderingError.unmet(.requiredInput)
+            case (.compress(let stated, let peak), _): (stated ?? input, peak ?? output)
+            }
+        try RenderingError.require((source.map { allowed.contains($0) } ?? true) && allowed.contains(destination), .headroom(allowed))
+        return (source ?? 0, source.map { $0 <= destination ? 0 : destination } ?? destination)
+    }
 }
 
 public struct PixelContract: Hashable, Sendable {
@@ -90,7 +97,7 @@ public struct PixelContract: Hashable, Sendable {
         self.isDeep = isDeep
     }
 
-    public init(keeping layout: BitmapLayout) { self.init(isDeep: layout.depth == .short || layout.depth == .float) }
+    public init(keeping layout: BitmapLayout) { self.init(isDeep: layout.needsFullPrecision) }
 
     public var prefersDisplayP3: Bool { drawableColorSpace.linear == .extendedLinearDisplayP3 }
 
@@ -100,28 +107,26 @@ public struct PixelContract: Hashable, Sendable {
 
     // --- [FORMATS]
 
-    public func pixelFormat(for role: ColorRole) -> MTLPixelFormat {
+    var workingLayout: BitmapLayout { isDeep ? .rgba32Float : .rgba16Float }
+
+    private func storage(for role: ColorRole) -> (format: MTLPixelFormat, space: PixelColorSpace?) {
         switch role {
-        case .working: isDeep ? .rgba32Float : .rgba16Float
-        case .drawable: drawablePixelFormat
-        case .mask: .r8Unorm
+        case .working: (workingLayout.metalFormat, drawableColorSpace.linear)
+        case .drawable: (drawablePixelFormat, drawableColorSpace)
+        case .mask: (.r8Unorm, nil)
         }
     }
+
+    public func pixelFormat(for role: ColorRole) -> MTLPixelFormat { storage(for: role).format }
+
+    public func pixelColorSpace(for role: ColorRole) -> PixelColorSpace? { storage(for: role).space }
 
     public func ciFormat(for role: ColorRole) -> CIFormat {
         let format = pixelFormat(for: role)
-        return format == .bgr10a2Unorm ? .RGB10 : format.bitmapFormat ?? .RGBAh
+        return format == .bgr10a2Unorm ? .RGB10 : format.bitmap?.format ?? .RGBAh
     }
 
     public func alphaMode(for role: ColorRole) -> CIRenderDestinationAlphaMode { role == .mask ? .none : .premultiplied }
-
-    public func pixelColorSpace(for role: ColorRole) -> PixelColorSpace? {
-        switch role {
-        case .working: drawableColorSpace.linear
-        case .drawable: drawableColorSpace
-        case .mask: nil
-        }
-    }
 
     public func colorSpace(for role: ColorRole) throws(RenderingError) -> CGColorSpace? {
         try pixelColorSpace(for: role).map { space throws(RenderingError) in
@@ -143,22 +148,19 @@ public struct PixelContract: Hashable, Sendable {
             clamp.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
             clamp.maxComponents = CIVector(x: ceiling, y: ceiling, z: ceiling, w: 1)
             return clamp.outputImage ?? image
-        case .compress(let source, let peak):
-            let sourceHeadroom = source ?? image.contentHeadroom
-            let targetHeadroom = peak ?? dynamicRange.effectiveHeadroom
-            let headroom: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
-            try RenderingError.require(headroom.contains(sourceHeadroom) && headroom.contains(targetHeadroom), .headroom(headroom))
-            switch (sourceHeadroom, targetHeadroom) {
-            case (let source, let target) where target < source:
+        case .compress:
+            let peaks = try mapping.peaks(from: image.contentHeadroom, to: dynamicRange.effectiveHeadroom)
+            switch peaks.destination {
+            case 0: return image
+            default:
                 let filter = CIFilter.toneMapHeadroom()
                 filter.inputImage = image
-                filter.sourceHeadroom = source
-                filter.targetHeadroom = target
-                return switch filter.outputImage {
-                case let output?: output
-                case nil: throw RenderingError.renderFailed(nil)
+                filter.sourceHeadroom = peaks.source
+                filter.targetHeadroom = peaks.destination
+                switch filter.outputImage {
+                case let output?: return output
+                case nil: throw .renderFailed(nil)
                 }
-            default: return image
             }
         }
     }
@@ -176,12 +178,9 @@ public struct PixelContract: Hashable, Sendable {
     }
 
     public func dithered(_ image: CIImage, bitDepth: Int = 10) -> CIImage {
-        let clampedBits = min(max(bitDepth, 6), 16)
-        let levelCount: Int = (1 << clampedBits) - 1
-        let quantum: Float = 1.0 / Float(levelCount)
         let dither = CIFilter.dither()
         dither.inputImage = image
-        dither.intensity = quantum * 0.5
+        dither.intensity = 0.5 / Float((1 << min(max(bitDepth, 6), 16)) - 1)
         return dither.outputImage ?? image
     }
 
@@ -189,8 +188,9 @@ public struct PixelContract: Hashable, Sendable {
         destination.isFlipped = true
         destination.alphaMode = alphaMode(for: role)
         destination.colorSpace = try colorSpace(for: role)
-        destination.isDithered = dithered && role == .drawable && !dynamicRange.isExtended
-        destination.isClamped = (role == .drawable && !dynamicRange.isExtended) || role == .mask
+        let standard = role == .drawable && !dynamicRange.isExtended
+        destination.isDithered = dithered && standard
+        destination.isClamped = standard || role == .mask
     }
 }
 
@@ -218,22 +218,27 @@ extension shading_color_encoding {
 extension MTLPixelFormat {
     public var appliesSRGBTransfer: Bool { imaging_pixel_layout(format: self, options: []).srgb }
 
-    var bitmapFormat: CIFormat? {
+    package func canFilter(on device: any MTLDevice) -> Bool {
+        let layout = imaging_pixel_layout(format: self, options: [])
+        return layout.sampled == .float && (layout.component != .float || device.supports32BitFloatFiltering)
+    }
+
+    var bitmap: (format: CIFormat, depth: BitmapLayout.Depth)? {
         switch self {
-        case .a8Unorm: .A8
-        case .r8Unorm, .r8Unorm_srgb: .R8
-        case .r16Unorm: .R16
-        case .r16Float: .Rh
-        case .r32Float: .Rf
-        case .rg8Unorm, .rg8Unorm_srgb: .RG8
-        case .rg16Unorm: .RG16
-        case .rg16Float: .RGh
-        case .rg32Float: .RGf
-        case .rgba8Unorm, .rgba8Unorm_srgb: .RGBA8
-        case .bgra8Unorm, .bgra8Unorm_srgb: .BGRA8
-        case .rgba16Unorm: .RGBA16
-        case .rgba16Float: .RGBAh
-        case .rgba32Float: .RGBAf
+        case .a8Unorm: (.A8, .byte)
+        case .r8Unorm, .r8Unorm_srgb: (.R8, .byte)
+        case .r16Unorm: (.R16, .short)
+        case .r16Float: (.Rh, .half)
+        case .r32Float: (.Rf, .float)
+        case .rg8Unorm, .rg8Unorm_srgb: (.RG8, .byte)
+        case .rg16Unorm: (.RG16, .short)
+        case .rg16Float: (.RGh, .half)
+        case .rg32Float: (.RGf, .float)
+        case .rgba8Unorm, .rgba8Unorm_srgb: (.RGBA8, .byte)
+        case .bgra8Unorm, .bgra8Unorm_srgb: (.BGRA8, .byte)
+        case .rgba16Unorm: (.RGBA16, .short)
+        case .rgba16Float: (.RGBAh, .half)
+        case .rgba32Float: (.RGBAf, .float)
         default: nil
         }
     }

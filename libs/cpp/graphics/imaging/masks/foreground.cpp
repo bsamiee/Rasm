@@ -4,9 +4,9 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <ranges>
 #include <tuple>
 #include <utility>
@@ -35,6 +35,7 @@ using scheduling::halved;
 using scheduling::includes;
 using scheduling::Kept;
 using scheduling::Plan;
+using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::standing_whole;
@@ -42,12 +43,13 @@ using scheduling::supplies;
 using scheduling::until_faded;
 using scheduling::within_limits;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto max_halvings = static_cast<std::uint32_t>(std::bit_width(static_cast<std::uint32_t>(shading_grid_longest_side)) - 1);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto shorter_side(const Plan& plan, const imaging_foreground& settings) -> float {
-    const auto& [width, height, _] = plan.picture(scheduling_format_any).extent;
-    return static_cast<float>(settings.whole.x > 0U && settings.whole.y > 0U ? std::min(settings.whole.x, settings.whole.y) : std::min(width, height));
-}
+auto shorter_side(const imaging_foreground& settings) -> float { return static_cast<float>(std::min(settings.whole.x, settings.whole.y)); }
 
 auto kept_share(const imaging_foreground& settings) -> float { return settings.half_life > 0.0F && settings.interval > 0.0F ? std::exp2(-settings.interval / settings.half_life) : 0.0F; }
 
@@ -59,19 +61,26 @@ auto coverage(Plan& plan, const imaging_foreground& settings, Resource picture, 
     const bool lasts = share > 0.0 && settings.halvings == 0U && !plan.holds(imaging_foreground_role_previous);
     const auto found = [&] {
         const auto content = as_role(role, plan.picture(lasts || settings.halvings > 0U || !plan.wants(role) ? scheduling_format_r16_float : scheduling_format_any));
-        const auto kept = lasts
-                              ? plan.kept(role, forgetting(content, until_faded(share, half_digits)))
-                              : Kept{.previous = share > 0.0 ? plan.supplied(imaging_foreground_role_previous, standing_whole(any_size(content))) : Resource::none, .next = plan.result(role, content)};
+        const auto kept = lasts ? plan.kept(role, forgetting(content, until_faded(share, half_digits)))
+                                : Kept{.previous = share > 0.0 ? plan.supplied(imaging_foreground_role_previous, standing_whole(any_size(content))) : Resource::none, .next = plan.result(content)};
         const auto motion = kept.previous == Resource::none ? Resource::none : plan.supplied(imaging_foreground_role_motion, any_size(plan.picture(scheduling_format_any)));
-        fit_coverage(plan, settings, reaches, {.picture = picture, .matte = matte, .before = kept.previous, .motion = motion}, kept.next);
+        const auto reach = settings.reach * shorter_side(settings);
+        fit_coverage(plan, settings, reach, reaches * reach, {.picture = picture, .matte = matte, .before = kept.previous, .motion = motion}, kept.next);
         return kept.next;
     };
-    return plan.holds(role) ? plan.required(role, plan.picture(scheduling_format_any)) : share > 0.0 || settings.reach > 0.0F || settings.behind != 0U || plan.wants(role) ? found() : matte;
+    const auto held = plan.supplied(role, standing_whole(any_size(plan.picture(scheduling_format_any))));
+    const bool fits = share > 0.0 || settings.reach > 0.0F || settings.behind != 0U || plan.wants(role);
+    return held != Resource::none ? held : fits ? found() : matte;
 }
 
 auto padded(scheduling_resource content, std::uint32_t step) -> scheduling_resource {
     const auto rounded = [step](std::uint32_t side) { return (1U + (side - 1U) / step) * step; };
-    return scheduling::plane(content.format, rounded(content.extent[0]), rounded(content.extent[1]));
+    return plane(content.format, rounded(content.extent[0]), rounded(content.extent[1]));
+}
+
+auto sampled(Plan& plan, Resource picture, Resource matte, const scheduling_resource& light, const scheduling_resource& mask, const imaging_foreground& settings = {}) -> std::vector<Resource> {
+    const auto reach = around(static_cast<std::uint16_t>(1U << settings.halvings));
+    return plan.run({.function = "imaging_foreground_sample"}, std::array{light, mask}, {.resources = {picture, matte}, .records = {Record{settings}}, .reach = {reach, reach}});
 }
 
 auto parted(Plan& plan, const imaging_foreground& settings, Resource picture, Resource matte, const scheduling_resource& cutout) -> std::vector<Resource> {
@@ -82,24 +91,23 @@ auto parted(Plan& plan, const imaging_foreground& settings, Resource picture, Re
     const bool resumed = plan.holds(imaging_foreground_role_front);
     const bool coarse = plan.holds(imaging_foreground_role_light);
     const auto small = halved(light, split);
-    const auto mask = halved(plan.picture(scheduling_format_r16_float), split);
     const auto base = coarse ? small : light;
-    const auto reach = around(scheduling::texels(static_cast<float>(1U << split)));
-    plan.output({.function = "imaging_foreground_sample"},
-        std::array{as_role(imaging_foreground_role_light, small), as_role(imaging_foreground_role_mask, mask)},
-        {.resources = {picture, matte}, .records = {Record{split}}, .reach = {reach, reach}});
-    const auto [source, alpha] = coarse ? std::array{plan.required(imaging_foreground_role_light, base), plan.required(imaging_foreground_role_mask, mask)} : std::array{picture, matte};
-    const auto shared = standing_whole(halved(scheduling::plane(light.format, settings.whole.x, settings.whole.y), split));
+    const auto mask = halved(plan.picture(scheduling_format_r16_float), split);
+    const auto gathered = sampled(plan, picture, matte, as_role(imaging_foreground_role_light, small), as_role(imaging_foreground_role_mask, mask), settings);
+    const auto source = coarse ? gathered.front() : picture;
+    const auto alpha = coarse ? gathered.back() : matte;
+    const auto shared = standing_whole(halved(plane(light.format, settings.whole.x, settings.whole.y), split));
     const auto levels = resumed ? split : most_levels(base);
     const std::array finished{
         as_role(coarse ? imaging_foreground_role_front : imaging_foreground_role_subject, base), as_role(coarse ? imaging_foreground_role_back : imaging_foreground_role_backdrop, base), cutout
     };
     std::vector first{plan.supplied(imaging_foreground_role_front, shared), plan.supplied(imaging_foreground_role_back, shared)};
-    return std::ranges::fold_left(std::views::indices(levels) | std::views::reverse, std::move(first), [&](std::vector<Resource> layers, std::uint32_t level) {
+    const bool solves = cutout.extent[0] != 0U || plan.wants(finished[0].role) || plan.wants(finished[1].role);
+    return std::ranges::fold_left(std::views::indices(solves ? levels : 0U) | std::views::reverse, std::move(first), [&](std::vector<Resource> layers, std::uint32_t level) {
         const auto smaller = resumed ? halved(base, level) : level_of(base, level);
         const auto sweeps = level + (coarse ? split : 0U) > coarse_level ? 3U * settings.sweeps : settings.sweeps;
         const auto scale = resumed ? 1U << level : 0U;
-        const auto span = around(scheduling::texels(static_cast<float>(2U * scale)));
+        const auto span = around(static_cast<std::uint16_t>(2U * scale));
         return std::ranges::fold_left(std::views::indices(sweeps), std::move(layers), [&](const std::vector<Resource>& held, std::uint32_t sweep) {
             const auto prior = sweep == 0U ? 2U * scale : scale;
             const auto offset = resumed && level + 1U == levels && sweep == 0U ? settings.origin : shading_kernel_origin{};
@@ -113,11 +121,10 @@ auto parted(Plan& plan, const imaging_foreground& settings, Resource picture, Re
     });
 }
 
-auto compose(Plan& plan, const imaging_foreground& settings, Resource backdrop, Resource cutout) -> void {
+auto compose(Plan& plan, const imaging_foreground& settings, Resource backdrop, Resource cutout, Resource scene) -> void {
     const auto light = plan.picture(scheduling_format_rgba16_float);
-    const auto scene = plan.required(imaging_foreground_role_scene, any_size(plan.picture(scheduling_format_any)));
-    const auto level = std::max(imaging_downsample_level(0.5F * settings.spread * shorter_side(plan, settings)) - 1.0F, 0.0F);
-    const auto levels = std::min(static_cast<std::uint32_t>(std::ceil(level)) + 1U, static_cast<std::uint32_t>(std::bit_width(static_cast<std::uint32_t>(shading_grid_longest_side)) - 1));
+    const auto level = std::max(imaging_downsample_level(0.5F * settings.spread * shorter_side(settings)) - 1.0F, 0.0F);
+    const auto levels = std::min(static_cast<std::uint32_t>(std::ceil(level)) + 1U, max_halvings);
     const auto exchanged = [&] {
         const auto area = settings.halvings > 0U ? padded(light, 1U << levels) : light;
         const auto change = plan.run({.function = "imaging_foreground_exchange"}, area, {.resources = {backdrop, cutout, scene}, .reach = {around(1U), around(1U), around(1U)}});
@@ -131,7 +138,6 @@ auto compose(Plan& plan, const imaging_foreground& settings, Resource backdrop, 
 }
 
 auto planned(const imaging_foreground& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto fits = [&] { return settings.reach > 0.0F ? within_limits(settings, settings.tolerance, settings.subject, settings.backdrop) : std::expected<void, scheduling_refusal>{}; };
     const bool resumes = includes(request.held, imaging_foreground_role_front) || includes(request.held, imaging_foreground_role_back);
     const bool coarse = includes(request.held, imaging_foreground_role_light) || includes(request.held, imaging_foreground_role_mask);
     const bool gathers = includes(request.wanted, imaging_foreground_role_light) || includes(request.wanted, imaging_foreground_role_mask);
@@ -140,60 +146,53 @@ auto planned(const imaging_foreground& settings, const scheduling_request& reque
         motion_span(settings.motion,
             includes(request.held, imaging_foreground_role_motion) && !includes(request.held, imaging_foreground_role_coverage) && kept_share(settings) > 0.0F
                 && (settings.halvings == 0U || includes(request.held, imaging_foreground_role_previous))),
-        scheduling::within("halvings", settings.halvings, resumes || coarse || gathers ? 1.0 : 0.0, std::bit_width(static_cast<std::uint32_t>(shading_grid_longest_side)) - 1U),
+        scheduling::within("halvings", settings.halvings, resumes || coarse || gathers ? 1.0 : 0.0, max_halvings),
         supplies(request, imaging_foreground_role_front, "front", resumes),
         supplies(request, imaging_foreground_role_back, "back", resumes),
         supplies(request, imaging_foreground_role_light, "light", coarse),
         supplies(request, imaging_foreground_role_mask, "mask", coarse),
         within_limits(settings, settings.smoothness, settings.edge_weight, settings.sweeps, settings.behind, settings.reach, settings.half_life, settings.spill, settings.spread),
-        supplies(request, imaging_foreground_role_scene, "scene", includes(request.wanted, imaging_foreground_role_composed)))
-        .and_then(fits)
+        supplies(request, imaging_foreground_role_scene, "scene", includes(request.wanted, imaging_foreground_role_composed)),
+        settings.reach > 0.0F ? within_limits(settings, settings.tolerance, settings.subject, settings.backdrop) : std::expected<void, scheduling_refusal>{})
         .transform([&] {
             Plan plan{request, imaging_foreground_role_cutout};
             const auto any = plan.picture(scheduling_format_any);
             const bool shown = plan.wants(imaging_foreground_role_cutout);
-            const bool needed = shown || plan.wants(imaging_foreground_role_composed);
+            const auto scene = plan.wants(imaging_foreground_role_composed) ? std::optional{any_size(any)} : std::nullopt;
             const auto picture = plan.required(imaging_foreground_role_picture, any);
-            const auto matte = coverage(plan, settings, picture, plan.required(imaging_foreground_role_matte, any));
-            const auto cutout = needed ? as_role(imaging_foreground_role_cutout, shown ? any : plan.picture(scheduling_format_rgba16_float)) : scheduling_resource{};
+            const auto cutout = shown || scene ? as_role(imaging_foreground_role_cutout, shown ? any : plan.picture(scheduling_format_rgba16_float)) : scheduling_resource{};
             auto window = settings;
             window.whole = scheduling::whole_of(settings, request);
+            const auto matte = coverage(plan, window, picture, plan.required(imaging_foreground_role_matte, any));
             const auto parts = parted(plan, window, picture, matte, cutout);
-            compose(plan, settings, parts[1], parts[2]);
+            std::ranges::for_each(scene, [&](const scheduling_resource& held) { compose(plan, window, parts[1], parts[2], plan.required(imaging_foreground_role_scene, held)); });
             return plan;
         });
 }
 
 }
 
-auto fit_coverage(Plan& plan, const imaging_foreground& settings, float reaches, const Matte_pictures& pictures, Resource coverage) -> void {
+auto fit_coverage(Plan& plan, const imaging_foreground& settings, float reach, float window, const Matte_pictures& pictures, Resource coverage) -> void {
     constexpr auto cells = 16.0F;
     const auto whole = plan.picture(scheduling_format_rg16_float);
-    const auto reach = settings.reach * shorter_side(plan, settings);
     const auto fitted = [&] {
-        const auto window = std::max(reaches * reach, 1.0F);
         const auto stride = static_cast<std::uint32_t>(std::max(window / cells, 1.0F));
         const auto reduction = settings.halvings > 0U ? std::bit_floor(stride) : stride;
-        const auto step = std::max(1U, settings.halvings > 0U ? reduction : std::min(static_cast<std::uint32_t>(reach), reduction));
-        auto content = scheduling::plane(whole.format, 1U + (whole.extent[0] - 1U) / step, 1U + (whole.extent[1] - 1U) / step);
+        const auto step = std::clamp(static_cast<std::uint32_t>(reach), 1U, reduction);
+        auto content = plane(whole.format, 1U + (whole.extent[0] - 1U) / step, 1U + (whole.extent[1] - 1U) / step);
         content.step = step;
-        const auto area = padded(whole, reduction);
-        const bool extends = settings.halvings > 0U && (area.extent[0] != whole.extent[0] || area.extent[1] != whole.extent[1]);
+        const auto grid = settings.halvings > 0U ? padded(whole, reduction) : whole;
+        const bool extends = grid.extent[0] != whole.extent[0] || grid.extent[1] != whole.extent[1];
         const auto extended = [&] {
-            return plan.run({.function = "imaging_foreground_extend"},
-                std::array{padded(plan.picture(scheduling_format_rgba32_float), reduction), padded(plan.picture(scheduling_format_r16_float), reduction)},
-                {.resources = {pictures.picture, pictures.matte}, .reach = {around(1U), around(1U)}});
+            const auto padded_plane = [&](scheduling_format format) { return plane(format, grid.extent[0], grid.extent[1]); };
+            return sampled(plan, pictures.picture, pictures.matte, padded_plane(scheduling_format_rgba32_float), padded_plane(scheduling_format_r16_float));
         };
         const auto source = extends ? extended() : std::vector{pictures.picture, pictures.matte};
         const auto certainty = plan.run({.function = "imaging_matte_certainty"},
             content,
             {.resources = source, .records = {Record{reach}}, .reach = std::vector(2UZ, around(scheduling::texels(reach + static_cast<float>(step))))});
-        const imaging_guided_filter filter{.guide = imaging_guide_measure_light_and_color, .tolerance = 0.0F, .radius = static_cast<std::uint32_t>(window), .reduction = reduction, .scalar = 1U};
-        return std::tuple{
-            certainty,
-            guided_sums(plan, filter, {.picture = source.back(), .guide = source.front(), .weights = certainty}),
-            extends ? shading_kernel_origin{.x = area.extent[0], .y = area.extent[1]} : shading_kernel_origin{.x = whole.extent[0], .y = whole.extent[1]}
-        };
+        const imaging_guided_filter filter{.guide = imaging_guide_measure_light_and_color, .radius = std::max(1U, static_cast<std::uint32_t>(window)), .reduction = reduction, .scalar = 1U};
+        return std::tuple{certainty, guided(plan, filter, {.picture = source.back(), .guide = source.front(), .weights = certainty}), shading_kernel_origin{.x = grid.extent[0], .y = grid.extent[1]}};
     };
     const auto [certainty, sums, extent] = reach > 0.0F ? fitted() : std::tuple{Resource::none, Resource::none, shading_kernel_origin{}};
     plan.update({.function = "imaging_matte_coverage", .grid = {whole.extent[0], whole.extent[1], 1U}, .cut = scheduling_axis_flags_all},
@@ -204,8 +203,6 @@ auto fit_coverage(Plan& plan, const imaging_foreground& settings, float reaches,
         scheduling_access_written);
 }
 
-extern "C" auto imaging_foreground_plan(const imaging_foreground* foreground, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*foreground, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_foreground, imaging_foreground, foreground)
 
 }

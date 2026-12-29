@@ -49,8 +49,7 @@
     constexpr float least_share = 0.125F;
     const uint2 position = grid_position();
     const uint2 cells = texture_extent(extremes);
-    const int2 cell(int(position.x), int(position.y % cells.y));
-    const uint pair = position.y / cells.y;
+    const int2 cell = int2(position);
     const float side = float(tiles.tile);
     const float2 span(tiles.span);
     const int margin = int(metal::ceil(tiles.reach / side)) + 1;
@@ -65,26 +64,24 @@
         const float2 leaves = metal::max(first, second);
         return metal::max3(enters.x, enters.y, span.x) <= metal::min3(leaves.x, leaves.y, span.y);
     };
-    const auto chosen =
-        fold(Steps<most>(2U * pair + 2U), metal::array<float2, most>{{float2(NAN), float2(NAN), float2(NAN), float2(NAN)}}, [&](const uint pick, const metal::array<float2, most> held) {
-            const float least = pick == 0U ? -1.0F : safe_div(1.0F, span.y - span.x, INFINITY);
-            const auto compared = [&](const float3 best, const float2 velocity, const int2 from) {
-                const float speed = metal::length(velocity);
-                const float apart =
-                    pick == 0U ? speed
-                               : fold(Steps<most>(pick), INFINITY, [&](const uint index, const float nearest) { return metal::precise::fmin(nearest, metal::distance(held[index], velocity)); });
-                return apart > best.z && (pick == 0U || apart > least_share * speed) && crosses(velocity, from) ? float3(velocity, apart) : best;
-            };
-            const float3 best = fold(Steps<window * window>(count.x * count.y), float3(NAN, NAN, least), [&](const uint index, const float3 kept) {
-                const int2 from = low + int2(uint2(index % count.x, index / count.x));
-                const float4 stored = extremes.read(uint2(from));
-                return compared(compared(kept, stored.xy, from), stored.zw, from);
-            });
-            metal::array<float2, most> next = held;
-            next[pick] = best.xy;
-            return next;
+    const float apart_minimum = safe_div(1.0F, span.y - span.x, INFINITY);
+    const auto chosen = fold(Steps<most>(), metal::array<float2, most>{}, [&](const uint pick, const metal::array<float2, most> held) {
+        const auto compared = [&](const float3 best, const float2 velocity, const int2 from) {
+            const float speed = metal::length(velocity);
+            const float apart =
+                pick == 0U ? speed : fold(Steps<most>(pick), INFINITY, [&](const uint index, const float nearest) { return metal::precise::fmin(nearest, metal::distance(held[index], velocity)); });
+            return apart > best.z && (pick == 0U || apart > least_share * speed) && crosses(velocity, from) ? float3(velocity, apart) : best;
+        };
+        const float3 best = fold(Steps<window * window>(count.x * count.y), float3(NAN, NAN, pick == 0U ? -1.0F : apart_minimum), [&](const uint index, const float3 kept) {
+            const int2 from = low + int2(uint2(index % count.x, index / count.x));
+            const float4 stored = extremes.read(uint2(from));
+            return compared(compared(kept, stored.xy, from), stored.zw, from);
         });
-    output.write(float4(chosen[2U * pair], chosen[2U * pair + 1U]), position);
+        metal::array<float2, most> next = held;
+        next[pick] = best.xy;
+        return next;
+    });
+    each(Steps<most / 2U>(), [&](const uint pair) { output.write(float4(chosen[2U * pair], chosen[2U * pair + 1U]), position + uint2(0U, pair * cells.y)); });
 }
 
 // --- [EXPOSURE]
@@ -97,7 +94,7 @@
     metal::texture2d<float, metal::access::read> behind [[texture(5)]],
     metal::texture2d<float, metal::access::read> exposed [[texture(6)]],
     constant imaging_motion_blur& record [[buffer(0)]],
-    constant imaging_motion_tiles& stated [[buffer(1)]]) {
+    constant imaging_motion_tiles* const stated [[buffer(1)]]) {
     struct Exposure {
         float4 light;
         float open;
@@ -105,29 +102,29 @@
 
     const uint2 position = grid_position();
     const imaging_motion_blur blur = record;
-    const imaging_motion_tiles tiles = stated;
-    const constant auto* const poses = reinterpret_cast<const constant packed_float4x4*>(&stated + 1U);
+    const imaging_motion_tiles tiles = *stated;
     const float2 extent = float2(texture_extent(output));
     const float2 at = graphics::shading::sample_position(position);
     const uint2 origin(tiles.origin.x, tiles.origin.y);
     const float2 shown = float2(origin) + at;
     const Moving_picture<Stored_depth> moving{source, graphics::shading::Motion_reader::over(motion, blur.motion, extent), choices, {depth, blur.depth}, tiles, blur.discontinuity};
-    const uint last = metal::max(blur.poses, 1U) - 1U;
     const auto turned = [&](const float seconds) {
+        const constant auto* const poses = reinterpret_cast<const constant packed_float4x4*>(stated + 1U);
+        const uint last = blur.poses - 1U;
         const float along = float(last) * metal::saturate(safe_div(seconds - tiles.span.x, tiles.span.y - tiles.span.x));
         const uint first = uint(along);
         const auto posed = [&](const uint pose) { return transform(poses[metal::min(pose, last)]) * float4(shown, 0.0F, 1.0F); };
         const float4 place = metal::mix(posed(first), posed(first + 1U), along - float(first));
         return place.xy / place.w - float2(origin);
     };
-    const float longest = last > 0U ? float(blur.taps) : moving.longest(at, moving.velocity(at).offset);
+    const float longest = blur.poses > 1U ? float(blur.taps) : moving.longest(at, moving.velocity(at).offset);
     const Steps<uint(imaging_motion_blur_tap_limit)> steps(metal::clamp(metal::ceil(longest), 1.0F, float(blur.taps)));
     const float phase = steps.count > 1U ? sample_sequence(origin + position, blur.seed.draw, seeded({blur.seed.seed, 0U, blur.seed.stream}))(0U).square.x : 0.5F;
     const bool layered = !metal::is_null_texture(behind);
     const Exposure sum = fold(steps, Exposure{float4(0.0F), 0.0F}, [&](const uint step, const Exposure held) {
         const float light = metal::mix(blur.light.x, blur.light.y, (float(step) + phase) / float(steps.count));
         const float seconds = imaging_shutter_moment(blur.shutter, light, packed_float2(shown / float2(float(tiles.whole.x), float(tiles.whole.y))));
-        const float2 place = turned(seconds);
+        const float2 place = blur.poses > 0U ? turned(seconds) : at;
         const float2 own = moving.velocity(place).offset;
         const Moved_light seen = moving.seen(place, own, seconds);
         const float rest = 1.0F - seen.share;

@@ -4,10 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <memory>
 #include <numbers>
 #include <ranges>
 #include <vector>
@@ -21,17 +18,19 @@ namespace {
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 using test::metal::done;
+using test::simulation::frame_step;
 using test::simulation::Library;
+using test::simulation::summed;
 using test::simulation::World;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto side = 32U;
 
-auto blown(float speed) -> simulation_ocean_sea {
+auto blown(float speed, float fetch = 2e5F, std::uint32_t seed = 1U) -> simulation_ocean_sea {
     return {
         .wind = {.velocity = {.x = speed}},
-        .fetch = 2e5F,
+        .fetch = fetch,
         .depth = 80.0F,
         .peak_enhancement = 3.3F,
         .narrowness = 1.0F,
@@ -39,12 +38,8 @@ auto blown(float speed) -> simulation_ocean_sea {
         .tension = 0.073F,
         .choppiness = 0.9F,
         .shortest = 0.05F,
-        .seed = 1U
+        .seed = seed
     };
-}
-
-auto summed(const std::vector<std::array<float, 4>>& texels, std::size_t lane, double power = 1.0) -> double {
-    return std::ranges::fold_left(texels | std::views::transform([&](const auto& texel) { return std::pow(double{texel[lane]}, power); }), 0.0, std::plus{});
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -62,42 +57,35 @@ TEST_CASE("the slowest ripple of clean water runs at 0.23 m/s and is 17 mm long"
 TEST_CASE_METHOD(Library, "a wind that has blown long enough raises the sea measured under it", "[native][gpu][simulation]") {
     constexpr auto draws = 6U;
     const auto variances = std::views::indices(draws) | std::views::transform([&](std::uint32_t seed) {
-        auto grown = blown(5.0F);
-        grown.fetch = 1e7F;
-        grown.seed = seed;
-        const World world{*this, {.frame = 1.0 / 60.0, .history = 0U}};
-        std::unique_ptr<simulation_ocean, std::constant_wrapper<simulation_ocean_destroy>> ocean;
-        done(simulation_ocean_create, world.held.get(), &grown, side, std::out_ptr(ocean));
+        const auto grown = blown(5.0F, 1e7F, seed);
+        const World world{*this};
+        const auto ocean = world.create<simulation_ocean, simulation_ocean_destroy>(simulation_ocean_create, &grown, side);
         world.reach(1.0);
-        const auto frame = world.frame();
-        simulation_ocean_planes planes{};
-        done(simulation_ocean_planes_read, ocean.get(), frame.get(), &planes);
-        return std::ranges::fold_left(std::views::indices(planes.bands.count), 0.0, [&](double sum, std::uint32_t band) {
-            return sum + summed(read(planes.waves, NSUInteger{effect_water_band_planes} * band), 1UZ, 2.0) / double{side * side};
-        });
+        const auto shown = world.frame();
+        const auto planes = World::read_at<simulation_ocean_planes>(simulation_ocean_planes_read, ocean, *shown);
+        const auto energy = [&](std::uint32_t band) {
+            return summed(read(planes.waves, NSUInteger{effect_water_band_planes} * band) | std::views::transform([](const auto& texel) static { return double{texel[1]} * double{texel[1]}; }))
+                   / double{side * side};
+        };
+        return summed(std::views::indices(planes.bands.count) | std::views::transform(energy));
     });
-    const auto highest_third = 4.0 * std::sqrt(std::ranges::fold_left(variances, 0.0, std::plus{}) / draws);
+    const auto highest_third = 4.0 * std::sqrt(summed(variances) / draws);
     CHECK_THAT(highest_third, WithinAbs(0.6, 0.1));
 }
 
 TEST_CASE_METHOD(Library, "foam that drifts is the same played to and returned to, across a cut of its half life, and halves in it once the sea is still", "[native][gpu][simulation]") {
-    const World world{*this, {.frame = 1.0 / 60.0, .history = 1ULL << 22U}};
+    const World world{*this, {.frame = frame_step, .history = 1ULL << 22U}};
     auto sea = blown(12.0F);
-    std::unique_ptr<simulation_ocean, std::constant_wrapper<simulation_ocean_destroy>> ocean;
-    done(simulation_ocean_create, world.held.get(), &sea, side, std::out_ptr(ocean));
+    const auto ocean = world.create<simulation_ocean, simulation_ocean_destroy>(simulation_ocean_create, &sea, side);
     simulation_foam_scene scene{.ocean = ocean.get(), .foam = {.window = {.size = 60.0F, .rings = 2U}, .breaking = {0.05F, 0.4F}, .drift = {0.7F, -0.3F}, .half_life = 0.25F}};
-    std::unique_ptr<simulation_foams, std::constant_wrapper<simulation_foams_destroy>> foams;
-    done(simulation_foams_create, world.held.get(), &scene, 64U, std::out_ptr(foams));
+    const auto foams = world.create<simulation_foams, simulation_foams_destroy>(simulation_foams_create, &scene, 64U);
     const auto age_at = [&](double time) {
         world.reach(time);
-        const auto frame = world.frame();
-        simulation_foam_planes planes{};
-        done(simulation_foams_planes_read, foams.get(), frame.get(), &planes);
-        return read(planes.age);
+        const auto shown = world.frame();
+        return read(World::read_at<simulation_foam_planes>(simulation_foams_planes_read, foams, *shown).age);
     };
     const auto covered = [](const std::vector<std::array<float, 4>>& ages) static {
-        const auto share = [](const auto& age) static { return double{effect_water_foam_share(static_cast<std::uint32_t>(age[0]))}; };
-        return std::ranges::fold_left(ages | std::views::transform(share), 0.0, std::plus{});
+        return summed(ages | std::views::transform([](const auto& age) static { return double{effect_water_foam_share(static_cast<std::uint32_t>(age[0]))}; }));
     };
     std::ranges::for_each(std::views::indices(24U), [&](std::uint32_t hop) { world.reach(hop / 6.0); });
     const auto played = age_at(4.0);

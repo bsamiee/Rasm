@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/textures.h"
 #include "optics.h"
 #endif
 
@@ -132,7 +133,8 @@ struct Tabulated_phase {
     auto operator()(const float cosine) const -> float3 {
         const float at = metal::acos(metal::clamp(cosine, -1.0F, 1.0F)) * M_1_PI_F * float(table.get_width() - 1U);
         const uint first = metal::min(uint(at), table.get_width() - 2U);
-        return metal::mix(table.read(uint2(first, 0U)).rgb, table.read(uint2(first + 1U, 0U)).rgb, at - float(first));
+        const auto [low, high] = clamped_pair<2, 1>(table, int2(int(first), 0));
+        return metal::mix(low.rgb, high.rgb, at - float(first));
     }
 
     auto asymmetry() const -> float3 { return table.read(uint2(0U, 1U)).rgb; }
@@ -140,21 +142,22 @@ struct Tabulated_phase {
     auto cosine(const float draw) const -> float {
         const uint last = table.get_width() - 1U;
         const uint next = metal::clamp(partition_point(0U, last, [&](const uint index) { return table.read(uint2(index, 0U)).a < draw; }), 1U, last);
-        const float2 bounds(table.read(uint2(next - 1U, 0U)).a, table.read(uint2(next, 0U)).a);
-        return metal::mix(metal::cospi(float(next - 1U) / float(last)), metal::cospi(float(next) / float(last)), metal::saturate(safe_div(draw - bounds.x, bounds.y - bounds.x)));
+        const auto [low, high] = clamped_pair<2, 1>(table, int2(int(next - 1U), 0));
+        return metal::mix(metal::cospi(float(next - 1U) / float(last)), metal::cospi(float(next) / float(last)), metal::saturate(safe_div(draw - low.a, high.a - low.a)));
     }
 };
 
 static inline auto droplet_phase(const float diameter) -> shading_medium_phase {
     const float d = diameter * 1e6F;
-    const float log_d = metal::log(d);
     const auto molecular = [&] { return float4(13.8F * d * d, 1.1456F * d * metal::sin(9.29044F * d), 250.0F, 0.252977F - 312.983F * metal::powr(d, 4.3F)); };
     const auto aerosol = [&] {
+        const float log_d = metal::log(d);
         const float turn = (log_d - 0.238604F) * (log_d + 1.00667F) / (0.507522F - 0.15677F * log_d);
         const float lean = 1.19692F * metal::cos(turn) + 1.37932F * log_d + 0.0625835F;
         return float4(0.862F - 0.143F * log_d * log_d, 0.379685F * metal::cos(lean) + 0.344213F, 250.0F, 0.146209F * metal::cos(3.38707F * log_d + 2.11193F) + 0.316072F + 0.0778917F * log_d);
     };
     const auto mist = [&] {
+        const float log_d = metal::log(d);
         const float double_log = metal::log(log_d);
         return float4(0.0604931F * double_log + 0.940256F,
             0.500411F - 0.081287F / (metal::tan(log_d) - 2.0F * log_d + 1.27551F),
@@ -189,19 +192,20 @@ struct Sheet {
     static auto clear(const float3 face, const float3 passed) -> Sheet {
         const float3 entering = 1.0F - face;
         const float3 returned = face * passed;
-        const float3 remaining = entering + face * (1.0F - passed);
-        const float3 transmitted = entering * passed * safe_div(entering, remaining) / (1.0F + returned);
+        const float3 transmitted = entering * passed * safe_div(entering, entering + face * (1.0F - passed)) / (1.0F + returned);
         return {metal::fma(transmitted, returned, face), transmitted};
     }
 
     static auto leaf(const float asymmetry) -> Sheet { return {float3(0.5F * (1.0F - asymmetry)), float3(0.5F * (1.0F + asymmetry))}; }
 
-    MEANING("What matter sends back and lets through once a face on both its sides keeps that share in, by its light alike on both and against each other. A share below 0 takes the faces off") auto
-    faced(const float share) const -> Sheet {
+    MEANING("What matter sends back and lets through once a face on both its sides keeps that share in, by its light alike on both and against each other, leaving out a direct beam. A share below 0 "
+            "takes the faces off") auto
+    faced(const float share, const float3 straight = float3(0.0F)) const -> Sheet {
         const float farthest = 1.0F / (2.0F * metal::min(share, 0.0F) - 1.0F);
-        const auto leaving = [&](const float3 inside) { return (1.0F - share) * inside / (1.0F - share * inside); };
-        const float3 alike = leaving(reflected + transmitted);
-        const float3 against = leaving(metal::max(reflected - transmitted, farthest));
+        const float3 turned = transmitted - straight;
+        const auto leaving = [&](const float3 inside, const float3 layer) { return (1.0F - share) * safe_div(inside, 1.0F - straight) / (1.0F - share * layer); };
+        const float3 alike = leaving(reflected + turned, reflected + transmitted);
+        const float3 against = leaving(metal::max(reflected - turned, farthest), metal::max(reflected - transmitted, farthest));
         return {0.5F * (alike + against), 0.5F * (alike - against)};
     }
 };
@@ -281,12 +285,7 @@ struct Medium {
         };
         const auto often = [&] {
             const Sheet whole = reduced(asymmetry).sheet(thickness);
-            const metal::vec<float, N> straight = metal::min(metal::exp(-slant * met), whole.transmitted);
-            const metal::vec<float, N> turned = whole.transmitted - straight;
-            const auto sent = [&](const metal::vec<float, N> inside, const metal::vec<float, N> layer) { return leaving * safe_div(inside, 1.0F - straight) / (1.0F - kept * layer); };
-            const metal::vec<float, N> alike = sent(whole.reflected + turned, whole.reflected + whole.transmitted);
-            const metal::vec<float, N> against = sent(whole.reflected - turned, whole.reflected - whole.transmitted);
-            return Sheet{0.5F * (alike + against), 0.5F * (alike - against)};
+            return whole.faced(kept, metal::min(metal::exp(-slant * met), whole.transmitted));
         };
         const metal::vec<float, N> single = metal::exp(-0.9F * metal::powr(turning, 0.65F) * scattering * span);
         return once() * single + often() * (1.0F - single);
@@ -372,10 +371,8 @@ static inline auto medium_of(const float3 color, const float3 transmitted, const
 static inline auto medium_of(const shading_medium_settings medium) -> Medium<> {
     const auto read = [&]() -> Medium<> {
         switch (medium.code) {
-        case shading_medium_form_tint: {
-            const shading_medium_tint tint = medium.tint;
-            return medium_of(-metal::log(metal::clamp(float3(tint.color), FLT_MIN, 1.0F)) / metal::max(tint.depth, FLT_EPSILON), float3(tint.albedo));
-        }
+        case shading_medium_form_tint:
+            return medium_of(-metal::log(metal::clamp(float3(medium.tint.color), FLT_MIN, 1.0F)) / metal::max(medium.tint.depth, FLT_EPSILON), float3(medium.tint.albedo));
         case shading_medium_form_free_path:
             return medium_of(1.0F / metal::max(float3(medium.free_path.length), FLT_EPSILON), float3(medium.free_path.albedo));
         case shading_medium_form_droplets: {
@@ -385,20 +382,15 @@ static inline auto medium_of(const shading_medium_settings medium) -> Medium<> {
             const float3 half_sine = metal::sin(0.5F * shift) / shift;
             const float3 shallow = shift * shift * (0.5F - shift * shift / 36.0F);
             const float3 efficiency = metal::select(2.0F - 4.0F * metal::sin(shift) / shift + 8.0F * half_sine * half_sine, shallow, shift < 0.1F);
-            const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * efficiency;
-            return {fraction * float3(drops.liquid_absorption), scattering};
+            return {fraction * float3(drops.liquid_absorption), (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * efficiency};
         }
-        case shading_medium_form_smoke: {
-            constexpr float measured = 0.55F;
-            const shading_medium_smoke smoke = medium.smoke;
-            return medium_of(smoke.extinction * metal::powr(measured / rgb_wavelengths, float3(smoke.exponent)), float3(smoke.albedo));
-        }
+        case shading_medium_form_smoke:
+            return medium_of(medium.smoke.extinction * metal::powr(photopic_wavelength / rgb_wavelengths, float3(medium.smoke.exponent)), float3(medium.smoke.albedo));
         case shading_medium_form_coefficients:
             return {float3(medium.coefficients.absorption), float3(medium.coefficients.scattering)};
         }
     };
-    const Medium held = read();
-    return {held.absorption, held.scattering, float3(medium.emission)};
+    return with<&Medium<>::emission>(read(), float3(medium.emission));
 }
 
 static inline auto phase_of(const shading_medium_settings parameters) -> shading_medium_phase {

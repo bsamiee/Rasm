@@ -87,8 +87,6 @@ extern "C" auto effect_star_field_fits(const effect_star_field* field, std::uint
         data::outcomes::borrowed(refusal));
 }
 
-extern "C" auto effect_star_field_plan(const effect_star_field_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(effect_star_field, effect_star_field_scene, scene)
 
 }

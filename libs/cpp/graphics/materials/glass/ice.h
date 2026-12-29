@@ -117,6 +117,8 @@ static inline auto grown_past(const Surface_state& held, const float3 along) -> 
         const auto strayed = [&](const uint lane) {
             return raggedness > 0.0F && seen > 0.0F ? rough(at, 0.7F * diameter, brownian, branch(field, lane + 1U)) * (raggedness / farthest_deviation) : Dual<2>();
         };
+        const Dual<2> major = at.along(heading);
+        const Dual<2> minor = at.along(across);
         const Dual<2> strays[lanes / 2U]{strayed(0U), strayed(1U)};
 
         const auto train = [&](const uint place, const Embedded_body before) {
@@ -130,32 +132,27 @@ static inline auto grown_past(const Surface_state& held, const float3 along) -> 
                 const float radius = 0.5F * diameter * metal::exp2(spread * (2.0F * draw.y - 1.0F));
                 const float3 middle = frame * float3(seep + drift * (2.0F * draw.zw - 1.0F), caught - front);
                 const float below = metal::dot(middle, pole);
-                const auto offset = [&](const float3 side) { return with<&Dual<2>::value>(at.along(side), -metal::dot(middle, side)); };
-                const auto rim_of = [&] {
-                    const uint lane = (words.z + layer) % lanes;
-                    return length(offset(heading) / (radius * across_view), offset(across) / radius) + strays[lane / 2U] * (lane % 2U == 0U ? 1.0F : -1.0F);
-                };
                 const auto lit = [&] {
-                    const Dual<2> rim = rim_of();
+                    const uint lane = (words.z + layer) % lanes;
+                    const float2 offset = -middle * metal::float2x3(heading, across);
+                    const Dual<2> rim =
+                        length(with<&Dual<2>::value>(major, offset.x) / (radius * across_view), with<&Dual<2>::value>(minor, offset.y) / radius) + strays[lane / 2U] * (lane % 2U == 0U ? 1.0F : -1.0F);
                     const float chord = 2.0F * radius * drawn_out / across_view * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
                     return found.clouded(float3(1.0F), metal::mix(wall.turned(rim), shape_coverage(rim - 1.0F).value, frosting), below, chord);
                 };
                 return below > 0.0F && below < body ? lit() : found;
             });
         };
-        const Embedded_body drawn = seen > 0.0F ? fold(Steps<visits>(window.count()), Embedded_body{}, train) : Embedded_body{};
-
-        const float octaves = 2.0F * M_LN2_F * spread;
-        const float widened = octaves > 0.0F ? metal::sinh(octaves) / octaves : 1.0F;
-        const float span = deepest - shallowest;
-        const float passed = float(layers) * metal::min(safe_div(body, span, float(INFINITY)), 1.0F / metal::max(metal::abs(way.z), FLT_EPSILON));
-        const float ratio = diameter / spacing;
-        const float filled = -expm1(-M_PI_4_F * passed * across_view * ratio * ratio * widened);
-        const float middle = metal::clamp((0.5F * (shallowest + deepest) - front) / metal::max(way.z, level), 0.0F, 0.5F * body);
-        return Embedded_body{}
-            .over(drawn, seen)
-            .clouded(float3(1.0F), (1.0F - seen) * filled * metal::mix(wall.turned(), 1.0F, frosting), middle)
-            .seen_in(held, uint(material_solid_constituent_inclusion));
+        const Embedded_body near = seen > 0.0F ? Embedded_body{}.over(fold(Steps<visits>(window.count()), Embedded_body{}, train), seen) : Embedded_body{};
+        const auto distant = [&] {
+            const float octaves = 2.0F * M_LN2_F * spread;
+            const float passed = float(layers) * metal::min(safe_div(body, deepest - shallowest, float(INFINITY)), 1.0F / metal::max(metal::abs(way.z), FLT_EPSILON));
+            const float ratio = diameter / spacing;
+            const float filled = -expm1(-M_PI_4_F * passed * across_view * ratio * ratio * safe_div(metal::sinh(octaves), octaves, 1.0F));
+            const float middle = metal::clamp((0.5F * (shallowest + deepest) - front) / metal::max(way.z, level), 0.0F, 0.5F * body);
+            return near.clouded(float3(1.0F), (1.0F - seen) * filled * metal::mix(wall.turned(), 1.0F, frosting), middle);
+        };
+        return (seen < 1.0F ? distant() : near).seen_in(held, uint(material_solid_constituent_inclusion));
     };
     return layers > 0U && metal::min3(spacing, diameter, body) > 0.0F ? risen() : held;
 }
@@ -166,9 +163,9 @@ static inline auto grown_past(const Surface_state& held, const float3 along) -> 
         const Surface_location at = held.stock;
         const float3 way = growth()[0];
         const Dual<2> passed = one_way > 0U ? grown_past(held, way) : -held.edge;
-        const float2 inward = one_way > 0U ? safe_normalize(way.xy) : -planar_normal(at, held.edge);
         const float window = smootherstep(from, metal::mix(from, to, eased), passed.value) * (1.0F - smootherstep(metal::mix(to, from, eased), to, passed.value));
         const auto drawn = [&]() __attribute__((always_inline)) {
+            const float2 inward = one_way > 0U ? safe_normalize(way.xy) : -planar_normal(at, held.edge);
             const Strand_guide path{passed, plane_axis(at, float2(-inward.y, inward.x)), false};
             const float share = window * frosting * strands.sampled(path).coverage();
             return Embedded_body{}.clouded(float3(1.0F), share, metal::min(from, held.surface.thickness)).seen_in(held, uint(material_solid_constituent_inclusion));

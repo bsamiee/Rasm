@@ -89,7 +89,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Signed-distance primitives agree wi
             {primitive(shading_distance_field_capsule, {0, 0, 0, 0}, {2, 1, 0, 0}), {0, 3}, {1, 4}}});
     const auto instructions = std::ranges::to<std::vector<field_instruction>>(cases | std::views::elements<0>);
     const auto points = std::ranges::to<std::vector<std::array<float, 2>>>(cases | std::views::elements<1>);
-    const auto actual = probe<std::array<float, 2>>("primitive_probe", cases.size(), instructions, points);
+    const auto actual = probe<std::array<float, 2>>("primitive_probe", instructions, points);
     std::ranges::for_each(std::views::zip(cases, actual), [](const auto& entry) static {
         const auto [geometry, got] = entry;
         const auto [instruction, point, expected] = geometry;
@@ -104,7 +104,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Smoothed field boundaries minimize 
     const auto fields = rows | std::views::transform([](const auto& row) static { return std::array{row[0], 2.0F, row[1], 4.0F}; }) | std::ranges::to<std::vector>();
     const auto amounts = rows | std::views::elements<2> | std::ranges::to<std::vector<float>>();
     constexpr std::array steps{shading_distance_field_inverted, shading_distance_field_union, shading_distance_field_difference, shading_distance_field_intersection, shading_distance_field_morph};
-    const auto actual = probe<std::array<float, 2>, steps>("csg_probe", fields.size(), fields, amounts);
+    const auto actual = probe<std::array<float, 2>, steps>("csg_probe", fields, amounts);
     std::ranges::for_each(actual.zip(rows), [](const auto& observation) static {
         const auto& [row, inverted, joined, difference, intersection, morph] = observation;
         const auto [first, second, weight] = row;
@@ -126,7 +126,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Smoothed field boundaries minimize 
 TEST_CASE_METHOD(graphics::shading::Probes, "A morph from an empty field reaches a finite surface only at the final endpoint", "[gpu][shading][fields]") {
     constexpr std::array field{inf, 0.0F, -1.0F, 2.0F};
     constexpr std::array amounts{0.0F, 0.5F, 1.0F};
-    const auto results = probe<std::array<float, 2>, std::array{shading_distance_field_morph}>("csg_probe", amounts.size(), std::array{field, field, field}, amounts);
+    const auto results = probe<std::array<float, 2>, std::array{shading_distance_field_morph}>("csg_probe", std::array{field, field, field}, amounts);
     std::ranges::for_each(std::views::zip(amounts, results), [](const auto& row) static {
         const auto [amount, result] = row;
         CAPTURE(amount);
@@ -144,11 +144,10 @@ TEST_CASE_METHOD(graphics::shading::Probes, "At full stack depth every translate
     });
     const auto records = std::views::concat(leaves, std::views::repeat(record(primitive(shading_distance_field_union)), depth - 1)) | std::ranges::to<std::vector>();
     const std::array program{field_program{.count = static_cast<std::uint32_t>(records.size()), .depth = depth}};
-    const auto points = std::views::iota(-subdivisions, (depth - 1) * spacing * subdivisions / stretch + subdivisions + 1)
-                        | std::views::transform([](int x) static { return std::views::iota(-2, 3) | std::views::transform([x](int y) { return std::array{float(x) / subdivisions, float(y)}; }); })
-                        | std::views::join
-                        | std::ranges::to<std::vector>();
-    const auto actual = probe<std::array<float, 3>>("field_vm_probe", points.size(), records, program, points);
+    const auto points = graphics::shading::crossed([](int x, int y) static { return std::array{float(x) / subdivisions, float(y)}; },
+        std::views::iota(-subdivisions, (depth - 1) * spacing * subdivisions / stretch + subdivisions + 1),
+        std::views::iota(-2, 3));
+    const auto actual = probe<std::array<float, 3>>("field_vm_probe", points, records, program);
     std::ranges::for_each(std::views::zip(points, actual), [](const auto& entry) static {
         const auto [point, got] = entry;
         const float x = stretch * point[0];
@@ -179,7 +178,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "The way along an outline measures i
     const auto points = outline | std::views::take(steps) | std::views::stride(stride) | std::views::transform([](const auto& point) static {
         return std::array{float(point[0]), -float(point[1])};
     }) | std::ranges::to<std::vector>();
-    const auto actual = probe<std::array<float, 4>>("outline_probe", points.size(), std::array{rectangle}, points);
+    const auto actual = probe<std::array<float, 4>>("outline_probe", points, rectangle);
     std::ranges::for_each(std::views::zip(points, passed | std::views::stride(stride), actual), [](const auto& entry) static {
         const auto& [point, expected, got] = entry;
         CAPTURE(point);
@@ -190,17 +189,15 @@ TEST_CASE_METHOD(graphics::shading::Probes, "The way along an outline measures i
 TEST_CASE_METHOD(graphics::shading::Probes, "The distance after a join counts from the outline it draws", "[gpu][shading][fields]") {
     constexpr std::array steps{5.36F, 4.86F};
     constexpr std::array away{0.0F, 1000.0F, 1.0F, 0.0F};
-    const auto discs = steps
-                       | std::views::transform([away](float up) { return std::array{std::array{9.0F, up, 8.0F, 0.0F}, std::array{-9.0F, up, 8.0F, 1.0F}, away}; })
-                       | std::views::join
-                       | std::ranges::to<std::vector>();
-    const auto joined = probe<std::array<float, 2>>("join_probe", steps.size(), discs, std::array{12.0F});
+    const auto discs =
+        steps | std::views::transform([away](float up) { return std::array{std::array{9.0F, up, 8.0F, 0.0F}, std::array{-9.0F, up, 8.0F, 1.0F}, away}; }) | std::ranges::to<std::vector>();
+    const auto joined = probe<std::array<float, 2>>("join_probe", discs, std::array{12.0F});
     CHECK_THAT(double(joined[0][0] - joined[1][0]), WithinAbs(double(steps[0] - steps[1]), 0.08));
 }
 
 TEST_CASE_METHOD(graphics::shading::Probes, "Outlines that run together stay where they are when they join", "[gpu][shading][fields]") {
     constexpr std::array disc{3.0F, 4.0F, 2.0F, 0.5F};
-    const auto joined = probe<std::array<float, 2>>("join_probe", 1, std::array{disc, disc, disc}, std::array{8.0F});
+    const auto joined = probe<std::array<float, 2>>("join_probe", std::views::single(std::array{disc, disc, disc}), std::array{8.0F});
     CHECK_THAT(joined.front(), Catch::Matchers::RangeEquals(std::array{3.0F, 0.5F}, test::Tolerance{1e-5}));
 }
 
@@ -218,7 +215,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A repeat inside a repeat stands in 
     const std::array program{field_program{.count = static_cast<std::uint32_t>(records.size()), .depth = 2}};
     constexpr std::array<std::array<float, 2>, 5> points{{{5, 0}, {0, 5}, {20, 25}, {40, 20}, {-23.5F, 0}}};
     constexpr std::array distances{-1.0, -1.0, -1.0, -2.0, 0.5};
-    const auto actual = probe<std::array<float, 3>>("field_vm_probe", points.size(), records, program, points);
+    const auto actual = probe<std::array<float, 3>>("field_vm_probe", points, records, program);
     std::ranges::for_each(std::views::zip(points, distances, actual), [](const auto& entry) static {
         const auto& [point, distance, got] = entry;
         CAPTURE(point);
@@ -233,7 +230,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A cut thinner than a pixel takes aw
     };
     const std::array program{field_program{.count = static_cast<std::uint32_t>(records.size()), .depth = 2}};
     constexpr std::array<std::array<float, 2>, 3> points{{{0, 0}, {0.25F, 0}, {3, 0}}};
-    const auto actual = probe<std::array<float, 3>>("field_vm_probe", points.size(), records, program, points);
+    const auto actual = probe<std::array<float, 3>>("field_vm_probe", points, records, program);
     CHECK_THAT(double(actual[0][2]), WithinAbs(1.0 - (2.0 * double{half_width}), 1e-4));
     CHECK_THAT(double(actual[1][2]), WithinAbs(1.0 - (2.0 * double{half_width}), 1e-4));
     CHECK_THAT(double(actual[2][2]), WithinAbs(1.0, 1e-4));
@@ -243,7 +240,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A limb traced into a picture covers
     constexpr float limb = 3.0F;
     const std::array steps{primitive(shading_distance_field_box, {0.4F, 0.4F, 0, 0}), primitive(shading_distance_field_picture, {0.5F, 0.5F, 0, 0}), primitive(shading_distance_field_difference)};
     constexpr std::array<std::array<float, 2>, 10> rows{{{0.25F, 1}, {1, 2}, {1.5F, 2}, {0.25F, 6}, {0.25F, 12}, {0.25F, 24}, {4, 1}, {4, 6}, {4, 12}, {4, 24}}};
-    const auto actual = probe<std::array<float, 2>>("traced_probe", rows.size(), steps, rows, std::array{limb});
+    const auto actual = probe<std::array<float, 2>>("traced_probe", rows, steps, std::array{limb});
     std::ranges::for_each(std::views::zip(rows, actual), [](const auto& entry) static {
         const auto& [row, got] = entry;
         const auto [place, pixel] = row;
@@ -265,7 +262,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A figure smaller than a pixel lays 
         std::tuple{shading_figure_cross, 0.2F, 1.44},
         std::tuple{shading_figure_ring, 0.2F, 0.36 * std::numbers::pi});
     CAPTURE(size, kind);
-    const auto covered = probe<float>("figure_probe", points.size(), std::array{shading_figure_input{.extent = size, .band = band, .kind = kind}}, points);
+    const auto covered = probe<float>("figure_probe", points, std::array{shading_figure_input{.extent = size, .band = band, .kind = kind}});
     const double ink = std::ranges::fold_left(covered, 0.0, std::plus{}) * double{step} * double{step};
     CHECK_THAT(ink, Catch::Matchers::WithinRel(double{size} * double{size} * share, 0.05));
 }

@@ -183,7 +183,7 @@ inline auto material_lifts::laid(const Surface_location& at, const Pattern_perio
         const Lift lift = laid(held.site, held.period);
         const Dual<2> gap = min(lift.below, lift.above);
         const Dual<2> seen = lift.visibility(held.site);
-        const Dual<2> width = max(2.0F * seam, length(gradient(gap.without_unresolved_variance())));
+        const Dual<2> width = max(2.0F * seam, gap.resolved_span());
         const Dual<2> groove = seam > 0.0F ? exp(-max(gap, 0.0F) / width) * -seam : Dual<2>();
         const auto creased = [&]() __attribute__((always_inline)) {
             const Dual<2> left = saturate(1.0F - max(held.surroundings.worn, 0.0F) / (farthest_deviation * folds.amplitude));

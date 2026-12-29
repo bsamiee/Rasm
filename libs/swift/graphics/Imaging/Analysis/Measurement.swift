@@ -88,8 +88,8 @@ internal import simd
                 .patches: asked.patches.map { patches in SIMD2(Int(patches.columns), Int(patches.rows)) }
             ]
             tables = try sizes.compactMapValues(\.self).mapValues { size throws(RenderingError) in try device.texture(width: size.x, height: size.y, storage: .shared) }
-            let bins = asked.scopes.map(\.bins).reduce(0, +)
-            tallies = bins == 0 ? nil : try device.buffer(copying: [UInt32](repeating: 0, count: bins).span)
+            let bins = asked.scopes.lazy.map(\.bins).reduce(0, +)
+            tallies = bins == 0 ? nil : try device.buffer(of: UInt32.self, count: bins, options: .storageModeShared)
         }
 
         var resources: [imaging_measurement_role: Pass.Plan.Resource] {
@@ -144,7 +144,16 @@ internal import simd
         var asking = self
         asking.isSingleColumn = false
         let held = try frames.map { _ throws(RenderingError) in try Held(asking, on: renderer.device) }
-        _ = try await renderer.run(zip(frames, held).map { frame, held in .plan(asking.plan(of: frame.picture, reading: frame.reading, writing: held.resources, stream: stream)) })
+        let passes = try zip(frames, held).map { frame, result throws(RenderingError) -> [Pass] in
+            let pass = Pass.plan(asking.plan(of: frame.picture, reading: frame.reading, writing: result.resources, stream: stream))
+            return switch (frame.reading[.tallies], result.tallies) {
+            case (nil, _), (_, nil): [pass]
+            case (.buffer(let source, let offset, _, _)?, let target?): [pass, .copy(from: source, to: target, size: target.length, sourceOffset: offset)]
+            case (.bytes(let bytes, _, _)?, let target?): [pass, .copy(from: try renderer.device.buffer(copying: bytes.span), to: target, size: target.length)]
+            case (.texture?, _), (.expected?, _): throw .unmet(.requiredInput)
+            }
+        }
+        _ = try await renderer.run(Array(passes.joined()))
         return held.map { held in Answers(held, to: asking) }
     }
 

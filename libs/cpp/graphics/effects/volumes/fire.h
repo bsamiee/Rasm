@@ -131,7 +131,7 @@ static inline auto sheet_crossed(const float2 depths) -> float {
     return metal::abs(apart) > level ? (passed.y - passed.x) / apart : 1.0F - middle * middle;
 }
 
-static inline auto burning_sheet(const thread effect_flame& flame, const float3 from, const float3 to, const float span, const float air) -> Burning_sheet {
+[[gnu::always_inline]] static inline auto burning_sheet(const thread effect_flame& flame, const float3 from, const float3 to, const float span, const float air) -> Burning_sheet {
     const float radius = 0.5F * flame.width;
     const auto risen = [&](const float3 at) { return at.y / flame.height; };
     const auto swing = [&](const float rise) { return flame.turbulence * (effect_flame_root_swing + metal::saturate(rise)); };
@@ -148,18 +148,27 @@ static inline auto burning_sheet(const thread effect_flame& flame, const float3 
         const float beside = metal::max(metal::length(aside(at)) - carried(rise), 0.0F) / radius;
         return still(rise) - beside * beside + swing(rise) > -effect_flame_sheet_reach * sheet;
     };
-    const auto burned = [&] {
+    const auto burned = [&]() __attribute__((always_inline)) {
         const uint field = seeded(flame.seed);
         const auto folds = perlin_noise(branch(field, 0U), flame.octaves);
-        const auto wind = perlin_noise(branch(field, 1U));
-        const auto fuel = [&](const float3 at) __attribute__((always_inline)) {
+        const uint wind = branch(field, 1U);
+        const float turn = flame.churn * flame.fold;
+        const auto fuel = [&](const float3 at) __attribute__((noinline)) {
             const float rise = risen(at);
             const float2 across = aside(at);
-            const float3 raised(across.x, (at.y - flame.climb) / flame.stretch, across.y);
-            const float2 eddy = wind.vector(carried(rise))(float4(raised, flame.churn * flame.fold) / flame.width, span / flame.width).value().xz;
-            const float2 moved = across + eddy;
-            const float folded = folds(float4(moved.x, raised.y, moved.y, flame.churn * flame.fold) / flame.fold, span / flame.fold).value;
-            return still(rise) - metal::length_squared(moved / radius) + swing(rise) * folded;
+            const float height = (at.y - flame.climb) / flame.stretch;
+            const float travel = carried(rise);
+            const auto blown = [&] {
+                const float4 point = float4(across.x, height, across.y, turn) / flame.width;
+                const auto place = placed(point, span / flame.width);
+                constexpr auto fitted = Lattice_kernel::over(decltype(place)::rank);
+                const float retained = place.faded({0.0F, 1.0F, fitted.width, fitted.falloff}).retained.value;
+                const auto lane = [&](const uint axis) { return gradient_noise(point, place.branched(axis).branched(wind).stream); };
+                return retained > 0.0F ? retained * float2(lane(0U), lane(2U)) * (1.0F / noise_reach) * travel : float2(0.0F);
+            };
+            const float2 moved = travel != 0.0F ? across + blown() : across;
+            const auto folded = [&] { return folds(float4(moved.x, height, moved.y, turn) / flame.fold, span / flame.fold).value; };
+            return still(rise) - metal::length_squared(moved / radius) + (flame.turbulence != 0.0F ? swing(rise) * folded() : 0.0F);
         };
         const float2 fuels = float2(fuel(from), fuel(to)) / sheet;
         const auto level = [&](const float spread) { return 1.0F + metal::precise::tanh(metal::clamp((still(middle) + swing(middle)) / spread, -effect_flame_sheet_spent, effect_flame_sheet_spent)); };

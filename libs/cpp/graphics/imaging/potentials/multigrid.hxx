@@ -4,7 +4,6 @@
 #include "data/parameters/vectors.h"
 #ifndef __METAL_VERSION__
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -21,7 +20,7 @@ extern "C" {
 
 enum { multigrid_bottom_cells = 1024, multigrid_bottom_lanes = 512, multigrid_most_sweeps = 64, multigrid_tile = 16 };
 
-typedef enum multigrid_constant : uint32_t { multigrid_constant_blank, multigrid_constant_corrected } multigrid_constant;
+enum : uint32_t { multigrid_constant_blank, multigrid_constant_corrected, multigrid_constant_curvature };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,30 +53,26 @@ namespace graphics::imaging {
 
 class Multigrid {
 public:
+    struct Equation {
+        scheduling::Resource solution;
+        scheduling::Resource source;
+    };
+
     struct Level {
         std::array<std::uint32_t, 3> cells{};
         scheduling_resource_kind kind{};
         scheduling::Resource faces{};
         scheduling::Resource drains{};
         scheduling_format format{scheduling_format_r32_float};
-    };
-
-    struct Equation {
-        scheduling::Resource solution;
-        scheduling::Resource source;
+        Equation correction{};
     };
 
     Multigrid(scheduling::Plan& plan, const multigrid_box& box, const Level& finest, float reach = std::numeric_limits<float>::infinity());
 
-    auto solve(scheduling::Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void;
-    auto steer(scheduling::Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void;
+    auto solve(scheduling::Plan& plan, const Equation& equation, std::uint32_t cycles, bool guessed = true) const -> void;
+    auto steer(scheduling::Plan& plan, const Equation& equation, std::uint32_t cycles, bool guessed = true) const -> void;
 
 private:
-    auto cycle(scheduling::Plan& plan, const Equation& equation, bool guessed, std::size_t level = 0U) const -> void;
-    auto sweep(scheduling::Plan& plan, const Level& fine, const Equation& equation, bool blank, scheduling::Resource corrected = {}) const -> void;
-    auto descend(scheduling::Plan& plan, const Equation& equation, bool guessed, std::size_t level) const -> void;
-    auto settle(scheduling::Plan& plan, const Equation& equation, bool guessed) const -> void;
-
     multigrid_box box_;
     std::vector<Level> levels_;
     bool local_{};

@@ -16,10 +16,9 @@ public sealed class PalettesAndGlyphsTests {
         PixelExtent extent = PixelExtent.Validated(8, 4).ThrowIfFail();
         Vector4 aubergine = new(0.25f, 0f, 0.75f, 1f);
         Vector4 ochre = new(0.75f, 0.5f, 0.125f, 1f);
-        Picture palette = TextureSamples.Pass([aubergine, ochre], PixelExtent.Validated(2, 1).ThrowIfFail()).Opaque;
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static sample =>
-            sample.X < sample.Y + 1 ? new(0.1875f, 0.0625f, 0.625f, 1f) : new(0.625f, 0.4375f, 0.25f, 1f));
-        Picture color = TextureSamples.Pass(pixels, extent).Opaque;
+        Picture palette = TextureSamples.Pass([aubergine, ochre]).Opaque;
+        Picture color = extent.Sampled(static sample =>
+            sample.X < sample.Y + 1 ? new(0.1875f, 0.0625f, 0.625f, 1f) : new(0.625f, 0.4375f, 0.25f, 1f)).Opaque;
         Picture mapped = new Picture.Quantized(color, new QuantizationScheme.Palettized(palette, Dither.Off, 1f));
 
         PixelFrame actual = await TestHost.Renderer.Rendered(mapped, extent).RunAsync(TestContext.Current.CancellationToken);
@@ -33,8 +32,8 @@ public sealed class PalettesAndGlyphsTests {
     [InlineData(130)]
     public async Task PaletteReductionUsesNoMoreSwatchesThanItsBudget(int swatches) {
         PixelExtent extent = PixelExtent.Validated(64, 16).ThrowIfFail();
-        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, sample =>
-            new(sample.X / (float)extent.Width, sample.Y / (float)extent.Height, (sample.X + sample.Y) / (float)(extent.Width + extent.Height), 1f)), extent).Opaque;
+        Picture source = extent.Sampled(sample =>
+            new(sample.X / (float)extent.Width, sample.Y / (float)extent.Height, (sample.X + sample.Y) / (float)(extent.Width + extent.Height), 1f)).Opaque;
         Picture reduced = new Picture.Quantized(source, new QuantizationScheme.Palettized(new PaletteClustering(swatches), Dither.Off, 1f));
 
         PixelFrame actual = await TestHost.Renderer.Rendered(reduced, extent).RunAsync(TestContext.Current.CancellationToken);

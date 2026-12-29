@@ -34,7 +34,7 @@ public struct GPUSubmission: Sendable {
     public let id: GPUCommitMetrics.ID
     public let retentions: SubmissionRetentions?
     private let result: Deferred<GPUCommitMetrics, RenderingError>
-    private var earlier: [GPUCommitMetrics] = []
+    private var earlier: [GPUCommitMetrics]?
 
     fileprivate init(id: GPUCommitMetrics.ID, retentions: SubmissionRetentions?, result: Deferred<GPUCommitMetrics, RenderingError>) {
         self.id = id
@@ -44,22 +44,24 @@ public struct GPUSubmission: Sendable {
 
     public func completion() async throws(RenderingError) -> GPUCommitMetrics {
         let last = try await result.value()
-        let commands = (earlier + [last]).sorted { left, right in left.gpuStartTime < right.gpuStartTime }
-        let start = commands[0].gpuStartTime
-        let (end, idleTime) = commands.reduce((start, CFTimeInterval.zero)) { held, command -> (CFTimeInterval, CFTimeInterval) in
-            (max(held.0, command.gpuEndTime), held.1 + max(0, command.gpuStartTime - held.0))
-        }
-        return GPUCommitMetrics(id: last.id, gpuStartTime: start, gpuEndTime: end, passTimings: commands.flatMap(\.passTimings), idleTime: idleTime)
+        return earlier.map { prior in
+            let commands = (prior + [last]).sorted { left, right in left.gpuStartTime < right.gpuStartTime }
+            let start = commands[0].gpuStartTime
+            let (end, idleTime) = commands.reduce((start, CFTimeInterval.zero)) { held, command -> (CFTimeInterval, CFTimeInterval) in
+                (max(held.0, command.gpuEndTime), held.1 + max(0, command.gpuStartTime - held.0))
+            }
+            return GPUCommitMetrics(id: last.id, gpuStartTime: start, gpuEndTime: end, passTimings: commands.flatMap(\.passTimings), idleTime: idleTime)
+        } ?? last
     }
 
     func following(_ commands: [GPUCommitMetrics]) -> Self {
         var submission = self
-        submission.earlier = commands
+        submission.earlier = commands.isEmpty ? nil : commands
         return submission
     }
 
     static func awaitSuccess(of producers: [Self]) async throws(RenderingError) {
-        _ = try await producers.concurrentMap(maxConcurrent: max(producers.count, 1)) { producer async throws(RenderingError) in try await producer.completion() }
+        _ = try await producers.concurrentMap(maxConcurrent: max(producers.count, 1)) { producer async throws(RenderingError) in _ = try await producer.result.value() }
     }
 }
 
@@ -242,6 +244,11 @@ public final class FrameRing: Sendable {
     private func submit(
         _ request: SubmissionRequest, in turn: inout QueueClock.Turn, on index: Int, with held: inout Recorder, _ encode: (inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> GPUSubmission {
+        let commands =
+            switch device.makeCommandBuffer() {
+            case let buffer?: buffer
+            case nil: throw RenderingError.unavailable(.commandBuffer(index))
+            }
         let options = MTL4CommandBufferOptions()
         options.logState = logState
         var tracker = held.tracker
@@ -251,9 +258,8 @@ public final class FrameRing: Sendable {
             case let available?: consume available
             case nil: throw .unavailable(.commandBuffer(index))
             }
-        slot.begin(label: request.label, options: options)
-        var graph = PassGraph(commandQueue: commandQueue, slot: slot, tracker: tracker, history: history, fence: fence, passLimit: passLimit)
-        let commands = graph.commandBuffer
+        slot.begin(commands, label: request.label, options: options)
+        var graph = PassGraph(commandQueue: commandQueue, commandBuffer: commands, slot: slot, tracker: tracker, history: history, fence: fence, passLimit: passLimit)
         let recorded = Result { () throws(RenderingError) in
             defer { commands.endCommandBuffer() }
             try encode(&graph)
@@ -285,7 +291,7 @@ public final class FrameRing: Sendable {
                 }
                 result.resolve(with: metrics)
             }, signal: { [signaling = request.signaling] in signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) } },
-            retire: { [self] in withExtendedLifetime((self, retentions, measurements)) { residency.release(resident) } })
+            retire: { [self] in withExtendedLifetime((self, commands, retentions, measurements)) { residency.release(resident) } })
         held.tracker = recordedTracker
         plans.mappings.values.forEach { texture, pages in pages.map(texture, on: commandQueue) }
         plans.commit(in: history)

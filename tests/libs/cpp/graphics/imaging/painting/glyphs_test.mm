@@ -31,8 +31,7 @@ template <std::regular_invocable<std::uint32_t, std::uint32_t> Light>
 auto printed(std::span<const std::uint32_t> characters, float text, float paper, Light light) -> std::vector<std::array<float, 4>> {
     constexpr std::uint32_t columns = 2U;
     const auto count = static_cast<std::uint32_t>(characters.size());
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{count * side, side};
+    return test::metal::with_stage(count * side, side, [&](const test::metal::Operation_stage& stage) {
         const auto sheet = stage.plane({.width = columns * side, .height = (count + 1U) / columns * side}, [&](std::uint32_t x, std::uint32_t y) {
             const auto number = (y / side * columns) + (x / side);
             return std::array{0.0F, 0.0F, 0.0F, number < count ? inked(characters[number], x % side, y % side) : 0.0F};
@@ -52,8 +51,8 @@ auto printed(std::span<const std::uint32_t> characters, float text, float paper,
             .areas = side
         };
         const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) { return gray(light(x, y)); });
-        return stage.picture(imaging_glyph_plan, page, imaging_glyph_role_shown, {{imaging_glyph_role_picture, picture}, {imaging_glyph_role_sheet, sheet}});
-    }
+        return stage.picture(imaging_glyph_plan, page, imaging_glyph_role_shown, {{.role = imaging_glyph_role_picture, .object = picture}, {.role = imaging_glyph_role_sheet, .object = sheet}});
+    });
 }
 
 }

@@ -45,8 +45,9 @@ MEANING("Surface at a place, every lane the tile leaves out as it was given") [[
     const device auto* const cells = reinterpret_cast<const device half*>(numbers + tile->lanes);
     const uint2 grid(tile->columns, tile->rows);
     const float2 at = metal::fract((place - float2(tile->origin)) / float2(tile->extent)) * float2(grid) + float2(grid) - 0.5F;
-    const uint2 low = uint2(at) % grid;
-    const uint2 high = (low + 1U) % grid;
+    const uint2 cell = uint2(at);
+    const uint2 low = metal::select(cell, cell - grid, cell >= grid);
+    const uint2 high = metal::select(low + 1U, uint2(0U), low + 1U == grid);
     const float2 share = metal::fract(at);
     const float2 rest = 1.0F - share;
     const uint4 corners = tile->lanes * (uint4(low.yy, high.yy) * grid.x + uint4(low.x, high.x, low.x, high.x));
@@ -54,8 +55,8 @@ MEANING("Surface at a place, every lane the tile leaves out as it was given") [[
     each(Steps<shading_surface_tile_lanes>(tile->lanes), [&](const uint lane) {
         const uint number = numbers[lane];
         const uint target = metal::min(number, uint(shading_surface_tile_lanes) - 1U);
-        const uint4 held = corners + lane;
-        values[target] = number == target ? metal::dot(weights, float4(half4(cells[held.x], cells[held.y], cells[held.z], cells[held.w]))) : values[target];
+        const auto read = [&](const uint corner) { return cells[corner + lane]; };
+        values[target] = number == target ? metal::dot(weights, float4(half4(read(corners.x), read(corners.y), read(corners.z), read(corners.w)))) : values[target];
     });
     return made;
 }

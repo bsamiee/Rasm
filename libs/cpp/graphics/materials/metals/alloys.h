@@ -73,11 +73,14 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
 
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/light/optics.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FILM]
+
+static inline auto oxidized_share(const Surface_state& held, const shading_surface_properties& surface, const float share = 1.0F) -> float {
+    return metal::max(held.oxide, share * (1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
+}
 
 [[gnu::always_inline]] inline auto material_tarnish::over(const Surface_state& held, const float relief) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
@@ -85,15 +88,11 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             constexpr float micrometer = 1.0e-6F;
             constexpr float thickest = 10.0F;
             constexpr float green = 0.55F;
-            const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
-            const float2 runoff(held.surroundings.runoff[0].value, held.surroundings.runoff[1].value);
-            const float damp = metal::saturate(held.moisture.value + held.deposit + safe_div(metal::length(runoff), size));
+            const float sheltered = metal::clamp(-safe_div(relief, rubbed), -1.0F, 1.0F);
+            const float damp = metal::saturate(held.moisture.value + held.deposit + safe_div(metal::length(float2(held.surroundings.runoff[0].value, held.surroundings.runoff[1].value)), size));
             const float exposure = surface_tone(held, size, -sheltered - damp, M_LN2_F * spread);
-            const auto wiped = [&] {
-                const Surface_location along = lay_axes(direction, stretch) * held.stock;
-                return rough(along, size / patch_distance, hurst, branch(seed, 3U), streak / patch_distance);
-            };
-            const Dual<2> tracks = streaking > 0.0F && size > 0.0F ? wiped() : Dual<2>();
+            const material_patches wiped{.size = size, .finest = streak, .hurst = hurst, .direction = direction, .stretch = stretch, .seed = branch(seed, 3U)};
+            const Dual<2> tracks = streaking > 0.0F && size > 0.0F ? wiped.level(held.stock) : Dual<2>();
             const float grown = thickness * growth.grown() * metal::exp2(sheltered) / exposure;
             const Dual<2> left = grown * uneven(tracks, streaking) - polish * (1.0F - sheltered);
             const Layer_section film = Layer_section::remaining(micrometer * min(left, thickest) - held.surroundings.worn);
@@ -107,8 +106,8 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             const float alike = metal::exp(-0.5F * phase * phase * (grain * grain + hidden));
             const auto whole = with<&shading_surface_properties::roughness, &shading_surface_properties::film_weight>(
                 oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F), oxidized.film_weight * (held.surface.film_weight > 0.0F ? 1.0F : alike));
-            const auto surface = film.area.value < 1.0F ? phase_mixed(held.surface, whole, film.area.value) : whole;
-            return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
+            const auto surface = phase_mixed(held.surface, whole, film.area.value);
+            return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, oxidized_share(held, surface));
         };
         return thickness > 0.0F ? filmed() : held;
     });

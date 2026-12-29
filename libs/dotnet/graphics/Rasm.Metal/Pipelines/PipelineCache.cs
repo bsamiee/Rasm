@@ -22,22 +22,17 @@ namespace Rasm.Metal.Pipelines;
 internal readonly record struct ProgramBinding(MTLBindingType Type, nuint Slot, int Element, bool Written, bool Used, bool Layered);
 
 internal sealed record ComputeProgram(IMTLComputePipelineState State, string Name, bool ReadsOrigin, Seq<ProgramBinding> Bindings) : IDisposable {
-    internal bool Writes(MTLBindingType type, nuint slot) => Bindings.Exists(binding => binding.Type == type && binding.Slot == slot && binding.Written);
+    internal int Required { get; } = Bindings.Filter(static binding => binding.Used).Count;
 
-    internal bool Layered(nuint slot) => Bindings.Exists(binding => binding.Type is MTLBindingType.Texture && binding.Slot == slot && binding.Layered);
+    internal Fin<Seq<(ProgramBinding Binding, TResource Held)>> Placed<TResource>(MTLBindingType type, Seq<TResource> written, Seq<TResource> read) {
+        return (Matched(written, writes: true), Matched(read, writes: false)).Apply(static (targets, sources) => (targets + sources).Strict()).As();
 
-    internal bool Bound(Seq<nuint> textures, Seq<nuint> buffers)
-        => Bindings.ForAll(binding => !binding.Used || (binding.Type is MTLBindingType.Texture ? textures : buffers).Exists(slot => slot == binding.Slot));
-
-    internal Fin<Seq<(nuint Slot, TResource Held)>> Placed<TResource>(MTLBindingType type, Seq<TResource> held, Option<bool> written = default) {
-        Seq<ProgramBinding> declared = Bindings.Filter(binding => binding.Type == type && written.ForAll(writes => writes == binding.Written)).Strict();
-        return Seq(declared, declared.Filter(static binding => binding.Used).Strict()).Find(slots => Taken(slots).Exists(count => count == held.Count))
-            .ToFin(Fault.Of(MetalReason.Mismatch, (Name, type, Stated: held.Count, Declared: declared.Count)))
-            .Map(slots => slots.Zip(held, static (binding, item) => (binding.Slot, item)).Strict());
-
-        static Seq<int> Taken(Seq<ProgramBinding> slots) {
-            int open = slots.Rev().TakeWhile(static binding => binding.Element > 0).Count;
-            return toSeq(Range(slots.Count - open, open + 1));
+        Fin<Seq<(ProgramBinding Binding, TResource Held)>> Matched(Seq<TResource> held, bool writes) {
+            Seq<ProgramBinding> declared = Bindings.Filter(binding => binding.Type == type && binding.Written == writes).Strict();
+            return Seq(declared, declared.Filter(static binding => binding.Used)).Find(slots =>
+                    held.Count <= slots.Count && held.Count >= slots.Count - slots.Rev().TakeWhile(static binding => binding.Element > 0).Count)
+                .ToFin(Fault.Of(MetalReason.Mismatch, (Name, type, Stated: held.Count, Declared: declared.Count)))
+                .Map(slots => slots.Zip(held, static (binding, item) => (binding, item)).Strict());
         }
     }
 
@@ -56,18 +51,16 @@ internal sealed record ComputeProgram(IMTLComputePipelineState State, string Nam
 
         static Seq<ProgramBinding> Slots(IMTLBinding binding) {
             using IMTLTextureBinding? texture = binding.Type is MTLBindingType.Texture ? Runtime.GetINativeObject<IMTLTextureBinding>(binding.Handle, owns: false) : null;
-            bool layered = texture?.TextureType is MTLTextureType.k2DArray;
+            ProgramBinding first = new(binding.Type, binding.Index, 0, binding.Access is not MTLBindingAccess.ReadOnly, binding.Used, texture?.TextureType is MTLTextureType.k2DArray);
             return toSeq(Range(0, int.Max(1, (int)(texture?.ArrayLength ?? 1))))
-                .Map(element => new ProgramBinding(binding.Type, binding.Index + (nuint)element, element, binding.Access is not MTLBindingAccess.ReadOnly, binding.Used, layered));
+                .Map(element => first with { Slot = first.Slot + (nuint)element, Element = element });
         }
     }
 
     public void Dispose() => State.Dispose();
 }
 
-internal readonly record struct ProgramKey(Assembly Library, string Entry, Seq<(int Index, uint Value)> Constants) {
-    internal static ProgramKey Of(KernelRecord record) => new(record.Library, record.Function, record.Constants);
-}
+internal readonly record struct ProgramKey(Assembly Library, string Entry, Seq<(int Index, uint Value)> Constants);
 
 internal readonly record struct RenderKey(PassAttachments Pass, string Vertex, ProgramKey Fragment, Option<MTLBlendFactor> Blend = default);
 
@@ -86,8 +79,8 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     // --- [PIPELINES]
 
-    internal Fin<Lifetime<ComputeProgram>> Kernel(ProgramKey program, bool compiles)
-        => Cached(_kernels, program, key => Compiled(key, (_, archive, function) => {
+    internal Fin<Lifetime<ComputeProgram>> Kernel(KernelRecord record, bool compiles)
+        => Cached(_kernels, new ProgramKey(record.Library, record.Function, record.Constants), key => Compiled(key, (_, archive, function) => {
             using MTL4PipelineOptions reflected = new() { ShaderReflection = MTL4ShaderReflection.BindingInfo };
             using MTL4ComputePipelineDescriptor descriptor = new() { Label = key.Entry, Options = reflected, ComputeFunctionDescriptor = function };
             return archive.Built(key.Library,
@@ -99,7 +92,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         => Cached(_draws, drawn, key => key.Pass.Metal4 ? DrawnByMetal4(key) : DrawnByMetal3(key), compiles);
 
     private Fin<IMTLRenderPipelineState> DrawnByMetal4(RenderKey key)
-        => Compiled(key.Fragment, (library, archive, fragment) => Specialized(library, key.Vertex, []).Bind(vertex => {
+        => Compiled(key.Fragment, (library, archive, fragment) => Specialized(library, key.Vertex, [], vertex => {
             using MTL4RenderPipelineDescriptor descriptor = new() {
                 Label = key.Fragment.Entry, VertexFunctionDescriptor = vertex, FragmentFunctionDescriptor = fragment, RasterSampleCount = key.Pass.Samples,
             };
@@ -149,20 +142,14 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [FUNCTIONS]
 
     private Fin<T> Compiled<T>(ProgramKey program, Func<IMTLLibrary, PipelineArchive, MTL4FunctionDescriptor, Fin<T>> compile)
-        => WithLibrary(program.Library, library =>
-            from archive in _archive.Value
-            from function in Specialized(library, program.Entry, program.Constants)
-            from compiled in compile(library, archive, function)
-            select compiled);
+        => WithLibrary(program.Library, library => _archive.Value.Bind(archive =>
+            Specialized(library, program.Entry, program.Constants, function => compile(library, archive, function))));
 
-    private static Fin<MTL4FunctionDescriptor> Specialized(IMTLLibrary library, string name, Seq<(int Index, uint Value)> constants)
-        => Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name)).Map<MTL4FunctionDescriptor>(function => {
-            using (function) {
-                MTL4LibraryFunctionDescriptor described = new() { Library = library, Name = name };
-                return function.FunctionConstants.Count is 0
-                    ? described
-                    : new MTL4SpecializedFunctionDescriptor { FunctionDescriptor = described, ConstantValues = Values(function, constants) };
-            }
+    private static Fin<T> Specialized<T>(IMTLLibrary library, string name, Seq<(int Index, uint Value)> constants, Func<MTL4FunctionDescriptor, Fin<T>> compile)
+        => WithConstants(library, name, constants, (_, values) => {
+            using MTL4LibraryFunctionDescriptor described = new() { Library = library, Name = name };
+            using MTL4SpecializedFunctionDescriptor? specialized = values is null ? null : new() { FunctionDescriptor = described, ConstantValues = values };
+            return compile((MTL4FunctionDescriptor?)specialized ?? described);
         });
 
     internal Fin<Option<Seq<scheduling_constant>>> Stitchable(KernelRecord record) {
@@ -184,13 +171,19 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             || (constant.Required ? Some(0u) : None))
             .Map(value => new scheduling_constant { index = constant.Index, type = (scheduling_constant_type)constant.Type, value = value })).Strict();
 
-    private static MTLFunctionConstantValues Values(IMTLFunction function, Seq<(int Index, uint Value)> constants) {
-        MTLFunctionConstantValues values = new();
+    private static Fin<T> WithConstants<T>(IMTLLibrary library, string name, Seq<(int Index, uint Value)> constants, Func<IMTLFunction, MTLFunctionConstantValues?, Fin<T>> compile) {
+        using IMTLFunction? function = library.CreateFunction(name);
+        if (function is null)
+            return Fault.Of(MetalReason.Missing, name);
+        if (function.FunctionConstants.Count is 0)
+            return compile(function, null);
+
+        using MTLFunctionConstantValues values = new();
         Supplied(Declared(function), constants).Iter(constant => {
             uint value = constant.value;
             values.SetConstantValue((nint)(&value), (MTLDataType)constant.type, constant.index);
         });
-        return values;
+        return compile(function, values);
     }
 
     // --- [LIBRARIES]
@@ -200,7 +193,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             from name in Optional(assembly.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, assembly))
             from stream in Optional(assembly.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
             from library in Loaded(stream, name)
-            from alike in Alike(assembly, toHashSet(library.FunctionNames))
+            from alike in Try.lift(Fin<Unit> () => Alike(assembly, toHashSet(library.FunctionNames))).Run().MapFail(error => fun(library.Dispose)().Return(error))
             select library).Bind(loaded => {
                 using Lifetime<IMTLLibrary> held = loaded;
                 return read(held.Value);
@@ -223,14 +216,12 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     }
 
     private Fin<T> WithFunction<T>(ProgramKey program, Func<IMTLFunction, Fin<T>> compile)
-        => WithLibrary(program.Library, library => Optional(library.CreateFunction(program.Entry)).ToFin(Fault.Of(MetalReason.Missing, program.Entry)).Bind(declared => {
-            using (declared)
-            using (MTLFunctionConstantValues values = Values(declared, program.Constants))
-                return Refused(library.CreateFunction(program.Entry, values, out NSError error), error, program.Entry).Bind(function => {
-                    using (function)
-                        return compile(function);
-                });
-        }));
+        => WithLibrary(program.Library, library => WithConstants(library, program.Entry, program.Constants, (declared, values) => values is null
+            ? compile(declared)
+            : Refused(library.CreateFunction(program.Entry, values, out NSError error), error, program.Entry).Bind(function => {
+                using (function)
+                    return compile(function);
+            })));
 
     internal static Fin<T> Refused<T>(T? made, NSError? error, object subject) where T : class
         => Optional(made).ToFin(Fault.Of(MetalReason.Refused, subject, inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed)))));
@@ -261,11 +252,14 @@ internal sealed class PipelineArchive(IMTLDevice device, IMTL4Compiler compiler,
         => Fault.Unless(device.SupportsFamily(MTLGpuFamily.Metal4), MetalReason.Missing, device.Name).Bind(_ => Try.lift(() => Opened(device, Folder())).Run());
 
     private static Fin<PipelineArchive> Opened(IMTLDevice device, DirectoryInfo folder) {
+        FileInfo[] files = folder.Exists ? folder.GetFiles() : [];
         using MTL4PipelineDataSetSerializerDescriptor captured = new() { Configuration = MTL4PipelineDataSetSerializerConfiguration.Binaries };
         IMTL4PipelineDataSetSerializer binaries = device.CreatePipelineDataSetSerializer(captured);
-        using MTL4CompilerDescriptor descriptor = new() { PipelineDataSetSerializer = binaries };
-        return PipelineCache.Refused(device.CreateCompiler(descriptor, out NSError? error), error, device.Name)
-            .Map(compiler => new PipelineArchive(device, compiler, binaries, folder, (folder.Exists ? toSeq(folder.GetFiles()) : []).Choose(file => Read(device, file.FullName)).Strict()));
+        return Try.lift(Fin<IMTL4Compiler> () => {
+            using MTL4CompilerDescriptor descriptor = new() { PipelineDataSetSerializer = binaries };
+            return PipelineCache.Refused(device.CreateCompiler(descriptor, out NSError? error), error, device.Name);
+        }).Run().MapFail(error => fun(binaries.Dispose)().Return(error))
+            .Map(compiler => new PipelineArchive(device, compiler, binaries, folder, toSeq(files).Choose(file => Read(device, file.FullName)).Strict()));
     }
 
     private static Option<IMTL4Archive> Read(IMTLDevice device, string path)

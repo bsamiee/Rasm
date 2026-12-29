@@ -3,7 +3,6 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <dispatch/dispatch.h>
-#include <magic_enum/magic_enum.hpp>
 #include <os/log.h>
 
 #include <algorithm>
@@ -41,21 +40,10 @@ constexpr auto archive = std::to_array<std::uint8_t>({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto depth_state(id<MTLDevice> device, Depth_test test) -> id<MTLDepthStencilState> {
-    const auto comparison = [test] {
-        switch (test.shown) {
-        case Depth_test::Shown::behind:
-            return MTLCompareFunctionGreater;
-        case Depth_test::Shown::before:
-            return MTLCompareFunctionLessEqual;
-        case Depth_test::Shown::always:
-            return MTLCompareFunctionAlways;
-        }
-        __builtin_verbose_trap("viewport", "depth test outside Depth_test::Shown");
-    };
+auto depth_state(id<MTLDevice> device, MTLCompareFunction comparison, bool written) -> id<MTLDepthStencilState> {
     MTLDepthStencilDescriptor* const description = [MTLDepthStencilDescriptor new];
-    description.depthCompareFunction = comparison();
-    description.depthWriteEnabled = test.written;
+    description.depthCompareFunction = comparison;
+    description.depthWriteEnabled = written;
     return [device newDepthStencilStateWithDescriptor:description];
 }
 
@@ -64,6 +52,17 @@ auto depth_state(id<MTLDevice> device, Depth_test test) -> id<MTLDepthStencilSta
 auto Pass::projection() const -> std::optional<ON_Xform> {
     const auto world_to_clip = std::bit_cast<ON_Xform>(metadata.get().world_to_clip);
     return world_to_clip.IsValid() ? std::optional{world_to_clip} : std::nullopt;
+}
+
+auto Pass::bind(std::span<const std::byte> bytes, MTLRenderStages stages, NSUInteger index) const -> std::expected<void, values::Rhino_error> {
+    const bool inlined = bytes.size() <= inline_bytes;
+    const id<MTLBuffer> buffer = inlined ? nil : [encoder.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
+    return require(!bytes.empty() && (inlined || buffer != nil), bytes.empty() ? values::Rhino_error::invalid : values::Rhino_error::out_of_memory).transform([&] {
+        const id<MTLRenderCommandEncoder> vertex = (stages & MTLRenderStageVertex) != 0U ? encoder : nil;
+        const id<MTLRenderCommandEncoder> fragment = (stages & MTLRenderStageFragment) != 0U ? encoder : nil;
+        inlined ? [vertex setVertexBytes:bytes.data() length:bytes.size() atIndex:index] : [vertex setVertexBuffer:buffer offset:0U atIndex:index];
+        inlined ? [fragment setFragmentBytes:bytes.data() length:bytes.size() atIndex:index] : [fragment setFragmentBuffer:buffer offset:0U atIndex:index];
+    });
 }
 
 auto metal_clip(const ON_4dPoint& point) -> simd_float4 {
@@ -79,12 +78,8 @@ auto metal_clip(const ON_Xform& projection) -> packed_float4x4 {
 
 Pass_pipelines::Pass_pipelines(id<MTLDevice> device)
     : device_{device},
-      depths_{std::apply([device](auto... shown) { return std::array{std::array{depth_state(device, {.shown = shown, .written = false}), depth_state(device, {.shown = shown, .written = true})}...}; },
-          magic_enum::enum_values<Depth_test::Shown>())} {}
-
-auto Pass_pipelines::Compiled::draws(const Pass::Format& into, const Stage& stage) const -> bool {
-    return format == into && vertex == stage.vertex && fragment == stage.fragment && destination == stage.destination && topology == stage.topology;
-}
+      depths_{std::apply([device](auto... compare) { return std::array{std::array{depth_state(device, compare, false), depth_state(device, compare, true)}...}; },
+          std::array{MTLCompareFunctionGreater, MTLCompareFunctionLessEqual, MTLCompareFunctionAlways})} {}
 
 auto Pass_pipelines::compiled(const Pass::Format& format, const Stage& stage) const -> Compiled {
     MTLRenderPipelineDescriptor* const description = [MTLRenderPipelineDescriptor new];
@@ -115,46 +110,43 @@ auto Pass_pipelines::compiled(const Pass::Format& format, const Stage& stage) co
     };
 }
 
-auto Pass_pipelines::find(const Pass::Format& format, const Stage& stage) const -> std::optional<id<MTLRenderPipelineState>> {
-    return gate_.run(
-        [&] -> std::optional<id<MTLRenderPipelineState>> { return data::outcomes::find(compiled_, [&](const Compiled& held) { return held.draws(format, stage); }).transform(&Compiled::state); });
+auto Pass_pipelines::cached(const Pass::Format& format, const Stage& stage) const -> std::optional<id<MTLRenderPipelineState>> {
+    const auto matches = [&](const Compiled& row) {
+        return row.format == format && row.destination == stage.destination && row.topology == stage.topology && row.vertex == stage.vertex && row.fragment == stage.fragment;
+    };
+    return data::outcomes::find(compiled_, matches).transform(&Compiled::state);
 }
 
 auto Pass_pipelines::prepare(const Pass::Format& format, std::span<const Stage> stages) -> void {
-    const auto wanted = stages | std::views::filter([&](const Stage& stage) { return stage.vertex != nil && stage.fragment != nil && !find(format, stage); }) | std::ranges::to<std::vector>();
-    std::vector<Compiled> compiled_now(wanted.size());
-    const std::span<Compiled> rows{compiled_now};
-    const std::span<const Stage> sources{wanted};
-    const Pass_pipelines& held = *this;
-    const Pass::Format target = format;
+    const auto missing = [&](const Stage& stage) { return stage.vertex != nil && stage.fragment != nil && !cached(format, stage); };
+    const auto wanted = gate_.run([&] { return stages | std::views::filter(missing) | std::ranges::to<std::vector>(); });
+    std::vector<Compiled> rows(wanted.size());
+    const auto build = [&](std::size_t index) { rows[index] = compiled(format, wanted[index]); };
     dispatch_apply(rows.size(), DISPATCH_APPLY_AUTO, ^(std::size_t index) {
-        rows[index] = held.compiled(target, sources[index]);
+        build(index);
     });
     gate_.run([&] {
         std::erase_if(compiled_, [](const Compiled& row) static { return row.vertex == nil || row.fragment == nil; });
-        std::ranges::for_each(std::views::zip(sources, rows), [&](auto entry) {
-            auto& [stage, row] = entry;
-            const bool fresh = row.state != nil && std::ranges::none_of(compiled_, [&](const Compiled& cached) { return cached.draws(format, stage); });
-            const auto pending = fresh ? std::optional<Compiled&>{row} : std::nullopt;
-            compiled_.append_range(pending | std::views::as_rvalue);
-        });
+        const auto fresh = [&](std::size_t index) { return rows[index].state != nil && !cached(format, wanted[index]); };
+        std::ranges::for_each(std::views::indices(rows.size()) | std::views::filter(fresh), [&](std::size_t index) { compiled_.push_back(std::move(rows[index])); });
     });
 }
 
 auto Pass_pipelines::bind(const Pass& pass, const Stage& stage, Depth_test depth) -> std::expected<void, values::Rhino_error> {
     const bool reads_depth = depth.shown != Depth_test::Shown::always || depth.written;
     return require(pass.encoder.device == device_ && (!reads_depth || pass.format.depth != MTLPixelFormatInvalid), values::Rhino_error::unsupported)
+        .and_then([&] { return require(stage.vertex != nil && stage.fragment != nil, values::Rhino_error::failed); })
         .and_then([&] {
-            const auto missing = [&] {
+            const auto find = [&] { return gate_.run([&] { return cached(pass.format, stage); }); };
+            return data::outcomes::present(find().or_else([&] {
                 prepare(pass.format, std::span{&stage, 1UZ});
-                return find(pass.format, stage);
-            };
-            return data::outcomes::present(find(pass.format, stage).or_else(missing), values::Rhino_error::failed).transform([&](id<MTLRenderPipelineState> state) {
-                [pass.encoder setRenderPipelineState:state];
-            });
+                return find();
+            }),
+                values::Rhino_error::failed);
         })
-        .transform([&] {
-            [pass.encoder setDepthStencilState:depths_[std::to_underlying(depth.shown)][depth.written ? 1UZ : 0UZ]];
+        .transform([&](id<MTLRenderPipelineState> state) {
+            [pass.encoder setRenderPipelineState:state];
+            [pass.encoder setDepthStencilState:depths_[std::to_underlying(depth.shown)][static_cast<std::size_t>(depth.written)]];
             [pass.encoder setCullMode:MTLCullModeNone];
         });
 }
@@ -206,18 +198,6 @@ auto library_of(id<MTLDevice> device) -> std::expected<id<MTLLibrary>, values::R
     NSError* error = nil;
     const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;
     return graphics::scheduling::required<id<MTLLibrary>>(library, error, "the viewport has no Metal library").transform_error(refusal_of);
-}
-
-auto bind_bytes(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, MTLRenderStages stages, NSUInteger index) -> std::expected<void, values::Rhino_error> {
-    const bool inlined = bytes.size() <= inline_bytes;
-    const id<MTLBuffer> buffer = inlined ? nil : [encoder.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
-    const auto given = [stages](MTLRenderStages stage) { return (stages & stage) != 0U ? std::optional{stage} : std::nullopt; };
-    const auto vertex = [&](MTLRenderStages) { inlined ? [encoder setVertexBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setVertexBuffer:buffer offset:0U atIndex:index]; };
-    const auto fragment = [&](MTLRenderStages) { inlined ? [encoder setFragmentBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setFragmentBuffer:buffer offset:0U atIndex:index]; };
-    return require(!bytes.empty() && (inlined || buffer != nil), bytes.empty() ? values::Rhino_error::invalid : values::Rhino_error::out_of_memory).transform([&] {
-        std::ranges::for_each(given(MTLRenderStageVertex), vertex);
-        std::ranges::for_each(given(MTLRenderStageFragment), fragment);
-    });
 }
 
 }

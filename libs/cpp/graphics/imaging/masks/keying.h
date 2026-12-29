@@ -104,7 +104,8 @@ static_assert(sizeof(imaging_threshold_matte) == 52U && alignof(imaging_threshol
     const float through = linearstep(key.subject, metal::max(key.backing, key.subject + FLT_EPSILON), most.share) * (1.0F - core);
     const float received = metal::max(most.share - through, 0.0F);
     const float taken = through + received * metal::max(key.spill, through);
-    const float3 thrown = key.spill * received * (1.0F - through) * read(key.ground, float3(key.light));
+    const float replaced = key.spill * received * (1.0F - through);
+    const float3 thrown = replaced > 0.0F ? replaced * read(key.ground, float3(key.light)) : float3(0.0F);
     const float3 left = metal::max(rgb - taken * most.light, metal::min(rgb, 0.0F)) + thrown;
     return (1.0F - holdout) * float4(association(color.a) * left, color.a * (1.0F - through));
 }

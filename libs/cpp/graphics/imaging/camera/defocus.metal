@@ -99,7 +99,7 @@ struct Blur_level {
         const auto shaped = [&] {
             const float across = radius * level.texels;
             const float shown = metal::max3(color.r, color.g, color.b) / (M_PI_F * across * across);
-            const float4 finer = metal::clamp(octaves(radius, detail.y) - level.level, level.hidden, 1.0F);
+            const float4 finer = metal::clamp((detail.y == detail.x ? octave : octaves(radius, detail.y)) - level.level, level.hidden, 1.0F);
             return metal::min(metal::mix(goes, finer, metal::saturate(0.5F * metal::log2(shown / faintest_shape))), goes);
         };
         return {widest_of(octave), goes, metal::any(goes > level.hidden + FLT_EPSILON) ? shaped() : goes};
@@ -226,7 +226,6 @@ template <typename Opening>
     constant imaging_defocus& record [[buffer(0)]],
     const device uchar* fields [[buffer(1)]],
     constant imaging_defocus_level& finest [[buffer(2)]]) {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
     const imaging_defocus_level level = finest;
     const float2 at = level.first(0U) + graphics::shading::sample_position(position);
@@ -239,7 +238,7 @@ template <typename Opening>
         return metal::is_null_texture(depth) ? here.radius : measured();
     };
     const auto finite = [](const float value) { return metal::isfinite(value) ? value : 0.0F; };
-    const float share = metal::is_null_texture(shares) ? 1.0F : metal::saturate(finite(shares.sample(linear, graphics::shading::sample_position(position) / float2(texture_extent(output))).r));
+    const float share = metal::saturate(finite(sampled_or(shares, graphics::shading::sample_position(position) / float2(texture_extent(output)), float4(1.0F)).r));
     const float radius = finite(metal::is_null_texture(radii) ? stated() : radii.read(position).r / extent.y);
     output.write(float4(metal::clamp(share * radius, -plain.limit, plain.limit) * extent.y), position);
 }

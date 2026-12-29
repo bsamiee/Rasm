@@ -146,11 +146,9 @@ static inline auto leveling_response(const float leveling, const float wavelengt
             const float swell = metal::exp(peaking * lumps.value);
             return lumps.mapped(lumps.value * exprel(peaking * lumps.value, swell), swell, peaking * swell) * relief;
         };
-        const auto drawn = [&] { return with<&material_strands::seed>(marks, branch(marks.seed, key)).relief<material_strand_visits / 2U>(along); };
-        const Dual<2> grooves = marks.active() ? drawn() : Dual<2>();
-        const float kept = leveling_response(leveling, 2.0F * marks.width);
+        const auto drawn = [&] { return with<&material_strands::seed>(marks, branch(marks.seed, key)).relief<material_strand_visits / 2U>(along) * leveling_response(leveling, 2.0F * marks.width); };
         const bool lumpy = relief > 0.0F && metal::all(float2(stipple) > 0.0F);
-        return {.rise = grooves * kept + (lumpy ? dabbed() : Dual<2>()), .path = along, .key = key};
+        return {.rise = (marks.active() ? drawn() : Dual<2>()) + (lumpy ? dabbed() : Dual<2>()), .path = along, .key = key};
     });
 }
 
@@ -161,11 +159,7 @@ inline auto material_application::extent() const -> float2 {
     return float2(path == material_application_path_circle ? pass[0] : metal::clamp(length, pass[0], longest * pass[0]), pass[0]);
 }
 
-inline auto material_application::spacings() const -> metal::array<shading_pattern_steps, 2> {
-    const float2 pitch = extent() * (1.0F - overlap);
-    const float2 along(day[0], day[0] > 0.0F ? 0.0F : day[1]);
-    return {{{float2(pitch.x, 0.0F), float2(0.0F, pitch.y), direction}, {along, float2(0.0F, day[1]) - float2(0.0F, along.y), 0.0F}}};
-}
+inline auto material_application::spacings() const -> metal::array<shading_pattern_steps, 2> { return {{grid_steps(extent() * (1.0F - overlap), direction), grid_steps(float2(day))}}; }
 
 [[gnu::always_inline]] inline auto material_application::laid(const Surface_location at, const float leveling, const Dual<2> stray, const Pattern_period period, const Application_ground ground) const
     -> Application_sample {
@@ -184,14 +178,6 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
                 float order = 0.0F;
                 uint key = 0U;
                 uint day = 0U;
-            };
-
-            struct Lane {
-                Dual<2> load;
-                Dual<2> ridge;
-                Dual<2> firm MEANING("Pressure over that of the load, where the tool was pressed in or came back");
-                bool back MEANING("Under the edge that came back");
-                float way MEANING("1 where the tool ran along the path of its patch and -1 where it came back");
             };
 
             struct Cover {
@@ -259,28 +245,33 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
                         return area(with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy, &Surface_location::curvature>(
                             at, float3(center, at.point.z), float3(sides[0], 0.0F), float3(sides[1], 0.0F), metal::float3x3(0.0F)));
                     };
-                    const Dual<2> inside = area.field != 0U ? over() : Dual<2>(1.0F);
-                    const float2 inward = inside.slope / size;
-                    const float beside = bordering && metal::any(inward != 0.0F) ? metal::precise::atan2(-inward.x, inward.y) : 0.0F;
-                    const float turned = swing * (2.0F * draws.z - 1.0F) + turn.mean(float3(center, at.point.z), sides) + beside;
-                    const metal::float2x2 frame = base * rotation(turned);
-                    const Dual<2> along = plane_axis(at, frame[0]) - metal::dot(center, frame[0]);
-                    const Dual<2> across = plane_axis(at, frame[1]) - metal::dot(center, frame[1]);
-                    const auto lined = [&]() __attribute__((always_inline)) { return Strand_guide{along, across + squared(along) * (0.5F * bow) + stray, false}; };
-                    const Strand_guide guide = circling ? round_guide(at, center).steered(stray) : lined();
-                    const auto swept = [&] {
-                        const Dual<2> end = abs(along) - half_size.x;
-                        const Dual<2> side = abs(guide.across) - half_size.y;
-                        const float corner = metal::min(half_size.x, half_size.y);
-                        return fade > 0.0F ? corner - ::length(max(end + corner, 0.0F), max(side + corner, 0.0F)) : -max(end, side);
+                    const Dual<2> inside = own < missed ? Dual<2>() : area.field != 0U ? over() : Dual<2>(1.0F);
+                    const auto located = [&]() __attribute__((always_inline)) -> Patch {
+                        const auto lined = [&]() __attribute__((always_inline)) -> Strand_guide {
+                            const float2 inward = inside.slope / size;
+                            const float beside = bordering && metal::any(inward != 0.0F) ? metal::precise::atan2(-inward.x, inward.y) : 0.0F;
+                            const float turned = swing * (2.0F * draws.z - 1.0F) + turn.mean(float3(center, at.point.z), sides) + beside;
+                            const metal::float2x2 frame = base * rotation(turned);
+                            const Dual<2> along = plane_axis(at, frame[0]) - metal::dot(center, frame[0]);
+                            const Dual<2> across = plane_axis(at, frame[1]) - metal::dot(center, frame[1]);
+                            return {along, across + squared(along) * (0.5F * bow) + stray, false};
+                        };
+                        const Strand_guide guide = circling ? round_guide(at, center).steered(stray) : lined();
+                        const auto swept = [&] {
+                            const Dual<2> end = abs(guide.along) - half_size.x;
+                            const Dual<2> side = abs(guide.across) - half_size.y;
+                            const float corner = metal::min(half_size.x, half_size.y);
+                            return fade > 0.0F ? corner - ::length(max(end + corner, 0.0F), max(side + corner, 0.0F)) : -max(end, side);
+                        };
+                        const Dual<2> edge = circling ? half_size.y - guide.across : swept();
+                        const float2 after = cell - home;
+                        const float row = (after.y * float(most.x) + after.x) * metal::sign(ordered);
+                        const float2 worked_on = day_at(center);
+                        const float2 days_after = worked_on - today;
+                        const float order = metal::mix(draws.w, row, metal::abs(ordered)) + later * (3.0F * days_after.y + days_after.x);
+                        return {guide, edge, order, words.y, metal::any(days.pitch > 0.0F) ? days.key(worked_on, seed, 1U).x : 0U};
                     };
-                    const Dual<2> edge = circling ? half_size.y - guide.across : swept();
-                    const float2 after = cell - home;
-                    const float row = (after.y * float(most.x) + after.x) * metal::sign(ordered);
-                    const float2 worked_on = day_at(center);
-                    const float2 days_after = worked_on - today;
-                    const float order = metal::mix(draws.w, row, metal::abs(ordered)) + later * (3.0F * days_after.y + days_after.x);
-                    return {guide, own < missed || inside.value <= 0.0F ? Dual<2>(-INFINITY) : edge, order, words.y, metal::any(days.pitch > 0.0F) ? days.key(worked_on, seed, 1U).x : 0U};
+                    return inside.value > 0.0F ? located() : Patch{};
                 });
             };
             const auto over = fold(Steps<most.x * most.y>(count.x * count.y), Ranking<deepest>{}, [&](const uint index, const auto held) {
@@ -298,85 +289,81 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
             const float deep = (circling ? M_PI_4_F : 1.0F) * size.x * size.y / (fitted.x * fitted.y);
             const float heaped = build < 1.0F ? (1.0F - metal::powr(build, deep)) / (1.0F - build) : deep;
             const float thinned = push > 0.0F && !circling ? pressed * push / size.x * -expm1(-size.x / push) : 0.0F;
-            const auto run_at = [&](const Patch& patch) __attribute__((always_inline)) -> Lane {
+            const auto projection = [](const metal::float2x2 frame) {
+                const auto square = [](const float2 v) { return float3(v * v, v.x * v.y); };
+                return metal::float3x3(square(frame[0]), square(frame[1]), float3(2.0F * frame[0] * frame[1], metal::dot(frame[0], frame[1].yx)));
+            };
+            const auto painted = [&](const Cover& below, const Patch& patch) __attribute__((always_inline)) -> Cover {
                 const Dual<2> from = circling ? patch.path.across : patch.path.across * ((patch.key & 1U) == 0U ? 1.0F : -1.0F) + half_size.y;
                 const float lane = metal::clamp(metal::floor(from.value / step), 0.0F, lanes - 1.0F);
                 const auto drawn = [&](const float index) { return unit_draws(patch.key, 2U, uint(index)).xyz; };
                 const auto way = [&](const float3 draws) { return circling ? 1.0F : metal::copysign(1.0F, draws.x - 0.5F); };
-                const auto pressed_in = [&](const float3 draws) __attribute__((always_inline)) { return exp(max(half_size.x + patch.path.along * way(draws), 0.0F) * (-1.0F / push)) * pressed; };
-                const auto starting = [&](const float3 draws) __attribute__((always_inline)) { return thinned > 0.0F ? pressed_in(draws) : Dual<2>(); };
-                const auto carried = [&](const float3 draws) __attribute__((always_inline)) {
-                    const Dual<2> travel = circling ? Dual<2>() : patch.path.along * (way(draws) / size.x);
-                    return max(1.0F + (load * (2.0F * draws.y - 1.0F) - travel * spending) * seen, 0.0F) * (1.0F + thinned - starting(draws));
+                const auto carried = [&](const float3 draws) __attribute__((always_inline)) -> Dual_vector<2, 2> {
+                    const float heading = way(draws);
+                    const Dual<2> pressure = thinned > 0.0F ? exp(max(half_size.x + patch.path.along * heading, 0.0F) * (-1.0F / push)) * pressed : Dual<2>();
+                    const Dual<2> travel = circling ? Dual<2>() : patch.path.along * (heading / size.x);
+                    const Dual<2> amount = max(1.0F + (load * (2.0F * draws.y - 1.0F) - travel * spending) * seen, 0.0F) * (1.0F + thinned - pressure);
+                    return {{{amount, pressure}}};
                 };
                 const float3 own = drawn(lane);
+                const auto current = carried(own);
                 const Dual<2> since = from - lane * step;
                 const Dual<2> until = (lane < lanes - 1.0F ? step : width) - since;
                 const auto lapped = [&]() __attribute__((always_inline)) {
                     const Dual<2> entered = shape_coverage(0.5F * soft - since, soft);
                     const Dual<2> remaining = shape_coverage(since - (width - step) - 0.5F * soft, soft);
-                    return carried(own) * entered + (remaining.value > 0.0F ? carried(drawn(lane - 1.0F)) * remaining : Dual<2>());
+                    return current[0] * entered + (remaining.value > 0.0F ? carried(drawn(lane - 1.0F))[0] * remaining : Dual<2>());
                 };
                 const float strip = returned[0] * width;
                 const Dual<2> back = returned[0] * returned[1] > 0.0F ? shape_coverage(since - strip, soft) : Dual<2>();
                 const Dual<2> leveled = back * returned[1];
                 const auto ridged = [&]() __attribute__((always_inline)) {
-                    const Dual<2> beside = abs(circling && lane == 0.0F ? until : min(since, until));
-                    const Dual<2> ahead = abs(half_size.x - patch.path.along * way(own));
-                    const Dual<2> left = exp(beside * (-1.0F / fade)) * bead + (circling ? Dual<2>() : exp(ahead * (-1.0F / fade)) * lip);
-                    return leveled.value > 0.0F ? left * (1.0F - leveled) + exp(abs(since - strip) * (-1.0F / fade)) * leveled * bead : left;
+                    const Dual<2> side = bead > 0.0F ? exp(abs(circling && lane == 0.0F ? until : min(since, until)) * (-1.0F / fade)) * bead : Dual<2>();
+                    const Dual<2> end_ridge = !circling && lip > 0.0F ? exp(abs(half_size.x - patch.path.along * way(own)) * (-1.0F / fade)) * lip : Dual<2>();
+                    const Dual<2> left = side + end_ridge;
+                    return leveled.value > 0.0F ? left * (1.0F - leveled) + (bead > 0.0F ? exp(abs(since - strip) * (-1.0F / fade)) * leveled * bead : Dual<2>()) : left;
                 };
-                const Dual<2> once = (lane > 0.0F ? lapped() : carried(own)) * (breadth / (lanes * width));
+                const Dual<2> once = (lane > 0.0F ? lapped() : current[0]) * (breadth / (lanes * width));
                 const Dual<2> evened = leveled.value > 0.0F ? mix(once, Dual<2>(1.0F), leveled) : once;
                 const Dual<2> pushed = wiping > 0.0F ? max(1.0F + ground.climbed(patch.path, way(own)) * wiping, 0.0F) : Dual<2>(1.0F);
-                return {
-                    .load = evened * pushed * (1.0F + gathering * (1.0F - flat)),
-                    .ridge = beading * (bead + lip) > 0.0F ? ridged() * beading : Dual<2>(),
-                    .firm = starting(own) * 2.0F + leveled,
-                    .back = back.value > 0.5F,
-                    .way = way(own)
-                };
-            };
+                const Dual<2> carried_load = evened * pushed * (1.0F + gathering * (1.0F - flat));
+                const Dual<2> ridge = beading * (bead + (circling ? 0.0F : lip)) > 0.0F ? ridged() * beading : Dual<2>();
+                const bool returned_here = back.value > 0.5F;
 
-            const auto projection = [](const metal::float2x2 frame) {
-                const auto square = [](const float2 v) { return float3(v * v, v.x * v.y); };
-                return metal::float3x3(square(frame[0]), square(frame[1]), float3(2.0F * frame[0] * frame[1], metal::dot(frame[0], frame[1].yx)));
-            };
-            const auto painted = [&](const Cover below, const Patch patch) __attribute__((always_inline)) -> Cover {
-                const Surface_location local = patch.path.location();
+                const bool fraying = fade > 0.0F && metal::abs(patch.edge.value) < border;
+                const Surface_location local = fraying || dry * streak > 0.0F || second * parting > 0.0F ? patch.path.location() : Surface_location{};
                 const auto streaked = [&](const float spacing, const uint field) {
                     const float wave = spacing / patch_distance;
                     return rough(local, float3(circling ? wave : size.x, wave, wave), brownian, branch(patch.key, field));
                 };
                 const auto frayed = [&] { return patch.edge + rough(local, 5.7F * fade, brownian, branch(patch.key, 1U)) * (fade / farthest_deviation); };
-                const Dual<2> edge = fade > 0.0F && metal::abs(patch.edge.value) < border ? frayed() : patch.edge;
+                const Dual<2> edge = fraying ? frayed() : patch.edge;
                 const Dual<2> lift = circling || fade <= 0.0F ? Dual<2>(1.0F) : smoothstep(-fade, metal::min(half_size.x, half_size.y), half_size.x - abs(patch.path.along));
                 const Dual<2> inside = shape_coverage(-edge, fade) * lift;
-                const Lane run = run_at(patch);
-                const Dual<2> reaching = compliance > 0.0F ? run.load + (ground.height - ground.plane) * (1.0F / compliance) : run.load;
+                const Dual<2> reaching = compliance > 0.0F ? carried_load + (ground.height - ground.plane) * (1.0F / compliance) : carried_load;
                 const bool thirsty = dry * streak > 0.0F && reaching.value < dry;
-                const Dual<2> held = thirsty ? max(run.load, dry) : run.load;
+                const Dual<2> held = thirsty ? max(carried_load, dry) : carried_load;
                 const Dual<2> touched = thirsty ? inside * patches(streaked(streak, 2U), reaching * (1.0F / dry)) : compliance > 0.0F ? inside * positive_share(reaching) : inside;
                 const Dual<2> visible = (1.0F - below.cover) * touched;
                 const Dual<2> amount = visible.without_unresolved_variance() * held;
                 const Dual<2> added = (below.clear * touched).without_unresolved_variance() * held;
                 const auto colored = [&] {
                     const Dual<2> parted = parting > 0.0F ? patches(streaked(parting, 3U), second) : Dual<2>(second);
-                    const Dual<2> travel = circling ? Dual<2>(0.5F) : saturate(0.5F + patch.path.along * (run.way / size.x));
+                    const Dual<2> travel = circling ? Dual<2>(0.5F) : saturate(0.5F + patch.path.along * (way(own) / size.x));
                     return mix(parted, Dual<2>(second), travel * mixing);
                 };
                 const float power = amount.value * held.value;
                 const bool foremost = amount.value > below.imprint.value;
-                const Strand_guide taken = !circling && (run.way < 0.0F) != run.back ? Strand_guide{-patch.path.along, -patch.path.across, false} : patch.path;
+                const Strand_guide taken = !circling && (way(own) < 0.0F) != returned_here ? Strand_guide{-patch.path.along, -patch.path.across, false} : patch.path;
                 const Strand_guide crossed = foremost ? below.dominant.path : taken;
                 return {
-                    .dominant = foremost ? with<&Patch::path, &Patch::key>(patch, taken, run.back ? branch(patch.key, 4U) : patch.key) : below.dominant,
+                    .dominant = foremost ? with<&Patch::path, &Patch::key>(patch, taken, returned_here ? branch(patch.key, 4U) : patch.key) : below.dominant,
                     .imprint = max(below.imprint, amount),
                     .shown = below.shown + amount,
-                    .ridge = below.ridge + run.ridge * added,
+                    .ridge = below.ridge + ridge * added,
                     .load = below.load + added,
-                    .second = second > 0.0F ? below.second + added * colored() : Dual<2>(),
-                    .firm = below.firm + visible.without_unresolved_variance() * run.firm,
+                    .second = second > 0.0F ? below.second + added * colored() : below.second,
+                    .firm = below.firm + visible.without_unresolved_variance() * (current[1] * 2.0F + leveled),
                     .cover = below.cover + visible,
                     .clear = below.clear * (1.0F - touched * (1.0F - build)),
                     .reached = below.reached + (1.0F - below.reached) * inside,
@@ -387,7 +374,7 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
             const Cover passes = fold(
                 Steps<deepest>(),
                 Cover{},
-                [&](const uint rank, const Cover held) __attribute__((always_inline)) { return over.order(rank) < INFINITY ? painted(held, patch_at(over.visit(rank))) : held; },
+                [&](const uint rank, const Cover& held) __attribute__((always_inline)) { return over.order(rank) < INFINITY ? painted(held, patch_at(over.visit(rank))) : held; },
                 [](const Cover& held) { return held.clear.value > 0.0F; });
 
             const Dual<2> gaps = missed == 0.0F ? 1.0F - passes.reached : Dual<2>();
@@ -401,7 +388,7 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
             const auto slopes = Dual<2>::outer(grooved.slope, grooved.slope) + grooved.slope_covariance;
             const float3 variance(slopes[0].x, slopes[1].y, slopes[0].y);
             const auto frame = passes.dominant.path.metric();
-            const auto inverse = metal::float2x2(frame[1].y, -frame[0].y, -frame[1].x, frame[0].x) * safe_div(1.0F, metal::determinant(frame));
+            const auto inverse = metal::abs(metal::determinant(frame)) > FLT_MIN ? inverted(frame) : metal::float2x2(0.0F);
             const float3 crossed = passes.crossing * (projection(inverse) * variance);
             const float stacked = build * build * bunching * metal::max(deep - 1.0F, 0.0F) / (heaped * heaped);
             const float unseen = (load * load / 3.0F + spending * spending / 12.0F + stacked) * (1.0F - seen * seen);

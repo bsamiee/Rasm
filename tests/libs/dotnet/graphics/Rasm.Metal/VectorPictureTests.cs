@@ -12,14 +12,10 @@ namespace Rasm.Metal.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class VectorPictureTests {
-    private static readonly Unicolour s_red = new(ColourSpace.Rgb, 1d, 0d, 0d);
-
-    private static VectorDrawing.Shape Shape(string outline, VectorInk ink) => new(VectorPath.From(outline).ThrowIfFail(), ink);
-
     [Fact]
     public async Task AMaskByLightnessWeighsLinearLightByTheLuminanceOfItsPrimariesAsCssDoes() {
-        VectorDrawing half = Shape("M0 0H4V4H0Z", s_red) with { Opacity = Fraction.Half };
-        VectorDrawing masked = Shape("M0 0H4V4H0Z", s_red) with { Mask = new VectorMask(half) { Key = MaskKey.Lightness(Gamut.StandardRgb) } };
+        VectorDrawing.Shape red = new(VectorPath.From("M0 0H4V4H0Z").ThrowIfFail(), new Unicolour(ColourSpace.Rgb, 1d, 0d, 0d));
+        VectorDrawing masked = red with { Mask = new VectorMask(red with { Opacity = Fraction.Half }) { Key = MaskKey.Lightness(Gamut.StandardRgb) } };
 
         PixelFrame drawn = await TestHost.Renderer.Rendered(new VectorView(masked, PixelExtent.Validated(4, 4).ThrowIfFail()).Picture()).RunAsync(TestContext.Current.CancellationToken);
 

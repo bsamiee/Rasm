@@ -12,6 +12,7 @@
 
 #include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/pixel_format.h"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "library.hxx"
 
@@ -75,15 +76,19 @@ auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_sourc
     return queue != nil ? native(queue) : portable();
 }
 
-auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::size_t {
-    NSString* const name = @(kernel.c_str());
-    NSArray<id<MTLBinding>>* const none = @[];
-    const id<MTLLibrary> holder = queue->library(kernel);
-    NSArray<id<MTLBinding>>* const bindings = holder != nil ? [holder reflectionForFunctionWithName:name].bindings : none;
-    const auto at = [bindings indexOfObjectPassingTest:^BOOL(id<MTLBinding> held, NSUInteger, BOOL*) {
-        return held.type == MTLBindingTypeBuffer && held.index == slot;
-    }];
-    return at != NSNotFound && at < bindings.count ? static_cast<id<MTLBufferBinding>>(bindings[at]).bufferDataSize : 0U;
+auto Library::layouts_of(const scheduling::Queue& queue) -> material_layouts {
+    const auto bindings = [&](NSString* name) -> NSArray<id<MTLBinding>>* {
+        const id<MTLLibrary> _Nullable holder = queue.library(std::string{scheduling::text(name)});
+        return holder != nil ? [holder reflectionForFunctionWithName:name].bindings : @[];
+    };
+    const auto stride = [](NSArray<id<MTLBinding>>* values, NSUInteger slot) static {
+        const auto at = [values indexOfObjectPassingTest:^BOOL(id<MTLBinding> held, NSUInteger, BOOL*) {
+            return held.type == MTLBindingTypeBuffer && held.index == slot;
+        }];
+        return at < values.count ? static_cast<std::uint32_t>(static_cast<id<MTLBufferBinding>>(values[at]).bufferDataSize) : 0U;
+    };
+    const auto placed = bindings(@"material_placed");
+    return {.surface = stride(placed, 4U), .sample = stride(bindings(@"material_fields"), 4U), .location = stride(placed, 7U)};
 }
 
 // --- [TEXTURES]
@@ -105,7 +110,7 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void {
     [texture getBytes:texels.data() bytesPerRow:texels.size() / texture.height fromRegion:MTLRegionMake2D(0U, 0U, texture.width, texture.height) mipmapLevel:0U];
 }
 
-auto Library::longest_side() const -> std::uint32_t { return [device() supportsFamily:MTLGPUFamilyApple10] ? 32768U : 16384U; }
+auto Library::longest_side() const -> std::uint32_t { return static_cast<std::uint32_t>(imaging_pixel_texture_maximum_width(device(), MTLTextureType2D)); }
 
 auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value, MTLTextureType type) const -> bool {
     const id<MTLTexture> held = texture;

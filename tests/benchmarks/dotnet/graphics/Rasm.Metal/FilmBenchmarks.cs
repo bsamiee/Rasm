@@ -11,19 +11,11 @@ namespace Rasm.Metal.Benchmarks;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Metal", "Film", CpuCounterDiagnoser.ProcessCounters)]
-public class FilmBenchmarks {
-    private static readonly PixelExtent s_extent = PixelExtent.Validated(1920, 1080).ThrowIfFail();
+public class FilmBenchmarks : RendererBenchmarks {
     private static readonly FilmPhotograph s_film = FilmPhotograph.Damaged with { Gauge = FilmGauge.Super16 };
 
-    private readonly Picture _street = Picture.Of(Plates.Hdr(s_extent, new PixelContent.Colors(AlphaConvention.Associated), map: static pixel => pixel with { W = 1f }));
-    private MetalRenderer? _renderer;
+    private readonly Picture _street = Picture.Of(Plates.Hdr(PixelExtent.Reference, new PixelContent.Colors(AlphaConvention.Associated), map: static pixel => pixel with { W = 1f }));
     private int _next;
-
-    [GlobalSetup]
-    public void Prepare() {
-        _renderer = MetalRenderer.Default.Run();
-        Verify();
-    }
 
     [Benchmark]
     public PixelFrame Photograph() {
@@ -31,19 +23,13 @@ public class FilmBenchmarks {
         return Drawn(_next++);
     }
 
-    [GlobalCleanup]
-    public void Finish() {
-        Verify();
-        _renderer?.Dispose();
-    }
-
-    private void Verify() {
-        (PixelFrame first, PixelFrame second, PixelFrame scene) = (Drawn(_next++), Drawn(_next++), DigestValidator.Required(_renderer).Rendered(_street, s_extent).Run());
+    protected override void Verify() {
+        (PixelFrame first, PixelFrame second, PixelFrame scene) = (Drawn(_next++), Drawn(_next++), Resource.Rendered(_street, PixelExtent.Reference).Run());
         MetalGpuDiagnoser.ExpectCommandBuffers(3);
         DigestValidator.Require(nameof(Photograph), first.Digest != second.Digest && first.Digest != scene.Digest);
     }
 
     private PixelFrame Drawn(int frame)
-        => DigestValidator.Required(_renderer).Rendered(new Picture.Filtered(_street, new FilmFilter(
-            s_film, new FilmRun(s_extent, NodaTime.Duration.FromSeconds(frame / 24d)), Gamut.StandardRgb)), s_extent).Run();
+        => Resource.Rendered(new Picture.Filtered(_street, new FilmFilter(
+            s_film, new FilmRun(PixelExtent.Reference, NodaTime.Duration.FromSeconds(frame / 24d)), Gamut.StandardRgb)), PixelExtent.Reference).Run();
 }

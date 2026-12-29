@@ -34,7 +34,6 @@
 #pragma clang assume_nonnull begin
 
 using data::outcomes::each;
-using data::outcomes::traverse;
 using graphics::scheduling::aliases;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Extent;
@@ -68,7 +67,7 @@ struct Key {
     Extent shown;
     std::array<MTLPixelFormat, most_inputs> formats{};
     MTLPixelFormat output;
-    reconstruction_color_mode mode{};
+    MTLFXSpatialScalerColorProcessingMode mode{};
     bool jittered_motion{};
     bool enlarged_motion{};
     bool resizes{};
@@ -83,12 +82,14 @@ struct Made {
     id<MTLResidencySet> resident;
     id _Nullable scaler{};
     std::array<id<MTLTexture> _Nullable, most_inputs + 1UZ> copies{};
-    bool started{};
-    bool falling{};
+    std::optional<bool> falling{};
+    bool uncommitted{};
 
     auto serves(const Key& wanted, id _Nullable joined) const -> bool { return key == wanted && scaler == joined; }
 
     auto moves() const -> bool { return key.effect != Effect::spatial; }
+
+    auto promotion(std::optional<std::size_t> position) [[clang::lifetimebound]] -> std::optional<Made&> { return position == 0UZ && falling ? std::nullopt : std::optional<Made&>{*this}; }
 };
 
 struct Slot {
@@ -97,13 +98,15 @@ struct Slot {
 
     Slot() { effects.reserve(capacity + 1UZ); }
 
-    auto find(const Key& key, id _Nullable joined) -> std::optional<Made&> {
-        return data::outcomes::find(effects, [&](const Made& made) { return made.serves(key, joined); });
+    auto find(const Key& key, id _Nullable joined) const -> std::optional<std::size_t> {
+        const auto match = std::ranges::find_if(effects, [&](const Made& made) { return made.serves(key, joined); });
+        return match != effects.end() ? std::optional{static_cast<std::size_t>(match - effects.begin())} : std::nullopt;
     }
 
-    auto place(Made made) -> void {
-        auto next = made.started || !find(made.key, made.scaler) ? std::optional{std::move(made)} : std::nullopt;
-        std::erase_if(effects, [&](const Made& held) { return next && (held.serves(next->key, next->scaler) || (held.moves() && held.started == next->started)); });
+    auto place(Made made, std::optional<std::size_t> at = std::nullopt) -> void {
+        std::ranges::for_each(at, [&](std::size_t index) { effects.erase(effects.begin() + static_cast<std::ptrdiff_t>(index)); });
+        auto next = made.falling || !find(made.key, made.scaler) ? std::optional{std::move(made)} : std::nullopt;
+        std::erase_if(effects, [&](const Made& held) { return next && (held.serves(next->key, next->scaler) || (held.moves() && held.falling.has_value() == next->falling.has_value())); });
         effects.insert_range(effects.begin(), next | std::views::as_rvalue);
         effects.erase(effects.begin() + static_cast<std::ptrdiff_t>(std::min(effects.size(), capacity)), effects.end());
     }
@@ -119,6 +122,8 @@ struct Building {
 struct Copy {
     id<MTLTexture> from;
     id<MTLTexture> into;
+
+    auto copied() const -> bool { return from != into; }
 };
 
 template <typename Descriptor, typename Scaler>
@@ -148,31 +153,6 @@ struct Form {
 auto matrix(const packed_float4x4& columns) -> simd_float4x4 { return std::bit_cast<simd_float4x4>(columns); }
 
 auto falls(const shading_camera_depth& depth) -> bool { return (depth.scale > 0.0F) == (depth.reciprocal != 0U); }
-
-struct Lens {
-    float nearest;
-    float farthest;
-    float field_of_view;
-    float aspect;
-
-    static auto of(const shading_camera_view& view) -> Lens {
-        const auto& depth = view.depth;
-        const auto size = view.camera.lens.size;
-        const auto distance = [&](float stored) {
-            const auto line = depth.scale * stored + depth.offset;
-            const auto along = std::abs(depth.reciprocal != 0U ? 1.0F / line : line);
-            return std::isfinite(along) ? along : std::numeric_limits<float>::max();
-        };
-        const auto front = falls(depth) ? 1.0F : 0.0F;
-        constexpr auto degrees = 180.0F / std::numbers::pi_v<float>;
-        return {
-            .nearest = distance(front),
-            .farthest = distance(1.0F - front),
-            .field_of_view = view.camera.lens.kind == shading_camera_projection_rectilinear ? 2.0F * degrees * std::atan(0.5F * size.y) : 0.0F,
-            .aspect = size.x / size.y
-        };
-    }
-};
 
 // --- [EFFECTS]
 
@@ -206,17 +186,6 @@ auto unlimited(id<MTLDevice>) -> Limits { return {}; }
 template <typename Descriptor>
 auto limits_of(id<MTLDevice> device) -> Limits {
     return {.least = [Descriptor supportedInputContentMinScaleForDevice:device], .most = [Descriptor supportedInputContentMaxScaleForDevice:device]};
-}
-
-constexpr auto color_processing(reconstruction_color_mode mode) -> MTLFXSpatialScalerColorProcessingMode {
-    switch (mode) {
-    case reconstruction_color_mode_perceptual:
-        return MTLFXSpatialScalerColorProcessingModePerceptual;
-    case reconstruction_color_mode_linear:
-        return MTLFXSpatialScalerColorProcessingModeLinear;
-    case reconstruction_color_mode_hdr:
-        return MTLFXSpatialScalerColorProcessingModeHDR;
-    }
 }
 
 constexpr auto shader_read = [](auto) static -> MTLTextureUsage { return MTLTextureUsageShaderRead; };
@@ -254,7 +223,7 @@ constexpr Form<MTLFXSpatialScalerDescriptor, id<MTLFXSpatialScalerBase>, 1UZ> sp
     .asked = "color",
     .inputs = {{NEEDED(render, color, color)}},
     .limits = unlimited,
-    .describe = [](MTLFXSpatialScalerDescriptor* descriptor, const Key& key, const Building&) static { descriptor.colorProcessingMode = color_processing(key.mode); },
+    .describe = [](MTLFXSpatialScalerDescriptor* descriptor, const Key& key, const Building&) static { descriptor.colorProcessingMode = key.mode; },
     .configure =
         [](id<MTLFXSpatialScalerBase> scaler, const reconstruction_frame& frame, const Key& key, bool) static {
             const auto content = content_of(frame, key.rendered);
@@ -343,7 +312,15 @@ constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>,
     .configure =
         [](id<MTLFXFrameInterpolatorBase> scaler, const reconstruction_frame& frame, const Key& key, bool restarts) static {
             const auto content = content_of(frame, key.rendered);
-            const auto lens = Lens::of(frame.view);
+            const auto& depth = frame.view.depth;
+            const auto size = frame.view.camera.lens.size;
+            const auto distance = [&](float stored) {
+                const auto line = depth.scale * stored + depth.offset;
+                const auto along = std::abs(depth.reciprocal != 0U ? 1.0F / line : line);
+                return std::isfinite(along) ? along : std::numeric_limits<float>::max();
+            };
+            const auto front = falls(depth) ? 1.0F : 0.0F;
+            constexpr auto degrees = 180.0F / std::numbers::pi_v<float>;
             place_frame(scaler, frame, key);
             place_camera(scaler, frame);
             scaler.shouldResetHistory = restarts;
@@ -354,10 +331,10 @@ constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>,
             scaler.distortionWidth = key.shown.width;
             scaler.distortionHeight = key.shown.height;
             scaler.deltaTime = frame.interval->seconds;
-            scaler.nearPlane = lens.nearest;
-            scaler.farPlane = lens.farthest;
-            scaler.fieldOfView = lens.field_of_view;
-            scaler.aspectRatio = lens.aspect;
+            scaler.nearPlane = distance(front);
+            scaler.farPlane = distance(1.0F - front);
+            scaler.fieldOfView = frame.view.camera.lens.kind == shading_camera_projection_rectilinear ? 2.0F * degrees * std::atan(0.5F * size.y) : 0.0F;
+            scaler.aspectRatio = size.x / size.y;
             scaler.uiTextureComposited = frame.interval->overlay_composited != 0U;
         },
     MADE(FrameInterpolator)
@@ -421,6 +398,18 @@ auto same_shape(Extent one, Extent other) -> bool {
 
 // --- [FRAME_DECODING]
 
+constexpr auto mode_of(reconstruction_color_mode mode) -> MTLFXSpatialScalerColorProcessingMode {
+    switch (mode) {
+    case reconstruction_color_mode_perceptual:
+        return MTLFXSpatialScalerColorProcessingModePerceptual;
+    case reconstruction_color_mode_linear:
+        return MTLFXSpatialScalerColorProcessingModeLinear;
+    case reconstruction_color_mode_hdr:
+        return MTLFXSpatialScalerColorProcessingModeHDR;
+    }
+    std::unreachable();
+}
+
 auto key_of(const reconstruction_frame& frame, reconstruction_commands commands, id<MTLDevice> device, const std::array<reconstruction_effect_support, effect_count>& supports)
     -> std::expected<Key, Failure> {
     const auto effect = effect_of(frame);
@@ -442,8 +431,14 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
                 {{.holds = commands <= reconstruction_commands_metal4, .reason = "names no command buffer type", .control = "commands"},
                     {.holds = usable != 0U, .cause = Cause::unsupported, .reason = "cannot be served, as the device lacks its MetalFX effect for these commands", .control = form.asked}});
         };
+        std::array<MTLPixelFormat, most_inputs> formats{};
         const auto fits = [&] {
-            return each(form.inputs, [&](const auto& input) { return sizes[std::to_underlying(input.resolution)].accepts(input.read(frame), device, input.field, input.needed); });
+            return each(std::views::zip(form.inputs, formats), [&](const auto& entry) {
+                const auto& [input, format] = entry;
+                const id<MTLTexture> image = input.read(frame);
+                format = image != nil ? image.pixelFormat : MTLPixelFormatInvalid;
+                return sizes[std::to_underlying(input.resolution)].accepts(image, device, input.field, input.needed);
+            });
         };
         const auto arranged = [&] {
             return valid(
@@ -462,11 +457,6 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
                         .control = "motion_jittered"}});
         };
         return runs().and_then([&] { return shown.accepts(output, device, "output"); }).and_then(fits).and_then(arranged).transform([&] {
-            std::array<MTLPixelFormat, most_inputs> formats{};
-            std::ranges::transform(form.inputs, formats.begin(), [&](const auto& input) {
-                const id<MTLTexture> image = input.read(frame);
-                return image != nil ? image.pixelFormat : MTLPixelFormatInvalid;
-            });
             return Key{
                 .effect = effect,
                 .commands = commands,
@@ -474,11 +464,11 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
                 .shown = shown,
                 .formats = formats,
                 .output = output.pixelFormat,
-                .mode = effect == Effect::spatial ? frame.color_mode : reconstruction_color_mode_perceptual,
+                .mode = mode_of(effect == Effect::spatial ? frame.color_mode : reconstruction_color_mode_perceptual),
                 .jittered_motion = frame.motion_jittered != 0U,
                 .enlarged_motion = enlarged_motion,
                 .resizes = resizes,
-                .exposed = frame.exposed != 0U
+                .exposed = frame.exposed != 0U && exposure == nil && (effect == Effect::temporal || effect == Effect::denoised)
             };
         });
     });
@@ -487,7 +477,7 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
 auto check_values(const reconstruction_frame& frame, Effect effect) -> std::expected<void, Failure> {
     const bool moving = effect != Effect::spatial;
     const bool projected = effect == Effect::denoised || effect == Effect::interpolated;
-    const auto matrices = shading_camera_matrices_of(frame.view);
+    const auto matrices = projected ? shading_camera_matrices_of(frame.view) : shading_camera_matrices{};
     const auto vectors = vectors_of(frame);
     const auto finite = [](packed_float2 pair) static { return std::isfinite(pair.x) && std::isfinite(pair.y); };
     const auto inverts = [](const packed_float4x4& transform) static {
@@ -542,9 +532,15 @@ auto make_effect(const Key& key, const Building& with) -> std::expected<Made, Fa
 // --- [ENCODING]
 
 auto encode_copies(std::ranges::forward_range auto pairs, id<NSObject> commands, reconstruction_commands kind, id<MTLFence> _Nullable fence) -> std::expected<void, Failure> {
-    auto copies = pairs | std::views::filter([](const Copy& pair) static { return pair.from != pair.into; });
+    auto copies = pairs | std::views::filter(&Copy::copied);
     const auto order = filled(fence);
-    const auto copy = [&](auto encoder) { std::ranges::for_each(copies, [&](const Copy& pair) { [encoder copyFromTexture:pair.from toTexture:pair.into]; }); };
+    const auto copy = [&](auto encoder) {
+        std::ranges::for_each(copies, [&](const Copy& pair) {
+            const auto size = MTLSizeMake(pair.from.width, pair.from.height, 1U);
+            const auto origin = MTLOriginMake(0U, 0U, 0U);
+            [encoder copyFromTexture:pair.from sourceSlice:0U sourceLevel:0U sourceOrigin:origin sourceSize:size toTexture:pair.into destinationSlice:0U destinationLevel:0U destinationOrigin:origin];
+        });
+    };
     const auto classic = [&](id<MTLBlitCommandEncoder> encoder) {
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder waitForFence:held]; });
         copy(encoder);
@@ -570,65 +566,77 @@ auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> co
         const Scaler scaler = made.effect;
         const id<MTLTexture> output = frame.output;
         const auto kind = made.key.commands;
-        const auto copy_for = [&](std::size_t place, id<MTLTexture> image, MTLTextureUsage usage) -> std::expected<id<MTLTexture>, Failure> {
+        const auto staged_for = [&](std::size_t place, id<MTLTexture> image, MTLTextureUsage usage, bool direct) -> std::expected<id<MTLTexture>, Failure> {
             const id<MTLTexture> kept = made.copies[place];
             const auto keep = [&](id<MTLTexture> fresh) {
                 [made.resident addAllocation:fresh];
-                [made.resident commit];
                 made.copies[place] = fresh;
+                made.uncommitted = true;
                 return fresh;
             };
-            return kept != nil ? std::expected<id<MTLTexture>, Failure>{kept}
-                               : graphics::scheduling::texture({.device = device}, {.format = image.pixelFormat, .extent = MTLSizeMake(image.width, image.height, 1U), .usage = usage}).transform(keep);
+            return direct || kept != nil
+                       ? std::expected<id<MTLTexture>, Failure>{direct ? image : kept}
+                       : graphics::scheduling::texture({.device = device}, {.format = image.pixelFormat, .extent = MTLSizeMake(image.width, image.height, 1U), .usage = usage}).transform(keep);
         };
-        const auto bound = [&](const auto& entry) -> std::expected<std::optional<Copy>, Failure> {
+        std::array<std::optional<Copy>, Count> inputs{};
+        const auto supplied = inputs | std::views::join;
+        const auto bound = [&](const auto& entry) -> std::expected<void, Failure> {
             const auto& [index, input] = entry;
             const id<MTLTexture> image = input.read(frame);
-            const auto bind = [&] {
+            const auto stage = [&] {
+                const auto place = static_cast<std::size_t>(index);
                 const auto usage = input.usage(scaler);
-                return (grants(image, usage) ? std::expected<id<MTLTexture>, Failure>{image} : copy_for(static_cast<std::size_t>(index), image, usage)).transform([&](id<MTLTexture> used) {
-                    return std::optional{Copy{.from = image, .into = used}};
-                });
+                return staged_for(place, image, usage, grants(image, usage)).transform([&](id<MTLTexture> used) { inputs[place] = Copy{.from = image, .into = used}; });
             };
-            return image != nil ? bind() : std::expected<std::optional<Copy>, Failure>{};
+            return image != nil ? stage() : std::expected<void, Failure>{};
         };
-        const auto targeted = [&](const auto& inputs) {
-            const MTLTextureUsage usage = scaler.outputTextureUsage;
-            const bool shared = std::ranges::any_of(inputs | std::views::join, [&](const Copy& input) { return aliases(input.into, output); });
-            const bool direct = output.storageMode == MTLStorageModePrivate && grants(output, usage) && !shared;
-            return (direct ? std::expected<id<MTLTexture>, Failure>{output} : copy_for(most_inputs, output, usage)).transform([&](id<MTLTexture> drawn) {
-                return Copy{.from = drawn, .into = output};
-            });
+        const auto targeted = [&] {
+            const auto usage = scaler.outputTextureUsage;
+            const bool direct = output.storageMode == MTLStorageModePrivate && grants(output, usage) && std::ranges::none_of(supplied, [&](const Copy& input) { return aliases(input.into, output); });
+            return staged_for(most_inputs, output, usage, direct);
         };
-        const auto record = [&](const auto& inputs, const Copy& target) {
-            const auto supplied = inputs | std::views::join;
+        const auto record = [&](id<MTLTexture> drawn) {
+            const Copy target{.from = drawn, .into = output};
+            const id<MTLResidencySet> resident = target.copied() || std::ranges::any_of(supplied, &Copy::copied) ? made.resident : nil;
             NSMutableArray* const held = [NSMutableArray arrayWithObject:made.effect];
             const auto keep = [&](id _Nullable object) { std::ranges::for_each(filled(object), [&](id resource) { [held addObject:resource]; }); };
             const auto retain = [&](const Copy& pair) {
                 keep(pair.from);
-                keep(pair.from != pair.into ? pair.into : nil);
+                keep(pair.copied() ? pair.into : nil);
             };
-            std::ranges::for_each(std::array<id, 3>{made.scaler, made.resident, frame.fence}, keep);
-            retain(target);
-            std::ranges::for_each(supplied, retain);
-            kind == reconstruction_commands_metal4 ? [static_cast<id<MTL4CommandBuffer>>(commands) useResidencySet:made.resident]
-                                                   : [static_cast<id<MTLCommandBuffer>>(commands) useResidencySet:made.resident];
-            return encode_copies(supplied, commands, kind, frame.fence).and_then([&] {
+            const auto bind = [&](bool active) {
                 std::ranges::for_each(std::views::zip(form.inputs, inputs), [&](const auto& entry) {
                     const auto& [input, given] = entry;
-                    input.bind(scaler, given ? given->into : nil);
+                    input.bind(scaler, active && given ? given->into : nil);
                 });
-                form.configure(scaler, frame, made.key, restarts);
-                scaler.outputTexture = target.from;
-                scaler.fence = frame.fence;
-                form.encode(scaler, commands, kind);
-                std::ranges::for_each(form.inputs, [&](const auto& input) { input.bind(scaler, nil); });
-                scaler.outputTexture = nil;
-                scaler.fence = nil;
-                return encode_copies(std::span{&target, 1UZ}, commands, kind, frame.fence).transform([&] -> NSArray* { return held; });
+                scaler.outputTexture = active ? target.from : nil;
+                scaler.fence = active ? frame.fence : nil;
+            };
+            std::ranges::for_each(std::array<id _Nullable, 3>{made.scaler, resident, frame.fence}, keep);
+            retain(target);
+            std::ranges::for_each(supplied, retain);
+            const bool classic = kind == reconstruction_commands_metal3;
+            [classic ? static_cast<id<MTLCommandBuffer>>(commands) : nil addCompletedHandler:^(id<MTLCommandBuffer>) {
+                static_cast<void>(held);
+            }];
+            std::ranges::for_each(filled(resident), [&](id<MTLResidencySet> set) {
+                [made.uncommitted ? set : nil commit];
+                made.uncommitted = false;
+                classic ? [static_cast<id<MTLCommandBuffer>>(commands) useResidencySet:set] : [static_cast<id<MTL4CommandBuffer>>(commands) useResidencySet:set];
+            });
+            return encode_copies(supplied, commands, kind, frame.fence).and_then([&] {
+                const auto encoded = graphics::scheduling::contain([&] -> std::expected<void, Failure> {
+                    bind(true);
+                    form.configure(scaler, frame, made.key, restarts);
+                    made.falling.reset();
+                    form.encode(scaler, commands, kind);
+                    return {};
+                });
+                bind(false);
+                return encoded.and_then([&] { return encode_copies(std::span{&target, 1UZ}, commands, kind, frame.fence); }).transform([&] -> NSArray* { return held; });
             });
         };
-        return traverse(std::views::enumerate(form.inputs), bound).and_then([&](const auto& inputs) { return targeted(inputs).and_then([&](const Copy& target) { return record(inputs, target); }); });
+        return each(std::views::enumerate(form.inputs), bound).and_then(targeted).and_then(record);
     });
 }
 
@@ -652,7 +660,7 @@ struct reconstruction_scaler {
     auto joined(const Key& key, bool ahead) const -> id<MTLFXFrameInterpolatableScaler> _Nullable {
         const auto shares = [&](bool started) {
             return data::outcomes::find(enlarging.effects, [&, started](const Made& made) {
-                return made.moves() && made.started == started && made.key.commands == key.commands && made.key.rendered == key.rendered && made.key.shown == key.shown;
+                return made.moves() && made.falling.has_value() == started && made.key.commands == key.commands && made.key.rendered == key.rendered && made.key.shown == key.shown;
             });
         };
         const auto next = key.effect == Effect::interpolated ? (ahead ? shares(false) : std::nullopt).or_else([&] { return shares(true); }) : std::nullopt;
@@ -689,12 +697,12 @@ struct reconstruction_scaler {
         const bool falling = falls(frame.view.depth);
         const auto scaler = joined(key, false);
         auto& cache = slot(key);
-        const auto record = [&](Made& next) {
-            const bool restarts = frame.reset != 0U || !next.started || next.falling != falling || (interpolates && unfollowed > 1U);
+        const auto record = [&](Made& next, std::optional<std::size_t> placed) {
+            const auto promotion = next.promotion(placed);
+            const bool restarts = frame.reset != 0U || next.falling != falling || (interpolates && unfollowed > 1U);
             return encode_frame(next, frame, commands, device, restarts).transform([&](NSArray* resources) {
-                next.started = true;
                 next.falling = falling;
-                cache.place(std::move(next));
+                std::ranges::for_each(promotion, [&](Made& effect) { cache.place(std::move(effect), placed); });
                 unfollowed = interpolates ? 0U : std::saturating_add(unfollowed, restarts ? 2U : 1U);
                 return resources;
             });
@@ -702,9 +710,9 @@ struct reconstruction_scaler {
         const auto found = cache.find(key, scaler);
         const auto start = [&](const Building& with) {
             auto made = make_effect(key, with);
-            return made.and_then(record);
+            return made.and_then([&](Made& fresh) { return record(fresh, std::nullopt); });
         };
-        return found ? record(*found) : building(key, scaler, false).and_then(start);
+        return found ? record(cache.effects[*found], found) : building(key, scaler, false).and_then(start);
     }
 };
 
@@ -751,16 +759,15 @@ auto reconstruction_scaler_encode(
     -> scheduling_status {
     return reported(error, [&] {
         const bool modern = [commands conformsToProtocol:@protocol(MTL4CommandBuffer)];
-        const bool classic = [commands conformsToProtocol:@protocol(MTLCommandBuffer)] && static_cast<id<MTLCommandBuffer>>(commands).status <= MTLCommandBufferStatusEnqueued;
+        const auto classic = static_cast<id<MTLCommandBuffer>>(commands);
+        const bool open = modern || ([commands conformsToProtocol:@protocol(MTLCommandBuffer)] && classic.status <= MTLCommandBufferStatusEnqueued);
         const auto encode = [&](const Key& key) { return check_values(*frame, key.effect).and_then([&] { return scaler->encode(*frame, key, commands); }); };
-        const auto keep = [&](NSArray* held) {
-            const auto transfer = [&] { *resources = (__bridge_retained void*)held; };
-            resources != nullptr ? transfer() : [static_cast<id<MTLCommandBuffer>>(commands) addCompletedHandler:^(id<MTLCommandBuffer>) {
-                (void)held;
-            }];
-        };
-        return valid({{.holds = modern || classic, .reason = "must be a command buffer still open for encoding", .control = "commands"},
-                         {.holds = !modern || resources != nullptr, .cause = Cause::missing, .reason = "must be taken, as a Metal 4 command buffer keeps nothing alive", .control = "resources"}})
+        const auto keep = [&](NSArray* held) { std::ranges::for_each(filled(resources), [&](void* _Nullable* into) { *into = (__bridge_retained void*)held; }); };
+        return valid(
+            {{.holds = open, .reason = "must be a command buffer still open for encoding", .control = "commands"},
+                {.holds = !open || (modern ? static_cast<id<MTL4CommandBuffer>>(commands).device : classic.device) == scaler->device, .reason = "belongs to another device", .control = "commands"},
+                {.holds = frame->fence == nil || frame->fence.device == scaler->device, .reason = "belongs to another device", .control = "fence"},
+                {.holds = !modern || resources != nullptr, .cause = Cause::missing, .reason = "must be taken, as a Metal 4 command buffer keeps nothing alive", .control = "resources"}})
             .and_then([&] { return scaler->key(*frame, modern ? reconstruction_commands_metal4 : reconstruction_commands_metal3); })
             .and_then(encode)
             .transform(keep);

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -11,10 +10,10 @@
 #include <vector>
 
 #include "data/outcomes/requirements.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/primitives.h"
-#include "maps.h"
 
 namespace graphics::imaging {
 
@@ -27,7 +26,7 @@ using scheduling::Record;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto inverse_step(const imaging_echo& echo, const scheduling_request& request) -> imaging_warp_homography {
+auto inverse_step(const imaging_echo& echo, const scheduling_request& request) -> packed_float3x2 {
     const auto side = static_cast<float>(std::min(request.width, request.height));
     const auto x = echo.center.x * static_cast<float>(request.width);
     const auto y = echo.center.y * static_cast<float>(request.height);
@@ -35,12 +34,7 @@ auto inverse_step(const imaging_echo& echo, const scheduling_request& request) -
     const auto down = y + (echo.shift.y * side);
     const auto cosine = std::cos(echo.rotation) / echo.scale;
     const auto sine = std::sin(echo.rotation) / echo.scale;
-    return {
-        .map = {.kind = imaging_warp_map_kind_homography, .share = 1.0F},
-        .matrix = {
-            .rows = {{cosine, -sine, 0.0F, 0.0F}, {sine, cosine, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {x - (cosine * right) - (sine * down), y + (sine * right) - (cosine * down), 0.0F, 1.0F}}
-        }
-    };
+    return {.rows = {{cosine, -sine}, {sine, cosine}, {x - (cosine * right) - (sine * down), y + (sine * right) - (cosine * down)}}};
 }
 
 auto planned(const imaging_echo& echo, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -52,16 +46,18 @@ auto planned(const imaging_echo& echo, const scheduling_request& request) -> std
     };
     return scheduling::every(scheduling::sized(request), scheduling::within_limits(echo)).and_then(supplied).and_then([&] {
         Plan plan{request, imaging_echo_role_shown};
-        const auto [format, stride] = [&] {
-            switch (echo.format) {
+        const auto storage = [](imaging_echo_format precision) static {
+            switch (precision) {
             case imaging_echo_format_byte:
-                return std::pair{scheduling_format_rgba8_unorm, 4U};
+                return std::pair{scheduling_format_rgba8_unorm, sizeof(simd_uchar4)};
             case imaging_echo_format_half_float:
-                return std::pair{scheduling_format_rgba16_float, 8U};
+                return std::pair{scheduling_format_rgba16_float, sizeof(simd_half4)};
             case imaging_echo_format_float32:
-                return std::pair{scheduling_format_rgba32_float, 16U};
+                return std::pair{scheduling_format_rgba32_float, sizeof(simd_float4)};
             }
-        }();
+            __builtin_verbose_trap("imaging", "An echo stores byte, half or float texels");
+        };
+        const auto [format, stride] = storage(echo.format);
         const auto kept = scheduling::halved(plan.picture(format), echo.halvings);
         const auto pair_bytes = std::uint64_t{kept.extent[0]} * kept.extent[1] * stride * 2U;
         const auto budget = std::uint64_t{echo.memory} << 20U;
@@ -94,8 +90,6 @@ auto planned(const imaging_echo& echo, const scheduling_request& request) -> std
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_echo_plan(const imaging_echo* echo, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*echo, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_echo, imaging_echo, echo)
 
 }

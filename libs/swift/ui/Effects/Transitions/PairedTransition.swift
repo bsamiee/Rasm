@@ -111,7 +111,7 @@ extension ClosedRange<Float> { var ends: SIMD2<Float> { SIMD2(lowerBound, upperB
 
 extension PictureTransition {
     func posed(in stage: TransitionStage) -> (record: effect_transition, field: Image?) {
-        let guided: Result<Image?, RenderingError> = Result { () throws(RenderingError) in try stage.changes ? guide?.field?.image(in: stage.frame) : nil }
+        let guided: Result<Image?, RenderingError> = Result { () throws(RenderingError) in try stage.changes ? guide?.input.field?.image(in: stage.frame) : nil }
         var record = held(in: stage)
         switch guided {
         case .success(let image): return (record, image)
@@ -126,8 +126,7 @@ extension PictureTransition where Geometry: LayerGeometry {
     fileprivate func drawn(in stage: TransitionStage, to destination: Image?, separation: CGFloat, share: TransitionStage.Share) -> InlinePass {
         let extent = SIMD2<Float>(stage.extent)
         let (record, field) = posed(in: stage)
-        let sheet = Geometry(of: record).bytes
-        let records: [Shader.Argument] = [record.scene.data] + (sheet.isEmpty ? [] : [.data(sheet)])
+        let data = RecordRows([record.scene]).bytes + Geometry(of: record).bytes
         let whole = CGSize(width: CGFloat(extent.x.rounded(.up)), height: CGFloat(extent.y.rounded(.up)))
         let image = field.map { field in field.packed(above: destination, in: whole) } ?? destination ?? EffectDraw.blank
         let pictured: Float =
@@ -136,24 +135,22 @@ extension PictureTransition where Geometry: LayerGeometry {
             case (nil, .arriving): -1
             case (nil, .whole), (nil, .leaving): 0
             }
-        let fields: [Shader.Argument] = TransitionFieldGrid.arguments(motion) + TransitionFieldGrid.arguments(guide?.grid)
-        let shader = Shader(
-            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: Geometry.view),
-            arguments: [.boundingRect] + records + fields + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + [
-                .image(image), .float3(pictured, Float(separation), Float(field == nil ? 0 : whole.height))
-            ])
+        let fields = TransitionFieldGrid.arguments(motion, guide?.input.grid, image: image, layout: .float3(pictured, Float(separation), Float(field == nil ? 0 : whole.height)))
+        let shader = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: Geometry.view), arguments: [.boundingRect, .data(data)] + fields)
         let reach = withUnsafePointer(to: record) { transition in unsafe effect_transition_reach(transition, extent) }
         return .layer(shader, maxSampleOffset: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y) + abs(separation)))
     }
 }
 
 extension TransitionFieldGrid {
-    static func arguments(_ grid: Self?) -> [Shader.Argument] {
-        [.floatArray((grid?.samples ?? []).flatMap { value in [value.x, value.y, value.z, value.w] }), .float2(Float(grid?.columns ?? 0), Float(grid?.rows ?? 0))]
+    static func arguments(_ motion: Self?, _ guide: Self?, image: Image, layout: Shader.Argument) -> [Shader.Argument] {
+        let grids = [motion, guide].flatMap { grid -> [Shader.Argument] in
+            let values = (grid?.samples ?? []).withUnsafeBytes { bytes in unsafe Array(bytes.bindMemory(to: Float.self)) }
+            return [.floatArray(values), .float2(Float(grid?.columns ?? 0), Float(grid?.rows ?? 0))]
+        }
+        return grids + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + [.image(image), layout]
     }
 }
-
-extension effect_transition_scene { var data: Shader.Argument { .data(RecordRows([self]).bytes) } }
 
 extension Image {
     fileprivate func packed(above destination: Image?, in size: CGSize) -> Image {

@@ -9,16 +9,15 @@ internal import Synchronization
 public final class ForegroundWindows: Sendable {
     private struct Frame: Sendable {
         var time: Double?
-        var current = 0
+        var coverage: (previous: any MTLTexture, next: any MTLTexture)?
         var gathered = false
     }
 
-    private let frame = Mutex(Frame())
+    private let frame: Mutex<Frame>
     private let light: any MTLTexture
     private let mask: any MTLTexture
     private let front: any MTLTexture
     private let back: any MTLTexture
-    private let coverage: [any MTLTexture]
     private let size: SIMD2<Int>
     private let halvings: Int
 
@@ -30,7 +29,7 @@ public final class ForegroundWindows: Sendable {
         mask = try make(small, .r16Float)
         front = try make(small, .rgba32Float)
         back = try make(small, .rgba32Float)
-        coverage = try keepingCoverage ? [make(size, .r16Float), make(size, .r16Float)] : []
+        frame = try Mutex(Frame(coverage: keepingCoverage ? (make(size, .r16Float), make(size, .r16Float)) : nil))
     }
 
     public func gather(
@@ -42,30 +41,21 @@ public final class ForegroundWindows: Sendable {
         var settings = foreground
         (settings.whole, settings.origin, settings.halvings) = (shading_kernel_origin(size), window.origin, UInt32(halvings))
         (settings.interval, settings.motion) = (Float(max(elapsed, 0)), motion?.field ?? .init())
-        let before: Pass.Plan.Resource? = coverage.isEmpty || elapsed <= 0 ? nil : .texture(coverage[held.current])
-        let read: [imaging_foreground_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .matte: .texture(matte), .previous: before, .motion: motion.map { .texture($0.picture) }]
         let small = window.halved(halvings)
-        let gathered = try graph.encode(settings.plan(size: window.size, reading: read, making: coverage.isEmpty ? [.light, .mask] : [.light, .mask, .coverage]))
-        func copy(_ role: imaging_foreground_role, over part: PictureWindows.Window, to target: any MTLTexture) throws(RenderingError) {
-            switch gathered[role]?.texture {
-            case let texture?: try graph.encode(.copy(from: texture, region: part.shown, to: target, at: part.place))
-            case nil: throw .unmet(.requiredInput)
-            }
-        }
-        try copy(.light, over: small, to: light)
-        try copy(.mask, over: small, to: mask)
-        switch coverage.isEmpty {
-        case true: ()
-        case false: try copy(.coverage, over: window, to: coverage[1 - held.current])
-        }
+        let copies: [(imaging_foreground_role, PictureWindows.Window, any MTLTexture)] = [(.light, small, light), (.mask, small, mask)] + (held.coverage.map { [(.coverage, window, $0.next)] } ?? [])
+        let gathered = try graph.encode(
+            Pass.Plan(
+                unsafe imaging_foreground_plan, settings, size: window.size,
+                sampling: [imaging_foreground_role.picture: picture, .matte: matte, .previous: elapsed > 0 ? held.coverage?.previous : nil, .motion: motion?.picture], writing: [:],
+                making: Set(copies.map(\.0))))
+        try graph.encode(
+            copies.map { role, part, target throws(RenderingError) -> Pass in
+                switch gathered[role]?.texture {
+                case let texture?: .copy(from: texture, region: part.shown, to: target, at: part.place)
+                case nil: throw .unmet(.requiredInput)
+                }
+            })
         graph.onSubmission(of: self) { [self] in frame.withLock { $0.gathered = true } }
-    }
-
-    private static func descriptor(for picture: any MTLTexture) -> MTLTextureDescriptor {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: picture.width, height: picture.height, mipmapped: false)
-        descriptor.storageMode = .private
-        descriptor.usage = .shaderRead
-        return descriptor
     }
 
     public func draw(
@@ -75,25 +65,20 @@ public final class ForegroundWindows: Sendable {
         let held = frame.withLock(\.self)
         var settings = foreground
         (settings.whole, settings.halvings) = (shading_kernel_origin(size), UInt32(halvings))
-        let current = held.gathered ? 1 - held.current : held.current
-        switch held.gathered {
-        case false: ()
-        case true:
-            settings.origin = .init()
-            try graph.encode(settings.plan(size: size, reading: [.light: .texture(light), .mask: .texture(mask)], writing: [.front: .texture(front), .back: .texture(back)]))
-            graph.onSubmission(of: self) { [self] in frame.withLock { $0 = Frame(time: time, current: current) } }
-        }
+        let pending = held.gathered ? Frame(time: time, coverage: held.coverage.map { ($0.next, $0.previous) }) : nil
+        let current =
+            try pending.map { next throws(RenderingError) in
+                settings.origin = .init()
+                try graph.encode(Pass.Plan(unsafe imaging_foreground_plan, settings, size: size, sampling: [imaging_foreground_role.light: light, .mask: mask], writing: [.front: front, .back: back]))
+                graph.onSubmission(of: self) { [self] in frame.withLock { $0 = next } }
+                return next
+            } ?? held
         settings.origin = origin
-        let covered = try coverage.isEmpty ? nil : graph.texture(Self.descriptor(for: picture))
-        switch covered {
-        case nil: ()
-        case let covered?:
-            let area = MTLRegionMake2D(Int(origin.x), Int(origin.y), picture.width, picture.height)
-            try graph.encode(.copy(from: coverage[current], region: area, to: covered))
-        }
-        let read: [imaging_foreground_role: (any MTLTexture)?] = [.picture: picture, .matte: matte, .scene: scene, .front: front, .back: back, .coverage: covered]
         let role: imaging_foreground_role = scene == nil ? .cutout : .composed
-        try graph.encode(settings.plan(size: SIMD2(picture.width, picture.height), reading: read.resources, writing: [role: .texture(output)]))
+        try graph.encode(
+            Pass.Plan(
+                unsafe imaging_foreground_plan, settings, size: SIMD2(picture.width, picture.height),
+                sampling: [imaging_foreground_role.picture: picture, .matte: matte, .scene: scene, .front: front, .back: back, .coverage: current.coverage?.previous], writing: [role: output]))
     }
 }
 
@@ -103,10 +88,9 @@ extension imaging_foreground {
     public func reach(size: SIMD2<Int>, halved halvings: Int, gathering: Bool, beforeScene: Bool, keepingCoverage: Bool) throws(RenderingError) -> PictureWindows.Reach {
         var settings = self
         (settings.whole, settings.halvings) = (shading_kernel_origin(size), UInt32(clamping: halvings))
-        let parts: [imaging_foreground_role] = [.picture, .matte]
-        let held: [imaging_foreground_role] = [.front, .back] + (keepingCoverage ? [.coverage] : []) + (beforeScene ? [.scene] : [])
-        let made: Set<imaging_foreground_role> = gathering ? [.light, .mask] : [beforeScene ? .composed : .cutout]
-        return try settings.plan(size: size, reading: .expected(gathering || halvings == 0 ? parts + (beforeScene && !gathering ? [.scene] : []) : parts + held), making: made).reach
+        let resumed: [imaging_foreground_role] = !gathering && settings.halvings > 0 ? [.front, .back] + (keepingCoverage ? [.coverage] : []) : []
+        let reading: [imaging_foreground_role] = [.picture, .matte] + (!gathering && beforeScene ? [.scene] : []) + resumed
+        return try settings.plan(size: size, reading: .expected(reading), making: gathering ? [.light, .mask] : [beforeScene ? .composed : .cutout]).reach
     }
 
     public func plan(
@@ -114,10 +98,12 @@ extension imaging_foreground {
         moved motion: (picture: any MTLTexture, field: shading_motion_field)? = nil, interval: Float = 0, into results: [imaging_foreground_role: any MTLTexture], on stream: Pass.Plan.Stream? = nil,
         step: Int? = nil
     ) -> Pass.Plan {
-        let reading: [imaging_foreground_role: (any MTLTexture)?] = [.picture: picture, .matte: matte, .scene: scene, .cutout: parts?.cutout, .backdrop: parts?.backdrop, .motion: motion?.picture]
         var record = self
         (record.motion, record.interval) = (motion?.field ?? shading_motion_field(), interval)
-        return record.plan(size: SIMD2(picture.width, picture.height), reading: reading.resources, writing: results.mapValues { texture in .texture(texture) }, on: stream, step: step)
+        return Pass.Plan(
+            unsafe imaging_foreground_plan, record, size: SIMD2(picture.width, picture.height),
+            sampling: [imaging_foreground_role.picture: picture, .matte: matte, .scene: scene, .cutout: parts?.cutout, .backdrop: parts?.backdrop, .motion: motion?.picture], writing: results,
+            stream: stream, step: step)
     }
 
     public func plan(

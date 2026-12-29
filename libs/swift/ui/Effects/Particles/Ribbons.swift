@@ -128,7 +128,7 @@ internal import simd
             .buffer(history), .value(Self.head(after: last.index, keeping: stations)), .value(look), .array(knots.isEmpty ? [field_knot()] : knots, accesses: []), .buffer(joints), .buffer(lengths),
             .buffer(paths), .buffer(ribbons)
         ]
-        let joined = EffectLibrary.pass("effect_ribbons_join", buffers: buffers, grid: .threadgroups(groups, threadsPerThreadgroup: MTLSize(width: Int(effect_ribbon_lanes), height: 1, depth: 1)))
+        let joined = EffectLibrary.pass("effect_ribbons_join", buffers: buffers, grid: .cooperative(groups, simdgroups: 1))
         let pen = VectorStrokeStyle(start: .butt, end: .butt, space: inBox ? .user : .pixels)
         let drawing = VectorRibbons(
             strokes: [.init(width: Float(across), style: pen, softness: Float(softness))], paints: [.one], joined: .init(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(lengths)),

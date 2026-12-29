@@ -12,7 +12,6 @@
 
 #include "catalog.hxx"
 #include "data/parameters/parameter.h"
-#include "design.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
@@ -79,7 +78,7 @@ struct Field_plan {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto field_nodes(std::span<const material_node> fields) -> std::vector<field_node>;
+auto field_nodes(std::span<const Node> fields) -> std::vector<field_node>;
 
 auto reads_picture(std::string_view stage, std::span<const std::byte> record) -> bool;
 
@@ -93,7 +92,7 @@ auto lowered(field_graph asked, std::span<const field_control> controls, std::sp
 
 auto varies(std::span<const field_node> fields, const field_control& control) -> bool;
 
-auto plan_fields(std::span<const field_node> fields, std::span<const material_node> stages) -> std::expected<Field_plan, field_lowered>;
+auto plan_fields(std::span<const field_node> fields, std::span<const Node> stages) -> std::expected<Field_plan, field_lowered>;
 
 auto guides_in(const Definition& definition, const Record_bytes& record) -> std::vector<Address>;
 

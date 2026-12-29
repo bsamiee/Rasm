@@ -67,15 +67,14 @@ template <bool Bodied>
     const metal::texture2d<float> picture [[texture(1)]],
     constant effect_layer_canvas& canvas [[buffer(0)]],
     const device effect_layer_group* const groups [[buffer(1)]],
-    const device uchar* const bodies [[buffer(2)]],
-    const device half4* const colors [[buffer(3)]]) -> float4 {
+    const device uchar* const bodies [[buffer(2)]]) -> float4 {
     const effect_layer_group group = groups[in.group];
     const device auto* const record = reinterpret_cast<const device effect_layer_body*>(bodies + group.body);
     const effect_layer_body body = *record;
-    const Site site{group.rectangle, in.point, canvas.pixel, canvas.encoding, image, float4(0.0F), colors + group.first_color, step_after<effect_layer_body>(record)};
-    const auto held = [&] { return edge_of(body.outline.over(site.items<effect_layer_region>(), body.regions, site.extent()), site).contour.area(float2(site.pixel)); };
-    const Texture_layer layer{picture, {}, group.rectangle, canvas.pixel, group.across, group.down, metal::is_null_texture(picture) ? 0.0F : held()};
-    return group.opacity * stored(site, laid_out<Bodied>(body, layered(site, layer)));
+    const device half4* const colors = group.colors == 0U ? nullptr : reinterpret_cast<const device half4*>(bodies + group.colors);
+    const Site site{group.rectangle, in.point, canvas.pixel, canvas.encoding, image, float4(0.0F), colors, step_after<effect_layer_body>(record)};
+    const Texture_layer layer{picture, {}, group.rectangle, canvas.pixel, group.across, group.down};
+    return group.opacity * stored(site, laid_out<Bodied, true>(body, Layer_site<Texture_layer>{site, layer}));
 }
 
 INSTANTIATE("effect_layer_fragment", fragment, effect_layer_fragment, true);

@@ -122,49 +122,57 @@ static inline auto straight_rows(const float2 point, const float2 heading, const
 
 template <typename Number>
 inline auto shading_stroke_marks::coverage(const Ruled_place place, const float darkness, const uint field, const Number number) const -> float {
-    constexpr uint most_along = 9U;
-    constexpr uint most_across = 5U;
-    const uint2 most(most_along, most_across);
-    const float rows = metal::length(place.across);
-    const float marked = safe_div(wedge(place.along, place.across), rows, 1.0F);
-    const float skew = safe_div(metal::dot(place.along, place.across), rows * rows);
-    const float pitch = place.pitch();
-    const float pen = width_at(darkness) / rows;
-    const bool ended = ends(darkness);
-    const bool loose = jitter > 0.0F || shortening > 0.0F || thinning > 0.0F;
-    const bool stirred = ended && (unevenness > 0.0F || leaning > 0.0F);
-    const float reach = 0.5F * length_at(pitch, darkness) / rows;
-    const float turned = metal::tan(leaning);
-    const auto swept = [&](const float along, const float drawn) {
-        const float2 from(along + reach, 2.0F * reach * drawn - along - reach);
-        const float2 grown = metal::smoothstep(float2(0.0F), metal::max(2.0F * reach * drawn * float2(taper), 1.0F), from);
-        const float2 pressed = metal::mix(float2(pressure), float2(1.0F), grown);
-        return float2(pressed.x * pressed.y, metal::saturate(0.5F + metal::min(from.x, from.y)));
+    const float base_width = width_at(darkness);
+    const auto covered = [&]() __attribute__((always_inline)) {
+        constexpr uint2 most(9U, 5U);
+        const float rows = metal::length(place.across);
+        const float pitch = place.pitch();
+        const bool ended = ends(darkness);
+        const float stroke_len = metal::max((length > 0.0F ? length : pitch) * (breaking > 0.0F ? metal::saturate(darkness / breaking) : 1.0F), base_width);
+        const float mean_pen = base_width * (1.0F - 0.5F * thinning);
+        const float mean = ended ? mean_pen * metal::min(stroke_len * (1.0F - 0.5F * shortening) / pitch, 1.0F) * (1.0F - 0.5F * metal::dot(1.0F - float2(pressure), float2(taper))) : mean_pen;
+        const float resolved = 1.0F - metal::smoothstep(0.25F, 0.5F, rows);
+        const auto drawn = [&]() __attribute__((always_inline)) {
+            struct Ink {
+                float3 sum_max_shift;
+                int row;
+            };
+            const float marked = safe_div(wedge(place.along, place.across), rows, 1.0F);
+            const float skew = safe_div(metal::dot(place.along, place.across), rows * rows);
+            const float pen = base_width / rows;
+            const float reach = 0.5F * stroke_len / rows;
+            const bool loose = jitter > 0.0F || shortening > 0.0F || thinning > 0.0F;
+            const bool shift_rows = ended && unevenness > 0.0F;
+            const bool tilt = ended && leaning > 0.0F;
+            const float turned = tilt ? metal::tan(leaning) : 0.0F;
+            const uint2 keys(branch(field, 1U), branch(field, 2U));
+            const float2 strayed = 0.5F * jitter + float2(0.0F, ended ? 0.5F * unevenness + turned * reach * rows : 0.0F);
+            const float2 window = metal::min(strayed + float2(ended ? (reach + 0.5F) * metal::abs(marked) : 0.0F, 0.5F * (pen + 1.0F) * rows), 0.5F * float2(most));
+            const float2 center(ended ? place.cell.x : 0.0F, place.cell.y);
+            const int2 first = int2(metal::ceil(center - window));
+            const uint2 count = metal::min(uint2(metal::max(int2(metal::floor(center + window)) - first + 1, 0)), most);
+            const Ink inked = fold(Steps<45U>(count.x * count.y), Ink{float3(0.0F), 0}, [&](const uint index, const Ink held) -> Ink {
+                const uint place_in_row = index % count.x;
+                const int2 cell = first + int2(uint2(place_in_row, index / count.x));
+                const int2 own = loose || shift_rows || tilt ? number(cell, ended) : cell;
+                const float4 draws = loose ? unit_draws(own, field) : float4(0.5F);
+                const float row = shift_rows ? (index > 0U && own.y == held.row ? held.sum_max_shift.z : unevenness * (unit_draws(int2(own.y), keys.x).x - 0.5F)) : 0.0F;
+                const float lean = tilt ? turned * (2.0F * unit_draws(own, keys.y).x - 1.0F) : 0.0F;
+                const float2 offset = place.cell - float2(cell) - jitter * (draws.xy - 0.5F) - float2(0.0F, row);
+                const float along = (offset.x - offset.y * skew) / marked;
+                const float span = 2.0F * reach * metal::fma(-shortening, draws.z, 1.0F);
+                const float2 from(along + reach, span - along - reach);
+                const float2 pressed = metal::mix(float2(pressure), float2(1.0F), metal::smoothstep(float2(0.0F), metal::max(span * float2(taper), 1.0F), from));
+                const float2 shape = ended ? float2(pressed.x * pressed.y, metal::saturate(0.5F + metal::min(from.x, from.y))) : float2(1.0F);
+                const float mark = shape.y * outline_coverage(offset.y / rows - lean * along, pen * shape.x * metal::fma(-thinning, draws.w, 1.0F), 1.0F);
+                const float2 prev = held.sum_max_shift.xy;
+                return {float3(place_in_row == 0U ? prev.x + prev.y : prev.x, place_in_row == 0U ? mark : metal::max(prev.y, mark), row), own.y};
+            });
+            return metal::saturate(inked.sum_max_shift.x + inked.sum_max_shift.y);
+        };
+        return resolved > 0.0F ? metal::mix(mean, drawn(), resolved) : mean;
     };
-    const auto drawn = [&]() __attribute__((always_inline)) {
-        const float2 strayed = 0.5F * jitter + float2(0.0F, ended ? 0.5F * unevenness + turned * reach * rows : 0.0F);
-        const float2 window = metal::min(strayed + float2(ended ? (reach + 0.5F) * metal::abs(marked) : 0.0F, 0.5F * (pen + 1.0F) * rows), 0.5F * float2(most));
-        const float2 center(ended ? place.cell.x : 0.0F, place.cell.y);
-        const int2 first = int2(metal::ceil(center - window));
-        const uint2 count = metal::min(uint2(metal::max(int2(metal::floor(center + window)) - first + 1, 0)), most);
-        const float2 inked = fold(Steps<most_along * most_across>(count.x * count.y), float2(0.0F), [&](const uint index, const float2 held) {
-            const uint place_in_row = index % count.x;
-            const int2 cell = first + int2(uint2(place_in_row, index / count.x));
-            const int2 own = loose || stirred ? number(cell, ended) : cell;
-            const float4 draws = loose ? unit_draws(own, field) : float4(0.5F);
-            const float row = stirred ? unevenness * (unit_draws(int2(own.y), branch(field, 1U)).x - 0.5F) : 0.0F;
-            const float lean = stirred ? turned * (2.0F * unit_draws(own, branch(field, 2U)).x - 1.0F) : 0.0F;
-            const float2 offset = place.cell - float2(cell) - jitter * (draws.xy - 0.5F) - float2(0.0F, row);
-            const float along = (offset.x - offset.y * skew) / marked;
-            const float2 shape = ended ? swept(along, metal::fma(-shortening, draws.z, 1.0F)) : float2(1.0F);
-            const float covered = shape.y * outline_coverage(offset.y / rows - lean * along, pen * shape.x * metal::fma(-thinning, draws.w, 1.0F), 1.0F);
-            return place_in_row == 0U ? float2(held.x + held.y, covered) : float2(held.x, metal::max(held.y, covered));
-        });
-        return metal::saturate(inked.x + inked.y);
-    };
-    const float resolved = 1.0F - metal::smoothstep(0.25F, 0.5F, rows);
-    const float mean = share(pitch, darkness);
-    return pen <= 0.0F ? 0.0F : resolved > 0.0F ? metal::mix(mean, drawn(), resolved) : mean;
+    return base_width > 0.0F ? covered() : 0.0F;
 }
 
 // --- [HATCHES]
@@ -176,73 +184,56 @@ static inline auto hatch_grown(const shading_hatch_start start, const float grow
 
 [[gnu::always_inline]] static inline auto hatch_coverage(
     const shading_hatch_family family, const float2 point, const metal::float2x2 step, const float darkness, const uint field, const shading_hatch_start start = {}) -> float {
-    const float2 heading = bearing(family.angle);
-    const float2 side(-heading.y, heading.x);
-    const auto along = [&](const float2 paper) { return float2(metal::dot(heading, paper), metal::dot(side, paper)) / family.spacing; };
-    const float2 at = along(point - float2(start.offset) - float2(family.origin));
-    const float2 right = along(step[0]);
-    const float2 down = along(step[1]);
-    const float2 across(right.y, down.y);
-    const auto run = [&] {
-        return fold(Steps<shading_hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + metal::abs(family.lengths[index]); }) / family.spacing;
-    };
-    const float repeat = family.dashes > 0U ? run() : shading_hatch_pitch(family.marks);
-    const float skew = family.shift / family.spacing;
+    const float inverse = 1.0F / family.spacing;
+    const metal::float2x2 frame = metal::transpose(rotation(family.angle)) * inverse;
+    const float2 at = frame * (point - float2(start.offset) - float2(family.origin));
+    const metal::float2x2 step_cell = frame * step;
+    const metal::float2x2 rates = metal::transpose(step_cell);
+    const float2 reach = metal::abs(step_cell[0]) + metal::abs(step_cell[1]);
+    const float skew = family.shift * inverse;
     const auto wandered = [&] {
-        const float wave = metal::max(family.wave, FLT_EPSILON);
-        const Lattice<2> near = lattice_at(float2(at.x / wave, metal::round(at.y))).shifted(float2(float(start.share) * 0x1p-32F, 0.0F));
+        const Lattice<2> near = lattice_at(float2(at.x / metal::max(family.wave, FLT_EPSILON), metal::round(at.y))).shifted(float2(float(start.share) * 0x1p-32F, 0.0F));
         return family.wander * perlin_noise(with<&Lattice<2>::cell>(near, near.neighbor(int2(start.wave, start.line))), field);
     };
-    const float strayed = family.wander > 0.0F ? wandered() : 0.0F;
-    const float2 drawn(at.x, at.y + strayed);
-    const shading_stroke_marks marks = family.pen > 0.0F ? with<&shading_stroke_marks::width>(family.marks, metal::min(family.pen * metal::length(across), 1.0F)) : family.marks;
+    const float2 drawn(at.x, at.y + (family.wander > 0.0F ? wandered() : 0.0F));
+    const shading_stroke_marks marks = family.pen > 0.0F ? with<&shading_stroke_marks::width>(family.marks, metal::min(family.pen * metal::length(rates[1]), 1.0F)) : family.marks;
     const float width = marks.width_at(darkness);
     const auto dashed = [&]() __attribute__((always_inline)) {
-        const Ruled_place place{drawn, float2(right.x, down.x), across};
+        const float repeat = fold(Steps<shading_hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + metal::abs(family.lengths[index]); }) * inverse;
         const float round = metal::sqrt(width * marks.width);
-
-        struct Drawn {
-            float start;
-            float lines;
-            float dots;
-        };
-
-        const float inverse = 1.0F / family.spacing;
-        const float2 reach(metal::abs(place.along.x) + metal::abs(place.along.y), metal::abs(place.across.x) + metal::abs(place.across.y));
         const float crowded = metal::smoothstep(0.5F, 1.0F, metal::max(reach.x / metal::max(repeat, FLT_MIN), reach.y));
-        const auto row = [&](const float line, const float spread) {
-            const float distance = place.cell.x - skew * line;
-            const float beside = place.cell.y - line;
+        const auto row = [&](const float line, const float spread, const bool resolve_dots) {
+            const float distance = drawn.x - skew * line;
             const auto dot = [&](const float beginning) {
-                const auto resolved = [&] {
-                    const float2 offset(repeat * (metal::fract((distance - beginning) / repeat + 0.5F) - 0.5F), beside);
-                    const float scale = 2.0F / round;
-                    return disc_moments(scale * offset, scale * float2(place.along.x, place.across.x), scale * float2(place.along.y, place.across.y)).covered().value;
-                };
-                return crowded < 1.0F && round > 0.0F ? resolved() : 0.0F;
+                const float2 offset(repeat * (metal::fract((distance - beginning) / repeat + 0.5F) - 0.5F), drawn.y - line);
+                const float scale = 2.0F / round;
+                return !resolve_dots ? 1.0F : round > 0.0F ? disc_moments(scale * offset, scale * step_cell[0], scale * step_cell[1]).covered().value : 0.0F;
             };
-            return fold(Steps<shading_hatch_most_dashes>(family.dashes), Drawn{0.0F, 0.0F, 0.0F}, [&](const uint index, const Drawn held) {
+            return fold(Steps<shading_hatch_most_dashes>(family.dashes), float3(0.0F), [&](const uint index, const float3 held) {
                 const float length = inverse * family.lengths[index];
-                const float inked = length > 0.0F ? periodic_area(held.start / repeat, length / repeat, distance / repeat, spread / repeat) : 0.0F;
-                return Drawn{held.start + metal::abs(length), held.lines + inked, held.dots + (length == 0.0F ? dot(held.start) : 0.0F)};
+                return float3(held.x + metal::abs(length),
+                    held.y + (length > 0.0F ? periodic_area(held.x / repeat, length / repeat, distance / repeat, spread / repeat) : 0.0F),
+                    held.z + (length == 0.0F ? dot(held.x) : 0.0F));
             });
         };
-        const auto ruled = [&](const float line, const Drawn coverage) { return outline_coverage(place.cell.y - line, width, reach.y) * coverage.lines + coverage.dots; };
-        const float lower = metal::floor(place.cell.y);
-        const auto resolved = [&] { return ruled(lower, row(lower, reach.x)) + ruled(lower + 1.0F, row(lower + 1.0F, reach.x)); };
+        const auto ruled = [&](const float line) {
+            const float3 coverage = row(line, reach.x, true);
+            return outline_coverage(drawn.y - line, width, reach.y) * coverage.y + coverage.z;
+        };
+        const float lower = metal::floor(drawn.y);
+        const auto resolved = [&] { return ruled(lower) + ruled(lower + 1.0F); };
         const auto averaged = [&] {
-            const float dots = fold(Steps<shading_hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + float(family.lengths[index] == 0.0F); });
-            return strip_coverage(place.cell.y, reach.y, width) * row(place.cell.y, reach.x + metal::abs(skew) * reach.y).lines + dots * disc_coverage(round, repeat);
+            const float3 mean = row(drawn.y, reach.x + metal::abs(skew) * reach.y, false);
+            return strip_coverage(drawn.y, reach.y, width) * mean.y + mean.z * disc_coverage(round, repeat);
         };
         return metal::saturate(crowded <= 0.0F ? resolved() : crowded >= 1.0F ? averaged() : metal::mix(resolved(), averaged(), crowded));
     };
     const auto stroked = [&] {
-        const Ruled_place place{float2((drawn.x - skew * drawn.y) / repeat, drawn.y), (float2(right.x, down.x) - skew * across) / repeat, across};
-        return marks.coverage(place, darkness, field, Stroke_numbers{int2(start.repeat, start.line)});
+        const float repeat = shading_hatch_pitch(family.marks);
+        return marks.coverage({float2((drawn.x - skew * drawn.y) / repeat, drawn.y), (rates[0] - skew * rates[1]) / repeat, rates[1]}, darkness, field, Stroke_numbers{int2(start.repeat, start.line)});
     };
-    const auto unbroken = [&] { return strip_coverage(drawn.y, metal::abs(across.x) + metal::abs(across.y), width); };
     const bool loose = marks.ends(darkness) || marks.jitter > 0.0F || marks.thinning > 0.0F;
-    return family.dashes > 0U ? dashed() : loose ? stroked() : unbroken();
+    return family.dashes > 0U ? dashed() : loose ? stroked() : strip_coverage(drawn.y, reach.y, width);
 }
 
 #endif

@@ -198,6 +198,18 @@ static_assert(__builtin_offsetof(imaging_shafts, reach) == 196U && __builtin_off
 
 #pragma clang assume_nonnull begin
 
+// --- [ELEMENTS]
+
+MEMBER(imaging_flare_element, scaled(self:by:)) static inline imaging_flare_element imaging_flare_element_scaled(imaging_flare_element element, const float size) {
+    element.size *= size;
+    element.width *= size;
+    element.softness *= size;
+    element.pitch *= size;
+    element.offset.x *= size;
+    element.offset.y *= size;
+    return element;
+}
+
 // --- [PLANS]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : uint32_t {

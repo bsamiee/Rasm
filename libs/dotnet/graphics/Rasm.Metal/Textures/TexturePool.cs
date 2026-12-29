@@ -13,6 +13,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
@@ -46,7 +47,7 @@ public sealed class TexturePool : IDisposable {
 
     public IMTLDevice Device { get; }
 
-    public int LargestSide => Device.SupportsFamily(MTLGpuFamily.Apple10) ? 1 << 15 : 1 << 14;
+    public int LargestSide => Device.SupportsFamily(MTLGpuFamily.Apple10) ? NativeMethods.imaging_pixel_maximum_texture_side : MaximumExtent;
 
     public long Budget {
         get {
@@ -71,13 +72,7 @@ public sealed class TexturePool : IDisposable {
         }
     }
 
-    public (nint Function, nint Context) NativeRoom {
-        get {
-            unsafe {
-                return ((nint)(delegate* unmanaged[Cdecl]<nint, ulong, ulong>)&Asked, GCHandle<TexturePool>.ToIntPtr(_native));
-            }
-        }
-    }
+    internal unsafe scheduling_memory NativeRoom => new() { room = &Asked, context = (void*)GCHandle<TexturePool>.ToIntPtr(_native) };
 
     internal TextureCache Contents { get; }
 
@@ -100,7 +95,7 @@ public sealed class TexturePool : IDisposable {
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static ulong Asked(nint context, ulong bytes) => (ulong)GCHandle<TexturePool>.FromIntPtr(context).Target.Room(long.CreateSaturating(bytes));
+    private static ulong Asked(void* context, ulong bytes) => (ulong)GCHandle<TexturePool>.FromIntPtr((nint)context).Target.Room(long.CreateSaturating(bytes));
 
     // --- [TEXTURES]
 
@@ -291,23 +286,9 @@ public sealed class TexturePool : IDisposable {
            from fits in Fault.Unless(length > 0 && length <= Device.MaxBufferLength, MetalReason.Oversize, (shape, length))
            select (stride, (long)length);
 
-    internal static Fin<int> TexelBytes(MTLPixelFormat format) => format switch {
-        MTLPixelFormat.A8Unorm or MTLPixelFormat.R8Unorm or MTLPixelFormat.R8Unorm_sRGB or MTLPixelFormat.R8Snorm or MTLPixelFormat.R8Uint or MTLPixelFormat.R8Sint => 1,
-        MTLPixelFormat.RG8Unorm or MTLPixelFormat.RG8Unorm_sRGB or MTLPixelFormat.RG8Snorm or MTLPixelFormat.RG8Uint or MTLPixelFormat.RG8Sint
-            or MTLPixelFormat.R16Unorm or MTLPixelFormat.R16Snorm or MTLPixelFormat.R16Uint or MTLPixelFormat.R16Sint or MTLPixelFormat.R16Float
-            or MTLPixelFormat.B5G6R5Unorm or MTLPixelFormat.A1BGR5Unorm or MTLPixelFormat.ABGR4Unorm or MTLPixelFormat.BGR5A1Unorm => 2,
-        MTLPixelFormat.BGRA8Unorm or MTLPixelFormat.BGRA8Unorm_sRGB
-            or MTLPixelFormat.RGBA8Unorm or MTLPixelFormat.RGBA8Unorm_sRGB or MTLPixelFormat.RGBA8Snorm or MTLPixelFormat.RGBA8Uint or MTLPixelFormat.RGBA8Sint
-            or MTLPixelFormat.RG16Unorm or MTLPixelFormat.RG16Snorm or MTLPixelFormat.RG16Uint or MTLPixelFormat.RG16Sint or MTLPixelFormat.RG16Float
-            or MTLPixelFormat.R32Uint or MTLPixelFormat.R32Sint or MTLPixelFormat.R32Float
-            or MTLPixelFormat.RGB10A2Unorm or MTLPixelFormat.RGB10A2Uint or MTLPixelFormat.BGR10A2Unorm or MTLPixelFormat.RG11B10Float or MTLPixelFormat.RGB9E5Float
-            or MTLPixelFormat.BGR10_XR or MTLPixelFormat.BGR10_XR_sRGB => 4,
-        MTLPixelFormat.RGBA16Unorm or MTLPixelFormat.RGBA16Snorm or MTLPixelFormat.RGBA16Uint or MTLPixelFormat.RGBA16Sint or MTLPixelFormat.RGBA16Float
-            or MTLPixelFormat.RG32Uint or MTLPixelFormat.RG32Sint or MTLPixelFormat.RG32Float
-            or MTLPixelFormat.BGRA10_XR or MTLPixelFormat.BGRA10_XR_sRGB => 8,
-        MTLPixelFormat.RGBA32Uint or MTLPixelFormat.RGBA32Sint or MTLPixelFormat.RGBA32Float => 16,
-        _ => Fault.Of(ImagingReason.Unsupported, format),
-    };
+    internal static Fin<int> TexelBytes(MTLPixelFormat format)
+        => NativeMethods.imaging_pixel_format_layout((ulong)format, 0UL) is { block: { width: 1, height: 1, bytes: var bytes }, sampled: var sampled }
+            && (MTLDataType)sampled is not MTLDataType.None ? (int)bytes : Fault.Of(ImagingReason.Unsupported, format);
 
     // --- [UPLOADS]
 

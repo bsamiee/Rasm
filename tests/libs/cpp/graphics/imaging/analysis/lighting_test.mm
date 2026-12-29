@@ -2,10 +2,10 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <array>
-#include <cstdint>
 
 #include "graphics/imaging/analysis/lighting.h"
 #include "graphics/imaging/analysis/measurement.h"
+#include "metal/buffer.hxx"
 #include "metal/operation.hxx"
 
 namespace imaging {
@@ -26,20 +26,19 @@ constexpr imaging_lighting settings{
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("An even gray at the white of D65 has the temperature and tint the CIE gives it", "[gpu][analysis]") {
-    constexpr auto gray = 0.3F;
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{48U, 32U};
+    test::metal::with_stage(48U, 32U, [](const test::metal::Operation_stage& stage) static {
+        constexpr auto gray = 0.3F;
         const auto readings = stage.picture(imaging_lighting_plan,
             settings,
             imaging_light_role_readings,
-            {{.role = imaging_light_role_scene, .object = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{gray, gray, gray, 1.0F}; })}},
-            {.width = imaging_measured_columns, .height = imaging_light_row_count});
+            {{.role = imaging_light_role_scene, .object = stage.solid(std::array{gray, gray, gray, 1.0F})}},
+            test::metal::Extent{.width = imaging_measured_columns, .height = imaging_light_row_count});
         imaging_light light{};
         imaging_light_read(&settings, readings.front().data(), nullptr, &light);
         CHECK(light.found == 1U);
         CHECK_THAT(light.temperature, Catch::Matchers::WithinAbs(6504.0, 60.0));
         CHECK_THAT(light.tint, Catch::Matchers::WithinAbs(0.0032, 0.0005));
-    }
+    });
 }
 
 }

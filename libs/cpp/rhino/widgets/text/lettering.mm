@@ -206,11 +206,9 @@ auto atlas_of(const Run& run, id<MTLDevice> device, bool curved, const ON_Color&
     const auto upload = [&] {
         const auto width = Glyph_atlas::scale * static_cast<std::size_t>(key.region.Width());
         const auto height = Glyph_atlas::scale * static_cast<std::size_t>(key.region.Height());
-        atlas->texture = shared_texture(device, MTLPixelFormatRGBA8Unorm, width, height);
-        const auto pixels = atlas->texture != nil ? rasterized(run.lines, Glyph_atlas::scale, key) : nullptr;
-        std::ranges::for_each(borrowed(pixels.get()),
-            [&](const auto& bytes) { [atlas->texture replaceRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U withBytes:bytes.data() bytesPerRow:width * sizeof(Pixel_8888)]; });
-        return pixels != nullptr;
+        const auto pixels = rasterized(run.lines, Glyph_atlas::scale, key);
+        atlas->texture = pixels ? shared_texture(device, MTLPixelFormatRGBA8Unorm, width, height, width * sizeof(Pixel_8888), std::as_bytes(std::span{*pixels})) : nil;
+        return atlas->texture != nil;
     };
     return fits && key.region.Width() > 0 && key.region.Height() > 0 && upload() ? atlas : nullptr;
 }
@@ -222,7 +220,7 @@ auto draw_letters(const Draw_pass& target, Run& run, const Anchor& anchor, const
         const bool held = run.atlas && run.atlas->texture.device == device && run.atlas->ink == ink && run.atlas->accent == accent && run.atlas->curved == curved;
         const auto& atlas = held ? run.atlas : (run.atlas = atlas_of(run, device, curved, ink, accent));
         return require(atlas && atlas->cells.size() == (curved ? anchor.glyphs.size() : 1UZ), values::Rhino_error::unsupported)
-            .and_then([&] { return shaders.pipelines().bind(pass, shaders.letters(), {.shown = target.shown}); })
+            .and_then([&] { return shaders.bind(pass, shaders.letters(), {.shown = target.shown}); })
             .and_then([&] {
                 const auto quad = [&](std::size_t index) {
                     const auto& [box, column] = atlas->cells[index];
@@ -232,7 +230,6 @@ auto draw_letters(const Draw_pass& target, Run& run, const Anchor& anchor, const
                         const auto at = clipped(target.view, placed * ON_2dPoint{static_cast<double>(x), -static_cast<double>(y)});
                         return rhino_widget_surface_corner{
                             .clip = {at.x, at.y, 0.0F, 1.0F},
-                            .world = {},
                             .plane = {static_cast<float>(Glyph_atlas::scale) * static_cast<float>(column + (x - box.left)), static_cast<float>(Glyph_atlas::scale) * static_cast<float>(y - box.top)}
                         };
                     };
@@ -244,7 +241,7 @@ auto draw_letters(const Draw_pass& target, Run& run, const Anchor& anchor, const
                 };
                 const auto corners = std::views::indices(atlas->cells.size()) | std::views::transform(quad) | std::views::join | std::ranges::to<std::vector>();
                 [pass.encoder setFragmentTexture:atlas->texture atIndex:0U];
-                return draw_surface(pass.encoder, MTLPrimitiveTypeTriangle, corners);
+                return draw_surface(pass, MTLPrimitiveTypeTriangle, corners);
             });
     };
     return draw_shaded(target, draw).has_value();

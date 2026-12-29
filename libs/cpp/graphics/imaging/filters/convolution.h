@@ -25,7 +25,8 @@ enum { imaging_convolution_direct_taps = 1U << 6U, imaging_convolution_block_lim
 enum {
     imaging_convolution_constant_side MEANING("Samples along a line of a tile, 256 or 512"),
     imaging_convolution_constant_joining,
-    imaging_residual_constant_denoised MEANING("1 to weigh the detail against its neighbors before it is put back")
+    imaging_residual_constant_denoised MEANING("1 to weigh the detail against its neighbors before it is put back"),
+    imaging_convolution_constant_scene MEANING("1 to transform a pair of scene tiles, 0 for a spread")
 };
 
 enum : uint32_t { imaging_deconvolution_most_taps = 255U, imaging_deconvolution_most_rounds = 16U, imaging_deconvolution_most_areas = 64U };

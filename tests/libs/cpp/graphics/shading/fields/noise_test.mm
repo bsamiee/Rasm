@@ -23,6 +23,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/probes.h"
 #include "noise_inputs.h"
 #include "testing/tolerance.hxx"
 
@@ -197,7 +198,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Scale and drift move every pattern,
             input.footprint = footprint;
             return input;
         }) | std::ranges::to<std::vector>();
-        return probe<float>("noise_probe", inputs.size(), inputs);
+        return probe<float>("noise_probe", inputs);
     };
     const auto moments = [](const std::vector<float>& values) static {
         const auto mean = std::ranges::fold_left(values, 0.0, std::plus{}) / static_cast<double>(count);
@@ -230,7 +231,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "One octave of each terrain is its c
             },
             std::views::iota(1, 5),
             std::views::iota(-4, 5));
-        return probe<float, std::array{basis}>("noise_probe", inputs.size(), inputs);
+        return probe<float, std::array{basis}>("noise_probe", inputs);
     };
     const auto levels = sampled({.fractal = shading_fractal_fbm, .offset = 0, .gain = 0});
     constexpr double swing = 0.14;
@@ -256,7 +257,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Dual operations carry the slope, cu
             .slope_variance = drawn(7, 0.1F, 0.25F)
         };
     }) | std::ranges::to<std::vector>();
-    const auto samples = probe<shading_dual, operations>("dual_probe", count, inputs);
+    const auto samples = probe<shading_dual, operations>("dual_probe", MTLSizeMake(count, 1, 1), inputs);
     const auto examined = [&]<shading_dual_case Operation>(magic_enum::enum_constant<Operation>) {
         CAPTURE(Operation);
         const auto found = samples.template values<Operation>();
@@ -284,9 +285,9 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Patterns keep the mean, the varianc
         const auto row = index / 64U;
         return std::array{(float(index % 64U) * 0.79F) - 25.0F, (float(row) * 0.83F) - 26.0F};
     }) | std::ranges::to<std::vector>();
-    const auto samples = probe<shading_pattern_sample, patterns>("pattern_probe", points.size(), points, pixel, std::array{step}, std::array{period});
+    const auto samples = probe<shading_pattern_sample, patterns>("pattern_probe", points, pixel, std::array{step}, std::array{period});
     constexpr std::size_t taps = std::size_t{shading_pattern_taps} * shading_pattern_taps;
-    const auto drawn = probe<float, patterns>("pattern_taps", points.size() * taps, points, pixel);
+    const auto drawn = probe<float, patterns>("pattern_taps", MTLSizeMake(points.size() * taps, 1, 1), points, pixel);
     const auto examined = [&]<shading_pattern_case Pattern>(magic_enum::enum_constant<Pattern>) {
         CAPTURE(Pattern);
         const auto values = samples.template values<Pattern>();
@@ -328,7 +329,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Cells keep one site per identity, u
         const auto row = index / 64U;
         return std::array{float(index % 64U) * 0.161F, float(row) * 0.157F};
     }) | std::ranges::to<std::vector>();
-    const auto cells = probe<shading_cell_sample>("cell_probe", points.size(), points, std::array{period});
+    const auto cells = probe<shading_cell_sample>("cell_probe", points, std::array{period});
     std::map<std::uint32_t, std::array<float, 2>> sites;
     std::ranges::for_each(cells, [&](const auto& cell) {
         CAPTURE(cell.identity);
@@ -348,7 +349,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A Boolean model covers the share it
         const auto row = index / 128U;
         return std::array{(float(index % 128U) * 2.37F) - 150.0F, (float(row) * 2.41F) - 154.0F};
     }) | std::ranges::to<std::vector>();
-    const auto covered = probe<float>("boolean_probe", points.size(), points, std::array{share}, std::array{pixel});
+    const auto covered = probe<float>("boolean_probe", points, std::array{share}, std::array{pixel});
     const auto mean = std::ranges::fold_left(covered, 0.0, std::plus{}) / double(covered.size());
     CHECK_THAT(mean, WithinAbs(-std::expm1(-double(share)), 0.02));
 }
@@ -363,7 +364,7 @@ TEST_CASE_METHOD(graphics::shading::Probes, "Unjittered Voronoi distances and ce
     };
     const auto inputs =
         std::views::concat(graphics::shading::crossed(lattice, ranks, features, powers), graphics::shading::crossed(lattice, ranks, boundaries, std::array{2.0F})) | std::ranges::to<std::vector>();
-    const auto result = probe<float>("noise_probe", inputs.size(), inputs);
+    const auto result = probe<float>("noise_probe", inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {
         const auto [input, actual] = entry;
         CAPTURE(input.noise.wavelength.z, input.noise.evolution, input.noise.voronoi.feature, input.noise.voronoi.exponent);

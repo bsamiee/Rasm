@@ -51,10 +51,7 @@ struct Factors {
 
 auto file_url(const std::filesystem::path& path) -> NSURL* { return [NSURL fileURLWithFileSystemRepresentation:path.c_str() isDirectory:NO relativeToURL:nil]; }
 
-auto string_of(const std::string& words) -> NSString* {
-    NSString* const made = @(words.c_str());
-    return made;
-}
+auto string_of(const std::string& words) -> NSString* { return filled(@(words.c_str())).value_or(@""); }
 
 auto embedded_archive() -> std::filesystem::path {
     Dl_info image{};
@@ -209,14 +206,14 @@ struct Pipelines::Compilation {
     bool unsaved{};
 
     auto settle(const Kernel& kernel, std::expected<Pipeline_state, Failure> made, std::optional<std::chrono::duration<double>> built = {}) -> void {
-        const auto checked = std::move(made).and_then([&](Pipeline_state state) -> std::expected<Pipeline_state, Failure> {
+        auto checked = std::move(made).and_then([&](Pipeline_state state) -> std::expected<Pipeline_state, Failure> {
             return reflected(state) ? std::expected<Pipeline_state, Failure>{std::move(state)} : failure(Cause::unsupported, std::format("no binding reflection for '{}'", kernel.name));
         });
         {
             const std::unique_lock held{lock};
             pending.erase(kernel);
             unsaved = unsaved || (checked && built);
-            checked ? void(ready.try_emplace(kernel, *checked, built)) : void(refused.insert_or_assign(kernel, checked.error()));
+            checked ? void(ready.try_emplace(kernel, std::move(*checked), built)) : void(refused.insert_or_assign(kernel, checked.error()));
         }
         finished.notify_all();
     }
@@ -307,7 +304,6 @@ auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expec
         return archives;
     };
     const auto opened = [&] {
-        device.shouldMaximizeConcurrentCompilation = YES;
         MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
         captured.configuration = (opening.archives.empty() ? NSUInteger{0U} : MTL4PipelineDataSetSerializerConfigurationCaptureBinaries)
                                  | (opening.script.empty() ? NSUInteger{0U} : MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors);
@@ -400,7 +396,7 @@ auto Pipelines::add(id<MTLLibrary> library) -> std::expected<void, Failure> {
 
 auto Pipelines::library(const std::string& name) const -> id<MTLLibrary> _Nullable {
     const std::unique_lock held{lock_};
-    NSString* const wanted = @(name.c_str());
+    NSString* const wanted = string_of(name);
     const auto found = std::ranges::find_if(libraries_, [wanted](id<MTLLibrary> library) -> bool { return [library.functionNames containsObject:wanted]; });
     return found != libraries_.end() ? *found : nil;
 }
@@ -499,8 +495,11 @@ auto Pipelines::known(const Kernel& kernel) const -> std::optional<const Pipelin
     return compilation_->usable(kernel);
 }
 
-auto Pipelines::find(const Kernel& kernel) -> std::expected<std::reference_wrapper<const Pipeline>, Failure> {
-    return ready(std::span{&kernel, 1UZ}).transform([&] { return std::cref(*known(kernel)); });
+auto Pipeline::built() const -> Built {
+    return state_.visit<Built>(data::outcomes::Overloaded{
+        [&](id<MTLComputePipelineState> state) { return Built{.took = built_, .group_threads = state.maxTotalThreadsPerThreadgroup, .group_bytes = state.staticThreadgroupMemoryLength}; },
+        [&](const Raster_state& drawn) { return Built{.took = built_, .sample_bytes = drawn.pipeline.imageblockSampleLength}; }
+    });
 }
 
 auto Pipelines::archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state> {
@@ -538,9 +537,11 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
     const auto claimed = [&](const Kernel& kernel) {
         const std::unique_lock held{compilation->lock};
         const bool settled = compilation->ready.contains(kernel) || (compilation->refused.contains(kernel) && compilation->usable(kernel));
-        const bool first = !settled && compilation->pending.insert(kernel).second;
-        std::erase_if(compilation->refused, [&](const auto& refusal) { return first && !(refusal.first < kernel) && !(kernel < refusal.first); });
-        return first;
+        const auto claim = [&] {
+            compilation->refused.erase(kernel);
+            return compilation->pending.insert(kernel).second;
+        };
+        return !settled && claim();
     };
     const auto start = [&](const Kernel& kernel) {
         const auto settle = [compilation, kernel, now = now_, began = now_()](std::expected<Pipeline_state, Failure> made) { compilation->settle(kernel, std::move(made), now() - began); };
@@ -697,7 +698,7 @@ auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<M
         .transform([&](MTL4PipelineDescriptor* descriptor) {
             MTL4PipelineOptions* const asked = [MTL4PipelineOptions new];
             asked.shaderReflection = MTL4ShaderReflectionBindingInfo;
-            descriptor.label = @(kernel.name.c_str());
+            descriptor.label = string_of(kernel.name);
             descriptor.options = asked;
             return descriptor;
         });

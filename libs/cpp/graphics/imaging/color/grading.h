@@ -52,7 +52,7 @@ typedef struct SUBJECT(color) imaging_grading_settings {
 #ifdef __METAL_VERSION__
     template <bool Inverse>
     auto applied(const float3 color) const -> float3 {
-        return style == imaging_grading_style_linear ? encoding(color, Inverse) : color;
+        return style == imaging_grading_style_linear ? log_curve_applied(&encoding, color, Inverse) : color;
     }
 
     auto to_hsy(const float3 rgb, const float3 weights) const -> float3 {
@@ -457,7 +457,7 @@ inline auto range_applied(const float3 color, const imaging_range parameters) ->
 
 inline auto exposure_applied(const float3 color, const imaging_exposure_stops exposure) -> float3 { return color * metal::exp2(float3(exposure.stops)); }
 
-inline auto transferred(const float3 color, const imaging_transfer& step) -> float3 { return transfer_applied(color, step.curve, step.inverted != 0U); }
+inline auto transferred(const float3 color, const imaging_transfer& step) -> float3 { return transfer_applied(color, &step.curve, step.inverted != 0U); }
 
 inline auto cdl_applied(const float3 color, const imaging_cdl parameters) -> float3 {
     const bool inverted = parameters.inverted != 0U;

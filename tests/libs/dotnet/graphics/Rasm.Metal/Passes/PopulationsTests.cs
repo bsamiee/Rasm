@@ -19,11 +19,10 @@ public sealed class PopulationsTests {
     [Fact]
     public void ADenseClusterIsRefusedByItsMembers() {
         PixelExtent extent = PixelExtent.Validated(640, 360).ThrowIfFail();
-        Picture dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, Vector4.UnitW), extent);
+        Picture dark = extent.Solid(Vector4.UnitW);
         Fin<PixelFrame> Drawn(float members)
-            => EffectSamples.Chain(Flakes.Default with { Clusters = Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.3f), members) })
-                .Graph(dark, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectFiles.Create())
-                .Bind(graph => TestHost.Renderer.Rendered(graph.Root, extent)).RunSafe();
+            => TestHost.Rendered(dark, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb),
+                EffectSamples.Chain(Flakes.Default with { Clusters = Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.3f), members) })).RunSafe();
 
         Assert.True(Drawn(400f).IsSucc);
         Assert.Contains($"{nameof(effect_population_scatter.clusters)}.{nameof(shading_scatter_settings.gain)}", Expect.FailedReason(Drawn(2_000_000f), MetalReason.Invalid).Message, StringComparison.Ordinal);

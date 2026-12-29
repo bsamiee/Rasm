@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <ranges>
 
 #include "graphics/imaging/film/damage.h"
@@ -19,8 +20,8 @@ namespace imaging {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Marks of the strip move by one pitch a frame, up or sideways, before the first frame as after it", "[gpu][film]") {
-    static constexpr std::size_t side = 64;
-    static constexpr std::size_t step = 16;
+    constexpr std::size_t side = 64UZ;
+    static constexpr std::size_t step = 16UZ;
     constexpr float pixel = 50.0F;
 
     struct Marked {
@@ -29,7 +30,7 @@ TEST_CASE("Marks of the strip move by one pitch a frame, up or sideways, before 
     };
 
     const auto first = GENERATE(-3, 0, 100'000);
-    const auto [travel, moved] = GENERATE(table<float, std::size_t>({{0.0F, step * side}, {1.5707964F, step}}));
+    const auto [travel, moved] = GENERATE(table<float, std::size_t>({{0.0F, step * side}, {std::numbers::pi_v<float> / 2.0F, step}}));
     CAPTURE(first, travel);
     with_image(side, side, [&](const Image& image) {
         const auto worn = [&](std::int32_t index) {

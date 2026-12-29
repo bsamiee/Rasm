@@ -35,9 +35,8 @@ extension MTLTexture {
         try RenderingError.require((0..<mipmapLevelCount).contains(level) && holdsSlice, .region)
         let axes = [(origin.x, size.width, width, block.width), (origin.y, size.height, height, block.height), (origin.z, size.depth, depth, 1)]
         let fits = axes.allSatisfy { first, length, extent, unit in
-            let room = max(1, extent >> level) - first
-            let isWhole = length.isMultiple(of: unit) || length == room
-            return isWhole && first >= 0 && length > 0 && length <= room && first.isMultiple(of: unit)
+            let side = max(1, extent >> level)
+            return first >= 0 && length > 0 && length <= side - first && first.isMultiple(of: unit) && (length.isMultiple(of: unit) || length == side - first)
         }
         try RenderingError.require(fits, .region)
         let (blocks, remainder) = bytesPerRow.quotientAndRemainder(dividingBy: block.bytes)

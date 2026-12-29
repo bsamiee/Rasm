@@ -28,6 +28,7 @@
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "graphics/shading/color/spaces.h"
 #include "paints.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
@@ -142,7 +143,7 @@ struct Inset_image {
     std::optional<double> scale{};
     ON_2dPoint sample{0.5, 0.5};
     rhino_widget_inset_annotations annotations{rhino_widget_inset_annotations_none};
-    bool associated_alpha{};
+    shading_color_alpha alpha{shading_color_alpha_straight};
     bool bottom_up{};
 };
 
@@ -520,16 +521,6 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
     return stated ? expose() : std::nullopt;
 }
 
-// --- [TEXTURES]
-
-auto upload(id<MTLDevice> device, MTLPixelFormat format, int width, int height, NSUInteger stride, std::span<const std::byte> bytes) -> id<MTLTexture> {
-    const auto columns = static_cast<NSUInteger>(width);
-    const auto rows = static_cast<NSUInteger>(height);
-    const id<MTLTexture> texture = shared_texture(device, format, columns, rows);
-    [texture replaceRegion:MTLRegionMake2D(0U, 0U, columns, rows) mipmapLevel:0U withBytes:bytes.data() bytesPerRow:stride];
-    return texture;
-}
-
 }
 
 auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer> {
@@ -568,7 +559,7 @@ auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diamet
 
 auto Capture::picture(rhino_handle handle, const viewport::Bitmap& source, id<MTLDevice> device) -> id<MTLTexture> {
     const auto load = [&](const values::Pixel_layout& layout) {
-        bitmap = upload(device, layout.metal, source.width, source.height, static_cast<NSUInteger>(source.row_stride), source.pixels);
+        bitmap = shared_texture(device, layout.metal, static_cast<NSUInteger>(source.width), static_cast<NSUInteger>(source.height), static_cast<NSUInteger>(source.row_stride), source.pixels);
         image = handle;
         return bitmap;
     };
@@ -602,7 +593,7 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
             })
             .and_then([&](const auto& read) {
                 const auto& [format, bytes] = read;
-                shot.texture = upload(device, format, side, side, pixels.stride, bytes);
+                shot.texture = shared_texture(device, format, static_cast<NSUInteger>(side), static_cast<NSUInteger>(side), pixels.stride, bytes);
                 shot.bottom_up = pixels.bottom_up;
                 return require(shot.texture != nil, values::Rhino_error::out_of_memory);
             });
@@ -624,7 +615,9 @@ auto Capture::Renderer::render(const Reader& reader, const rhino_inset& inset, c
     return authored.and_then([&](const Subjects& stated) { return exposure_of(reader, inset, candidate, parent, stated); }).and_then([&](const Exposure& exposure) {
         auto key = Shot_key::of(exposure, *reader.evaluation().frame, revision, *changes);
         const auto slot = shots.find(candidate.run);
-        const auto exposed = [&](const Shot& held) { return std::optional{Inset_image{.texture = held.texture, .scale = exposure.scale, .bottom_up = held.bottom_up}}; };
+        const auto exposed = [&](const Shot& held) {
+            return std::optional{Inset_image{.texture = held.texture, .scale = exposure.scale, .alpha = shading_color_alpha_opaque, .bottom_up = held.bottom_up}};
+        };
         const auto draw = [&] {
             Shot next{.key = std::move(key)};
             return raster(exposure, device, next) ? exposed(shots.insert_or_assign(candidate.run, std::move(next)).first->second) : std::nullopt;
@@ -675,9 +668,13 @@ auto image_of(Capture& capture, const Reader& reader, const rhino_inset& inset, 
             },
             [&](const rhino_inset_texture& picture) {
                 const auto texture = (__bridge id<MTLTexture>)picture.texture;
-                return texture.device == device
-                           ? std::optional{Inset_image{.texture = texture, .overlay = texture, .sample = ON_2dPoint{picture.sample.x, picture.sample.y}, .associated_alpha = picture.associated_alpha}}
-                           : std::nullopt;
+                return texture.device == device ? std::optional{Inset_image{
+                                                      .texture = texture,
+                                                      .overlay = texture,
+                                                      .sample = ON_2dPoint{picture.sample.x, picture.sample.y},
+                                                      .alpha = picture.associated_alpha ? shading_color_alpha_premultiplied : shading_color_alpha_straight
+                                                  }}
+                                                : std::nullopt;
             }
         });
 }
@@ -792,22 +789,20 @@ auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset
                 .opacity = static_cast<float>(style.opacity),
                 .nearest = inset.filter == rhino_inset_filter_nearest || (inset.filter == rhino_inset_filter_automatic && zoom > 1.0) ? 1U : 0U,
                 .clip_count = static_cast<std::uint32_t>(outline.length / (3U * sizeof(std::uint32_t))),
-                .associated_alpha = image.associated_alpha ? 1U : 0U,
-                .opaque = modeled ? 1U : 0U,
+                .alpha = image.alpha,
                 .annotations = image.annotations
             };
             const auto corner = [&, edge = lens.radius + 1.0](double across, double down) {
                 const simd_float2 at = clipped(view, lens.at + edge * ON_2dVector{across, down});
-                return rhino_widget_surface_corner{.clip = {at.x, at.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(edge * across), static_cast<float>(edge * down)}};
+                return rhino_widget_surface_corner{.clip = {at.x, at.y, 0.0F, 1.0F}, .plane = {static_cast<float>(edge * across), static_cast<float>(edge * down)}};
             };
             const auto paint = [&](Shaders& shaders, const viewport::Pass& pass) {
-                return shaders.pipelines().bind(pass, shaders.inset()).and_then([&] {
-                    constexpr std::uint32_t unclipped{};
-                    outline != nil ? [pass.encoder setFragmentBuffer:outline offset:0U atIndex:1U] : [pass.encoder setFragmentBytes:&unclipped length:sizeof(unclipped) atIndex:1U];
+                return shaders.bind(pass, shaders.inset()).and_then([&] {
+                    [pass.encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
+                    outline != nil ? [pass.encoder setFragmentBuffer:outline offset:0U atIndex:1U] : [pass.encoder setFragmentBytes:&uniforms.clip_count length:sizeof(uniforms.clip_count) atIndex:1U];
                     [pass.encoder setFragmentTexture:image.texture atIndex:0U];
                     [pass.encoder setFragmentTexture:image.overlay atIndex:1U];
-                    [pass.encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
-                    return draw_surface(pass.encoder, MTLPrimitiveTypeTriangleStrip, std::array{corner(-1.0, -1.0), corner(1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0)});
+                    return draw_surface(pass, MTLPrimitiveTypeTriangleStrip, std::array{corner(-1.0, -1.0), corner(1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0)});
                 });
             };
             return draw_shaded(target, paint).transform([&] {

@@ -70,35 +70,35 @@ private:
         float lee;
         float sharpness;
         float top MEANING("Share of its flanks matter covers, down from the brink");
+        float start = 1.0F + sharpness - 2.0F * sharpness * top;
 
         struct Flank {
             float trough;
             float run;
             float climb;
-            float start;
         };
+
+        auto area(const float p) const -> float { return p * p * (0.5F * start + sharpness * p / 3.0F); }
 
         auto flank(const float x) const -> Flank {
             const float trough = metal::floor(x + lee);
             const float wide = x < trough ? -lee : 1.0F - lee;
-            return {trough, wide, metal::max((x - trough) / wide + top - 1.0F, 0.0F), 1.0F + sharpness - 2.0F * sharpness * top};
+            return {trough, wide, metal::max((x - trough) / wide + top - 1.0F, 0.0F)};
         }
 
         auto feature() const -> float { return lee * top; }
 
         auto integral(const float x) const -> float4 {
             const Flank side = flank(x);
-            const float a = side.start;
-            const float b = sharpness;
-            const auto filled = [&](const float p) { return p * p * float2(a / 2.0F + b * p / 3.0F, p * (a * a / 3.0F + p * (a * b / 2.0F + b * b * p / 5.0F))); };
-            return float4(side.trough * filled(top) + side.run * filled(side.climb), side.climb * (a + b * side.climb), side.climb > 0.0F ? (a + 2.0F * b * side.climb) / side.run : 0.0F);
+            const auto filled = [&](const float p) { return float2(area(p), p * p * p * (start * start / 3.0F + p * (start * sharpness / 2.0F + sharpness * sharpness * p / 5.0F))); };
+            return float4(side.trough * filled(top) + side.run * filled(side.climb),
+                side.climb * (start + sharpness * side.climb),
+                side.climb > 0.0F ? (start + 2.0F * sharpness * side.climb) / side.run : 0.0F);
         }
 
         auto steepness(const float x) const -> float {
             const Flank side = flank(x);
-            const float a = side.start;
-            const float b = sharpness;
-            const auto climbed = [&](const float p) { return p * (a * a + p * (2.0F * a * b + p * (4.0F * b * b / 3.0F))); };
+            const auto climbed = [&](const float p) { return p * (start * start + p * (2.0F * start * sharpness + p * (4.0F * sharpness * sharpness / 3.0F))); };
             return side.trough * climbed(top) / (lee * (1.0F - lee)) + climbed(side.climb) / side.run;
         }
 
@@ -109,9 +109,8 @@ private:
     };
 
     auto coherence() const -> float;
-    auto reached(const float supply) const -> float;
     auto traveled(const Surface_location& at, const Pattern_period period, const float2 pitch) const -> Dual<2>;
-    auto formed(const Surface_location at, const Pattern_period period, const Dual<2> supply) const -> Crest;
+    auto formed(const Surface_location& at, const Pattern_period period, const Dual<2> supply) const -> Crest;
 
 public:
 #endif
@@ -150,18 +149,7 @@ inline auto material_crests::traveled(const Surface_location& at, const Pattern_
     return crests - metal::rint(crests.value);
 }
 
-inline auto material_crests::reached(const float supply) const -> float {
-    const float whole = 0.5F - sharpness / 6.0F;
-    const auto scarce = [&] {
-        return fold(Steps<2U>(), metal::powr(supply / whole, 0.5F + metal::min(sharpness, 0.0F) / 6.0F), [&](const uint, const float top) {
-            const float beyond = top * top * (0.5F * (1.0F + sharpness) - 2.0F / 3.0F * sharpness * top) - supply;
-            return metal::saturate(top - safe_div(beyond, top * (1.0F + sharpness - 2.0F * sharpness * top)));
-        });
-    };
-    return supply < whole ? scarce() : 1.0F;
-}
-
-[[gnu::always_inline]] inline auto material_crests::formed(const Surface_location at, const Pattern_period period, const Dual<2> supply) const -> Crest {
+[[gnu::always_inline]] inline auto material_crests::formed(const Surface_location& at, const Pattern_period period, const Dual<2> supply) const -> Crest {
     return by_reference([&]() __attribute__((always_inline)) -> Crest {
         constexpr uint impulses = 3U;
         const Lattice_repeat cell = Lattice_repeat::fitted(period, float2(wavelength * coherence()));
@@ -179,11 +167,7 @@ inline auto material_crests::reached(const float supply) const -> float {
                 const float2 heading = bearing(M_PI_F * spread * (draw.x - 0.5F));
                 const auto offset = Dual_vector<2, 2>::variables(packet.delta);
                 const Dual<2> phase = 2.0F * (dot(kept, offset.turned<2>(float2(heading.x, -heading.y))) - dot(course, offset) + draw.y);
-                const float2 circle(metal::cospi(phase.value), metal::sinpi(phase.value));
-                const float2 rate = M_PI_F * float2(-circle.y, circle.x);
-                return sum + Dual_vector<2, 2>::made([&](const int part) __attribute__((always_inline)) {
-                    return packet.window * phase.mapped(circle[part], rate[part], -M_PI_F * M_PI_F * circle[part]);
-                });
+                return sum + bearing_pi(phase) * packet.window;
             });
             return turn(wave[0], wave[1]);
         };
@@ -192,7 +176,14 @@ inline auto material_crests::reached(const float supply) const -> float {
         const Dual<2> crowding = length(gradient(sure) * unit);
         const Dual<2> eased = crowding.value > 1.0F ? 1.0F / crowding : Dual<2>(1.0F);
         const float lee = metal::clamp(safe_div(steepness * (1.0F + metal::abs(sharpness)), metal::tan(repose), 0.5F), 0x1p-6F, 0.5F);
-        const Shape ridge{lee, sharpness, reached(supply.value / eased.value)};
+        const float available = supply.value / eased.value;
+        const float whole = 0.5F - sharpness / 6.0F;
+        const auto scarce = [&] {
+            const Shape first{lee, sharpness, metal::powr(available / whole, 0.5F + metal::min(sharpness, 0.0F) / 6.0F)};
+            return fold(
+                Steps<2U>(), first, [&](const uint, const Shape cut) { return Shape{lee, sharpness, metal::saturate(cut.top - safe_div(cut.area(cut.top) - available, cut.top * cut.start))}; });
+        };
+        const Shape ridge = available < whole ? scarce() : Shape{lee, sharpness, 1.0F};
         const auto side = ridge.flank(phase.value);
         const Dual<2> up = (sure - side.trough) * (1.0F / side.run);
         const auto slid = [&] {
@@ -210,7 +201,7 @@ inline auto material_crests::reached(const float supply) const -> float {
         const Dual<2> climbed = local.averaged(Profile<Shape>{ridge}, with<&Dual<2>::variance>(phase, phase.variance + 0.25F * (1.0F - seen)));
         const Dual<2> level = outward((flows * tongue > 0.0F ? climbed + slid() : climbed) * eased);
         const Dual<2> covered = ridge.top < 1.0F ? mix(Dual<2>(ridge.top), shape_coverage(outward(1.0F - ridge.top - up)), seen) : Dual<2>(1.0F);
-        const Dual<2> beyond = supply - outward(eased) * ridge.integral(1.0F).x;
+        const Dual<2> beyond = supply - outward(eased) * ridge.area(ridge.top);
         return {level, max(level + beyond * (covered * safe_div(1.0F, ridge.top)), 0.0F), covered};
     });
 }
@@ -226,19 +217,20 @@ inline auto material_crests::operator()(const Surface_location& at, const Patter
         const Dual<2> moved = depth > 0.0F ? min(around.loose, depth) : around.loose;
         const Dual<2> left = depth > 0.0F ? max(around.loose - depth, 0.0F) : Dual<2>();
         const Dual<2> low = -local_relief(held, 0.5F * wavelength);
-        const float bare = 1.0F - positive_share(moved + low).value + positive_share(low - moved).value;
+        const Dual<2> above = moved + low;
+        const Dual<2> below = low - moved;
+        const float bare = 1.0F - positive_share(above).value + positive_share(below).value;
         const Dual<2> under = with<&Dual<2>::variance, &Dual<2>::slope_covariance>(held.coat - moved, held.height.variance * bare, held.height.slope_covariance * bare);
         const float tallest = metal::max(height(), lowest);
-        const Crest crest = formed(held.site, held.period, (positive_part(moved + low) - positive_part(low - moved)).without_unresolved_variance() * (1.0F / tallest));
+        const Crest crest = formed(held.site, held.period, (positive_part(above) - positive_part(below)).without_unresolved_variance() * (1.0F / tallest));
         const Dual<2> laid = crest.laid * tallest;
         const Dual<2> top = under + laid;
         const float covered = left.value > 0.0F ? 1.0F : crest.covered.value;
         const bool shown = hiding > 0.0F;
         const auto grains = shown ? with<&shading_surface_properties::diffuse_roughness>(dielectric_surface(float3(around.matter), 1.0F), 1.0F) : held.surface;
-        const float hidden = shown ? -expm1(-safe_div((left + laid).value, covered) * hiding) : 1.0F;
-        return held.replaced(recolored(grains, grains.base.rgb * metal::exp(sorting * crest.level.value)), covered * hidden, held.constituent + uint(shown), held.pores, shown ? 1.0F : held.color_ior)
-            .with<&Surface_state::surroundings, &Surface_state::height, &Surface_state::coat>(
-                with<&Surface_surroundings::loose>(around, left + laid), mix(held.height, top, Dual<2>(covered * hidden)), top);
+        const float taken = covered * (shown ? -expm1(-safe_div((left + laid).value, covered) * hiding) : 1.0F);
+        return held.replaced(recolored(grains, grains.base.rgb * metal::exp(sorting * crest.level.value)), taken, held.constituent + uint(shown), held.pores, shown ? 1.0F : held.color_ior)
+            .with<&Surface_state::surroundings, &Surface_state::height, &Surface_state::coat>(with<&Surface_surroundings::loose>(around, left + laid), mix(held.height, top, Dual<2>(taken)), top);
     };
     return wavelength > 0.0F && around.loose.value > 0.0F ? drifted() : held;
 }

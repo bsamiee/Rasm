@@ -22,12 +22,6 @@ using data::outcomes::borrowed;
 
 auto upright(float bearing) -> packed_float3 { return {.x = std::cos(bearing), .y = 0.0F, .z = std::sin(bearing)}; }
 
-auto sum_of(const packed_float4& one, const packed_float4& other, float share) -> packed_float4 {
-    return {one.x + share * other.x, one.y + share * other.y, one.z + share * other.z, one.w + share * other.w};
-}
-
-auto weighed(const packed_float4& answer, const packed_float4& weights) -> packed_float4 { return {answer.x * weights.x, answer.y * weights.y, answer.z * weights.z, answer.w * weights.w}; }
-
 auto stands(const material_place& place) -> bool { return place.north.x != 0.0F || place.north.y != 0.0F || place.north.z != 0.0F; }
 
 auto opened(const packed_float4& storm) -> packed_float4 {
@@ -36,19 +30,18 @@ auto opened(const packed_float4& storm) -> packed_float4 {
     return {each * storm.x, each * storm.y, storm.z, storm.y / coming};
 }
 
-auto brought(const material_place& place, material_setting_quantity quantity, float season) -> packed_float4 {
+auto brought(const material_place& place, const material_setting& setting) -> packed_float4 {
     const auto& climate = place.climate;
-    switch (quantity) {
+    const auto annual = [&] { return shading_climate_year_of(&climate); };
+    switch (setting.quantity) {
     case material_setting_quantity_years:
         return {1.0F, 0.0F, climate.rain_days, 0.0F};
     case material_setting_quantity_light:
-        return material_standing_light(shading_climate_year_of(&climate), climate.filtered, upright(place.bearing));
     case material_setting_quantity_drying:
-        return material_standing_drying(shading_climate_year_of(&climate), upright(place.bearing), season);
     case material_setting_quantity_rain:
-        return material_standing_rain(climate, place.shelter, upright(place.bearing));
+        return setting.on(place, upright(place.bearing), annual);
     case material_setting_quantity_storm: {
-        const auto year = shading_climate_year_of(&climate);
+        const auto year = annual();
         const auto lasting = climate.rain_rate > 0.0F ? 1000.0F * climate.rain / climate.rain_rate : 0.0F;
         const auto share = climate.rain_days > 0.0F ? 1.0F / climate.rain_days : 0.0F;
         const bool around = stands(place);
@@ -61,12 +54,12 @@ auto brought(const material_place& place, material_setting_quantity quantity, fl
         return {depth * (way.x * normal.z - way.z * normal.x), -depth * way.y, share * lasting / shading_climate_year_hours * drying, depth};
     }
     case material_setting_quantity_frost: {
-        const auto year = shading_climate_year_of(&climate);
+        const auto year = annual();
         return {year.frosts_wet, year.frosts, 0.0F, 0.0F};
     }
     case material_setting_quantity_air: {
-        const auto year = shading_climate_year_of(&climate);
-        return {climate.temperature + season * climate.temperature_season, std::clamp(climate.humidity + season * climate.humidity_season, 0.0F, 1.0F), year.wet, year.wet_season};
+        const auto year = annual();
+        return {climate.temperature + setting.season * climate.temperature_season, std::clamp(climate.humidity + setting.season * climate.humidity_season, 0.0F, 1.0F), year.wet, year.wet_season};
     }
     case material_setting_quantity_fallout:
         return {climate.sulfur, climate.chloride, climate.dust, climate.sulfide};
@@ -104,8 +97,8 @@ auto material_setting_constant(const void* const setting, const packed_float4* _
     const auto summed = [&](const packed_float4& sum, const material_place& place) {
         const auto amount = share * weight(place);
         const auto added = [&] {
-            const auto answer = brought(place, held.quantity, held.season);
-            return sum_of(sum, weighed(answer, material_setting_weights(held.quantity, answer)), amount);
+            const auto answer = brought(place, held);
+            return sum + amount * (answer * material_setting_weights(held.quantity, answer));
         };
         return amount > 0.0F ? added() : sum;
     };

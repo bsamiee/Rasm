@@ -44,7 +44,7 @@ inline auto motion_choices(scheduling::Plan& plan, const shading_motion_field& f
         plan.run({.function = "imaging_motion_extremes", .grid = {grid.extent[0], grid.extent[1], 1U}, .unit = scheduling_unit_simdgroups, .weight = static_cast<float>(tiles.tile * tiles.tile)},
             grid,
             {.resources = {motion}, .records = {scheduling::Record{field}, scheduling::Record{tiles}}, .reach = {scheduling::around(scheduling::texels(side))}});
-    return plan.run({.function = "imaging_motion_choices"},
+    return plan.run({.function = "imaging_motion_choices", .grid = {grid.extent[0], grid.extent[1], 1U}, .cut = scheduling_axis_flags_all},
         scheduling::plane(scheduling_format_rgba32_float, grid.extent[0], grid.extent[1] * imaging_motion_choice_limit / 2U),
         {.resources = {extremes}, .records = {scheduling::Record{tiles}}, .reach = {scheduling::around(scheduling::texels(tiles.reach + 2.0F * side))}});
 }

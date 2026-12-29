@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <vector>
 
@@ -70,7 +71,9 @@ struct Forming_plan {
 
     auto before(std::size_t node) const -> std::size_t;
 
-    auto live_at(std::size_t step) const -> std::vector<std::size_t>;
+    auto live_at(std::size_t step) const {
+        return steps | std::views::take(step) | std::views::transform(&Forming_step::after) | std::views::filter([this, step](std::size_t value) { return value != 0U && last[value] >= step; });
+    }
 
     auto nodes() const -> std::vector<std::size_t>;
 };

@@ -1,6 +1,5 @@
 #include "stripes.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <utility>
@@ -43,8 +42,6 @@ auto planned(const imaging_stripes& rows, const scheduling_request& request) -> 
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_stripes_plan(const imaging_stripes* rows, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*rows, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(imaging_stripes, imaging_stripes, rows)
 
 }

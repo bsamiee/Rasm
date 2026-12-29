@@ -61,28 +61,13 @@ static_assert(sizeof(effect_display) == 88U && alignof(effect_display) == 4U);
 
 #ifdef __METAL_VERSION__
 
-template <typename Level>
-struct Backlight_zones {
-    uint2 count;
-    Level level;
-
-    auto get_width() const -> uint { return count.x; }
-
-    auto get_height() const -> uint { return count.y; }
-
-    auto read(const uint2 zone) const -> float4 { return float4(level(zone)); }
-};
-
-template <typename Level>
-Backlight_zones(uint2, Level) -> Backlight_zones<Level>;
-
 struct Mosaic_cell {
     float2 center;
     float2 pitch;
     float2 local;
     uint index;
 
-    static auto of(const Site at, const float height, const float proportion) -> Mosaic_cell {
+    static auto of(const Site& at, const float height, const float proportion) -> Mosaic_cell {
         const float2 cells = metal::max(metal::rint(at.extent() / (at.side() * height * float2(proportion, 1.0F))), 1.0F);
         const float2 pitch = at.extent() / cells;
         const float2 place = at.uv() * cells;
@@ -98,14 +83,14 @@ struct Mosaic_cell {
 static inline auto drawn(const effect_image record, const Site& at) -> float4 {
     const float4 margin(record.margin);
     const float2 whole = at.extent() + margin.xy + margin.zw;
-    const float2 place = at.position - at.bounds.xy + margin.xy;
+    const float2 place = at.local() + margin.xy;
     const bool matched = metal::all(at.image.size() == metal::rint(whole / at.pixel)) && metal::all(place >= 0.0F && place < whole);
     const float4 color = matched ? at.image.read(uint2(place / at.pixel)) : at.image.sample(place / whole);
     return at.image.held() ? convert_display_encoding(color, record.encoding, at.encoding) : at.color;
 }
 
 template <typename Layer, typename Element>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_alpha_outline& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_alpha_outline& record, const Layer_site<Layer> at, const Element elements) -> float4 {
     const Site site = at;
     const float4 margin(record.margin);
     const auto distance = [&](const float2 place) {
@@ -131,7 +116,7 @@ template <typename Layer, typename Element>
 // --- [COLOR]
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_grade& record, const Site at, const Effect_elements<Read> elements) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_grade& record, const Site at, const Read elements) -> float4 {
     return imaging_color_run(at.color, {at.texel(), at.extent() / at.pixel, uint2(at.texel())}, at.encoding, at.payload, record.count, elements.template rows<effect_grade_most_answers>(at.position));
 }
 
@@ -234,7 +219,7 @@ template <typename Layer, typename Read>
 // --- [LINES]
 
 static inline auto drawn(const thread imaging_hatching& record, const Site& at) -> float4 {
-    const float2 point = at.position - at.bounds.xy;
+    const float2 point = at.local();
     const float4 light = at.linear(at.color);
     const auto relief = [&](const float2 place) { return at.image.sample(with<&Site::position>(at, place).uv()); };
     const float2 shift = at.image.held() ? relief_shift(at.position, record, relief) / at.pixel : float2(0.0F);
@@ -383,18 +368,17 @@ template <typename Layer>
         const auto read = [&](const graphics::imaging::Wall_face on, const graphics::imaging::Footprint cell, const bool) {
             return area_mean<4U>(at, place_of(on.place(cell.center)), cell.extent / on.span * site.bounds.zw).rgb;
         };
+        const uint2 count(backlight.columns, backlight.rows);
         const auto level = [&](const uint2 zone) {
-            const float2 count(backlight.columns, backlight.rows);
-            const float2 seen = fold_area<4U>(at, place_of((float2(zone) + 0.5F) / count), site.bounds.zw / count, float2(0.0F), [](const float2 before, const float4 light, const float weight) {
+            const float2 center = place_of((float2(zone) + 0.5F) / float2(count));
+            const float2 seen = fold_area<4U>(at, center, site.bounds.zw / float2(count), float2(0.0F), [](const float2 before, const float4 light, const float weight) {
                 const float most = metal::max3(light.r, light.g, light.b);
                 return float2(before.x + weight * most, metal::max(before.y, most));
             });
-            return metal::mix(seen.x, seen.y, 0.75F);
+            return float4(metal::mix(seen.x, seen.y, 0.75F));
         };
-        const auto zones = [&](const float2 place) __attribute__((always_inline)) {
-            const Backlight_zones dimmed{uint2(backlight.columns, backlight.rows), level};
-            return metal::all(dimmed.count > 0U) ? metal::saturate(bilinear(dimmed, place * float2(dimmed.count)).r) : 1.0F;
-        };
+        const auto zones = [&](const float2 place)
+                               __attribute__((always_inline)) { return metal::all(count > 0U) ? metal::saturate(bilinear(Sample_grid{count, level}, place * float2(count)).r) : 1.0F; };
         return float4(graphics::imaging::cell_light(machine, record.view, sight, shown, mask, read, zones), 1.0F);
     };
     const auto light = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) { return scanned ? beamed(sight, shown) : held(sight, shown); };
@@ -404,7 +388,7 @@ template <typename Layer>
 // --- [FAULTS]
 
 template <typename Layer, typename Element>
-[[gnu::always_inline]] static inline auto drawn(const thread imaging_glitch_settings& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread imaging_glitch_settings& record, const Layer_site<Layer> at, const Element elements) -> float4 {
     const Site site = at;
     const shading_color_encoding codes{site.encoding.primaries, shading_color_transfer_srgb};
     const imaging_glitch_settings glitch = with<&imaging_glitch_settings::light>(record, imaging_light_weights{packed_float3(luminance_weights(shading_encoding_gamut(site.encoding)))});

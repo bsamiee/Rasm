@@ -13,7 +13,7 @@ internal import MacOSSPI
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Processes
-internal import Rendering
+package import Rendering
 @unsafe @preconcurrency public import ScreenCaptureKit
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -253,7 +253,7 @@ package struct WindowCaptureSource: Sendable {
         }
     }
 
-    private static let sharedQueue = Result { () throws(RenderingError) -> ImagingQueue in try Renderer.shared.imageContext() }
+    package static var sharedQueue: Result<ImagingQueue, RenderingError> { Result { () throws(RenderingError) in try Renderer.shared.imageContext() } }
 
     public let connection: ServerConnection
     @Init(default: nil) public let imagingQueue: ImagingQueue?

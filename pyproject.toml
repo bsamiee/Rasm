@@ -758,12 +758,26 @@ flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-requ
 flake8-self               = { extend-ignore-names = ["_PropertyDeferred"] }                                                                                                              # Blender's deferred property type
 flake8-type-checking      = { runtime-evaluated-base-classes = ["msgspec.Struct"] }
 isort                     = { force-sort-within-sections = true, order-by-type = false, split-on-trailing-comma = false }
-pep8-naming               = { extend-ignore-names = ["captureImage", "createImageHandler", "renderTextureSpace"] }                                                                       # MaterialX renderer members a `Protocol` declares under their native names
 pycodestyle               = { max-line-length = 300 }
 pydoclint                 = { ignore-one-line-docstrings = true }
 pydocstyle                = { convention = "google" }
 pylint                    = { allow-dunder-method-names = ["__name__", "__version__"] }                                                                                                  # Protocol properties type module attributes, which ty matches to a property alone
 task-tags                 = ["---", "FIXME", "TODO", "XXX"]                                                                                                                              # `# --- [<LABEL>]` dividers open with `---`, commented-out-code skips comments opening with a task tag
+
+[tool.ruff.lint.pep8-naming]
+extend-ignore-names = [
+    "captureImage",
+    "computeCommandEncoder",
+    "createImageHandler",
+    "newBufferWithBytes_length_options_",
+    "newBufferWithLength_options_",
+    "newCommandAllocator",
+    "newCommandBuffer",
+    "newResidencySetWithDescriptor_error_",
+    "newTextureWithDescriptor_",
+    "parentTexture",
+    "renderTextureSpace",
+]
 
 # --- [HOOKS]
 

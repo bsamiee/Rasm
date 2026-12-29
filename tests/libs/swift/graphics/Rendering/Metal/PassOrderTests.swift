@@ -33,13 +33,6 @@ private let shaders = """
     fragment uint4 drawn(float4 at [[position]], texture2d<uint, access::read> source [[texture(0)]]) { return source.read(uint2(at.xy)) + 1; }
     """
 
-private struct Step {
-    let gain: UInt32
-    let offset: UInt32
-
-    var twice: Self { Self(gain: gain &* gain, offset: gain &* offset &+ offset) }
-}
-
 enum PassProgram {
     case readsWhatWasWritten
     case overwritesWhatIsRead
@@ -48,47 +41,48 @@ enum PassProgram {
     case sharesOnePlaceOfAHeap
 
     private static let side = 256
-    private static let spun = (0..<14).reduce(Step(gain: 2_654_435_761, offset: 12_345)) { step, _ in step.twice }
-
-    private static func picture(_ seed: UInt32) -> Raster<UInt32> { Raster(width: side, height: side) { x, y in UInt32(y * side + x) &* seed } }
-
-    private static func texels(_ texel: (_ first: UInt32, _ second: UInt32, _ delay: UInt32) -> UInt32) -> Raster<UInt32> {
-        let (first, second) = (picture(3), picture(5))
-        return Raster(width: side, height: side) { x, y in texel(first[x, y], second[x, y], UInt32(x * 65_537 + y) &* spun.gain &+ spun.offset) }
+    private static let spun: (gain: UInt32, offset: UInt32) = (0..<16_384.trailingZeroBitCount).reduce((gain: 2_654_435_761, offset: 12_345)) { step, _ in
+        let offset = step.gain &* step.offset &+ step.offset
+        return (step.gain &* step.gain, offset)
     }
 
     var expected: [Raster<UInt32>] {
-        switch self {
-        case .readsWhatWasWritten, .drawsWhatWasWritten: [Self.texels { first, _, delay in first &+ delay &+ 1 }, Self.texels { first, _, delay in first &+ 2 &* delay &+ 2 }]
-        case .overwritesWhatIsRead:
-            [Self.texels { first, _, delay in first &+ delay }, Self.texels { _, second, delay in second &+ 1 &+ delay }, Self.texels { first, _, delay in first &+ delay &+ 1 }]
-        case .copiesWhatWasWritten: [Self.texels { first, _, delay in first &+ delay }, Self.texels { first, _, delay in first &+ 2 &* delay }]
-        case .sharesOnePlaceOfAHeap: [Self.texels { first, _, delay in first &+ 1 &+ delay }, Self.texels { _, second, delay in second &+ 1 &+ delay }]
+        let outputs: [(seed: UInt32, delays: UInt32, increments: UInt32)] =
+            switch self {
+            case .readsWhatWasWritten, .drawsWhatWasWritten: [(3, 1, 1), (3, 2, 2)]
+            case .overwritesWhatIsRead: [(3, 1, 0), (5, 1, 1), (3, 1, 1)]
+            case .copiesWhatWasWritten: [(3, 1, 0), (3, 2, 0)]
+            case .sharesOnePlaceOfAHeap: [(3, 1, 1), (5, 1, 1)]
+            }
+        return outputs.map { seed, delays, increments in
+            Raster(width: Self.side, height: Self.side) { x, y in
+                let delay = UInt32(x * 65_537 + y) &* Self.spun.gain &+ Self.spun.offset
+                return UInt32(y * Self.side + x) &* seed &+ delays &* delay &+ increments
+            }
         }
     }
 
-    func prepared(on device: any MTLDevice, using library: PipelineLibrary) throws -> (passes: [Pass], pictures: [any MTLTexture]) {
-        func source(_ seed: UInt32) throws -> any MTLTexture {
-            let picture = Self.picture(seed)
-            return try device.texture(.r32UInt, Self.side, Self.side) { x, y in picture[x, y] }
-        }
+    func prepared(using library: PipelineLibrary) throws -> (passes: [Pass], pictures: [any MTLTexture]) {
+        let device = library.device
+        func source(_ seed: UInt32) throws -> any MTLTexture { try device.texture(.r32UInt, Self.side, Self.side) { x, y in UInt32(y * Self.side + x) &* seed } }
         func target() throws -> any MTLTexture { try device.output(.r32UInt, Self.side, Self.side) }
-        func pass(_ kernel: String, _ source: any MTLTexture, _ target: any MTLTexture) -> Pass {
-            Pass(kernel, bindings: [.texture(0): .texture(source), .texture(1): .texture(target)], library: .pipeline(library))
+        func pass(_ kernel: String, _ source: any MTLTexture, _ target: any MTLTexture) -> Pass { Pass(kernel, bindings: Pass.bindings([source, target]), library: .pipeline(library)) }
+        let (first, a, b) = (try source(3), try target(), try target())
+        func chain(_ next: (any MTLTexture, any MTLTexture) -> Pass) throws -> (passes: [Pass], pictures: [any MTLTexture]) {
+            let (c, d) = (try target(), try target())
+            return ([pass("late", first, a), next(a, b), pass("late", b, c), next(c, d)], [b, d])
         }
-        func draw(_ source: any MTLTexture, _ target: any MTLTexture) -> Pass {
-            .render(into: target) {
-                Pass.RenderCommand.draw(
-                    .functions(vertex: "covering", fragment: "drawn", library: .pipeline(library)), .primitives(.triangle, vertexCount: 3), fragmentBindings: [.texture(0): .texture(source)])
-            }
-        }
-        let (first, second) = (try source(3), try source(5))
-        let (a, b, c, d) = (try target(), try target(), try target(), try target())
         switch self {
-        case .readsWhatWasWritten: return ([pass("late", first, a), pass("early", a, b), pass("late", b, c), pass("early", c, d)], [b, d])
-        case .overwritesWhatIsRead: return ([pass("late", first, a), pass("early", second, first), pass("late", first, b), pass("early", a, first)], [a, b, first])
-        case .copiesWhatWasWritten: return ([pass("late", first, a), .copy(from: a, to: b), pass("late", b, c), .copy(from: c, to: d)], [b, d])
-        case .drawsWhatWasWritten: return ([pass("late", first, a), draw(a, b), pass("late", b, c), draw(c, d)], [b, d])
+        case .readsWhatWasWritten: return try chain { source, target in pass("early", source, target) }
+        case .overwritesWhatIsRead: return ([pass("late", first, a), pass("early", try source(5), first), pass("late", first, b), pass("early", a, first)], [a, b, first])
+        case .copiesWhatWasWritten: return try chain { source, target in .copy(from: source, to: target) }
+        case .drawsWhatWasWritten:
+            return try chain { source, target in
+                .render(into: target) {
+                    Pass.RenderCommand.draw(
+                        .functions(vertex: "covering", fragment: "drawn", library: .pipeline(library)), .primitives(.triangle, vertexCount: 3), fragmentBindings: [.texture(0): .texture(source)])
+                }
+            }
         case .sharesOnePlaceOfAHeap:
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: Self.side, height: Self.side, mipmapped: false)
             (descriptor.storageMode, descriptor.usage) = (.private, [.shaderRead, .shaderWrite])
@@ -96,7 +90,7 @@ enum PassProgram {
             (layout.type, layout.storageMode, layout.size) = (.placement, .private, device.heapTextureSizeAndAlign(descriptor: descriptor).size)
             let heap = try #require(device.makeHeap(descriptor: layout))
             let (one, other) = (try #require(heap.makeTexture(descriptor: descriptor, offset: 0)), try #require(heap.makeTexture(descriptor: descriptor, offset: 0)))
-            return ([pass("early", first, one), pass("late", one, a), pass("early", second, other), pass("late", other, b)], [a, b])
+            return ([pass("early", first, one), pass("late", one, a), pass("early", try source(5), other), pass("late", other, b)], [a, b])
         }
     }
 }
@@ -106,7 +100,7 @@ private func expectPictures(of program: PassProgram, passesPerCommand: Int, on d
     let ring = try FrameRing(device: device)
     let expected = program.expected
     try await (0..<5).async.forEach { _ in
-        let (passes, pictures) = try program.prepared(on: device, using: library)
+        let (passes, pictures) = try program.prepared(using: library)
         let commands = try await Array(passes.async.chunks(ofCount: passesPerCommand).map { passes in try await ring.submit { graph throws(RenderingError) in try graph.encode(passes) } })
         try await commands.async.forEach { command in _ = try await command.completion() }
         let wrongTexels = try zip(pictures, expected).map { picture, wanted in try zip(picture.raster(.r32UInt).values, wanted.values).count { drawn, texel in drawn != texel } }

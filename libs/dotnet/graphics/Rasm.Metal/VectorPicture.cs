@@ -19,6 +19,7 @@ using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
 using Wacton.Unicolour;
@@ -43,7 +44,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     private readonly Lock _using = new();
     private Option<Trace> _traced;
-    private Seq<(Picture Paint, Option<ColorEncoding> Page, IMTLTexture Texture)> _paints;
+    private Seq<(Picture Paint, Option<ColorEncoding> Page, TextureLease Lease)> _paints;
 
     public uint ViewCapacity { get; init; }
 
@@ -89,24 +90,26 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
     // --- [TRACING]
 
     public IO<Option<Rectangle>> Prepare(VectorView view, bool partly = false)
-        => from blended in IO.lift(Fault.Unless(view.InkCount > 0 || view.Page == view.Encoding, ImagingReason.Unsupported, view.Encoding))
-           from rows in IO.lift(() => VectorRows.Of(view))
-           let page = view.InkCount is 0 ? Some(view.Page) : Option<ColorEncoding>.None
-           from textures in rows.Paints.MapM(row => Painted(row, page))
-           from shown in IO.lift(() => {
-               lock (_using)
-                   return Shown(rows, textures.Map(static row => (row.Paint, row.Texture)), partly).Map(trace => {
-                       (_traced, _paints) = (Some(trace), textures);
-                       return Place(trace.Shown);
-                   });
-           })
-           select shown;
+        => (from blended in IO.lift(Fault.Unless(view.InkCount > 0 || view.Page == view.Encoding, ImagingReason.Unsupported, view.Encoding))
+            from rows in IO.lift(() => VectorRows.Of(view))
+            let page = view.InkCount is 0 ? Some(view.Page) : Option<ColorEncoding>.None
+            from paints in rows.Paints.MapM(row => use(Painted(row, page)).Map(lease => (row.Paint, Page: page, Lease: lease)))
+            let textures = paints.Map(static row => (row.Paint, Texture: row.Lease.Detached())).Strict()
+            from shown in IO.lift(() => {
+                lock (_using)
+                    return Shown(rows, textures, partly).Map(trace => {
+                        Seq<(Picture Paint, Option<ColorEncoding> Page, TextureLease Lease)> prior = _paints;
+                        (_traced, _paints) = (Some(trace), paints);
+                        return prior.Iter(static row => row.Lease.Dispose()).Return(Place(trace.Shown));
+                    });
+            })
+            select shown).BracketFail();
 
-    private IO<(Picture Paint, Option<ColorEncoding> Page, IMTLTexture Texture)> Painted((Picture Paint, Picture Stored) row, Option<ColorEncoding> page)
-        => _paints.Find(held => ReferenceEquals(held.Paint, row.Paint) && held.Page == page).Match(Some: IO.pure, None: () =>
-            (from frame in renderer.Rendered(row.Stored)
-             from lease in use(IO.lift(() => renderer.Textures.Leased(frame)))
-             select (row.Paint, Page: page, Texture: lease.Detached())).Bracket());
+    private IO<TextureLease> Painted((Picture Paint, Picture Stored) row, Option<ColorEncoding> page)
+        => IO.lift(() => {
+            lock (_using)
+                return _paints.Find(held => ReferenceEquals(held.Paint, row.Paint) && held.Page == page).Bind(static held => held.Lease.Retain());
+        }).Bind(found => found.Match(Some: IO.pure, None: () => renderer.Rendered(row.Stored).Bind(frame => IO.lift(() => renderer.Textures.Leased(frame)))));
 
     private Fin<Trace> Shown(VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, bool partly) {
         return _traced.Filter(held => partly && held.Source with { Drawing = rows.Source.Drawing } == rows.Source).Match(Some: Changed, None: () =>
@@ -219,7 +222,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     private Fin<Unit> Blend(INativeObject encoder, GpuCommands commands, PassAttachments pass) {
         scheduling_attachments attachments = new() { depth_format = (uint)pass.Depth, stencil_format = (uint)pass.Stencil, sample_count = (uint)pass.Samples };
-        foreach ((int index, MTLPixelFormat format) in pass.Colors.Index())
+        foreach ((int index, MTLPixelFormat format) in pass.Colors.Take(PaceTypes.scheduling_color_limit).Index())
             attachments.color_formats[index] = (uint)format;
         scheduling_attachments* stated = &attachments;
         lock (_using)
@@ -239,6 +242,8 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
     public void Dispose() {
         lock (_using) {
             ignore(_traced.Iter(static held => held.Picture.Dispose()));
+            ignore(_paints.Iter(static held => held.Lease.Dispose()));
+            _paints = [];
             _traced = None;
         }
     }
@@ -259,7 +264,7 @@ internal sealed class VectorRows {
     private readonly ColorEncoding _page;
     private readonly Func<Vector4, Vector4> _encode;
     private readonly Dictionary<VectorPath, uint> _outlined = [with(ReferenceEqualityComparer.Instance)];
-    private readonly Dictionary<uint, Picture> _images = [];
+    private readonly Dictionary<Picture, List<int>> _images = [with(ReferenceEqualityComparer.Instance)];
     private readonly Lazy<(vector_path[] Paths, VectorVerb[] Verbs, Vector2[] Points, float[] Weights)> _outlines;
 
     private readonly List<VectorPath> _paths = [];
@@ -286,7 +291,7 @@ internal sealed class VectorRows {
     private Vector2 Viewport => Source.Viewport.IfNone(Source.Extent).Point(Vector2.One);
 
     internal Seq<(Picture Paint, Picture Stored)> Paints
-        => toSeq(_images.Values.Distinct<Picture>(ReferenceEqualityComparer.Instance))
+        => toSeq(_images.Keys)
             .Map(paint => (paint, Source.InkCount is 0 ? paint.Converted(paint.Content.Encoding.IfNone(Source.Encoding), _page) : paint)).Strict();
 
     private VectorRows(VectorView source) {
@@ -319,6 +324,11 @@ internal sealed class VectorRows {
         XxHash128 digest = new XxHash128().Bytes(MemoryMarshal.AsBytes(new ReadOnlySpan<vector_view>(in view))).Integer((uint)encoding.primaries).Integer((uint)encoding.transfer)
             .Integer(Source.InkCount).Integer((uint)Source.Process);
         (vector_path[] paths, VectorVerb[] verbs, Vector2[] points, float[] weights) = _outlines.Value;
+        vector_paint[] paints = [.. _paints];
+        textures.Iter(row => {
+            ulong handle = row.Texture.GpuResourceId.Impl;
+            _images[row.Paint].ForEach(index => paints[index].image.handle = handle);
+        });
         vector_drawing drawing = new() {
             paths = new vector_paths {
                 paths = Held(paths), path_count = (nuint)paths.Length, verbs = Held(verbs), verb_count = (nuint)verbs.Length,
@@ -328,7 +338,7 @@ internal sealed class VectorRows {
             groups = Held(_groups), group_count = (nuint)_groups.Count, instances = Held(_instances), instances_count = (nuint)_instances.Count,
             placements = Held(_placements), placement_count = (nuint)_placements.Count, strokes = Held(_strokes), stroke_count = (nuint)_strokes.Count,
             dashes = Held(_dashes), dash_count = (nuint)_dashes.Count, stations = Held(_stations), station_count = (nuint)_stations.Count,
-            paints = Held(_paints.Select((paint, row) => paint with { image = new shading_texture_table { handle = Handle((uint)row) } })), paint_count = (nuint)_paints.Count,
+            paints = Held(paints), paint_count = (nuint)paints.Length,
             stops = Held(_stops), stop_count = (nuint)_stops.Count, mesh_points = Held(_meshPoints), mesh_point_count = (nuint)_meshPoints.Count,
             sites = Held(_sites), site_count = (nuint)_sites.Count,
             levels = Held(_levels), level_count = (nuint)_levels.Count, images = (void**)Held(textures.Map(static row => (nint)row.Texture.Handle)), image_count = (nuint)textures.Count,
@@ -336,11 +346,8 @@ internal sealed class VectorRows {
         };
         return (drawing, view, digest.GetCurrentHashAsUInt128());
 
-        ulong Handle(uint row)
-            => _images.TryGetValue(row, out Picture? paint) ? textures.Find(held => ReferenceEquals(held.Paint, paint)).Map(static held => held.Texture.GpuResourceId.Impl).IfNone(0ul) : 0ul;
-
         T* Held<T>(IEnumerable<T> rows) where T : unmanaged {
-            T[] held = [.. rows];
+            T[] held = rows as T[] ?? [.. rows];
             ignore(digest.Bytes(MemoryMarshal.AsBytes(held.AsSpan())));
             return pins.Of<T>(held);
         }
@@ -556,7 +563,7 @@ internal sealed class VectorRows {
     private uint Plain(VectorPaint paint, Unicolour color) => Added(_paints, new vector_paint { kind = vector_paint_kind.solid, tint = Straight(color) * Straight(paint.Tint) });
 
     private uint Pictured(VectorPaint.Image image) {
-        _images[(uint)_paints.Count] = image.Picture;
+        (CollectionsMarshal.GetValueRefOrAddDefault(_images, image.Picture, out _) ??= []).Add(_paints.Count);
         return Placed(image, Matrix3x2.Identity, new vector_paint { kind = vector_paint_kind.image, across = image.Across, down = image.Down });
     }
 

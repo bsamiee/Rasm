@@ -12,7 +12,10 @@ namespace {
 
 // --- [MEASURES]
 
-auto relative(const float a, const float b) -> float { return safe_div(metal::abs(a - b), metal::max(metal::abs(a), metal::abs(b))); }
+template <typename Value>
+auto relative(const Value a, const Value b) -> Value {
+    return safe_div(metal::abs(a - b), metal::max(metal::abs(a), metal::abs(b)));
+}
 
 auto color_step(const float3 a, const float3 b) -> float { return metal::distance(rgb_to_oklab(a), rgb_to_oklab(b)); }
 
@@ -36,8 +39,6 @@ auto mirror_color(const thread shading_surface_properties& held) -> float3 {
     return held.specular.a * held.specular.rgb * shading_surface_index_reflect(held.ior) + held.coat.a * shading_surface_index_reflect(held.coat_ior);
 }
 
-auto shine(const thread shading_surface_properties& held) -> float { return metal::max(held.specular.a, held.conductor.a); }
-
 auto color_steps(const thread shading_surface_properties& a, const thread shading_surface_properties& b) -> float {
     return color_step(body_color(a), body_color(b)) + color_step(mirror_color(a), mirror_color(b)) + color_step(a.conductor.a * float3(a.edge), b.conductor.a * float3(b.edge))
            + color_step(a.transmission.a * a.scattering.rgb, b.transmission.a * b.scattering.rgb)
@@ -50,12 +51,12 @@ auto color_steps(const thread shading_surface_properties& a, const thread shadin
 }
 
 auto gloss_steps(const thread shading_surface_properties& a, const thread shading_surface_properties& b) -> float {
-    const float shining = metal::min(shine(a), shine(b));
-    return lobe_step(shining, float2(a.roughness, b.roughness), a.anisotropy, b.anisotropy)
-           + lobe_step(metal::min(a.coat.a, b.coat.a), float2(a.coat_roughness, b.coat_roughness), a.coat_anisotropy, b.coat_anisotropy)
-           + lobe_step(metal::min(a.haze.a, b.haze.a), float2(a.haze_roughness, b.haze_roughness), a.haze_anisotropy, b.haze_anisotropy)
+    const auto weights = [](const thread shading_surface_properties& held) { return float4(metal::max(held.specular.a, held.conductor.a), held.coat.a, held.haze.a, held.fuzz.a); };
+    const float4 shared = metal::min(weights(a), weights(b));
+    return lobe_step(shared.x, float2(a.roughness, b.roughness), a.anisotropy, b.anisotropy) + lobe_step(shared.y, float2(a.coat_roughness, b.coat_roughness), a.coat_anisotropy, b.coat_anisotropy)
+           + lobe_step(shared.z, float2(a.haze_roughness, b.haze_roughness), a.haze_anisotropy, b.haze_anisotropy)
            + metal::min(a.haze.a * a.haze_within, b.haze.a * b.haze_within) * metal::distance(a.haze_lean, b.haze_lean)
-           + lobe_step(metal::min(a.fuzz.a, b.fuzz.a), float2(a.fuzz_roughness, b.fuzz_roughness), a.fuzz_lean, b.fuzz_lean) + shining * metal::abs(a.retroreflection - b.retroreflection)
+           + lobe_step(shared.w, float2(a.fuzz_roughness, b.fuzz_roughness), a.fuzz_lean, b.fuzz_lean) + shared.x * metal::abs(a.retroreflection - b.retroreflection)
            + metal::abs(a.diffuse_roughness - b.diffuse_roughness);
 }
 
@@ -79,11 +80,9 @@ auto share_steps(const thread shading_surface_properties& a, const thread shadin
 auto glint_steps(const thread material_texel& a, const thread material_texel& b) -> float {
     const auto first = flakes_of(a);
     const auto second = flakes_of(b);
-    const auto kind = [&](const uint index) {
-        const bool flashing = metal::min(first.density[index], second.density[index]) > 0.0F;
-        return relative(first.density[index], second.density[index]) + float(flashing) * relative(first.roughness[index], second.roughness[index]);
-    };
-    return kind(0U) + metal::max(first.coarse, second.coarse) * kind(1U) + metal::abs(first.coarse - second.coarse);
+    const bool2 flashing = metal::min(first.density, second.density) > 0.0F;
+    const float2 steps = relative(first.density, second.density) + metal::select(float2(0.0F), relative(first.roughness, second.roughness), flashing);
+    return steps.x + metal::max(first.coarse, second.coarse) * steps.y + metal::abs(first.coarse - second.coarse);
 }
 
 auto steps_between(const thread material_texel& a, const thread material_texel& b, const material_threshold least, const float width) -> float {

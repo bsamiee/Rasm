@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <numbers>
@@ -29,23 +28,24 @@ TEST_CASE("An extremum equals a search of every pixel its shape covers, up to th
     const auto radius = GENERATE(-13, -3, 1, 4, 10);
     CAPTURE(shape, radius);
     const auto level = [](std::int32_t x, std::int32_t y) static { return static_cast<float>((x * 37 + y * 101) % 64); };
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{std::uint32_t{width}, std::uint32_t{height}};
+    test::metal::with_stage(std::uint32_t{width}, std::uint32_t{height}, [&](const test::metal::Operation_stage& stage) {
         const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{level(static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)), 0.0F, 0.0F, 1.0F}; });
         const auto actual = stage.picture(
             imaging_extremum_plan, imaging_extremum{.radius = static_cast<float>(radius), .shape = shape}, imaging_extremum_role_extreme, {{.role = imaging_extremum_role_picture, .object = picture}});
-        std::ranges::for_each(std::views::indices(width * height), [&](std::int32_t at) {
-            CAPTURE(at % width, at / width);
+        stage.each_pixel(actual, [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& pixel) {
+            const auto column = static_cast<std::int32_t>(x);
+            const auto row = static_cast<std::int32_t>(y);
+            CAPTURE(column, row);
             const auto reach = std::abs(radius);
             auto seen = std::views::indices(width * height) | std::views::filter([&](std::int32_t other) {
-                const auto across = std::abs(other % width - at % width);
-                const auto down = std::abs(other / width - at / width);
+                const auto across = std::abs(other % width - column);
+                const auto down = std::abs(other / width - row);
                 return std::max(across, down) <= reach && covers(across, down, reach);
             }) | std::views::transform([&](std::int32_t other) { return level(other % width, other / width); });
             const auto expected = radius > 0 ? std::ranges::max(seen) : std::ranges::min(seen);
-            CHECK_THAT(actual[static_cast<std::size_t>(at)][0], Catch::Matchers::WithinAbs(double{expected}, 0));
+            CHECK_THAT(pixel[0], Catch::Matchers::WithinAbs(double{expected}, 0));
         });
-    }
+    });
 }
 
 }

@@ -255,6 +255,7 @@ static_assert(sizeof(simulation_fluid_step) == 128U && __builtin_offsetof(simula
 #pragma clang assume_nonnull end
 
 #else
+#include "graphics/shading/textures.h"
 
 constexpr constant simulation_air_column simulation_air_still{};
 
@@ -276,7 +277,7 @@ struct Flow {
     auto component(const float3 place, const uint axis) const -> float {
         const float3 offset = place + 0.5F * float3(axis_unit(axis));
         const float before_wall = grid.joined[axis] || grid.open_above[axis] ? 1.0F : metal::saturate(float(grid.cells[axis]) - place[axis]);
-        const float held = before_wall * velocity.sample(grid_linear, grid.coordinate(offset))[axis];
+        const float held = before_wall * velocity.sample(tile_linear, grid.coordinate(offset))[axis];
         const float within = grid.enclosed(place);
         return within < 1.0F ? metal::mix(outside(place)[axis], held, within) : held;
     }
@@ -304,7 +305,7 @@ struct Flow {
         return metal::sqrt(0.5F * (metal::length_squared(change[0] + turned[0]) + metal::length_squared(change[1] + turned[1]) + metal::length_squared(change[2] + turned[2])));
     }
 
-    auto open(const float3 place) const -> float { return metal::is_null_texture(faces) ? 1.0F : faces.sample(grid_linear, grid.coordinate(place)).w; }
+    auto open(const float3 place) const -> float { return metal::is_null_texture(faces) ? 1.0F : faces.sample(tile_linear, grid.coordinate(place)).w; }
 
     auto departed(const float3 place, const float interval) const -> float3 {
         const auto moved = [&](const float3 at, const float span) { return place - span * (*this)(at) / grid.spacing; };

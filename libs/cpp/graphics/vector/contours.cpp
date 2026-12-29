@@ -18,7 +18,6 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/limits.hxx"
-#include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -98,8 +97,7 @@ auto traced(Plan plan, const vector_contours& contours, const scheduling_request
         .period = contours.period,
         .smoothness = contours.smoothness,
         .level_count = contours.level_count,
-        .mirror = ruled ? mirror_of(levels, double{contours.period}) : 0,
-        .capacity = contours.curve_capacity
+        .mirror = ruled ? mirror_of(levels, double{contours.period}) : 0
     };
     const auto curves = contours.curve_capacity;
     const auto paths = contours.path_capacity;
@@ -110,36 +108,25 @@ auto traced(Plan plan, const vector_contours& contours, const scheduling_request
     const std::vector<Record> records{Record{view}, Record{levels}};
 
     const auto sizes = plan.run(over_cells("vector_contour_sizes"), scheduling::counts(cells), {.resources = {field, slopes}, .records = records});
-    const auto firsts = scheduling::summed(plan, sizes, cells);
-    const std::array pieces{
-        plan.scratch(buffer(std::uint64_t{curves} * sizeof(vector_curve))),
-        plan.scratch(buffer(std::uint64_t{curves} * sizeof(Chain_link))),
-        plan.scratch(buffer(std::uint64_t{curves} * sizeof(Contour_mark))),
-        plan.scratch(buffer(sizeof(std::uint32_t), true))
-    };
-    const auto [drawn, links, marks, wrapped] = pieces;
-    plan.update(over_cells("vector_contour_pieces"), pieces, {.resources = {field, slopes, firsts}, .records = records});
-    const auto room = plan.run({.function = "vector_contour_held", .grid = {1U, 1U, 1U}}, buffer(sizeof(Contour_room)), {.resources = {firsts, wrapped}, .records = {Record{cells}, Record{curves}}});
-
-    const auto chains = chained(plan, {.links = links, .count = room, .capacity = curves, .contours = paths, .least_loop = crossed(contours), .undirected = ruled});
-    const auto closes = scheduling::summed(plan,
-        plan.run(scheduling::grouped(plan, paths, scheduling_group_threads, chains.count).over({.function = "vector_contour_closes"}),
-            scheduling::counts(paths),
-            scheduling::counting({.resources = {chains.contours}}, paths, chains.count)),
-        paths,
-        chains.count);
+    const auto levels_per_cell = contours.period > 0.0F ? cell_most_levels : contours.level_count;
+    const auto loose = Rows{plan, cells}.summed(plan, sizes, curves, cell_edges * levels_per_cell);
+    const auto pieces = plan.run(over_cells("vector_contour_pieces"),
+        std::array{buffer(std::uint64_t{curves} * sizeof(vector_curve)), buffer(std::uint64_t{curves} * sizeof(Chain_link)), buffer(std::uint64_t{curves} * sizeof(Contour_mark))},
+        {.resources = {field, slopes, loose.count, loose.starts}, .records = records});
+    const auto chains = chained(plan, loose, pieces[1], paths, ruled, crossed(contours));
+    const auto& rows = chains.rows;
+    const auto closed = plan.run(rows.groups.over({.function = "vector_contour_closes"}), scheduling::counts(paths), rows.reads({chains.contours}));
+    const auto closes = scheduling::summed(plan, closed, paths, rows.count);
     const std::array results{
         scheduling::as_role(vector_contours_role_paths, buffer(std::uint64_t{paths} * sizeof(vector_path))),
         scheduling::as_role(vector_contours_role_verbs, buffer((std::uint64_t{curves} + 2U * std::uint64_t{paths}) * sizeof(vector_verb))),
         scheduling::as_role(vector_contours_role_points, buffer((std::uint64_t{stride} * curves + paths) * sizeof(packed_float2))),
         scheduling::as_role(vector_contours_role_levels, buffer(std::uint64_t{paths} * sizeof(std::uint32_t)))
     };
-    plan.output(scheduling::grouped(plan, curves, scheduling_group_threads, room).over({.function = "vector_contour_paths"}),
-        results,
-        scheduling::counting({.resources = {chains.places, chains.contours, closes, drawn, marks}, .records = {Record{curved}}}, curves, room));
+    plan.output(loose.groups.over({.function = "vector_contour_paths"}), results, loose.reads({chains.places, chains.contours, closes, pieces[0], pieces[2]}, {Record{curved}}));
     plan.output({.function = "vector_contour_totals", .grid = {1U, 1U, 1U}},
         scheduling::as_role(vector_contours_role_counts, buffer(sizeof(vector_contour_counts))),
-        {.resources = {room, chains.starts, chains.firsts, closes, chains.count}, .records = {Record{curved}}});
+        {.resources = {loose.count, rows.count, chains.firsts, closes}, .records = {Record{curved}}});
     return plan;
 }
 
@@ -154,10 +141,7 @@ auto planned(const vector_contours& contours, scheduling_request request) -> std
 
 // --- [INTERFACE]
 
-extern "C" auto vector_contours_plan(const vector_contours* contours, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
-    -> std::size_t {
-    return scheduling::stated([&] { return planned(*contours, *request); }, storage, size, refusal);
-}
+SCHEDULING_PLAN(vector_contours, vector_contours, contours)
 
 }
 
