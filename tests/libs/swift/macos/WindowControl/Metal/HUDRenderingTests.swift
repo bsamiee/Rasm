@@ -114,13 +114,13 @@ internal import simd
     }
 
     @Test(arguments: [
-        (CGRect(x: 28, y: 54, width: 8, height: 8), SIMD2(30, 58), Self.quarters[2]), (CGRect(x: 28, y: 2, width: 8, height: 8), SIMD2(30, 6), Self.quarters[0]),
-        (CGRect(x: 2, y: 28, width: 8, height: 8), SIMD2(6, 30), Self.quarters[0]), (CGRect(x: 54, y: 28, width: 8, height: 8), SIMD2(58, 30), Self.quarters[1])
-    ]) func geniePreservesQuadrantsOutsideTheOriginalFrame(target: CGRect, sample: SIMD2<Int>, expected: SIMD4<Float16>) async throws {
+        (CGRect(x: 28, y: 54, width: 8, height: 8), SIMD2(30, 58), 2), (CGRect(x: 28, y: 2, width: 8, height: 8), SIMD2(30, 6), 0), (CGRect(x: 2, y: 28, width: 8, height: 8), SIMD2(6, 30), 0),
+        (CGRect(x: 54, y: 28, width: 8, height: 8), SIMD2(58, 30), 1)
+    ]) func geniePreservesQuadrantsOutsideTheOriginalFrame(target: CGRect, sample: SIMD2<Int>, expectedQuadrant: Int) async throws {
         let image = try await proxy(.genie, from: CGRect(x: 16, y: 16, width: 32, height: 32), to: target, at: 0.45, vanishes: true)
         let actual = image[sample.x, sample.y]
         #expect(actual.w > 0.94)
-        #expect(simd_reduce_max(abs(SIMD4<Float>(actual) - SIMD4<Float>(expected))) < 0.3)
+        #expect(simd_reduce_max(abs(SIMD4<Float>(actual) - SIMD4<Float>(Self.quarters[expectedQuadrant]))) < 0.3)
     }
 
     @Test(arguments: [(Float(0.7), false), (0, true)]) func aGenieReachesItsTargetOnceItsTimeHasCome(start: Float, isReached: Bool) async throws {

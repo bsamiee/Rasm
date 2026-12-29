@@ -38,7 +38,7 @@ struct ReflectedArguments: Sendable {
         textures = slots { binding in binding.type == .texture ? binding.index + Self.textureCount(binding as? any MTLTextureBinding) : nil }
         samplers = slots { binding in binding.type == .sampler ? binding.index + 1 : nil }
         bindings = try active.map { binding throws(RenderingError) in
-            switch Self.stated(binding, in: arguments) ?? shared[binding] ?? Self.implied(by: binding) {
+            switch arguments[binding] ?? shared[binding] ?? Self.implied(by: binding) {
             case let argument?: try Self.bind(argument, to: binding, stages: stages, device: device)
             case nil: throw .unmet(.binding(name: binding.name, index: binding.index))
             }
@@ -96,21 +96,6 @@ struct ReflectedArguments: Sendable {
                 binding.value.references.samplers.forEach { graph.residency.retain(object: $0) }
             }
             return try graph.argumentTable(buffers: bufferValues, textures: textureValues, samplers: samplerValues)
-        }
-    }
-
-    private static func stated(_ binding: any MTLBinding, in arguments: [Pass.Binding: Pass.Argument]) -> Pass.Argument? {
-        let slots = binding.index..<(binding.index + textureCount(binding as? any MTLTextureBinding))
-        switch arguments[binding] {
-        case .textures(let first)? where first.count == 1 && slots.count > 1:
-            return .textures(
-                slots.map { slot in
-                    switch arguments[.texture(slot)] {
-                    case .textures(let held)?: held.first.flatMap(\.self)
-                    default: nil
-                    }
-                })
-        case let argument: return argument
         }
     }
 
@@ -220,7 +205,24 @@ struct ReflectedArguments: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
-    subscript(_ binding: any MTLBinding) -> Value? { Pass.Binding(binding).flatMap { self[$0] } ?? self[.named(binding.name)] }
+    subscript(_ binding: any MTLBinding) -> Value? {
+        let argument = Pass.Binding(binding).flatMap { self[$0] } ?? self[.named(binding.name)]
+        let count = (binding as? any MTLTextureBinding)?.arrayLength ?? 0
+        switch (argument, count) {
+        case (.textures(let values)?, _) where values.count != 1: return argument
+        case (.textures?, 2...), (nil, 2...):
+            let slots = (0..<count).lazy.map { offset in offset == 0 ? argument : self[.texture(binding.index + offset)] }
+            return slots.contains { $0 != nil }
+                ? .textures(
+                    slots.map { slot in
+                        switch slot {
+                        case .textures(let held)?: held.first.flatMap(\.self)
+                        default: nil
+                        }
+                    }) : nil
+        default: return argument
+        }
+    }
 
     func validate(in reflection: [any MTLBinding], allowsSpare: Bool = false) throws(RenderingError) {
         let slots = isEmpty || allowsSpare ? [] : Set(reflection.compactMap(Pass.Binding.init))

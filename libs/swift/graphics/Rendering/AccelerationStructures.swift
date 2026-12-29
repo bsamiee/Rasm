@@ -53,8 +53,8 @@ extension PassGraph {
     }
 
     public mutating func refit(
-        _ structure: any MTLAccelerationStructure, to descriptor: MTL4AccelerationStructureDescriptor, reading resources: [any MTLAllocation], options: MTLAccelerationStructureRefitOptions = [],
-        label: String = "Acceleration structure refit"
+        _ structure: any MTLAccelerationStructure, to descriptor: MTL4AccelerationStructureDescriptor, reading resources: [any MTLAllocation],
+        options: MTLAccelerationStructureRefitOptions = .vertexData, label: String = "Acceleration structure refit"
     ) throws(RenderingError) {
         let sizes = try commandQueue.device.sizes(of: descriptor)
         try RenderingError.require(descriptor.usage.contains(.refit) && sizes.accelerationStructureSize <= structure.size, .parameters)

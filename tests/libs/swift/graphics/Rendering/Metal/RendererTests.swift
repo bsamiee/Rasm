@@ -88,20 +88,22 @@ private let shaders = """
     // --- [COMMANDS]
 
     @Test(
-        arguments: [
-            ("placed", [1_204, 301], .all, true), ("placed", [301, 1_204], .all, true), ("placed", [64, 64], .all, false), ("placed", [1_204, 301], [], false), ("unplaced", [1_204, 301], .all, false)
-        ] as [(String, SIMD2<UInt32>, scheduling_axis_flags, Bool)]) func aLargeGridNobodyMeasuredIsCutWhereItsKernelReadsItsPartAndDrawsEachPlaceOnce(
-            _ kernel: String, _ grid: SIMD2<UInt32>, _ cut: scheduling_axis_flags, _ isCut: Bool
+        arguments: [([1_204, 301], .all, true), ([301, 1_204], .all, true), ([64, 64], .all, true), (.one, .all, true), ([1_204, 301], [], true), ([1_204, 301], .all, false)]
+            as [(SIMD2<UInt32>, scheduling_axis_flags, Bool)]) func aLargeGridNobodyMeasuredIsCutWhereItsKernelReadsItsPartAndDrawsEachPlaceOnce(
+            _ grid: SIMD2<UInt32>, _ cut: scheduling_axis_flags, _ isPlaced: Bool
         ) async throws
     {
         let device = try GPU.current.device
         let library = try await PipelineLibrary.compiled(from: shaders, on: device)
+        let kernel = isPlaced ? "placed" : "unplaced"
+        let size = MTLSize(width: Int(grid.x), height: Int(grid.y), depth: 1)
+        let dispatch = Pass.Grid.threads(size)
         let count = Int(grid.x * grid.y)
         let counts = try device.buffer([UInt32](repeating: 0, count: count))
-        let pass = Pass(
-            kernel, bindings: [.buffer(0): .buffer(counts), .buffer(1): .value(grid.x)], library: .pipeline(library), grid: .threads(MTLSize(width: Int(grid.x), height: Int(grid.y), depth: 1)),
-            cut: cut)
+        let pass = Pass(kernel, bindings: [.buffer(0): .buffer(counts), .buffer(1): .value(grid.x)], library: .pipeline(library), grid: dispatch, cut: cut)
         let metrics = try await Renderer(device: device).run([pass], measurePasses: true)
+        let group = try await dispatch.threadsPerThreadgroup(of: library.pipeline(for: ComputeRequest(kernel)))
+        let isCut = isPlaced && (cut.contains(.x) && size.width > group.width || cut.contains(.y) && size.height > group.height)
         #expect((metrics.passTimings.count > 1) == isCut)
         #expect(Set(metrics.passTimings.map(\.label)) == [kernel])
         #expect(try Set(counts.values(UInt32.self, count: count)) == [1])
