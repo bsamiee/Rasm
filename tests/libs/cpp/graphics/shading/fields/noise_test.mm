@@ -20,9 +20,11 @@
 #include <utility>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/fields/noise.h"
-#include "noise.metal"
+#include "graphics/shading/probes.h"
+#include "samples.h"
 #include "testing/tolerance.hxx"
 
 namespace {

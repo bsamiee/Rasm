@@ -11,6 +11,7 @@
 #include <numbers>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
@@ -74,9 +75,9 @@ struct Line_reach {
 
 // --- [NEIGHBORHOODS]
 
-auto filtered(const scheduling_request& request, const auto& function, std::uint32_t picture, std::uint32_t made, const auto& settings, float radius) -> Plan {
+auto filtered(const scheduling_request& request, std::span<const char> function, std::uint32_t picture, std::uint32_t made, const auto& settings, float radius) -> Plan {
     Plan plan{request, made};
-    plan.output({.function = function},
+    plan.output({.function = function.data()},
         as_role(made, plan.picture(scheduling_format_any)),
         {.resources = {plan.supplied(picture)}, .records = {Record{settings}}, .reach = {around(texels(radius > 0.0F ? radius + 1.0F : 0.0F))}});
     return plan;

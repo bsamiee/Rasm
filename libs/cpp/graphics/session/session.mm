@@ -2,13 +2,15 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <mach-o/getsect.h>
+#include <mach-o/ldsyms.h>
+#include <mach-o/loader.h>
 
 #include <algorithm>
 #include <concepts>
+#include <expected>
 #include <functional>
-#include <iterator>
 #include <memory>
-#include <new>
 #include <ranges>
 #include <span>
 #include <type_traits>
@@ -25,8 +27,7 @@
 
 using data::outcomes::borrowed;
 using graphics::scheduling::Bound;
-using graphics::scheduling::Cause;
-using graphics::scheduling::failure;
+using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
 using graphics::scheduling::library_of;
 using graphics::scheduling::Opening;
@@ -34,7 +35,6 @@ using graphics::scheduling::Operation;
 using graphics::scheduling::Queue;
 using graphics::scheduling::reported;
 using graphics::scheduling::Stream;
-using graphics::scheduling::texture_of;
 using graphics::scheduling::valid;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,16 +46,6 @@ struct graphics_shaders {
 struct graphics_stream {
     Stream frames{};
 };
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-namespace {
-
-constexpr unsigned char embedded[]{
-#embed "rasm-graphics.metallib"
-};
-
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -77,9 +67,7 @@ auto performed(std::span<const graphics_operation> stated, Work work) -> std::in
             .stream = operation.stream != nullptr ? &operation.stream->frames : nullptr
         };
     };
-    constexpr auto handed = [](graphics_resource& given, const Bound& made) static {
-        given.object = given.object == nil && made.resource != nil ? (__bridge id<MTLResource>)(__bridge_retained void*)made.resource : given.object;
-    };
+    constexpr auto handed = [](graphics_resource& given, const Bound& made) static { given.object = given.object == nil ? (__bridge id<MTLResource>)CFBridgingRetain(made.resource) : given.object; };
     constexpr auto resources_of = [](const graphics_operation& operation) static { return borrowed(operation.resources, operation.resource_count); };
     auto resources = stated
                      | std::views::transform([&](const graphics_operation& operation) { return resources_of(operation) | std::views::transform(bound) | std::ranges::to<std::vector>(); })
@@ -92,27 +80,6 @@ auto performed(std::span<const graphics_operation> stated, Work work) -> std::in
         });
         return (made, ...);
     });
-}
-
-auto pair_of(const graphics_kept& kept) -> Stream::Pair {
-    const auto picture = texture_of(kept.object);
-    const auto kind = picture == nil                                 ? scheduling_resource_kind_buffer
-                      : picture.textureType == MTLTextureType3D      ? scheduling_resource_kind_volume
-                      : picture.textureType == MTLTextureType2DArray ? scheduling_resource_kind_planes
-                                                                     : scheduling_resource_kind_plane;
-    return {
-        .content =
-            {.kind = kind,
-                .source = scheduling_source_next,
-                .format = static_cast<scheduling_format>(picture.pixelFormat),
-                .role = kept.role,
-                .extent = {static_cast<std::uint32_t>(picture.width), static_cast<std::uint32_t>(picture.height), static_cast<std::uint32_t>(std::max(picture.depth, picture.arrayLength))},
-                .levels = static_cast<std::uint32_t>(picture.mipmapLevelCount),
-                .bytes = kept.bytes,
-                .identity = kept.identity,
-                .pair = kept.pair},
-        .held = kept.object
-    };
 }
 
 }
@@ -138,7 +105,9 @@ auto graphics_error_read(const void* error) noexcept -> graphics_fault {
 auto graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const scheduling_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
-        const scheduling_shaders shaders{.path = nullptr, .bytes = std::data(embedded), .size = std::size(embedded)};
+        unsigned long size = 0U;
+        const auto* const embedded = getsectiondata(&_mh_dylib_header, SEG_TEXT, "__metallib", &size);
+        const scheduling_shaders shaders{.path = nullptr, .bytes = embedded, .size = size};
         return valid({{.holds = queue != nil, .reason = "a session needs a command queue"}})
             .and_then([&] { return Queue::open(queue, Opening::of(borrowed(opening), std::span{&shaders, 1UZ})); })
             .transform([&](std::shared_ptr<Queue> opened) { *session = std::make_unique<graphics_session>(std::move(opened)).release(); });
@@ -196,7 +165,9 @@ auto graphics_shaders_destroy(graphics_shaders* _Nullable shaders) noexcept -> v
 
 // --- [STREAMS]
 
-auto graphics_stream_create() noexcept -> graphics_stream* _Nullable { return new(std::nothrow) graphics_stream{}; }
+auto graphics_stream_create() noexcept -> graphics_stream* _Nullable {
+    return contain([] static -> std::expected<std::unique_ptr<graphics_stream>, Failure> { return std::make_unique<graphics_stream>(); }).value_or(nullptr).release();
+}
 
 auto graphics_stream_clear(graphics_stream* stream) noexcept -> void { stream->frames.clear(); }
 
@@ -206,12 +177,13 @@ auto graphics_stream_kept_read(const graphics_stream* stream, graphics_kept* _Nu
     const auto pairs = stream->frames.pairs();
     std::ranges::for_each(std::views::zip(borrowed(kept, capacity), pairs), [](const auto& row) static -> void {
         const auto& [into, pair] = row;
-        into = {.object = pair.held, .bytes = pair.content.bytes, .identity = pair.content.identity, .pair = pair.content.pair, .role = pair.content.role};
+        into = {.object = pair.held, .bytes = pair.bytes, .identity = pair.identity, .pair = pair.number, .role = pair.role};
     });
     return pairs.size();
 }
 
 auto graphics_stream_kept_write(graphics_stream* stream, const graphics_kept* kept, size_t count) noexcept -> void {
+    constexpr auto pair_of = [](const graphics_kept& row) static { return Stream::Pair{.held = row.object, .bytes = row.bytes, .identity = row.identity, .number = row.pair, .role = row.role}; };
     stream->frames.resume(borrowed(kept, count) | std::views::transform(pair_of) | std::ranges::to<std::vector>());
 }
 

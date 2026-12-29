@@ -98,7 +98,7 @@
             LANG = "en_US.UTF-8";
             NODE_OPTIONS = "--disable-warning=ExperimentalWarning";
             NX_ISOLATE_PLUGINS = "false";
-            NX_PARALLEL = if isLinux then "100%" else "50%";
+            NX_PARALLEL = "\${NX_PARALLEL:-$(${lib.getExe' pkgs.coreutils "nproc"})}";
             SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
             TOMBI_CACHE_HOME = "$XDG_CACHE_HOME/tombi";
             TZ = "America/Chicago";

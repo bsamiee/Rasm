@@ -66,7 +66,7 @@ struct Body_cells {
 };
 
 struct Walls {
-    scheduling::Resource faces;
+    scheduling::Resource faces{};
     scheduling::Resource moving{};
     scheduling::Resource skins{};
 };

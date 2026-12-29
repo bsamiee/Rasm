@@ -4,8 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Effect, FileSystem, Option, Order, Predicate, String, Struct } from 'effect';
-import { UserDirectories } from 'effect/persistence';
+import { Array, Effect, FileSystem, Option, Order, Struct } from 'effect';
 import { CompilerCache } from '#/compiler-cache';
 import { Includes } from '#/includes';
 
@@ -18,10 +17,7 @@ const ENVIRONMENT = [...Includes.environment, 'DEVELOPER_DIR', 'TOOLCHAINS', 'SD
 const MetalCompiler = Object.assign(
     Effect.fnUntraced(function* (root: string, stated?: string) {
         const fs = yield* FileSystem.FileSystem;
-        const base = Array.findFirst([process.env['METAL_AIR_CACHE_DIR'], process.env['CCHROOT']].filter(Predicate.isNotUndefined), String.isNonEmpty);
-        const cacheName = 'metal-air';
-        const metalCache = yield* Option.match(base, { onNone: () => UserDirectories.make().cache(cacheName), onSome: (dir) => Effect.succeed(join(dir, cacheName)) });
-        const { capacity, getOrCompute, sidecar } = yield* CompilerCache(root, join(metalCache, 'places'));
+        const { getOrCompute, sidecar } = yield* CompilerCache(root);
         const includes = new Includes({ root });
         const located = (path: string) => includes.located(resolve(root, path));
         const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess<never, never>>[1]) => runProcess(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, accepts: ({ status }) => status._tag === 'Exited', ...options });
@@ -86,7 +82,7 @@ const MetalCompiler = Object.assign(
                 Effect.map(xcrun(['metal', ...options, ...files, '-o', output]), (ended) => ({ text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) ? Option.some([...configured(options), ...files]) : Option.none() })),
             );
         });
-        return { capacity, xcrun, sidecar, link, compile: compiling(['-gline-tables-only', '-frecord-sources', '-c']), analyze: compiling(['--analyze', '--analyzer-output', 'text']) };
+        return { xcrun, sidecar, link, compile: compiling(['-gline-tables-only', '-frecord-sources', '-c']), analyze: compiling(['--analyze', '--analyzer-output', 'text']) };
     }),
     { environment: ENVIRONMENT },
 );

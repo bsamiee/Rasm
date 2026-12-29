@@ -11,6 +11,7 @@
 
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/dispatch.hxx"
+#include "graphics/shading/probes.h"
 #include "graphics/shading/surfaces/substances.h"
 #include "testing/tolerance.hxx"
 

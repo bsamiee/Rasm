@@ -362,20 +362,21 @@ struct denoising_filter {
             const auto run = std::make_shared<Run>();
             const auto recorded = record(request, run);
             const bool notify = recorded && request.finished != nullptr;
-            const bool wait = !notify || request.cancelled != nullptr || request.share != nullptr;
-            std::ranges::for_each(filled(wait ? run->parts : nil), [](dispatch_group_t parts) static { dispatch_group_wait(parts, DISPATCH_TIME_FOREVER); });
-            const auto tell = [&] -> std::expected<void, Failure> {
-                const auto ended = run;
+            const auto tell = [&](std::shared_ptr<Run> ended) -> std::expected<void, Failure> {
                 const auto finished = request.finished;
                 void* const _Nullable context = request.context;
-                dispatch_group_notify(run->parts, reports_, ^{
+                dispatch_group_notify(ended->parts, reports_, ^{
                     void* _Nullable error = nullptr;
                     const auto status = reported(&error, [&] { return ended->outcome; });
                     finished(context, status, error);
                 });
                 return {};
             };
-            return notify ? tell() : drained(recorded, run->outcome);
+            const auto wait = [&] {
+                dispatch_group_wait(run->parts, DISPATCH_TIME_FOREVER);
+                return notify ? tell(run) : drained(recorded, run->outcome);
+            };
+            return notify && request.cancelled == nullptr && request.share == nullptr ? tell(run) : wait();
         });
     }
 

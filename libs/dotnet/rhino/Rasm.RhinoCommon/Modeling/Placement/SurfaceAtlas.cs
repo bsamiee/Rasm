@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Units;
 using RectangleBinPacking;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
@@ -30,8 +31,9 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
              let laid = Enumerable.Range(0, triangles.Length).Where(index => wanted.ForAll(faces => faces.Contains(triangles[index].Source))).ToArray()
              from part in Scopes.Acquired(Calls.Of(() => Meshed(laid.SelectMany(index => triangles[index].Corners), vertex => points[vertex]).Mesh))
              from sheet in Scopes.Acquired(new Unfolding { Up = Up, Crease = Crease, RoundCorners = false }.Run(conditions, part))
-             from corners in Flattened(conditions.Tolerances, part, sheet)
-             let packed = Packed(sheet.Pieces, corners)
+             let pieces = sheet.Pieces.Index().ToLookup(static row => row.Item, static row => row.Index)
+             from corners in Flattened(conditions.Tolerances, part, sheet, pieces)
+             let packed = Packed(pieces, corners)
              let places = laid.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index)
              from atlas in Calls.Of(() => Laid(held[0], points, packed.Texels, triangles.SelectMany((triangle, index) => triangle.Corners.Select((vertex, at) =>
                  (Vertex: vertex, At: places.TryGetValue(index, out int place) ? packed.Corners[3 * place + at] : new Point2d(-1d, -1d))))))
@@ -58,17 +60,14 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
 
     // --- [CHARTS]
 
-    private IO<Point2d[]> Flattened(Tolerances tolerances, Mesh part, UnfoldedMesh sheet) {
-        Point2d[] corners = [.. Enumerable.Range(0, sheet.Flat.Vertices.Count).Select(index => new Point2d(sheet.Flat.Vertices.Point3dAt(index)))];
-        ILookup<int, int> faces = sheet.Pieces.Index().ToLookup(static row => row.Item, static row => row.Index);
-        return Calls.Each(Curved(tolerances, part, sheet).Map(piece => Unwrapped(part, [.. faces[piece]]).Map(found => (Faces: faces[piece].ToArray(), Corners: found))))
-            .Map(unwrapped => {
-                FrozenDictionary<int, Point2d> replaced = unwrapped.Bind(static row => row.Corners.ToSeq().Bind(found =>
-                    toSeq(row.Faces.SelectMany((face, index) => Enumerable.Range(0, 3).Select(at => KeyValuePair.Create(3 * face + at, found[3 * index + at]))))))
-                    .ToFrozenDictionary();
-                return corners.Select((corner, index) => replaced.GetValueOrDefault(index, corner)).ToArray();
-            });
-    }
+    private IO<Point2d[]> Flattened(Tolerances tolerances, Mesh part, UnfoldedMesh sheet, ILookup<int, int> pieces)
+        => Calls.Each(Curved(tolerances, part, sheet).Map(piece => pieces[piece].ToArray())
+            .Map(faces => Unwrapped(part, faces).Map(found => (Faces: faces, Corners: found))))
+            .Map(unwrapped => Enumerable.Range(0, sheet.Flat.Vertices.Count)
+                .Select(index => (Index: index, Point: new Point2d(sheet.Flat.Vertices.Point3dAt(index))))
+                .Concat(unwrapped.Choose(static row => row.Corners.Map(found => (row.Faces, Corners: found)))
+                    .SelectMany(static row => row.Corners.Select((point, index) => (Index: 3 * row.Faces[index / 3] + index % 3, Point: point))))
+                .ToArrayByIndex(sheet.Flat.Vertices.Count, static row => row.Index, static row => row.Point));
 
     private Seq<int> Curved(Tolerances tolerances, Mesh part, UnfoldedMesh sheet) {
         Point3d[] points = part.Vertices.ToPoint3dArray();
@@ -121,24 +120,24 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
 
     // --- [PACKING]
 
-    private (Point2d[] Corners, (int Width, int Height) Texels) Packed(Seq<int> pieces, Point2d[] corners) {
+    private (Point2d[] Corners, (int Width, int Height) Texels) Packed(ILookup<int, int> pieces, Point2d[] corners) {
         int Texels(double length) => checked((int)double.Ceiling(length / Texel) + 2 * Gutter + 1);
 
-        (int[] Faces, Point2d Least, int Width, int Height)[] charts = [.. pieces.Index().GroupBy(static row => row.Item, static row => row.Index).Select(piece => {
-            int[] faces = [.. piece];
-            BoundingBox box = new(faces.SelectMany(face => corners[(3 * face)..(3 * face + 3)]).Select(static corner => new Point3d(corner.X, corner.Y, 0d)));
-            return (faces, new Point2d(box.Min), Texels(box.Max.X - box.Min.X), Texels(box.Max.Y - box.Min.Y));
+        (int[] Indices, Point2d Least, int Width, int Height)[] charts = [.. pieces.Select(piece => {
+            int[] indices = [.. piece.SelectMany(static face => Enumerable.Range(3 * face, 3))];
+            BoundingBox box = new(indices.Select(index => new Point3d(corners[index].X, corners[index].Y, 0d)));
+            return (indices, new Point2d(box.Min), Texels(box.Max.X - box.Min.X), Texels(box.Max.Y - box.Min.Y));
         }).OrderByDescending(static chart => int.Max(chart.Item3, chart.Item4))];
         int width = int.Max(charts.Max(static chart => chart.Width), checked((int)double.Ceiling(double.Sqrt(charts.Sum(static chart => (double)chart.Width * chart.Height)))));
         MaxRectsBinPack bin = new(width, int.MaxValue, allowRotations: false);
-        ((int[] Faces, Point2d Least, int Width, int Height) Chart, Rect Place)[] placed =
+        ((int[] Indices, Point2d Least, int Width, int Height) Chart, Rect Place)[] placed =
             [.. charts.Select(chart => (chart, bin.Insert(chart.Width, chart.Height, FreeRectChoiceHeuristic.RectBottomLeftRule)))];
         int height = placed.Max(static row => row.Place.Bottom);
-        FrozenDictionary<int, Point2d> laid = placed.SelectMany(row => row.Chart.Faces.SelectMany(static face => Enumerable.Range(3 * face, 3)).Select(corner => {
+        Point2d[] laid = placed.SelectMany(row => row.Chart.Indices.Select(corner => {
             Vector2d at = (corners[corner] - row.Chart.Least) / Texel + new Vector2d(Gutter + 0.5d, Gutter + 0.5d);
-            return KeyValuePair.Create(corner, new Point2d((row.Place.X + at.X) / width, (row.Place.Y + at.Y) / height));
-        })).ToFrozenDictionary();
-        return ([.. Enumerable.Range(0, corners.Length).Select(corner => laid[corner])], (width, height));
+            return (Index: corner, Point: new Point2d((row.Place.X + at.X) / width, (row.Place.Y + at.Y) / height));
+        })).ToArrayByIndex(corners.Length, static row => row.Index, static row => row.Point);
+        return (laid, (width, height));
     }
 
     private static Mesh Laid(Mesh source, Point3d[] points, (int Width, int Height) texels, IEnumerable<(int Vertex, Point2d At)> corners) {

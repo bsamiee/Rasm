@@ -1,5 +1,6 @@
 #pragma once
 
+#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -37,22 +38,26 @@ auto done(auto call, auto&&... stated) -> void {
 }
 
 template <typename Made>
-auto made(auto create, void (*destroy)(Made*), auto... stated) -> std::unique_ptr<Made, void (*)(Made*)> {
-    Made* value = nullptr;
-    done(create, stated..., &value);
-    return {value, destroy};
+auto made(auto create, void (*destroy)(Made*), auto... stated) {
+    std::unique_ptr<Made, decltype(destroy)> value{nullptr, destroy};
+    done(create, stated..., std::out_ptr(value));
+    return value;
 }
 
 // --- [WORLDS]
 
 struct Library {
     metal::Compute_harness gpu = metal::checked(metal::Compute_harness::open({}));
-    std::unique_ptr<simulation_library, void (*)(simulation_library*)> held = [this] {
+    std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held{};
+
+    Library() {
         const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
-        NSString* const script = metal::pipeline_script();
+        const id<MTL4CommandQueue> queue = [gpu.device() newMTL4CommandQueue];
+        REQUIRE(queue != nil);
+        NSString* const script = metal::pipeline_script(NSProcessInfo.processInfo.environment[@"METAL_PIPELINE_SCRIPTS"]);
         const scheduling_opening opening{.script = script.fileSystemRepresentation};
-        return made(simulation_library_open, simulation_library_destroy, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, &opening);
-    }();
+        done(simulation_library_open, queue, &shaders, 1UZ, &opening, std::out_ptr(held));
+    }
 
     template <std::regular_invocable<NSUInteger, NSUInteger> Texel>
     auto filled(NSUInteger width, NSUInteger height, Texel texel, metal::Texture_layout layout = {}) const -> id<MTLTexture> {
@@ -117,12 +122,16 @@ struct World {
 
     auto reach(double time) const -> void { done(simulation_world_advance, held.get(), time, scheduling_pace_shared, nullptr, nullptr); }
 
-    auto frame() const { return std::unique_ptr<simulation_frame, void (*)(simulation_frame*)>{simulation_world_frame_read(held.get()), simulation_frame_destroy}; }
+    auto frame() const {
+        std::unique_ptr<simulation_frame, std::constant_wrapper<simulation_frame_destroy>> shown{simulation_world_frame_read(held.get())};
+        REQUIRE(shown);
+        return shown;
+    }
 
-    auto stored(auto read, const auto* solver, auto quantity) const -> std::vector<std::array<float, 4>> {
+    auto stored(auto read, const auto& solver, auto quantity) const -> std::vector<std::array<float, 4>> {
         const auto shown = frame();
         field_picture field{};
-        done(read, solver, shown.get(), quantity, &field);
+        done(read, &solver, shown.get(), quantity, &field);
         return library.get().read((__bridge id<MTLTexture>)field.picture.texture);
     }
 };
@@ -174,13 +183,13 @@ struct Fluid {
         done(simulation_fluid_edit, held.get(), &scene);
     }
 
-    auto volume(const simulation_frame* shown, simulation_quantity quantity) const -> field_picture {
+    auto volume(const simulation_frame& shown, simulation_quantity quantity) const -> field_picture {
         field_picture field{};
-        done(simulation_fluid_field_read, held.get(), shown, quantity, &field);
+        done(simulation_fluid_field_read, held.get(), &shown, quantity, &field);
         return field;
     }
 
-    auto stored(simulation_quantity quantity) const -> std::vector<std::array<float, 4>> { return world.stored(simulation_fluid_field_read, held.get(), quantity); }
+    auto stored(simulation_quantity quantity) const -> std::vector<std::array<float, 4>> { return world.stored(simulation_fluid_field_read, *held, quantity); }
 
     auto at(double time, simulation_quantity quantity) const -> std::vector<std::array<float, 4>> {
         world.reach(time);
@@ -188,7 +197,7 @@ struct Fluid {
     }
 
     auto values(simulation_quantity quantity) const -> std::vector<float> {
-        const auto field = volume(world.frame().get(), quantity);
+        const auto field = volume(*world.frame(), quantity);
         return stored(quantity) | std::views::transform([&](const auto& lanes) { return field.offset + field.scale * lanes[field.first]; }) | std::ranges::to<std::vector>();
     }
 };
@@ -197,7 +206,7 @@ constexpr auto ball(packed_float3 center, float radius) -> simulation_shape { re
 
 inline auto given(const simulation_shape& shape, simulation_matter matter, float rate, std::array<float, 2> active, simulation_supply supply = simulation_supply_toward) -> simulation_fluid_source {
     const auto paced = [rate](float value) { return value > 0.0F ? rate : 0.0F; };
-    matter.color = {1.0F, 1.0F, 1.0F};
+    matter.color = {.x = 1.0F, .y = 1.0F, .z = 1.0F};
     return {
         .shape = shape,
         .matter = matter,

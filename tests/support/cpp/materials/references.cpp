@@ -1,22 +1,25 @@
 #include "references.hxx"
 
-#include <glaze/core/common.hpp>
 #include <glaze/core/opts.hpp>
+#include <glaze/core/reflect.hpp>
 #include <glaze/json/read.hpp>
 #include <glaze/json/write.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -28,14 +31,14 @@ using data::outcomes::find;
 
 namespace test::appearance {
 
+namespace {
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Reference_file {
     std::map<std::string, std::vector<std::string>> pairings;
     std::map<std::string, std::vector<std::optional<float>>> surfaces;
 };
-
-namespace {
 
 constexpr std::size_t statistic_count = sizeof(Appearance) / sizeof(float);
 
@@ -50,7 +53,12 @@ auto statistics_of(const std::vector<std::optional<float>>& row) -> Appearance {
 }
 
 auto row_of(const Appearance& surface) -> std::vector<std::optional<float>> {
-    const auto rounded = [](float value) static { return std::isfinite(value) ? std::optional{std::stof(std::format("{:.4g}", value))} : std::nullopt; };
+    const auto rounded = [](float value) static {
+        const auto text = std::format("{:.4g}", value);
+        float result{};
+        const auto read = std::from_chars(std::to_address(text.begin()), std::to_address(text.end()), result);
+        return read.ec == std::errc{} && std::isfinite(result) ? std::optional{result} : std::nullopt;
+    };
     return std::bit_cast<std::array<float, statistic_count>>(surface) | std::views::transform(rounded) | std::ranges::to<std::vector>();
 }
 

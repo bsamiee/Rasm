@@ -46,7 +46,7 @@ TEST_CASE("Window creation requires the main thread before document lookup", "[r
     ON::Begin();
     ON_Viewport camera;
     const rhino_render_view view{.viewport = &camera, .blur_distance = 0.0, .blur_aperture = 0.0, .blur_jitter = 0.0, .blur_samples = 0U, .blur = rhino_focal_blur_none};
-    constexpr auto document = CRhinoDoc::NullRuntimeSerialNumber;
+    const auto document = CRhinoDoc::NullRuntimeSerialNumber;
     auto session = std::bit_cast<rhino_uuid>(ON_max_uuid);
     CHECK(test::off_main_thread(rhino_render_window_create, document, &view, 1, 1, &session) == rhino_status_declined);
     CHECK(ON_UuidIsNil(std::bit_cast<ON_UUID>(session)));

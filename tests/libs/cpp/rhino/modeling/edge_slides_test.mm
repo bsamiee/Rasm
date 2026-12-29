@@ -61,7 +61,7 @@ auto middle_ring_of(const ON_SubD& subd) -> std::vector<std::int32_t> {
 template <std::same_as<ON_Mesh> Shape = ON_Mesh>
 auto tube() -> std::unique_ptr<ON_Mesh> {
     const std::array section{ON_3dPoint::Origin, ON_3dPoint{4.0, 0.0, 0.0}, ON_3dPoint{4.0, 3.0, 0.0}, ON_3dPoint{0.0, 3.0, 0.0}};
-    constexpr int levels = static_cast<int>(elevations.size());
+    constexpr auto levels = static_cast<int>(elevations.size());
     auto mesh = std::make_unique<ON_Mesh>((levels - 1) * sides, levels * sides, false, false);
     std::ranges::for_each(std::views::indices(levels * sides),
         [&](int vertex) { REQUIRE(mesh->SetVertex(vertex, section[static_cast<std::size_t>(vertex % sides)] + elevations[static_cast<std::size_t>(vertex / sides)] * ON_3dVector::ZAxis)); });

@@ -115,17 +115,16 @@ auto accepted(const scheduling::Operation& operation) -> std::expected<std::opti
 auto Step::run(scheduling::Operation operation, scheduling::Stream frames) -> std::expected<Results, Failure> {
     const auto lease = std::make_shared<Lease>();
     operation.stream = &frames;
-    operation.allocate = [&](const scheduling_resource& content, const Shape& shape) { return pool.get().resource(content, shape, lease); };
-    return queue.get()
-        .steps(std::span{&operation, 1UZ})
+    operation.allocate = [&](const scheduling_resource& content, const Shape& shape) { return pool.resource(content, shape, lease); };
+    return queue.steps(std::span{&operation, 1UZ})
         .and_then([&](const scheduling::Recording& recording) {
             lease->bytes = std::ranges::fold_left(recording.steps, lease->bytes, [&](std::size_t total, const scheduling::Step& command) {
                 const auto mapping = std::get_if<scheduling::Mapping>(&command);
                 const bool kept = mapping != nullptr && std::ranges::contains(frames.pairs(), mapping->texture, &scheduling::Stream::Pair::held);
                 return kept ? total + mapping->heap.size : total;
             });
-            retained.get().push_back(recording.retained);
-            return schedule.get().run(recording.steps);
+            retained.push_back(recording.retained);
+            return schedule.run(recording.steps);
         })
         .transform([&] {
             std::vector made(std::from_range, operation.resources);
@@ -409,14 +408,7 @@ auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t t
     std::vector<std::shared_ptr<const void>> retained{};
     const auto reach = [&](std::int64_t frame, bool opens) {
         return [&, frame, opens](const Run& run) {
-            Step step{
-                .queue = *queue_,
-                .schedule = schedule,
-                .pool = pool_,
-                .retained = retained,
-                .moment = {.frame = opens ? run.start.frame : frame, .interval = clock_->frame},
-                .order = run.member->order()
-            };
+            Step step{*queue_, schedule, pool_, retained, {.frame = opens ? run.start.frame : frame, .interval = clock_->frame}, run.member->order()};
             return run.member->reach(step, opens ? std::optional{run.start.settled} : std::nullopt);
         };
     };

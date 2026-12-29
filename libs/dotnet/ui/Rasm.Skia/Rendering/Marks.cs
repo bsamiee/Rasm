@@ -235,13 +235,13 @@ internal static class Marks {
         using SKImage? values = SKImage.FromPixelCopy(new SKImageInfo(field.Columns, field.Rows, SKColorType.AlphaF16, SKAlphaType.Premul), MemoryMarshal.AsBytes(cells.Span));
         SKMatrix matrix = frame.Matrix.PreConcat(SKMatrix.CreateScale(1f / field.Columns, 1f / field.Rows));
         return Looked(values, ramp, new SKSamplingOptions(SKFilterMode.Nearest), matrix, raw: true)
-            .Map(paint => paint.Using(owned => PaintCache.Recorded(interior.Path.Bounds, recording => interior.Draw(recording, owned))));
+            .Map(paint => paint.Using(owned => PaintCache.Recorded(interior.Path.Bounds, recording => recording.DrawPath(interior.Path, owned))));
     }
 
     private static Option<SKPicture> Levelled(PaintPass pass, Seq<Option<SKColorF>> stops, Seq<(int Step, Outline Cells)> levels)
         => levels.Head.Filter(_ => stops.Exists(static stop => stop.IsSome)).Map(first => PaintCache.Recorded(
             levels.Tail.Fold(first.Cells.Path.Bounds, static (held, level) => SKRect.Union(held, level.Cells.Path.Bounds)),
-            recording => levels.Iter(level => stops[level.Step].Iter(color => level.Cells.Draw(recording, pass.Cache.Solid(pass.Resources, color))))));
+            recording => levels.Iter(level => stops[level.Step].Iter(color => recording.DrawPath(level.Cells.Path, pass.Cache.Solid(pass.Resources, color))))));
 
     internal static Option<SKPaint> Valued(FillContext fill, ColorRamp scale, SKImage source, SKRect crop, SKSamplingOptions sampling)
         => Ramp(scale, fill.Pass.Cache.Boundary).Bind(ramp =>

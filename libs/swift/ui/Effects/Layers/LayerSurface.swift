@@ -96,8 +96,8 @@ public import SwiftUI
     @unsafe func body(around edge: LayerEdge, covering own: EffectFrame, in frame: EffectFrame, lit light: effect_layer_light) -> effect_layer_body {
         let paint = material.color?.sRGB(in: frame.context) ?? .zero
         return unsafe effect_layer_body(
-            material: material.surface, backing: backing.record(in: own), light: light, outline: profile.record(of: edge, in: frame, sized: own), front: front.record(in: own),
+            material: material.surface, backing: backing.record(in: own), light: light, tile: 0, outline: profile.record(of: edge, in: frame, sized: own), front: front.record(in: own),
             back: back.record(in: own), paint: packed_float3(x: paint.x, y: paint.y, z: paint.z), painted: paint.w * material.colorShare, glints: material.glints, content: content, regions: 0,
-            styles: 0, lines: 0, lean: tilt.slope(in: frame), tile: 0)
+            styles: 0, lines: 0, lean: tilt.slope(in: frame))
     }
 }

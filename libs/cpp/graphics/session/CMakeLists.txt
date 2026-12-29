@@ -36,5 +36,5 @@ target_exports(
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-outcomes rasm-scheduling)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
-target_metallib(${PROJECT_NAME} EMBEDDED_IN session.mm)
+target_metallib(${PROJECT_NAME} EMBED)
 target_listing(${PROJECT_NAME})

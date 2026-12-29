@@ -16,7 +16,6 @@
 #include <utility>
 #include <vector>
 
-#include "math.metal"
 #include "metal/compute_harness.hxx"
 
 namespace graphics::shading {

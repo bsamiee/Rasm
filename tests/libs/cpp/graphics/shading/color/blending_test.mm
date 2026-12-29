@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "graphics/shading/dispatch.hxx"
+#include "graphics/shading/probes.h"
 
 namespace {
 

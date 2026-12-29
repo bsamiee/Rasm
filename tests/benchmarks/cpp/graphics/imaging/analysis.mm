@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -28,12 +29,8 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::array<std::int64_t, 2> halvings{0, 1};
-constexpr std::array<std::int64_t, 2> partings{0, 1};
-constexpr std::array<std::int64_t, 2> contents{0, 1};
 constexpr std::array<std::int64_t, 2> palettes{8, 32};
 constexpr std::array<std::int64_t, 2> margins{0, 5};
-constexpr imaging_light_weights even_light{.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -43,27 +40,17 @@ auto folds(std::uint32_t x, std::uint32_t y) -> Texel {
 }
 
 struct Reading {
-    imaging_measured pixels;
-    imaging_scope_view view;
-    imaging_palette palette;
-    imaging_tiles tiles;
-    imaging_measurement asked;
-
-    static auto of() -> std::shared_ptr<Reading> {
-        const auto made = std::make_shared<Reading>(Reading{
-            .pixels = {
-                .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
-                .ranged = imaging_measure_light,
-                .alpha = shading_color_alpha_straight,
-                .light = even_light
-            }
-        });
-        made->asked = {.rows = &made->pixels, .row_count = 1U};
-        return made;
-    }
+    imaging_measured pixels{
+        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
+        .ranged = imaging_measure_light,
+        .alpha = shading_color_alpha_straight,
+        .light = {.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}}
+    };
+    imaging_scope_view view{};
+    imaging_palette palette{};
+    imaging_tiles tiles{};
+    imaging_measurement asked{.rows = &pixels, .row_count = 1U};
 };
-
-auto planned(const std::shared_ptr<Reading>& reading) -> Plan { return {imaging_measurement_plan, std::shared_ptr<const imaging_measurement>{reading, &reading->asked}}; }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -71,11 +58,10 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
     constexpr auto levels = 256U;
     constexpr auto planes = 4U;
     constexpr auto middle = 64U;
-    const auto extent = extent_of(state);
-    const auto [width, height] = extent;
+    const auto [width, height] = extent_of(state);
     const bool ramped = state.range(2) != 0;
     const auto columns = kind == imaging_scope_kind_histogram ? 1U : 512U;
-    const auto reading = Reading::of();
+    const auto reading = std::make_shared<Reading>();
     reading->view.drawing.scope = {
         .kind = kind,
         .columns = kind == imaging_scope_kind_histogram ? levels : columns,
@@ -96,7 +82,7 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
         return width / columns * (ramped ? first_row(level + 1U) - first_row(level) : level == middle ? height : 0U);
     };
     return {
-        .plan = planned(reading),
+        .plan = {imaging_measurement_plan, std::shared_ptr<const imaging_measurement>{reading, &reading->asked}},
         .given = {{.role = imaging_measurement_role_picture, .content = content}},
         .wanted = imaging_measurement_role_tallies,
         .expected = std::views::indices(columns * levels * planes) | std::views::transform(pixels) | std::ranges::to<std::vector>()
@@ -104,8 +90,9 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
 }
 
 auto measured(const benchmark::State&) -> Work {
+    const auto reading = std::make_shared<Reading>();
     return {
-        .plan = planned(Reading::of()),
+        .plan = {imaging_measurement_plan, std::shared_ptr<const imaging_measurement>{reading, &reading->asked}},
         .given = {{.role = imaging_measurement_role_picture, .content = [](std::uint32_t x, std::uint32_t) static { return Texel::of(x % 2U == 0U ? 0.25F : 0.75F, 0.25F, 0.5F); }}},
         .wanted = imaging_measurement_role_readings,
         .expected =
@@ -121,16 +108,17 @@ auto measured(const benchmark::State&) -> Work {
 auto clustered(const benchmark::State& state) -> Work {
     const auto extent = extent_of(state);
     const auto count = static_cast<std::uint32_t>(state.range(2));
-    const auto reading = Reading::of();
+    const auto reading = std::make_shared<Reading>();
     reading->palette = {.count = count, .turns = 16U, .perceived = 0U, .gamut = shading_color_gamut_rec709};
     reading->asked.palette = &reading->palette;
     return {
-        .plan = planned(reading),
+        .plan = {imaging_measurement_plan, std::shared_ptr<const imaging_measurement>{reading, &reading->asked}},
         .given =
             {{.role = imaging_measurement_role_picture,
                 .content =
                     [count, width = extent.width](std::uint32_t x, std::uint32_t) {
-                        const auto light = (static_cast<float>(x * count / width) + 0.5F) / static_cast<float>(count);
+                        const auto band = x * count / width;
+                        const auto light = (static_cast<float>(band) + 0.5F) / static_cast<float>(count);
                         return Texel::of(light, light, light);
                     }}},
         .wanted = imaging_measurement_role_palette,
@@ -146,17 +134,19 @@ auto tiled(const benchmark::State& state) -> Work {
     constexpr auto level = 0.5F;
     constexpr Extent tiles{.width = 16U, .height = 16U};
     const auto margin = 0.01F * static_cast<float>(state.range(2));
-    const auto reading = Reading::of();
+    const auto reading = std::make_shared<Reading>();
     reading->tiles = {.columns = tiles.width, .rows = tiles.height, .low = margin, .high = 1.0F - margin};
     reading->asked.tiles = &reading->tiles;
     return {
-        .plan = planned(reading),
+        .plan = {imaging_measurement_plan, std::shared_ptr<const imaging_measurement>{reading, &reading->asked}},
         .given = {{.role = imaging_measurement_role_picture, .content = evenly(Texel::of(level, level, level))}},
         .wanted = imaging_measurement_role_tones,
         .expected =
             [](std::span<const Texel> texels) static {
-                return std::ranges::all_of(
-                    texels, [](const Texel& tone) static { return std::abs(float{tone.lanes[0]} - level) < 0.03F && std::abs(float{tone.lanes[1]} - level) < 0.03F && tone.lanes[3] == _Float16{1}; });
+                return std::ranges::all_of(texels, [](const Texel& tone) static {
+                    return std::abs(float{tone.lanes[0]} - level) < 0.03F && std::abs(float{tone.lanes[1]} - level) < 0.03F
+                           && std::abs(float{tone.lanes[3]} - 1.0F) < std::numeric_limits<float>::epsilon();
+                });
             },
         .size = tiles
     };
@@ -208,17 +198,18 @@ auto followed(const benchmark::State& state) -> Work {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_analysis() -> void {
+    constexpr std::array<std::int64_t, 2> binary{0, 1};
     const auto frame = std::span{frames}.first(1U);
     const auto delivery = std::span{frames}.last(1U);
-    const Parameter ramped{.name = "ramped", .values = contents};
+    const Parameter ramped{.name = "ramped", .values = binary};
     register_plan("imaging/analysis/histogram", std::bind_back(counted, imaging_scope_kind_histogram), delivery, ramped);
     register_plan("imaging/analysis/waveform", std::bind_back(counted, imaging_scope_kind_waveform), delivery, ramped);
     register_plan("imaging/analysis/readings", measured, delivery);
     register_plan("imaging/analysis/palette", clustered, frame, Parameter{.name = "colors", .values = palettes});
     register_plan("imaging/analysis/tile_tones", tiled, frame, Parameter{.name = "margin", .values = margins});
     register_plan("imaging/analysis/structure", formed, frame);
-    register_plan("imaging/analysis/frame_between", between, frame, Parameter{.name = "halvings", .values = halvings});
-    register_plan("imaging/analysis/stripes", followed, frame, Parameter{.name = "parted", .values = partings});
+    register_plan("imaging/analysis/frame_between", between, frame, Parameter{.name = "halvings", .values = binary});
+    register_plan("imaging/analysis/stripes", followed, frame, Parameter{.name = "parted", .values = binary});
 }
 
 }

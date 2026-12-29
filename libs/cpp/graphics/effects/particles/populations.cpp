@@ -14,12 +14,14 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/parameter.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/effect.hxx"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/fields/visits.hxx"
 #include "graphics/vector/drawings.h"
 #include "visits.hxx"
@@ -157,7 +159,7 @@ auto outlined(const effect_population_layer_scene& scene) -> std::span<const std
 
 auto planned(const effect_population_layer_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr Population_controls controls{.elements = "layer.population.elements.spacing", .clusters = "layer.population.clusters.spacing", .members = "layer.population.clusters.gain"};
-    const Canvas canvas{scene.canvas, request, effect_population_layer_role_picture, effect_population_layer_role_scene, effect_population_layer_role_followed};
+    const Canvas<effect_population_layer_role_picture, effect_population_layer_role_scene, effect_population_layer_role_followed> canvas{.canvas = scene.canvas, .request = request};
     const auto& sprite = scene.layer.sprite;
     constexpr auto elements = offsetof(effect_population_layer, population.elements);
     constexpr auto clusters = offsetof(effect_population_layer, population.clusters);

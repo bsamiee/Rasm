@@ -88,15 +88,15 @@ struct Fissure {
     float distance;
     float depth;
     float side;
-    float followed;
+    float followed = 0;
     bool mirrors;
 };
 
 struct Strike {
     float metal;
     float roughness;
-    float brushed;
-    float coat;
+    float brushed = 0;
+    float coat = 0;
     double angle;
     double inside;
 };
@@ -265,14 +265,14 @@ TEST_CASE_METHOD(
         return surface;
     };
     constexpr std::array strikes{
-        Strike{1, 0.4F, 0, 1, 75, 8},
-        Strike{1, 0.4F, 0, 1, 75, 16},
-        Strike{1, 0.4F, 0, 0, 85, 4},
-        Strike{1, 0.4F, 0, 0, 85, 8},
-        Strike{1, 0.8F, 0, 0, 85, 8},
-        Strike{1, 0.4F, 0.9F, 0, 45, 25},
-        Strike{0, 0.7F, 0, 0, 85, 2},
-        Strike{0, 0.7F, 0, 1, 45, -35}
+        Strike{.metal = 1, .roughness = 0.4F, .coat = 1, .angle = 75, .inside = 8},
+        Strike{.metal = 1, .roughness = 0.4F, .coat = 1, .angle = 75, .inside = 16},
+        Strike{.metal = 1, .roughness = 0.4F, .angle = 85, .inside = 4},
+        Strike{.metal = 1, .roughness = 0.4F, .angle = 85, .inside = 8},
+        Strike{.metal = 1, .roughness = 0.8F, .angle = 85, .inside = 8},
+        Strike{.metal = 1, .roughness = 0.4F, .brushed = 0.9F, .angle = 45, .inside = 25},
+        Strike{.metal = 0, .roughness = 0.7F, .angle = 85, .inside = 2},
+        Strike{.metal = 0, .roughness = 0.7F, .coat = 1, .angle = 45, .inside = -35}
     };
     const auto surfaces = strikes | std::views::transform(struck) | std::ranges::to<std::vector>();
     const auto views = strikes | std::views::transform([](const Strike& at) static { return direction(std::cos(at.angle * degree), 0); }) | std::ranges::to<std::vector>();
@@ -295,7 +295,12 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A metal under a clear coat mirrors 
         double middle;
     };
 
-    constexpr std::array divides{Divide{0.25F, 60, 57}, Divide{0.25F, 75, 63}, Divide{0.4F, 60, 46}, Divide{0.4F, 75, 49}};
+    constexpr std::array divides{
+        Divide{.roughness = 0.25F, .angle = 60, .middle = 57},
+        Divide{.roughness = 0.25F, .angle = 75, .middle = 63},
+        Divide{.roughness = 0.4F, .angle = 60, .middle = 46},
+        Divide{.roughness = 0.4F, .angle = 75, .middle = 49}
+    };
     const auto surfaces = divides
                           | std::views::transform([](const Divide& at) static { return Finish{.metal = 1, .coat = 1, .coat_roughness = 0.1F, .coat_ior = 1.5F}.surface(at.roughness); })
                           | std::ranges::to<std::vector>();
@@ -358,14 +363,14 @@ TEST_CASE_METHOD(
     const float band = thickness * bent / std::sqrt(1 - (bent * bent));
     const float shallow = thickness / 6;
     const std::array fissures{
-        Fissure{0.95F * band, through, 1, 0, true},
-        Fissure{1.05F * band, through, 1, 0, false},
-        Fissure{0.15F * band, shallow, 1, 0, true},
-        Fissure{0.2F * band, shallow, 1, 0, false},
-        Fissure{0.95F * band, shallow, -1, 0, true},
-        Fissure{0.75F * band, shallow, -1, 0, false},
-        Fissure{0.95F * band, through, 1, 1, true},
-        Fissure{1.05F * band, through, 1, 1, false}
+        Fissure{.distance = 0.95F * band, .depth = through, .side = 1, .mirrors = true},
+        Fissure{.distance = 1.05F * band, .depth = through, .side = 1, .mirrors = false},
+        Fissure{.distance = 0.15F * band, .depth = shallow, .side = 1, .mirrors = true},
+        Fissure{.distance = 0.2F * band, .depth = shallow, .side = 1, .mirrors = false},
+        Fissure{.distance = 0.95F * band, .depth = shallow, .side = -1, .mirrors = true},
+        Fissure{.distance = 0.75F * band, .depth = shallow, .side = -1, .mirrors = false},
+        Fissure{.distance = 0.95F * band, .depth = through, .side = 1, .followed = 1, .mirrors = true},
+        Fissure{.distance = 1.05F * band, .depth = through, .side = 1, .followed = 1, .mirrors = false}
     };
     const auto walls = fissures | std::views::transform([](const Fissure& at) static { return packed_float4{at.distance, at.depth, at.side, at.followed}; }) | std::ranges::to<std::vector>();
     const auto seen = probe<std::array<float, 2>>("wall_probe", walls.size(), std::array{glass}, walls, std::array{view});

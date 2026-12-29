@@ -3,6 +3,7 @@
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -357,7 +358,7 @@ TEST_CASE_METHOD(Display, "Only a plane-facing ruler needs a valid plane", "[rhi
         {{rhino_ruler_flags_faces_normal, {}, rhino_status_done},
             {rhino_ruler_flags_faces_plane, rhino::values::plane_record(ON_xy_plane), rhino_status_done},
             {rhino_ruler_flags_faces_plane, {}, rhino_status_invalid}}));
-    CAPTURE(flags, plane.xaxis.x);
+    CAPTURE(magic_enum::enum_flags_name(flags), plane.xaxis.x);
     auto& ruler = stated.primitives.back().data.ruler;
     ruler.plane = plane;
     ruler.flags = flags;

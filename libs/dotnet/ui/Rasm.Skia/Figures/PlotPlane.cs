@@ -274,7 +274,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         Option<(ImageFit Fit, SKSize Source)> fit = this is Cartesian cartesian ? cartesian.FrameFit : None;
         SKRect box = fit.Map(held => held.Fit.Fitted(content, held.Source))
             .IfNone(() => Aspect.Map(ratio => ImageFit.Contain.Fitted(content, new SKSize((float)ratio, 1f))).IfNone(content));
-        return new PlotFrame(this, SkiaMatrices.ScaleTranslation(box.Width, -box.Height, box.Left, box.Bottom));
+        return new PlotFrame(this, SKMatrix.Identity with { ScaleX = box.Width, ScaleY = -box.Height, TransX = box.Left, TransY = box.Bottom });
     }
 
     public Vector2 Value(SKPoint square) {

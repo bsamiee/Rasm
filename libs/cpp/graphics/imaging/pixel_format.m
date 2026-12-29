@@ -147,7 +147,7 @@ imaging_pixel_transfer imaging_pixel_transfer_footprint(imaging_pixel_block bloc
     const size_t columns = imaging_pixel_transfer_row_blocks(block, extent.width);
     const bool valid_shape = columns != 0U && block.bytes != 0U && block.height != 0U && extent.height != 0U && extent.depth != 0U;
     const bool supplied = image_stride.packing == imaging_pixel_plane_packing_supplied;
-    const bool aligned = valid_shape && supplied == (image_stride.bytes != 0U) && row_stride % block.bytes == 0U && image_stride.bytes % block.bytes == 0U;
+    const bool aligned = valid_shape && (supplied ? image_stride.bytes != 0U : image_stride.bytes == 0U) && row_stride % block.bytes == 0U && image_stride.bytes % block.bytes == 0U;
 
     size_t row_bytes = 0U;
     const bool row_fits = aligned && (row_stride == 0U || row_stride / block.bytes >= columns) && !ckd_mul(&row_bytes, columns, block.bytes);

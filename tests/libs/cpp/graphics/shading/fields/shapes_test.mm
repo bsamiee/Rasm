@@ -22,6 +22,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/probes.h"
 #include "testing/tolerance.hxx"
 
 namespace {
@@ -255,9 +256,8 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A limb traced into a picture covers
 TEST_CASE_METHOD(graphics::shading::Probes, "A figure smaller than a pixel lays down its own area of ink", "[gpu][shading][fields]") {
     constexpr int side = 48;
     constexpr float step = 0.0625F;
-    const auto points = std::views::indices(side * side)
-                        | std::views::transform([](int at) static { return std::array{(float(at % side) - 23.5F) * step, (float(at / side) - 23.5F) * step}; })
-                        | std::ranges::to<std::vector>();
+    const auto axis = std::views::indices(side) | std::views::transform([](int at) static { return (static_cast<float>(at) - 0.5F * (side - 1)) * step; });
+    const auto points = graphics::shading::crossed([](float y, float x) static { return std::array{x, y}; }, axis, axis);
     const auto size = GENERATE(0.1F, 0.5F, 1.0F);
     const auto [kind, band, share] = GENERATE(std::tuple{shading_figure_box, 0.0F, 4.0},
         std::tuple{shading_figure_disc, 0.0F, std::numbers::pi},

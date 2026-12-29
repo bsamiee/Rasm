@@ -60,7 +60,7 @@ const gathered = (shaders: readonly { readonly unit: string; readonly findings: 
         .map(({ text, unit, stopped }) => `${text}stops ${stopped > 1 ? `${stopped} files` : unit}\n`);
 
 const analysis = Effect.fnUntraced(function* (root: string) {
-    const { capacity, xcrun, sidecar, compile, analyze } = yield* MetalCompiler(root);
+    const { xcrun, sidecar, compile, analyze } = yield* MetalCompiler(root);
     const inspection = hashObject([import.meta.url, import.meta.resolve('#/executors/analyze/air')].map((url) => hashFile(fileURLToPath(url))));
     const inspected = Effect.fnUntraced(function* (unit: string, at: string) {
         const air = yield* xcrun(['metal-opt', '-S', at, '-o', '-']);
@@ -86,17 +86,16 @@ const analysis = Effect.fnUntraced(function* (root: string) {
         ];
         return { text: yield* encodeFindings(failed ? diagnosed(root, unit, { text: stack.stderr, failed }) : refused), failed };
     });
-    const check = Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly textures: string | undefined }>(shader: S) {
+    return Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly textures: string | undefined }>(shader: S) {
         const { unit, words, textures } = shader;
         const compiled = yield* compile(unit, words, textures);
         const read = Effect.gen(function* () {
-            const [inspectedAir, analyzed] = yield* Effect.all([sidecar(compiled.at, inspection, inspected(unit, compiled.at)), analyze(unit, words)], { concurrency: 'unbounded' });
+            const [inspectedAir, analyzed] = yield* Effect.all([sidecar(compiled.at, inspection, inspected(unit, compiled.at)), analyze(unit, words)]);
             return [...(yield* decodeFindings(inspectedAir.text)), ...diagnosed(root, unit, analyzed)];
         });
         const findings = compiled.failed ? [] : yield* read;
         return { ...shader, reused: compiled.reused, findings: [...diagnosed(root, unit, compiled), ...findings] };
     });
-    return { capacity, check };
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -161,7 +160,7 @@ const analyzeExecutor = executor.batch(
                         groups,
                         Effect.fnUntraced(function* ({ units, includes, pkgConfig, options }) {
                             const remaining = units.filter((unit) => !compiled.has(unit));
-                            const flags = remaining.length === 0 ? [] : yield* Effect.forEach(pkgConfig, (name) => Cache.get(packages, name), each);
+                            const flags = remaining.length === 0 ? [] : yield* Effect.forEach(pkgConfig, (name) => Cache.get(packages, name));
                             const words = ['--config', resolve(root, config), ...deployment, ...includes.map((at) => `-I${resolve(root, at)}`), ...flags.flat(), ...options];
                             return remaining.map((unit) => ({ unit, words }));
                         }),
@@ -211,7 +210,7 @@ const analyzeExecutor = executor.batch(
             // --- [ANALYSIS]
 
             const shaders = new Map(tasks.flatMap(({ units }) => [...units]));
-            const analyzed = new Map(shaders.size === 0 ? [] : yield* Effect.flatMap(analysis(root), ({ capacity, check }) => Effect.forEach(shaders, ([key, shader]) => Effect.map(check(shader), (report) => [key, report] as const), { concurrency: Math.min(parallel, capacity) })));
+            const analyzed = new Map(shaders.size === 0 ? [] : yield* Effect.flatMap(analysis(root), (check) => Effect.forEach(shaders, ([key, shader]) => Effect.map(check(shader), (report) => [key, report] as const), each)));
             return tasks.map(({ id, total, units }) => {
                 const covered = units
                     .keys()

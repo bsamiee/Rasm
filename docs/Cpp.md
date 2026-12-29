@@ -351,10 +351,10 @@ Clang tooling:
 - `database_headers` writes a compile command for each `.h` and `.hxx` in the lint tree. The command carries the owner’s include paths, definitions, dialect and header language. Objective-C and Objective-C++ commands include ARC
 - `.clangd` reads `libs/swift` with `/usr/bin/clang` and each header there as Objective-C, as Swift's importer does. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
-- VS Code gives clangd one worker, a low-priority background index and in-memory preambles. The Nx process skips background indexing and keeps its preambles in memory too
+- VS Code uses clangd’s default worker count and lowers the priority of background indexing. Nx reuses up to `parallel` single-worker clangd processes with background indexing off. Both keep preambles in memory
 - Standalone sources take their language and dialect from the `compile_flags.txt` beside them. `.clangd` supplies it for SwiftPM headers
 - Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read. Background indexing skips `.hxx`
-- The shading tests compile `math.metal` and `noise.metal` as C and as Metal. Clangd reads their C2y declarations through the lint database
+- The shading tests share `probes.h` and `fields/samples.h` between Objective-C++ and Metal. Both suites also compile `math.metal` and `fields/noise.metal` as C with `-Wpadded` so the C and Metal compilers read the same layout assertions
 - It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `libs/cpp/graphics/emulation`, `products/cli/mahak` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `gersemi` reads the definitions of vcpkg, Catch2 and each list file of the tree declaring a function or macro, and formats their keyword arguments
@@ -476,14 +476,14 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Other hosts read a look by its name from the listing
 - A package adds facts of its own through a `listing.jq` beside its headers, as materials do for stages and channels
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
-- Compiles and clangd take one of `cores / 2` places every run on the machine shares, and two runs asking for one shader share its compile
+- Ninja schedules shader builds. The Nx Metal analyzer processes up to `parallel` shaders at once. Concurrent requests for the same shader share one compilation
 - `KERNELS` names targets whose `kernels` sets the library holds, each compiled with the include roots of its target. A composed library takes those of its components
 - `SOURCES` adds single files, which use the include roots of `KERNELS` and `INCLUDE_TARGETS`
 - `target_interface` publishes the Metal files named in `SHADER_FUNCTIONS` for other shaders to call. Both `KERNELS` and `INCLUDE_TARGETS` link those functions. For stage libraries that read material guides, pass `INCLUDE_TARGETS rasm-materials` to `target_metallib` or `FUNCTIONS rasm-materials-processor` to `target_metal_sources`
 - Shaders search source folders alone, as a generated folder in the flags would compile them again for each preset. Pass `OPTIONS -I<folder>` to read `presets.h`
 - The materials project supplies its stage declarations and public headers in `INTERFACE`. Their contents pair the shader library with its listing
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
-- `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
+- `EMBED` links the Metal library into `__TEXT,__metallib`. For object libraries, `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`
 - Release builds move the sources and line tables of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture, and compress its functions. An archive finds its pipelines by the hash of a function, which neither changes
 - Call `target_metal_archive` before `target_metallib` so the build keeps the linked library. Extracting the script’s functions after stripping changes their hashes and breaks archive lookup
 - With `FROM <recipe.jq> TIMINGS <table.tsv> SOURCES <files>…`, the archive target reads cold compiler times and the declarations in those sources. Materials keeps the seconds per kernel in `compilation.tsv`. `nx archive rasm-materials -c release` prints the selected counts by family, translation times and bytes shipped in the archive
@@ -616,6 +616,6 @@ Cases that cost sessions time:
 - Missing editor command -> list the header in the owning target’s file set. For a standalone file use the flags of its actual consumer
 - Editor misses every header, `interface_digest.h`, a `.metallib` or generated cases -> run `dev-setup clangd`, which prepares the lint tree
 - New `add_custom_command` whose output a source includes -> mark it `CODEGEN` and `DEPENDS_EXPLICIT_ONLY`, so configuring a lint preset writes it and compiles no library the target links
-- Metal source errors -> use metal-analyzer for shader bodies and clangd for the C2y declarations in `math.metal` and `noise.metal`
+- Metal source errors -> use metal-analyzer for shader bodies and clangd for shared C2y headers and layout assertions
 - `unreal` absent from `cmake --list-presets` -> set `UNREAL_ENGINE_ROOT`, which `@rasm/nx-unreal` sets for its runs
 - Moved native outputs -> update `NativeOutputRoot` in `Directory.Build.props`

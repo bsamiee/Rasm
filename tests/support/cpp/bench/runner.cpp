@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <exception>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <map>
@@ -224,6 +225,8 @@ Measurement::Measurement(benchmark::State& state)
 
 Measurement::~Measurement() = default;
 
+auto Measurement::capture_directory() noexcept -> const std::optional<std::filesystem::path>& { return Running::host->capture_directory; }
+
 auto Measurement::resume() -> void {
     std::ranges::for_each(meter_->held, [](auto& held) static { held.visit([](auto& meter) static { meter.resume(); }); });
 }
@@ -237,10 +240,12 @@ auto Measurement::publish() -> void {
     const auto counted = [this](const auto& meter) {
         const auto counter_of = [this, total = meter.total()](const Published& row) {
             const double per = row.per == nullptr ? 1.0 : row.per == &Counters::iterations ? static_cast<double>(state_.iterations()) : total.*row.per;
-            return std::pair{std::string{row.name}, benchmark::Counter{total.*row.value / per, row.per == nullptr ? benchmark::Counter::kDefaults : benchmark::Counter::kAvgThreads}};
+            const auto value = total.*row.value / per;
+            const auto flags = row.per == nullptr ? benchmark::Counter::kDefaults : benchmark::Counter::kAvgThreads;
+            return std::isfinite(value) ? std::optional{std::pair{std::string{row.name}, benchmark::Counter{value, flags}}} : std::nullopt;
         };
         const auto publish = [&](const Note& note) {
-            state_.counters.insert_range(published | std::views::transform(counter_of) | std::views::filter([](const auto& counter) static { return std::isfinite(counter.second.value); }));
+            state_.counters.insert_range(published | std::views::transform(counter_of) | std::views::join | std::views::as_rvalue);
             state_.counters["invalid"] = note.defects.empty() ? 0.0 : 1.0;
             const auto label = note.defects.empty() && note.sites.empty() ? std::nullopt : std::optional{glz::ex::write_json(note)};
             std::ranges::for_each(label, [this](const std::string& text) { state_.SetLabel(text); });

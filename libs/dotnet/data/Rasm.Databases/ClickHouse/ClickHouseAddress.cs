@@ -29,9 +29,9 @@ public enum ClickHouseReadMode {
 }
 
 public enum ClickHouseMutationMode {
-    SubmitAsync,
-    WaitLocal,
-    WaitReplicas,
+    SubmitAsync = 0,
+    WaitLocal = 1,
+    WaitReplicas = 2,
 }
 
 public closed record ClickHouseMutationOutcome {
@@ -114,10 +114,10 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
         => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.QuerySql(sql, parameters, options, consume, scope));
 
     public static Operation<long> AppendUpsert<T>(Seq<T> rows) where T : class
-        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, scope) => engine.AppendUpsert(rows, scope));
+        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, scope) => engine.AppendVersioned(rows, scope, tombstones: false));
 
     public static Operation<long> AppendTombstones<T>(Seq<T> rows) where T : class
-        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, scope) => engine.AppendTombstones(rows, scope));
+        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, scope) => engine.AppendVersioned(rows, scope, tombstones: true));
 
     public static Operation<ClickHouseMutationOutcome> LightweightDelete<T>(Filter<T> where, Option<string> queryId = default) where T : class
         => Operation.For<ClickHouseInterpreter, ClickHouseMutationOutcome>(Replay.Idempotent, (engine, scope) => engine.LightweightDelete(where, queryId, scope));

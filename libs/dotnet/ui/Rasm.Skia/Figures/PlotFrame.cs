@@ -97,11 +97,13 @@ public sealed record PlotFrame {
         void Bend(Vector2 start, Vector2 end, SKPoint from, SKPoint to, SKPoint middle, int remaining) {
             Vector2 half = Vector2.Lerp(start, end, 0.5f);
             ReadOnlySpan<SKPoint> bends = [Projected(Vector2.Lerp(start, half, 0.5f)), middle, Projected(Vector2.Lerp(half, end, 0.5f))];
-            (Vector2 origin, Vector2 span) = (pen.Device.MapPoint(from), (Vector2)pen.Device.MapPoint(to) - (Vector2)pen.Device.MapPoint(from));
+            Vector2 origin = pen.Device.MapPoint(from);
+            Vector2 span = (Vector2)pen.Device.MapPoint(to) - origin;
+            float squared = span.LengthSquared();
             (bool flat, bool whole, bool seen) = (true, true, Figure.Placeable(from) || Figure.Placeable(to));
             foreach (SKPoint bend in bends) {
                 Vector2 at = (Vector2)pen.Device.MapPoint(bend) - origin;
-                float share = span == Vector2.Zero ? 0f : float.Clamp(Vector2.Dot(at, span) / span.LengthSquared(), 0f, 1f);
+                float share = span == Vector2.Zero ? 0f : float.Clamp(Vector2.Dot(at, span) / squared, 0f, 1f);
                 (flat, whole, seen) = (flat && Vector2.DistanceSquared(at, share * span) <= 0.25f, whole && Figure.Placeable(bend), seen || Figure.Placeable(bend));
             }
 

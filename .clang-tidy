@@ -170,6 +170,7 @@ CheckOptions:
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     modernize-use-auto.MinTypeNameLength: 0
     modernize-use-ranges.UseReversePipe: true
+    modernize-use-std-numbers.DiffThreshold: 0.000001
     performance-inefficient-string-concatenation.StrictMode: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
     # C's `&&` and `||` yield `int`, which `static_assert` in a shared header converts

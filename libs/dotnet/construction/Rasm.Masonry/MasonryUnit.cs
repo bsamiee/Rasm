@@ -77,13 +77,14 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     ];
 
     [JsonIgnore]
-    public (double Intrados, double Extrados) Lengths => IntradosSides is 0 ? (0d, 0d) : (ArcPolygon.Length(Edges.Intrados), ArcPolygon.Length(Edges.Extrados));
+    public (double Intrados, double Extrados) Lengths => IntradosSides is 0 ? (0d, 0d) : Edges.BiMap(ArcPolygon.Length, ArcPolygon.Length);
 
     public (Seq<Complex> Intrados, Seq<Complex> Extrados) Outlines(double tolerance)
-        => (ArcPolygon.Flattened(Edges.Intrados, tolerance), ArcPolygon.Flattened(Edges.Extrados, tolerance).Rev().Strict());
+        => Edges.BiMap(inner => ArcPolygon.Flattened(inner, tolerance), outer => ArcPolygon.Flattened(outer, tolerance).Rev().Strict());
 
     internal MasonryUnit Whole() {
-        (Joint start, Joint end) = (Beds[0], Beds[1]);
+        Seq<Joint> beds = Beds;
+        (Joint start, Joint end) = (beds[0], beds[1]);
         double low = double.Max(Along.Dot(start.Intrados), Along.Dot(end.Intrados));
         double high = double.Min(Along.Dot(start.Extrados), Along.Dot(end.Extrados));
         return Of(Kind, Address, [Corner(start, low), Corner(end, low)], [Corner(end, high), Corner(start, high)]);
@@ -125,12 +126,12 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     // --- [MAKING]
 
     public static Seq<(MasonryUnit Unit, int Count)> Schedule(Seq<MasonryUnit> units, double tolerance)
-        => units.Fold(Seq<(MasonryUnit Unit, Seq<double> Measures, int Count)>(), (held, unit) => {
+        => toSeq(units.Fold(Lst<(MasonryUnit Unit, Seq<double> Measures, int Count)>.Empty, (held, unit) => {
             Seq<double> measures = (Seq(unit.Size.Length, unit.Size.Height, unit.Depth.IfNone(0d)) + toSeq(unit.Face.Rings.Flatten().Map(static side => side.Length).Order())).Strict();
-            return toSeq(Range(0, held.Count)).Find(at => held[at] is var row && row.Unit.Kind.Is(unit.Kind)
-                    && row.Measures.Count == measures.Count && row.Measures.Zip(measures).ForAll(pair => double.Abs(pair.First - pair.Second) <= tolerance))
-                .Match(Some: at => held.Map((row, index) => index == at ? row with { Count = row.Count + 1 } : row).Strict(), None: () => held.Add((unit, measures, 1)));
-        }).Map(static row => (row.Unit, row.Count)).Strict();
+            return toSeq(held.Index()).Find(pair => pair.Item.Unit.Kind.Is(unit.Kind) && pair.Item.Measures.Count == measures.Count
+                    && pair.Item.Measures.Zip(measures).ForAll(size => double.Abs(size.First - size.Second) <= tolerance))
+                .Match(Some: pair => held.SetItem(pair.Index, pair.Item with { Count = pair.Item.Count + 1 }), None: () => held.Add((unit, measures, 1)));
+        }).Select(static row => (row.Unit, row.Count))).Strict();
 }
 
 public sealed record MasonryOpening(

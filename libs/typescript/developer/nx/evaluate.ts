@@ -6,12 +6,11 @@ import { join, relative, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parentPort, Worker } from 'node:worker_threads';
-import { Array, Cause, Context, Effect, Exit, Formatter, Function, Layer, ManagedRuntime, Number, Option, Pool, Predicate, Record, Result, Schema, Semaphore, Struct } from 'effect';
+import { Array, Cause, Context, Effect, Exit, Formatter, Function, Layer, ManagedRuntime, Option, Pool, Predicate, Record, Result, Schema, Semaphore, Struct } from 'effect';
 import { isContainedRelativePath, normalizePath } from 'nx/src/utils/path';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const POOL_MAX = Number.clamp(availableParallelism(), { minimum: 2, maximum: 4 });
 const IDLE_STRATEGY: Pool.Strategy<Worker, never> = { run: () => Effect.void, onAcquire: () => Effect.void, reclaim: () => Effect.undefined };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,7 +37,7 @@ const spawnWorker = Effect.acquireRelease(
     (worker) => Effect.promise(() => worker.terminate()).pipe(Effect.asVoid),
 );
 
-const poolRuntime = Pool.makeWithStrategy({ acquire: spawnWorker, min: 0, max: POOL_MAX, strategy: IDLE_STRATEGY }).pipe(Layer.effect(EvaluatorPool), ManagedRuntime.make);
+const poolRuntime = Pool.makeWithStrategy({ acquire: spawnWorker, min: 0, max: availableParallelism(), strategy: IDLE_STRATEGY }).pipe(Layer.effect(EvaluatorPool), ManagedRuntime.make);
 
 const nextEvent = (worker: Worker, subject: string, event: 'message' | 'exit') => Effect.tryPromise({ try: (signal): Promise<readonly unknown[]> => once(worker, event, { signal }), catch: (cause) => new Cause.UnknownError(cause, subject) });
 

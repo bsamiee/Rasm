@@ -66,7 +66,7 @@ public sealed class EmptySequenceRule() : CompilationStartAnalyzer(Descriptors.E
             };
         bool ProvesNonempty(IOperation condition, bool outcome, IInvocationOperation call, IOperation source, IOperation? predicate, DataFlow flow)
             => Evidence(condition, outcome) is { Source: { } testedSource, Predicate: var testedPredicate } && flow.SameOrigin(testedSource, source, static _ => false)
-            && flow.SameOrigin(testedPredicate, predicate, static _ => false)
+            && (predicate is null || flow.SameOrigin(testedPredicate, predicate, static _ => false))
             && !flow.Before(call, step => step.Syntax == condition.Syntax || (step is IInvocationOperation mutation && mutations.IsMutator(mutation.TargetMethod)
                 && flow.SameOrigin(Receiver(mutation), testedSource, static _ => false))).Nearest
                 .Any(step => step.Syntax != condition.Syntax && flow.Reaches(condition, step, static _ => false));

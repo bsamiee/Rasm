@@ -210,7 +210,7 @@ Metal compilation:
 - A bundle can ship `default.mtl4archive` beside `default.metallib`. `PipelineLibrary` searches it before the renderer’s cache, except during shader validation or pipeline script capture
 - State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
 - SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects
-- `MetalCompiler` compiles shader units concurrently under a shared slot lock capped at half the active processor count
+- `MetalCompiler` uses the default concurrency of `Collection.concurrentMap` for shader compilation and AIR cache reads and writes
 - `MetalCompiler` shares `textures.pcm` and content-addressed AIR files across checkouts in the `metal-air` cache
 - It tries `METAL_AIR_CACHE_DIR`, `CCHROOT`, `XDG_CACHE_HOME`, the user cache and the temporary directory in order
 - `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking

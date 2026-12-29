@@ -17,7 +17,7 @@ namespace {
 
 struct Posed {
     std::array<std::array<float, 2>, 3> curve;
-    std::array<float, 2> point;
+    std::array<float, 2> point{};
 
     auto from_point() const {
         constexpr int samples = 10'000;
@@ -33,19 +33,19 @@ struct Posed {
 
 TEST_CASE_METHOD(graphics::shading::Probes, "Quadratic winding agrees with the crossings of a polyline, vertices on the ray included", "[gpu][shading][numerics]") {
     auto curves = std::views::indices(8U) | std::views::transform([](unsigned above) static {
-        return Posed{.curve = {{{-1, (above & 1U) != 0U ? 1.0F : -1.0F}, {2, (above & 2U) != 0U ? 3.0F : -3.0F}, {3, (above & 4U) != 0U ? 1.0F : -1.0F}}}, .point = {0, 0}};
+        return Posed{.curve = {{{-1, (above & 1U) != 0U ? 1.0F : -1.0F}, {2, (above & 2U) != 0U ? 3.0F : -3.0F}, {3, (above & 4U) != 0U ? 1.0F : -1.0F}}}};
     }) | std::ranges::to<std::vector>();
     curves.append_range(std::to_array<Posed>({
-        {{{{1, -2}, {2, -1}, {3, -0.0F}}}, {0, 0}},
-        {{{{1, 2}, {2, 1}, {3, 0}}}, {0, 0}},
-        {{{{1, -0.0F}, {2, -1}, {3, -2}}}, {0, 0}},
-        {{{{1, 0}, {2, 1}, {3, 2}}}, {0, 0}},
-        {{{{1, 0}, {2, 0}, {3, 0}}}, {0, 0}},
-        {{{{1, 0}, {1, 0}, {1, 0}}}, {0, 0}},
-        {{{{1, 1}, {2, -1}, {3, 1}}}, {0, 0}},
-        {{{{-1, 0.3F}, {0, 0}, {1, 0}}}, {0, 0}},
-        {{{{0.25F, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}}}, {0, 0}},
-        {{{{2, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}}}, {0, 0}},
+        {.curve = {{{1, -2}, {2, -1}, {3, -0.0F}}}},
+        {.curve = {{{1, 2}, {2, 1}, {3, 0}}}},
+        {.curve = {{{1, -0.0F}, {2, -1}, {3, -2}}}},
+        {.curve = {{{1, 0}, {2, 1}, {3, 2}}}},
+        {.curve = {{{1, 0}, {2, 0}, {3, 0}}}},
+        {.curve = {{{1, 0}, {1, 0}, {1, 0}}}},
+        {.curve = {{{1, 1}, {2, -1}, {3, 1}}}},
+        {.curve = {{{-1, 0.3F}, {0, 0}, {1, 0}}}},
+        {.curve = {{{0.25F, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}}}},
+        {.curve = {{{2, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}}}},
     }));
     const auto crossed = [](simd_double2 start, simd_double2 end) static {
         const bool above = start.y > 0;
@@ -65,9 +65,9 @@ TEST_CASE_METHOD(graphics::shading::Probes, "The nearest place on a quadratic is
     constexpr std::array above{-1.0F, 1.0F, 2.0F};
     auto curves = graphics::shading::crossed([](float x, float y) static { return Posed{.curve = {{{-1, 0}, {0, 2}, {1, 0}}}, .point = {x, y}}; }, across, above);
     curves.append_range(std::to_array<Posed>({
-        {{{{-1, 0}, {0, 0}, {1, 0}}}, {0, 2}},
-        {{{{2, 3}, {2, 3}, {2, 3}}}, {4, 4}},
-        {{{{-1, 0}, {1, 0}, {-1, 0}}}, {0.05F, 0.01F}},
+        {.curve = {{{-1, 0}, {0, 0}, {1, 0}}}, .point = {0, 2}},
+        {.curve = {{{2, 3}, {2, 3}, {2, 3}}}, .point = {4, 4}},
+        {.curve = {{{-1, 0}, {1, 0}, {-1, 0}}}, .point = {0.05F, 0.01F}},
     }));
     const auto found = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
     std::ranges::for_each(std::views::zip(curves, found), [](const auto& pair) static {

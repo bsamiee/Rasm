@@ -90,13 +90,14 @@ MEANING("One of those regions. The opening is an origin and size in points, the 
     const float narrow = opening.z < opening.w ? opening.z : opening.w;
     const float hole = narrow / (narrow + 2.0F * wall);
     const float grown = 0.5F * (1.0F - 1.0F / hole);
-    const float column = opening.x + opening.z * index / across - 0.5F * bar;
-    const float row = opening.y + opening.w * (index - across + 1.0F) / down - 0.5F * bar;
+    const float place = STATIC_CAST(float, index);
+    const float column = opening.x + opening.z * place / across - 0.5F * bar;
+    const float row = opening.y + opening.w * (place - across + 1.0F) / down - 0.5F * bar;
     const simd_float4 around = {opening.x + grown * opening.z, opening.y + grown * opening.w, opening.z / hole, opening.w / hole};
     const simd_float4 upright = {column, opening.y, bar, opening.w};
     const simd_float4 level = {opening.x, row, opening.z, bar};
     const effect_layer_region frame = {.rectangle = around, .hole = hole};
-    const effect_layer_region between = {.rectangle = index < across ? upright : level};
+    const effect_layer_region between = {.rectangle = place < across ? upright : level};
     return index == 0U ? frame : between;
 }
 #endif

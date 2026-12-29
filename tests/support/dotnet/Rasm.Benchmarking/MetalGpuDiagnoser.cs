@@ -12,15 +12,17 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
     private (long Expected, long Failures) _start;
 
     private protected override async ValueTask OpenAsync(CancellationToken cancellationToken) {
-        _ = await MetalGpuDiagnoser.Meter.CompletedAsync(cancellationToken).ConfigureAwait(false);
-        _start = (MetalGpuDiagnoser.Meter.Expected, MetalGpuDiagnoser.Meter.Failures);
+        MetalGpuMeter meter = MetalGpuDiagnoser.Meter;
+        _ = await meter.CompletedAsync(cancellationToken).ConfigureAwait(false);
+        _start = (meter.Expected, meter.Failures);
     }
 
     private protected override long Mark() => MetalGpuDiagnoser.Meter.Expected;
 
     private protected override async ValueTask<CaseReading> ReadAsync(ImmutableArray<(long Start, long Stop, long Operations)> iterations, CancellationToken cancellationToken) {
-        (ImmutableArray<double> gpu, ImmutableArray<double> schedule) = await MetalGpuDiagnoser.Meter.CompletedAsync(cancellationToken).ConfigureAwait(false);
-        return (gpu.Length, MetalGpuDiagnoser.Meter.Failures - _start.Failures) switch {
+        MetalGpuMeter meter = MetalGpuDiagnoser.Meter;
+        (ArraySegment<double> gpu, ArraySegment<double> schedule) = await meter.CompletedAsync(cancellationToken).ConfigureAwait(false);
+        return (gpu.Count, meter.Failures - _start.Failures) switch {
             (_, > 0L and var failed) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"{failed} Metal command buffers failed during the measured iterations.")),
             (0, _) => new CaseReading(),
             _ => new CaseReading {
@@ -30,7 +32,7 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
             },
         };
 
-        ImmutableArray<double> Spent(ImmutableArray<double> seconds)
+        ImmutableArray<double> Spent(ArraySegment<double> seconds)
             => [.. iterations.Select(iteration => seconds.Slice((int)(iteration.Start - _start.Expected), (int)(iteration.Stop - iteration.Start)).Sum() * 1e9d / iteration.Operations)];
     }
 }
@@ -64,13 +66,13 @@ internal sealed class MetalGpuMeter(TimeProvider clock) {
         return listener;
     }
 
-    internal async ValueTask<(ImmutableArray<double> Gpu, ImmutableArray<double> Schedule)> CompletedAsync(CancellationToken cancellationToken) {
+    internal async ValueTask<(ArraySegment<double> Gpu, ArraySegment<double> Schedule)> CompletedAsync(CancellationToken cancellationToken) {
         long expected = Expected;
         int count = (int)(expected - _taken);
         double[][] seconds = await Task.WhenAll(TakenAsync(_gpu), TakenAsync(_schedule)).WaitAsync(TimeSpan.FromSeconds(8), clock, cancellationToken).ConfigureAwait(false);
         _taken = expected;
         return _schedule.Reader.Count is 0
-            ? ([.. seconds[0]], [.. seconds[1]])
+            ? (seconds[0], seconds[1])
             : throw new InvalidDataException($"More Metal command buffers completed than the benchmark stated through {nameof(MetalGpuDiagnoser.ExpectCommandBuffers)}.");
 
         Task<double[]> TakenAsync(Channel<double> completed) => completed.Reader.ReadAllAsync(cancellationToken).Take(count).ToArrayAsync(cancellationToken).AsTask();

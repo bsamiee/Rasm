@@ -83,10 +83,10 @@ internal sealed record TableReplacement(string Catalog, string Name, Guid Origin
                     Stage: Optional(rows.SingleOrDefault(row => string.Equals(row.Name, StageName, StringComparison.Ordinal))?.Uuid)));
 
         IO<Unit> Execute(string sql, string queryId)
-            => database.RowsWith(Some(queryId)).Using(connection => IO.liftAsync(env => connection.ExecuteAsync(sql, env.Token))).Map(static _ => unit);
+            => database.Rows(Some(queryId)).Using(connection => IO.liftAsync(env => connection.ExecuteAsync(sql, env.Token))).Map(static _ => unit);
 
         IO<Fin<(Option<Guid> Target, Option<Guid> Stage)>> Observe()
-            => database.Rows.Using(Inspect).Try().runFin.As();
+            => database.Rows().Using(Inspect).Try().runFin.As();
 
         Error Failed(Error cause, WriteDisposition disposition, string phase, string queryId, Option<(Option<Guid> Target, Option<Guid> Stage)> observed = default)
             => new StorageFailure(disposition, (Target, Stage, Original, Staged, Phase: phase, QueryId: queryId, Observed: observed),
@@ -376,7 +376,7 @@ internal static class ClickHouseSchema {
                 SchemaStep.Hazard => IO.fail<Unit>(Fault.Of(StorageReason.SchemaBlocked, change.Step)),
             };
 
-        IO<Seq<SchemaStep>> work = database.Rows.Using(connection =>
+        IO<Seq<SchemaStep>> work = database.Rows().Using(connection =>
             from current in IO.liftAsync(env => connection.ExecuteAsync<string>("SELECT currentDatabase()", env.Token))
             from changes in Planned(database, connection, current, mode)
             from steps in IO.lift(StoreSchema.Gate(mode, changes.Map(static change => change.Step)))

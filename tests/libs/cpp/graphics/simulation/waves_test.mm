@@ -40,7 +40,7 @@ struct Pond {
 
     auto heights(double time) const -> std::vector<float> {
         world.reach(time);
-        return world.stored(simulation_waves_field_read, waves.get(), simulation_wave_quantity_slope)
+        return world.stored(simulation_waves_field_read, *waves, simulation_wave_quantity_slope)
                | std::views::transform([](const auto& lanes) static { return lanes[0]; })
                | std::ranges::to<std::vector>();
     }

@@ -84,7 +84,7 @@ internal static class Backdrops {
                     .Bind(drawn => Mapped(pass, drawn.Picture, drawn.Frame, held.source.Device, context.Device)).ValueUnsafe();
                 if (finished is not null) {
                     using CanvasScope outlined = new(canvas);
-                    held.shape.Clip(canvas, SKClipOperation.Intersect);
+                    canvas.ClipPath(held.shape.Path, antialias: true);
                     _ = Sampled(canvas, finished, None);
                     return;
                 }
@@ -94,12 +94,12 @@ internal static class Backdrops {
                     ? null
                     : held.source.Image.Bind(image => Mapped(pass, image, held.source.Frame, held.source.Device, context.Device)).ValueUnsafe();
                 if (behind is null) {
-                    held.shape.Draw(canvas, ground);
+                    canvas.DrawPath(held.shape.Path, ground);
                     return;
                 }
 
                 using CanvasScope clipped = new(canvas);
-                held.shape.Clip(canvas, SKClipOperation.Intersect);
+                canvas.ClipPath(held.shape.Path, antialias: true);
                 if (!FullyCovered(held.source.Frame, held.source.Device, context.Device, frame)) {
                     pass.Cache.Enter(canvas, frame, paint: null, filtered: false);
                     canvas.DrawPaint(ground);
@@ -176,7 +176,7 @@ internal static class Backdrops {
             using SKBlender lightness = s_lightness.ToBlender(curves);
             using SKPaint paint = new() { IsAntialias = true, Shader = rim, Blender = lightness };
             using CanvasScope clipped = new(canvas);
-            held.Pass.Outlined(held.Layout, held.Frame, -1f / scale).Iter(inset => inset.Clip(canvas, SKClipOperation.Difference));
+            held.Pass.Outlined(held.Layout, held.Frame, -1f / scale).Iter(inset => canvas.ClipPath(inset.Path, SKClipOperation.Difference, antialias: true));
             canvas.DrawPaint(paint);
         });
     }
@@ -212,7 +212,7 @@ internal static class Backdrops {
             using SKImageFilter blur = SKImageFilter.CreateBlur(sigma, sigma);
             using SKPaint covered = new() { IsAntialias = true, ImageFilter = blur };
             canvas.Translate(margin, margin);
-            shape.Draw(canvas, covered);
+            canvas.DrawPath(shape.Path, covered);
         }, raw: true)
             .Bind(coverage => coverage.Using(source => held.Pass.Cache.Rasterized(size, density, SKColorType.RgbaF16, canvas => {
                 using SKShader sampled = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, s_linear, SKMatrix.CreateScale(1f / density, 1f / density));
