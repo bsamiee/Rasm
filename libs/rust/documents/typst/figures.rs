@@ -115,10 +115,8 @@ impl<T, const N: usize> Series<T, N> {
     }
 
     fn ranges(&self) -> impl Iterator<Item = Range<usize>> {
-        self.records.iter().positions(|(_, points)| points.iter().all(Option::is_some)).map(|row| row..row + 1).coalesce(|current, next| match next.start {
-            start if start == current.end => Ok(current.start..next.end),
-            _ => Err((current, next)),
-        })
+        let gaps = self.records.iter().positions(|(_, points)| points.iter().any(Option::is_none));
+        gaps.chain([self.records.len()]).scan(0, |start, end| Some(core::mem::replace(start, end.saturating_add(1))..end)).filter(|run| !run.is_empty())
     }
 
     #[must_use]

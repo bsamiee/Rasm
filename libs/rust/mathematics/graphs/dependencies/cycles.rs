@@ -31,9 +31,9 @@ pub struct Torn<N, E> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn simple<N, E>(graph: &StableDiGraph<N, E>) -> impl Iterator<Item = Vec<NodeIndex>> {
-    let loops = graph.node_indices().filter(|&node| graph.contains_edge(node, node)).collect::<Vec<_>>();
+    let loops = graph.node_indices().rev().filter(|&node| graph.contains_edge(node, node));
     let mut cycles = johnson_simple_cycles(graph, None);
-    loops.into_iter().rev().map(|node| vec![node]).chain(iter::from_fn(move || cycles.next(graph)).filter(|cycle| cycle.len() > 1))
+    loops.map(|node| vec![node]).chain(iter::from_fn(move || cycles.next(graph)).filter(|cycle| cycle.len() > 1))
 }
 
 #[must_use]

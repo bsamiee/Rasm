@@ -484,19 +484,23 @@ func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, as _
 
 func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] { try unsafe listKernel(of: proc_fdinfo.self) { buffer, size in unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, size) } }
 
-func listKernel<Element>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutableRawPointer?, Int32) -> Int32) throws(Errno) -> [Element] {
+func listKernel<Element>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutablePointer<Element>?, Int32) -> Int32) throws(Errno) -> [Element] {
     let stride = MemoryLayout<Element>.stride
-    let (listed, written) = try withUnsafeTemporaryAllocation(of: Element.self, capacity: capacity) { buffer throws(Errno) -> ([Element], Int) in
-        let bytes = UnsafeMutableRawBufferPointer(buffer)
+    let bytes = capacity * stride
+    var written = 0
+    let listed = try unsafe [Element](unsafeUninitializedCapacity: capacity) { buffer, count throws(Errno) in
         errno = 0
-        return switch unsafe (Int(query(capacity == 0 ? nil : bytes.baseAddress, Int32(clamping: bytes.count))), errno) {
+        written = unsafe Int(query(buffer.isEmpty ? nil : buffer.baseAddress, Int32(bytes)))
+        switch (written, errno) {
         case (0, let code) where code != 0: throw Errno(rawValue: code)
         case (..<0, let code): throw Errno(rawValue: code)
-        case (let written, _): unsafe (Array(buffer.prefix(written / stride)), written)
+        default: count = written < bytes ? written / stride : 0
         }
     }
+    let limit = Int(Int32.max) / stride
     return switch written {
-    case 0, ..<(capacity * stride): listed
-    default: try unsafe listKernel(of: Element.self, capacity: max(written / stride * 5 / 4 + 16, capacity * 2), query)
+    case 0, ..<bytes: listed
+    case _ where capacity == limit || written / stride >= limit: throw .overflow
+    default: try unsafe listKernel(of: Element.self, capacity: min(limit, max(written / stride + 1, capacity * 2)), query)
     }
 }

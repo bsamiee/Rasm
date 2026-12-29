@@ -22,7 +22,7 @@ use typst_utils::PicoStr;
 
 use super::BlockId;
 use super::show::language;
-use crate::files::UTF8_BOM;
+use crate::files::without_bom;
 use crate::{Project, Sources};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -123,8 +123,6 @@ fn readable<T, E>(file: FileId, value: Result<T, E>) -> Option<T>
 where E: Error {
     value.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), ?file, "cannot locate Mermaid source")).ok()
 }
-
-pub(super) fn without_bom(text: &str) -> &str { text.strip_prefix(UTF8_BOM).unwrap_or(text) }
 
 // --- [DIAGNOSTICS]
 

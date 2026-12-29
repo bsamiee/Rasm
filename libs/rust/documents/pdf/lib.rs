@@ -1,4 +1,4 @@
-#![feature(array_try_map, default_field_values, deref_patterns, error_reporter, float_conversions, integer_casts, mut_restriction, once_cell_try, try_entry)]
+#![feature(array_try_map, default_field_values, deref_patterns, error_reporter, float_conversions, gen_blocks, integer_casts, mut_restriction, once_cell_try, option_get_or_try_insert_with, try_entry)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

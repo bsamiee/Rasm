@@ -1,6 +1,7 @@
 use core::fmt;
 use core::num::NonZero;
 use core::ops::ControlFlow;
+use core::pin::pin;
 use core::time::Duration;
 use std::env;
 use std::io::{self, IsTerminal as _};
@@ -21,7 +22,7 @@ use nonempty_collections::NEVec;
 use rasm_processes::signals::Signal;
 use rasm_telemetry::process::Layer;
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use tokio::runtime::Builder;
 use tokio::task::JoinError;
 use tracing_log::AsLog as _;
@@ -43,12 +44,17 @@ pub trait Program {
     type Error: Failure + From<ScreenError> + Send + 'static;
 
     const REFRESH: Duration = Duration::from_millis(100);
+    const BATCH: NonZero<usize> = NonZero::new(256).unwrap();
     const HISTORY: NonZero<usize> = NonZero::new(10_000).unwrap();
     const MODES: &'static [Mode] = &[];
 
     fn keys(&self) -> &[Binding<Self::Action>] { &[] }
 
     fn update(&mut self, input: Input<Self::Action, Self::Item>, effects: &Effects<Self::Item, Self::Error>) -> ControlFlow<Result<(), Self::Error>>;
+
+    fn layout(&self, area: Rect, pane: Option<Pane>, footer_height: u16) -> [Rect; 3] {
+        Layout::vertical([Constraint::Fill(2), pane.map_or(Constraint::Length(0), |_| Constraint::Fill(1)), Constraint::Length(footer_height.min(area.height / 2))]).areas(area)
+    }
 
     fn view(&mut self, frame: &mut Frame<'_>, area: Rect, styles: &Styles);
 }
@@ -137,10 +143,10 @@ where
         let (filter, level) = (invocation.filter.clone(), invocation.filter.level().as_log());
         tui_logger::set_default_level(tui_logger::LevelFilter::Trace);
         tui_logger::set_buffer_depth(P::HISTORY.get());
-        match io::stdout().is_terminal().then(|| executor::block_on(select(Box::pin(start(invocation)), signals.next()))) {
-            None => Err(NEVec::new(P::Error::from(ScreenError::Detached))),
-            Some(Either::Right((signal, _))) => Ok(ended(signal)),
-            Some(Either::Left((started, _))) => started.and_then(|(program, items)| held.interact(program, items, signals, &filter, level, styles)),
+        io::stdout().is_terminal().ok_or_else(|| NEVec::new(P::Error::from(ScreenError::Detached)))?;
+        match executor::block_on(select(pin!(start(invocation)), signals.next())) {
+            Either::Right((signal, _)) => Ok(ended(signal)),
+            Either::Left((started, _)) => started.and_then(|(program, items)| held.interact(program, items, signals, &filter, level, styles)),
         }
     };
 

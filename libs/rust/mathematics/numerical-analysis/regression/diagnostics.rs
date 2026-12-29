@@ -39,12 +39,8 @@ pub struct Uncertainty {
 }
 
 impl Uncertainty {
-    pub(super) fn refused(&self, points: usize, weights: Option<&[StrictlyPositiveFinite]>) -> [Result<(), EstimationError>; 2] {
-        let parameters = self.parameters.len();
-        [
-            (self.covariance.shape() == (parameters, parameters)).ok_or(AnalysisError::Shape { input: Input::Covariance, expected: parameters, found: self.covariance.nrows() }.into()),
-            weights.map_or(Ok(()), |weights| (weights.len() == points).ok_or(AnalysisError::Shape { input: Input::Weights, expected: points, found: weights.len() }.into())),
-        ]
+    pub(super) fn refused(&self, points: usize, weights: Option<&[StrictlyPositiveFinite]>) -> [Result<(), AnalysisError>; 2] {
+        [covariance_shape(self.parameters.len(), &self.covariance), weights.map_or(Ok(()), |weights| Input::Weights.expects(points, weights.len()))]
     }
 
     pub(super) fn noises(&self, weights: Option<&[StrictlyPositiveFinite]>, points: usize) -> DVector<f64> {
@@ -62,6 +58,11 @@ pub struct Influence {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn covariance_shape(dimensions: usize, covariance: &DMatrix<f64>) -> Result<(), AnalysisError> {
+    Input::Covariance.expects(dimensions, covariance.nrows())?;
+    Input::Covariance.expects(dimensions, covariance.ncols())
+}
+
 pub fn propagate<M>(
     model: &M,
     uncertainty: &Uncertainty,
@@ -73,10 +74,9 @@ where
     M: Model,
 {
     let dimensions = sites.nrows();
-    iter::chain(uncertainty.refused(sites.ncols(), weights), refused_sites(&sites, ComplexField::is_finite).map(|result| result.map_err(EstimationError::from)))
-        .chain(iter::once(site_covariance.map_or(Ok(()), |covariance| {
-            (covariance.shape() == (dimensions, dimensions)).ok_or(AnalysisError::Shape { input: Input::Covariance, expected: dimensions, found: covariance.nrows() }.into())
-        })))
+    iter::chain(uncertainty.refused(sites.ncols(), weights), refused_sites(&sites, ComplexField::is_finite))
+        .chain(site_covariance.map(|covariance| covariance_shape(dimensions, covariance)))
+        .map(|result| result.map_err(EstimationError::from))
         .collect::<Validated<(), _>>()
         .ok()?;
 

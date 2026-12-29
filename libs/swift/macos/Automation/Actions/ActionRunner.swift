@@ -5,6 +5,7 @@ internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
+internal import Containers
 internal import CoreGraphics
 public import Encoding
 internal import Files
@@ -69,14 +70,10 @@ extension ApplicationSession {
         }
     }
 
-    private struct BatchRun {
-        let entries: [(outcome: Result<ActionStep.StepOutcome, AutomationError>, opened: [CGWindowID])]
+    private struct BatchEntry: Sendable {
+        let outcome: Result<ActionStep.StepOutcome, AutomationError>
+        let opened: [CGWindowID]
         let blockedBy: Int?
-
-        func next(_ outcome: Result<ActionStep.StepOutcome, AutomationError>, popUps: (before: [CGWindowID], after: [CGWindowID])?, blocking: Bool, at offset: Int) -> Self {
-            let opened = popUps.map { OrderedSet($0.after).subtracting($0.before).elements } ?? []
-            return Self(entries: entries + [(outcome, opened)], blockedBy: blockedBy ?? (blocking ? offset : nil))
-        }
     }
 
     private enum StepRun: Sendable {
@@ -204,12 +201,12 @@ extension ApplicationSession {
                 ? (at: Date.now, usage: Result { () throws(Errno) in try ResourceUsage(of: process) }, load: Result { () throws(HostError) in try SystemLoad() }) : nil
             let environment = ActionStep.InputEnvironment(policy: policy, clock: clock)
             let clipboard = await pasteboardReference.map(ElementReference.control)
-            let batch = await steps.enumerated().async.reduce(BatchRun(entries: [], blockedBy: nil)) { batch, indexed in
-                let (outcome, popUps): (Result<ActionStep.StepOutcome, AutomationError>, (before: [CGWindowID], after: [CGWindowID])?) =
-                    switch batch.blockedBy {
-                    case let blocked?: (.success(ActionStep.StepOutcome(proof: .skipped, blockedBy: blocked)), nil)
-                    case nil: await run(indexed, clipboard: clipboard, environment: environment, stepping: stepping)
-                    }
+            let running = steps.enumerated().async.reductions(BatchEntry?.none) { [self] previous, indexed -> BatchEntry? in
+                switch previous?.blockedBy {
+                case let blocked?: return BatchEntry(outcome: .success(ActionStep.StepOutcome(proof: .skipped, blockedBy: blocked)), opened: [], blockedBy: blocked)
+                case nil: break
+                }
+                let (outcome, popUps) = await run(indexed, clipboard: clipboard, environment: environment, stepping: stepping)
                 let stopping = await closed
                 let blocking: Bool =
                     switch (outcome, policy.batch, Task.isCancelled || stopping) {
@@ -220,13 +217,17 @@ extension ApplicationSession {
                     case (.success(let evidence), .sequential, false) where evidence.isUnanswered: true
                     case (.failure, .independent, false), (.success, _, false): false
                     }
-                return batch.next(outcome, popUps: popUps, blocking: blocking, at: indexed.offset)
+                let opened = popUps.map { OrderedSet($0.after).subtracting($0.before).elements } ?? []
+                return BatchEntry(outcome: outcome, opened: opened, blockedBy: blocking ? indexed.offset : nil)
             }
+            let entries = await Array(running.compacted())
             let contacts = environment.held.withLock { held in exchange(&held, with: [:]) }
             let released = contacts.values.reversed().flatMap { $0.release.post() }
-            let open: Set<CGWindowID> = batch.entries.contains { entry in !entry.opened.isEmpty } ? Set(popUps()) : []
-            let outcomes = batch.entries.map { outcome, opened in
-                outcome.map { delivery in delivery.with { updated in updated.popUps = opened.map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !open.contains(number)) } } }
+            let open: Set<CGWindowID> = entries.contains { !$0.opened.isEmpty } ? Set(popUps()) : []
+            let outcomes = entries.map { entry in
+                entry.outcome.map { delivery in
+                    delivery.with { updated in updated.popUps = entry.opened.map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !open.contains(number)) } }
+                }
             }
             let state = await update(reconciling: false)
             let stalled = (state.running?.status ?? .responding) != .responding

@@ -10,7 +10,9 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private struct UsdScene {
-    private static let kinds: [String: USDPrim.Attribute.ValueType] = ["float": .float, "color3": .color3f, "vector2": .float2, "vector3": .float3, "vector4": .float4, "normal3": .normal3f]
+    private static let kinds: [SurfaceGraph.Port: USDPrim.Attribute.ValueType] = [
+        .float: .float, .integer: .int32, .boolean: .bool, .color3: .color3f, .vector2: .float2, .vector3: .float3, .vector4: .float4, .normal3: .normal3f, .string: .string, .filename: .asset
+    ]
 
     let stage: USDStage
     let name: String
@@ -56,7 +58,7 @@ private struct UsdScene {
 
     private func material(_ preview: SurfaceGraph, beside network: SurfaceGraph, at path: USDLayer.Path) throws(any Error) -> USDPrim {
         let material = stage.definePrim(at: path, type: "Material")
-        material.setCustomDataByKey("material", value: USDValue(network.statement.json))
+        network.statement.map { text in material.setCustomDataByKey("material", value: USDValue(text)) }
         stage.rootLayer.setField(at: path, name: "apiSchemas", value: USDLayer.ListOperation<USDToken>(prependedItems: ["MaterialXConfigAPI"], appendedItems: [], deletedItems: []))
         material.state("config:mtlx:version", "1.39", as: .string, .uniform)
         try lay(preview, at: path, on: material, "outputs:")
@@ -103,7 +105,7 @@ private struct UsdScene {
             }
         switch (value, name) {
         case (.file(_, let space?), _): try attribute.setMetadata("colorSpace", value: USDToken(space))
-        case (.length, _) where node.type == "surfaceshader": attribute.setCustomDataByKey("unit", value: USDValue("centimeter"))
+        case (.length, _) where node.type == .surface: attribute.setCustomDataByKey("unit", value: USDValue("centimeter"))
         case (_, "emission_luminance"), (_, "emissiveColor"): attribute.setCustomDataByKey("candela_per_square_meter", value: USDValue(Double(1)))
         case (_, _): ()
         }
@@ -128,23 +130,23 @@ extension SurfaceGraph {
     fileprivate init(preview pictures: [String: MeasuredPicture], named stem: String, found: MaterialFindings, over domain: MaterialProgram.Domain) {
         self.init(stem)
         let maps = pictures.values.filter(\.isMap).sorted { one, other in one.picture.suffix < other.picture.suffix }
-        let chart = maps.isEmpty ? nil : add("Coordinates", "UsdPrimvarReader_float2", "vector2", ["varname": .text("st")])
+        let chart = maps.isEmpty ? nil : add("Coordinates", "UsdPrimvarReader_float2", .vector2, ["varname": .text("st")])
         maps.forEach { map in
             let picture = map.picture
             let (scale, bias): (SIMD4<Float>, SIMD4<Float>) = picture.isWhole ? (SIMD4(2, 2, 2, 1), SIMD4(-1, -1, -1, 0)) : (map.scale, map.offset)
             let inputs: OrderedDictionary<String, Value?> = [
-                "file": .file(map.file(of: stem).name), "sourceColorSpace": .text(picture.isColor ? "sRGB" : "raw"), "st": chart?.outlet("result", "vector2"), "wrapS": .text(domain.across.names.usd),
+                "file": .file(map.file(of: stem).name), "sourceColorSpace": .text(picture.isColor ? "sRGB" : "raw"), "st": chart?.outlet("result", .vector2), "wrapS": .text(domain.across.names.usd),
                 "wrapT": .text(domain.down.names.usd), "scale": .lanes(scale), "bias": .lanes(bias)
             ]
-            add(picture.suffix, "UsdUVTexture", "vector4", inputs.compactMapValues(\.self))
+            add(picture.suffix, "UsdUVTexture", .vector4, inputs.compactMapValues(\.self))
         }
-        func map(_ suffix: String, _ outlet: String, _ type: String) -> Value { .link(Link(node: suffix, type: type, outlet: outlet)) }
+        func map(_ suffix: String, _ outlet: String, _ type: Port) -> Value { .link(Link(node: suffix, type: type, outlet: outlet)) }
         func color(_ suffix: String) -> Value? {
-            pictures[suffix].map { picture in picture.isColorful ? map(suffix, "rgb", "color3") : .color(picture.picture.colors == .peak ? picture.color : simd_clamp(picture.color, .zero, .one)) }
+            pictures[suffix].map { picture in picture.isColorful ? map(suffix, "rgb", .color3) : .color(picture.picture.colors == .peak ? picture.color : simd_clamp(picture.color, .zero, .one)) }
         }
-        func lane(_ suffix: String, _ lane: Int) -> Value? { pictures[suffix].map { picture in picture.varies(lane) ? map(suffix, ["r", "g", "b", "a"][lane], "float") : .number(picture.most[lane]) } }
+        func lane(_ suffix: String, _ lane: Int) -> Value? { pictures[suffix].map { picture in picture.varies(lane) ? map(suffix, ["r", "g", "b", "a"][lane], .float) : .number(picture.most[lane]) } }
         let (isRaised, isSplit) = (pictures["preview_height"]?.isMap == true, pictures["preview_diffuse"] != nil)
-        let normal = pictures["preview_normal"]?.isMap == true ? map("preview_normal", "rgb", "normal3") : nil
+        let normal = pictures["preview_normal"]?.isMap == true ? map("preview_normal", "rgb", .normal3) : nil
         let mode = found.range(.transmission, lane: 3).upperBound > 0 ? "transparent" : "presence"
         let inputs: OrderedDictionary<String, Value?> = [
             "diffuseColor": color(isSplit ? "preview_diffuse" : "preview_color"), "specularColor": color("preview_specular"), "useSpecularWorkflow": isSplit ? .integer(1) : nil,
@@ -152,21 +154,21 @@ extension SurfaceGraph {
             "clearcoat": lane("preview_clearcoat", 0), "clearcoatRoughness": lane("preview_clearcoat", 1), "normal": normal, "displacement": isRaised ? lane("preview_height", 1) : nil,
             "emissiveColor": color("preview_emissive"), "opacityMode": .text(mode), "ior": .number(found.range(.specular_ior, lane: 0).upperBound)
         ]
-        let shader = add("Preview", "UsdPreviewSurface", "surfaceshader", inputs.compactMapValues(\.self))
-        (surface, displacement) = (shader.outlet("surface", "surfaceshader"), isRaised ? shader.outlet("displacement", "displacementshader") : nil)
+        let shader = add("Preview", "UsdPreviewSurface", .surface, inputs.compactMapValues(\.self))
+        (surface, displacement) = (shader.outlet("surface", .surface), isRaised ? shader.outlet("displacement", .displacement) : nil)
     }
 
     fileprivate var inCentimeters: Self {
         var graph = self
-        nodes.filter { _, node in node.type == "surfaceshader" }.forEach { title, node in
+        nodes.filter { _, node in node.type == .surface }.forEach { title, node in
             let lengths = node.inputs.filter { name, _ in ["transmission_depth", "subsurface_radius"].contains(name) }.map { name, value -> (String, Value) in
                 switch value {
                 case .length(let meters), .number(let meters): (name, .length(meters * 100))
-                case .link: (name, graph.scaled("\(title)_\(name)", value, by: .number(100)))
+                case .link: (name, graph.scaled("\(title)_\(name)", value, by: 100))
                 case .integer, .flag, .color, .vector, .pair, .lanes, .size, .text, .file: (name, value)
                 }
             }
-            graph.nodes[title] = Node(node.category, node.type, node.inputs.merging(lengths) { _, length in length })
+            graph.nodes[title] = Node(category: node.category, type: node.type, inputs: node.inputs.merging(lengths) { _, length in length })
         }
         return graph
     }
@@ -187,8 +189,7 @@ extension ExchangePicture {
             .init(suffix: "preview_opacity") { point in SIMD4(point.opacity * (1 - point.transmission * (1 - point.metalness)), 0, 0, 1) },
             .init(suffix: "preview_emissive", isColor: true, colors: .peak, weight: ("emission", 0)) { point in SIMD4(SIMD3(point.emission), 1) },
             .init(suffix: "preview_clearcoat", weight: ("preview_clearcoat", 0)) { point in SIMD4(shading_surface_coat_cover(point.coat, point.coat_index, index), point.coat_roughness, 0, 1) },
-            .relief("preview_height"),
-            .init(suffix: "emission", isWritten: false) { point in SIMD4(SIMD3(point.emission).max(), 0, 0, 1) }
+            .relief("preview_height"), .init(suffix: "emission", isWritten: false) { point in SIMD4(SIMD3(point.emission).max(), 0, 0, 1) }
         ]
         return (isSplit ? parted : joined) + shared
     }
@@ -202,9 +203,7 @@ extension MaterialBake {
         let (network, pictures, lower) = try await openPbr(named: stem, from: found, isSized: false)
         let maps = shown.values.filter(\.isMap)
         let isPacked = url.pathExtension.lowercased() == "usdz"
-        func half(from start: Double) -> (@Sendable (Double) async -> Void)? {
-            progress.map { report in { @Sendable (share: Double) async in await report(start + share / 2) } }
-        }
+        func half(from start: Double) -> (@Sendable (Double) async -> Void)? { progress.map { report in { @Sendable (share: Double) async in await report(start + share / 2) } } }
         return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
             try await write(maps.map { map in (map.file(of: stem), map.picture.pack) }, to: staging, within: found.measure, progress: half(from: 0), library.exchanged)
             try await write(pictures, to: staging, within: found.measure, progress: half(from: 0.5), lower)

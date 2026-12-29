@@ -24,7 +24,13 @@ public struct ColorGradient: Codable, Hashable, Sendable {
     }
 
     public init(colors: some Sequence<PerceptualColor>, interpolation: PerceptualColor.Interpolation = .oklch(.shorter)) {
-        self = Self(stops: colors.lazy.map { color in Stop(color: color, location: 0) }, interpolation: interpolation).distributed()
+        self.init(distributing: Array(colors).lazy.map { color in Stop(color: color, location: 0) }, interpolation: interpolation)
+    }
+
+    private init(distributing stops: some Collection<Stop>, interpolation: PerceptualColor.Interpolation) {
+        let span = Double(max(stops.count - 1, 1))
+        self.stops = IdentifiedArray(uniqueElements: stops.enumerated().lazy.map { index, stop in Stop(color: stop.color, location: Double(index) / span, id: stop.id) })
+        self.interpolation = interpolation
     }
 
     public init(from decoder: any Decoder) throws(any Error) {
@@ -37,10 +43,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         return IdentifiedArray(bounded.sorted { lhs, rhs in lhs.location < rhs.location }) { first, _ in first }
     }
 
-    public func distributed() -> Self {
-        let span = Double(max(stops.count - 1, 1))
-        return Self(stops: stops.enumerated().lazy.map { index, stop in Stop(color: stop.color, location: Double(index) / span, id: stop.id) }, interpolation: interpolation)
-    }
+    public func distributed() -> Self { Self(distributing: stops, interpolation: interpolation) }
 
     // --- [SAMPLING]
 
@@ -111,7 +114,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         (space ?? extendedLinearDisplayP3).flatMap { space in
             func components(_ color: PerceptualColor) -> [CGFloat] { color.cgColor.converted(to: space, intent: .relativeColorimetric, options: nil)?.components ?? [] }
             let isConvertible = components(.black).count == space.numberOfComponents + 1
-            let source = isConvertible ? Self(stops: stops + stops.prefix(stops.count == 1 ? 1 : 0).map { stop in Stop(color: stop.color, location: 1) }, interpolation: interpolation) : Self()
+            let source = isConvertible ? (stops.count == 1 ? Self(colors: [stops[0].color, stops[0].color], interpolation: interpolation) : self) : Self()
             func blended(_ from: PerceptualColor, _ to: PerceptualColor, _ ratio: Double) -> PerceptualColor {
                 let channels = zip(components(from), components(to)).map { start, end in start + (end - start) * CGFloat(ratio) }
                 return unsafe CGColor(colorSpace: space, components: channels).flatMap(PerceptualColor.init(cgColor:)) ?? from

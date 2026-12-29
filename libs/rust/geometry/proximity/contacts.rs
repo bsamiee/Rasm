@@ -1,7 +1,8 @@
+use glamx::DPose3;
 use nalgebra::{Point3, Vector3};
 use nonempty_collections::NEVec;
 use parry3d_f64::bounding_volume::{Aabb, BoundingVolume as _};
-use parry3d_f64::math::{Pose, Vector};
+use parry3d_f64::math::Vector;
 use parry3d_f64::partitioning::BvhNode;
 use parry3d_f64::query::{self, Contact, ShapeDistance, Unsupported};
 use parry3d_f64::shape::{Shape, SharedShape, SubShapeId, TypedCompositeShape as _};
@@ -68,13 +69,13 @@ pub fn separations(assembly: &Assembly, other: Option<&Assembly>, max_distance: 
         .ok()
 }
 
-fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, &SharedShape, Aabb), clearance: f64) -> Result<Option<Clash>, ProximityError> {
-    fn enclosed_witness(pose: &Pose, shape: &dyn Shape, bounds: Aabb, outer @ (outer_pose, outer_shape, outer_aabb): (&Pose, &SharedShape, Aabb)) -> Option<Vector> {
+fn clash(element: (usize, &DPose3, &SharedShape, Aabb), candidate: (usize, &DPose3, &SharedShape, Aabb), clearance: f64) -> Result<Option<Clash>, ProximityError> {
+    fn enclosed_witness(pose: &DPose3, shape: &dyn Shape, bounds: Aabb, outer @ (outer_pose, outer_shape, outer_aabb): (&DPose3, &SharedShape, Aabb)) -> Option<Vector> {
         match shape.as_composite_shape() {
             None => outer_aabb.contains(&bounds).then(|| shape.project_point(pose, bounds.maxs, false).point).filter(|&point| outer_shape.contains_point(outer_pose, point)),
             Some(parts) => {
                 let local = outer_aabb.transform_by(&pose.inverse());
-                let compose = |&placement: &Pose| *pose * placement;
+                let compose = |&placement: &DPose3| *pose * placement;
                 parts.bvh().intersect_aabb(&local).find_map(|part| {
                     parts.map_untyped_part_at(part, |placement, part, _| {
                         let pose = placement.map_or(*pose, compose);
@@ -91,7 +92,7 @@ fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, 
         dist,
         subshapes: [subshape1, subshape2],
     };
-    let nested = |(inner, inner_pose, inner_shape, inner_bounds): (usize, &Pose, &SharedShape, Aabb), (_, outer_pose, outer_shape, outer_aabb): (usize, &Pose, &SharedShape, Aabb)| {
+    let nested = |(inner, inner_pose, inner_shape, inner_bounds): (usize, &DPose3, &SharedShape, Aabb), (_, outer_pose, outer_shape, outer_aabb): (usize, &DPose3, &SharedShape, Aabb)| {
         enclosed_witness(inner_pose, &**inner_shape, inner_bounds, (outer_pose, outer_shape, outer_aabb)).map(|point| Interference::Nested { point: Point3::from(point), inner })
     };
     let prediction = match (element.2.as_composite_shape(), candidate.2.as_composite_shape()) {

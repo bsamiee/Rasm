@@ -128,6 +128,8 @@ public enum Key: Codable, Hashable, Sendable {
 
         var stroke: Stroke { Stroke(code: codes.key) }
 
+        package var isFunctionKey: Bool { mapping.function.map { (NSEvent.SpecialKey.f1.rawValue...NSEvent.SpecialKey.f35.rawValue).contains($0.rawValue) } ?? false }
+
         public var synthesizesFunctionModifier: Bool { mapping.function != nil || [.missionControl, .spotlight, .dictation, .doNotDisturb].contains(self) }
     }
 
@@ -135,7 +137,7 @@ public enum Key: Codable, Hashable, Sendable {
     case character(Character)
     case code(CGKeyCode)
 
-    public static let unmappedCode: CGKeyCode = 0xFFFF
+    public static let unmappedCode = CGKeyCode.max
     public static let keypad: Set<CGKeyCode> = Set(
         [
             kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3, kVK_ANSI_Keypad4, kVK_ANSI_Keypad5, kVK_ANSI_Keypad6, kVK_ANSI_Keypad7, kVK_ANSI_Keypad8, kVK_ANSI_Keypad9,
@@ -153,14 +155,13 @@ public enum Key: Codable, Hashable, Sendable {
 
     public init(from decoder: any Decoder) throws(any Error) {
         let value = try decoder.singleValueContainer()
-        let text: String? = try value.decodeIfMatching(String.self)
-        let decoded: Self? =
-            try value.decodeIfMatching(CGKeyCode.self).map(Self.code) ?? text.flatMap(Special.init(rawValue:)).map(Self.special)
-            ?? text.flatMap { (text: String) -> Self? in text.count == 1 ? text.first.map(Self.character) : nil }
+        let text = try value.decodeIfMatching(String.self)
         self =
-            switch decoded {
-            case let key?: key
-            case nil: throw DecodingError.dataCorruptedError(in: value, debugDescription: "invalid key \(text ?? "")")
+            switch try (value.decodeIfMatching(CGKeyCode.self), text.flatMap(Special.init(rawValue:)), text) {
+            case (let code?, _, _): .code(code)
+            case (_, let special?, _): .special(special)
+            case (_, _, let text?) where text.count == 1: .character(Character(text))
+            default: throw DecodingError.dataCorruptedError(in: value, debugDescription: "invalid key \(text ?? "")")
             }
     }
 

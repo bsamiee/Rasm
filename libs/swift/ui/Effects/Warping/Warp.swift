@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Containers
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
@@ -79,8 +80,8 @@ public struct Warp: DrawnEffect {
     public var content: Content
 
     public init(
-        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .init(), exposure: Exposure = .instant, sides: imaging_warp_sides = .both, sampling: shading_texture_filter = .cubic, taps: UInt32 = 64,
-        content: Content = .light, @ListBuilder<any WarpStep> _ steps: () -> [any WarpStep]
+        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .init(), exposure: Exposure = .instant, sides: imaging_warp_sides = .both, sampling: shading_texture_filter = .cubic,
+        taps: UInt32 = 64, content: Content = .light, @ListBuilder<any WarpStep> _ steps: () -> [any WarpStep]
     ) {
         self.steps = steps()
         (self.share, self.edges, self.fringe, self.exposure) = (share, edges, fringe, exposure)

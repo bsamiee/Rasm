@@ -16,7 +16,7 @@ use rasm_drawing::{Color, Element, Placement, Target};
 use strict_num::NormalizedF64;
 
 use crate::errors::{Geometry, indexed};
-use crate::graphics::{colored, filled, joined, stroked, transformed};
+use crate::graphics::{colored, filled, joined, stroked};
 use crate::marks::graduated;
 use crate::notation::{self, Decimal, Sign};
 use crate::paths::edges;
@@ -103,7 +103,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 let clearance = style.mask(rect.inflate(gap, gap)).map(|region| Graphics { masks: vec![region], .. }).map_err(NEVec::from);
                 let samples = swatches.iter().map(|sample| swatched(typesetter, style, placement, sample, rect));
                 let boxed = outline.as_ref().map(|pen| joined([stroked(rect.to_path(accuracy), pen, None)], []));
-                let text = set.and_then(|(bounds, graphics)| transformed(graphics, Affine::translate((rect.x1 - bounds.x0, rect.center().y - bounds.center().y))));
+                let text = set.and_then(|(bounds, graphics)| graphics.transformed(Affine::translate((rect.x1 - bounds.x0, rect.center().y - bounds.center().y))));
                 joined([], iter::once(clearance).chain(samples).chain(boxed).chain(iter::once(text)))
             }))
         }

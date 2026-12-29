@@ -1,3 +1,4 @@
+use core::iter;
 use std::sync::Arc;
 
 use color::{AlphaColor, Srgb, palette};
@@ -35,24 +36,12 @@ pub(super) struct Pipeline {
 
 impl Pipeline {
     pub(super) fn new(Appearance { background, display, simulation }: &Appearance) -> Result<Self, CmsError> {
-        let conversion = (display.is_some() || simulation.is_some())
-            .then(|| {
-                let srgb = ColorProfile::new_srgb();
-                let target = display.as_deref().unwrap_or(&srgb);
-                (target.color_space == DataColorSpace::Rgb).then_some(()).ok_or(CmsError::InvalidLayout)?;
-                let device = simulation.as_ref().map(|proof| (proof.profile.as_ref(), proof.rendering));
-                let viewing = simulation.as_ref().map_or(RenderingIntent::RelativeColorimetric, |proof| proof.viewing);
-                Conversion::new(&srgb, device, target, viewing)
-            })
-            .transpose()?;
+        let conversion = (display.is_some() || simulation.is_some()).then(|| Conversion::new(display.as_deref(), simulation.as_ref())).transpose()?;
         let encoding = display.as_ref().map_or(Cicp::SRGB, |_| Cicp { primaries: CicpColorPrimaries::Unspecified, transfer: CicpTransferCharacteristics::Unspecified, ..Cicp::SRGB });
         Ok(Self { background: *background, encoding, conversion })
     }
 
-    pub(super) fn convert(&mut self, pixels: &mut [u8], row_bytes: usize) -> Result<(), PdfError> {
-        self.conversion.as_mut().map(|conversion| conversion.apply(pixels, row_bytes)).transpose()?;
-        Ok(())
-    }
+    pub(super) fn convert(&mut self, pixels: &mut [u8], row_bytes: usize) -> Result<(), PdfError> { self.conversion.as_mut().map_or(Ok(()), |conversion| conversion.apply(pixels, row_bytes)) }
 }
 
 struct Conversion {
@@ -62,33 +51,18 @@ struct Conversion {
 }
 
 impl Conversion {
-    fn new(source: &ColorProfile, simulation: Option<(&ColorProfile, RenderingIntent)>, display: &ColorProfile, viewing: RenderingIntent) -> Result<Self, CmsError> {
+    fn new(display: Option<&ColorProfile>, simulation: Option<&Simulation>) -> Result<Self, CmsError> {
+        let source = ColorProfile::new_srgb();
+        let display = display.unwrap_or(&source);
+        (display.color_space == DataColorSpace::Rgb).ok_or(CmsError::InvalidLayout)?;
         let options = |rendering_intent| TransformOptions { rendering_intent, ..TransformOptions::default() };
         let (first, second) = match simulation {
-            Some((device, rendering)) => {
-                let layout = [
-                    Layout::Rgba,
-                    Layout::Rgb,
-                    Layout::Gray,
-                    Layout::GrayAlpha,
-                    Layout::Inks5,
-                    Layout::Inks6,
-                    Layout::Inks7,
-                    Layout::Inks8,
-                    Layout::Inks9,
-                    Layout::Inks10,
-                    Layout::Inks11,
-                    Layout::Inks12,
-                    Layout::Inks13,
-                    Layout::Inks14,
-                    Layout::Inks15,
-                ]
-                .into_iter()
-                .find(|&layout| device.color_space.check_layout(layout).is_ok())
-                .ok_or(CmsError::InvalidLayout)?;
-                (source.create_transform_8bit(Layout::Rgba, device, layout, options(rendering))?, Some((layout, device.create_transform_8bit(layout, display, Layout::Rgba, options(viewing))?)))
+            Some(Simulation { profile, rendering, viewing }) => {
+                let channels = (Layout::Gray as u8..=Layout::Inks15 as u8).map(Layout::resolve);
+                let layout = iter::chain([Layout::Rgba, Layout::Rgb], channels).find(|&layout| profile.color_space.check_layout(layout).is_ok()).ok_or(CmsError::InvalidLayout)?;
+                (source.create_transform_8bit(Layout::Rgba, profile, layout, options(*rendering))?, Some((layout, profile.create_transform_8bit(layout, display, Layout::Rgba, options(*viewing))?)))
             }
-            None => (source.create_transform_8bit(Layout::Rgba, display, Layout::Rgba, options(viewing))?, None),
+            None => (source.create_transform_8bit(Layout::Rgba, display, Layout::Rgba, options(RenderingIntent::RelativeColorimetric))?, None),
         };
         Ok(Self { first, second, scratch: Vec::new() })
     }
@@ -105,21 +79,13 @@ impl Conversion {
                 }
                 None => self.first.transform(row, display)?,
             }
-            copy_color(row, display);
+            iter::zip(row.as_chunks_mut::<{ Layout::Rgba.channels() }>().0, display.as_chunks::<{ Layout::Rgba.channels() }>().0).for_each(|(pixel, &[red, green, blue, _])| {
+                *pixel = match pixel[Layout::Rgba.a_i()] {
+                    0 => [0; Layout::Rgba.channels()],
+                    alpha => [red, green, blue, alpha],
+                };
+            });
             Ok(())
         })
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn copy_color(row: &mut [u8], display: &[u8]) {
-    let (pixels, _) = row.as_chunks_mut::<4>();
-    pixels.iter_mut().zip(display.as_chunks::<4>().0).for_each(|(pixel, &[red, green, blue, _])| {
-        let straight = match pixel[3] {
-            0 => [0; 3],
-            _ => [red, green, blue],
-        };
-        pixel[..3].copy_from_slice(&straight);
-    });
 }

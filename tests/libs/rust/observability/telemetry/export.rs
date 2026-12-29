@@ -88,11 +88,11 @@ fn resource_keeps_program_attributes_and_detects_process_without_arguments(#[cas
 fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fatal_events() -> Result<(), Failure> {
     let spans = InMemorySpanExporter::default();
     let logs = InMemoryLogExporter::default();
-    let resource = Resource::builder_empty().with_attribute(KeyValue::new("service.name", "fixture")).build();
+    let resource = Resource::builder_empty().with_service_name("fixture").build();
     let processor = BatchSpanProcessor::builder(spans.clone()).build();
-    let providers = Providers::new(&resource, Some(processor), None::<InMemoryMetricExporter>, Some(logs.clone()));
+    let providers = Providers::new(|_| resource.clone(), Some(processor), None::<(InMemoryMetricExporter, _)>, Some(logs.clone()));
 
-    subscriber::with_default(tracing_subscriber::registry().with(providers.layer()), || {
+    subscriber::with_default(tracing_subscriber::registry().with(providers.layer(None)), || {
         let span = tracing::info_span!(target: "fixture", "received");
         let _guard = span.enter();
         tracing::trace!(target: "tower_http", "http trace");
@@ -132,8 +132,7 @@ fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fata
 #[test]
 fn exporter_keeps_delta_exponential_histograms_without_minimum_or_maximum() -> Result<(), Failure> {
     let metrics = InMemoryMetricExporterBuilder::new().with_temporality(Temporality::Delta).build();
-    let resource = Resource::builder_empty().build();
-    let providers = Providers::new(&resource, None::<Blocked>, Some(metrics.clone()), None::<InMemoryLogExporter>);
+    let providers = Providers::new(|_| Resource::builder_empty().build(), None::<Blocked>, Some((metrics.clone(), export::HISTOGRAM)), None::<InMemoryLogExporter>);
     let meter = providers.meter.as_ref().ok_or(Location::caller())?;
     let instrument = meter.meter_with_scope(InstrumentationScope::builder("fixture").build()).f64_histogram("run.duration").with_unit("s").build();
     [1.0, 2.0].into_iter().for_each(|seconds| instrument.record(seconds, &[]));
@@ -170,10 +169,10 @@ fn blocking_shutdown_uses_one_real_deadline_even_when_tokio_time_is_frozen() -> 
     let runtime = Builder::new_current_thread().enable_time().start_paused(true).build()?;
     let blocked = Blocked::default();
     let providers = Providers {
+        export_traces: true,
         tracer: SdkTracerProvider::builder().with_span_processor(blocked.clone()).build(),
         meter: Some(SdkMeterProvider::builder().with_reader(blocked.clone()).build()),
         logger: Some(SdkLoggerProvider::builder().with_log_processor(blocked.clone()).build()),
-        exported: enum_map! { _ => true },
     };
 
     let (limit, started) = (Duration::from_millis(100), Instant::now());

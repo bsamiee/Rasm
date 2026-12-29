@@ -38,7 +38,7 @@ impl Progress {
         });
     }
 
-    pub fn relay<F>(&self, context: &RequestContext<RoleServer>, call: F) -> impl Future<Output = F::Output> + Send + use<F>
+    pub fn relay<F>(&self, context: &RequestContext<RoleServer>, grace: Duration, call: F) -> impl Future<Output = F::Output> + Send + use<F>
     where F: Future<Output: Send> + Send {
         let deliver = |token: ProgressToken, operation: F| {
             let (peer, finished) = (context.peer.clone(), CancellationToken::new());
@@ -56,7 +56,7 @@ impl Progress {
                     .unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay failed"))
                     .await;
             });
-            settle(operation, sending, finished)
+            settle(operation, sending, finished, grace)
         };
         match context.meta.get_progress_token() {
             Some(token) => Either::Right(deliver(token, call)),
@@ -70,12 +70,12 @@ impl Progress {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn settle<F>(operation: F, sending: impl Future<Output = Option<()>>, finished: CancellationToken) -> F::Output
+async fn settle<F>(operation: F, sending: impl Future<Output = Option<()>>, finished: CancellationToken, grace: Duration) -> F::Output
 where F: Future {
     match future::select(pin!(operation), pin!(sending)).await {
         Either::Left((output, flush)) => {
             finished.cancel();
-            time::timeout(Duration::from_secs(1), flush).await.map_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay flush expired"), drop);
+            time::timeout(grace, flush).await.map_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay flush expired"), drop);
             output
         }
         Either::Right((_, running)) => running.await,

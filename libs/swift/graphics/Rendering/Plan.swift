@@ -10,6 +10,16 @@ internal import Synchronization
 
 extension Pass {
     @safe public struct Plan: Sendable {
+        @MemberwiseInit(.package) package struct Role: RawRepresentable, Hashable, Sendable {
+            package let rawValue: UInt32
+
+            package init(_ role: some RawRepresentable<UInt32>, offset: UInt32 = 0) { rawValue = role.rawValue + offset }
+
+            package static func numbered<Key: RawRepresentable<UInt32> & Hashable, Value>(_ given: [Key: Value]) -> [Self: Value] {
+                Dictionary(uniqueKeysWithValues: given.map { key, value in (Self(key), value) })
+            }
+        }
+
         public enum Resource: Sendable {
             case texture(any MTLTexture, version: UInt64? = nil)
             case buffer(any MTLBuffer, offset: Int = 0, version: UInt64? = nil, accesses: [PassResourceUsage]? = nil)
@@ -110,7 +120,7 @@ extension Pass {
 
                 func standing(at step: Int?) -> Self {
                     var pair = self
-                    pair.current = step.map { step in step == 0 ? nil : step % 2 } ?? current
+                    pair.current = step.map { step in step == 0 ? nil : step & 1 } ?? current
                     return pair
                 }
             }
@@ -120,7 +130,7 @@ extension Pass {
 
                 public func states(of role: some RawRepresentable<UInt32>, at step: Int? = nil) -> (before: Resource?, current: Resource?) {
                     let pair = pairs.values.first { pair in pair.places.contains { $0?.role == role.rawValue } }
-                    let current = step.map { ($0 + 1) % 2 } ?? pair?.current
+                    let current = step.map { $0.isMultiple(of: 2) ? 1 : 0 } ?? pair?.current
                     return (step == 0 ? nil : current.flatMap { pair?.places[1 - $0]?.resource }, current.flatMap { pair?.places[$0]?.resource })
                 }
             }
@@ -141,19 +151,18 @@ extension Pass {
 
             public func allocate(_ plan: Plan, on device: any MTLDevice, reusing allocations: [any MTLAllocation] = []) throws(RenderingError) {
                 let stated = try plan.asked(following: [:]).resources.filter { $0.source == .next }
+                let available = Dictionary(grouping: allocations.compactMap(Resource.init)) { $0.allocation?.label }
                 try kept.withLock { kept throws(RenderingError) in
-                    kept.pairs = try stated.reduce(into: Result<[UInt32: Pair], RenderingError>.success(kept.pairs)) { pairs, next in
-                        pairs = pairs.flatMap { pairs in
-                            Result { () throws(RenderingError) in
-                                var pair = pairs[next.pair] ?? Pair()
-                                let given = allocations.compactMap(Resource.init).filter { $0.allocation?.label == String(next.role) && next.content.matches($0) }
-                                pair.places = try pair.places.indices.map { index throws(RenderingError) in
-                                    try pair.place(for: next, at: index, reusing: given.count == 2 ? given[index] : nil, on: device)
-                                }
-                                return pairs.merging([next.pair: pair]) { _, allocated in allocated }
-                            }
+                    var pairs = kept.pairs
+                    _ = try stated.map { next throws(RenderingError) in
+                        var pair = pairs[next.pair] ?? Pair()
+                        let given = available[String(next.role)]?.filter(next.content.matches) ?? []
+                        pair.places = try pair.places.indices.map { index throws(RenderingError) in
+                            try pair.place(for: next, at: index, reusing: given.count == pair.places.count ? given[index] : nil, on: device)
                         }
-                    }.get()
+                        pairs[next.pair] = pair
+                    }
+                    kept.pairs = pairs
                 }
             }
 
@@ -228,22 +237,24 @@ final class VolumePages: Sendable {
     let heap: any MTLHeap
     private let operations: Mutex<[MTL4UpdateSparseTextureMappingOperation]>
 
-    init(on texture: any MTLTexture, regions: [PlanContent.Region]) throws(RenderingError) {
+    init(on texture: any MTLTexture, regions: [scheduling_region], pageSize: MTLSparsePageSize) throws(RenderingError) {
         let device = texture.device
-        let tile = device.sparseTileSize(textureType: texture.textureType, pixelFormat: texture.pixelFormat, sampleCount: 1, sparsePageSize: .size16)
+        let tile = device.sparseTileSize(textureType: texture.textureType, pixelFormat: texture.pixelFormat, sampleCount: texture.sampleCount, sparsePageSize: pageSize)
         var rows: [MTL4UpdateSparseTextureMappingOperation] = []
-        let count = regions.map(\.record).withUnsafeBufferPointer { boxes in
+        let count = regions.withUnsafeBufferPointer { boxes in
             withUnsafeMutablePointer(to: &rows) { output in
-                unsafe scheduling_tiles(boxes.baseAddress.unsafelyUnwrapped, boxes.count, tile.width, tile.height, tile.depth, { context, x, y, z, width, offset in
-                    let row = MTL4UpdateSparseTextureMappingOperation(mode: .map, textureRegion: MTLRegionMake3D(x, y, z, width, 1, 1), textureLevel: 0, textureSlice: 0, heapOffset: offset)
-                    unsafe context.assumingMemoryBound(to: [MTL4UpdateSparseTextureMappingOperation].self).pointee.append(row)
-                }, output)
+                unsafe scheduling_tiles(
+                    boxes.baseAddress.unsafelyUnwrapped, boxes.count, tile.width, tile.height, tile.depth,
+                    { context, x, y, z, width, offset in
+                        let row = MTL4UpdateSparseTextureMappingOperation(mode: .map, textureRegion: MTLRegionMake3D(x, y, z, width, 1, 1), textureLevel: 0, textureSlice: 0, heapOffset: offset)
+                        unsafe context.assumingMemoryBound(to: [MTL4UpdateSparseTextureMappingOperation].self).pointee.append(row)
+                    }, output)
             }
         }
         operations = Mutex(rows)
         let pages = MTLHeapDescriptor()
-        (pages.type, pages.storageMode, pages.maxCompatiblePlacementSparsePageSize) = (.placement, .private, .size16)
-        pages.size = count * device.sparseTileSizeInBytes(sparsePageSize: .size16)
+        (pages.type, pages.storageMode, pages.maxCompatiblePlacementSparsePageSize) = (.placement, texture.storageMode, pageSize)
+        pages.size = count * device.sparseTileSizeInBytes(sparsePageSize: pageSize)
         switch device.makeHeap(descriptor: pages) {
         case let made?: heap = made
         case nil: throw .unavailable(.heap(bytes: pages.size))
@@ -251,9 +262,7 @@ final class VolumePages: Sendable {
         Self.volumes.withLock { $0.setObject(self, forKey: texture) }
     }
 
-    static func of(_ texture: any MTLTexture) -> VolumePages? {
-        texture.textureType == .type3D ? volumes.withLock { $0.object(forKey: texture) } : nil
-    }
+    static func of(_ texture: any MTLTexture) -> VolumePages? { texture.textureType == .type3D ? volumes.withLock { $0.object(forKey: texture) } : nil }
 
     func map(_ texture: any MTLTexture, on queue: any MTL4CommandQueue) {
         operations.withLock { rows in
@@ -275,9 +284,7 @@ struct PlanChanges: Sendable {
 
     var follows: Bool { !streams.isEmpty }
 
-    fileprivate func pairs(of stream: Pass.Plan.Stream, in history: FrameHistory) -> [UInt32: Pass.Plan.Stream.Pair] {
-        streams[ObjectIdentifier(stream)]?.pairs ?? stream.pairs(in: history.revision)
-    }
+    fileprivate func pairs(of stream: Pass.Plan.Stream, in history: FrameHistory) -> [UInt32: Pass.Plan.Stream.Pair] { streams[ObjectIdentifier(stream)]?.pairs ?? stream.pairs(in: history.revision) }
 
     func pairs(of plan: Pass.Plan, in history: FrameHistory) -> [UInt32: Pass.Plan.Stream.Pair] {
         plan.stream.map { stream in pairs(of: stream, in: history).mapValues { $0.standing(at: plan.step) } } ?? [:]
@@ -338,8 +345,9 @@ extension PlanContent {
         switch kind {
         case .buffer: return .buffer(try device.buffer(of: UInt8.self, count: bytes, options: .storageModeShared, label: label), accesses: [])
         case .plane, .planes, .volume:
-            let texture = try device.texture(descriptor(regions.isEmpty ? .kept : [.shaderRead, .shaderWrite]), label: label)
-            _ = regions.isEmpty ? nil : try VolumePages(on: texture, regions: regions)
+            let descriptor = try descriptor(regions.isEmpty ? .kept : [.shaderRead, .shaderWrite])
+            let texture = try device.texture(descriptor, label: label)
+            _ = regions.isEmpty ? nil : try VolumePages(on: texture, regions: regions, pageSize: descriptor.placementSparsePageSize)
             return .texture(texture)
         }
     }

@@ -87,10 +87,10 @@ impl<'document> Session<'document> {
             .map(|group| {
                 let id = group.id;
                 let state = initial(&id, configuration.base_state.as_bytes(), &on, &off).or_else(|| self.visibility(id));
-                (id, state.filter(|_| participates(configuration, &group.intents)).unwrap_or(Visibility::Visible))
+                (id, state.filter(|_| shares_intent(&configuration.intent, &group.intents)).unwrap_or(Visibility::Visible))
             })
             .collect();
-        self.apply(index, Event::View, &mut state)?;
+        self.apply(index, configuration, Event::View, &mut state)?;
         self.state = state;
         self.selected = index;
         Ok(())
@@ -104,15 +104,14 @@ impl<'document> Session<'document> {
         .ok_or_else(|| pdf_oxide::Error::InvalidOperation(format!("optional content configuration {index} is outside {} configurations", 1 + self.inventory.configs.len())).into())
     }
 
-    fn apply(&self, index: usize, event: Event, state: &mut HashMap<ObjectRef, Visibility>) -> Result<(), PdfError> {
+    fn apply(&self, index: usize, config: &OcConfig, event: Event, state: &mut HashMap<ObjectRef, Visibility>) -> Result<(), PdfError> {
         let structure = self.document.structure()?;
         let properties = properties(structure)?.ok_or(lopdf::Error::ObjectIdMismatch)?;
-        let config = self.config(index)?;
         let applied = configuration(structure, properties, index)?.map(|configuration| usage_groups(structure, configuration)).transpose()?.unwrap_or_default();
         applied
             .contains_key(&event)
             .then(|| {
-                self.inventory.groups.iter().filter(|group| participates(config, &group.intents)).try_for_each(|group| {
+                self.inventory.groups.iter().filter(|group| shares_intent(&config.intent, &group.intents)).try_for_each(|group| {
                     let id = (group.id.id, group.id.r#gen);
                     let usage = usage_visibility(structure, id, structure.get_dictionary(id)?, &applied, event)?;
                     usage.into_iter().for_each(|usage| {
@@ -158,10 +157,10 @@ impl<'document> Session<'document> {
     // --- [OUTPUT]
 
     pub fn preview(&self, event: Event) -> Result<Document, PdfError> {
-        let mut state = Cow::Borrowed(&self.state);
-        (event != Event::View).then(|| self.apply(self.selected, event, state.to_mut())).transpose()?;
         let config = self.config(self.selected)?;
-        let participants = self.inventory.groups.iter().filter(|group| participates(config, &group.intents)).map(|group| group.id).collect::<HashSet<_>>();
+        let mut state = Cow::Borrowed(&self.state);
+        (event != Event::View).then(|| self.apply(self.selected, config, event, state.to_mut())).transpose()?;
+        let participants = self.inventory.groups.iter().filter(|group| shares_intent(&config.intent, &group.intents)).map(|group| group.id).collect::<HashSet<_>>();
         let visibility = |(id, generation)| {
             let reference = ObjectRef::new(id, generation);
             participants.contains(&reference).then(|| state.get(&reference).copied()).flatten()
@@ -176,7 +175,7 @@ impl<'document> Session<'document> {
                 place(&mut active, INTENT, selected.and_then(|settings| settings.as_hashmap().get(INTENT)).cloned());
                 let groups = identifiers(prior)?.collect::<Result<Vec<_>, _>>()?;
                 let anchor = groups.iter().copied().find(|&id| visibility(id).is_some());
-                catalog::states(&mut active, groups.iter().copied(), |id| visibility(id) == Some(Visibility::Hidden));
+                catalog::states(&mut active, groups.iter().copied(), visibility);
                 active.remove(AS);
                 let mut membership = Membership::new(prior, visibility, anchor.or_else(|| groups.first().copied()));
                 let mut resolve = |fields: &Dictionary| membership.resolve(fields);
@@ -193,9 +192,7 @@ impl<'document> Session<'document> {
             .map(|(projected, ())| projected)
     }
 
-    pub fn save_as(&self, name: &str) -> Result<Document, PdfError> {
-        save(self.document, self.selected, name, |(id, generation)| self.state.get(&ObjectRef::new(id, generation)) == Some(&Visibility::Hidden))
-    }
+    pub fn save_as(&self, name: &str) -> Result<Document, PdfError> { save(self.document, self.selected, name, |(id, generation)| self.visibility(ObjectRef::new(id, generation))) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -211,5 +208,3 @@ fn transition(operation: &str) -> Result<fn(Visibility) -> Visibility, PdfError>
         _ => Err(pdf_oxide::Error::InvalidOperation(format!("unrecognized optional content state operation {operation:?}")).into()),
     }
 }
-
-fn participates(configuration: &OcConfig, intents: &[String]) -> bool { shares_intent(&configuration.intent, intents) }

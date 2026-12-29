@@ -84,32 +84,30 @@ extension JSONValue {
 
 extension JSONValue {
     public func applying(_ patch: Self) -> Self {
-        switch (self, patch) {
-        case (.object(let fields), .object(let edits)):
-            .object(
-                edits.reduce(into: fields) { merged, edit in
-                    let value = (merged[edit.key] ?? .null).applying(edit.value)
-                    merged[edit.key] = value == .null ? nil : value
-                })
-        case (_, .object): Self.object([:]).applying(patch)
-        default: patch
+        switch patch {
+        case .object(let edits):
+            let fields = self.object ?? [:]
+            let changes = edits.compactMapKeyedValues { key, value in value == .null ? nil : (fields[key] ?? .null).applying(value) }
+            return .object(fields.filter { edits[$0.key] != .null }.merging(changes) { _, replacement in replacement })
+        default: return patch
         }
     }
 
     public func patch(to target: Self) throws(CodingError) -> Self? {
-        switch difference(to: target) {
-        case nil: nil
-        case let patch? where applying(patch) == target: patch
-        case .some: throw .nullInMergePatch
-        }
-    }
-
-    private func difference(to target: Self) -> Self? {
-        switch (self, target) {
-        case _ where self == target: nil
-        case (.object(let fields), .object(let edited)):
-            .object(fields.merging(edited) { _, value in value }.compactMapKeyedValues { key, value in edited[key] == nil ? .null : (fields[key] ?? .null).difference(to: value) })
-        default: target
+        switch target {
+        case .object(let edited):
+            let original = self.object
+            let fields = original ?? [:]
+            let changes = try edited.compactMapKeyedValues { key, value throws(CodingError) -> Self? in
+                switch (fields[key], value) {
+                case (.null, .null): nil
+                case (_, .null): throw .nullInMergePatch
+                case (let previous, _): try (previous ?? .null).patch(to: value)
+                }
+            }
+            let edits = changes.merging(fields.keys.lazy.filter { edited[$0] == nil }.map { ($0, Self.null) }) { _, deletion in deletion }
+            return edits.isEmpty && original != nil ? nil : .object(edits)
+        default: return self == target ? nil : target
         }
     }
 }

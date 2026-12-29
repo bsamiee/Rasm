@@ -19,10 +19,12 @@ pub fn packet_bytes(document: &Document, scope: Scope) -> Result<Option<Cow<'_, 
 }
 
 pub fn edit_packet<T>(document: &Document, scope: Scope, edit: impl FnOnce(&mut Option<Xmp>) -> Result<T, PdfError>) -> Result<(Document, T), PdfError> {
-    let previous = packet_bytes(document, scope)?.as_deref().map(Xmp::parse).transpose()?;
+    let id = scope.resolve(document)?;
+    let structure = document.structure()?;
+    let previous = content(structure, dictionary(structure.get_object(id)?)?)?.as_deref().map(Xmp::parse).transpose()?;
     let mut packet = previous.clone();
     let result = edit(&mut packet)?;
-    let revised = Xmp::apply(previous.as_ref(), packet.as_ref(), |bytes| document.revise(|prior, delta| install(prior, delta, scope, scope.resolve(document)?, bytes)).map(|(updated, ())| updated))?;
+    let revised = Xmp::apply(previous.as_ref(), packet.as_ref(), |bytes| document.revise(|prior, delta| install(prior, delta, scope, id, bytes)).map(|(updated, ())| updated))?;
     Ok((revised.unwrap_or_else(|| document.clone()), result))
 }
 

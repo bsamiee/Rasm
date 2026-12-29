@@ -131,13 +131,9 @@ private struct AnalyticsReport {
     }
 }
 
-private struct WrittenFile: Equatable, Sendable {
+private struct WrittenFile: Sendable {
     let url: URL
-    let identity: Stat.Identity
-    let size: Int64
-    let modified: Duration
-
-    init(_ url: URL, _ stat: Stat) { (self.url, identity, size, modified) = (url, stat.identity, stat.size, Duration(stat.st_mtim)) }
+    let revision: Stat.Revision
 }
 
 private enum TextField: String, CodingKey {
@@ -163,7 +159,7 @@ extension CrashReport {
         }
     }
 
-    private static func decoded(from file: URL, matching revision: WrittenFile? = nil) throws(FileError) -> Self? {
+    private static func decoded(from file: URL, matching revision: Stat.Revision? = nil) throws(FileError) -> Self? {
         let kind: Kind
         switch (file.pathExtension, Kind(rawValue: file.pathExtension)) {
         case ("ips", _): kind = .crash
@@ -173,14 +169,14 @@ extension CrashReport {
         return try FileError.ifPresent(file) { () throws(any Error) -> Self? in
             let input = OwnedFileDescriptor(try FileDescriptor.open(file.localPath, .readOnly, options: [.nonBlocking, .closeOnExec]))
             let stat = try input.descriptor.stat()
-            let opened = WrittenFile(file, stat)
-            let length: Int
+            let opened = stat.revision
             switch stat.type {
-            case .regular where revision == nil || revision == opened: length = kind == .crash ? Int(opened.size) : min(1 << 14, Int(opened.size))
+            case .regular where revision == nil || revision == opened: break
             default: return nil
             }
+            let length = kind == .crash || kind == .diag ? Int(stat.size) : min(stat.preferredIOBlockSize, Int(stat.size))
             let data = try input.descriptor.readData(fromAbsoluteOffset: 0, length: length)
-            let current = try WrittenFile(file, input.descriptor.stat())
+            let current = try input.descriptor.stat().revision
             switch (kind, data.first == UInt8(ascii: "{")) {
             case _ where current != opened: return nil
             case _ where data.count != length: throw Errno.ioError
@@ -288,9 +284,8 @@ extension CrashReport {
             Result { () throws(FileError) -> WrittenFile? in
                 switch try file.status(followingLinks: false) {
                 case let stat? where stat.type == .regular:
-                    let written = WrittenFile(file, stat)
-                    let date = Date(timeIntervalSince1970: written.modified / .seconds(1))
-                    return date >= earliest && date < latest ? written : nil
+                    let date = Date(timeIntervalSince1970: Duration(stat.st_mtim) / .seconds(1))
+                    return date >= earliest && date < latest ? WrittenFile(url: file, revision: stat.revision) : nil
                 default: return nil
                 }
             }.present()
@@ -298,14 +293,14 @@ extension CrashReport {
     }
 
     private static func read(_ file: Result<WrittenFile, FileError>) -> Result<Self, FileError>? {
-        file.flatMap { file in Result { () throws(FileError) in try decoded(from: file.url, matching: file) } }.present()
+        file.flatMap { file in Result { () throws(FileError) in try decoded(from: file.url, matching: file.revision) } }.present()
     }
 
     // --- [STREAM]
 
     public static func written(since earliest: Date, in directory: URL = directories[0]) -> some AsyncSequence<Result<Self, FileError>, FileError> & Sendable {
         let folder = directory.filePath
-        let seen = Mutex<[URL: WrittenFile]>([:])
+        let seen = Mutex<[URL: Stat.Revision]>([:])
         let changed: @Sendable (FileEvent) -> Bool = { event in
             event.flags.contains(.itemIsFile) && !event.flags.isDisjoint(with: [.itemCreated, .itemRenamed, .itemModified, .itemRemoved]) && event.path.removingLastComponent() == folder
                 && event.path.lastComponent?.string.first != "."
@@ -320,13 +315,13 @@ extension CrashReport {
                 case false: paths.subtracting(current).forEach { path in seen[path] = nil }
                 case true: break
                 }
-                return written.filter { file in file[case: \.success].map { file in seen[file.url] != file } ?? true }
+                return written.filter { file in file[case: \.success].map { file in seen[file.url] != file.revision } ?? true }
             }
             return unread.async
         }.compactMap { file in
             let report = read(file)
             switch (file, report) {
-            case (.success(let file), .success?): seen.withLock { $0[file.url] = file }
+            case (.success(let file), .success?): seen.withLock { $0[file.url] = file.revision }
             default: break
             }
             return report

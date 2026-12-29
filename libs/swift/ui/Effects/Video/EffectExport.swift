@@ -1,3 +1,4 @@
+internal import Containers
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 public import Foundation

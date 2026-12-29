@@ -1,7 +1,7 @@
 use core::borrow::Borrow;
 
-use itertools::{EitherOrBoth, Itertools as _};
-use rasm_bench::{Case, Refused};
+use itertools::Itertools as _;
+use rasm_bench::{Case, Refuse as _, Refused};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -18,9 +18,10 @@ mod stats;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn near_each(actual: impl IntoIterator<Item: Borrow<f64>>, expected: impl IntoIterator<Item: Borrow<f64>>, tolerance: impl Fn(f64) -> f64, fact: &'static str) -> Result<(), Refused> {
-    actual.into_iter().zip_longest(expected).try_for_each(|pair| match pair {
-        EitherOrBoth::Both(found, wanted) => Refused::near(*found.borrow(), *wanted.borrow(), tolerance(*wanted.borrow()), fact),
-        EitherOrBoth::Left(_) | EitherOrBoth::Right(_) => Err(Refused::from(fact)),
+    actual.into_iter().zip_longest(expected).try_for_each(|pair| {
+        let (found, wanted) = pair.both().or_refuse(fact)?;
+        let wanted = *wanted.borrow();
+        Refused::near(*found.borrow(), wanted, tolerance(wanted), fact)
     })
 }
 

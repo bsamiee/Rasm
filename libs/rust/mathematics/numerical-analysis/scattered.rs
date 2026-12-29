@@ -19,10 +19,6 @@ use crate::errors::{AnalysisError, Breakdown, Input, finite, refused_sites};
 use crate::regression::polynomial::{Polynomial, design};
 use crate::{Observations, Prediction};
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const TASK_EVALUATIONS: usize = 8192;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [TRIANGULATIONS]
@@ -91,7 +87,7 @@ impl Kriging {
         let nugget = noise.map_or_default(f64::from);
 
         let mut lower = Mat::zeros(points, points);
-        lower.par_col_iter_mut().with_min_len(TASK_EVALUATIONS.div_ceil(points)).enumerate().for_each(|(column, mut entries)| {
+        lower.par_col_iter_mut().enumerate().for_each(|(column, mut entries)| {
             entries[column] = variance + nugget / observation_weights[column];
             let anchor = sites.column(column);
             entries.iter_mut().enumerate().skip(column + 1).for_each(|(row, entry)| {
@@ -148,17 +144,16 @@ impl Kriging {
         let coefficients = &self.drift.coefficients;
         let (queries, terms, responses) = (sites.ncols(), coefficients.nrows(), coefficients.ncols());
         let trend = MatRef::from_column_major_slice(coefficients.as_slice(), terms, responses).transpose();
-        let stride = TASK_EVALUATIONS.div_ceil(samples);
-        let capacity = samples.max(stride);
+        let parallelism = get_global_parallelism();
+        let capacity = samples.max(parallelism.degree());
         let mut cross = Mat::zeros(samples, queries.min(capacity));
         let mut means = Mat::zeros(responses, queries);
         let mut variance = DVector::zeros(queries);
-        let parallelism = get_global_parallelism();
-        (0..queries).step_by(capacity).try_for_each(|start| {
-            let width = capacity.min(queries - start);
+        variance.as_mut_slice().chunks_mut(capacity).enumerate().try_for_each(|(batch, variances)| {
+            let (start, width) = (batch * capacity, variances.len());
             let sites = sites.columns(start, width);
             let mut cross = cross.subcols_mut(0, width);
-            cross.as_mut().par_col_iter_mut().with_min_len(stride).zip(sites.par_column_iter()).for_each(|(entries, query)| {
+            cross.as_mut().par_col_iter_mut().zip(sites.par_column_iter()).for_each(|(entries, query)| {
                 iter::zip(entries.iter_mut(), self.sites.column_iter()).for_each(|(entry, known)| *entry = self.variance * correlation(self.kernel, &self.lengths, known, query));
             });
 
@@ -171,10 +166,10 @@ impl Kriging {
             self.lower.solve_lower_triangular_in_place(cross.as_mut());
             self.upper.transpose().solve_lower_triangular_in_place(gap.as_mut());
             matmul(gap.as_mut(), Accum::Add, self.orthogonal.transpose(), cross.as_ref(), -1.0, parallelism);
-            izip!(&mut variance.as_mut_slice()[start..start + width], cross.col_iter(), gap.col_iter()).for_each(|(variance, cross, gap)| {
+            izip!(variances, cross.col_iter(), gap.col_iter()).for_each(|(estimate, cross, gap)| {
                 let known = cross.norm_l2();
                 let drift = gap.norm_l2();
-                *variance = drift.mul_add(drift, known.mul_add(-known, self.variance)).max(0.0);
+                *estimate = drift.mul_add(drift, known.mul_add(-known, self.variance)).max(0.0);
             });
             Ok::<_, AnalysisError>(())
         })?;

@@ -3,11 +3,11 @@ use core::iter;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use hayro_syntax::object::dict::keys::{DEST_OUTPUT_PROFILE, INFO, N, OUTPUT_CONDITION, OUTPUT_CONDITION_IDENTIFIER, OUTPUT_INTENT, OUTPUT_INTENTS, S, TYPE};
+use hayro_syntax::object::dict::keys::{DEST_OUTPUT_PROFILE, INFO, N, OUTPUT_CONDITION, OUTPUT_CONDITION_IDENTIFIER, OUTPUT_INTENT, S, TYPE};
 use itertools::Itertools as _;
 use krilla::configure::Archival;
 use krilla::icc::ICCProfile;
-use lopdf::{Dictionary, Object, ObjectId, Stream, decode_text_string, dictionary, text_string};
+use lopdf::{Dictionary, Object, Stream, decode_text_string, dictionary, text_string};
 use moxcms::{ColorProfile, DataColorSpace, ProfileClass, ProfileText};
 use pdf_oxide::compliance::{
     ComplianceError, ComplianceStatus, ConversionConfig, ConversionError, ConversionResult, ErrorCode, PdfAConverter, PdfALevel, PdfUaLevel, PdfXLevel, UaComplianceError, UaErrorCode,
@@ -102,14 +102,6 @@ pub enum Verdict {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(crate) fn output_intents(structure: &lopdf::Document, page: ObjectId) -> Result<&[Object], lopdf::Error> {
-    let page = entry(structure, structure.get_dictionary(page)?, OUTPUT_INTENTS)?.map(Object::as_array).transpose()?;
-    match page.filter(|items| !items.is_empty()) {
-        Some(items) => Ok(items),
-        None => entry(structure, structure.catalog()?, OUTPUT_INTENTS)?.map(Object::as_array).transpose().map(|items| items.map_or(&[][..], Vec::as_slice)),
-    }
-}
 
 // --- [IDENTIFICATION]
 

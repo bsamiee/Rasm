@@ -5,6 +5,7 @@ internal import Applications
 internal import CasePathsCore
 internal import Concurrency
 internal import ConcurrencyExtras
+internal import Containers
 internal import CoreGraphics
 internal import Encoding
 internal import IdentifiedCollections

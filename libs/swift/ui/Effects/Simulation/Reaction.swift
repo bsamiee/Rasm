@@ -1,3 +1,5 @@
+internal import Algorithms
+internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
@@ -7,7 +9,6 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
 public import Rendering
-internal import SchedulingLayout
 internal import ShadingLayout
 public import SimulationLayout
 internal import SwiftUI
@@ -15,9 +16,10 @@ internal import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct Reaction: SurfaceEffect, ComputeEffect, FieldSource, Simulated {
-    private struct Grown {
+    struct Grown {
         let grid: SimulationSpace.Grid
         let states: (before: any MTLTexture, after: any MTLTexture)
+        let heights: (before: any MTLTexture, after: any MTLTexture)
         let share: Double
         let time: Double
 
@@ -25,8 +27,22 @@ internal import SwiftUI
             grid.field(of: states, share: share, lanes: lane..<(lane + 1), unit: unit, scale: scale, offset: offset)
         }
 
-        func reached(_ lane: Int, in unit: parameter_unit, scale: Float = 1, offset: Float = 0) -> Field {
+        func height(in unit: parameter_unit, scale: Float) -> Field { grid.field(of: heights, share: share, lanes: 0..<1, unit: unit, scale: scale) }
+
+        private func reached(_ lane: Int, in unit: parameter_unit, scale: Float = 1, offset: Float = 0) -> Field {
             grid.field(share < 1 ? states.before : states.after, lanes: lane..<(lane + 1), unit: unit, scale: scale, offset: offset)
+        }
+
+        func field(_ reading: simulation_reaction_quantity, heightScale: Float) -> Field {
+            var came: Field { reached(3, in: parameter_unit_one).combined(.above, with: .value(-0.5)) }
+            return switch reading {
+            case .amount: lane(0)
+            case .second: lane(1)
+            case .height: height(in: parameter_unit_meter, scale: heightScale)
+            case .arrival: Field.value(Float(time)).combined(.over, with: reached(2, in: parameter_unit_second), within: came)
+            case .age: reached(2, in: parameter_unit_second, scale: -1, offset: Float(time)).combined(.product, with: came)
+            case .distance: reached(3, in: parameter_unit_meter)
+            }
         }
     }
 
@@ -61,16 +77,7 @@ internal import SwiftUI
     // --- [READING]
 
     public func field(_ reading: simulation_reaction_quantity, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
-        let grown = try grown(from: textures, in: frame, into: &graph)
-        let came = grown.reached(3, in: parameter_unit_one).combined(.above, with: .value(-0.5))
-        return switch reading {
-        case .amount: grown.lane(0)
-        case .second: grown.lane(1)
-        case .height: grown.lane(0, in: parameter_unit_meter, scale: max(parameters.height, .leastNormalMagnitude))
-        case .arrival: Field.value(Float(grown.time)).combined(.over, with: grown.reached(2, in: parameter_unit_second), within: came)
-        case .age: grown.reached(2, in: parameter_unit_second, scale: -1, offset: Float(grown.time)).combined(.product, with: came)
-        case .distance: grown.reached(3, in: parameter_unit_meter)
-        }
+        try grown(from: textures, in: frame, into: &graph).field(reading, heightScale: max(parameters.height, .leastNormalMagnitude))
     }
 
     // --- [DRAWING]
@@ -116,7 +123,7 @@ internal import SwiftUI
                 return [.plan(plan(of: step, on: stream, over: grid, reading: supplied, begins: begins))]
             })
         let states = try run.state.recorded(in: graph).textures(of: simulation_reaction_role_state, at: run.last)
-        return Grown(grid: grid, states: states, share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
+        return Grown(grid: grid, states: states, heights: states, share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
     }
 
     private func begins(at step: SimulationStep, every seconds: Double) -> Bool {
@@ -133,27 +140,25 @@ internal import SwiftUI
         return spots.covered(at: field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init()), softness: 0.25, stream: "reaction")
     }
 
-    private func record(of step: SimulationStep, over grid: SimulationSpace.Grid, begins: Bool) -> simulation_reaction_step {
-        var parameters = parameters
-        parameters.period = 0
-        return simulation_reaction_step(domain: grid.domain, cells: grid.counts, parameters: parameters, time: Float(step.time), interval: Float(step.seconds), begins: begins ? 1 : 0)
-    }
-
     private func plan(
         of step: SimulationStep, on stream: Pass.Plan.Stream, over grid: SimulationSpace.Grid, reading supplied: [simulation_reaction_role: Pass.Plan.Resource?] = [:], begins: Bool = true
     ) -> Pass.Plan {
-        Pass.Plan(unsafe simulation_reaction_plan, record(of: step, over: grid, begins: begins), reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
+        var parameters = parameters
+        parameters.period = 0
+        let record = simulation_reaction_step(domain: grid.domain, cells: grid.counts, parameters: parameters, time: Float(step.time), interval: Float(step.seconds), begins: begins ? 1 : 0)
+        return Pass.Plan(unsafe simulation_reaction_plan, record, reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
     }
 
     private func grid(in frame: EffectFrame) throws(RenderingError) -> SimulationSpace.Grid {
         let grid = try space.grid(in: frame)
-        var asked = record(of: .first, over: grid, begins: true)
-        asked.parameters.spacing = 0
-        var (request, refusal) = (scheduling_request(), unsafe scheduling_refusal())
-        _ = unsafe simulation_reaction_plan(&asked, &request, nil, 0, &refusal)
-        let finer = unsafe 1.01 * refusal.least / Double(parameters.spacing) * Double(max(space.cells, 1))
-        var fitted = space
-        fitted.cells = finer > Double(space.cells) && finer <= Double(simulation_most_side) ? 64 * Int((finer / 64).rounded(.up)) : space.cells
-        return try fitted.grid(in: frame)
+        let limit = withUnsafePointer(to: parameters) { parameters in unsafe simulation_reaction_maximum_cell(parameters) }
+        try RenderingError.require(limit > 0 && limit.isFinite, .parameters)
+        func count(_ length: Float, atLeast cells: Int) throws(RenderingError) -> Int {
+            let most = Int(simulation_most_side)
+            let side = (cells..<(most + 1)).partitioningIndex { side in Double(length) / Double(side) <= limit }
+            try RenderingError.require(side <= most, .capacity(Int(exactly: (Double(length) / limit).rounded(.up)) ?? Int.max, limit: most))
+            return side
+        }
+        return try grid.with(cells: SIMD3(count(grid.size.x, atLeast: grid.cells.x), count(grid.size.y, atLeast: grid.cells.y), grid.cells.z))
     }
 }

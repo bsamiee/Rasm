@@ -36,13 +36,6 @@ private import Synchronization
 
 extension ColorToken: ShapeStyle { public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR { environment.resolvedPalette[self].resolved } }
 
-extension Palette {
-    public subscript(token: ColorToken) -> AdaptiveColor {
-        get { color(of: token) }
-        set { self.tokenOverrides[token.name] = [.all: newValue] }
-    }
-}
-
 extension ResolvedPalette {
     private struct Request: Hashable {
         let revision: UInt64

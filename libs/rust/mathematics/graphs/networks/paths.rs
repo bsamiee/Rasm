@@ -1,15 +1,15 @@
-use core::cmp::{Reverse, min_by_key};
+use core::cmp::min_by_key;
 use core::convert::identity;
 use core::f64::consts::{FRAC_PI_2, PI};
 use core::hash::Hash;
 use core::iter;
 use core::ops::Range;
-use std::collections::hash_map::Entry;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use indexmap::IndexMap;
 use itertools::Itertools as _;
 use nalgebra::{SVector, Unit};
+use nonempty_collections::NEVec;
 use ordered_float::OrderedFloat;
 use petgraph::Direction::{self, Incoming, Outgoing};
 use petgraph::algo::astar;
@@ -19,7 +19,7 @@ use petgraph::visit::{EdgeRef, IntoEdges, IntoEdgesDirected, Visitable};
 use smallvec::SmallVec;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
-use super::{Network, NetworkError, Topology, present};
+use super::{Network, NetworkError, Refusal, Topology};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -108,7 +108,7 @@ where
 
 #[derive(Debug, Default)]
 struct Arrivals {
-    positions: SmallVec<[usize; 1]>,
+    positions: SmallVec<usize, 1>,
     least_extent: Option<f64>,
     earlier_extent: Option<f64>,
 }
@@ -120,8 +120,6 @@ pub(super) struct Search<N, R> {
     pub(super) predecessors: Vec<(usize, R)>,
     nodes: IndexMap<N, Arrivals>,
     tolerance: f64,
-    frontier: BinaryHeap<Reverse<(OrderedFloat<f64>, OrderedFloat<f64>, N)>>,
-    pending: HashMap<(OrderedFloat<f64>, OrderedFloat<f64>, N), (f64, SmallVec<[(usize, R); 1]>)>,
 }
 
 impl<N: Copy, R> Search<N, R> {
@@ -156,21 +154,16 @@ where N: Copy + Ord + Hash
     ) where
         G: Network + IntoEdgesDirected<NodeId = N>,
     {
-        let Self { labels, predecessors, nodes, tolerance: relative, frontier, pending } = self;
+        let Self { labels, predecessors, nodes, tolerance: relative } = self;
         *relative = tolerance.map_or_default(f64::from);
         labels.clear();
         predecessors.clear();
         nodes.clear();
-        frontier.clear();
-        pending.clear();
         let point = |node, distance, spanned| (OrderedFloat(distance), OrderedFloat(radius.map_or(0.0, |_| spanned)), node);
-        let origin = point(source, 0.0, 0.0);
-        frontier.push(Reverse(origin));
-        pending.insert(origin, (0.0, SmallVec::new()));
+        let mut frontier = BTreeMap::from([(point(source, 0.0, 0.0), (0.0, SmallVec::<(usize, R), 1>::new()))]);
 
         iter::from_fn(|| {
-            let Reverse(settled @ (OrderedFloat(distance), _, node)) = frontier.pop()?;
-            let (spanned, mut incoming) = pending.remove(&settled)?;
+            let ((OrderedFloat(distance), _, node), (spanned, mut incoming)) = frontier.pop_first()?;
             let arrivals = nodes.entry(node).or_default();
             let earlier_extent = match arrivals.positions.last() {
                 Some(&last) if labels[last].1.distance < distance => arrivals.least_extent,
@@ -180,7 +173,7 @@ where N: Copy + Ord + Hash
             let accepted = !dominated
                 || arrivals.positions.first().is_some_and(|&first| {
                     let nearest = labels[first].1.distance;
-                    incoming.retain(|&mut (index, _)| index < first);
+                    incoming.retain(|&(index, _)| index < first);
                     !incoming.is_empty() && distance - nearest <= *relative * nearest
                 });
             let position = accepted.then(|| {
@@ -214,18 +207,9 @@ where N: Copy + Ord + Hash
                     (radius.is_none_or(|bound| covered <= bound.get()) && !plateau).then_some((point(next, arrival, covered), covered, position, edge))
                 })
                 .for_each(|(key, covered, position, edge)| {
-                    let via = (position, retain(edge));
-                    match pending.entry(key) {
-                        Entry::Occupied(mut entry) => {
-                            let (least, before) = entry.get_mut();
-                            *least = least.min(covered);
-                            before.push(via);
-                        }
-                        Entry::Vacant(entry) => {
-                            frontier.push(Reverse(key));
-                            entry.insert((covered, SmallVec::from_buf([via])));
-                        }
-                    }
+                    let (least, before) = frontier.entry(key).or_insert((covered, SmallVec::new()));
+                    *least = least.min(covered);
+                    before.push((position, retain(edge)));
                 });
             Some(())
         })
@@ -253,7 +237,7 @@ pub fn route<G>(
 where
     G: Network + IntoEdges + Visitable,
 {
-    present(graph, source)?;
+    graph.node_identifiers().contains(&source).ok_or_else(|| NetworkError::Refused(NEVec::new(Refusal::Missing(source))))?;
     let mut legs = HashMap::new();
     let distance = |edge: G::EdgeRef| {
         let spent = cost(edge);

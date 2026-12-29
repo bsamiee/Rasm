@@ -19,8 +19,8 @@ use rasm_stats::Bounds;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
+use crate::TOLERANCE;
 use crate::errors::{AnalysisError, Input, Placement, joined};
-use crate::roots::TOLERANCE;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -189,9 +189,9 @@ impl<T: DualNum<Primitive = f64>> Piece<'_, T> {
         &self,
         measured: &impl Fn(&Chart, &NEVec<RangeInclusive<f64>>) -> Result<DVector<T>, AnalysisError>,
         norm: &impl Fn(&T) -> f64,
-        order: usize,
+        nodes: usize,
     ) -> Result<([Self; 2], Integral<T>), NEVec<AnalysisError>> {
-        let evaluations = self.bounds.iter().fold(2, |cost: usize, _| cost.saturating_mul(order)).saturating_mul(self.bounds.len().get());
+        let evaluations = nodes.saturating_mul(self.bounds.len().get()).saturating_mul(2);
         self.bounds
             .nonempty_iter()
             .enumerate()
@@ -207,12 +207,7 @@ impl<T: DualNum<Primitive = f64>> Piece<'_, T> {
                     (children, Integral { estimate, error, evaluations })
                 })
             })
-            .reduce(|left, right| {
-                left.map2(right, |first, last| match first.1.error.total_cmp(&last.1.error) {
-                    core::cmp::Ordering::Greater | core::cmp::Ordering::Equal => first,
-                    core::cmp::Ordering::Less => last,
-                })
-            })
+            .reduce(|best, next| best.map2(next, |first, last| core::cmp::max_by(last, first, |left, right| left.1.error.total_cmp(&right.1.error))))
             .ok()
     }
 }
@@ -266,13 +261,13 @@ where
     magnitude(&probe, &norm).is_finite().ok_or_else(refused)?;
     let outputs = probe.len();
 
-    let order = rule.order();
+    let cost = |dimensions: NonZero<usize>| rule.order().saturating_pow(dimensions.get().saturating_cast());
     let measured = |chart: &Chart, bounds: &NEVec<RangeInclusive<f64>>| chart.measure(bounds, &rule, outputs, &integrand, &norm);
     let initial = Refinement { pieces: BTreeMap::new(), integral: Integral { estimate: DVector::zeros(outputs), error: 0.0, evaluations: 1 } };
     let refinement = joined(charts.iter().map(|(chart, bounds)| {
         let estimate = measured(chart, bounds)?;
-        let (children, mut integral) = Piece { chart, bounds: bounds.clone(), estimate }.bisect(&measured, &norm, order)?;
-        let evaluations = bounds.iter().fold(1_usize, |cost, _| cost.saturating_mul(order));
+        let evaluations = cost(bounds.len());
+        let (children, mut integral) = Piece { chart, bounds: bounds.clone(), estimate }.bisect(&measured, &norm, evaluations)?;
         integral.evaluations = integral.evaluations.saturating_add(evaluations);
         Ok((children, integral))
     }))?
@@ -285,7 +280,7 @@ where
             Some(entry) if !converged(&state.integral, settings, &norm) => {
                 let ((share, ..), piece) = entry.remove_entry();
                 piece
-                    .bisect(&measured, &norm, order)
+                    .bisect(&measured, &norm, cost(piece.bounds.len()))
                     .and_then(|part| state.update(index, part, Some((share, piece.estimate)), &norm).map_err(NEVec::from))
                     .map_or_else(|errors| ControlFlow::Break(Err(errors)), ControlFlow::Continue)
             }

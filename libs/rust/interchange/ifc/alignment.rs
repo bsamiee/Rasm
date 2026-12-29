@@ -1,6 +1,7 @@
 use core::cell::LazyCell;
 use core::f64::consts::PI;
 use core::num::NonZero;
+use core::str::FromStr;
 
 use gauss_quad::GaussLegendre;
 use itertools::Itertools as _;
@@ -9,7 +10,7 @@ use nonempty_collections::NEVec;
 #[cfg(feature = "geometry")]
 use parry3d_f64::{math::Vector, shape::Polyline};
 use rasm_drawing::PositiveLength;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use uom::si::f64::Length;
 use uom::si::length::meter;
 use validated::Validated;
@@ -97,31 +98,18 @@ impl Alignment {
         let (cant, refused_cant): (Vec<_>, Vec<_>) = cants
             .into_iter()
             .map(|(node, CantSegment { start_dist_along, horizontal_length, start_cant_left, start_cant_right, end_cant_left, end_cant_right, geometry_type })| {
-                let transition = match geometry_type {
-                    Cant::Constant => Ok(Transition::Constant),
-                    Cant::LinearTransition => Ok(Transition::Linear),
-                    Cant::HelmertCurve => Ok(Transition::Helmert),
-                    Cant::BlossCurve => Ok(Transition::Bloss),
-                    Cant::CosineCurve => Ok(Transition::Cosine),
-                    Cant::SineCurve => Ok(Transition::Sine),
-                    Cant::VienneseBend => Ok(Transition::Viennese),
-                    Cant::Unknown => Err(Fault::Unknown),
-                };
-                let geometry = transition.and_then(|transition| {
-                    let [_, reached, _] = progress(transition, 1.0);
+                let geometry = geometry_type.and_then(|transition| {
+                    let elevation = start_cant_left.midpoint(start_cant_right);
                     let entry = start_cant_left - start_cant_right;
-                    let change = end_cant_left - end_cant_right - entry;
-                    let exit = change.mul_add(reached, entry);
+                    let exit = match transition {
+                        Transition::Constant => entry,
+                        Transition::Linear | Transition::HelmertCurve | Transition::BlossCurve | Transition::CosineCurve | Transition::SineCurve | Transition::VienneseBend =>
+                            end_cant_left - end_cant_right,
+                    };
                     match gauge {
                         Some(distance) if entry.abs() > distance => Err(Fault::Cant { cant: entry, distance }),
                         Some(distance) if exit.abs() > distance => Err(Fault::Cant { cant: exit, distance }),
-                        Some(_) | None => Ok(Superelevation {
-                            elevation: start_cant_left.midpoint(start_cant_right),
-                            cant: entry,
-                            rise: end_cant_left.midpoint(end_cant_right) - start_cant_left.midpoint(start_cant_right),
-                            twist: change,
-                            transition,
-                        }),
+                        Some(_) | None => Ok(Superelevation { elevation, cant: entry, rise: end_cant_left.midpoint(end_cant_right) - elevation, twist: exit - entry, transition }),
                     }
                 });
                 placed::<CantSegment, _>(node, start_dist_along, horizontal_length, geometry)
@@ -132,7 +120,7 @@ impl Alignment {
         let (vertical, refused_vertical): (Vec<_>, Vec<_>) = verticals
             .into_iter()
             .map(|(node, VerticalSegment { start_dist_along, horizontal_length, start_height, start_gradient, end_gradient, geometry_type })| {
-                let geometry = match geometry_type {
+                let geometry = geometry_type.and_then(|kind| match kind {
                     Vertical::ConstantGradient => Ok(Profile::Parabola { height: start_height, gradient: start_gradient, curvature: 0.0 }),
                     Vertical::ParabolicArc => Ok(Profile::Parabola { height: start_height, gradient: start_gradient, curvature: rate(end_gradient - start_gradient, horizontal_length) }),
                     Vertical::CircularArc => {
@@ -140,8 +128,7 @@ impl Alignment {
                         Ok(Profile::Arc { height: start_height, inclination, curvature: rate(end_gradient.atan().sin() - inclination.sin(), horizontal_length) })
                     }
                     Vertical::Clothoid => Err(Fault::Underdetermined),
-                    Vertical::Unknown => Err(Fault::Unknown),
-                };
+                });
                 placed::<VerticalSegment, _>(node, start_dist_along, horizontal_length, geometry)
             })
             .partition_result();
@@ -168,23 +155,24 @@ impl Alignment {
                         let [_, _, cant] = superelevation(cant.as_ref()?, along, tolerance)?;
                         Some((cant / gauge).clamp(-1.0, 1.0).asin())
                     };
-                    let shape = match (geometry_type, gravity_center_line_height) {
+                    let spiral = |transition| Ok((Plan::Spiral(transition), initial, terminal - initial, 0.0));
+                    let shape = geometry_type.and_then(|kind| match (kind, gravity_center_line_height) {
                         (Horizontal::Line, _) => Ok((Plan::Spiral(Transition::Constant), 0.0, 0.0, 0.0)),
                         (Horizontal::CircularArc, _) => Ok((Plan::Spiral(Transition::Constant), initial, 0.0, 0.0)),
-                        (Horizontal::Clothoid, _) => Ok((Plan::Spiral(Transition::Linear), initial, terminal - initial, 0.0)),
+                        (Horizontal::Clothoid, _) => spiral(Transition::Linear),
                         (Horizontal::Cubic, _) => Ok((Plan::Cubic, initial, terminal - initial, 0.0)),
-                        (Horizontal::HelmertCurve, _) => Ok((Plan::Spiral(Transition::Helmert), initial, terminal - initial, 0.0)),
-                        (Horizontal::BlossCurve, _) => Ok((Plan::Spiral(Transition::Bloss), initial, terminal - initial, 0.0)),
-                        (Horizontal::CosineCurve, _) => Ok((Plan::Spiral(Transition::Cosine), initial, terminal - initial, 0.0)),
-                        (Horizontal::SineCurve, _) => Ok((Plan::Spiral(Transition::Sine), initial, terminal - initial, 0.0)),
+                        (Horizontal::HelmertCurve, _) => spiral(Transition::HelmertCurve),
+                        (Horizontal::BlossCurve, _) => spiral(Transition::BlossCurve),
+                        (Horizontal::CosineCurve, _) => spiral(Transition::CosineCurve),
+                        (Horizontal::SineCurve, _) => spiral(Transition::SineCurve),
                         (Horizontal::VienneseBend, None) => Err(Fault::Underdetermined),
-                        (Horizontal::VienneseBend, Some(0.0)) => Ok((Plan::Spiral(Transition::Viennese), initial, terminal - initial, 0.0)),
-                        (Horizontal::VienneseBend, Some(height)) => tilt(distance + segment_length)
-                            .zip(tilt(distance))
-                            .map(|(last, first)| (Plan::Spiral(Transition::Viennese), initial, terminal - initial, rate(rate(-420.0 * height * (last - first), segment_length), segment_length)))
-                            .ok_or(Fault::Underdetermined),
-                        (Horizontal::Unknown, _) => Err(Fault::Unknown),
-                    };
+                        (Horizontal::VienneseBend, Some(0.0)) => spiral(Transition::VienneseBend),
+                        (Horizontal::VienneseBend, Some(height)) => {
+                            let (last, first) = tilt(distance + segment_length).zip(tilt(distance)).ok_or(Fault::Underdetermined)?;
+                            let lean = rate(rate(-420.0 * height * (last - first), segment_length), segment_length);
+                            Ok((Plan::Spiral(Transition::VienneseBend), initial, terminal - initial, lean))
+                        }
+                    });
                     let geometry = shape.and_then(|(plan, entry, change, lean)| match &start_point {
                         &[x, y] | &[x, y, _] => Ok(Curve { start: Point2::new(x, y), direction: start_direction, entry, change, lean, plan }),
                         _ => Err(Fault::Partial { count: start_point.len() }),
@@ -307,15 +295,18 @@ impl Alignment {
 
 // --- [SEGMENT_GEOMETRY]
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString)]
+#[strum(serialize_all = "UPPERCASE")]
 enum Transition {
+    #[strum(serialize = "CONSTANTCANT")]
     Constant,
+    #[strum(serialize = "LINEARTRANSITION")]
     Linear,
-    Helmert,
-    Bloss,
-    Cosine,
-    Sine,
-    Viennese,
+    HelmertCurve,
+    BlossCurve,
+    CosineCurve,
+    SineCurve,
+    VienneseBend,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -423,11 +414,12 @@ struct HorizontalSegment {
     segment_length: f64,
     #[serde(default)]
     gravity_center_line_height: Option<f64>,
-    geometry_type: Horizontal,
+    #[serde(deserialize_with = "segment_type")]
+    geometry_type: Result<Horizontal, Fault>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
+#[derive(strum::EnumString)]
+#[strum(serialize_all = "UPPERCASE")]
 enum Horizontal {
     Line,
     CircularArc,
@@ -438,8 +430,6 @@ enum Horizontal {
     CosineCurve,
     SineCurve,
     VienneseBend,
-    #[serde(other)]
-    Unknown,
 }
 
 #[id("bsi::ifc::alignmentverticalsegment")]
@@ -451,18 +441,17 @@ struct VerticalSegment {
     start_height: f64,
     start_gradient: f64,
     end_gradient: f64,
-    geometry_type: Vertical,
+    #[serde(deserialize_with = "segment_type")]
+    geometry_type: Result<Vertical, Fault>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
+#[derive(strum::EnumString)]
+#[strum(serialize_all = "UPPERCASE")]
 enum Vertical {
     ConstantGradient,
     CircularArc,
     ParabolicArc,
     Clothoid,
-    #[serde(other)]
-    Unknown,
 }
 
 #[id("bsi::ifc::alignmentcantsegment")]
@@ -475,25 +464,19 @@ struct CantSegment {
     start_cant_right: f64,
     end_cant_left: f64,
     end_cant_right: f64,
-    geometry_type: Cant,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-enum Cant {
-    #[serde(rename = "CONSTANTCANT")]
-    Constant,
-    LinearTransition,
-    HelmertCurve,
-    BlossCurve,
-    CosineCurve,
-    SineCurve,
-    VienneseBend,
-    #[serde(other)]
-    Unknown,
+    #[serde(deserialize_with = "segment_type")]
+    geometry_type: Result<Transition, Fault>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn segment_type<'de, D, T>(deserializer: D) -> Result<Result<T, Fault>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: FromStr,
+{
+    <&str>::deserialize(deserializer).map(|name| name.parse().map_err(|_| Fault::Unknown))
+}
 
 // --- [LAYOUTS]
 
@@ -522,20 +505,20 @@ fn progress(transition: Transition, ratio: f64) -> [f64; 3] {
     match transition {
         Transition::Constant => [0.0; 3],
         Transition::Linear => [0.5 * ratio * ratio, ratio, 1.0],
-        Transition::Helmert if ratio <= 0.5 => [2.0 / 3.0 * ratio.powi(3), 2.0 * ratio * ratio, 4.0 * ratio],
-        Transition::Helmert => [(2.0 / 3.0 * rest).mul_add(rest * rest, ratio - 0.5), (-2.0 * rest).mul_add(rest, 1.0), 4.0 * rest],
-        Transition::Bloss => [(-0.5 * ratio).mul_add(ratio.powi(3), ratio.powi(3)), (-2.0 * ratio).mul_add(ratio * ratio, 3.0 * ratio * ratio), 6.0 * ratio * rest],
-        Transition::Cosine => {
+        Transition::HelmertCurve if ratio <= 0.5 => [2.0 / 3.0 * ratio.powi(3), 2.0 * ratio * ratio, 4.0 * ratio],
+        Transition::HelmertCurve => [(2.0 / 3.0 * rest).mul_add(rest * rest, ratio - 0.5), (-2.0 * rest).mul_add(rest, 1.0), 4.0 * rest],
+        Transition::BlossCurve => [(-0.5 * ratio).mul_add(ratio.powi(3), ratio.powi(3)), (-2.0 * ratio).mul_add(ratio * ratio, 3.0 * ratio * ratio), 6.0 * ratio * rest],
+        Transition::CosineCurve => {
             let (sine, cosine) = (0.5 * PI * ratio).sin_cos();
             let product = sine * cosine;
             [0.5_f64.mul_add(ratio, -product / PI), sine * sine, PI * product]
         }
-        Transition::Sine => {
+        Transition::SineCurve => {
             let (sine, cosine) = (PI * ratio).sin_cos();
             let scaled = sine / PI;
             [0.5 * ratio.mul_add(ratio, -(scaled * scaled)), (-scaled).mul_add(cosine, ratio), 2.0 * sine * sine]
         }
-        Transition::Viennese => [
+        Transition::VienneseBend => [
             ratio.powi(5) * ratio.mul_add(ratio.mul_add((-2.5_f64).mul_add(ratio, 10.0), -14.0), 7.0),
             ratio.powi(4) * ratio.mul_add(ratio.mul_add((-20.0_f64).mul_add(ratio, 70.0), -84.0), 35.0),
             140.0 * (ratio * rest).powi(3),
@@ -544,5 +527,6 @@ fn progress(transition: Transition, ratio: f64) -> [f64; 3] {
 }
 
 fn gravity(ratio: f64) -> [f64; 2] {
-    [ratio.powi(3) * ratio.mul_add(ratio.mul_add((-1.0_f64 / 3.0).mul_add(ratio, 1.0), -1.0), 1.0 / 3.0), ratio * ratio * ratio.mul_add(ratio.mul_add((-2.0_f64).mul_add(ratio, 5.0), -4.0), 1.0)]
+    let span = ratio * (1.0 - ratio);
+    [span.powi(3) / 3.0, span.powi(2) * (-2.0_f64).mul_add(ratio, 1.0)]
 }

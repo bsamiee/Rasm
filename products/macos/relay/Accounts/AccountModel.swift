@@ -97,7 +97,7 @@ internal import Observation
                 let pending = pendingUsage
                 let regular = read.addingTimeInterval((isActive ? RefreshSchedule.spacing.active : spacing) / .seconds(1))
                 let due = pending.retry ?? min(regular, pending.reset ?? regular)
-                return !(read..<due).contains(now)
+                return now < read || now >= due
             } ?? true
     }
 

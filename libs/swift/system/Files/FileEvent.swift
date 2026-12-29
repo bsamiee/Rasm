@@ -115,14 +115,6 @@ public import System
         public func cancel() { stream.enqueue { stream in stream.stop() } }
     }
 
-    private struct FileStamp: Equatable {
-        let identity: Stat.Identity
-        let size: Int64
-        let modified: Duration
-
-        init(_ stat: Stat) { (identity, size, modified) = (stat.identity, stat.size, Duration(stat.st_mtim)) }
-    }
-
     @safe fileprivate actor Stream {
         struct Delivery: Sendable {
             let ordinal: UInt64
@@ -418,14 +410,14 @@ public import System
         return (value, written)
     }
 
-    private static func modifications(of document: URL) throws(FileError) -> [FilePath: FileStamp] {
+    private static func modifications(of document: URL) throws(FileError) -> [FilePath: Stat.Revision] {
         var document = document
         document.removeAllCachedResourceValues()
         let path = try document.localPath
         return try FileError.ifPresent(document) { () throws(any Error) in
             let isPackage = try document.resourceValues(forKeys: [.isPackageKey]).isPackage == true
             let entries = try isPackage ? FileManager.default.subpathsOfDirectory(atPath: path.string).map { entry in path.appending(entry) } : []
-            return try Dictionary(uniqueKeysWithValues: ([path] + entries).map { entry in (entry, FileStamp(try entry.stat(followTargetSymlink: false))) })
+            return try Dictionary(uniqueKeysWithValues: ([path] + entries).map { entry in (entry, try entry.stat(followTargetSymlink: false).revision) })
         } ?? [:]
     }
 
@@ -452,12 +444,7 @@ extension FileDescriptor {
         public static let unlocked = Self(rawValue: DispatchSource.FileSystemEvent.funlock.rawValue)
     }
 
-    public func changes(_ watched: Changes) throws(Errno) -> AsyncStream<Changes> { try watch(watched).changes }
-
-    func watch(_ watched: Changes) throws(Errno) -> (changes: AsyncStream<Changes>, end: @Sendable () async -> Void) {
-        let duplicate = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_DUPFD_CLOEXEC, 0) }
-        return OwnedFileDescriptor(FileDescriptor(rawValue: duplicate)).watch(watched)
-    }
+    public func changes(_ watched: Changes) throws(Errno) -> AsyncStream<Changes> { try duplicate(minimum: 0).watch(watched).changes }
 }
 
 extension OwnedFileDescriptor {
@@ -484,7 +471,7 @@ extension OwnedFileDescriptor {
             changes,
             {
                 continuation.finish()
-                await withTaskCancellationShield { _ = await closed.outcome() }
+                _ = await closed.wait()
             }
         )
     }

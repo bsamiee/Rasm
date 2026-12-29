@@ -6,8 +6,8 @@ use itertools::{Either, Itertools as _};
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary, text_string};
 use rasm_drawing::Visibility;
 
-use super::{CONFIGS, RADIO_GROUPS, configuration, initial, intents, listed, properties, shares_intent};
-use crate::objects::{entry, place, resolved, trees};
+use super::{CONFIGS, RADIO_GROUPS, configuration, initial, intents, properties, shares_intent};
+use crate::objects::{entry, listed, place, resolved, trees};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

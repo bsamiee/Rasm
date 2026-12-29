@@ -1,3 +1,4 @@
+internal import Containers
 internal import Encoding
 public import Imaging
 public import ImagingLayout
@@ -22,8 +23,8 @@ public import Rendering
             scan.with { scan in (scan.time, scan.interval) = (Float(step.time), Float(step.seconds)) }.plan(of: picture, into: shown, on: stream, step: step.index)
         }
         let drawn = try textures.streamed(
-            Self.self, for: .init(picture.pixelFormat), like: picture, by: clock, reading: { _, _ in },
-            decidedBy: { step in try? stated(step, picture, Pass.Plan.Stream()).past }, in: frame, into: &graph
+            Self.self, for: .init(picture.pixelFormat), like: picture, by: clock, reading: { _, _ in }, decidedBy: { step in try? stated(step, picture, Pass.Plan.Stream()).past }, in: frame,
+            into: &graph
         ) { step, shown, stream, _, _ in stated(step, shown, stream) }
         try textures.present(drawn.picture, as: encoding, in: frame, into: &graph)
     }

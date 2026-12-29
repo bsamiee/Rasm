@@ -33,6 +33,7 @@ private enum Field: CodingKey {
     case parameters
     case types
     case list
+    case optional
     case enumerators
     case result
     case respondsTo
@@ -131,6 +132,12 @@ public struct ScriptingDictionary: Encodable, Sendable {
             try fields.encode(code.codeString, forKey: .code)
             try fields.encodeIfPresent(respondsTo.isEmpty ? nil : respondsTo, forKey: .respondsTo)
         }
+
+        fileprivate func encodeType(to container: KeyedEncodingContainer<Field>) throws(any Error) {
+            var fields = container
+            try fields.encode(types.sorted().map(\.rawValue), forKey: .types)
+            try fields.encode(isList, forKey: .list)
+        }
     }
 
     public struct Command: Encodable, Hashable, Sendable {
@@ -141,7 +148,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
 
             public init?(eventCode: String) {
                 switch UInt64(codeString: eventCode) {
-                case let code?: self = .event(class: AEEventClass(truncatingIfNeeded: code >> 32), id: AEEventID(truncatingIfNeeded: code))
+                case let code?: self = .event(class: code.eventClass, id: code.eventID)
                 case nil: return nil
                 }
             }
@@ -152,34 +159,6 @@ public struct ScriptingDictionary: Encodable, Sendable {
                 case .event(let eventClass, let eventID): UInt64(eventClass: eventClass, eventID: eventID).codeString
                 case .script: "script command"
                 }
-            }
-        }
-
-        private struct ParameterSummary: Encodable {
-            let name: String
-            let code: String
-            let types: [String]
-            let list: Bool
-            let optional: Bool
-            let enumerators: [Term]
-
-            init(_ parameter: Term) {
-                name = parameter.name
-                code = parameter.code.codeString
-                types = parameter.types.sorted().map(\.rawValue)
-                list = parameter.isList
-                optional = parameter.isOptional
-                enumerators = parameter.members
-            }
-        }
-
-        private struct ResultSummary: Encodable {
-            let types: [String]
-            let list: Bool
-
-            init(_ reply: Term) {
-                types = reply.types.sorted().map(\.rawValue)
-                list = reply.isList
             }
         }
 
@@ -210,12 +189,27 @@ public struct ScriptingDictionary: Encodable, Sendable {
 
         var code: UInt64 { UInt64(eventClass: eventClass, eventID: eventID) }
 
+        fileprivate func accepts(_ arguments: Set<String>) -> Bool {
+            lazy var scope = Scope(parameters)
+            let supplied = Set(
+                arguments.compactMap { name in scope.matches(name).flatMap { choices in choices.first.flatMap { first in choices.allSatisfy { $0.code == first.code } ? first.code : nil } } })
+            return supplied.count == arguments.count && parameters.allSatisfy { term in term.isOptional || term.isDirect || supplied.contains(term.code) }
+        }
+
         public func encode(to encoder: any Encoder) throws(any Error) {
             var fields = encoder.container(keyedBy: Field.self)
             try fields.encode(name, forKey: .name)
             try fields.encode(code.codeString, forKey: .code)
-            try fields.encode(parameters.map(ParameterSummary.init), forKey: .parameters)
-            try fields.encodeIfPresent(result.map(ResultSummary.init), forKey: .result)
+            var arguments = fields.nestedUnkeyedContainer(forKey: .parameters)
+            try parameters.forEach { parameter in
+                var argument = arguments.nestedContainer(keyedBy: Field.self)
+                try argument.encode(parameter.name, forKey: .name)
+                try argument.encode(parameter.code.codeString, forKey: .code)
+                try parameter.encodeType(to: argument)
+                try argument.encode(parameter.isOptional, forKey: .optional)
+                try argument.encode(parameter.members, forKey: .enumerators)
+            }
+            try result?.encodeType(to: fields.nestedContainer(keyedBy: Field.self, forKey: .result))
         }
     }
 
@@ -223,21 +217,15 @@ public struct ScriptingDictionary: Encodable, Sendable {
         let terms: [Term]
         let byName: [String: [Term]]
         let byCode: [FourCharCode: [Term]]
-        let visibleNames: [String]
+        var visibleNames: [String] { OrderedSet(terms.lazy.filter { !$0.isHidden }.map(\.name)).elements }
 
         init(_ terms: [Term]) {
             self.terms = terms
             byName = Self.index(terms, \.name, \.synonyms)
             byCode = Self.index(terms, \.code, \.codes)
-            visibleNames = OrderedSet(terms.filter { term in !term.isHidden }.map(\.name)).elements
         }
 
         func matches(_ text: String) -> [Term]? { byName[text] ?? FourCharCode(codeString: text).flatMap { code in byCode[code] } }
-
-        func accepts(_ arguments: Set<String>) -> Bool {
-            let supplied = Set(arguments.compactMap { name in matches(name).flatMap { choices in choices.first.flatMap { first in choices.allSatisfy { $0.code == first.code } ? first.code : nil } } })
-            return supplied.count == arguments.count && terms.allSatisfy { term in term.isOptional || term.isDirect || supplied.contains(term.code) }
-        }
 
         private static func index<Key: Hashable>(_ terms: [Term], _ primary: (Term) -> Key, _ aliases: (Term) -> [Key]) -> [Key: [Term]] {
             let aliased: [(Key, [Term])] = terms.flatMap { (term: Term) -> [(Key, [Term])] in aliases(term).map { key in (key, [term]) } }
@@ -286,9 +274,8 @@ public struct ScriptingDictionary: Encodable, Sendable {
         }
         let indexed: [(String, [Term])] = enumerated.compactMap { entry in entry.element[.name].map { name in (name, entry.enumerators) } }
         let enumerations: [String: Scope] = Dictionary(indexed, uniquingKeysWith: +).mapValues { terms in Scope(OrderedSet(terms).elements) }
-        let typed = { (element: XMLElement) -> Term? in element.term(members: Self.enumerators(of: element.declared.types, in: enumerations).terms) }
-        let properties = { (element: XMLElement) -> [Term] in (element.elements(.property) + element.elements(.contents)).compactMap(typed) }
-        let composite = { (element: XMLElement) -> Term? in element.term(members: properties(element)) }
+        let typed = { (element: XMLElement) in element.term { Self.enumerators(of: $0, in: enumerations).terms } }
+        let composite = { (element: XMLElement) in element.term { _ in (element.elements(.property) + element.elements(.contents)).compactMap(typed) } }
         let extended: [Term] = kinds[.classExtension, default: []].compactMap(composite)
         let extensions: [String: [Term]] = Dictionary(grouping: extended, by: \.name)
         let declared: [(term: Term, inherits: String?)] = kinds[.class, default: []].compactMap { element in composite(element).map { term in (term, element[.inherits]) } }
@@ -304,7 +291,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         let (recordTypes, valueTypes) = (kinds[.recordType, default: []].compactMap(composite), kinds[.valueType, default: []].compactMap(composite))
         let listed: OrderedDictionary<Kind, [Term]> = [
             .suite: suites.compactMap { suite in suite.term() }, .class: classes, .recordType: recordTypes, .valueType: valueTypes,
-            .enumeration: enumerated.compactMap { entry in entry.element.term(members: entry.enumerators) }
+            .enumeration: enumerated.compactMap { entry in entry.element.term { _ in entry.enumerators } }
         ]
         let parsed: [Command] = kinds[.command, default: []].compactMap { element in
             let direct = element.elements(.directParameter).map { parameter in Term.direct(parameter.declared, optional: parameter[flag: .optional]) }
@@ -313,7 +300,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
             return switch (element[.name], element.code(as: UInt64.self)) {
             case (let name?, let code?):
                 Command(
-                    name: name, eventClass: AEEventClass(truncatingIfNeeded: code >> 32), eventID: AEEventID(truncatingIfNeeded: code), parameters: parameters, result: result,
+                    name: name, eventClass: code.eventClass, eventID: code.eventID, parameters: parameters, result: result,
                     synonyms: element.elements(.synonym).compactMap { synonym in synonym[.name] }, isHidden: element[flag: .hidden])
             case (nil, _), (_, nil): nil
             }
@@ -351,11 +338,9 @@ extension ScriptingDictionary {
 
     // --- [DEFINITIONS]
 
-    private static let getScriptingDefinitionEventID = AEEventID(0x6773_6466)
-
     static func definition(of application: RunningApplication, by deadline: ContinuousClock.Instant?, prompting: Bool = false) async throws(ApplicationError) -> Data {
         let eventClass = AEEventClass(kASAppleScriptSuite)
-        let eventID = getScriptingDefinitionEventID
+        let eventID = AEEventID(0x6773_6466)
         switch prompting {
         case true:
             let status: Permission.Status = try await application.automationStatus(eventClass: eventClass, eventID: eventID, prompting: true, by: deadline)
@@ -433,7 +418,7 @@ extension ScriptingDictionary {
             case .event(let eventClass, let eventID): (matching { $0.eventClass == eventClass && $0.eventID == eventID }, "command", query.description)
             case .script: (scripts, query.description, nil)
             }
-        let takes = { (command: Command) in Scope(command.parameters).accepts(arguments) }
+        let takes = { (command: Command) in command.accepts(arguments) }
         let found = named.lazy.map { $0.filter(takes) }.first { !$0.isEmpty } ?? []
         let subject = arguments.isEmpty ? kind : "\(kind) (\(arguments.sorted().joined(separator: ", ")))"
         return try SearchError.single(
@@ -445,16 +430,18 @@ extension ScriptingDictionary {
     }
 
     package func send(
-        _ resolved: Command, _ arguments: [String: AppleEventValue], to application: RunningApplication, by deadline: ContinuousClock.Instant?, activation: Activation = .preserveForeground
+        _ resolved: Command, _ arguments: [String: AppleEventValue], to application: RunningApplication, by deadline: ContinuousClock.Instant?, activation: Activation = .preserveForeground,
+        replyDepthLimit: Int? = nil
     ) async throws(ApplicationError) -> AppleEventValue {
         try await NSAppleEventDescriptor.send(
             event(resolved, arguments, to: application.process.pid, activation: activation), to: application, by: deadline,
             formatOffending: { object in
-                switch Result(catching: { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encode(AppleEventValue(object, in: self)) }) {
+                let value = AppleEventValue(object, in: self, remainingDepth: replyDepthLimit)
+                return switch Result(catching: { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encode(value) }) {
                 case .success(let data): String(validating: data, as: UTF8.self)
                 case .failure(let error): error.localizedDescription
                 }
-            }, reading: { reply in AppleEventValue(reply, in: self) })
+            }, reading: { reply in AppleEventValue(reply, in: self, remainingDepth: replyDepthLimit) })
     }
 
     func event(_ resolved: Command, _ arguments: [String: AppleEventValue], to pid: pid_t, activation: Activation) throws(ApplicationError) -> sending NSAppleEventDescriptor {
@@ -495,9 +482,9 @@ extension XMLElement {
     fileprivate subscript(flag name: Attribute) -> Bool { self[name].map { value in (value as NSString).boolValue } ?? false }
 
     fileprivate func elements(_ kind: ScriptingDictionary.Kind) -> [XMLElement] { elements(forName: kind.rawValue) }
-    fileprivate func code<Code: FixedWidthInteger & UnsignedInteger>(as _: Code.Type = FourCharCode.self) -> Code? { self[.code].flatMap(Code.init(codeString:)) }
+    fileprivate func code<Code: FixedWidthInteger & UnsignedInteger & ConvertibleFromBytes>(as _: Code.Type = FourCharCode.self) -> Code? { self[.code].flatMap(Code.init(codeString:)) }
 
-    fileprivate func term(members: [ScriptingDictionary.Term] = []) -> ScriptingDictionary.Term? {
+    fileprivate func term(members: (Set<ScriptingDictionary.TypeName>) -> [ScriptingDictionary.Term] = { _ in [] }) -> ScriptingDictionary.Term? {
         let (declared, synonyms) = (declared, elements(.synonym))
         let named = synonyms.compactMap { synonym in synonym[.name].map { name in (name: name, plural: synonym[.plural]) } }
         let identity: (name: String, code: FourCharCode)? =
@@ -510,8 +497,9 @@ extension XMLElement {
         return identity.map { identity in
             let plurals: [String] = ([(name: identity.name, plural: self[.plural])] + named).compactMap { entry in entry.plural ?? dictionaryKind?.pluralSuffix.map { suffix in entry.name + suffix } }
             return ScriptingDictionary.Term(
-                name: identity.name, code: identity.code, types: declared.types, isList: declared.list, isOptional: self[flag: .optional], members: members, synonyms: named.map(\.name) + plurals,
-                codes: synonyms.compactMap { synonym in synonym.code() }, isHidden: self[flag: .hidden], elements: elements(.element).compactMap { element in element[.type] },
+                name: identity.name, code: identity.code, types: declared.types, isList: declared.list, isOptional: self[flag: .optional], members: members(declared.types),
+                synonyms: named.map(\.name) + plurals, codes: synonyms.compactMap { synonym in synonym.code() }, isHidden: self[flag: .hidden],
+                elements: elements(.element).compactMap { element in element[.type] },
                 respondsTo: elements(.respondsTo).filter { command in !command[flag: .hidden] }.compactMap { command in command[.command] ?? command[.name] })
         }
     }

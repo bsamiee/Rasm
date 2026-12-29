@@ -35,7 +35,7 @@ pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
     let mut taken = pool.acquire(&Want::Own, None)?;
     taken.renewed();
     let Taken { member, acquired, target, .. } = taken;
-    let sandbox = pool.provider.require(target.alias())?;
+    let sandbox = pool.provider.require(&target.alias)?;
     unavailable(&sandbox).map_or(Ok(()), |state| Err(CommandError::SandboxStopped { id: sandbox.id.clone(), state }))?;
     let row = StartedSandbox { status: MemberStatus::of(&ctx.paths, &member, Some(&sandbox), None, &key), acquired, start: member.start.as_ref().map_or_default(Started::from) };
     ctx.out.report(Report { project: &pool.project.name, workspace: &key, member: row }, || {

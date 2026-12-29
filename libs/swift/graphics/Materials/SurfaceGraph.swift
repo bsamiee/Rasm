@@ -3,14 +3,20 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct SurfaceGraph: Equatable, Sendable {
-    struct Link: Hashable, Sendable {
+struct SurfaceGraph: Sendable {
+    enum Port: String, Sendable {
+        case float, integer, boolean, color3, vector2, vector3, vector4, normal3, string, filename
+        case surface = "surfaceshader"
+        case displacement = "displacementshader"
+    }
+
+    struct Link: Sendable {
         let node: String
-        let type: String
+        let type: Port
         let outlet: String?
     }
 
-    enum Value: Equatable, Sendable {
+    enum Value: Sendable {
         case number(Float)
         case integer(Int)
         case flag(Bool)
@@ -24,17 +30,17 @@ struct SurfaceGraph: Equatable, Sendable {
         case file(String, colorSpace: String? = nil)
         case link(Link)
 
-        var type: String {
+        var type: Port {
             switch self {
-            case .number, .length: "float"
-            case .integer: "integer"
-            case .flag: "boolean"
-            case .color: "color3"
-            case .vector: "vector3"
-            case .pair, .size: "vector2"
-            case .lanes: "vector4"
-            case .text: "string"
-            case .file: "filename"
+            case .number, .length: .float
+            case .integer: .integer
+            case .flag: .boolean
+            case .color: .color3
+            case .vector: .vector3
+            case .pair, .size: .vector2
+            case .lanes: .vector4
+            case .text: .string
+            case .file: .filename
             case .link(let link): link.type
             }
         }
@@ -46,46 +52,35 @@ struct SurfaceGraph: Equatable, Sendable {
             }
         }
 
-        func outlet(_ name: String, _ type: String) -> Self { link.map { link in .link(Link(node: link.node, type: type, outlet: name)) } ?? self }
+        func outlet(_ name: String, _ type: Port) -> Self { link.map { link in .link(Link(node: link.node, type: type, outlet: name)) } ?? self }
     }
 
-    struct Node: Equatable, Sendable {
+    struct Node: Sendable {
         let category: String
-        let type: String
+        let type: Port
         let inputs: OrderedDictionary<String, Value>
-
-        init(_ category: String, _ type: String, _ inputs: OrderedDictionary<String, Value> = [:]) { (self.category, self.type, self.inputs) = (category, type, inputs) }
     }
 
-    var name: String
+    let name: String
     var nodes: OrderedDictionary<String, Node> = [:]
-    var surface: Value? = nil
-    var displacement: Value? = nil
-    var occlusion: Value? = nil
-    var statement: OrderedDictionary<String, String> = [:]
+    var surface: Value?
+    var displacement: Value?
+    var occlusion: Value?
+    let statement: String?
 
-    init(_ name: String, stating statement: OrderedDictionary<String, String> = [:]) { (self.name, self.statement) = (name, statement) }
+    init(_ name: String, stating statement: String? = nil) { (self.name, self.statement) = (name, statement) }
 }
 
 extension SurfaceGraph {
-    @discardableResult mutating func add(_ name: String, _ category: String, _ type: String, _ inputs: OrderedDictionary<String, Value> = [:]) -> Value {
-        nodes[name] = Node(category, type, inputs)
+    @discardableResult mutating func add(_ name: String, _ category: String, _ type: Port, _ inputs: OrderedDictionary<String, Value> = [:]) -> Value {
+        nodes[name] = Node(category: category, type: type, inputs: inputs)
         return .link(Link(node: name, type: type, outlet: nil))
     }
 
-    mutating func scaled(_ name: String, _ picture: Value?, by factor: Value) -> Value {
-        picture.map { picture in add("\(name)_scaled", "multiply", factor.type, ["in1": picture, "in2": factor]) } ?? factor
-    }
+    mutating func scaled(_ name: String, _ picture: Value, by factor: Float) -> Value { add("\(name)_scaled", "multiply", picture.type, ["in1": picture, "in2": .number(factor)]) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension OrderedDictionary<String, String> {
-    var json: String {
-        func quoted(_ text: String) -> String { "\"\(text.replacing("\\", with: "\\\\").replacing("\"", with: "\\\""))\"" }
-        return "{\(sorted { one, other in one.key < other.key }.map { key, value in "\(quoted(key)):\(quoted(value))" }.joined(separator: ","))}"
-    }
-}
 
 extension String { var identifier: Self { Self(map { letter in letter.isASCII && (letter.isLetter || letter.isNumber) ? letter : "_" }) } }
 

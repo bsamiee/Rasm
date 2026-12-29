@@ -1,4 +1,5 @@
 internal import Color
+internal import Containers
 internal import CoreGraphics
 internal import Darwin
 internal import Effects
@@ -69,7 +70,7 @@ extension Workload {
         Self(MotionBlur(travel: 12), "line").shows(detail: 0.06...0.3)
         Self(MotionBlur(zoom: 20), "zoom").shows(detail: 0.08...0.4)
         Self(MotionBlur.spectralRainbow(12), "spectrum").shows(detail: 0.06...0.8)
-        Self("by-motion") { stage in MotionBlur(motion: .init(.texture(try await stage.expansion()), field: shading_motion_field_clip_space(SIMD2(1_920, 1_080), 1), seconds: 2)) }.shows(
+        Self("by-motion") { stage in MotionBlur(motion: .init(.texture(try await stage.expansion()), field: shading_motion_field_clip_space(SIMD2<Float>(stage.size), 1), seconds: 2)) }.shows(
             detail: 0.1...0.8)
         Self("16-taps") { stage in try CameraMotionBlur(depth: .texture(await stage.depths()), camera: stage.camera(), previous: stage.camera(moved: 0.05), taps: 16, discontinuity: 0.02) }.shows(
             detail: 0.04...0.9)
@@ -109,11 +110,13 @@ extension Workload {
         Self(Grade([.curves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)])]), "curves").shows(light: 1.02...1.4, changed: 0.9...1)
         Self("cube") { _ in
             let (gain, lift) = (SIMD3<Float>(1.08, 1, 0.9), SIMD3<Float>(0.02, 0, -0.02))
-            let warmed = (0..<(17 * 17 * 17)).map { index -> SIMD3<Float> in
-                let color = SIMD3<Float>(Float(index % 17), Float(index / 17 % 17), Float(index / 289)) / 16
+            let side = 17
+            let slice = side * side
+            let warmed = (0..<(side * slice)).map { index -> SIMD3<Float> in
+                let color = SIMD3<Float>(Float(index % side), Float(index / side % side), Float(index / slice)) / Float(side - 1)
                 return (color * gain + lift).clamped(lowerBound: .zero, upperBound: .one)
             }
-            return Grade([.cube(try ColorCube(size: 17, samples: warmed), in: .light)])
+            return Grade([.cube(try ColorCube(size: side, samples: warmed), in: .light)])
         }.shows(light: 0.96...1.03, detail: 0.96...1.03)
         Self(Grade([.fill(PerceptualColor(gamut: .sRGB, linear: SIMD3(0.9, 0.3, 0.05), alpha: 0.5))]), "fill").shows(light: 0.89...0.92, detail: 0.49...0.51)
         Self(Grade([.gradient(ColorGradient(colors: [PerceptualColor.black, .white], interpolation: .oklab))]), "gradient").shows(light: 0.85...0.98, detail: 0.75...0.85)
@@ -134,24 +137,24 @@ extension Workload {
         gains.flatMap { name, channels -> [Self] in
             let map = GainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
             return [
-                Self("GainMap", "show-\(name)") { stage in
+                Self(GainMap.self, "show-\(name)") { stage in
                     let session = ComputeEffectSession(device: stage.device)
                     let frame = EffectFrame(covering: stage.output, context: EffectContext(headroom: 2))
                     return { step, graph throws(RenderingError) in
-                        let shown = map.with { map in map.image = .texture(stage.photographs[(step + 1) % 2]) }
-                        try graph.encode(shown, EffectTextures(source: stage.photographs[step % 2], destination: stage.output, session: session), in: frame)
+                        let shown = map.with { map in map.image = .texture(stage.photograph(at: step + 1)) }
+                        try graph.encode(shown, EffectTextures(source: stage.photograph(at: step), destination: stage.output, session: session), in: frame)
                     }
                 }.shows(light: 1.2...1.7, detail: 1.2...2),
-                Self("GainMap", "measure-\(name)") { stage in
-                    { step, graph throws(RenderingError) in try map.encodeGain(standard: stage.photographs[step % 2], hdr: stage.photographs[(step + 1) % 2], to: stage.output, into: &graph) }
+                Self(GainMap.self, "measure-\(name)") { stage in
+                    { step, graph throws(RenderingError) in try map.encodeGain(standard: stage.photograph(at: step), hdr: stage.photograph(at: step + 1), to: stage.output, into: &graph) }
                 }.shows(light: 0.1...0.7, detail: 0.3...2)
             ]
         }
-        Self("ColorMatch", "32-entries") { stage in
+        Self(ColorMatch.self, "32-entries") { stage in
             let fit = imaging_match_fit(rounds: 8, side: 32, smoothing: 2, seed: 0, adaptation: 0.75, span: 1.25, clipping: 0.98, peak: 1)
             return { step, graph throws(RenderingError) in
-                let match = ColorMatch(regions: [.init(references: [.init(picture: .texture(stage.photographs[(step + 1) % 2]))])], fit: fit)
-                try graph.encode(.plan(match.plan(of: stage.photographs[step % 2], into: stage.output)))
+                let match = ColorMatch(regions: [.init(references: [.init(picture: .texture(stage.photograph(at: step + 1)))])], fit: fit)
+                try graph.encode(.plan(match.plan(of: stage.photograph(at: step), into: stage.output)))
             }
         }.shows(light: 0.8...1.2, changed: 0.8...1)
     }
@@ -230,12 +233,12 @@ extension Workload {
                 Warp.Brush(strokes: strokes(40))
             }, "5-moments"
         ).shows(detail: 0.2...1.2, changed: 0.3...1)
-        Self("Brush", "1000-strokes") { stage in
+        Self(Warp.Brush.self, "1000-strokes") { stage in
             let (settled, session, frame) = (strokes(999), ComputeEffectSession(device: stage.device), EffectFrame(covering: stage.output))
             return { step, graph throws(RenderingError) in
                 let growing = imaging_warp_stroke(
                     center: SIMD2(0.5, 0.5), travel: SIMD2(0.002 * Float(step % 100), 0), radius: 0.11, pressure: 0, turn: 0, falloff: 2, restored: 0, frozen: 0, resting: 0, reserved: 0)
-                try graph.encode(Warp.Brush(strokes: settled + [growing]), EffectTextures(source: stage.photographs[step % 2], destination: stage.output, session: session), in: frame)
+                try graph.encode(Warp.Brush(strokes: settled + [growing]), EffectTextures(source: stage.photograph(at: step), destination: stage.output, session: session), in: frame)
             }
         }.shows(light: 0.8...1.2, detail: 0.2...1.6, changed: 0.3...1)
         Self("by-offsets") { stage in
@@ -247,12 +250,12 @@ extension Workload {
             let way = try await stage.picture(.rgba16, SIMD2(4, 4)) { _ in SIMD4(1.0 / 30, 0, 1, 1) }
             return Warp.Motion(vectors: .picture(.texture(way)), field: shading_motion_field_displacement(1.0 / 24), seconds: 1.0 / 24)
         }.shows(light: 0.99...1.01, detail: 0.9...1.1)
-        Self.passes("ImageWarp", "4-planes") { stage in
+        Self.passes(ImageWarp.self, "4-planes") { stage in
             let contents: [imaging_warp_content] = [.color, .depth, .normal, .averaged]
             let mirrored = packed_float4x4(rows: (SIMD4(-1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(Float(stage.size.x), 0, 0, 1)))
             let warp = try ImageWarp(.init(.linear)) { _ throws(RenderingError) in [.init(imaging_warp_homography(map: .init(), matrix: mirrored))] }
             let beside = try await [stage.picture(.rgba16) { _ in .zero }, stage.picture(.rgba16) { _ in .zero }, stage.picture(.rgba16) { _ in .zero }]
-            return { step throws(RenderingError) in [.plan(try warp.plan(of: contents.map { content in .init(stage.photographs[step % 2], holding: content) }, into: [stage.output] + beside))] }
+            return { step throws(RenderingError) in [.plan(try warp.plan(of: contents.map { content in .init(stage.photograph(at: step), holding: content) }, into: [stage.output] + beside))] }
         }.shows(light: 0.99...1.01, detail: 0.9...1.1)
         Self(PixelSort(low: 0, high: .greatestFiniteMagnitude, length: 1_024), "1024-points").shows(light: 0.999...1.001, detail: 0.3...1, changed: 0.9...1)
         Self(Ripple(waves: [Ripple.Wave(style: .init(speed: 1_600, trail: 900), origin: CGPoint(x: 300, y: 300), startTime: -0.5)]), "1-wave").shows(light: 0.9...1.4, changed: 0.05...1)

@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import Foundation
@@ -219,12 +220,7 @@ extension MaterialLibrary {
 }
 
 extension MaterialBake {
-    static let read: UInt64 = {
-        let surface = MemoryLayout<shading_surface_properties>.size / MemoryLayout<SIMD4<Float>>.size
-        let beside: [material_property] = [.height, .coat_height, .visibility, .slope_covariance, .coverage]
-        let rows = Array(0..<surface) + beside.map { property in Int(property.rawValue) / SIMD4<Float>.scalarCount }
-        return rows.reduce(0) { held, row in held | UInt64(1) << UInt64(row) }
-    }()
+    static let read = MaterialMaps.surface(including: [.height, .coat_height, .visibility, .slope_covariance, .coverage])
 
     func measured(_ pictures: [ExchangePicture], within measure: material_measure) async throws(RenderingError) -> [String: MeasuredPicture] {
         let bounds = try await bounds(of: pictures.map(\.pack), within: measure, library.exchanged)
@@ -237,9 +233,9 @@ extension MaterialBake {
     ) async throws(RenderingError) -> [MeasuredPicture.Bounds] {
         var bounds = reads.map { _ in MeasuredPicture.Bounds() }
         try await texels(within: measure) { texels in
-            texels.reduce(into: reads.map { _ in MeasuredPicture.Bounds() }) { held, texel in
+            texels.lazy.filter(\.isCovered).reduce(into: reads.map { _ in MeasuredPicture.Bounds() }) { held, texel in
                 let surface = lower(texel.texel)
-                (texel.isCovered ? reads.indices : 0..<0).forEach { index in held[index].take(reads[index](surface)) }
+                reads.indices.forEach { index in held[index].take(reads[index](surface)) }
             }
         } take: { parts in
             bounds = parts.reduce(bounds) { held, part in zip(held, part).map { one, other in one.joined(other) } }
@@ -266,14 +262,14 @@ extension MaterialBake {
     ) async throws(RenderingError) {
         let varying = measure.varying & wanted
         let (uniform, mask, isLaid) = (measure.least, isWhole ? max(varying, 1) : varying, domain.positions != nil)
-        let rows = (0..<UInt64.bitWidth).filter { row in mask >> UInt64(row) & 1 == 1 }
+        let rows = MaterialMaps.rows(in: mask)
         let (width, step) = (domain.width, max(1, (1 << 16) / domain.width))
         try await take(rows.isEmpty ? [read([(uniform, true)])] : [])
         try await bands(over: rows.isEmpty ? 0..<0 : 0..<domain.height, progress: progress) { lines async throws(RenderingError) in
             let texture = try texture(of: lines, rows: rows.count)
             try await write(Window(rows: texture, rowMask: mask, first: .init(x: 0, y: UInt32(lines.lowerBound))))
             let planes = rows.indices.map(texture.texels(slice:))
-            let parts = await stride(from: 0, to: lines.count, by: step).map { first in first * width..<min(lines.count, first + step) * width }.concurrentMap { texels in
+            let parts = await (0..<(lines.count * width)).chunks(ofCount: step * width).concurrentMap { texels in
                 read(
                     texels.map { texel in
                         var held = uniform

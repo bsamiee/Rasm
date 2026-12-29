@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use bstr::BString;
+use bytesize::ByteSize;
 use itertools::Itertools as _;
 use rasm_boat::access::HostedPort;
 use rasm_worktrees::{Patch, PatchOutcome};
@@ -187,16 +188,15 @@ pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u
 fn details(execution: &Execution, ran: &Ran) -> impl Iterator<Item = String> {
     let Ran { outcome, mirrored: sync::Outcome { pack_route, .. }, .. } = ran;
     let Resources { memory_peak_bytes, memory_total_bytes, oom_kills_since_last_run, disk_free_bytes, .. } = outcome.resources;
-    let gigabytes = |bytes: u64| bytes as f64 / 1.0e9;
     let started = execution.sandbox.as_ref().is_some_and(|sandbox| sandbox.start.member);
     let waited = execution.phases.waited;
     [
         (waited >= Seconds::from(1.0)).then(|| format!("waited {waited} for a sandbox")),
         outcome.prep_seconds.map(|prep| format!("prep {prep}")),
         outcome.cpu_steal_percent.map(|percent| format!("{percent}% CPU steal")),
-        memory_peak_bytes.zip(memory_total_bytes).map(|(peak, total)| format!("mem peak {:.1}/{:.1} GB", gigabytes(peak), gigabytes(total))),
+        memory_peak_bytes.zip(memory_total_bytes).map(|(peak, total)| format!("mem peak {:.1}/{:.1} GB", ByteSize(peak).as_gb(), ByteSize(total).as_gb())),
         oom_kills_since_last_run.filter(|&kills| kills > 0).map(|kills| format!("{kills} OOM kills since last run")),
-        disk_free_bytes.map(|free| format!("disk {:.1} GB free", gigabytes(free))),
+        disk_free_bytes.map(|free| format!("disk {:.1} GB free", ByteSize(free).as_gb())),
         started.then(|| "started the sandbox".to_owned()),
         outcome.retried.then(|| "ran again after a lost connection".to_owned()),
         (*pack_route == PackRoute::SignedUrl).then(|| "pack sent by signed upload".to_owned()),

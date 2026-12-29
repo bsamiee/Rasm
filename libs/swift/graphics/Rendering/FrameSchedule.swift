@@ -80,12 +80,6 @@ package final class FrameSchedule: Sendable {
             }
         }
 
-        mutating func take(or waiter: Deferred<Int, RenderingError>? = nil) -> Int? {
-            let slot = free.popFirst()
-            waiting.append(contentsOf: slot == nil ? [waiter].compactMap(\.self) : [])
-            return slot
-        }
-
         mutating func abandon(_ id: GPUCommitMetrics.ID) -> Abandonment {
             let failure = RenderingError.renderTimedOut(deadline.limit)
             let lost = Abandonment(id: id, failure: failure, frames: frames, waiting: exchange(&waiting, with: []), draining: draining.take())
@@ -126,23 +120,23 @@ package final class FrameSchedule: Sendable {
 
     // --- [SLOTS]
 
-    func tryAcquire() throws(RenderingError) -> Int? {
+    func tryAcquire(or waiter: Deferred<Int, RenderingError>? = nil) throws(RenderingError) -> Int? {
         try access.check()
         return try state.withLock { held throws(RenderingError) in
             try held.check()
-            return held.take()
+            switch held.free.popFirst() {
+            case let slot?: return slot
+            case nil:
+                waiter.map { held.waiting.append($0) }
+                return nil
+            }
         }
     }
 
     func acquire() async throws(RenderingError) -> Int {
         try RenderingError.checkCancellation()
-        try access.check()
         let waiter = Deferred<Int, RenderingError>()
-        let free = try state.withLock { held throws(RenderingError) in
-            try held.check()
-            return held.take(or: waiter)
-        }
-        return switch free {
+        return switch try tryAcquire(or: waiter) {
         case let slot?: slot
         case nil: try await granted(waiter)
         }

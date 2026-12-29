@@ -71,15 +71,7 @@ public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Senda
 }
 
 public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatable, Sendable {
-    public struct Targets: Equatable, Sendable {
-        fileprivate let index: SpatialIndex<ID>
-
-        public init(_ points: [ID: CGPoint]) { index = SpatialIndex(points: points.sorted { lhs, rhs in lhs.key < rhs.key }.lazy.map { (id: $0.key, point: $0.value) }) }
-
-        init(index: SpatialIndex<ID>) { self.index = index }
-    }
-
-    private let targets: Targets
+    private let targets: SpatialIndex<ID>
     private let movingID: ID
     private let viewportRadii: ClosedRange<CGFloat>
     private let switchingDistance: CGFloat
@@ -87,10 +79,13 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
     public init?(
         targets: [ID: CGPoint], excluding movingID: ID, viewportRadii: ClosedRange<CGFloat> = CanvasStyle.defaultSnappingViewportRadii,
         switchingDistance: CGFloat = CanvasStyle.defaultSnappingSwitchingDistance
-    ) { self.init(targets: Targets(targets), excluding: movingID, viewportRadii: viewportRadii, switchingDistance: switchingDistance) }
+    ) {
+        let points = targets.sorted { lhs, rhs in lhs.key < rhs.key }.lazy.map { (id: $0.key, point: $0.value) }
+        self.init(targets: SpatialIndex(points: points), excluding: movingID, viewportRadii: viewportRadii, switchingDistance: switchingDistance)
+    }
 
     public init?(
-        targets: Targets, excluding movingID: ID, viewportRadii: ClosedRange<CGFloat> = CanvasStyle.defaultSnappingViewportRadii,
+        targets: SpatialIndex<ID>, excluding movingID: ID, viewportRadii: ClosedRange<CGFloat> = CanvasStyle.defaultSnappingViewportRadii,
         switchingDistance: CGFloat = CanvasStyle.defaultSnappingSwitchingDistance
     ) {
         switch viewportRadii {
@@ -113,10 +108,10 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
             let distance = hypot(projected.x - point.x, projected.y - point.y)
             return id != movingID && distance.isFinite ? (id, target, distance) : nil
         }
-        let retained = lockedID.flatMap { id in targets.index.bounds(for: id).flatMap { candidate(id, $0.origin) } }.flatMap { entry in
+        let retained = lockedID.flatMap { id in targets.bounds(for: id).flatMap { candidate(id, $0.origin) } }.flatMap { entry in
             entry.distance <= viewportRadii.upperBound && admits(entry.id) ? entry : nil
         }
-        let entries = finiteSearch ? targets.index.entries(intersecting: search) : targets.index.entries
+        let entries = finiteSearch ? targets.entries(intersecting: search) : targets.entries
         let captured = entries.lazy.compactMap { candidate($0.id, $0.bounds.origin) }.filter { entry in
             entry.distance <= radius && entry.id != lockedID && retained.map { entry.distance + switchingDistance < $0.distance } != false && admits(entry.id)
         }.min { lhs, rhs in (lhs.distance, lhs.id) < (rhs.distance, rhs.id) }
@@ -267,22 +262,22 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         handle.contentShape(.interaction, Rectangle()).focusable(canMove, interactions: .edit).focused($handleFocused).pointerDrag(
             Drag.Configuration(minimumDistance: canvasStyle.handleDragMinimumDistance, isCancellableByScrollGesture: true, cancelsOnEscape: true), coordinateSpace: .canvasViewport, isEnabled: canMove,
             onTransition: handleDragTransition
-        ).onKeyPress(keys: Set(Self.nudges.map(\.key)).union([.escape])) { press in
-            switch (press.key, press.modifiers.chord, Self.nudges.first { nudge in nudge.key == press.key }) {
+        ).onKeyPress(keys: KeyEquivalent.arrows.union([.escape])) { press in
+            switch (press.key, press.modifiers.chord, press.key.edge(in: .leftToRight)) {
             case (.escape, _, _) where activeDrag != nil:
                 movement = movement.cancelled
                 return .handled
-            case (_, let modifiers, let command?) where modifiers.isSubset(of: .shift):
-                let multiplier: CGFloat = modifiers.contains(.shift) ? 10 : 1
-                return nudge(by: command.direction, multiplier: multiplier) ? .handled : .ignored
+            case (_, let modifiers, let edge?) where modifiers.isSubset(of: .shift):
+                let multiplier = modifiers.contains(.shift) ? canvasStyle.shiftNudgeMultiplier : 1
+                return nudge(toward: edge, multiplier: multiplier) ? .handled : .ignored
             default: return .ignored
             }
         }.accessibilityElement(children: .ignore).accessibilityLabel(handleAccessibilityLabel).accessibilityActions {
             switch (canNudge, activeDrag != nil) {
             case (true, _):
-                ForEach(Self.nudges, id: \.key) { command in
+                ForEach(Self.nudges, id: \.edge) { command in
                     Button {
-                        nudge(by: command.direction)
+                        nudge(toward: command.edge)
                     } label: {
                         command.label
                     }
@@ -328,18 +323,16 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         }
     }
 
-    private static var nudges: [(key: KeyEquivalent, direction: CGSize, label: Text)] {
-        [
-            (.leftArrow, CGSize(width: -1, height: 0), Text("Move Left", bundle: .module)), (.rightArrow, CGSize(width: 1, height: 0), Text("Move Right", bundle: .module)),
-            (.upArrow, CGSize(width: 0, height: -1), Text("Move Up", bundle: .module)), (.downArrow, CGSize(width: 0, height: 1), Text("Move Down", bundle: .module))
-        ]
+    private static var nudges: [(edge: SwiftUI.Edge, label: Text)] {
+        [(.leading, Text("Move Left", bundle: .module)), (.trailing, Text("Move Right", bundle: .module)), (.top, Text("Move Up", bundle: .module)), (.bottom, Text("Move Down", bundle: .module))]
     }
 
-    @discardableResult private func nudge(by direction: CGSize, multiplier: CGFloat = 1) -> Bool {
+    @discardableResult private func nudge(toward edge: SwiftUI.Edge, multiplier: CGFloat = 1) -> Bool {
         switch projection?.viewport {
         case let viewport? where canNudge:
             let step = resolvedKeyboardStep * multiplier
-            let delta = CGSize(width: direction.width * step, height: direction.height * step).applying(viewport.viewportToWorld)
+            let direction = edge.outwardNormal
+            let delta = CGSize(width: direction.dx * step, height: direction.dy * step).applying(viewport.viewportToWorld)
             return commit(CGPoint(x: position.x + delta.width, y: position.y + delta.height))
         default: return false
         }

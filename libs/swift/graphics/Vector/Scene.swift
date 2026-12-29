@@ -32,9 +32,7 @@ public import simd
         return part.extent.0 > 0 && part.extent.1 > 0 ? view : nil
     }
 
-    fileprivate func record(in drawing: VectorDrawing) -> vector_view {
-        record(of: nodes.map { nodes in nodes.isEmpty ? drawing.nodeCount..<drawing.nodeCount : nodes } ?? 0..<0)
-    }
+    fileprivate func record(in drawing: VectorDrawing) -> vector_view { record(of: nodes.map { nodes in nodes.isEmpty ? drawing.nodeCount..<drawing.nodeCount : nodes } ?? 0..<0) }
 
     private func record(of shown: Range<Int>) -> vector_view {
         vector_view(
@@ -91,15 +89,13 @@ public final class VectorScene: Sendable {
     }
 
     private func prepare(
-        _ drawing: [vector_picture_role: Pass.Plan.Resource], keeping kept: [vector_picture_role: Pass.Plan.Resource] = [:], counts: [UInt32] = [], on ring: FrameRing,
-        using library: PipelineLibrary
+        _ drawing: [vector_picture_role: Pass.Plan.Resource], keeping kept: [vector_picture_role: Pass.Plan.Resource] = [:], counts: [UInt32] = [], on ring: FrameRing, using library: PipelineLibrary
     ) async throws(RenderingError) -> Tables {
         let held = drawing.merging(kept) { drawing, _ in drawing }
         let results = try await plan(over: Tables(kept: held, counts: counts), using: library).run(label: "VectorTables", on: ring)
         let made = Tables.roles.reduce(into: [vector_picture_role: Pass.Plan.Resource]()) { made, role in made[role] = results?[role] }
         switch results?[vector_picture_role.counts]?.buffer {
-        case let found?:
-            return try await prepare(drawing, keeping: made, counts: found.rows(of: UInt32.self), on: ring, using: library)
+        case let found?: return try await prepare(drawing, keeping: made, counts: found.rows(of: UInt32.self), on: ring, using: library)
         case nil: return Tables(kept: held.merging(made) { _, made in made }, counts: counts)
         }
     }
@@ -117,8 +113,8 @@ public final class VectorScene: Sendable {
                 records.withUnsafeBufferPointer { views in
                     counts.withUnsafeBytes { counts in
                         var viewing = unsafe vector_viewing(
-                            drawing: block.baseAddress.unsafelyUnwrapped, views: views.baseAddress.unsafelyUnwrapped, view_count: views.count, counts: counts.isEmpty ? nil : counts.baseAddress, counts_size: counts.count,
-                            scratch: memory ?? 0, blended: blending ? 1 : 0, reserved: 0, query: query)
+                            drawing: block.baseAddress.unsafelyUnwrapped, views: views.baseAddress.unsafelyUnwrapped, view_count: views.count, counts: counts.isEmpty ? nil : counts.baseAddress,
+                            counts_size: counts.count, scratch: memory ?? 0, blended: blending ? 1 : 0, reserved: 0, query: query)
                         return unsafe vector_picture_plan(&viewing, request, storage, size, refusal)
                     }
                 }
@@ -171,9 +167,7 @@ public final class VectorScene: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MTLBuffer {
-    package func rows<Row: BitwiseCopyable>(of _: Row.Type) -> [Row] { unsafe Array(UnsafeRawBufferPointer(start: contents(), count: length).bindMemory(to: Row.self)) }
-}
+extension MTLBuffer { package func rows<Row: BitwiseCopyable>(of _: Row.Type) -> [Row] { unsafe Array(UnsafeRawBufferPointer(start: contents(), count: length).bindMemory(to: Row.self)) } }
 
 extension Pass.Plan {
     package func run(label: String, on ring: FrameRing) async throws(RenderingError) -> Results? {
@@ -192,5 +186,7 @@ extension Pass {
         }
     }
 
-    public static func vector(_ scene: VectorScene, into target: any MTLTexture, blending: Bool = false) -> Self { vector(scene, into: [(scene.drawing.inks == 0 ? .color : .inks): target], blending: blending) }
+    public static func vector(_ scene: VectorScene, into target: any MTLTexture, blending: Bool = false) -> Self {
+        vector(scene, into: [(scene.drawing.inks == 0 ? .color : .inks): target], blending: blending)
+    }
 }

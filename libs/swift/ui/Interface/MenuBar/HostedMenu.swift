@@ -10,7 +10,7 @@ public import SwiftUI
 
 @MainActor private protocol HostedMenuRow: AnyObject { func synchronize(highlighted: Bool?) }
 
-struct HostedMenuCardContent<Label: View, Accessory: View>: View {
+private struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     @Environment(\.theme) private var theme
 
     let label: Label
@@ -37,7 +37,7 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     }
 }
 
-final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<HostedMenuCardContent<Label, Accessory>>, HostedMenuRow {
+private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<HostedMenuCardContent<Label, Accessory>>, HostedMenuRow {
     private weak var item: NSMenuItem?
 
     required init(rootView: HostedMenuCardContent<Label, Accessory>) {
@@ -51,21 +51,12 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
 
     // --- [MOUNTING]
 
-    func replant(into item: NSMenuItem, width: CGFloat? = nil) {
-        switch self.item {
-        case let previous? where previous !== item && previous.view === self: previous.view = nil
-        default: break
-        }
-
+    convenience init(item: NSMenuItem, width: CGFloat?, label: Label, accessory: Accessory) {
+        self.init(rootView: HostedMenuCardContent(label: label, accessory: accessory, width: width?.positiveFinite))
         self.item = item
         synchronize(highlighted: item.isHighlighted)
-        let requestedWidth = width?.positiveFinite
-        rootView.width = requestedWidth
-        setFrameSize(NSSize(width: requestedWidth ?? fittingSize.width, height: fittingSize.height))
-        switch item.view {
-        case let view? where view === self: break
-        default: item.view = self
-        }
+        let fitting = fittingSize
+        setFrameSize(NSSize(width: rootView.width ?? fitting.width, height: fitting.height))
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -204,7 +195,7 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
         self.perform = perform
         self.isAvailable = isAvailable
         target = self
-        HostedMenuCardRow(rootView: HostedMenuCardContent(label: label(), accessory: accessory())).replant(into: self, width: width)
+        view = HostedMenuCardRow(item: self, width: width, label: label(), accessory: accessory())
     }
 
     public func validateMenuItem(_: NSMenuItem) -> Bool { isAvailable() }
@@ -259,12 +250,11 @@ extension NSMenu {
 
 extension NSApplication {
     @MainActor func installEditMenu() {
+        let menu = mainMenu ?? NSMenu()
+        menu.installEditMenu()
         switch mainMenu {
-        case let menu?: menu.installEditMenu()
-        case nil:
-            let menu = NSMenu()
-            menu.installEditMenu()
-            mainMenu = menu
+        case nil: mainMenu = menu
+        case .some: break
         }
     }
 }

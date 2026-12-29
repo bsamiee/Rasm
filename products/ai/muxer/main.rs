@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns, error_reporter, lock_value_accessors, nonpoison_mutex, sync_nonpoison)]
+#![feature(default_field_values, deref_patterns, error_reporter, lock_value_accessors, mut_restriction, nonpoison_mutex, sync_nonpoison)]
 
 use std::process::ExitCode;
 

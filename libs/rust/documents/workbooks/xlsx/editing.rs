@@ -2,9 +2,9 @@ use core::{cmp, iter, mem};
 use std::borrow::Cow;
 
 use calamine::{CellType, DataType, Dimensions, Range};
-use formualizer_common::{A1ParseError, Coord, CoordError, RelativeCoord};
+use formualizer_common::{A1ParseError, Coord, CoordError, DateSystem, RelativeCoord};
 use formualizer_parse::{TokenStream, TokenSubType, TokenType};
-use rust_xlsxwriter::{ExcelDateTime, XlsxError};
+use rust_xlsxwriter::XlsxError;
 use umya_spreadsheet::helper::address::{join_address, split_address};
 use umya_spreadsheet::{CellFormula, CellFormulaValues, CellValue, NumberingFormat, Workbook, Worksheet};
 
@@ -79,6 +79,8 @@ struct RowInsertion {
 }
 
 impl RowInsertion {
+    const fn first_new_row(self) -> u32 { self.after + 2 }
+
     fn move_row(self, row: u32) -> u32 { row + self.count * u32::from(row > self.after) }
 
     fn move_reference(self, reference: RelativeCoord) -> Result<RelativeCoord, Refusal> { with_row(reference, self.move_row(reference.row())) }
@@ -169,8 +171,7 @@ where D: CellType + DataType {
     let growth = bottom - last_row;
     let insertion = RowInsertion { after: last_row, count: growth };
 
-    let epoch =
-        book.date1904().then(|| ExcelDateTime::from_ymd(1904, 1, 1)).transpose().map_err(|source| WorkbooksError::Write { cell: (top, left), source })?.map_or_default(|epoch| epoch.to_excel());
+    let epoch = super::epoch_offset(if book.date1904() { DateSystem::Excel1904 } else { DateSystem::Excel1900 });
     let replacement = values(block, bounds.start)
         .map(|placed| {
             let (at, value) = placed?;
@@ -200,7 +201,7 @@ where D: CellType + DataType {
         .filter(|_| bottom > last_row)
         .map(|Definition { holder, ordinal, references }| {
             let before_insertion = book.sheet_mut(index)?;
-            let first_new_row = last_row + 2;
+            let first_new_row = insertion.first_new_row();
             let last_occupied = iter::once(before_insertion.highest_row())
                 .chain(before_insertion.row_dimensions_to_hashmap().keys().copied())
                 .chain(before_insertion.tables().iter().map(|table| table.area().1.row_num()))
@@ -228,7 +229,7 @@ where D: CellType + DataType {
             before.has_local_sheet_id().then(|| defined.set_local_sheet_id(before.local_sheet_id()));
 
             let expanded = book.sheet_mut(index)?;
-            shift_metadata(expanded, first_new_row, growth);
+            shift_metadata(expanded, insertion);
             formula_shifts.into_iter().for_each(|shift| shift.apply(expanded));
             let line = expanded.row_dimension(top + 1).cloned();
             let height = line.as_ref().filter(|source| source.custom_height()).map(umya_spreadsheet::Row::height);
@@ -298,9 +299,9 @@ fn named_area(book: &Workbook, name: &str, context: Option<usize>) -> Result<(us
         address => Cow::Owned(format!("={address}")),
     };
     let tokens = TokenStream::new(&formula).map_err(|error| Refusal::Definition { position: error.pos, reason: error.message })?;
-    let token = tokens.spans.first().filter(|_| tokens.len() == 1).ok_or(Refusal::Area)?;
-    (token.token_type == TokenType::Operand && token.subtype == TokenSubType::Range).then_some(()).ok_or(Refusal::Area)?;
-    let (qualifier, address) = split_address(tokens.get(0).ok_or(Refusal::Area)?.value);
+    let token = tokens.get(0).filter(|_| tokens.len() == 1).ok_or(Refusal::Area)?;
+    (token.span.token_type == TokenType::Operand && token.span.subtype == TokenSubType::Range).ok_or(Refusal::Area)?;
+    let (qualifier, address) = split_address(token.value);
     let references = endpoints(address).map_err(Refusal::Address)?;
     let index = match qualifier {
         "" => local.filter(|&index| index < sheets.len()).ok_or(Refusal::Sheet),
@@ -405,8 +406,9 @@ fn insert_rows(book: &mut Workbook, (sheet, name): (usize, &str), (first, growth
     inserted
 }
 
-fn shift_metadata(sheet: &mut Worksheet, first_new_row: u32, rows: u32) {
-    let shifted = |row: u32| row + rows * u32::from(row >= first_new_row);
+fn shift_metadata(sheet: &mut Worksheet, insertion: RowInsertion) {
+    let first_new_row = insertion.first_new_row();
+    let shifted = |row: u32| row + insertion.count * u32::from(row >= first_new_row);
     sheet.tables_mut().iter_mut().filter(|table| table.area().1.row_num() >= first_new_row).for_each(|table| {
         let (first, last) = table.area();
         let bounds = ((first.col_num(), shifted(first.row_num())), (last.col_num(), shifted(last.row_num())));
@@ -418,10 +420,10 @@ fn shift_metadata(sheet: &mut Worksheet, first_new_row: u32, rows: u32) {
         filter.coordinate_end_row_mut().into_iter().for_each(|end| {
             let row = end.num();
             let at_totals = row == last_data_row && row == first_new_row - 1;
-            end.set_num(shifted(row) + rows * u32::from(at_totals));
+            end.set_num(shifted(row) + insertion.count * u32::from(at_totals));
         });
     });
     sheet.row_breaks_mut().break_list_mut().iter_mut().for_each(|page_break| {
-        page_break.set_id(shifted(page_break.id() + 1) - 1);
+        page_break.set_id(insertion.move_row(page_break.id()));
     });
 }

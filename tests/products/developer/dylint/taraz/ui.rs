@@ -163,7 +163,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|source| Failure::Start { source })?;
-    let mut errors = String::new();
+    let mut problems = Vec::new();
     let mut uncompiled = targets.into_iter().map(|(_, target)| (target.src_path.clone(), target.name.clone())).collect::<BTreeSet<_>>();
     let mut record = |CompilerMessage { message: diagnostic, target, .. }: CompilerMessage| match diagnostic.code.as_ref().and_then(|code| declared.get(code.code.as_str())) {
         Some(&lint) => {
@@ -171,8 +171,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             let (path, row, primaries) = primary.next().map_or((PathBuf::new(), 0, 0), |span| (root.join(&span.file_name), span.line_start, primary.count() + 1));
             cases.entry(Site { path: Cow::Owned(path), line: row, lint }).or_default().findings.push(Finding { target: target.name, primaries, diagnostic });
         }
-        _ if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) =>
-            errors.extend([diagnostic.rendered.as_deref().unwrap_or(&diagnostic.message).trim_end(), "\n\n"]),
+        _ if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) => problems.push(diagnostic.rendered.unwrap_or(diagnostic.message)),
         _ => {}
     };
     let (finished, Output { status, stderr, .. }) = thread::scope(|scope| {
@@ -193,9 +192,8 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             .process_results(|results| results.last());
         Ok::<_, Failure>((finished?, output.join().unwrap_or_else(|panic| resume_unwind(panic))?))
     })?;
-    (status.success() && finished == Some(true) && errors.is_empty()).ok_or_else(|| Failure::Compile { errors, status, stderr: String::from_utf8_lossy(&stderr).into_owned() })?;
+    (status.success() && finished == Some(true)).ok_or_else(|| Failure::Compile { errors: problems.join("\n"), status, stderr: String::from_utf8_lossy(&stderr).into_owned() })?;
 
-    let mut problems = Vec::new();
     let met = cases
         .iter()
         .filter_map(|(site, Case { annotations, findings })| {

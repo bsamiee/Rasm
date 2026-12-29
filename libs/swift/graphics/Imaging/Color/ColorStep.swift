@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Color
+internal import Containers
 internal import Encoding
 package import Foundation
 public import ImagingLayout
@@ -42,9 +43,9 @@ public struct ColorTable: Equatable, Sendable {
             texels: unsafe Array(unsafeUninitializedCapacity: count) { texels, held in held = unsafe bytes.copyBytes(to: UnsafeMutableRawBufferPointer(texels)) / MemoryLayout<SIMD4<Float>>.stride })
     }
 
-    fileprivate init(knots curves: [[SIMD3<Float>]], periods: [Float?]) {
+    fileprivate init(knots curves: [([SIMD3<Float>], Float?)]) {
         self.init(
-            zip(curves, periods).map { points, period -> [SIMD4<Float>] in
+            curves.map { points, period -> [SIMD4<Float>] in
                 let knots = points.lazy.filter(\.isFinite).uniqued(on: \.x).sorted { left, right in left.x < right.x }
                 let head = SIMD4<Float>(Float(knots.count), period ?? 0, period == nil ? 0 : 1, 0)
                 return [head] + knots.map { knot in SIMD4(knot, 0) }
@@ -176,7 +177,7 @@ extension ColorStep {
         red: [SIMD3<Float>] = [], green: [SIMD3<Float>] = [], blue: [SIMD3<Float>] = [], master: [SIMD3<Float>] = [], preserveHue: Float = 0, style: imaging_grading_settings = .video,
         _ members: FieldMember<imaging_rgb_curve>...
     ) -> Self {
-        let table = ColorTable(knots: [red, green, blue, master], periods: Array(repeating: nil, count: 4))
+        let table = ColorTable(knots: [red, green, blue, master].map { ($0, nil) })
         return Self(imaging_rgb_curve(curves: .init(), style: style, preserve_hue: preserveHue), tables: [table], members)
     }
 
@@ -185,16 +186,16 @@ extension ColorStep {
             (.hue_vs_hue, 1), (.hue_vs_saturation, 0), (.hue_vs_luma, 0), (.luma_vs_saturation, nil), (.saturation_vs_saturation, nil), (.luma_vs_luma, nil), (.saturation_vs_luma, nil),
             (.hue_effects, 0)
         ]
-        let table = ColorTable(knots: kinds.map { curves[$0.kind] ?? [] }, periods: kinds.map(\.period))
+        let table = ColorTable(knots: kinds.map { kind, period in (curves[kind] ?? [], period) })
         return Self(imaging_hue_curve(curves: .init(), style: style, luminance: .luminance), tables: [table], members)
     }
 
     public static func channelCurve(_ samples: [SIMD3<Float>], over domain: ClosedRange<Float> = 0...1, hueAdjusted: Bool = false) -> Self {
-        let rows = samples.map { sample in SIMD4(sample, 1) }.chunks(ofCount: 4096).map { row in Array(row) }
+        let table = ColorTable(width: samples.count, texels: samples.map { sample in SIMD4(sample, 1) })
         let record = imaging_channel_curve(
             table: .init(), domain_minimum: .init(SIMD3(repeating: domain.lowerBound)), domain_maximum: .init(SIMD3(repeating: domain.upperBound)), red: .init(), green: .init(), blue: .init(),
             length: samples.count < 2 ? 0 : UInt32(samples.count), flags: [], hue_adjust: hueAdjusted ? 1 : 0)
-        return Self(record, tables: [ColorTable(rows)])
+        return Self(record, tables: [table])
     }
 
     public static func cube(
@@ -205,7 +206,7 @@ extension ColorStep {
     }
 
     public static func gradient(_ gradient: ColorGradient, lightness: ClosedRange<Float> = 0...1, offset: Float = 0, samples: Int = 256, _ members: FieldMember<imaging_ramp>...) -> Self {
-        let count = min(max(samples, 2), 4096)
+        let count = max(samples, 2)
         let sampled = (0..<count).compactMap { index in gradient.color(at: Double(index) / Double(count - 1))?.linearRGBA(.sRGB) }
         let colors = sampled.isEmpty ? [.zero] : sampled
         let record = imaging_ramp(
@@ -253,7 +254,7 @@ extension ColorStep {
         let record = imaging_selective_color(
             families: .init(), whites: whites, neutrals: neutrals, blacks: blacks, luminance: .luminance, middle: 0.18, reach: reach, response: .init(response), monochrome: monochrome,
             relative: relative)
-        return Self(record, tables: [ColorTable(knots: curves, periods: [0, 0, 0])], members)
+        return Self(record, tables: [ColorTable(knots: curves.map { ($0, 0) })], members)
     }
 
     public static func moves(_ moves: [imaging_color_move], share: Float = 1, _ members: FieldMember<imaging_color_moves>...) -> [Self] {
@@ -290,11 +291,11 @@ extension ColorStep {
         try RenderingError.require((1...10_000).contains(peak) && white > 0 && white.isFinite, .parameters)
         let rendering = imaging_aces_rendering_for(peak, limit)
         let (width, height) = (Int(imaging_aces_table_width), Int(imaging_aces_table_rows))
-        let hues = try ImageGPU.texture(on: renderer.device, width: width, height: height, format: .rgba32Float, storage: .shared, usage: [.shaderRead, .shaderWrite])
+        let hues = try renderer.device.texture(width: width, height: height, storage: .shared)
         let table = Pass.Plan(unsafe imaging_aces_table_plan, rendering, writing: [imaging_aces_table_role.table: .texture(hues)], library: .imaging)
         let ticket = try await renderer.offscreen.submit { graph throws(RenderingError) in try graph.encode(table) }
         _ = try await ticket.completion()
-        let step = Self(imaging_aces(tables: .init(), rendering: rendering, inverted: inverted ? 1 : 0), tables: [ColorTable(width: width, texels: ImageGPU.texels(of: hues))])
+        let step = Self(imaging_aces(tables: .init(), rendering: rendering, inverted: inverted ? 1 : 0), tables: [ColorTable(width: width, texels: hues.rgba32FloatTexels)])
         return inverted
             ? [Self(imaging_affine(from: shading_color_gamut.rec709, to: limit, scale: white / 100)), step, Self(imaging_affine(from: shading_color_gamut.acescg, to: shading_color_gamut.rec709))]
             : [Self(imaging_affine(from: shading_color_gamut.rec709, to: shading_color_gamut.acescg)), step, Self(imaging_affine(from: limit, to: shading_color_gamut.rec709, scale: 100 / white))]

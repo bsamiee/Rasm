@@ -50,7 +50,7 @@ lint!(|tcx, shared| {
     inferred_length: Gate = Gate::language(tcx, shared.msrv, sym::generic_arg_infer),
 
     variables: OnceCell<FxHashMap<Symbol, Vec<DefId>>> = OnceCell::new(),
-    values: FxHashMap<DefId, Option<Symbol>> = FxHashMap::default(),
+    values: FxHashMap<DefId, Option<Symbol>>,
 }; RESTATED_CONSTANT: "a literal that repeats a dependency constant or the length of an array initializer");
 
 impl Pass {

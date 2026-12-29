@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
@@ -49,7 +50,7 @@ extension DrawnEffect {
         let draws = stated.isEmpty ? [.unchanged] : stated
         let limit = try draws.count > 1 ? textures.settledLimit(in: frame, into: &graph) : textures.limit
         let targets = try draws.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: textures.destination, label: "Effects.Step") } + [textures.destination]
-        _ = try zip(draws, zip([source] + targets, targets)).map { draw, ends throws(RenderingError) in
+        _ = try zip(draws, chain(CollectionOfOne(source), targets).adjacentPairs()).map { draw, ends throws(RenderingError) in
             try draw.encode(textures.with { step in (step.source, step.destination, step.limit) = (ends.0, ends.1, limit) }, in: frame, passes: draws.count, into: &graph)
         }
     }

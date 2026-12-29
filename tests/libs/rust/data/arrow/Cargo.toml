@@ -13,24 +13,24 @@ path = "arrow.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx              = { workspace = true }
-arrow               = { workspace = true }
-arrow-schema        = { workspace = true }
-bytes               = { workspace = true }
-futures             = { workspace = true }
-jiff                = { workspace = true }
-newtype-uuid        = { workspace = true }
-newtype-uuid-macros = { workspace = true }
-parquet             = { workspace = true }
-proptest            = { workspace = true }
-rasm-arrow          = { workspace = true }
-rstest              = { workspace = true }
-serde               = { workspace = true }
-serde_with          = { workspace = true }
-derive_more         = { workspace = true }
-tokio               = { workspace = true, features = ["macros", "rt"] }
-uom                 = { workspace = true }
-uuid                = { workspace = true }
+approx.workspace              = true
+arrow.workspace               = true
+arrow-schema.workspace        = true
+bytes.workspace               = true
+derive_more.workspace         = true
+futures.workspace             = true
+jiff.workspace                = true
+newtype-uuid.workspace        = true
+newtype-uuid-macros.workspace = true
+parquet.workspace             = true
+proptest.workspace            = true
+rasm-arrow.workspace          = true
+rstest.workspace              = true
+serde.workspace               = true
+serde_with.workspace          = true
+tokio                         = { workspace = true, features = ["macros", "rt"] }
+uom.workspace                 = true
+uuid.workspace                = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

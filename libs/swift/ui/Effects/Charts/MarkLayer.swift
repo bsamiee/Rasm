@@ -52,9 +52,10 @@ private struct MarkPosition: Sendable {
             let last = new ?? first
             let size = first.radius + progress * (last.radius - first.radius)
             let ink = first.opacity + progress * (last.opacity - first.opacity)
-            return shown > 0 && size > 0 && ink > 0 ? Self(
-                shares: first.shares + progress * (last.shares - first.shares), radius: size, turn: first.turn + progress * (last.turn - first.turn),
-                opacity: ink, shape: progress > 0 || old == nil ? last.shape : first.shape) : nil
+            return shown > 0 && size > 0 && ink > 0
+                ? Self(
+                    shares: first.shares + progress * (last.shares - first.shares), radius: size, turn: first.turn + progress * (last.turn - first.turn), opacity: ink,
+                    shape: progress > 0 || old == nil ? last.shape : first.shape) : nil
         }
     }
 }
@@ -76,7 +77,9 @@ extension MarkLayer {
             frame: page.geometry, page: page.placement, rows: table.rows[0], earlier: table.rows[1], lattice: binned?.lattice ?? chart_lattice(), crowding: crowding,
             outline: outline.sRGB(in: page.context), outline_width: outlineWidth, progress: earlier == nil ? 1 : progress, shapes: UInt32(shapes.count)
         ).held
-        let reading: [chart_ink_role: Pass.Plan.Resource?] = [.shapes: .array(shapes.map(\.held), accesses: []), .bins: binned.map { binned in .buffer(binned.bins) }, .atlas: atlas.map { .texture($0.texture) }]
+        let reading: [chart_ink_role: Pass.Plan.Resource?] = [
+            .shapes: .array(shapes.map(\.held), accesses: []), .bins: binned.map { binned in .buffer(binned.bins) }, .atlas: atlas.map { .texture($0.texture) }
+        ]
         let beneath: [Pass] = binned?.beneath ?? []
         return shapes.isEmpty || table.isEmpty ? beneath : beneath + [page.drawn(unsafe chart_marks_plan, record, by: table, reading: reading)]
     }
@@ -155,12 +158,13 @@ extension ChartRows {
         let (place, size, ink) = (try await reader(on: renderer), try await radius.reader(on: renderer), try await opacity.reader(on: renderer))
         let (angle, index) = (try await turn.reader(on: renderer), try await shape.reader(on: renderer))
         return { [count] row in
-            row < (count ?? 0) ? place(row).map { values, _ in
-                let at = SIMD2<Float>(values - origin)
-                let shares = SIMD2(Double(geometry.across.share(of: at.x)), Double(geometry.up.share(of: at.y)))
-                let figure = Int(exactly: max(index(row) ?? 0, 0).rounded(.towardZero)) ?? 0
-                return MarkPosition(shares: shares, radius: size(row), turn: angle(row), opacity: ink(row), shape: figure)
-            } : nil
+            row < (count ?? 0)
+                ? place(row).map { values, _ in
+                    let at = SIMD2<Float>(values - origin)
+                    let shares = SIMD2(Double(geometry.across.share(of: at.x)), Double(geometry.up.share(of: at.y)))
+                    let figure = Int(exactly: max(index(row) ?? 0, 0).rounded(.towardZero)) ?? 0
+                    return MarkPosition(shares: shares, radius: size(row), turn: angle(row), opacity: ink(row), shape: figure)
+                } : nil
         }
     }
 }

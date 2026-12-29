@@ -4,7 +4,6 @@ use core::num::TryFromIntError;
 
 use arrow::array::{AsArray as _, BooleanArray};
 use arrow::datatypes::{DataType, Fields, Schema};
-use arrow::error::ArrowError;
 use arrow_array::{RecordBatch, RecordBatchOptions};
 use arrow_schema::extension::Uuid;
 use futures::future::OptionFuture;
@@ -23,7 +22,7 @@ use parquet::errors::ParquetError;
 use parquet::file::metadata::ParquetMetaData;
 use parquet::file::page_index::column_index::ColumnIndexMetaData;
 use parquet::file::page_index::offset_index::OffsetIndexMetaData;
-use parquet::file::properties::{DEFAULT_COERCE_TYPES, WriterProperties};
+use parquet::file::properties::WriterProperties;
 use parquet::file::statistics::Statistics;
 use parquet::schema::types::SchemaDescriptor;
 use serde_arrow::{ArrayBuilder, Deserializer};
@@ -84,7 +83,7 @@ where
 }
 
 fn defaults(schema: &Schema) -> Result<(SchemaDescriptor, WriterProperties), ParquetError> {
-    let parquet = ArrowSchemaConverter::new().with_coerce_types(DEFAULT_COERCE_TYPES).convert(schema)?;
+    let parquet = ArrowSchemaConverter::new().convert(schema)?;
     let properties = parquet
         .columns()
         .iter()
@@ -114,7 +113,7 @@ where
     let empty = projection.columns(None)?;
     Deserializer::from_arrow(fields, &empty)?;
     let descriptor = builder.parquet_schema();
-    let roots = projection.positions();
+    let roots = projection.positions.iter().copied().flatten();
     let mask = match roots.clone().find(|&index| is_virtual_column(source.field(index))) {
         Some(_) => ProjectionMask::all(),
         None => ProjectionMask::roots(descriptor, roots),
@@ -148,19 +147,18 @@ where
                 Some(caller) => caller.intersection(&selection),
                 None => selection,
             };
-            let predicate = ArrowPredicateFn::new(ProjectionMask::leaves(reader.parquet_schema(), [leaf]), move |batch: RecordBatch| matching_keys(&batch, &target, &keys));
+            let requested = move |key: &[u8]| keys.binary_search_by(|wanted| wanted.as_slice().cmp(key)).is_ok();
+            let predicate = ArrowPredicateFn::new(ProjectionMask::leaves(reader.parquet_schema(), [leaf]), move |batch: RecordBatch| {
+                let column = cast(batch.column(0), &target)?;
+                Ok(BooleanArray::from_unary(column.as_fixed_size_binary(), &requested))
+            });
             let mut predicates = scan.filter.map_or_default(RowFilter::into_predicates);
             predicates.insert(0, Box::new(predicate));
             reader.with_row_groups(groups).with_row_selection(selection).with_row_filter(RowFilter::new(predicates))
         }
-        None => builder.with_row_groups(Vec::new()).with_row_selection(RowSelection::from(Vec::new())),
+        None => builder.with_row_groups(Vec::new()).with_row_selection(RowSelection::default()),
     };
     read_schema(configured, schema.fields())
-}
-
-fn matching_keys(batch: &RecordBatch, target: &DataType, keys: &[uuid::Bytes]) -> Result<BooleanArray, ArrowError> {
-    let column = cast(batch.column(0), target)?;
-    Ok(BooleanArray::from_unary(column.as_fixed_size_binary(), |key| keys.binary_search_by(|wanted| wanted.as_slice().cmp(key)).is_ok()))
 }
 
 async fn prune<R>(
@@ -210,17 +208,16 @@ fn page_selectors<'scan>(
     let locations = offsets.page_locations();
     let page_rows = locations.iter().map(|page| page.first_row_index);
     match stats {
-        ColumnIndexMetaData::FIXED_LEN_BYTE_ARRAY(stats) => match usize::try_from(stats.num_pages()) {
-            Ok(count) if count == locations.len() && page_rows.clone().next() == Some(0) && page_rows.clone().next_back().is_some_and(|end| end < rows) && page_rows.clone().is_sorted() => {
-                let ends = page_rows.chain(iter::once(rows));
-                Some(ends.tuple_windows().enumerate().map(move |(page, (start, end))| {
-                    let matches = bounded(keys, [stats.min_value(page), stats.max_value(page)]);
-                    let skip = stats.is_null_page(page) || !may_contain(matches, bloom);
-                    Ok(RowSelector { row_count: usize::try_from(end - start)?, skip })
-                }))
-            }
-            Ok(_) | Err(TryFromIntError { .. }) => None,
-        },
+        ColumnIndexMetaData::FIXED_LEN_BYTE_ARRAY(stats)
+            if usize::try_from(stats.num_pages()) == Ok(locations.len())
+                && page_rows.clone().next() == Some(0)
+                && page_rows.clone().next_back().is_some_and(|end| end < rows)
+                && page_rows.clone().is_sorted() =>
+            Some(page_rows.chain(iter::once(rows)).tuple_windows().enumerate().map(move |(page, (start, end))| {
+                let matches = bounded(keys, [stats.min_value(page), stats.max_value(page)]);
+                let skip = stats.is_null_page(page) || !may_contain(matches, bloom);
+                Ok(RowSelector { row_count: usize::try_from(end - start)?, skip })
+            })),
         _ => None,
     }
 }
@@ -233,13 +230,13 @@ fn may_contain(keys: &[uuid::Bytes], bloom: Option<&Sbbf>) -> bool {
 }
 
 fn bounded<'keys>(keys: &'keys [uuid::Bytes], bounds: [Option<&[u8]>; 2]) -> &'keys [uuid::Bytes] {
-    let [min, max] = bounds.map(|bound| bound.filter(|bytes| bytes.len() == size_of::<uuid::Bytes>()));
+    let [min, max]: [Option<&uuid::Bytes>; 2] = bounds.map(|bound| bound.and_then(<[u8]>::as_array));
     match (min, max) {
         (Some(min), Some(max)) if min > max => keys,
         _ => {
-            let start = min.map_or(0, |min| keys.partition_point(|key| key.as_slice() < min));
+            let start = min.map_or(0, |min| keys.partition_point(|key| key < min));
             let tail = &keys[start..];
-            &tail[..max.map_or(tail.len(), |max| tail.partition_point(|key| key.as_slice() <= max))]
+            &tail[..max.map_or(tail.len(), |max| tail.partition_point(|key| key <= max))]
         }
     }
 }

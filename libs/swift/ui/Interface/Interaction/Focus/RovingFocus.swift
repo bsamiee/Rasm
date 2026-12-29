@@ -19,14 +19,14 @@ public enum RovingDelta: Hashable, Sendable {
     case pageUp(Int = 5)
     case pageDown(Int = 5)
 
-    static let keys: Set<KeyEquivalent> = [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .pageUp, .pageDown]
+    static let keys = KeyEquivalent.arrows.union([.home, .end, .pageUp, .pageDown])
 
     static func movement(for key: KeyEquivalent, axes: Axis.Set, layoutDirection: LayoutDirection, pageSize: Int? = nil) -> Self? {
-        switch (key, layoutDirection) {
-        case (.upArrow, _) where axes.contains(.vertical): .up
-        case (.downArrow, _) where axes.contains(.vertical): .down
-        case (.leftArrow, .leftToRight) where axes.contains(.horizontal), (.rightArrow, .rightToLeft) where axes.contains(.horizontal): .left
-        case (.rightArrow, .leftToRight) where axes.contains(.horizontal), (.leftArrow, .rightToLeft) where axes.contains(.horizontal): .right
+        switch (key, key.edge(in: layoutDirection)) {
+        case (_, .top) where axes.contains(.vertical): .up
+        case (_, .bottom) where axes.contains(.vertical): .down
+        case (_, .leading) where axes.contains(.horizontal): .left
+        case (_, .trailing) where axes.contains(.horizontal): .right
         case (.home, _): .home
         case (.end, _): .end
         case (.pageUp, _) where axes.contains(.vertical): pageSize.map { .pageUp($0) } ?? .pageUp()
@@ -38,6 +38,7 @@ public enum RovingDelta: Hashable, Sendable {
 
 private struct RovingMoveModifier: ViewModifier {
     let axes: Axis.Set
+    let pageSize: Int?
     let perform: @MainActor (RovingDelta) -> Bool
 
     @Environment(\.isEnabled) private var isEnabled
@@ -46,7 +47,7 @@ private struct RovingMoveModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in
             let allowed = isEnabled && press.modifiers.isDisjoint(with: [.command, .control, .option])
-            let delta = allowed ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection) : nil
+            let delta = allowed ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection, pageSize: pageSize) : nil
             return delta.map(perform) == true ? .handled : .ignored
         }
     }
@@ -56,19 +57,12 @@ private struct RovingMoveModifier: ViewModifier {
 
 public enum RovingFocus: Sendable {
     private static func index(advancing index: Int, count: Int, by offset: Int, boundary: RovingBoundary) -> Int {
-        let lower = -index
-        let upper = count - index - 1
-        let displacement =
-            switch boundary {
-            case .clamp: min(max(offset, lower), upper)
-            case .wrap:
-                switch offset % count {
-                case let remainder where remainder < lower: remainder + count
-                case let remainder where remainder > upper: remainder - count
-                case let remainder: remainder
-                }
-            }
-        return index + displacement
+        switch boundary {
+        case .clamp: return index + min(max(offset, -index), count - index - 1)
+        case .wrap:
+            let remainder = Int((Int128(index) + Int128(offset)) % Int128(count))
+            return remainder < 0 ? remainder + count : remainder
+        }
     }
 
     // --- [ONE_DIMENSIONAL]
@@ -102,40 +96,31 @@ public enum RovingFocus: Sendable {
 
     public static func step2D<ID: Equatable>(in rows: [[ID]], current: ID?, delta: RovingDelta, boundary: RovingBoundary = .clamp, layoutDirection: LayoutDirection = .leftToRight) -> ID? {
         let nonEmptyRows = rows.filter { row in !row.isEmpty }
-        let position = current.flatMap { coordinates(of: $0, in: nonEmptyRows) }
         let horizontalSign = layoutDirection == .leftToRight ? 1 : -1
-        return switch (position, delta) {
-        case (_, .end): nonEmptyRows.last?.last
-        case (_, .home), (nil, _): nonEmptyRows.first?.first
-        case (let position?, .left): step(in: nonEmptyRows[position.row], current: current, offset: -horizontalSign, boundary: boundary)
-        case (let position?, .right): step(in: nonEmptyRows[position.row], current: current, offset: horizontalSign, boundary: boundary)
-        case (let position?, .up): verticalStep(in: nonEmptyRows, from: position, rowDelta: -1, boundary: boundary)
-        case (let position?, .down): verticalStep(in: nonEmptyRows, from: position, rowDelta: 1, boundary: boundary)
-        case (let position?, .pageUp(let count)): verticalStep(in: nonEmptyRows, from: position, rowDelta: -max(1, count), boundary: boundary)
-        case (let position?, .pageDown(let count)): verticalStep(in: nonEmptyRows, from: position, rowDelta: max(1, count), boundary: boundary)
+        let offset: (row: Int, column: Int)
+        switch delta {
+        case .home: return nonEmptyRows.first?.first
+        case .end: return nonEmptyRows.last?.last
+        case .left: offset = (0, -horizontalSign)
+        case .right: offset = (0, horizontalSign)
+        case .up: offset = (-1, 0)
+        case .down: offset = (1, 0)
+        case .pageUp(let count): offset = (-max(1, count), 0)
+        case .pageDown(let count): offset = (max(1, count), 0)
         }
+        let position = current.flatMap { current in nonEmptyRows.enumerated().firstNonNil { rowIndex, row in row.firstIndex(of: current).map { (row: rowIndex, column: $0) } } }
+        return position.map { origin in
+            let row = nonEmptyRows[index(advancing: origin.row, count: nonEmptyRows.count, by: offset.row, boundary: boundary)]
+            return row[index(advancing: min(origin.column, row.count - 1), count: row.count, by: offset.column, boundary: boundary)]
+        } ?? nonEmptyRows.first?.first
     }
 
-    private static func coordinates<ID: Equatable>(of target: ID, in rows: [[ID]]) -> (row: Int, column: Int)? {
-        rows.enumerated().firstNonNil { rowIndex, row in row.firstIndex(of: target).map { columnIndex in (rowIndex, columnIndex) } }
-    }
-
-    private static func verticalStep<ID>(in rows: [[ID]], from location: (row: Int, column: Int), rowDelta: Int, boundary: RovingBoundary) -> ID {
-        let row = rows[index(advancing: location.row, count: rows.count, by: rowDelta, boundary: boundary)]
-        return row[min(location.column, row.count - 1)]
-    }
-
-    public static func nearest<ID: Equatable>(from current: ID?, direction: MoveCommandDirection, in items: [(id: ID, frame: CGRect)], layoutDirection: LayoutDirection = .leftToRight) -> ID? {
+    public static func nearest<ID: Equatable>(
+        from current: ID?, direction: MoveCommandDirection, in items: [(id: ID, frame: CGRect)], layoutDirection: LayoutDirection = .leftToRight, minimumDistance: CGFloat = 0.5,
+        offAxisWeight: CGFloat = 2.5
+    ) -> ID? {
         let anchor = current.flatMap { id in items.first { item in item.id == id }?.frame }
-        let axis: CGVector? =
-            switch (direction, layoutDirection) {
-            case (.up, _): CGVector(dx: 0, dy: -1)
-            case (.down, _): CGVector(dx: 0, dy: 1)
-            case (.left, .leftToRight), (.right, .rightToLeft): CGVector(dx: -1, dy: 0)
-            case (.right, .leftToRight), (.left, .rightToLeft): CGVector(dx: 1, dy: 0)
-            @unknown default: nil
-            }
-        return switch (anchor, axis) {
+        return switch (anchor, direction.edge(in: layoutDirection)?.outwardNormal) {
         case (nil, _): items.first?.id
         case (.some, nil): nil
         case (let anchor?, let axis?):
@@ -144,9 +129,28 @@ public enum RovingFocus: Sendable {
                 let dy = item.frame.midY - anchor.midY
                 let primary = dx * axis.dx + dy * axis.dy
                 let orthogonal = abs(dx * -axis.dy + dy * axis.dx)
-                let score = primary + orthogonal * 2.5
-                return primary > 0.5 && score.isFinite ? (item.id, score) : nil
+                let score = primary + orthogonal * max(0, offAxisWeight)
+                return primary > max(0, minimumDistance) && score.isFinite ? (item.id, score) : nil
             }.min { first, second in first.score < second.score }?.id
+        }
+    }
+}
+
+extension KeyEquivalent {
+    private static let directions: [Self: MoveCommandDirection] = [.upArrow: .up, .downArrow: .down, .leftArrow: .left, .rightArrow: .right]
+    package static let arrows = Set(directions.keys)
+
+    package func edge(in layoutDirection: LayoutDirection) -> Edge? { Self.directions[self]?.edge(in: layoutDirection) }
+}
+
+extension MoveCommandDirection {
+    func edge(in layoutDirection: LayoutDirection) -> Edge? {
+        switch self {
+        case .up: .top
+        case .down: .bottom
+        case .left: Edge.leading.physical(in: layoutDirection)
+        case .right: Edge.trailing.physical(in: layoutDirection)
+        @unknown default: nil
         }
     }
 }
@@ -154,7 +158,7 @@ public enum RovingFocus: Sendable {
 extension KeyPress { public var heldModifiers: EventModifiers { modifiers.intersection([.shift, .control, .option, .command]) } }
 
 extension View {
-    public func onRovingMoveCommand(axes: Axis.Set = [.vertical, .horizontal], perform: @escaping @MainActor (RovingDelta) -> Bool) -> some View {
-        modifier(RovingMoveModifier(axes: axes, perform: perform))
+    public func onRovingMoveCommand(axes: Axis.Set = [.vertical, .horizontal], pageSize: Int? = nil, perform: @escaping @MainActor (RovingDelta) -> Bool) -> some View {
+        modifier(RovingMoveModifier(axes: axes, pageSize: pageSize, perform: perform))
     }
 }

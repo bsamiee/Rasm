@@ -1,3 +1,4 @@
+internal import Containers
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
@@ -47,9 +48,9 @@ public import SwiftUI
 }
 
 extension Population {
-    public func receding(to depth: Double, varying variation: Double = 0.85, focused share: Double = 1) -> Self {
+    public func receding(to depth: Double, varying variation: Double = 0.85, focused share: Double = 1, layers count: Int = 4) -> Self {
         let far = max(1, depth)
-        let layers = speed == 0 || variation <= 0 || far == 1 ? 1 : 4
+        let layers = speed == 0 || variation <= 0 || far == 1 ? 1 : Int(shading_scatter_settings.held(Double(max(count, 1)), at: \.layers))
         return with { population in
             (population.elements.layers, population.elements.recession) = (layers, pow(far, 1 / Double(layers)))
             (population.sprite.lens.focus, population.sprite.lens.spread) = (Float(pow(far, -share)), Float(pow(far, max(0, variation) / Double(layers))))

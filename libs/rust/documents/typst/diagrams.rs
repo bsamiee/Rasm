@@ -12,8 +12,8 @@ use typst_kit::fonts::FontStore;
 
 use self::image::SankeyLabels;
 use self::show::Session;
-use self::source::{diagnostic, identify, without_bom};
-use crate::files::Storage;
+use self::source::{diagnostic, identify};
+use crate::files::{Storage, without_bom};
 use crate::{Document, Project, TypstError};
 
 // --- [MODULES] -------------------------------------------------------------------------

@@ -22,31 +22,31 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-nonempty-collections = { workspace = true, public = true }
-thiserror            = { workspace = true }
-validated            = { workspace = true }
-derive_more          = { workspace = true }
-itertools            = { workspace = true }
-serde                = { workspace = true, public = true }
-serde_core           = { workspace = true, public = true }
-nutype               = { workspace = true }
-jiff                 = { workspace = true, public = true }
-nalgebra             = { workspace = true, public = true }
-uom                  = { workspace = true, public = true }
-geo                  = { workspace = true, public = true }
-geo-types            = { workspace = true, public = true }
-geographiclib-rs     = { workspace = true }
-proj                 = { workspace = true, public = true }
-proj-sys             = { workspace = true }
-fs-err               = { workspace = true }
-gauss-quad           = { workspace = true, public = true, optional = true }
-ndarray              = { workspace = true, public = true, optional = true }
-parry3d-f64          = { workspace = true, optional = true }
-solar-positioning    = { workspace = true, public = true, optional = true }
-rasm-proximity       = { workspace = true, public = true, optional = true }
-rayon                = { workspace = true, optional = true }
-strict-num           = { workspace = true, public = true, optional = true }
-typed_floats         = { workspace = true, public = true, optional = true }
+derive_more.workspace      = true
+fs-err.workspace           = true
+gauss-quad                 = { workspace = true, public = true, optional = true }
+geo                        = { workspace = true, public = true }
+geo-types                  = { workspace = true, public = true }
+geographiclib-rs.workspace = true
+itertools.workspace        = true
+jiff                       = { workspace = true, public = true }
+nalgebra                   = { workspace = true, public = true }
+ndarray                    = { workspace = true, public = true, optional = true }
+nonempty-collections       = { workspace = true, public = true }
+nutype.workspace           = true
+parry3d-f64                = { workspace = true, optional = true }
+proj                       = { workspace = true, public = true }
+proj-sys.workspace         = true
+rasm-proximity             = { workspace = true, public = true, optional = true }
+rayon                      = { workspace = true, optional = true }
+serde                      = { workspace = true, public = true }
+serde_core                 = { workspace = true, public = true }
+solar-positioning          = { workspace = true, public = true, optional = true }
+strict-num                 = { workspace = true, public = true, optional = true }
+thiserror.workspace        = true
+typed_floats               = { workspace = true, public = true, optional = true }
+uom                        = { workspace = true, public = true }
+validated.workspace        = true
 
 # --- [FEATURES] -------------------------------------------------------------------------
 

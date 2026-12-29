@@ -130,9 +130,11 @@ public struct FormFieldState: Equatable, Sendable {
     }
 
     private func remove(_ registration: ObjectIdentifier, from id: FieldID) {
-        let remaining = rules[id]?.filter { $0.key != registration }
-        rules[id] = remaining?.isEmpty == true ? nil : remaining
-        fields = fields.filter { $0.key != id || rules[id] != nil }
+        rules[id]?[registration] = nil
+        switch rules[id]?.isEmpty {
+        case true?, nil: (rules[id], fields[id]) = (nil, nil)
+        case false?: break
+        }
         validate()
     }
 
@@ -146,10 +148,10 @@ public struct FormFieldState: Equatable, Sendable {
     }
 
     fileprivate func update(_ id: FieldID, _ edit: (inout FormFieldState) -> Void = { _ in }) {
-        var next = fields
-        edit(&next[id, default: FormFieldState()])
-        next[id]?.rule = rules[id, default: [:]].values.reduce(.valid) { joined, validate in joined.merging(with: validate()) }
-        fields = next
+        var field = fields[id] ?? FormFieldState()
+        edit(&field)
+        field.rule = rules[id, default: [:]].values.reduce(.valid) { joined, validate in joined.merging(with: validate()) }
+        fields[id] = field
     }
 
     // --- [EVENTS]

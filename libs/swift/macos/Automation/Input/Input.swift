@@ -123,8 +123,7 @@ struct Input<Point: Hashable & Sendable>: Hashable, Sendable {
 
 extension Input<ActionStep.PointerTarget> {
     var description: String {
-        let samples: [ActionStep.Sample] = path.compactMap { target in target.point }
-        let pen = samples.contains { sample in sample.pressure != nil || sample.tilt != nil }
+        let pen = path.contains { $0.point?.usesPen == true }
         let lead = path.count > 1 ? "from" : "at"
         let (gesture, times): (String, Int) =
             switch (contact, pacing.edge) {
@@ -175,20 +174,22 @@ extension Input<ActionStep.Sample> {
         let step = span / max(paced, 1)
         let every = pacing.every ?? max(length, cadence)
         let deltas: [Duration] = (1..<pacing.count).map { _ in max(every + pacing.jitter * Double.random(in: -1...1, using: &generator), length) }
-        let starts: [Duration] = deltas.reductions(Duration.zero, +)
-        let clickStates: [Int64] = deltas.reductions(first) { (state: Int64, delta: Duration) -> Int64 in delta < interval ? state + 1 : 1 }
+        let schedule: [(start: Duration, clickState: Int64)] = deltas.reductions((start: Duration.zero, clickState: first)) { prior, delta in
+            (prior.start + delta, delta < interval ? prior.clickState + 1 : 1)
+        }
+        let lastStart = schedule.last?.start ?? .zero
         let presses: [(start: Duration, clickState: Int64, edges: Set<ActionStep.Edge>)] =
-            switch (starts.last ?? .zero) + length {
+            switch lastStart + length {
             case ...timing.replyLimit:
-                starts.indices.map { (index: Int) -> (start: Duration, clickState: Int64, edges: Set<ActionStep.Edge>) in
+                schedule.indexed().map { index, press in
                     let entered: Set<ActionStep.Edge> = index > 0 ? [.down] : []
-                    let leaving: Set<ActionStep.Edge> = index < starts.count - 1 ? [.up] : []
-                    return (starts[index], clickStates[index], edges.union(entered).union(leaving))
+                    let leaving: Set<ActionStep.Edge> = index < schedule.count - 1 ? [.up] : []
+                    return (press.start, press.clickState, edges.union(entered).union(leaving))
                 }
             case _: throw .pastReplyDeadline(timing.replyLimit)
             }
         let flags = CGEventFlags(modifiers.map(\.key.flag))
-        let stylus: ActionStep.Sample? = path.prefix(1).first { sample in sample.pressure != nil || sample.tilt != nil }
+        let stylus = path.first?.usesPen == true
         let repeatable = strokes.last.map { stroke in Modifier.byCode[stroke.code] == nil && stroke.code != Key.Special.capsLock.codes.key } == true
         let repeating: [Duration] =
             (contact.key != nil && repeatable ? keyRepeat : nil).map { held in sequence(first: held.delay) { offset in offset + held.interval }.prefix { offset in offset <= hold } } ?? []
@@ -238,10 +239,10 @@ extension Input<ActionStep.Sample> {
                         let clicked: [(CGEventField, Int64)] = [(.mouseEventClickState, press.clickState)]
                         let (integers, doubles): ([(CGEventField, Int64)], [(CGEventField, Double)]) =
                             switch (button, stylus) {
-                            case (nil, nil): (shifted, [])
-                            case (nil, .some): (InputTimeline.tabletPoint + shifted, [])
-                            case (.some, nil): (shifted + clicked, [(.mouseEventPressure, pressure)])
-                            case (.some, .some):
+                            case (nil, false): (shifted, [])
+                            case (nil, true): (InputTimeline.tabletPoint + shifted, [])
+                            case (.some, false): (shifted + clicked, [(.mouseEventPressure, pressure)])
+                            case (.some, true):
                                 (
                                     InputTimeline.tabletPoint + shifted + clicked + [(.tabletEventDeviceID, InputTimeline.tablet), (.tabletEventPointButtons, touching)],
                                     [(.mouseEventPressure, pressure), (.tabletEventPointPressure, pressure), (.tabletEventTiltX, sample.tilt?.x ?? 0), (.tabletEventTiltY, sample.tilt?.y ?? 0)]
@@ -292,7 +293,7 @@ extension Input<ActionStep.Sample> {
                 }.flatMap(\.self)
             case .modifiers: []
             }
-        let proximal: Set<ActionStep.Edge> = stylus.map { _ in edges } ?? []
+        let proximal: Set<ActionStep.Edge> = stylus ? edges : []
         let proximity = { (edge: ActionStep.Edge, at: SIMD2<Double>?, offset: Duration) throws(AutomationError) -> [InputTimeline.TimedEvent] in
             let (entering, transition): (Int64, InputTimeline.Transition) = edge == .down ? (1, .press(.pen)) : (0, .release(.pen))
             let stamps: [(CGEventField, Int64)] = [(.tabletProximityEventEnterProximity, entering)] + InputTimeline.penProximity
@@ -303,7 +304,7 @@ extension Input<ActionStep.Sample> {
         let entered = try proximity(.down, path.first?.at, .zero)
         let left = try proximity(.up, path.last?.at, generated.last?.offset ?? .zero)
         let added = Modifier.allCases.filter { modifier in modifiers.contains(modifier) && !strokes.contains { $0.code == modifier.key.code } }
-        return try bracket(added, holding: [], around: entered + generated + left, edges: edges, source: source, releasingAfter: isStationaryHover ? (starts.last ?? .zero) + hold : .zero)
+        return try bracket(added, holding: [], around: entered + generated + left, edges: edges, source: source, releasingAfter: isStationaryHover ? lastStart + hold : .zero)
     }
 
     private func bracket(

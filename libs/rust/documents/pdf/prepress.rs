@@ -14,7 +14,7 @@ use nonempty_collections::NEVec;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
 use crate::conformance::OutputIntent;
-use crate::objects::place;
+use crate::objects::{place, rectangle};
 use crate::placement::{Boundary, Fit, Imported, Placement, area, import_pages, register};
 use crate::{Document, PdfError};
 
@@ -259,10 +259,10 @@ fn write_sheet(output: &mut lopdf::Document, sheet: &Sheet<'_>, parent: ObjectId
     let mut stream = Stream::new(Dictionary::new(), Content { operations }.encode()?);
     stream.compress()?;
     let contents = output.try_add_object(stream)?;
-    let mut page = dictionary! { TYPE => Object::Name(PAGE.to_vec()), PARENT => parent, MEDIA_BOX => edges(media), RESOURCES => resources, CONTENTS => contents };
+    let mut page = dictionary! { TYPE => Object::Name(PAGE.to_vec()), PARENT => parent, MEDIA_BOX => rectangle(media), RESOURCES => resources, CONTENTS => contents };
     [(TRIM_BOX, sheet.trim), (BLEED_BOX, sheet.bleed)].into_iter().try_for_each(|(boundary, bounds)| {
         let bounds = bounds.map(|bounds| media.contains_rect(bounds).then(|| to_user(bounds)).ok_or(PdfError::Area(bounds))?).transpose()?;
-        place(&mut page, boundary, bounds.map(|bounds| Object::Array(edges(bounds))));
+        place(&mut page, boundary, bounds.map(|bounds| Object::Array(rectangle(bounds))));
         Ok::<_, PdfError>(())
     })?;
     output.try_add_object(page).map_err(PdfError::from)
@@ -291,5 +291,3 @@ fn registration(resources: &mut Dictionary, operations: &mut Vec<Operation>, str
     operations.extend(["S", "EMC", "Q"].map(|op| Operation::new(op, Vec::new())));
     Ok(())
 }
-
-fn edges(Rect { x0, y0, x1, y1 }: Rect) -> Vec<Object> { [x0, y0, x1, y1].map(Object::from).into() }

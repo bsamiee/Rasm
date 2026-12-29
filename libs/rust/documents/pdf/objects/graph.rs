@@ -26,7 +26,7 @@ impl Relocation {
     }
 
     pub(crate) fn rewrite(&self, object: &mut Object) {
-        let mut pending = SmallVec::<[_; 8]>::new();
+        let mut pending = SmallVec::<_, 8>::new();
         pending.push(object);
         iter::from_fn(|| {
             let node = pending.pop()?;
@@ -60,29 +60,33 @@ impl Relocation {
 #[stacksafe::stacksafe]
 pub(crate) fn changed(object: &Object, edit: &mut impl FnMut(&Dictionary) -> Result<Option<Dictionary>, PdfError>) -> Result<Option<Object>, PdfError> {
     let mut dictionary = |fields: &Dictionary| match edit(fields)? {
-        Some(replacement) => Ok::<_, PdfError>(Some(replacement)),
-        None => {
-            let mut replacement = None;
-            fields.iter().try_for_each(|(key, item)| {
-                changed(item, edit)?.into_iter().for_each(|value| replacement.get_or_insert_with(|| fields.clone()).set(key.as_slice(), value));
-                Ok::<_, PdfError>(())
-            })?;
-            Ok(replacement)
-        }
+        Some(replacement) => Ok(Some(replacement)),
+        None => changed_fields(fields, |item| changed(item, edit)),
     };
     match object {
         Object::Dictionary(fields) => Ok(dictionary(fields)?.map(Object::Dictionary)),
-        Object::Stream(stream) => Ok(dictionary(&stream.dict)?.map(|dict| Object::Stream(Stream { dict, ..stream.clone() }))),
-        Object::Array(items) => {
-            let mut replacement = None;
-            items.iter().enumerate().try_for_each(|(position, item)| {
-                changed(item, edit)?.into_iter().for_each(|value| replacement.get_or_insert_with(|| items.clone())[position] = value);
-                Ok::<_, PdfError>(())
-            })?;
-            Ok(replacement.map(Object::Array))
-        }
+        Object::Stream(stream) => Ok(dictionary(&stream.dict)?.map(|dict| Object::Stream(Stream { dict, content: stream.content.clone(), ..*stream }))),
+        Object::Array(items) => changed_array(items, |item| changed(item, edit)),
         _ => Ok(None),
     }
+}
+
+pub(super) fn changed_fields<E>(fields: &Dictionary, mut edit: impl FnMut(&Object) -> Result<Option<Object>, E>) -> Result<Option<Dictionary>, E> {
+    let mut replacement = None;
+    fields.iter().try_for_each(|(key, item)| {
+        edit(item)?.into_iter().for_each(|value| replacement.get_or_insert_with(|| fields.clone()).set(key.as_slice(), value));
+        Ok::<_, E>(())
+    })?;
+    Ok(replacement)
+}
+
+pub(super) fn changed_array<E>(items: &[Object], mut edit: impl FnMut(&Object) -> Result<Option<Object>, E>) -> Result<Option<Object>, E> {
+    let mut replacement = None;
+    items.iter().enumerate().try_for_each(|(position, item)| {
+        edit(item)?.into_iter().for_each(|value| replacement.get_or_insert_with(|| items.to_vec())[position] = value);
+        Ok::<_, E>(())
+    })?;
+    Ok(replacement.map(Object::Array))
 }
 
 // --- [OBJECT_IMPORTS]

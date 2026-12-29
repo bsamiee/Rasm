@@ -17,23 +17,23 @@ public struct SecondOrderDynamics: Hashable, Sendable {
     public static let smooth = Self(angularFrequency: 2 * .pi * 2.2, damping: 1, response: 0)
     public static let bouncy = Self(angularFrequency: 2 * .pi * 2.8, damping: 0.65, response: 0.5)
 
-    private static let restDistance = 0.001 / 64
-
     private let spring: Spring
     private let targetResponse: Double
+    public let restDistance: Double
 
-    public init?(frequency: Double, damping: Double, response: Double = 0) {
-        let dynamics = Self(angularFrequency: 2 * .pi * frequency, damping: damping, response: response)
+    public init?(frequency: Double, damping: Double, response: Double = 0, restDistance: Double? = nil) {
+        let dynamics = Self(angularFrequency: 2 * .pi * frequency, damping: damping, response: response, restDistance: restDistance)
         let coefficients = [dynamics.spring.stiffness, dynamics.spring.damping, dynamics.targetResponse]
         switch damping {
-        case 0... where frequency > 0 && dynamics.spring.stiffness > 0 && coefficients.allSatisfy(\.isFinite): self = dynamics
+        case 0... where frequency > 0 && dynamics.spring.stiffness > 0 && dynamics.restDistance.positiveFinite != nil && coefficients.allSatisfy(\.isFinite): self = dynamics
         default: return nil
         }
     }
 
-    private init(angularFrequency: Double, damping: Double, response: Double) {
+    private init(angularFrequency: Double, damping: Double, response: Double, restDistance: Double? = nil) {
         spring = Spring(stiffness: angularFrequency * angularFrequency, damping: 2 * angularFrequency * damping, allowOverDamping: true)
         targetResponse = response * angularFrequency * damping
+        self.restDistance = restDistance ?? 0.001 / 64
     }
 
     public func sample<Value: VectorArithmetic>(target: Value, at time: TimeInterval, from state: State<Value>) -> State<Value> {
@@ -41,10 +41,8 @@ public struct SecondOrderDynamics: Hashable, Sendable {
         case let elapsed where elapsed.isFinite && elapsed > 0:
             let launchVelocity = state.velocity + (target - state.previousTarget).scaled(by: targetResponse)
             let (position, velocity) = spring.motionSample(from: state.position, to: target, velocity: launchVelocity, at: elapsed)
-            let settled = max((target - position).magnitudeSquared, velocity.magnitudeSquared) < Self.restDistance * Self.restDistance
-            return settled
-                ? State(position: target, velocity: .zero, time: time, isAtRest: true, previousTarget: target)
-                : State(position: position, velocity: velocity, time: time, isAtRest: false, previousTarget: target)
+            let settled = max((target - position).magnitudeSquared, velocity.magnitudeSquared) < restDistance * restDistance
+            return State(position: settled ? target : position, velocity: settled ? .zero : velocity, time: time, isAtRest: settled, previousTarget: target)
         default: return state
         }
     }

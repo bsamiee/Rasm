@@ -13,20 +13,20 @@ path = "form_finding.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx               = { workspace = true }
-bounded-integer      = { workspace = true }
-itertools            = { workspace = true }
-nalgebra             = { workspace = true }
-nlopt                = { workspace = true }
-nonempty-collections = { workspace = true }
-num-dual             = { workspace = true }
-proptest             = { workspace = true }
-rasm-form-finding    = { workspace = true }
-rasm-optimization    = { workspace = true }
-rasm-stats           = { workspace = true }
-rstest               = { workspace = true }
-derive_more          = { workspace = true }
-typed_floats         = { workspace = true }
+approx.workspace               = true
+bounded-integer.workspace      = true
+derive_more.workspace          = true
+itertools.workspace            = true
+nalgebra.workspace             = true
+nlopt.workspace                = true
+nonempty-collections.workspace = true
+num-dual.workspace             = true
+proptest.workspace             = true
+rasm-form-finding.workspace    = true
+rasm-optimization.workspace    = true
+rasm-stats.workspace           = true
+rstest.workspace               = true
+typed_floats.workspace         = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

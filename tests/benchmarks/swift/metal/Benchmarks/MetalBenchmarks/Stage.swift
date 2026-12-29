@@ -1,3 +1,4 @@
+internal import CoreGraphics
 internal import Darwin
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
@@ -7,23 +8,31 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum Subject: Sendable { case photograph, cutout, gradient }
-
 struct Stage: Sendable {
+    enum Subject: Sendable { case photograph, cutout, gradient }
+
+    static let fullHD = SIMD2(1_920, 1_080)
+    private static let clipping = 0.1...100.0
+    let size: SIMD2<Int>
     let renderer: Renderer
-    let photographs: [any MTLTexture]
+    private let photographs: [2 of any MTLTexture]
     let output: any MTLTexture
 
     init(_ size: SIMD2<Int>, showing subject: Subject) async throws(any Error) {
+        self.size = size
         renderer = try Renderer.shared
         photographs = try await [renderer.photograph(of: subject, size, warm: false), renderer.photograph(of: subject, size, warm: true)]
         output = try await renderer.picture(.rgba16, size) { _ in SIMD4(repeating: .nan) }
     }
 
     var device: any MTLDevice { renderer.device }
-    var size: SIMD2<Int> { SIMD2(output.width, output.height) }
+    var canvas: CGSize { CGSize(width: size.x, height: size.y) }
+
+    static func time(at step: Int) -> Double { Double(step) / 60 }
 
     // --- [PICTURES]
+
+    func photograph(at step: Int) -> any MTLTexture { photographs[step % photographs.count] }
 
     func picture<Value>(_ texels: Texels<Value>, _ size: SIMD2<Int>? = nil, _ value: (_ place: SIMD2<Float>) -> Value) async throws(any Error) -> any MTLTexture {
         try await renderer.picture(texels, size ?? self.size, value)
@@ -40,16 +49,16 @@ struct Stage: Sendable {
 
     func vortex(turning way: Float = 1) async throws(any Error) -> any MTLTexture { try await picture(.rg16) { place in SIMD2<Float16>(way * SIMD2(0.5 - place.y, place.x - 0.5)) } }
 
-    func shear() async throws(any Error) -> any MTLTexture {
+    func shear(side: Int = 32) async throws(any Error) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor()
-        (descriptor.textureType, descriptor.pixelFormat, descriptor.width, descriptor.height, descriptor.depth) = (.type3D, .rgba16Float, 32, 32, 32)
+        (descriptor.textureType, descriptor.pixelFormat, descriptor.width, descriptor.height, descriptor.depth) = (.type3D, .rgba16Float, side, side, side)
         (descriptor.storageMode, descriptor.usage) = (.private, [.shaderRead, .shaderWrite])
         switch device.makeTexture(descriptor: descriptor) {
         case let volume?:
             let shear = Field.ramp(from: .zero, to: SIMD3(0, 1, 0)).combined(.product, with: .value(SIMD4(1, 0.2, 0.1, 1)))
             _ = try await renderer.run(Pass.fields([FieldTarget(shear, into: volume)], over: FieldBox(SIMD3(repeating: 1))).passes)
             return volume
-        case nil: throw RenderingError.unavailable(.texture(width: 32, height: 32))
+        case nil: throw RenderingError.unavailable(.texture(width: side, height: side))
         }
     }
 
@@ -63,7 +72,7 @@ struct Stage: Sendable {
     // --- [CAMERA]
 
     func camera(moved: Double = 0) throws(RenderingError) -> Camera {
-        let (near, far, focal) = (0.1, 100.0, 3.0.squareRoot())
+        let (near, far, focal) = (Self.clipping.lowerBound, Self.clipping.upperBound, 3.0.squareRoot())
         let across = focal * Double(size.y) / Double(size.x)
         let depth: SIMD2<Double> = SIMD2(far, near * far) / (near - far)
         let columns: [SIMD4<Double>] = [SIMD4(across, 0, 0, 0), SIMD4(0, focal, 0, 0), SIMD4(0, 0, depth.x, -1), SIMD4(-moved * across, 0, depth.y, 0)]
@@ -73,7 +82,11 @@ struct Stage: Sendable {
         }
     }
 
-    func depths(_ distance: (_ place: SIMD2<Float>) -> Float = Self.hills) async throws(any Error) -> any MTLTexture { try await picture(.r32) { place in (1 - 0.1 / distance(place)) / 0.999 } }
+    func depths(_ distance: (_ place: SIMD2<Float>) -> Float = Self.hills) async throws(any Error) -> any MTLTexture {
+        let near = Float(Self.clipping.lowerBound)
+        let scale = 1 - near / Float(Self.clipping.upperBound)
+        return try await picture(.r32) { place in (1 - near / distance(place)) / scale }
+    }
 
     static func normal(_ place: SIMD2<Float>) -> SIMD3<Float> {
         let turn: SIMD2<Float> = 6 * place - 3
@@ -96,7 +109,7 @@ extension Renderer {
         return kept
     }
 
-    fileprivate func photograph(of subject: Subject, _ size: SIMD2<Int>, warm isWarm: Bool) async throws(any Error) -> any MTLTexture {
+    fileprivate func photograph(of subject: Stage.Subject, _ size: SIMD2<Int>, warm isWarm: Bool) async throws(any Error) -> any MTLTexture {
         var random = SeededGenerator(seed: isWarm ? 1 : 0)
         let extent = SIMD2<Float>(size)
         return try await picture(.rgba16, size) { place in

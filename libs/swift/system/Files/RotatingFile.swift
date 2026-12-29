@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Foundation
 internal import MemberwiseInit
 internal import Synchronization
@@ -28,11 +29,9 @@ public final class RotatingFile: Sendable {
 
     public init(_ url: URL, policy: Policy = Policy()) { (self.url, self.policy) = (url, policy) }
 
-    public var urls: [URL] { stride(from: policy.backups, through: 0, by: -1).map(file) }
+    public var urls: [URL] { (0...policy.backups).reversed().map { index in index == 0 ? url : url.appendingPathExtension(String(index)) } }
 
     public var failure: FileError? { lastFailure.withLock(\.self) }
-
-    private func file(_ index: UInt) -> URL { index == 0 ? url : url.appendingPathExtension(String(index)) }
 
     // --- [WRITING]
 
@@ -107,7 +106,7 @@ public final class RotatingFile: Sendable {
     private func rotate() throws(any Error) {
         let files = urls
         try files.first?.remove()
-        try zip(files, files.dropFirst()).forEach { older, newer in _ = try FileError.ifPresent(newer) { try newer.filePath.rename(to: older.filePath) } }
+        try files.adjacentPairs().forEach { older, newer in _ = try FileError.ifPresent(newer) { try newer.filePath.rename(to: older.filePath) } }
     }
 
     private func removeExpired(_ files: ArraySlice<URL>, at now: Duration) throws(any Error) {

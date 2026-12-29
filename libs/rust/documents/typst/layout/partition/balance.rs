@@ -156,10 +156,10 @@ impl<'group> Series<'group> {
                 let (prices, ends) = (first..=last)
                     .map(|start| {
                         ((*next).max(start + 1)..=slot.end)
-                            .take_while(|&stop| slot.limit.fits(self.extent(start, stop)))
-                            .filter_map(|stop| {
+                            .map(|stop| (stop, self.extent(start, stop)))
+                            .take_while(|&(_, height)| slot.limit.fits(height))
+                            .filter_map(|(stop, height)| {
                                 let tail = suffix[stop - *next]?;
-                                let height = self.extent(start, stop);
                                 let allocation = slot.allocation(self.start + start..self.start + stop, height);
                                 let slack = Scalar::new(1.0 - height / slot.limit);
                                 Some((tail + Scalar::new(cost(&allocation)) + slack.powi(2), Reverse(stop)))

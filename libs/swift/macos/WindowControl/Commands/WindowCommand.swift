@@ -106,7 +106,7 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         case undo
         case initial
 
-        public static func half(_ edge: Direction) -> Self { .frame(by: .region(rect: WindowPlacement.gridRegion().divided(atDistance: 0.5, from: edge.rectEdge).slice)) }
+        public static func half(_ edge: Direction) -> Self { .frame(by: PlacementPreset.edgeBand(edge: edge, fraction: 0.5).action) }
     }
 
     @TaggedCodable(tag: "action") public enum Tile: Hashable, Sendable {
@@ -183,11 +183,11 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         }
     }
 
-    private static let presetTitles = Dictionary(PlacementPreset.catalog.map { entry in (entry.preset.action, entry.title) }) { first, _ in first }
+    fileprivate static let presets = Dictionary(PlacementPreset.catalog.map { entry in (entry.preset.action, entry) }) { first, _ in first }
 
     public var title: LocalizedStringResource {
         switch self {
-        case .place(.frame(let action, nil)): Self.presetTitles[action].map { title in LocalizedStringResource(stringLiteral: title) } ?? traits.title
+        case .place(.frame(let action, nil)): Self.presets[action].map { entry in LocalizedStringResource(stringLiteral: entry.title) } ?? traits.title
         case .paired(let primary, _): primary.title
         default: traits.title
         }
@@ -350,7 +350,10 @@ extension WorkspaceCommand {
 
     public var region: CGRect { WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row, columnSpan: columnSpan, rowSpan: rowSpan) }
 
-    var opposite: Self { Self(columns: columns, rows: rows, column: columns - column - columnSpan, row: rows - row - rowSpan, columnSpan: columnSpan, rowSpan: rowSpan) }
+    var opposite: Self {
+        func reflected(_ count: Int, _ index: Int, _ span: Int) -> Int { Int(clamping: Int128(count) - Int128(index) - Int128(span)) }
+        return Self(columns: columns, rows: rows, column: reflected(columns, column, columnSpan), row: reflected(rows, row, rowSpan), columnSpan: columnSpan, rowSpan: rowSpan)
+    }
 }
 
 @TaggedCodable public enum PlacementPreset: Hashable, Sendable {
@@ -370,55 +373,30 @@ extension WorkspaceCommand {
     case fill
     case scale(axis: LayoutAxis, factor: Double)
 
-    public static let leftHalf: Self = .grid(cell: GridCell(columns: 2, rows: 1, column: 0))
-    public static let rightHalf: Self = .grid(cell: GridCell(columns: 2, rows: 1, column: 1))
-    public static let topHalf: Self = .grid(cell: GridCell(columns: 1, rows: 2, row: 0))
-    public static let bottomHalf: Self = .grid(cell: GridCell(columns: 1, rows: 2, row: 1))
-    public static let centerHalf: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 1, columnSpan: 2))
-    public static let verticalCenterHalf: Self = .grid(cell: GridCell(columns: 1, rows: 4, row: 1, rowSpan: 2))
-    public static let topLeft: Self = .grid(cell: GridCell(columns: 2, rows: 2, column: 0, row: 0))
-    public static let topRight: Self = .grid(cell: GridCell(columns: 2, rows: 2, column: 1, row: 0))
-    public static let bottomLeft: Self = .grid(cell: GridCell(columns: 2, rows: 2, column: 0, row: 1))
-    public static let bottomRight: Self = .grid(cell: GridCell(columns: 2, rows: 2, column: 1, row: 1))
-    public static let leftThird: Self = .grid(cell: GridCell(columns: 3, rows: 1, column: 0))
-    public static let centerThird: Self = .grid(cell: GridCell(columns: 3, rows: 1, column: 1))
-    public static let rightThird: Self = .grid(cell: GridCell(columns: 3, rows: 1, column: 2))
-    public static let leftTwoThirds: Self = .grid(cell: GridCell(columns: 3, rows: 1, column: 0, columnSpan: 2))
-    public static let centerTwoThirds: Self = .grid(cell: GridCell(columns: 6, rows: 1, column: 1, columnSpan: 4))
-    public static let rightTwoThirds: Self = .grid(cell: GridCell(columns: 3, rows: 1, column: 1, columnSpan: 2))
-    public static let topThird: Self = .grid(cell: GridCell(columns: 1, rows: 3, row: 0))
-    public static let middleThird: Self = .grid(cell: GridCell(columns: 1, rows: 3, row: 1))
-    public static let bottomThird: Self = .grid(cell: GridCell(columns: 1, rows: 3, row: 2))
-    public static let topTwoThirds: Self = .grid(cell: GridCell(columns: 1, rows: 3, row: 0, rowSpan: 2))
-    public static let bottomTwoThirds: Self = .grid(cell: GridCell(columns: 1, rows: 3, row: 1, rowSpan: 2))
-    public static let firstFourth: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 0))
-    public static let secondFourth: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 1))
-    public static let thirdFourth: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 2))
-    public static let lastFourth: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 3))
-    public static let leftThreeFourths: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 0, columnSpan: 3))
-    public static let centerThreeFourths: Self = .grid(cell: GridCell(columns: 8, rows: 1, column: 1, columnSpan: 6))
-    public static let rightThreeFourths: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 1, columnSpan: 3))
-    public static let almostMaximize: Self = .inset(margin: 0.05)
-    public static let maximizeWidth: Self = .maximizeAxis(axis: .horizontal)
-    public static let maximizeHeight: Self = .maximizeAxis(axis: .vertical)
-    public static let rightSidebar: Self = .edgeBand(edge: .right, fraction: 0.22)
-    public static let center: Self = .anchor(anchor: .center)
-    public static let macOSCenter: Self = .anchor(anchor: .macOSCenter)
-    public static let doubleWidth: Self = .scale(axis: .horizontal, factor: 2)
-    public static let doubleHeight: Self = .scale(axis: .vertical, factor: 2)
-    public static let halveWidth: Self = .scale(axis: .horizontal, factor: 0.5)
-    public static let halveHeight: Self = .scale(axis: .vertical, factor: 0.5)
-
     public static let catalog: [CatalogEntry] = {
         func entry(_ id: String, _ preset: Self, title: String? = nil) -> CatalogEntry { CatalogEntry(id: id, title: title ?? id.replacingOccurrences(of: "-", with: " ").capitalized, preset: preset) }
-        func matrix(rows: [String], columns: [String], suffix: String, columnSpan: Int = 1) -> [CatalogEntry] {
-            let totalColumns = columns.count + columnSpan - 1
+        func matrix(rows: [String], columns: [String], suffix: String? = nil, columnSpan: Int = 1) -> [CatalogEntry] {
+            let total = columns.count + columnSpan - 1
             return product(rows.indexed(), columns.indexed()).map { row, column in
-                entry("\(row.element)-\(column.element)-\(suffix)", .grid(cell: GridCell(columns: totalColumns, rows: rows.count, column: column.index, row: row.index, columnSpan: columnSpan)))
+                let id = [row.element, column.element, suffix].compacted().joined(separator: "-")
+                let cell = GridCell(columns: total, rows: rows.count, column: column.index, row: row.index, columnSpan: columnSpan)
+                return entry(id, .grid(cell: cell), title: suffix == nil ? "\(row.element) \(column.element) quarter".capitalized : nil)
             }
         }
-        func strips(_ names: [String], suffix: String) -> [CatalogEntry] {
-            names.indexed().map { index, name in entry("\(name)-\(suffix)", .grid(cell: GridCell(columns: names.count, rows: 1, column: index))) }
+        func bands(_ names: [String], _ suffix: String, along axis: LayoutAxis = .horizontal, parts: Int? = nil, span: Int = 1) -> [CatalogEntry] {
+            let count = parts ?? names.count
+            let intervals = max(1, names.count - 1)
+            return names.indexed().map { index, name in
+                let start = index * (count - span)
+                let scale = start.isMultiple(of: intervals) ? 1 : intervals
+                let origin = start * scale / intervals
+                let cell =
+                    switch axis {
+                    case .horizontal: GridCell(columns: count * scale, rows: 1, column: origin, columnSpan: span * scale)
+                    case .vertical: GridCell(columns: 1, rows: count * scale, row: origin, rowSpan: span * scale)
+                    }
+                return entry("\(name)-\(suffix)", .grid(cell: cell))
+            }
         }
         let twoRows = ["top", "bottom"]
         let threeRows = ["top", "middle", "bottom"]
@@ -426,44 +404,45 @@ extension WorkspaceCommand {
         let twoCols = ["left", "right"]
         let threeCols = ["left", "center", "right"]
         let fourCols = ["left", "center-left", "center-right", "right"]
-        return [
-            entry("left-half", .leftHalf), entry("right-half", .rightHalf), entry("top-half", .topHalf), entry("bottom-half", .bottomHalf), entry("center-half", .centerHalf),
-            entry("vertical-center-half", .verticalCenterHalf), entry("top-left", .topLeft, title: "Top Left Quarter"), entry("top-right", .topRight, title: "Top Right Quarter"),
-            entry("bottom-left", .bottomLeft, title: "Bottom Left Quarter"), entry("bottom-right", .bottomRight, title: "Bottom Right Quarter"), entry("left-third", .leftThird),
-            entry("center-third", .centerThird), entry("right-third", .rightThird), entry("left-two-thirds", .leftTwoThirds), entry("center-two-thirds", .centerTwoThirds),
-            entry("right-two-thirds", .rightTwoThirds), entry("top-third", .topThird), entry("middle-third", .middleThird), entry("bottom-third", .bottomThird), entry("top-two-thirds", .topTwoThirds),
-            entry("bottom-two-thirds", .bottomTwoThirds), entry("first-fourth", .firstFourth), entry("second-fourth", .secondFourth), entry("third-fourth", .thirdFourth),
-            entry("last-fourth", .lastFourth), entry("left-three-fourths", .leftThreeFourths), entry("center-three-fourths", .centerThreeFourths), entry("right-three-fourths", .rightThreeFourths)
-        ] + matrix(rows: twoRows, columns: twoCols, suffix: "third", columnSpan: 2) + matrix(rows: twoRows, columns: threeCols, suffix: "sixth")
-            + matrix(rows: twoRows, columns: fourCols, suffix: "eighth") + matrix(rows: threeRows, columns: threeCols, suffix: "ninth") + matrix(rows: threeRows, columns: fourCols, suffix: "twelfth")
-            + matrix(rows: fourRows, columns: fourCols, suffix: "sixteenth") + strips(["first", "second", "third", "fourth", "fifth", "last"], suffix: "vertical-sixth")
-            + strips(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "last"], suffix: "vertical-eighth") + [
-                entry("maximize", .maximize), entry("almost-maximize", .almostMaximize), entry("maximize-width", .maximizeWidth), entry("maximize-height", .maximizeHeight),
-                entry("right-sidebar", .rightSidebar), entry("center", .center), entry("macos-center", .macOSCenter, title: "macOS Center"), entry("reasonable-size", .reasonableSize),
-                entry("fill", .fill, title: "Fill Empty Space"), entry("double-width", .doubleWidth), entry("double-height", .doubleHeight), entry("halve-width", .halveWidth),
-                entry("halve-height", .halveHeight)
+        let halves =
+            bands(twoCols, "half") + bands(twoRows, "half", along: .vertical) + [
+                entry("center-half", .grid(cell: GridCell(columns: 4, rows: 1, column: 1, columnSpan: 2))),
+                entry("vertical-center-half", .grid(cell: GridCell(columns: 1, rows: 4, row: 1, rowSpan: 2)))
             ]
+        let thirds =
+            bands(threeCols, "third") + bands(threeCols, "two-thirds", span: 2) + bands(threeRows, "third", along: .vertical) + bands(twoRows, "two-thirds", along: .vertical, parts: 3, span: 2)
+        let fourths = bands(["first", "second", "third", "last"], "fourth") + bands(threeCols, "three-fourths", parts: 4, span: 3)
+        let tiles =
+            matrix(rows: twoRows, columns: twoCols, suffix: "third", columnSpan: 2) + matrix(rows: twoRows, columns: threeCols, suffix: "sixth")
+            + matrix(rows: twoRows, columns: fourCols, suffix: "eighth") + matrix(rows: threeRows, columns: threeCols, suffix: "ninth") + matrix(rows: threeRows, columns: fourCols, suffix: "twelfth")
+            + matrix(rows: fourRows, columns: fourCols, suffix: "sixteenth")
+        let strips =
+            bands(["first", "second", "third", "fourth", "fifth", "last"], "vertical-sixth") + bands(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "last"], "vertical-eighth")
+        return halves + matrix(rows: twoRows, columns: twoCols) + thirds + fourths + tiles + strips + [
+            entry("maximize", .maximize), entry("almost-maximize", .inset(margin: 0.05)), entry("maximize-width", .maximizeAxis(axis: .horizontal)),
+            entry("maximize-height", .maximizeAxis(axis: .vertical)), entry("right-sidebar", .edgeBand(edge: .right, fraction: 0.22)), entry("center", .anchor(anchor: .center)),
+            entry("macos-center", .anchor(anchor: .macOSCenter), title: "macOS Center"), entry("reasonable-size", .reasonableSize), entry("fill", .fill, title: "Fill Empty Space"),
+            entry("double-width", .scale(axis: .horizontal, factor: 2)), entry("double-height", .scale(axis: .vertical, factor: 2)), entry("halve-width", .scale(axis: .horizontal, factor: 0.5)),
+            entry("halve-height", .scale(axis: .vertical, factor: 0.5))
+        ]
     }()
 
     public var command: WindowCommand { .place(.frame(by: action)) }
 
     public var action: WindowAction {
         switch self {
-        case .grid(let cell): .region(rect: cell.region)
-        case .maximize: .region(rect: WindowPlacement.gridRegion())
-        case .inset(let margin): .region(rect: Self.insetRegion(margin: margin))
-        case .maximizeAxis(let axis): .maximizeAxis(axis: axis)
-        case .edgeBand(let edge, let fraction): .region(rect: WindowPlacement.gridRegion().divided(atDistance: min(max(fraction, 0), 1), from: edge.rectEdge).slice)
-        case .anchor(let anchor): .custom(placement: CustomPlacement(position: .anchor(anchor: anchor)))
-        case .reasonableSize: .reasonableSize()
-        case .fill: .fill(avoiding: [])
-        case .scale(let axis, let factor): .scale(axes: [axis], factor: factor)
+        case .grid(let cell): return .region(rect: cell.region)
+        case .maximize: return .region(rect: WindowPlacement.gridRegion())
+        case .inset(let margin):
+            let inset = min(max(margin, 0), 0.45)
+            return .region(rect: WindowPlacement.gridRegion().insetBy(dx: inset, dy: inset))
+        case .maximizeAxis(let axis): return .maximizeAxis(axis: axis)
+        case .edgeBand(let edge, let fraction): return .region(rect: WindowPlacement.gridRegion().divided(atDistance: min(max(fraction, 0), 1), from: edge.rectEdge).slice)
+        case .anchor(let anchor): return .custom(placement: CustomPlacement(position: .anchor(anchor: anchor)))
+        case .reasonableSize: return .reasonableSize()
+        case .fill: return .fill(avoiding: [])
+        case .scale(let axis, let factor): return .scale(axes: [axis], factor: factor)
         }
-    }
-
-    private static func insetRegion(margin: Double) -> CGRect {
-        let clamped = min(max(margin, 0), 0.45)
-        return CGRect(x: clamped, y: clamped, width: 1 - 2 * clamped, height: 1 - 2 * clamped)
     }
 }
 
@@ -565,7 +544,12 @@ public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
 extension WindowAction {
     fileprivate var opposite: Self? {
         switch self {
-        case .region(let rect): .region(rect: rect.reflected)
+        case .region(let rect) where rect.midX == 0.5 && rect.midY == 0.5: self
+        case .region(let rect):
+            switch WindowCommand.presets[self]?.preset {
+            case .grid(let cell): .region(rect: cell.opposite.region)
+            default: .region(rect: CGRect(x: 1 - rect.maxX, y: 1 - rect.maxY, width: rect.width, height: rect.height))
+            }
         case .move(let delta): .move(delta: CGVector(dx: -delta.dx, dy: -delta.dy))
         case .resize(let edges, let delta, let threshold): .resize(edges: edges, delta: CGVector(dx: -delta.dx, dy: -delta.dy), pinThreshold: threshold)
         case .adjustSize(let axis, let delta, let threshold): .adjustSize(axis: axis, delta: -delta, pinThreshold: threshold)
@@ -589,13 +573,5 @@ extension CustomPlacement.Anchor {
     fileprivate var opposite: Self? {
         let reflected = CGPoint(x: 1 - unit.x, y: 1 - unit.y)
         return Self.allCases.first { anchor in anchor != self && anchor.unit == reflected }
-    }
-}
-
-extension CGRect { fileprivate var reflected: Self { Self(x: (1 - maxX).nearestFraction, y: (1 - maxY).nearestFraction, width: width, height: height) } }
-
-extension CGFloat {
-    fileprivate var nearestFraction: Self {
-        (1...64).lazy.map { (denominator: Int) -> Self in (self * Self(denominator)).rounded() / Self(denominator) }.first { (fraction: Self) -> Bool in abs(fraction - self) <= 2 * .ulpOfOne } ?? self
     }
 }

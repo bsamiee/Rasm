@@ -128,21 +128,16 @@ pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options
 pub fn evaluate<T>(polynomial: &Polynomial, sites: &DMatrix<T>) -> Result<DMatrix<T>, NEVec<EstimationError>>
 where T: DualNum<Primitive = f64> {
     let Polynomial { exponents, coefficients } = polynomial;
-    let refusals = iter::once(Input::Coefficients.expects(exponents.ncols(), coefficients.nrows()))
-        .chain(finite(coefficients.iter(), |entry| {
-            let (term, response) = coefficients.vector_to_matrix_index(entry);
-            AnalysisError::Value { index: vec![term, response] }
-        }))
-        .map(|result| result.map_err(EstimationError::from));
+    let refusals = iter::once(Input::Coefficients.expects(exponents.ncols(), coefficients.nrows())).chain(finite(coefficients.iter(), |entry| {
+        let (term, response) = coefficients.vector_to_matrix_index(entry);
+        AnalysisError::Value { index: vec![term, response] }
+    }));
     terms(exponents, sites, refusals).map(|terms| (&terms * coefficients.map(T::from)).transpose())
 }
 
 pub fn predict<T>(polynomial: &Polynomial, uncertainty: &Uncertainty, sites: &DMatrix<T>, weights: Option<&[StrictlyPositiveFinite]>) -> Result<Prediction<T>, NEVec<EstimationError>>
 where T: DualNum<Primitive = f64> {
-    let parameters = polynomial.exponents.ncols();
-    let refusals =
-        iter::once((uncertainty.parameters.len() == parameters).ok_or(AnalysisError::Shape { input: Input::Coefficients, expected: parameters, found: uncertainty.parameters.len() }.into()))
-            .chain(uncertainty.refused(sites.ncols(), weights));
+    let refusals = iter::once(Input::Coefficients.expects(polynomial.exponents.ncols(), uncertainty.parameters.len())).chain(uncertainty.refused(sites.ncols(), weights));
     let terms = terms(&polynomial.exponents, sites, refusals)?;
     let weighted = &terms * uncertainty.covariance.map(T::from);
     Ok(Prediction {
@@ -153,12 +148,9 @@ where T: DualNum<Primitive = f64> {
     })
 }
 
-fn terms<T>(exponents: &DMatrix<u8>, sites: &DMatrix<T>, refusals: impl IntoIterator<Item = Result<(), EstimationError>>) -> Result<DMatrix<T>, NEVec<EstimationError>>
+fn terms<T>(exponents: &DMatrix<u8>, sites: &DMatrix<T>, refusals: impl IntoIterator<Item = Result<(), AnalysisError>>) -> Result<DMatrix<T>, NEVec<EstimationError>>
 where T: DualNum<Primitive = f64> {
-    iter::once((sites.nrows() == exponents.nrows()).ok_or(AnalysisError::Shape { input: Input::Sites, expected: exponents.nrows(), found: sites.nrows() }.into()))
-        .chain(refusals)
-        .collect::<Validated<(), _>>()
-        .ok()?;
+    iter::once(Input::Sites.expects(exponents.nrows(), sites.nrows())).chain(refusals).map(|result| result.map_err(EstimationError::from)).collect::<Validated<(), _>>().ok()?;
     let terms = design(exponents, &sites.as_view()).map_err(EstimationError::from)?;
     refused_slopes(&terms).collect::<Validated<(), _>>().ok()?;
     Ok(terms)

@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
 
-use super::{ROWS, SEED, chunks};
+use super::{CHUNK, ROWS, SEED};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ pub(super) trait Reading: Record + PartialEq + Serialize + DeserializeOwned + 's
 
     fn verified<'reading>(count: u32, readings: impl Iterator<Item = &'reading Self>, fact: &'static str) -> Result<u64, Refused> {
         let mut hash = Xxh3::new();
-        let equal = readings.inspect(|reading| reading.hash(&mut hash)).zip_longest(Self::readings(count)).all(|pair| pair.both().is_some_and(|(actual, expected)| actual == &expected));
+        let equal = readings.inspect(|reading| reading.hash(&mut hash)).eq_by(Self::readings(count), |actual, expected| *actual == expected);
         Refused::unless(equal, fact).map(|()| hash.digest())
     }
 
@@ -137,16 +137,14 @@ where R: Reading {
         ROWS,
         |count| R::label("batch-decode", count),
         |count| {
-            let schema = R::schema();
-            let mut columns = chunks(R::readings(count)).map(|chunk| R::columns(&chunk)).peekable();
+            let logical = R::schema();
+            let chunks = R::readings(count).chunks(CHUNK);
+            let mut columns = chunks.into_iter().map(|chunk| R::columns(&chunk.collect_vec())).peekable();
             let physical = columns.peek().map(|first| {
-                let fields = schema.fields().iter().zip(first).map(|(field, array)| field.as_ref().clone().with_data_type(array.data_type().clone()));
+                let fields = logical.fields().iter().zip(first).map(|(field, array)| field.as_ref().clone().with_data_type(array.data_type().clone()));
                 Arc::new(Schema::new(fields.collect::<Fields>()))
             });
-            let batches = match physical {
-                Some(physical) => columns.map(|arrays| must(RecordBatch::try_new(physical.clone(), Vec::from(arrays)))).collect(),
-                None => Vec::new(),
-            };
+            let batches = physical.map_or_else(Vec::new, |schema| columns.map(|arrays| must(RecordBatch::try_new(schema.clone(), Vec::from(arrays)))).collect());
             (batches, count)
         },
         |_| (),

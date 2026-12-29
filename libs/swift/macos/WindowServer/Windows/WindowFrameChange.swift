@@ -1,6 +1,7 @@
 public import AccessibilityControl
 package import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
+internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 public import Desktop
@@ -80,35 +81,18 @@ extension ServerConnection {
             (
                 id,
                 Result { () throws(WindowServerError) -> FrameWriteRequest in
-                    switch try listed.get()[id: id] {
-                    case let current?:
-                        switch request(current) {
-                        case let change? where current.isOwned(by: change.pid, connection: change.ownerConnection): return try change.validated()
-                        default: throw .absent
-                        }
-                    case nil: throw .absent
+                    let current = try listed.get()[id: id]
+                    return switch current.flatMap(request) {
+                    case let change? where current?.isOwned(by: change.pid, connection: change.ownerConnection) == true: try change.validated()
+                    default: throw .absent
                     }
                 }
             )
         }
-        let errors = decisions.compactMap { id, result -> (CGWindowID, FrameWriteOutcome)? in
-            switch result {
-            case .failure(let error): (id, .failure(error))
-            case .success: nil
-            }
-        }
+        let errors = decisions.compactMap { id, result in result[case: \.failure].map { (id, FrameWriteOutcome.failure($0)) } }
         let refused = FrameWriteReport(outcomes: Dictionary(uniqueKeysWithValues: errors))
-        let accepted = decisions.compactMap { _, result -> FrameWriteRequest? in
-            switch result {
-            case .success(let request): request
-            case .failure: nil
-            }
-        }
-        let frames: [CGWindowID: CGRect] =
-            switch listed {
-            case .success(let windows): Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.bounds) })
-            case .failure: [:]
-            }
+        let accepted = decisions.compactMap { _, result in result[case: \.success] }
+        let frames = Dictionary(uniqueKeysWithValues: (listed[case: \.success] ?? []).map { ($0.id, $0.bounds) })
         return await frameWriter.write(accepted, from: frames, motion: motion, policy: policy, displays: displays, clock: clock, refused: refused, onSettled: onSettled)
     }
 

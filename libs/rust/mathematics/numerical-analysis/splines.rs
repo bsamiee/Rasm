@@ -7,15 +7,14 @@ use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrixView, DVector};
 use ndarray::{Array1, Array2, ArrayD, ArrayRef1, ArrayRef2, ArrayView, ArrayView1, ArrayView2, ArrayViewD, Axis, Dimension, IxDyn, Slice, Zip, concatenate};
 use nonempty_collections::{NESlice, NEVec};
-use rasm_stats::Bounds;
 use strict_num::NormalizedF64;
-use typed_floats::as_const;
 use validated::Validated;
 
 use crate::Observations;
-use crate::errors::{AnalysisError, Input, Placement, RootSource, finite, joined, refused_sites};
+use crate::errors::{AnalysisError, Input, Placement, finite, joined, refused_sites};
 use crate::observations::refused_weights;
-use crate::roots::{SearchControl, minimum, real};
+use crate::regression::cross_validation;
+use crate::roots::{SearchControl, real};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -93,7 +92,7 @@ impl Spline {
             let rows = izip!(widths, &secants, slopes.array_windows(), lane.iter())
                 .map(|(&width, &secant, &[start, last], &value)| [((start - secant) + (last - secant)) / width / width, 2.0_f64.mul_add(secant - start, secant - last) / width, start, value])
                 .collect::<Vec<_>>();
-            (0..4).flat_map(|block| rows.iter().map(move |row| row[block])).collect()
+            (0..rows[0].len()).flat_map(|block| rows.iter().map(move |row| row[block])).collect()
         };
         let fitted_value = |constants: &ArrayRef2<f64>, endpoint: &ArrayRef2<f64>, row, point: usize| match point.checked_sub(constants.ncols()) {
             Some(boundary) => endpoint[(row, boundary)],
@@ -119,10 +118,8 @@ impl Spline {
             };
             let reach = -f64::EPSILON.ln();
             let bracket = RangeInclusive { start: -reach, last: reach };
-            let interval = Bounds::try_new(bracket).map_err(|source| AnalysisError::Root { bracket, source: RootSource::Bounds(source) })?;
             let smoothing = |exponent: f64| (1.0 + exponent.exp()).recip();
-            let tolerance = as_const!(StrictlyPositiveFinite, f64::from(almost::F32_TOLERANCE));
-            let (exponent, _) = minimum(|exponent| scored(smoothing(exponent)).map(|(_, score, _)| score), interval, tolerance, hooks)?;
+            let exponent = cross_validation(bracket, hooks, |exponent| scored(smoothing(exponent)).map(|(_, score, _)| score))?;
             let (fit, _, freedom) = scored(smoothing(exponent))?;
             let spline = fit.spline().ok_or(AnalysisError::Underdetermined { found: points, needed: 2 })?;
             Ok((spline.coeffs().slice_axis(Axis(0), Slice::from(points..)).to_owned(), fit.smooth(), freedom))
@@ -160,11 +157,14 @@ impl Spline {
         let rotation = IxDyn(&iter::once(last).chain(0..last).collect::<Vec<_>>());
         let (coefficients, mut axes) = axes.into_iter().rev().try_fold((values.to_owned(), Vec::with_capacity(last + 1)), |(current, mut fitted), axis| -> Result<_, AnalysisError> {
             let (sites, weights, current) = match axis.period {
-                Some(period) => (
-                    [-period, 0.0, period].into_iter().cartesian_product(axis.sites.iter()).map(|(offset, site)| site + offset).collect::<Box<[_]>>(),
-                    axis.weights.map(|weights| iter::repeat_n(weights, 3).flatten().copied().collect::<Array1<_>>()),
-                    concatenate(Axis(last), &[current.view(), current.view(), current.view()])?,
-                ),
+                Some(period) => {
+                    let offsets = [-period, 0.0, period];
+                    (
+                        offsets.into_iter().cartesian_product(axis.sites.iter()).map(|(offset, site)| site + offset).collect::<Box<[_]>>(),
+                        axis.weights.map(|weights| iter::repeat_n(weights, offsets.len()).flatten().copied().collect::<Array1<_>>()),
+                        concatenate(Axis(last), &offsets.map(|_| current.view()))?,
+                    )
+                }
                 None => (axis.sites.iter().copied().collect::<Box<[_]>>(), axis.weights.map(|weights| weights.to_owned()), current),
             };
             let outer = &current.shape()[..last];

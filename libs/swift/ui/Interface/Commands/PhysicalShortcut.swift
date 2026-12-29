@@ -78,6 +78,7 @@ struct PhysicalKeys: Equatable, Sendable {
 
     var keyCodes: Set<UInt16> { Set(pressed.values) }
     var modifiers: NSEvent.ModifierFlags { lastModifiers ?? [] }
+    var shortcut: PhysicalShortcut? { PhysicalShortcut(keyCodes: keyCodes, modifiers: modifiers) }
 
     static var heldModifiers: NSEvent.ModifierFlags {
         let base = PhysicalShortcut.normalizedModifiers(NSEvent.modifierFlags).subtracting(.function)

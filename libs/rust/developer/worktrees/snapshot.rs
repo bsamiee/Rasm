@@ -7,8 +7,9 @@ use gix::{Commit, Repository};
 use gix_actor::SignatureRef;
 use gix_hash::ObjectId;
 use gix_path::env;
+use gix_ref::Category;
 
-use crate::command::{git, run};
+use crate::command::run;
 use crate::{GitError, Worktree};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -58,7 +59,7 @@ fn capture_index(worktree: &Worktree, base: &Commit<'_>) -> Result<(ObjectId, Ve
     let scratch = tempfile::tempdir_in(repo.git_dir()).map_err(GitError::io("creating a private Git index directory"))?;
     let index = scratch.path().join("index");
     copy_index(repo, &worktree.index, &index)?;
-    let with_index = |args: &[&str]| run(git(worktree, &["--no-optional-locks", "-c", "core.splitIndex=false"]).env("GIT_INDEX_FILE", &index).args(args));
+    let with_index = |args: &[&str]| run(worktree.git(&["--no-optional-locks", "-c", "core.splitIndex=false"]).env("GIT_INDEX_FILE", &index).args(args));
     let added = with_index(&["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z", &base.id.to_string(), "--"])?;
     with_index(&["add", "-A"])?;
     Ok((ObjectId::from_hex(with_index(&["write-tree"])?.trim())?, added))
@@ -97,5 +98,6 @@ fn record(worktree: &Worktree, base: &Commit<'_>, namespace: &str, tree: ObjectI
     let email = format!("{namespace}@localhost");
     let author = SignatureRef { name: namespace.into(), email: email.as_str().into(), time: base.committer()?.time };
     let commit = base.repo().new_commit_as(author, author, format!("{namespace} snapshot\n"), tree, [base.id])?.id;
-    run(&mut git(worktree, &["update-ref", "--no-deref", &format!("refs/worktree/{namespace}/wip"), &commit.to_string()])).map(|_| commit)
+    let reference = format!("{}{namespace}/wip", Category::WorktreePrivate.prefix());
+    run(&mut worktree.git(&["update-ref", "--no-deref", &reference, &commit.to_string()])).map(|_| commit)
 }

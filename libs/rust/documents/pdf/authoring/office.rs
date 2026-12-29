@@ -21,7 +21,7 @@ use crate::{Document, PdfError, Subject};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn text(typesetter: &mut Typesetter, lettering: &Lettering, options: &Options, source: DocumentIR) -> Result<Document, PdfError> {
+pub fn text(typesetter: &mut Typesetter, lettering: &Lettering, options: &Options, source: DocumentIR, [orphans, widows]: [usize; 2]) -> Result<Document, PdfError> {
     let unit = PositiveLength::try_new(Length::new::<point_computer>(1.0))?;
     let points = |twips| f64::from(twips) / f64::from(Twip::PER_PT);
     let mut pages = Vec::new();
@@ -52,7 +52,7 @@ pub fn text(typesetter: &mut Typesetter, lettering: &Lettering, options: &Option
 
         groups.into_iter().try_for_each(|(_, group)| {
             let blocks = group.map(|(_, element)| element).filter(|element| !matches!(element, ir::Element::PageBreak | ir::Element::Image(_) | ir::Element::Endnote(_)));
-            let sheets = transcribe(typesetter, lettering, &regions, pages.len(), blocks)?;
+            let sheets = transcribe(typesetter, lettering, &regions, pages.len(), blocks, [orphans, widows])?;
             pages.extend(sheets.into_iter().map(|elements| Page { size, unit, layers: vec![Layer { name: name.clone(), elements, .. }], .. }));
             Ok::<_, PdfError>(())
         })
@@ -60,7 +60,14 @@ pub fn text(typesetter: &mut Typesetter, lettering: &Lettering, options: &Option
     author(NEVec::try_from_vec(pages).ok_or(PdfError::NoVisiblePages)?, options)
 }
 
-fn transcribe(typesetter: &mut Typesetter, lettering: &Lettering, regions: &Regions, first: usize, elements: impl Iterator<Item = ir::Element>) -> Result<Vec<Vec<Element>>, PdfError> {
+fn transcribe(
+    typesetter: &mut Typesetter,
+    lettering: &Lettering,
+    regions: &Regions,
+    first: usize,
+    elements: impl Iterator<Item = ir::Element>,
+    line_limits: [usize; 2],
+) -> Result<Vec<Vec<Element>>, PdfError> {
     let (frames, flow): (Vec<_>, Vec<_>) = elements.partition_map(|element| match &element {
         ir::Element::TextBox(ir::TextBox { x_emu: Some(left), y_emu: Some(top), .. }) => Either::Left((Point::new(Emu(*left).to_pt(), Emu(*top).to_pt()), element)),
         ir::Element::Heading(ir::Heading { frame_position: Some(frame), .. }) | ir::Element::Paragraph(ir::Paragraph { frame_position: Some(frame), .. }) =>
@@ -109,7 +116,7 @@ fn transcribe(typesetter: &mut Typesetter, lettering: &Lettering, regions: &Regi
         "" => vec![Vec::new()],
         _ => {
             let locate = failure(body.content.clone());
-            paginate(regions, paragraph(typesetter, body, [1, 1]).map_err(locate)?)?
+            paginate(regions, paragraph(typesetter, body, line_limits).map_err(locate)?)?
         }
     };
 

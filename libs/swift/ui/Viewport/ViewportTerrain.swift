@@ -1,3 +1,4 @@
+internal import Containers
 public import Effects
 internal import Imaging
 internal import MemberwiseInit
@@ -67,9 +68,7 @@ extension TerrainLines {
         let joints = results?[viewport_hachure_role.joints]?.buffer?.rows(of: vector_joint.self) ?? []
         let paths = results?[viewport_hachure_role.paths]?.buffer?.rows(of: vector_ribbon_path.self) ?? []
         return paths.prefix(starts.count).filter { $0.joint_count > 1 }.map { path in
-            let points = joints[Int(path.first_joint)..<Int(path.first_joint + path.joint_count)].map { joint in
-                VectorLine.Point(SIMD2(joint.position.x, joint.position.y), width: joint.width)
-            }
+            let points = joints[Int(path.first_joint)..<Int(path.first_joint + path.joint_count)].map { joint in VectorLine.Point(SIMD2(joint.position.x, joint.position.y), width: joint.width) }
             return VectorLine(points, stroke: pen.stroke, color: pen.color)
         }
     }
@@ -91,12 +90,13 @@ extension ViewportSurfaces {
         switch pose.flatMap({ pose in Camera(pose, aspect: span.x / span.y) }) {
         case nil: throw .unmet(.parameters)
         case let camera?:
-            let planes = try [MTLPixelFormat.rgba32Float, .rgba16Float].map { format throws(RenderingError) in try Self.plane(format, SIMD2(width, height), label: "Viewport.Terrain", graph: &graph) }
+            let positions = try Self.plane(.rgba32Float, SIMD2(width, height), label: "Viewport.Terrain", graph: &graph)
+            let normals = try Self.plane(.rgba16Float, SIMD2(width, height), label: "Viewport.Terrain", graph: &graph)
             let ground = viewport_terrain(
                 camera: try camera.view(width: width, height: height), plane: ViewportPlane.ground.record(from: camera.origin), cell: SIMD2<Float>(cell), rise: rise, steps: 1,
                 identity: viewport_identity())
             let (columns, rows) = (UInt32(heights.width), UInt32(heights.height))
-            let writing: [viewport_terrain_role: Pass.Plan.Resource] = [.positions: .texture(planes[0]), .normals: .texture(planes[1])]
+            let writing: [viewport_terrain_role: Pass.Plan.Resource] = [.positions: .texture(positions), .normals: .texture(normals)]
             try graph.encode(
                 Pass.Plan(size: SIMD2(width, height), reading: [viewport_terrain_role.heights: .texture(heights, version: version)], writing: writing, library: Self.library) {
                     request, storage, size, refusal in
@@ -104,7 +104,7 @@ extension ViewportSurfaces {
                         unsafe viewport_terrain_plan(view, request, storage, size, refusal)
                     }
                 })
-            self.init(points: .positions(planes[0]), normals: planes[1], camera: camera, pixel: pixel)
+            self.init(points: .positions(positions), normals: normals, camera: camera, pixel: pixel)
         }
     }
 

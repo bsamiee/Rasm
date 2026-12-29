@@ -7,9 +7,9 @@ use lopdf::{Dictionary, Object, ObjectId, Stream, decode_text_string, text_strin
 use nonempty_collections::NEVec;
 
 use super::{Intent, Sheet};
-use crate::conformance::{OutputIntent, output_intents};
+use crate::conformance::OutputIntent;
 use crate::objects::graph::import;
-use crate::objects::{entry, page_id, resolved, streams};
+use crate::objects::{entry, listed, page_id, resolved, streams};
 use crate::{Document, PdfError, measurement};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,7 +42,11 @@ impl Intents {
 
     fn declared(&mut self, output: &mut lopdf::Document, document: &Document, index: usize) -> Result<Option<ObjectId>, PdfError> {
         let structure = document.structure()?;
-        let intents = output_intents(structure, page_id(document.page(index)?)?)?;
+        let page = structure.get_dictionary(page_id(document.page(index)?)?)?;
+        let intents = match listed(structure, page, OUTPUT_INTENTS)? {
+            Some(items @ [_, ..]) => items,
+            None | Some([]) => listed(structure, structure.catalog()?, OUTPUT_INTENTS)?.unwrap_or_default(),
+        };
         let source = Source::Declared(ptr::from_ref(intents));
         match (intents, self.cached.get(&source)) {
             ([], _) => Ok(None),

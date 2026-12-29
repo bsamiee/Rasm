@@ -62,12 +62,10 @@ internal import SimulationLayout
         }
     }
 
-    private func plan(
-        of step: SimulationStep, on stream: Pass.Plan.Stream, over grid: SimulationSpace.Grid, reading supplied: [simulation_shallow_role: Pass.Plan.Resource?] = [:]
-    ) -> Pass.Plan {
+    private func plan(of step: SimulationStep, on stream: Pass.Plan.Stream, over grid: SimulationSpace.Grid, reading supplied: [simulation_shallow_role: Pass.Plan.Resource?] = [:]) -> Pass.Plan {
         let water = simulation_shallow_water(
-            depth: depth, friction: friction, tension: tension, viscosity: viscosity, dispersion: dispersion, seepage: seepage, evaporation: evaporation,
-            wind: .init(x: wind.x, y: wind.y), cycles: cycles)
+            depth: depth, friction: friction, tension: tension, viscosity: viscosity, dispersion: dispersion, seepage: seepage, evaporation: evaporation, wind: .init(x: wind.x, y: wind.y),
+            cycles: cycles)
         let record = simulation_shallow_step(domain: grid.domain, cells: grid.counts, water: water, interval: Float(step.seconds))
         return Pass.Plan(unsafe simulation_shallow_plan, record, reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
     }

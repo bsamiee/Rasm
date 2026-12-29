@@ -42,12 +42,10 @@ pub(crate) struct Spec {
 
 impl Spec {
     #[must_use]
-    pub(crate) fn new(config: &Config) -> Option<Self> { Self::with_env(config, []) }
-
-    pub(crate) fn with_env(config: &Config, variables: impl IntoIterator<Item = (String, String)>) -> Option<Self> {
+    pub(crate) fn new(config: &Config, variables: impl IntoIterator<Item = (String, String)>) -> Option<Self> {
         let Config { run, setup, ensure, service, .. } = config;
         let variables = variables.into_iter().collect::<Vec<_>>();
-        (!setup.is_empty() || !ensure.is_empty() || !service.is_empty() || !run.env.is_empty() || !variables.is_empty()).then(|| {
+        (config.has_preparation() || !service.is_empty() || !run.env.is_empty() || !variables.is_empty()).then(|| {
             let fingerprint = step_fingerprint(config);
             let [setup, ensure] = [setup, ensure].map(|steps| steps.iter().map(|step| (fingerprint(step), step)).collect_vec());
             let text = json!({
@@ -91,7 +89,7 @@ impl Host<'_> {
             }
         };
         let script = format!("mkdir -p {REMOTE_STATE_DIR}/bin && {script} && mv {path}.$$ {path}");
-        let step = format!("uploading {path} to {}", self.target.alias());
+        let step = format!("uploading {path} to {}", self.target.alias);
         let sent = transport::run(self.target, &script, Stdio::piped(), &input, &step, Duration::from_mins(2)).map_err(|error| self.explain_timeout(error.into()))?;
         Ok(sent.status.success().ok_or_else(|| TransferError::Ssh { step, status: sent.status, stderr: text(&sent.stderr) })?)
     }
@@ -141,7 +139,7 @@ fn signed(sandbox: Option<&SandboxClient>, bytes: u64) -> Option<&SandboxClient>
         bytes
             > match minimum {
                 Some(Ok(threshold)) => threshold,
-                Some(Err(core::num::ParseIntError { .. })) | None => 512 * 1024,
+                Some(Err(core::num::ParseIntError { .. })) | None => 512 * bytesize::KIB,
             }
     })
 }

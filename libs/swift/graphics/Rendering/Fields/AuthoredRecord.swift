@@ -1,3 +1,4 @@
+public import Containers
 internal import Encoding
 public import Foundation
 package import ParametersLayout
@@ -41,7 +42,7 @@ public struct AuthoredRecord: Equatable, Sendable {
             case following(Following, lanes: Int, scalar: parameter_scalar)
         }
 
-        package struct Row: Equatable, Sendable {
+        package struct Row: Hashable, Sendable {
             package let list: Int
             package let index: Int
         }

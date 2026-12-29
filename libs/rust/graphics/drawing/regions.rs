@@ -6,7 +6,7 @@ use i_overlay::float::clip::FloatClip as _;
 use i_overlay::i_shape::flat::float::FloatFlatContoursBuffer;
 use i_overlay::i_shape::source::float::resource::ShapeResource;
 use i_overlay::string::clip::ClipRule;
-use kurbo::{Join, PathEl, PathSeg, Point, Rect, Shape, Stroke, StrokeOpts, flatten, stroke};
+use kurbo::{Join, ParamCurve as _, PathEl, PathSeg, Point, Rect, Shape, Stroke, StrokeOpts, flatten, stroke};
 use linesweeper::topology::{BinaryWindingNumber, Contour, OneOfTwo, Topology};
 use linesweeper::{BinaryOp, Error, FillRule};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
@@ -79,21 +79,12 @@ impl Shape for Region {
             [Contour { outer: false, .. }] | [] | [_, _, ..] => None,
         }?;
         let bounds = path.bounding_box();
-        let sides = [
-            Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y0),
-            Rect::new(bounds.x1, bounds.y0, bounds.x1, bounds.y1),
-            Rect::new(bounds.x0, bounds.y1, bounds.x1, bounds.y1),
-            Rect::new(bounds.x0, bounds.y0, bounds.x0, bounds.y1),
-        ];
-
-        let direction = |p0: Point, p1: Point| {
-            let span = Rect::from_points(p0, p1);
-            iter::zip(&sides, [p1.x > p0.x, p1.y > p0.y, p1.x < p0.x, p1.y < p0.y]).find_map(|(side, forward)| side.contains_rect(span).then_some(forward))
-        };
         let (_, corners) = path.segments().try_fold((None, 0_usize), |(winding, corners), segment| match segment {
             PathSeg::Line(kurbo::Line { p0, p1 }) if p0 == p1 => Some((winding, corners)),
             PathSeg::Line(kurbo::Line { p0, p1 }) => {
-                let next = direction(p0, p1)?;
+                let span = Rect::from_points(p0, p1);
+                let side = bounds.path_segments(0.0).find(|side| side.bounding_box().contains_rect(span))?;
+                let next = (p0 == span.origin()) == (side.start() == side.bounding_box().origin());
                 winding.is_none_or(|held| held == next).then_some((Some(next), corners + usize::from(p0 == bounds.origin())))
             }
             PathSeg::Quad(_) | PathSeg::Cubic(_) => None,

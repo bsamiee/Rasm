@@ -6,7 +6,7 @@ use std::error::Report;
 use std::sync::Arc;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
-use futures::future::{OptionFuture, join};
+use futures::future::{BoxFuture, OptionFuture, join};
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
@@ -172,7 +172,7 @@ impl Relay {
         let callbacks = OptionFuture::from(callbacks.map(async |mut queued| {
             stream::poll_fn(|task| queued.poll_recv(task)).take_until(finished.cancelled()).for_each_concurrent(None, |callback: Callback| callback.reply(&context.peer, &finished)).await;
         }));
-        Box::pin(join(progress.relay(&context, served), callbacks)).await.0
+        Box::pin(join(progress.relay(&context, Duration::from_secs(1), served), callbacks)).await.0
     }
 
     async fn exchange(
@@ -271,7 +271,7 @@ impl Relay {
         });
     }
 
-    pub(super) fn follow(&self, requested: SubscriptionFilter) -> impl Future<Output = ()> + Send + 'static + use<> {
+    pub(super) fn follow(&self, requested: SubscriptionFilter) -> BoxFuture<'static, ()> {
         Box::pin(
             stream::unfold((self.state.subscribe(), self.notifier.clone(), requested), async |(mut state, notifier, filter)| {
                 let generation = state.wait_for(|held| held.route.active().is_some_and(|generation| generation.available())).await.ok()?.route.active()?.clone();
@@ -319,7 +319,9 @@ impl Service<RoleServer> for Relay {
 }
 
 impl Publisher for Relay {
-    fn subscribe(&self, uri: &str) -> Result<impl Future<Output = ()> + Send + 'static, McpError> { Ok(self.follow(SubscriptionFilter::builder().resource_subscription(uri).build())) }
+    fn notifications(&self) -> broadcast::Receiver<ServerNotification> { self.notifier.subscribe() }
+
+    fn subscribe(&self, uri: &str) -> Result<BoxFuture<'static, ()>, McpError> { Ok(self.follow(SubscriptionFilter::builder().resource_subscription(uri).build())) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

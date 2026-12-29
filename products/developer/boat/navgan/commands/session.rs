@@ -36,9 +36,9 @@ impl<'context> Connection<'context> {
     pub(super) fn open(pool: &'context Pool<'context>, want: Want, lease: Lease) -> Result<Self, AppError> {
         let opened = system::now_ms();
         let taken = pool.acquire(&want, Some(&lease))?;
-        let start = taken.member.start.as_ref().filter(|start| start.at + start.starting_ms + start.connecting_ms >= opened).cloned();
+        let start = taken.member.start.as_ref().filter(|start| start.connected_at() >= opened).cloned();
         let (sender, stopped) = watch::channel(None);
-        let polling = serve::monitor(pool, taken.target.alias(), taken.member.role, sender);
+        let polling = serve::monitor(pool, taken.target.alias.as_str(), taken.member.role, sender);
         let held = DropGuard::new(Self { pool, want, lease, taken, stopped, polling, start }, |connection| connection.finish(|_| {}));
         let Taken { member, target, .. } = &held.taken;
         let orphans = lease::cancel_orphaned_runs(&pool.store, member, &pool.host(target, member, None))?;
@@ -49,12 +49,11 @@ impl<'context> Connection<'context> {
     pub(super) fn again(&mut self) -> Result<(), AppError> {
         self.taken.renewed();
         let open = |want| Self::open(self.pool, want, self.lease.clone());
-        let next = match open(Want::Named(self.taken.target.alias().to_owned())) {
+        let next = match open(Want::Named(self.taken.target.alias.clone())) {
             Err(error) if let Failure::Pool(PoolError::NoMember { .. } | PoolError::Ended(_)) = error.cause.as_ref() => open(self.want.clone()),
             attempt => attempt,
         }?;
-        self.taken =
-            Taken { acquired: self.taken.acquired, warm: self.taken.warm, waited: self.taken.waited + next.taken.waited, connected: self.taken.connected + next.taken.connected, ..next.taken };
+        self.taken = Taken { acquired: self.taken.acquired, warm: self.taken.warm, ..next.taken };
         self.start = next.start.or(self.start.take());
         self.stopped = next.stopped;
         self.polling = next.polling;
@@ -72,7 +71,7 @@ impl<'context> Connection<'context> {
             change(member);
             member.last_used_at = system::now_ms();
         };
-        lease::finish(self.pool, self.taken.target.alias(), changed).unwrap_or_else(|error| output::note(format_args!("warning: could not release the lease: {error}")));
+        lease::finish(self.pool, self.taken.target.alias.as_str(), changed).unwrap_or_else(|error| output::note(format_args!("warning: could not release the lease: {error}")));
     }
 }
 
@@ -89,7 +88,7 @@ pub(super) fn with_session<T>(
     let connection = Connection::open(pool, want, Lease::new(LeaseKind::Session, &label).beside_others())?;
     let outcome = crate::signals::install().map(|interrupts| {
         let config = &pool.project.config;
-        let spec = (!config.setup.is_empty()).then(|| Spec::new(config)).flatten();
+        let spec = (!config.setup.is_empty()).then(|| Spec::new(config, [])).flatten();
         let finished = spec.as_ref().map(|spec| set_up(&connection, &label, spec)).transpose().and_then(|_| work(&connection, &interrupts));
         (interrupts, finished)
     });

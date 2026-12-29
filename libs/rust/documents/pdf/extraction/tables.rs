@@ -2,16 +2,16 @@ use core::cell::LazyCell;
 use core::ops::Range;
 use core::ptr;
 
+use hayro_interpret::RectExt as _;
 use itertools::{Either, Itertools as _};
-use kurbo::{Affine, Point, Rect};
+use kurbo::{Affine, Point, Rect, Vec2};
 use pdf_oxide::document::ReadingOrder;
-use pdf_oxide::geometry;
 use pdf_oxide::structure::{CellScope, Table, TableCell, TableDetectionConfig, TaggedCellInfo};
 use rstar::primitives::GeomWithData;
 use rstar::{AABB, RTree};
 
 use super::read_pages;
-use super::text::{Reader, Text, coalesced, corners, intersects};
+use super::text::{Reader, Text, coalesced, corners, intersects, rectangle};
 use crate::{Document, PageError, PdfError, frame};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -110,15 +110,10 @@ where I: IntoIterator<Item = usize> {
             .into_group_map();
 
         let (raw, size) = frame(page);
-        let media = page.media_box();
-        let sheet = raw.transform_rect_bbox(Rect::new(media.x0, media.y0, media.x1, media.y1));
+        let media = page.media_box().to_kurbo();
+        let sheet = raw.transform_rect_bbox(media);
         let scale = raw.determinant().abs().sqrt();
-        let rotated = Affine::translate((sheet.x0, sheet.y1)) * Affine::scale_non_uniform(scale, -scale) * Affine::translate((-media.x0, -media.y0));
-        let project = |bounds: geometry::Rect, applied: bool| {
-            let transform = [raw, rotated][usize::from(applied)];
-            let rect = Rect::from_origin_size((f64::from(bounds.x), f64::from(bounds.y)), (f64::from(bounds.width), f64::from(bounds.height)));
-            transform.transform_rect_bbox(rect)
-        };
+        let rotated = Affine::scale_non_uniform(scale, -scale).pre_translate(-media.origin().to_vec2()).then_translate(Vec2::new(sheet.x0, sheet.y1));
 
         let glyphs = LazyCell::new(|| RTree::bulk_load(text.centers().map(|(point, bytes)| GeomWithData::new([point.x, point.y], bytes)).collect()));
         let mut marked = |id: &u32| {
@@ -134,7 +129,8 @@ where I: IntoIterator<Item = usize> {
         let cells = tables.iter().enumerate().flat_map(|(table, source)| placements(source).map(move |cell| (table, cell)));
         let locations = cells
             .map(|(table, (row, slot, column, cell, applied))| {
-                let area = cell.bbox.map(|rect| project(rect, applied)).filter(|area| area.is_finite() && !area.is_zero_area());
+                let transform = if applied { rotated } else { raw };
+                let area = cell.bbox.map(|rect| transform.transform_rect_bbox(rectangle(rect))).filter(|area| area.is_finite() && !area.is_zero_area());
                 let ranges = match &tables[table].tagged {
                     Some(_) => cell.mcids.iter().filter_map(&mut marked).flatten().cloned().collect::<Vec<_>>(),
                     None if cell.text.is_empty() => Vec::new(),
@@ -163,8 +159,14 @@ where I: IntoIterator<Item = usize> {
 }
 
 fn placements(table: &Table) -> impl Iterator<Item = (usize, usize, usize, &TableCell, bool)> {
-    let turned = table.rows.iter().flat_map(|row| &row.cells).flat_map(|cell| &cell.spans).counts_by(|span| span.page_rotation_applied != 0);
-    let rotated = turned.get(&true) > turned.get(&false);
+    let spans = table.rows.iter().flat_map(|row| &row.cells).flat_map(|cell| &cell.spans);
+    let rotated = spans
+        .map(|span| match span.page_rotation_applied {
+            0 => -1_isize,
+            _ => 1,
+        })
+        .sum::<isize>()
+        > 0;
     let cells = table.rows.iter().enumerate().flat_map(|(row, data)| data.cells.iter().enumerate().map(move |(slot, cell)| (row, slot, cell)));
     cells.scan((Vec::<usize>::new(), 0), move |(occupied, next), (row, slot, cell)| {
         let start = match slot {

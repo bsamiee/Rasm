@@ -27,11 +27,13 @@ public import SwiftUI
     public var fade: EdgeInsets = EdgeInsets()
     public var blending: NSVisualEffectView.BlendingMode = .behindWindow
 
-    private static let maskSamples = 128
+    public var maskSamples: Int = 128
+    public var minimumCaptureScale: Double = 0.125
+    public var sampledBlurRadius: Double = 4
 
     fileprivate var fades: Bool { fade != EdgeInsets() }
 
-    var captureScale: Double { blurRadius > 8 ? max(0.125, 4 / blurRadius) : 1 }
+    var captureScale: Double { sampledBlurRadius > 0 && blurRadius > 2 * sampledBlurRadius ? min(1, max(minimumCaptureScale, sampledBlurRadius / blurRadius)) : 1 }
 
     var stages: [Stage] {
         let amount = ca_filter_input_amount()
@@ -44,20 +46,27 @@ public import SwiftUI
 
     func mask(in size: CGSize, isMirrored: Bool = false) -> CGImage? {
         let (left, right) = isMirrored ? (fade.trailing, fade.leading) : (fade.leading, fade.trailing)
-        let columns = Self.strengths(over: size.width, near: left, far: right)
-        let rows = Self.strengths(over: size.height, near: fade.top, far: fade.bottom)
-        let line = { (row: Double) -> [UInt8] in columns.flatMap { column in [UInt8](repeating: UInt8((row * column * 255).rounded()), count: 4) } }
-        return CGDataProvider(data: Data(rows.flatMap(line)) as CFData).flatMap { provider in
+        let columns = strengths(over: size.width, near: left, far: right)
+        let rows = strengths(over: size.height, near: fade.top, far: fade.bottom)
+        let components = SIMD4<UInt8>.scalarCount
+        let pixels = product(rows, columns).lazy.map { row, column -> Repeated<UInt8> in
+            let intensity: Double = row * column * Double(UInt8.max)
+            return repeatElement(UInt8(intensity.rounded()), count: components)
+        }
+        let bytes = Data(pixels.joined())
+        return CGDataProvider(data: bytes as CFData).flatMap { provider in
             unsafe CGImage(
-                width: columns.count, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: columns.count * 4, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+                width: columns.count, height: rows.count, bitsPerComponent: UInt8.bitWidth, bitsPerPixel: UInt8.bitWidth * components, bytesPerRow: columns.count * components,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true,
+                intent: .defaultIntent)
         }
     }
 
-    private static func strengths(over length: Double, near: Double, far: Double) -> [Double] {
+    private func strengths(over length: Double, near: Double, far: Double) -> [Double] {
         let rise = { (distance: Double, fade: Double) -> Double in fade > 0 ? min(1, distance / fade) : 1 }
-        return (0..<maskSamples).map { sample in
-            let place = Double(sample) / Double(maskSamples - 1) * length
+        let last = max(2, maskSamples) - 1
+        return (0...last).map { sample in
+            let place = Double(sample) / Double(last) * length
             let strength = rise(place, near) * rise(length - place, far)
             return strength * strength * strength
         }

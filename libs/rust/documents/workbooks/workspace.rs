@@ -1,3 +1,4 @@
+use core::fmt;
 use core::future::ready;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -14,13 +15,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::formulas::{Compiled, Evaluation};
-use crate::{Field, FieldId, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId};
+use crate::{Field, FieldId, FieldKind, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
 mod calculation;
 mod edits;
-mod outputs;
 mod relations;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,6 +29,23 @@ mod relations;
 pub enum Content<'record> {
     Value(&'record LiteralValue),
     Links(&'record [RecordId]),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Output<'schema> {
+    pub mut(self) field: &'schema Field,
+    pub mut(self) kind: &'schema FieldKind,
+    pub mut(self) depth: usize,
+}
+
+impl Output<'_> {
+    fn render(self, value: &LiteralValue, separator: &str) -> impl fmt::Display {
+        fmt::from_fn(move |formatter| match value {
+            LiteralValue::Array(rows) => fmt::Display::fmt(&rows.iter().flatten().map(|item| self.render(item, separator)).format(separator), formatter),
+            LiteralValue::Text(id) => formatter.write_str(self.kind.choices().and_then(|choices| choices.get(id)).unwrap_or(id)),
+            _ => fmt::Display::fmt(value, formatter),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +126,8 @@ impl Workspace {
 
     pub fn field(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> { self.schema.field(sheet, field) }
 
+    pub(super) fn sheet_of(&self, field: FieldId) -> Result<SheetId, ModelError> { self.schema.owner(field) }
+
     pub(super) fn scalar(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> { self.schema.scalar(sheet, field) }
 
     // --- [RECORDS]
@@ -120,7 +139,7 @@ impl Workspace {
     pub fn record(&self, id: RecordId) -> Result<&Record, ModelError> { self.state.record(id).ok_or(ModelError::MissingRecord(id)) }
 
     pub fn find(&self, field: FieldId, value: LiteralValue) -> Result<Option<RecordId>, ModelError> {
-        let definition = self.schema.definition(field)?;
+        let definition = self.field(self.sheet_of(field)?, field)?;
         definition.unique.then_some(()).ok_or(ModelError::Field { field, reason: crate::FieldViolation::NotUnique })?;
         let key = definition.kind.normalized(value).ok_or(ModelError::Field { field, reason: crate::FieldViolation::Definition })?;
         Ok(self.state.keys.get(&field).and_then(|keys| keys.get(&key)).and_then(OrdSet::get_min).copied())
@@ -155,7 +174,7 @@ impl Workspace {
         let row = self.record(record)?;
         let output = self.output(row.sheet, field)?;
         match self.state.content_from((record, row), (field, output.field)) {
-            Content::Value(value) => Ok(output.render(value, separator)),
+            Content::Value(value) => Ok(output.render(value, separator).to_string()),
             Content::Links(ids) => {
                 let (sheet, _) = output.kind.link().ok_or(ModelError::Field { field, reason: crate::FieldViolation::ExpectedLink })?;
                 match self.sheet(sheet)?.primary {
@@ -190,7 +209,7 @@ impl Workspace {
             .dependencies()
             .next()
             .map(|first| {
-                let sheet = *self.schema.fields.get(&first).ok_or(ModelError::Field { field: first, reason: crate::FieldViolation::Missing })?;
+                let sheet = self.sheet_of(first)?;
                 formula.dependencies().try_for_each(|field| self.scalar(sheet, field).map(drop))?;
                 Ok::<_, ModelError>(sheet)
             })
@@ -261,9 +280,9 @@ impl Workspace {
     {
         let mut matched = Vec::new();
         let changes = self.try_edit(|draft| {
-            let definition = draft.before.schema.definition(field)?;
+            let sheet = draft.before.sheet_of(field)?;
+            let definition = draft.before.field(sheet, field)?;
             definition.unique.ok_or(ModelError::Field { field, reason: crate::FieldViolation::NotUnique })?;
-            let sheet = draft.before.schema.fields[&field];
             let mut seen = IndexSet::new();
             rows.into_iter().enumerate().try_for_each(|(row, values)| {
                 let mut values = edits::distinct(values?)?;
@@ -340,4 +359,3 @@ impl TryFrom<Snapshot> for Workspace {
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 pub use edits::Edit;
-pub use outputs::Output;

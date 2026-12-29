@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Containers
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
@@ -21,12 +22,12 @@ internal import simd
         fileprivate func frame(_ shown: imaging_film_frame, on stage: imaging_film_stage_kind) -> imaging_film_frame {
             var frame = shown
             frame.stage = stage
-            frame.index = switch self {
-            case .every(let frames) where frames > 1:
-                Int32(clamping: Int(shown.index) - (Int(shown.index % frames) + Int(frames)) % Int(frames))
-            case .every: shown.index
-            case .at(let held): held
-            }
+            frame.index =
+                switch self {
+                case .every(let frames) where frames > 1: Int32(clamping: Int(shown.index) - (Int(shown.index % frames) + Int(frames)) % Int(frames))
+                case .every: shown.index
+                case .at(let held): held
+                }
             return frame
         }
     }
@@ -139,8 +140,8 @@ internal import simd
         let moves = members.contains { member in Self.gateMembers.contains(member.part.offset) }
         let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x + abs(splice.x)), frame.bounds.width), height: min(CGFloat(reach.y + abs(splice.y)), frame.bounds.height))
         return EffectDraw(
-            record, members: members, payload: lists.compactMap(\.self).reduce(RecordRows(), +), colors: exposed.map { leak in leak.tint.displayP3(in: frame.context) },
-            reach: farthest, spread: .zero, time: sceneTime(at: time))
+            record, members: members, payload: lists.compactMap(\.self).reduce(RecordRows(), +), colors: exposed.map { leak in leak.tint.displayP3(in: frame.context) }, reach: farthest, spread: .zero,
+            time: sceneTime(at: time))
     }
 }
 

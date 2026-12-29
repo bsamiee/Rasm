@@ -34,7 +34,9 @@ public enum InterfaceCondition: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    public func wait(for condition: InterfaceCondition, on reference: ElementReference, within deadline: Duration, clock: some Clock<Duration> = SuspendingClock()) async throws(AutomationError) {
+    public func wait(
+        for condition: InterfaceCondition, on reference: ElementReference, within deadline: Duration, pollingEvery interval: Duration? = nil, clock: some Clock<Duration> = SuspendingClock()
+    ) async throws(AutomationError) {
         try requireOpen()
         let target = try scopedElement(reference)
         let client = accessibility
@@ -49,7 +51,8 @@ extension ApplicationSession {
         let process = instance.process
         let notifications = condition.notifications
         let expires = clock.now.advanced(by: deadline)
-        let polling = AsyncTimerSequence(interval: max(.milliseconds(10), min(timeout, deadline / 4)), clock: clock).map { _ in () }
+        let cadence = interval ?? max(.milliseconds(10), min(timeout, deadline / 4))
+        let polling = AsyncTimerSequence(interval: max(clock.minimumResolution, cadence), clock: clock).map { _ in () }
         let host =
             switch condition {
             case .focused where target.receiver != process: notices(of: .focusedUIElementChanged)

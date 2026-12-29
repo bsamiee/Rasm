@@ -36,13 +36,13 @@ public struct LogEntry: Encodable, Sendable {
         case error
         case fault
 
-        fileprivate var codes: (level: OSLogEntryLog.Level, type: OSLogType, messageType: String, streamed: String) {
+        fileprivate var codes: (level: OSLogEntryLog.Level, type: OSLogType, messageType: String) {
             switch self {
-            case .debug: (.debug, .debug, "Debug", "debug")
-            case .info: (.info, .info, "Info", "info")
-            case .notice: (.notice, .default, "Default", "default")
-            case .error: (.error, .error, "Error", "default")
-            case .fault: (.fault, .fault, "Fault", "default")
+            case .debug: (.debug, .debug, "Debug")
+            case .info: (.info, .info, "Info")
+            case .notice: (.notice, .default, "Default")
+            case .error: (.error, .error, "Error")
+            case .fault: (.fault, .fault, "Fault")
             }
         }
     }
@@ -134,7 +134,8 @@ extension LogEntry.Source {
 
     private static func code(around executable: URL, subsystem: (String) -> NSPredicate) -> [NSPredicate] {
         let folders = sequence(first: executable) { url in url.pathComponents.count > 1 ? url.deletingLastPathComponent() : nil }
-        let bundle = folders.lazy.compactMap(Bundle.init(url:)).first { bundle in bundle.executableURL?.resolvingSymlinksInPath() == executable.resolvingSymlinksInPath() }
+        let resolved = executable.resolvingSymlinksInPath()
+        let bundle = folders.lazy.compactMap(Bundle.init(url:)).first { bundle in bundle.executableURL?.resolvingSymlinksInPath() == resolved }
         let root = (bundle?.bundleURL ?? executable).path(percentEncoded: false)
         let sender = NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root, root.hasSuffix("/") ? root : root + "/")
         return [sender] + [bundle?.bundleIdentifier].compacted().map(subsystem)
@@ -183,7 +184,8 @@ extension LogEntry {
         _ limit: Int, since earliest: Date, before end: Date? = nil, until latest: Date, over span: Duration, _ read: (Date, Date?) throws(any Error) -> Page
     ) throws(any Error) -> [Self] {
         try Task.checkCancellation()
-        let start = max(earliest, (end ?? latest).addingTimeInterval(-max(1, span / .seconds(1))))
+        let span = max(.seconds(1), span)
+        let start = max(earliest, (end ?? latest).addingTimeInterval(-(span / .seconds(1))))
         let found = Array(try read(start, end).suffix(limit).reversed())
         try Task.checkCancellation()
         return found.count == limit || start == earliest ? found : try found + newest(limit - found.count, since: earliest, before: start, until: latest, over: span * 2, read)
@@ -250,8 +252,8 @@ extension LogEntry.Update {
 extension LogEntry.Filter {
     var streamedLevel: String {
         switch self {
-        case .notable: LogEntry.Level.debug.codes.streamed
-        case .matching(let levels, _): (levels.contains(.debug) ? LogEntry.Level.debug : levels.contains(.info) ? .info : .notice).codes.streamed
+        case .notable: LogEntry.Level.debug.rawValue
+        case .matching(let levels, _): [LogEntry.Level.debug, .info].first(where: levels.contains)?.rawValue ?? "default"
         }
     }
 }

@@ -24,6 +24,7 @@ public import Observation
         let line: LogLine<ID>
 
         var id: ID { line.id }
+        var isError: Bool { line.level == .error }
     }
 
     struct Selection: Equatable {
@@ -54,12 +55,12 @@ public import Observation
     private let blockSize: Int
     @ObservationIgnored private var received = 0
 
-    public init(capacity: Int = 100_000) {
+    public init(capacity: Int = 100_000, blockSize: Int? = nil) {
         self.capacity = max(1, capacity)
-        blockSize = min(256, max(1, capacity / 4))
+        self.blockSize = max(1, min(capacity, blockSize ?? min(256, capacity / 4)))
     }
 
-    public var isEmpty: Bool { blocks.allSatisfy { block in block.lines.isEmpty } }
+    public var isEmpty: Bool { count == 0 }
     public var lines: [LogLine<ID>] { blocks.flatMap { block in block.lines.map(\.line) } }
     public var selectedLines: [LogLine<ID>] {
         let selected = selection?.rows ?? 0..<0
@@ -77,8 +78,15 @@ public import Observation
             blocks.append(Block(id: blocks[blocks.endIndex - 1].id + 1, query: query))
             extend(by: chunk)
         }
-        let excess = count - capacity
-        retire(Array(blocks.lazy.reductions(0) { total, block in total + block.lines.count }.prefix { $0 < excess }).count)
+        switch count - capacity {
+        case let excess where excess > 0:
+            let oldest = 1 + (excess - 1) / blockSize
+            count -= oldest * blockSize
+            matchCount -= blocks.prefix(oldest).reduce(0) { total, block in total + block.matches.count }
+            blocks.removeFirst(oldest)
+            dropEmptySelection()
+        default: break
+        }
     }
 
     public func removeAll() { (blocks, count, matchCount, selection) = ([Block(id: blocks[blocks.endIndex - 1].id + 1, query: query)], 0, 0, nil) }
@@ -90,12 +98,6 @@ public import Observation
         blocks[last].matches += matches
         blocks[last].errors += matches.filter(\.isError)
         (count, matchCount) = (count + arrivals.count, matchCount + matches.count)
-    }
-
-    private func retire(_ oldest: Int) {
-        (count, matchCount) = blocks.prefix(oldest).reduce((count, matchCount)) { totals, block in (totals.0 - block.lines.count, totals.1 - block.matches.count) }
-        blocks.removeFirst(oldest)
-        dropEmptySelection()
     }
 
     private func isMatch(_ row: Row) -> Bool { query.isEmpty || row.line.text.localizedStandardContains(query) }
@@ -131,8 +133,12 @@ public import Observation
 
     private func row(_ offset: Int, from number: Int) -> Row? {
         switch offset > 0 {
-        case true: blocks.firstNonNil { (block: Block) -> Row? in block.numbers.upperBound > number ? block.matches.first { row in row.number > number } : nil }
-        case false: blocks.reversed().firstNonNil { (block: Block) -> Row? in block.numbers.lowerBound < number ? block.matches.last { row in row.number < number } : nil }
+        case true:
+            let start = blocks.partitioningIndex { $0.numbers.upperBound > number }
+            return blocks[start...].firstNonNil { $0.matches.first { row in row.number > number } }
+        case false:
+            let end = blocks.partitioningIndex { $0.numbers.lowerBound >= number }
+            return blocks[..<end].reversed().firstNonNil { $0.matches.last { row in row.number < number } }
         }
     }
 
@@ -141,7 +147,3 @@ public import Observation
         selection = blocks.contains { block in block.numbers.overlaps(selected) && block.matches.contains { selected.contains($0.number) } } ? selection : nil
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension LogOutput.Row { fileprivate var isError: Bool { line.level == .error } }

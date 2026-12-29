@@ -22,19 +22,19 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-rayon                = { workspace = true, optional = true }
-nonempty-collections = { workspace = true, public = true }
-thiserror            = { workspace = true }
-validated            = { workspace = true }
-typed_floats         = { workspace = true, public = true }
-derive_more          = { workspace = true }
-itertools            = { workspace = true }
-nlopt                = { workspace = true, optional = true }
-faer                 = { workspace = true, public = true }
-nalgebra             = { workspace = true, public = true }
-petgraph             = { workspace = true }
-rasm-stats           = { workspace = true, public = true, optional = true }
-rasm-optimization    = { workspace = true, public = true, features = ["nonlinear"], optional = true }
+derive_more.workspace = true
+faer                  = { workspace = true, public = true }
+itertools.workspace   = true
+nalgebra              = { workspace = true, public = true }
+nlopt                 = { workspace = true, optional = true }
+nonempty-collections  = { workspace = true, public = true }
+petgraph.workspace    = true
+rasm-optimization     = { workspace = true, public = true, features = ["nonlinear"], optional = true }
+rasm-stats            = { workspace = true, public = true, optional = true }
+rayon                 = { workspace = true, optional = true }
+thiserror.workspace   = true
+typed_floats          = { workspace = true, public = true }
+validated.workspace   = true
 
 # --- [FEATURES] -------------------------------------------------------------------------
 

@@ -1,6 +1,5 @@
 use core::cmp::Ordering;
 use core::iter;
-use core::num::NonZero;
 use core::range::Range;
 use std::sync::Arc;
 
@@ -96,17 +95,10 @@ where T: Copy {
 
 // --- [SAMPLING]
 
-pub fn path(sun: &Sun, north: UnitQuaternion<f64>, interval: Range<Timestamp>, step: SignedDuration) -> Result<Vec<(UnitVector3<f64>, Time)>, SiteError> {
+pub fn path(sun: &Sun, north: UnitQuaternion<f64>, interval: Range<Timestamp>, step: SignedDuration, rule: &GaussLegendre) -> Result<Vec<(UnitVector3<f64>, Time)>, SiteError> {
     step.is_positive().ok_or(nev![Input::Step(step)])?;
     let cells = interval.start.series(Span::try_from(step)?).take_while(|&at| at < interval.end).chain([interval.end]).array_windows::<2>().map(|[start, end]| Range { start, end });
-    let rule = GaussLegendre::new(NonZero::<usize>::MIN);
-    let samples = samples(sun, cells, &rule)?;
-    samples.map_ok(|(_, _, solar, duration)| (direction(Angle::new::<degree>(solar.azimuth()), Angle::new::<degree>(solar.elevation_angle()), north), duration)).collect()
-}
-
-pub fn sampled<I>(sun: &Sun, cells: I, rule: &GaussLegendre) -> Result<Vec<(usize, PreparedPositions, SolarPosition, Time)>, SiteError>
-where I: IntoIterator<Item = Range<Timestamp>> {
-    samples(sun, cells, rule)?.collect()
+    samples(sun, cells, rule)?.map_ok(|(_, _, solar, duration)| (direction(Angle::new::<degree>(solar.azimuth()), Angle::new::<degree>(solar.elevation_angle()), north), duration)).collect()
 }
 
 pub fn samples<'sample, I>(sun: &'sample Sun, cells: I, rule: &'sample GaussLegendre) -> Result<impl Iterator<Item = Result<(usize, PreparedPositions, SolarPosition, Time), SiteError>>, SiteError>

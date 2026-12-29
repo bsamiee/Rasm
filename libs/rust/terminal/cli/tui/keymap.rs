@@ -76,19 +76,15 @@ where K: Clone {
         ]
         .map(Cow::Owned),
     )
-    .map(move |row| (KeyEvent::from(&*row), active(&row.action, shown), row))
-    .filter(move |&(_, active, _)| active || shown == Some(Pane::Keys))
-    .map(|(chord, active, row)| (chord, row, active))
-}
-
-#[must_use]
-fn active<K>(action: &Action<K>, shown: Option<Pane>) -> bool {
-    match action {
-        Action::Older | Action::Newer | Action::Newest | Action::Verbose | Action::Quiet => shown == Some(Pane::Logs),
-        #[cfg(unix)]
-        Action::Suspend => true,
-        Action::Quit | Action::Toggle(_) | Action::Program(_) => true,
-    }
+    .filter_map(move |row| {
+        let active = match &row.action {
+            Action::Older | Action::Newer | Action::Newest | Action::Verbose | Action::Quiet => shown == Some(Pane::Logs),
+            #[cfg(unix)]
+            Action::Suspend => true,
+            Action::Quit | Action::Toggle(_) | Action::Program(_) => true,
+        };
+        (active || shown == Some(Pane::Keys)).then(|| (KeyEvent::from(&*row), row, active))
+    })
 }
 
 #[must_use]

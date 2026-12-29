@@ -4,7 +4,6 @@ use core::num::NonZero;
 use core::range::RangeInclusive;
 
 use average::{Skewness, Variance};
-use itertools::Itertools as _;
 use nonempty_collections::NESlice;
 use rand::RngExt as _;
 use rand_core::{Rng, SeedableRng};
@@ -75,12 +74,7 @@ where
     let count = sample.len().get();
     let mut estimates = iter::repeat_with(|| rng.fork())
         .take(resamples.get())
-        .batching(|forks| {
-            let batch = forks.take(64).collect::<Vec<R>>();
-            (!batch.is_empty()).then_some(batch)
-        })
         .par_bridge()
-        .flat_map_iter(core::convert::identity)
         .map_init(
             || Vec::with_capacity(count),
             |resample, mut fork| {

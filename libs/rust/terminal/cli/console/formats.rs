@@ -1,4 +1,4 @@
-use core::fmt::{self, Display};
+use core::fmt::{self, Display, Write as _};
 use core::pin::pin;
 use core::task::Poll;
 use std::borrow::Cow;
@@ -14,6 +14,7 @@ use futures::{FutureExt as _, Stream, StreamExt as _, TryStreamExt as _, stream}
 use itertools::Itertools as _;
 use minus::Pager;
 use minus::hooks::Hook;
+use minus::source::InMemorySource;
 use nonempty_collections::NEVec;
 use rasm_processes::signals::Signal;
 use serde_core::Serialize;
@@ -98,7 +99,7 @@ impl Output {
                 [encoded.as_slice(), b"\n"].into_iter().try_for_each(|part| output.write_all(part)).and_then(|()| output.flush()).map_err(OutputError::from)
             }
             format @ (Format::Csv | Format::Jsonl) => {
-                let mut sink = Sink::new(format, output);
+                let mut sink = Sink::new(format, output)?;
                 sink.record(0, document).and_then(|()| sink.flush().map_err(OutputError::from)).map_err(|error| match error {
                     OutputError::Encode { source, .. } => OutputError::Document(source),
                     other => other,
@@ -112,62 +113,52 @@ impl Output {
         R: Serialize,
         E: From<OutputError>,
     {
-        let mut sink = Sink::new(self.format, destination(self.terminal));
-        let mut items = pin!(items.take_until(self.stop.clone()));
-        let mut numbered = items.as_mut().enumerate();
         let mut failures = Vec::new();
-        let flow = match sink.start() {
-            Ok(()) =>
-                stream::poll_fn(|context| match numbered.poll_next_unpin(context) {
-                    Poll::Ready(Some((row, item))) => Poll::Ready(Some(sink.accept(row, item, &mut failures))),
-                    Poll::Ready(None) => Poll::Ready(None),
-                    Poll::Pending => {
-                        sink.flush().map_err(OutputError::from)?;
-                        Poll::Pending
-                    }
-                })
-                .try_collect::<()>()
-                .await,
-            Err(source) => Err(OutputError::from(source)),
+        let written = try bikeshed Result<(), OutputError> {
+            let mut sink = Sink::new(self.format, destination(self.terminal))?;
+            let mut items = pin!(items.take_until(self.stop.clone()));
+            let mut numbered = items.as_mut().enumerate();
+            stream::poll_fn(|context| match numbered.poll_next_unpin(context) {
+                Poll::Ready(Some((row, item))) => Poll::Ready(Some(sink.accept(row, item, &mut failures))),
+                Poll::Ready(None) => Poll::Ready(None),
+                Poll::Pending => {
+                    sink.flush().map_err(OutputError::from)?;
+                    Poll::Pending
+                }
+            })
+            .try_collect::<()>()
+            .await?;
+            sink.finish(self.paging, self.terminal && !items.is_stopped(), &self.header)?
         };
-        let paged = self.terminal && !items.is_stopped();
-        failures.extend(delivered(flow.and_then(|()| sink.finish(self.paging, paged, &self.header))).err().map(E::from));
+        failures.extend(delivered(written).err().map(E::from));
         NEVec::try_from_vec(failures).map_or(Ok(()), Err)
     }
 }
 
 // --- [SINKS]
 
-enum Header {
-    Pending,
-    Written,
-}
-
 enum Sink<W: io::Write> {
     Json { output: W, array: Option<(PrettyFormatter<'static>, bool)>, scratch: Vec<u8> },
-    Csv { writer: Box<csv::Writer<W>>, columns: Columns, header: Header },
+    Csv { writer: Box<csv::Writer<W>>, columns: Option<Columns> },
     Grid { table: Box<Table>, columns: Columns },
 }
 
 impl<W: io::Write> Sink<W> {
-    fn new(format: Format, output: W) -> Self {
-        match format {
+    fn new(format: Format, mut output: W) -> io::Result<Self> {
+        Ok(match format {
             Format::Text => {
                 let mut table = Box::new(Table::new());
                 table.load_style(presets::UTF8_FULL_CONDENSED).set_content_arrangement(ContentArrangement::Dynamic).enforce_styling();
                 Self::Grid { table, columns: Columns::default() }
             }
-            Format::Csv => Self::Csv { writer: Box::new(csv::WriterBuilder::new().has_headers(false).from_writer(output)), columns: Columns::default(), header: Header::Pending },
-            Format::Json => Self::Json { output, array: Some((PrettyFormatter::new(), true)), scratch: Vec::new() },
+            Format::Csv => Self::Csv { writer: Box::new(csv::Writer::from_writer(output)), columns: None },
+            Format::Json => {
+                let mut formatter = PrettyFormatter::new();
+                formatter.begin_array(&mut output)?;
+                Self::Json { output, array: Some((formatter, true)), scratch: Vec::new() }
+            }
             Format::Jsonl => Self::Json { output, array: None, scratch: Vec::new() },
-        }
-    }
-
-    fn start(&mut self) -> io::Result<()> {
-        match self {
-            Self::Json { output, array: Some((formatter, _)), .. } => formatter.begin_array(output),
-            Self::Json { array: None, .. } | Self::Csv { .. } | Self::Grid { .. } => Ok(()),
-        }
+        })
     }
 
     fn accept<R, E>(&mut self, row: usize, item: Result<R, E>, failures: &mut Vec<E>) -> Result<(), OutputError>
@@ -175,21 +166,15 @@ impl<W: io::Write> Sink<W> {
         R: Serialize,
         E: From<OutputError>,
     {
-        let recorded = match item {
-            Ok(value) => self.record(row, &value),
-            Err(error) => {
-                failures.push(error);
-                Ok(())
-            }
-        };
-        match recorded {
-            Err(error @ OutputError::Write { .. }) => Err(error),
-            Err(error @ (OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Document(_) | OutputError::Pager(_) | OutputError::Prompt(_) | OutputError::Worker(_))) => {
-                failures.push(E::from(error));
-                Ok(())
-            }
-            Ok(()) => Ok(()),
-        }
+        let failure = match item.map(|value| self.record(row, &value)) {
+            Err(error) => Ok(Some(error)),
+            Ok(Ok(())) => Ok(None),
+            Ok(Err(error @ OutputError::Write { .. })) => Err(error),
+            Ok(Err(error @ (OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Document(_) | OutputError::Pager(_) | OutputError::Prompt(_) | OutputError::Worker(_)))) =>
+                Ok(Some(E::from(error))),
+        }?;
+        failures.extend(failure);
+        Ok(())
     }
 
     fn record(&mut self, row: usize, value: &impl Serialize) -> Result<(), OutputError> {
@@ -211,13 +196,20 @@ impl<W: io::Write> Sink<W> {
                 }
                 output.write_all(scratch).map_err(OutputError::from)
             }
-            Self::Csv { writer, columns, header } => {
-                columns.fill(value, row, matches!(header, Header::Written))?;
-                match core::mem::replace(header, Header::Written) {
-                    Header::Pending => columns.labels().map(|labels| writer.write_record(labels)).transpose().map_err(io::Error::from)?,
-                    Header::Written => None,
+            Self::Csv { writer, columns } => {
+                let columns = match columns {
+                    Some(held) => {
+                        held.fill(value, row, true)?;
+                        held
+                    }
+                    None => {
+                        let mut first = Columns::default();
+                        first.fill(value, row, false)?;
+                        first.labels().map(|labels| writer.write_record(labels)).transpose().map_err(io::Error::from)?;
+                        columns.insert(first)
+                    }
                 };
-                writer.serialize(&*columns).map_err(io::Error::from).map_err(OutputError::from)
+                writer.write_record(columns.values().map(Option::unwrap_or_default)).map_err(io::Error::from).map_err(OutputError::from)
             }
             Self::Grid { table, columns } => {
                 columns.fill(value, row, false)?;
@@ -269,7 +261,10 @@ fn shown(text: &impl Display, paging: Paging, available: bool) -> Result<(), Out
             let pager = Pager::new();
             pager.remove_hook(Hook::PostPagerExit, 1)?;
             pager.set_run_no_overflow(matches!(paging, Paging::Always))?;
-            pager.set_text(text.to_string())?;
+            let mut source = InMemorySource::new();
+            write!(source, "{text}").map_err(io::Error::other)?;
+            source.finish();
+            pager.set_data_source(source)?;
             minus::page_all(pager).map_err(OutputError::from)
         }
         Paging::Auto | Paging::Always | Paging::Never => writeln!(anstream::stdout().lock(), "{text}").map_err(OutputError::from),

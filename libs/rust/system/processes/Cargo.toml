@@ -27,7 +27,7 @@ capture     = ["dep:futures", "tokio/io-util", "tokio/process", "tokio/time"]
 identity    = ["dep:file-id", "dep:jiff", "dep:serde", "dep:sysinfo", "dep:thiserror", "dep:which"]
 signals     = ["dep:derive_more", "dep:futures", "dep:futures-core", "dep:strum", "dep:windows", "tokio/signal", "tokio/sync", "windows/Win32_Foundation"]
 stdio       = ["dep:nix", "dep:rustix", "dep:tokio-util", "nix/fs", "nix/ioctl", "tokio/io-std", "tokio/net"]
-streams     = ["dep:bstr", "dep:futures", "dep:memchr", "dep:opentelemetry-semantic-conventions", "dep:tracing", "tokio/io-util"]
+streams     = ["dep:bstr", "dep:futures", "dep:opentelemetry-semantic-conventions", "dep:tracing", "tokio/io-util"]
 supervision = [
     "dep:bstr",
     "dep:futures",
@@ -60,11 +60,10 @@ supervision = [
 bstr                               = { workspace = true, optional = true, features = ["alloc"] }
 derive_more                        = { workspace = true, optional = true }
 file-id                            = { workspace = true, optional = true, public = true, features = ["serde"] }
-fs-err                             = { workspace = true }
+fs-err.workspace                   = true
 futures                            = { workspace = true, optional = true }
 futures-core                       = { workspace = true, optional = true, public = true }
 jiff                               = { workspace = true, optional = true, public = true }
-memchr                             = { workspace = true, optional = true }
 opentelemetry-semantic-conventions = { workspace = true, optional = true }
 process-wrap                       = { workspace = true, optional = true, public = true }
 serde                              = { workspace = true, optional = true, public = true }

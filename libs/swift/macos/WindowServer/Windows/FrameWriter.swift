@@ -266,21 +266,19 @@ package struct ApplicationAssistance: Hashable, Sendable {
         _ ordered: [FrameWriteRequest], turn: UUID, through access: WindowAccess, policy: FrameWritePolicy, from frames: [CGWindowID: CGRect], motion: FrameMotion, displays: [Display]?,
         clock: some Clock<Duration>, refused: FrameWriteReport, onSettled: (FrameWriteReport) -> Void
     ) async -> FrameWriteReport {
-        let owners = Dictionary(uniqueKeysWithValues: Set(ordered.lazy.map(\.pid)).map { pid in (pid, Result { () throws(WindowServerError) in try access.incumbent(for: pid) }) })
+        let owners = Dictionary(grouping: ordered, by: \.pid).map { pid, requests in (pid, requests, Result { () throws(WindowServerError) in try access.incumbent(for: pid) }) }
         let areas: [Display] =
             switch displays {
             case let given?: given
             case nil where ordered.contains(where: { request in request.mode ?? policy.mode == .automatic }): await Display.screens()
             case nil: []
             }
-        let batch = Batch(turn: turn, policy: policy, displays: areas, accessor: access)
         return await withTaskGroup(of: FrameWriteReport.self) { group in
-            Dictionary(grouping: ordered, by: \.pid).forEach { pid, requests in
+            owners.forEach { pid, requests, owner in
                 group.addTask { [self] in
-                    switch owners[pid] ?? .success(access) {
-                    case .failure(let error): return FrameWriteReport(outcomes: failures(requests, in: batch, error))
-                    case .success(let resolved):
-                        return await write(requests, of: pid, in: Batch(turn: turn, policy: policy, displays: areas, accessor: resolved), from: frames, motion: motion, clock: clock)
+                    switch owner {
+                    case .failure(let error): FrameWriteReport(outcomes: failures(requests, in: Batch(turn: turn, policy: policy, displays: areas, accessor: access), error))
+                    case .success(let resolved): await write(requests, of: pid, in: Batch(turn: turn, policy: policy, displays: areas, accessor: resolved), from: frames, motion: motion, clock: clock)
                     }
                 }
             }
@@ -322,7 +320,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
     }
 
     private func failures(_ requests: [FrameWriteRequest], in batch: Batch, _ error: WindowServerError) -> [CGWindowID: FrameWriteOutcome] {
-        outcomes(of: requests, in: batch) { _ throws(WindowServerError) in throw error }
+        Dictionary(uniqueKeysWithValues: requests.map { request in (request.windowID, outcome(.failure(error), for: request, in: batch)) })
     }
 
     private func apply(
@@ -371,12 +369,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
                             mode: request.mode)
                     }
                     let outcomes = await write(requests, carried.previous)
-                    let placed = outcomes.compactMapValues { outcome -> CGRect? in
-                        switch outcome {
-                        case .applied(let frame): frame
-                        case .failure, .superseded: nil
-                        }
-                    }
+                    let placed = outcomes.compactMapValues { $0[case: \.applied] }
                     switch placed.count {
                     case requests.count: return (carried.active, placed, carried.outcomes)
                     default:
@@ -618,16 +611,8 @@ package struct ApplicationAssistance: Hashable, Sendable {
         }
     }
 
-    private func outcomes(of requests: [FrameWriteRequest], in batch: Batch, by write: (FrameWriteRequest) throws(WindowServerError) -> CGRect) -> [CGWindowID: FrameWriteOutcome] {
-        Dictionary(
-            uniqueKeysWithValues: requests.map { request in
-                let written = Result { () throws(WindowServerError) in try write(request) }
-                return (request.windowID, outcome(written, for: request, in: batch))
-            })
-    }
-
     private func settle(
-        _ observed: CGRect?, for request: FrameWriteRequest, in batch: Batch, verifying: Bool, move: ((CGRect) throws(WindowServerError) -> CGRect?)? = nil
+        _ observed: CGRect?, for request: FrameWriteRequest, in batch: Batch, verifying: Bool, move: ((CGRect) throws(WindowServerError) -> CGRect)? = nil
     ) throws(WindowServerError) -> CGRect {
         let (target, tolerance) = (request.targetFrame, batch.policy.readBackTolerance)
         let differs = { (lhs: CGPoint, rhs: CGPoint) in max(abs(lhs.x - rhs.x), abs(lhs.y - rhs.y)) > tolerance }
@@ -640,13 +625,10 @@ package struct ApplicationAssistance: Hashable, Sendable {
         case (let frame?, let placement?):
             switch (placement.frame(accepting: frame.size), move) {
             case (let aligned?, let move?) where differs(frame.origin, aligned.origin):
-                switch try move(CGRect(origin: aligned.origin, size: frame.size)) {
-                case let repaired?:
-                    return switch placement.frame(accepting: repaired.size) {
-                    case let final? where !verifying || !differs(repaired.origin, final.origin): repaired
-                    default: throw .readBack(.rect(repaired))
-                    }
-                case nil: throw .unanswered
+                let repaired = try move(CGRect(origin: aligned.origin, size: frame.size))
+                return switch placement.frame(accepting: repaired.size) {
+                case let final? where !verifying || !differs(repaired.origin, final.origin): repaired
+                default: throw .readBack(.rect(repaired))
                 }
             case (let aligned?, _) where !differs(frame.origin, aligned.origin): return frame
             default: throw .readBack(.rect(frame))

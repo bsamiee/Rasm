@@ -31,8 +31,8 @@ public import SwiftUI
 
     nonisolated static func value(at distance: CGFloat, in length: CGFloat, spacing: CGFloat, count: Int, laps: Int) -> Double {
         let stride = Double(length + spacing) / Double(max(1, count * laps))
-        let position = stride > 0 ? (Double(distance) / stride * 1_024).rounded() / 1_024 : 0
-        return laps > 1 ? position.truncatingRemainder(dividingBy: Double(count)) : position
+        let position = stride > 0 ? Double(distance) / stride : 0
+        return laps > 1 && count > 0 ? position.truncatingRemainder(dividingBy: Double(count)) : position
     }
 }
 
@@ -50,10 +50,11 @@ struct PageStrip<Item: Identifiable> where Item.ID: Sendable {
     let items: IdentifiedArrayOf<Item>
     let laps: Int
 
-    init(_ items: some RandomAccessCollection<Item>, wraps: Bool, reach: Int = 12) {
+    init(_ items: some RandomAccessCollection<Item>, wraps: Bool, reach: Int = 1) {
         self.items = IdentifiedArray(items, uniquingIDsWith: { first, _ in first })
         let count = self.items.count
-        laps = wraps && count > 1 ? 2 * max(1, (reach + count - 1) / count) + 1 : 1
+        let sides = wraps && count > 1 ? 1 + (max(1, reach) - 1) / count : 0
+        laps = 1 + 2 * min(sides, (Int.max / max(1, count) - 1) / 2)
     }
 
     var pages: some RandomAccessCollection<Page> { product(0..<laps, items).lazy.map { lap, item in Page(id: Stop(lap: lap, id: item.id), item: item) } }
@@ -61,12 +62,15 @@ struct PageStrip<Item: Identifiable> where Item.ID: Sendable {
     func resting(_ stop: Stop) -> Stop { Stop(lap: laps / 2, id: stop.id) }
 
     func stop(for id: Item.ID?, nearest held: Stop?) -> Stop? {
-        let origin = held.flatMap { held in items.index(id: held.id).map { min(held.lap, laps - 1) * items.count + $0 } }
-        let target = id.flatMap(items.index(id:)) ?? origin.map { $0 % items.count } ?? items.indices.first
-        return target.flatMap { target in
-            let start = origin ?? laps / 2 * items.count + target
-            let ways = (0..<laps).lazy.map { lap in (pages: abs(lap * items.count + target - start), offCenter: abs(lap - laps / 2), lap: lap) }
-            return ways.min { first, second in first < second }.map { way in Stop(lap: way.lap, id: items[target].id) }
+        let origin = held.flatMap { held in items.index(id: held.id).map { (lap: min(held.lap, laps - 1), index: $0) } }
+        let target = id.flatMap(items.index(id:)) ?? origin?.index ?? items.indices.first
+        return target.map { target in
+            let lap = origin?.lap ?? laps / 2
+            let delta = target - (origin?.index ?? target)
+            let neighbor = lap - delta.signum()
+            let direct = (abs(delta), abs(lap - laps / 2))
+            let wrapped = (items.count - abs(delta), abs(neighbor - laps / 2))
+            return Stop(lap: wrapped < direct && (0..<laps).contains(neighbor) ? neighbor : lap, id: items[target].id)
         }
     }
 
@@ -115,10 +119,10 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
 
     public init(
         _ items: some RandomAccessCollection<Item>, selection: Binding<Item.ID?>? = nil, position: PagePosition? = nil, axis: Axis = .horizontal, boundary: RovingBoundary = .clamp,
-        advancingEvery interval: Duration? = nil, controls: CarouselControls = .all, @ContentBuilder content: @escaping (Item) -> Content
+        advancingEvery interval: Duration? = nil, controls: CarouselControls = .all, bufferedPages: Int = 12, @ContentBuilder content: @escaping (Item) -> Content
     ) {
         self.interval = interval.flatMap { interval in interval > .zero ? interval : nil }
-        strip = PageStrip(items, wraps: boundary == .wrap || self.interval != nil)
+        strip = PageStrip(items, wraps: boundary == .wrap || self.interval != nil, reach: bufferedPages)
         self.axis = axis
         self.controls = controls
         self.content = content
@@ -180,7 +184,7 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     private func pages(in lap: Int?) -> some View {
         let metrics = theme.carousel
         return ForEach(strip.pages) { page in
-            content(page.item).containerRelativeFrame(axis.paging.axes).scrollTransition(axis: axis) { view, phase in
+            content(page.item).containerRelativeFrame(axis.paging.axes).motionScrollTransition(axis: axis, fallback: .cut) { view, phase in
                 let (scale, opacity) = phase.isIdentity ? (1, 1) : (metrics.neighborScale, metrics.neighborOpacity)
                 return view.scaleEffect(scale).opacity(opacity)
             }.accessibilityHidden(page.id.lap != lap)

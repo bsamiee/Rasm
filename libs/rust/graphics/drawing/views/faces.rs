@@ -15,10 +15,10 @@ use rayon::iter::{FromParallelIterator, IntoParallelIterator as _, IntoParallelR
 use smallvec::SmallVec;
 use spade::handles::DirectedEdgeHandle;
 use spade::{CdtEdge, ConstrainedDelaunayTriangulation, HasPosition, HierarchyHintGenerator, Point2, Triangulation as _, mitigate_underflow};
-use typed_floats::InvalidNumber;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
+use super::projection::ray_length;
 use super::visibility::{Lines, Piece};
 use super::{Frame, Prepared, Scene, ViewError};
 use crate::Visibility;
@@ -93,25 +93,21 @@ where
             triangulation.add_constraint_and_split(from, to, |grid| Node { grid, point: Point::new(grid.x, grid.y) });
         });
 
-    let intervals = |length| Ok((PositiveFinite::new(length)?, PositiveFinite::new(length + reach)?));
     let casts = triangulation
         .inner_faces()
         .filter_map(|face| {
             let Point2 { x, y } = face.center();
             let (near, segment) = frame.ray(Point::new(x, y));
             let (direction, length) = Unit::try_new_and_get(segment, 0.0)?;
-            match intervals(length) {
-                Ok((exact, extended)) => Some((face.fix(), (near, direction, exact, extended))),
-                Err(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite) => None,
-            }
+            Some((face.fix(), (near, direction, ray_length(length)?, ray_length(length + reach)?)))
         })
         .collect::<Vec<_>>();
     let owner = |hit: &Hit| {
         let prepared = &scene.bodies[hit.element];
         scene.facet(seams, hit.element, hit.subshape).map(|(source, facet)| (prepared.body, source, facet))
     };
-    let identity = || (f64::INFINITY, SmallVec::<[Hit; 1]>::new());
-    let collect = |(nearest, mut hits): (f64, SmallVec<[Hit; 1]>), hit: Hit| {
+    let identity = || (f64::INFINITY, SmallVec::<Hit, 1>::new());
+    let collect = |(nearest, mut hits): (f64, SmallVec<Hit, 1>), hit: Hit| {
         let next = nearest.min(hit.time_of_impact);
         hits.retain(|candidate| candidate.time_of_impact <= next + reach);
         hits.extend((hit.time_of_impact <= next + reach).then_some(hit));

@@ -35,16 +35,15 @@ public enum WindowEvent: Equatable, Sendable {
 
 @MainActor package final class WindowObservation {
     let observer: WindowObserver
-    private let id = UUID()
 
     init(_ observer: WindowObserver, _ handle: @escaping @MainActor (WindowEvent, WindowState) -> Void) {
         self.observer = observer
-        observer.handlers[id] = handle
+        observer.handlers[ObjectIdentifier(self)] = handle
     }
 
     package convenience init(for window: NSWindow, _ handle: @escaping @MainActor (WindowEvent, WindowState) -> Void) { self.init(WindowObserver.observing(window), handle) }
 
-    isolated deinit { observer.handlers[id] = nil }
+    isolated deinit { observer.handlers[ObjectIdentifier(self)] = nil }
 }
 
 @MainActor @Observable @dynamicMemberLookup public final class WindowObserver {
@@ -56,7 +55,7 @@ public enum WindowEvent: Equatable, Sendable {
     @ObservationIgnored private var observations: [NotificationCenter.ObservationToken] = []
     @ObservationIgnored private var contentFrameObservation: NotificationCenter.ObservationToken?
     @ObservationIgnored private weak var observedContentView: NSView?
-    @ObservationIgnored fileprivate var handlers: [UUID: @MainActor (WindowEvent, WindowState) -> Void] = [:]
+    @ObservationIgnored fileprivate var handlers: [ObjectIdentifier: @MainActor (WindowEvent, WindowState) -> Void] = [:]
 
     public init(state: WindowState) { currentState = state }
 
@@ -73,14 +72,12 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     public static func observing(_ window: NSWindow) -> WindowObserver {
-        registry.object(forKey: window)
-            ?? {
-                let observer = WindowObserver(state: WindowState(window: window))
-                registry.setObject(observer, forKey: window)
-                observer.window = window
-                observer.installObservers(on: window, workspace: .shared)
-                return observer
-            }()
+        window.registered(in: registry) { window in
+            let observer = WindowObserver(state: WindowState(window: window))
+            observer.window = window
+            observer.installObservers(on: window, workspace: .shared)
+            return observer
+        }
     }
 
     private func installObservers(on window: NSWindow, workspace: NSWorkspace) {

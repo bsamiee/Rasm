@@ -1,4 +1,5 @@
 internal import CDarwin.DiskArbitration
+internal import Concurrency
 internal import Darwin
 @unsafe @preconcurrency internal import DiskArbitration
 internal import Dispatch
@@ -109,14 +110,13 @@ extension Disk {
     // --- [APPROVAL]
 
     public static func approve(_ decide: @escaping @Sendable (Approval) -> Refusal? = \.refusalWhileHeld) async throws(DiskError) {
-        let (end, continuation) = AsyncStream<Void>.makeStream()
         let session = try unsafe Session.open(decide) { session, context throws(DiskError) in
             unsafe DARegisterDiskMountApprovalCallback(session, nil, { disk, context in unsafe Disk.dissenter(from: Disk(disk).map(Approval.mount), in: context) }, context)
             unsafe DARegisterDiskUnmountApprovalCallback(session, nil, { disk, context in unsafe Disk.dissenter(from: Disk(disk).map(Approval.unmount), in: context) }, context)
             unsafe DARegisterDiskEjectApprovalCallback(session, nil, { disk, context in unsafe Disk.dissenter(from: Disk(disk).map(Approval.eject), in: context) }, context)
         }
-        continuation.onTermination = { _ in session.close() }
-        _ = await end.first { _ in true }
+        defer { session.close() }
+        _ = await Deferred<Never, Never>().outcome()
     }
 
     private static func dissenter(from approval: Approval?, in context: UnsafeMutableRawPointer?) -> Unmanaged<DADissenter>? {
@@ -147,27 +147,21 @@ extension Disk {
     public func eject() async throws(DiskError) { try await unsafe arbitrate { disk, callback, context in unsafe DADiskEject(disk, DADiskEjectOptions(kDADiskEjectOptionDefault), callback, context) } }
 
     private func arbitrate(_ request: (DADisk, DADiskMountCallback, UnsafeMutableRawPointer) -> Void) async throws(DiskError) {
-        let (outcomes, continuation) = AsyncStream<Refusal?>.makeStream()
-        let answer: @Sendable (Refusal?) -> Void = { refusal in continuation.yield(refusal) }
+        let outcome = Deferred<Void, DiskError>()
+        let answer: @Sendable (Refusal?) -> Void = { [id] refusal in outcome.resolve(with: refusal.map { .failure(.refused(id, $0)) } ?? .success(())) }
         let session = try unsafe Session.open(answer) { session, context throws(DiskError) in
-            switch native(in: session) {
+            let disk: DADisk? =
+                switch id {
+                case .device(let name): unsafe DADiskCreateFromBSDName(nil, session, name)
+                case .volume(let url): DADiskCreateFromVolumePath(nil, session, url as CFURL)
+                }
+            switch disk {
             case nil: throw .absent(id)
             case let disk?: unsafe request(disk, { _, dissenter, context in unsafe Session<Refusal?, Void>.ask(dissenter.map(Refusal.init), in: context) }, context)
             }
         }
-        continuation.onTermination = { _ in session.close() }
-        switch await outcomes.first(where: { _ in true }) {
-        case nil: throw .cancelled
-        case let refusal??: throw .refused(id, refusal)
-        case .some(nil): ()
-        }
-    }
-
-    private func native(in session: DASession) -> DADisk? {
-        switch id {
-        case .device(let name): unsafe DADiskCreateFromBSDName(nil, session, name)
-        case .volume(let url): DADiskCreateFromVolumePath(nil, session, url as CFURL)
-        }
+        defer { session.close() }
+        try await outcome.value()
     }
 
     // --- [HOLDERS]

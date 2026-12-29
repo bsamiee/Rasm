@@ -1,4 +1,5 @@
 internal import Color
+internal import Containers
 internal import Encoding
 public import Imaging
 public import ImagingLayout
@@ -72,11 +73,8 @@ internal import ShadingLayout
                 Self.self, for: .init(room, clock, encoding.encoding.primaries.rawValue), over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true,
                 decidedBy: { _ in Pass.Plan.Past(pictures: room - 1) }, into: &graph,
                 make: { allocator throws(RenderingError) in
-                    try (0..<room).map { _ throws(RenderingError) in
-                        try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Echo.Source")
-                    }
-                },
-                step: { kept, step, _ throws(RenderingError) in try ImagePresentation.copy(picture, into: kept[step.index % room]) })
+                    try (0..<room).map { _ throws(RenderingError) in try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Echo.Source") }
+                }, step: { kept, step, _ throws(RenderingError) in try ImagePresentation.copy(picture, into: kept[step.index % room]) })
             let newest = run.last.index - (run.share > 0 ? 0 : 1)
             return back.map { age in age > 0 ? run.state[max(0, newest - age) % room] : picture }
         }
@@ -86,22 +84,15 @@ internal import ShadingLayout
         _ placed: imaging_echo, of picture: any MTLTexture, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
         let run = try textures.session.evolve(
-            Self.self, for: .init(clock, placed.delay, placed.halvings, placed.format.rawValue, frame.context.destination), over: [picture.width, picture.height], clock: clock,
-            to: frame.context.time, retakes: true, into: &graph,
+            Self.self, for: .init(clock, placed.delay, placed.halvings, placed.format.rawValue, frame.context.destination), over: [picture.width, picture.height], clock: clock, to: frame.context.time,
+            retakes: true, into: &graph,
             make: { allocator throws(RenderingError) in
                 let stream = Pass.Plan.Stream()
-                _ = try (0..<Int(placed.delay)).map { index throws(RenderingError) in
-                    try stream.allocate(placed.plan(of: picture, into: picture, on: stream, step: index), on: allocator.device)
-                }
+                _ = try (0..<Int(placed.delay)).map { index throws(RenderingError) in try stream.allocate(placed.plan(of: picture, into: picture, on: stream, step: index), on: allocator.device) }
                 allocator.track(stream.allocations)
-                let shown = try (0..<2).map { _ throws(RenderingError) in
-                    try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Echo.Shown")
-                }
+                let shown = try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Echo.Shown") }
                 return (shown: shown, stream: stream)
-            },
-            step: { state, step, _ in
-                [.plan(placed.plan(of: picture, into: step.states(in: state.shown).after, on: state.stream, step: step.index))]
-            })
+            }, step: { state, step, _ in [.plan(placed.plan(of: picture, into: step.states(in: state.shown).after, on: state.stream, step: step.index))] })
         let shown = run.last.states(in: run.state.shown)
         return run.share > 0 ? shown.after : shown.before
     }

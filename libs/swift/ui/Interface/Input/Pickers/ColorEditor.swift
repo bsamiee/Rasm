@@ -100,19 +100,19 @@ private struct HexField: View {
 
 struct ColorPanel: View {
     @MainActor private final class Cache {
-        private var plane: (key: (Double, Gamut, Int, Int), colors: [SwiftUI.Color])?
+        private var plane: (key: (Double, Gamut, Int, Int), gradient: MeshGradient)?
 
-        func colors(hue: Double, in gamut: Gamut, columns: Int, rows: Int) -> [SwiftUI.Color] {
+        func gradient(hue: Double, in gamut: Gamut, columns: Int, rows: Int) -> MeshGradient {
             let key = (hue, gamut, columns, rows)
-            let held = plane.flatMap { $0.key == key ? $0.colors : nil }
-            let colors =
-                held
-                ?? product(0..<rows, 0..<columns).map { row, column in
-                    let (chroma, lightness) = (Double(column) / Double(columns - 1) * gamut.maximumChroma, 1 - Double(row) / Double(rows - 1))
-                    return PerceptualColor(oklch: .init(lightness: lightness, chroma: chroma, hue: hue)).gamutMapped(to: gamut).swiftUIColor
-                }
-            plane = (key, colors)
-            return colors
+            switch plane {
+            case let plane? where plane.key == key: return plane.gradient
+            default:
+                let points = product(0..<rows, 0..<columns).map { row, column in SIMD2(Double(column) / Double(columns - 1), Double(row) / Double(rows - 1)) }
+                let colors = points.map { point in PerceptualColor(oklch: .init(lightness: 1 - point.y, chroma: point.x * gamut.maximumChroma, hue: hue)).gamutMapped(to: gamut).swiftUIColor }
+                let gradient = MeshGradient(width: columns, height: rows, points: points.map { SIMD2<Float>($0) }, colors: colors)
+                plane = (key, gradient)
+                return gradient
+            }
         }
     }
 
@@ -127,7 +127,7 @@ struct ColorPanel: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var preferredGamut: Gamut?
     @State private var retainedHue: Double?
-    @State private var sampling: UUID?
+    @State private var isSampling = false
     @State private var cache = Cache()
 
     private var gamut: Gamut { preferredGamut.flatMap { options.gamuts.contains($0) ? $0 : nil } ?? options.gamuts.first ?? .displayP3 }
@@ -155,13 +155,13 @@ struct ColorPanel: View {
                     }.labelsHidden().fixedSize() : nil
             }
             options.swatches.isEmpty ? nil : ColorSwatchBar(options.swatches, selection: color) { select($0.color) }
-        }.onChange(of: color.oklch.hue, initial: true) { _, hue in retainedHue = hue ?? retainedHue }.dropDestination(for: SwiftUI.Color.self) { colors, _ in receive(colors) }.pasteDestination(
-            for: SwiftUI.Color.self, action: receive
-        ).onChange(of: isEnabled) { sampling = nil }.onDisappear { sampling = nil }.accessibilityElement(children: .contain).accessibilityLabel(title)
+        }.onChange(of: color.oklch.hue, initial: true) { _, hue in retainedHue = hue ?? retainedHue }.dropDestination(for: SwiftUI.Color.self) { colors, _ in receive(colors.last) }.pasteDestination(
+            for: SwiftUI.Color.self
+        ) { colors in receive(colors.last) }.onChange(of: isEnabled) { isSampling = false }.onDisappear { isSampling = false }.accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 
-    private func receive(_ colors: [SwiftUI.Color]) {
-        switch colors.last {
+    private func receive(_ color: SwiftUI.Color?) {
+        switch color {
         case let color?: select(PerceptualColor(resolved: color.resolvedHDR(in: appearance.environmentValues)))
         case nil: break
         }
@@ -171,8 +171,9 @@ struct ColorPanel: View {
 
     private var header: some View {
         HStack(spacing: theme.spacing.xs) {
-            ColorPicker(selection: $color.binding.swiftUI(in: appearance, supportsOpacity: options.supportsOpacity), supportsOpacity: options.supportsOpacity) { title }.labelsHidden()
-            VStack(alignment: .leading, spacing: 1) {
+            let selection = Binding(get: { color.swiftUIColor }, set: { @MainActor picked, transaction in withTransaction(transaction) { receive(picked) } })
+            ColorPicker(selection: selection, supportsOpacity: options.supportsOpacity) { title }.labelsHidden()
+            VStack(alignment: .leading, spacing: theme.spacing.xxs) {
                 title.textRole(.headline).foregroundStyle(.theme(.primary))
                 let components = color.oklch
                 let readings = zip(planeParts + [hueAxis], [components.chroma, components.lightness, components.hue ?? fallbackHue]).map { part, value in part.describe(value, locale) }
@@ -182,10 +183,14 @@ struct ColorPanel: View {
             }
             Spacer(minLength: 0)
             options.backdrop.flatMap { backdrop in color.contrast(against: backdrop).map { (ratio: $0, passes: color.meets(options.contrast, against: [backdrop])) } }.map(contrastBadge)
-            IconButton(LocalizedStringResource.sampleScreenColor, systemImage: "eyedropper") { sampling = UUID() }.disabled(sampling != nil).task(id: sampling) {
-                let picked = sampling == nil ? nil : await NSColorSampler().sample()
-                receive(Task.isCancelled ? [] : [picked].compacted().map { SwiftUI.Color(nsColor: $0) })
-                sampling = Task.isCancelled ? sampling : nil
+            IconButton(LocalizedStringResource.sampleScreenColor, systemImage: "eyedropper") { isSampling = true }.disabled(isSampling).task(id: isSampling) {
+                let picked = isSampling ? await NSColorSampler().sample() : nil
+                switch Task.isCancelled {
+                case true: break
+                case false:
+                    receive(picked.map { SwiftUI.Color(nsColor: $0) })
+                    isSampling = false
+                }
             }
         }
     }
@@ -222,9 +227,7 @@ struct ColorPanel: View {
 
     private var plane: some View {
         let shape = theme.surfaceShape(.control)
-        let (columns, rows) = (max(theme.colorEditor.planeColumns, 2), max(theme.colorEditor.planeRows, 2))
-        let points = product(0..<rows, 0..<columns).map { row, column in SIMD2(Float(column) / Float(columns - 1), Float(row) / Float(rows - 1)) }
-        let colors = cache.colors(hue: hue.value.x, in: gamut, columns: columns, rows: rows)
+        let gradient = cache.gradient(hue: hue.value.x, in: gamut, columns: max(theme.colorEditor.planeColumns, 2), rows: max(theme.colorEditor.planeRows, 2))
         let (parts, ink) = (planeParts, color.prefersLightForeground ? PerceptualColor.white : .black)
         return GeometryReader { proxy in
             let area = CGRect(origin: .zero, size: proxy.size)
@@ -232,12 +235,11 @@ struct ColorPanel: View {
             let places = zip(parts, [position.x, position.y]).map { part, value in
                 AdjustmentTrack(in: area, of: proxy.size, along: part.axis, isReversed: false, layoutDirection: layoutDirection).position(at: part.scale.fraction(of: value))
             }
-            shape.fill(MeshGradient(width: columns, height: rows, points: points, colors: colors)).scaleEffect(x: layoutDirection == .rightToLeft ? -1 : 1).hairlineBorder(.theme(.border), in: shape)
-                .overlay {
-                    Circle().fill(color.withAlpha(1).swiftUIColor).frame(width: theme.colorEditor.thumbDiameter, height: theme.colorEditor.thumbDiameter).hairlineBorder(
-                        ink.swiftUIColor, in: Circle(), widthMultiplier: theme.colorEditor.thumbBorder
-                    ).shadow(radius: theme.colorEditor.thumbShadowRadius).position(x: places[0], y: places[1]).allowsHitTesting(false)
-                }.environment(\.layoutDirection, .leftToRight)
+            shape.fill(gradient).scaleEffect(x: layoutDirection == .rightToLeft ? -1 : 1).hairlineBorder(.theme(.border), in: shape).overlay {
+                Circle().fill(color.withAlpha(1).swiftUIColor).frame(width: theme.colorEditor.thumbDiameter, height: theme.colorEditor.thumbDiameter).hairlineBorder(
+                    ink.swiftUIColor, in: Circle(), widthMultiplier: theme.colorEditor.thumbBorder
+                ).shadow(radius: theme.colorEditor.thumbShadowRadius).position(x: places[0], y: places[1]).allowsHitTesting(false)
+            }.environment(\.layoutDirection, .leftToRight)
         }.frame(height: theme.colorEditor.planeHeight).contentShape(.focusEffect, shape).modifier(Adjusting(session: point, parts: parts, pointer: .position(), feedback: .ends)).modifier(
             AdjustingElement(session: point, parts: parts, pointer: .position())
         ).pointerStyle(isEnabled ? .rectSelection : nil)
@@ -286,7 +288,7 @@ struct AdjustableTrack<Track: View>: View {
 
 extension AdjustableAxis {
     static func unit(_ title: Text) -> Self {
-        Self(title, on: NumericScale(in: 0...1, step: 0.01, snaps: false), format: FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0)), unit: nil)
+        Self(title, on: NumericScale(in: 0...1, snaps: false), format: FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0)), unit: nil)
     }
 
     static func angle(_ title: Text) -> Self {
@@ -301,17 +303,6 @@ extension Binding<SwiftUI.Color> {
         Binding<PerceptualColor>(
             get: { PerceptualColor(resolved: wrappedValue.resolvedHDR(in: appearance.environmentValues)) },
             set: { color, transaction in self.transaction(transaction).wrappedValue = color.swiftUIColor })
-    }
-}
-
-extension Binding<PerceptualColor> {
-    @MainActor fileprivate func swiftUI(in appearance: ResolvedAppearance, supportsOpacity: Bool) -> Binding<SwiftUI.Color> {
-        Binding<SwiftUI.Color>(
-            get: { wrappedValue.swiftUIColor },
-            set: { picked, transaction in
-                let color = PerceptualColor(resolved: picked.resolvedHDR(in: appearance.environmentValues))
-                self.transaction(transaction).wrappedValue = supportsOpacity ? color : color.withAlpha(1)
-            })
     }
 }
 

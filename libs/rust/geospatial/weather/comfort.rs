@@ -18,7 +18,7 @@ use thermalcomfort::psychrometrics::p_sat;
 use thermalcomfort::{ClothingInsulation, Humidity, MetabolicRate, PmvPpdResult, Speed, Temperature, pmv_ppd_iso, v_relative};
 use uom::ConstZero as _;
 use uom::si::angle::{degree, radian};
-use uom::si::available_energy::joule_per_kilogram;
+use uom::si::available_energy::kilojoule_per_kilogram;
 use uom::si::f64::{Angle, AvailableEnergy, MolarHeatCapacity, MolarMass, Pressure, Ratio, SpecificVolume, ThermodynamicTemperature, Velocity};
 use uom::si::heat_flux_density::watt_per_square_meter;
 use uom::si::molar_heat_capacity::molar_gas_constant;
@@ -125,7 +125,7 @@ pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Rat
     let saturated = |temperature| p_sat(temperature).as_pascals();
     let humidity_ratio = |vapour: f64| 0.62198 * vapour / (pressure.get::<pascal>() - vapour);
     let saturation_pressure = saturated(tdb);
-    let vapour = (humidity(relative_humidity).as_percent() / 100.0) * saturation_pressure;
+    let vapour = share * saturation_pressure;
     let hr = humidity_ratio(vapour);
     let inside = air > LOWEST && positive(pressure) && (0.0..=1.0).contains(&share) && (0.0..f64::INFINITY).contains(&hr);
     refused((!inside).then_some(Refusal::Psychrometric { dry_bulb, relative_humidity, pressure }))?;
@@ -138,7 +138,7 @@ pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Rat
         let saturated = humidity_ratio(saturated(Temperature::from_celsius(wet_bulb)));
         DRY_AIR_HEAT.mul_add(wet_bulb - air, recovered.mul_add(-wet_bulb, latent) * saturated) / condensate.mul_add(-wet_bulb, VAPOUR_HEAT.mul_add(air, latent)) - hr
     };
-    let dew_point = dew_point_at(air, share * saturation_pressure)?;
+    let dew_point = dew_point_at(air, vapour)?;
     let vapour_pressure = Pressure::new::<pascal>(vapour);
     Ok(root(balance, dew_point.map_or(LOWEST, |dew| dew.get::<degree_celsius>()), air)?.map(|wet_bulb| Psychrometrics {
         saturation_pressure: Pressure::new::<pascal>(saturation_pressure),
@@ -146,7 +146,7 @@ pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Rat
         humidity_ratio: Ratio::new::<ratio>(hr),
         wet_bulb: ThermodynamicTemperature::new::<degree_celsius>(wet_bulb),
         dew_point,
-        enthalpy: AvailableEnergy::new::<joule_per_kilogram>(1000.0 * DRY_AIR_HEAT.mul_add(air, hr * VAPOUR_HEAT.mul_add(air, LATENT_HEAT))),
+        enthalpy: AvailableEnergy::new::<kilojoule_per_kilogram>(DRY_AIR_HEAT.mul_add(air, hr * VAPOUR_HEAT.mul_add(air, LATENT_HEAT))),
         specific_volume: MolarHeatCapacity::new::<molar_gas_constant>(1.0) / DRY_AIR_MOLAR_MASS * dry_bulb / (pressure - vapour_pressure),
     }))
 }
@@ -286,9 +286,7 @@ pub(crate) fn quantity(value: Temperature) -> ThermodynamicTemperature { Thermod
 
 fn environment(conditions: Conditions) -> (Temperature, Temperature, Speed, Humidity) {
     let Conditions { dry_bulb, mean_radiant, air_speed, relative_humidity, .. } = conditions;
-    (temperature(dry_bulb), temperature(mean_radiant), Speed::from_meters_per_second(air_speed.get::<meter_per_second>()), humidity(relative_humidity))
+    (temperature(dry_bulb), temperature(mean_radiant), Speed::from_meters_per_second(air_speed.get::<meter_per_second>()), Humidity::from_ratio(relative_humidity.get::<ratio>()))
 }
-
-fn humidity(value: Ratio) -> Humidity { Humidity::from_ratio(value.get::<ratio>()) }
 
 fn temperature(value: ThermodynamicTemperature) -> Temperature { Temperature::from_kelvin(value.get::<kelvin>()) }

@@ -3,12 +3,16 @@ use core::panic::Location;
 use nalgebra::{Point2, Translation3};
 use rasm_mesh::measures::measure;
 use rasm_mesh::{Extrusion, Solid};
+use typed_floats::as_const;
+use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::errors::Failure;
 
+pub(super) const UNIT_DENSITY: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn volume(solid: &Solid) -> f64 { measure(solid).mass_properties.mass() }
+pub(super) fn volume(solid: &Solid) -> f64 { measure(solid, UNIT_DENSITY).mass_properties.mass() }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

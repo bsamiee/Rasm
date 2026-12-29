@@ -14,23 +14,17 @@ public import ShadingLayout
         case crease(normals: any MTLTexture, radians: Float)
         case silhouette(depth: any MTLTexture, bend: Float)
 
-        fileprivate var guide: any MTLTexture {
+        fileprivate var marked: (guide: any MTLTexture, record: imaging_contour_mark) {
             switch self {
-            case .mask(let picture, _), .identity(let picture), .crease(let picture, _), .silhouette(let picture, _): picture
-            }
-        }
-
-        fileprivate var record: imaging_contour_mark {
-            switch self {
-            case .mask(_, let light): .init(kind: .mask, limit: light)
+            case .mask(let picture, let light): (picture, .init(kind: .mask, limit: light))
             case .identity(let numbers):
                 switch numbers.pixelFormat {
-                case .r8Uint, .r16Uint, .r32Uint, .rg8Uint, .rg16Uint, .rg32Uint, .rgba8Uint, .rgb10a2Uint, .rgba16Uint, .rgba32Uint: .init(kind: .unsigned, limit: 0)
-                case .r8Sint, .r16Sint, .r32Sint, .rg8Sint, .rg16Sint, .rg32Sint, .rgba8Sint, .rgba16Sint, .rgba32Sint: .init(kind: .signed, limit: 0)
-                default: .init(kind: .fraction, limit: 0)
+                case .r8Uint, .r16Uint, .r32Uint, .rg8Uint, .rg16Uint, .rg32Uint, .rgba8Uint, .rgb10a2Uint, .rgba16Uint, .rgba32Uint: (numbers, .init(kind: .unsigned, limit: 0))
+                case .r8Sint, .r16Sint, .r32Sint, .rg8Sint, .rg16Sint, .rg32Sint, .rgba8Sint, .rgba16Sint, .rgba32Sint: (numbers, .init(kind: .signed, limit: 0))
+                default: (numbers, .init(kind: .fraction, limit: 0))
                 }
-            case .crease(_, let radians): .init(kind: .crease, limit: radians)
-            case .silhouette(_, let bend): .init(kind: .silhouette, limit: bend)
+            case .crease(let normals, let radians): (normals, .init(kind: .crease, limit: radians))
+            case .silhouette(let depth, let bend): (depth, .init(kind: .silhouette, limit: bend))
             }
         }
     }
@@ -52,13 +46,10 @@ extension ImageContours {
         into drawing: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
         let chains = try strokes.map { stroke throws(RenderingError) in try AuthoredRecord(stroke.line, stroke.members).chain(on: sheet.canvas, over: drawing, made: made) }
-        let marks = strokes.flatMap(\.marks)
+        let marks = strokes.flatMap { $0.marks.map(\.marked) }
         let pictures = marks.map(\.guide) + chains.flatMap(\.pictures)
         try RenderingError.requireDisjoint(pictures, from: drawing)
-        let read = pictures.enumerated().compactMap { index, texture in
-            imaging_contour_role(rawValue: imaging_contour_role.guide.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(texture))) }
-        }
-        let reading = Dictionary(uniqueKeysWithValues: read).merging([.depth: depth.map { .texture($0) }, .under: under.map { .texture($0) }]) { _, own in own }
+        let reading = try imaging_contour_role.guide.resources(following: pictures, beside: [.depth: depth, .under: under])
         let fields = chains.map { chain in chain.record.chain }
         let (lines, counts, guides, sheet) = (strokes.map(\.line), strokes.map { stroke in UInt32(stroke.marks.count) }, marks.map(\.record), sheet)
         return Pass.Plan(reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging) { request, storage, size, refusal in
@@ -86,20 +77,19 @@ extension imaging_edge_trace {
     }
 
     public func plan(of picture: any MTLTexture, into edges: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_edge_trace_plan, self, reading: [imaging_edge_trace_role.scene: .texture(picture)], writing: [.edges: .texture(edges)], library: .imaging)
+        Pass.Plan(unsafe imaging_edge_trace_plan, self, sampling: [imaging_edge_trace_role.scene: picture], writing: [.edges: edges])
     }
 }
 
 extension imaging_edge_matte {
     public func plan(of picture: any MTLTexture, into matte: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_edge_matte_plan, self, reading: [imaging_edge_matte_role.picture: .texture(picture)], writing: [.matte: .texture(matte)], library: .imaging)
+        Pass.Plan(unsafe imaging_edge_matte_plan, self, sampling: [imaging_edge_matte_role.picture: picture], writing: [.matte: matte])
     }
 }
 
 extension imaging_coherent_lines {
     public func plan(of picture: any MTLTexture, along form: (any MTLTexture)? = nil, into drawing: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_coherent_lines_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .form: form.map { .texture($0) }]
-        return Pass.Plan(unsafe imaging_coherent_lines_plan, self, reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging)
+        Pass.Plan(unsafe imaging_coherent_lines_plan, self, sampling: [imaging_coherent_lines_role.picture: picture, .form: form], writing: [.drawing: drawing])
     }
 }
 

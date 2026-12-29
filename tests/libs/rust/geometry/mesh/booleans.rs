@@ -11,7 +11,7 @@ use rasm_mesh::measures::measure;
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::{cuboid, volume};
+use crate::fixtures::{UNIT_DENSITY, cuboid, volume};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -62,8 +62,8 @@ fn boolean_satisfies_inclusion_exclusion_commutativity_and_rigid_equivariance(
     let tree_moved = csg_union.transform(&affine).evaluate(None, None)?.ok_or(Failure::Missing(Location::caller()))?;
     let post_moved = union_ab.transform(&affine, None)?.ok_or(Failure::Missing(Location::caller()))?;
 
-    let m_tree = measure(&tree_moved);
-    let m_post = measure(&post_moved);
+    let m_tree = measure(&tree_moved, UNIT_DENSITY);
+    let m_post = measure(&post_moved, UNIT_DENSITY);
     let center = pose.transform_point(&Point3::from(Vector3::from(shift).add_scalar(side) / 2.0));
     prop_assert!((m_tree.mass_properties.mass() - (sum_boxes - overlap)).abs() < 1.0e-8, "rigid union volume");
     prop_assert!(m_tree.mass_properties.local_com.distance(Vector::from(center.coords)) < 1.0e-8, "rigid union centroid");

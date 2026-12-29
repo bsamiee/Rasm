@@ -33,9 +33,11 @@ pub struct Domain(Aabb);
 impl Domain {
     #[must_use]
     pub fn new(RangeInclusive { start, last }: RangeInclusive<Point3<f64>>) -> Option<Self> {
-        let bounds = Aabb::new(Vector::from(start.coords), Vector::from(last.coords));
-        let half = <[f64; 3]>::from(bounds.half_extents());
-        half.into_iter()
+        let bounds = Aabb::new(Vector::from(start), Vector::from(last));
+        bounds
+            .half_extents()
+            .to_array()
+            .into_iter()
             .all(|extent| {
                 let narrow = extent.cast::<f32>();
                 narrow.is_normal() && narrow > 0.0
@@ -43,7 +45,7 @@ impl Domain {
             .then_some(Self(bounds))
     }
 
-    pub(super) fn center(self) -> Point3<f64> { Point3::from(<[f64; 3]>::from(self.0.center())) }
+    pub(super) fn center(self) -> Point3<f64> { Point3::from(self.0.center()) }
 
     pub(super) fn half(self) -> Vector { self.0.half_extents() }
 
@@ -59,33 +61,29 @@ impl Domain {
 
     pub(super) fn world(self, cell: Aabb) -> RangeInclusive<Point3<f64>> {
         let center = self.0.center();
-        RangeInclusive { start: Point3::from(<[f64; 3]>::from(center + cell.mins)), last: Point3::from(<[f64; 3]>::from(center + cell.maxs)) }
+        RangeInclusive { start: Point3::from(center + cell.mins), last: Point3::from(center + cell.maxs) }
     }
 }
 
 impl From<Domain> for RangeInclusive<Point3<f64>> {
-    fn from(Domain(bounds): Domain) -> Self { Self { start: Point3::from(<[f64; 3]>::from(bounds.mins)), last: Point3::from(<[f64; 3]>::from(bounds.maxs)) } }
+    fn from(Domain(bounds): Domain) -> Self { Self { start: bounds.mins.into(), last: bounds.maxs.into() } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn classify(shape: &Shape, evaluation: &Evaluation<'_>, domain: Domain) -> Result<Classification, ImplicitError> {
     evaluation.poll()?;
-    shape.trace(evaluation.variables(), domain.center() - shape.origin)(Aabb::from_half_extents(Vector::ZERO, domain.half())).map(Classification::from)
+    shape.trace(evaluation.vars, domain.center() - shape.origin)(Aabb::from_half_extents(Vector::ZERO, domain.half())).map(Classification::from)
 }
 
 pub fn bounds(shape: &Shape, evaluation: &Evaluation<'_>, size: f64, search: Domain) -> Result<Option<Domain>, ImplicitError> {
-    let mut trace = shape.trace(evaluation.variables(), search.center() - shape.origin);
+    let mut trace = shape.trace(evaluation.vars, search.center() - shape.origin);
     let root = Aabb::from_half_extents(Vector::ZERO, search.half());
     subdivide(evaluation, search.depth(size)?, root, None, &mut |enclosed: Option<Aabb>, cell, remaining| {
-        let classification = match enclosed {
-            Some(bounds) if bounds.contains(&cell) => None,
-            _ => Some(Classification::from(trace(cell)?)),
-        };
-        Ok(match (classification, remaining) {
-            (Some(Classification::Straddling), Some(_)) => ControlFlow::Continue(enclosed),
-            (Some(Classification::Straddling), None) => ControlFlow::Break(Some(enclosed.map_or(cell, |known| known.merged(&cell)))),
-            (None | Some(Classification::Inside | Classification::Outside), _) => ControlFlow::Break(enclosed),
+        Ok(match remaining {
+            _ if enclosed.is_some_and(|bounds| bounds.contains(&cell)) || Classification::from(trace(cell)?) != Classification::Straddling => ControlFlow::Break(enclosed),
+            Some(_) => ControlFlow::Continue(enclosed),
+            None => ControlFlow::Break(Some(enclosed.map_or(cell, |known| known.merged(&cell)))),
         })
     })
     .map(|enclosed| enclosed.and_then(|cell| Domain::new(search.world(cell))))

@@ -57,7 +57,7 @@ pub(crate) enum Target {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
-pub(crate) enum LaunchTarget {
+pub(super) enum LaunchTarget {
     #[schemars(description = "Program to run: a script, a built binary, a DLL, or a bundle; absolute")]
     Program(#[schemars(with = "String")] Utf8PathBuf),
     #[schemars(description = "Python: run this module in place of a program")]
@@ -71,14 +71,14 @@ pub(crate) enum LaunchTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Launch {
     #[serde(flatten)]
-    pub(crate) program: LaunchTarget,
+    pub(super) program: LaunchTarget,
     #[serde(default)]
-    pub(crate) args: Vec<String>,
+    args: Vec<String>,
     #[serde(default)]
     #[schemars(description = "Variables laid over the project's environment")]
-    pub(crate) env: BTreeMap<String, String>,
+    env: BTreeMap<String, String>,
     #[schemars(with = "Option<String>", description = "Python: interpreter to run; uv's choice for the program's folder, or for a script its metadata, when absent")]
-    pub(crate) python: Option<Utf8PathBuf>,
+    python: Option<Utf8PathBuf>,
 }
 
 impl Launch {
@@ -134,7 +134,7 @@ impl Launch {
         let interpreter = selected.map(Utf8Path::to_owned).or_else(|| discovered.map(Utf8PathBuf::from));
 
         let interpreters = interpreter.as_ref().map(|found| [found]);
-        let launched = json!({ "request": "launch", "program": program, "module": module, "args": arguments, "cwd": environment.folder, "env": env, "python": interpreters });
+        let launched = json!({ "program": program, "module": module, "args": arguments, "cwd": environment.folder, "env": env, "python": interpreters });
         configuration::adapter(start, environment, places, interpreter.as_deref(), program, None, merge(specific, &[launched])).await
     }
 }

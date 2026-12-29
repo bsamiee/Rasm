@@ -10,6 +10,7 @@ internal import MemberwiseInit
     public var titleVisibility: NSWindow.TitleVisibility? = nil
     public var isMovableByWindowBackground: Bool? = nil
     public var allowsToolTipsWhenApplicationIsInactive: Bool? = nil
+    public var managedButtons: Set<NSWindow.ButtonType> = [.closeButton, .miniaturizeButton, .zoomButton, .toolbarButton, .documentIconButton, .documentVersionsButton]
     public var hiddenButtons: Set<NSWindow.ButtonType> = []
     public var disabledButtons: Set<NSWindow.ButtonType> = []
     public var toolbarStyle: NSWindow.ToolbarStyle? = nil
@@ -28,8 +29,7 @@ internal import MemberwiseInit
         assign(isOpaque, to: \.isOpaque)
         assign(ignoresMouseEvents, to: \.ignoresMouseEvents)
 
-        let managed: Set<NSWindow.ButtonType> = [.closeButton, .miniaturizeButton, .zoomButton, .toolbarButton, .documentIconButton, .documentVersionsButton]
-        managed.union(hiddenButtons).union(disabledButtons).forEach { kind in
+        managedButtons.union(hiddenButtons).union(disabledButtons).forEach { kind in
             let button = window.standardWindowButton(kind)
             button?.isHidden = hiddenButtons.contains(kind)
             button?.isEnabled = !disabledButtons.contains(kind)

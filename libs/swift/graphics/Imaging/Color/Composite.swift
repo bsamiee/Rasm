@@ -18,21 +18,16 @@ public import ShadingLayout
     case signal
 
     public func parameters(_ mode: shading_blend_mode, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) throws(RenderingError) -> shading_blend_settings {
-        let stated: (space: shading_blend_space, white: Float, grey: Float, latitude: Float) =
+        let stated: (space: shading_blend_space, white: Float, grey: Float?, latitude: Float?) =
             switch self {
-            case .sceneLinear(let white, let grey): (.scene_linear, white, grey, 0)
+            case .sceneLinear(let white, let grey): (.scene_linear, white, grey, nil)
             case .logarithmic(let white, let grey, let latitude): (.logarithmic, white, grey, latitude)
-            case .display(let white): (.display, white, 0, 0)
-            case .signal: (.signal, 1, 0, 0)
+            case .display(let white): (.display, white, nil, nil)
+            case .signal: (.signal, 1, nil, nil)
             }
-        let isPivoted =
-            switch self {
-            case .sceneLinear(_, let grey): grey > 0 && grey.isFinite
-            case .logarithmic(_, let grey, let latitude): grey > 0 && grey.isFinite && latitude > 1
-            case .display, .signal: true
-            }
-        try RenderingError.require(stated.white > 0 && stated.white.isFinite && isPivoted, .parameters)
-        return shading_blend_settings(mode: mode, space: stated.space, white: stated.white, grey: stated.grey, latitude: stated.latitude, luminance: .init(luminance))
+        let pivot = stated.grey.map { $0 > 0 && $0.isFinite } ?? true
+        try RenderingError.require(stated.white > 0 && stated.white.isFinite && pivot && (stated.latitude.map { $0 > 1 } ?? true), .parameters)
+        return shading_blend_settings(mode: mode, space: stated.space, white: stated.white, grey: stated.grey ?? 0, latitude: stated.latitude ?? 0, luminance: .init(luminance))
     }
 
     package func blending(_ mode: shading_blend_mode) -> shading_blend_settings {
@@ -87,10 +82,7 @@ public import ShadingLayout
         }
         let pictures = named + chains.flatMap(\.pictures)
         try RenderingError.requireDisjoint(pictures, from: target)
-        let laid = pictures.enumerated().compactMap { index, texture in
-            imaging_layers_role(rawValue: imaging_layers_role.laid.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(texture))) }
-        }
-        let reading = Dictionary(uniqueKeysWithValues: laid).merging([.ground: isOnto ? nil : ground.map { .texture($0) }]) { _, ground in ground }
+        let reading = try imaging_layers_role.laid.resources(following: pictures, beside: [.ground: isOnto ? nil : ground])
         let bytes = chains.map { chain in chain.record.chain }
         return Pass.Plan(reading: reading, writing: [.picture: .texture(target)], library: .imaging) { request, storage, size, refusal in
             let arena = RecordArena()

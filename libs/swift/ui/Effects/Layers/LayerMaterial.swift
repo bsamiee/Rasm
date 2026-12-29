@@ -93,9 +93,7 @@ extension LayerMaterial {
         return stated
     }
 
-    var refusal: RenderingError? {
-        tile.isEmpty || tile.grid != nil ? nil : .refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states"))
-    }
+    var refusal: RenderingError? { tile.isEmpty || tile.grid != nil ? nil : .refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states")) }
 
     var cells: Data { tile.grid == nil ? Data() : tile }
 }

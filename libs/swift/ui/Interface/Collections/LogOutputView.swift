@@ -8,6 +8,7 @@ public import SwiftUI
 public struct LogOutputView<ID: Hashable & Sendable>: View {
     private let output: LogOutput<ID>
     private let wrapsLines: Bool
+    private let followDistance: CGFloat
     private let pasteboard: NSPasteboard.Name?
 
     @Environment(\.theme) private var theme
@@ -24,10 +25,11 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @FocusState private var isFocused: Bool
     @Namespace private var column
 
-    public init(_ output: LogOutput<ID>, wrapsLines: Bool = true, pasteboard: NSPasteboard.Name? = .find) {
+    public init(_ output: LogOutput<ID>, wrapsLines: Bool = true, pasteboard: NSPasteboard.Name? = .find, followWithin screens: CGFloat = 0.01) {
         self.output = output
         self.wrapsLines = wrapsLines
         self.pasteboard = pasteboard
+        followDistance = screens
     }
 
     private var follows: Bool { !position.isPositionedByUser && position.edge == .bottom }
@@ -49,7 +51,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                 .bottom, for: .initialOffset
             ).defaultScrollAnchor(follows ? .bottom : nil, for: .sizeChanges).background(theme.colors.canvas, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).onScrollPhaseChange {
                 _, phase, context in
-                switch phase == .idle && !follows && context.geometry.isNear(.bottom, within: 0.01) {
+                switch phase == .idle && !follows && context.geometry.isNear(.bottom, within: followDistance) {
                 case true: position.scrollTo(edge: .bottom)
                 case false: ()
                 }

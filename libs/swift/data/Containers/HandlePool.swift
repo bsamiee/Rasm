@@ -82,10 +82,10 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
     // --- [SLOTS]
 
     private borrowing func slotIndex(for handle: Handle) throws(HandlePoolError) -> Int {
-        switch handle.pool {
-        case serial where contains(handle): Int(handle.index)
-        case serial: throw missing(handle)
-        case let actual: throw HandlePoolError.mismatchedPool(expected: serial, actual: actual)
+        switch contains(handle) {
+        case true: Int(handle.index)
+        case false where handle.pool == serial: throw missing(handle)
+        case false: throw HandlePoolError.mismatchedPool(expected: serial, actual: handle.pool)
         }
     }
 

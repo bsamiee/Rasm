@@ -10,7 +10,16 @@ public struct DefaultedCodableMacro: ExtensionMacro, Sendable {
         in context: some MacroExpansionContext
     ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
         let (target, access, members) = try declaration.members(as: StructDeclSyntax.self, kind: "a struct", annotatedBy: attribute, in: context)
-        let stored = members.all(VariableDeclSyntax.self).filter { !$0.modifiers.contains { [.keyword(.static), .keyword(.lazy)].contains($0.name.tokenKind) } }.flatMap(storedFields)
+        let stored = members.all(VariableDeclSyntax.self).filter { !$0.modifiers.contains { [.keyword(.static), .keyword(.lazy)].contains($0.name.tokenKind) } }.flatMap { variable in
+            variable.bindings.filter { binding in
+                switch binding.accessorBlock?.accessors {
+                case _ where binding.initializer != nil && variable.bindingSpecifier.tokenKind == .keyword(.let): false
+                case nil: true
+                case .accessors(let accessors): accessors.allSatisfy { [.keyword(.willSet), .keyword(.didSet)].contains($0.accessorSpecifier.tokenKind) }
+                default: false
+                }
+            }
+        }
         let grouped = stored.filter { !$0.pattern.is(IdentifierPatternSyntax.self) }
         let keys = members.all(EnumDeclSyntax.self).first { unescape($0.name) == "CodingKeys" }
         let declared = keys.map { keys in Set(keys.memberBlock.members.map(\.decl).all(EnumCaseDeclSyntax.self).flatMap(\.elements).map { unescape($0.name) }) }
@@ -41,18 +50,6 @@ public struct DefaultedCodableMacro: ExtensionMacro, Sendable {
                     }
                     """
                 ])
-        }
-    }
-
-    private static func storedFields(of variable: VariableDeclSyntax) -> [PatternBindingSyntax] {
-        variable.bindings.filter { binding in !(binding.initializer != nil && variable.bindingSpecifier.tokenKind == .keyword(.let)) && isStored(binding) }
-    }
-
-    private static func isStored(_ binding: PatternBindingSyntax) -> Bool {
-        switch binding.accessorBlock?.accessors {
-        case nil: true
-        case .accessors(let accessors): accessors.allSatisfy { [.keyword(.willSet), .keyword(.didSet)].contains($0.accessorSpecifier.tokenKind) }
-        default: false
         }
     }
 }

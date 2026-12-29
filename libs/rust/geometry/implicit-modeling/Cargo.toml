@@ -22,15 +22,15 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-rayon        = { workspace = true }
-thiserror    = { workspace = true }
-derive-where = { workspace = true }
-itertools    = { workspace = true }
-nalgebra     = { workspace = true, public = true }
-fidget       = { workspace = true, public = true }
-fidget-jit   = { workspace = true, public = true }
-fidget-core  = { workspace = true, public = true }
-parry3d-f64  = { workspace = true, public = true }
+derive-where.workspace = true
+fidget                 = { workspace = true, public = true }
+fidget-core            = { workspace = true, public = true }
+fidget-jit             = { workspace = true, public = true }
+itertools.workspace    = true
+nalgebra               = { workspace = true, public = true }
+parry3d-f64            = { workspace = true, public = true }
+rayon.workspace        = true
+thiserror.workspace    = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

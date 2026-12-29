@@ -24,7 +24,7 @@ internal import simd
 
         public func setting<Value: BitwiseCopyable>(_ member: KeyPath<field_ornament, Value>, to value: Value) -> Self { unsafe Self(Field(field.record.setting(member, to: value))) }
 
-        public var strap: shading_ornament_strap { unsafe field.record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: field_ornament.self).strap } }
+        public var strap: shading_ornament_strap { unsafe field.record.stated(as: field_ornament.self).strap }
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Pulse: Equatable, Sendable {
@@ -73,7 +73,7 @@ internal import simd
         let record = effect_background_ornament(
             strap: strap, frame: packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind, kinds: kinds,
             spread: spread, edge: Float(frame.points(softness)), lip: lip, lip_light: lipLight, resting: resting)
-        let isPulsing = drivers.contains(.hover) || !pulses.isEmpty
+        let isPulsing = pointerStrength > 0 || !pulses.isEmpty
         let lit = isPulsing ? Varying(1, follows: rings(in: frame, sized: Float(side))) : Varying(1)
         return EffectDraw(
             record, members: lit.members(at: \.resting, reach: .element), payload: RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) },

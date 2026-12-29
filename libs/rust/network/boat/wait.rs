@@ -39,20 +39,17 @@ impl Wait {
     pub fn retry_with<S, T>(self, initial: S, mut call: impl FnMut(&S) -> Result<T, ProviderError>, retry: impl Fn(S, &ProviderError) -> Option<S>) -> Result<T, ProviderError> {
         let start = Instant::now();
         let mut pauses = ExponentialBuilder::new().with_min_delay(self.interval).with_max_delay(self.max_interval).without_max_times().build();
-        let mut attempt = |state| {
-            let result = call(&state);
-            (state, result)
-        };
-        let first = attempt(initial);
-        let step = |(state, result): (S, Result<T, ProviderError>), backoff: Duration| match result {
+        let attempt = |state, backoff: Duration| match call(&state) {
             Ok(ready) => Break(Ok(ready)),
             Err(error) => {
-                let delay = backoff.max(ProviderError::retry_after(&error).unwrap_or_default());
+                let delay = backoff.max(error.retry_after().unwrap_or_default());
                 let next = retry(state, &error).filter(|_| self.pause(start, delay).is_some());
-                next.map_or_else(|| Break(Err(error)), |key| Continue(attempt(key)))
+                next.map_or(Break(Err(error)), Continue)
             }
         };
-        let (Break(result) | Continue((_, result))) = pauses.try_fold(first, step);
-        result
+        match pauses.try_fold(initial, attempt) {
+            Break(result) => result,
+            Continue(state) => call(&state),
+        }
     }
 }

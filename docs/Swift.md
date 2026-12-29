@@ -77,13 +77,13 @@ The root manifest groups Swift libraries and their suites in `exported`. Each `m
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
 - Targets declare every module their sources import and every native module their shaders include, as `MetalShaderPlugin` reads direct dependencies
-- Targets extending settings pass `swift: <settings constant> + [<setting>]`
+- A library takes its module name from its directory unless it specifies `name:`. Pass `swift: librarySwiftSettings + [<setting>]` to extend its settings
 - Suite field `nil` declares no suite. Use `[]` to link the target under test and `suiteDependencies`, or list extra dependencies
 - `Suite([<dependencies>], metal: [<dependencies>])` adds a Metal suite with its own extra dependencies
 - `suites(of:at:_:)` derives `<Target>Tests` at `tests/` or a stated folder and `<Target>MetalTests` in `Metal/`, linking `Metal`
 - Products derive from rows: `exported` and `nativeTargets` targets become `.library` and plugins `.plugin`
-- App library targets pass `packageAccess: false`
-- Shader targets take `plugins: ["MetalShaderPlugin"]`. A target with shaders of its own holds them in `Metal/` and excludes `Metal`
+- `library` disables package access for targets under `products/`
+- Shader targets take `plugins: shaders`. The manifest excludes a local `Metal/` folder from SwiftPM so the plugin compiles its shaders once
 - `InterfaceDigestPlugin` hashes each dynamic library’s public headers and their local includes. Call the library’s `_interface_verify` with this digest, then load `_interface_read` from the same image for its function table
 - Both digest plugins find our headers and `digest.cmake` from their own source, so a package outside this one applies them alike
 - `PresetsPlugin` generates `limits.cpp` for compiled Clang targets from the same header annotations as [CMake](Cpp.md#03-manifests)
@@ -166,7 +166,7 @@ Those targets compile the plans CMake compiles too, so `LIBCXX_HEADERS` gives th
 
 `-no-parallel-scan` makes each Swift frontend scan Clang dependencies serially. Concurrent module queries can abort while writing to the in-process cache. Independent targets and compilation jobs still run in parallel.
 
-Root targets with Swift Build resource accessors omit `-warn-soft-deprecated` because the generated Foundation calls trigger future deprecations. `TestSupport` and suites without declared resources add the flag to `suiteSwiftSettings`.
+Swift Build generates Foundation calls with future deprecations in resource accessors. The manifest omits `-warn-soft-deprecated` for declared resources, asset and string catalogs at a target’s root, and Metal library outputs. Other targets, including suites and headless benchmarks without resources, enable the flag.
 
 Package, build, and test settings in force:
 
@@ -349,13 +349,13 @@ Apps are release projects:
 
 Add a library:
 1. Create `libs/swift/<category>/<Target>/` with its sources
-2. Add `library("<Target>", "<path>", [<dependencies>])` to `exported` under its category, with suite field `nil`, `[]`, or a list
+2. Add `library("<path>", [<dependencies>])` to `exported` under its category, with suite field `nil`, `[]`, or a list
 3. Create the suite folder at `tests/` joined with the target's path when the suite field is not `nil`
 4. Run `nx sync`, which adds the target to scheme `Rasm-Package`, its suite to the test plan, and the workspace references
 
 Add shaders to a target:
 1. Place `.metal` sources in the target's `Metal/` folder
-2. Add `exclude: ["Metal"]` and `plugins: ["MetalShaderPlugin"]` to its `library(...)` call
+2. Add `plugins: shaders` to its `library(...)` call
 3. Scope math or debug rows to it in `xcode.xcconfig` as `MTL_<SETTING>[target=*_<Module>]` where it departs from `UseLanguageDefault`
 4. Run `nx sync`
 
@@ -373,7 +373,7 @@ Add a C module:
 4. Run `nx sync`
 
 Add an app:
-1. Add its library target at `products/<category>/<app>` to `exported` under `[APPLICATIONS]` with `packageAccess: false`
+1. Add its library target at `products/<category>/<app>` to `exported` under `[APPLICATIONS]`
 2. Exclude files only the app builds from that target
 3. Write `<App>.xcodeproj/project.xcproj` with `app.xcconfig` for both configurations and a `packages` row pointing at the root
 4. Link the library product in `package-product-members`, and set `CODE_SIGN_ENTITLEMENTS` and `INFOPLIST_FILE` in target `build-settings`
@@ -387,7 +387,7 @@ Remove an app:
 2. Run `nx sync` to refresh the package scheme and default test plan
 
 Add an app extension:
-1. Add a library target at `products/<category>/<app>/<Extension>` to `exported` with `packageAccess: false`, excluding it from the app target
+1. Add a library target at `products/<category>/<app>/<Extension>` to `exported`, excluding it from the app target
 2. Keep extension views, providers, and shared values in that library, with its `@main` file and `Info.plist` excluded beside them
 3. Add an `app-extension` target named after the library, setting `PRODUCT_NAME` to `<App>.<Extension>`, `ENABLE_APP_SANDBOX`, and `SKIP_INSTALL`
 4. Add that target to `dependencies` and its product to a named `copy` phase at `plugins-directory`, as Xcode refuses unnamed phases

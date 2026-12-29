@@ -281,8 +281,8 @@ extension MaterialDesign {
         }
 
         private func listed(_ list: String, around path: Substring) -> [String?] {
-            let around: [Substring] = Array(sequence(first: path) { path in path.lastIndex(of: ".").map { dot in path[..<dot] } }.dropFirst())
-            let outer: [String] = around.map { path in "\(path).\(list)" } + [list]
+            let around = sequence(first: path) { path in path.lastIndex(of: ".").map { dot in path[..<dot] } }.dropFirst()
+            let outer = around.map { path in "\(path).\(list)" } + [list]
             let named = outer.lazy.compactMap { list -> [Int: String?]? in
                 let rows = entries.compactMap { entry -> (Int, String?)? in
                     let row = entry.place.hasPrefix("\(list)[") && entry.place.hasSuffix("]") ? Int(entry.place.dropFirst(list.count + 1).dropLast()) : nil
@@ -365,7 +365,7 @@ extension MaterialDesign {
         case .entry, .surface, .field: return .reference(Int(numbers.first ?? 0))
         case .picture: return .picture(design.images.first { image in image.place == "\(self.place).\(place.path)" })
         case .word:
-            let named: String = parameter.name == "name" ? String(place.path.dropLast(place.path == "name" ? 4 : 5)) : place.path
+            let named = parameter.name == "name" ? String(place.path.prefix(upTo: place.path.lastIndex(of: ".") ?? place.path.startIndex)) : place.path
             return .word(names[named] ?? "")
         case .response: return unsafe .response(FieldResponse(record.loadUnaligned(fromByteOffset: lanes[0].offset, as: field_response.self)))
         case .guide:

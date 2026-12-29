@@ -1,4 +1,3 @@
-use core::cmp::Ordering;
 use core::num::NonZero;
 use core::time::Duration;
 use std::ffi::OsStr;
@@ -15,9 +14,8 @@ use crate::paths::Paths;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub(crate) struct Account<'state> {
-    #[serde(rename = "account")]
-    identity: Identity,
+pub(crate) struct Profile<'state> {
+    account: Identity,
     defaults: Settings,
     #[serde(skip)]
     state_directory: &'state OsStr,
@@ -28,25 +26,22 @@ struct Identity {
     machine: Option<ProjectName>,
 }
 
-impl Account<'_> {
-    pub(crate) const fn has_machine(&self) -> bool { self.identity.machine.is_some() }
+impl Profile<'_> {
+    pub(crate) const fn has_machine(&self) -> bool { self.account.machine.is_some() }
 
     pub(crate) fn for_project(self, name: &ProjectName, size: Option<MachineSize>) -> (String, Settings) {
         let reserved = NAME_PREFIX.len() + "--".len() + usize::MAX.ilog10().strict_cast::<usize>() + 1;
         let capacity = CreateSandbox::MAX_NAME_LENGTH - reserved - name.as_ref().len();
-        let machine = self.identity.machine.map_or_else(
+        let machine = self.account.machine.map_or_else(
             || {
                 let user = u64::from(rustix::process::getuid().as_raw());
                 let machine = xxh3_64_with_seed(rustix::system::uname().nodename().to_bytes(), user);
                 let host = xxh3_64_with_seed(self.state_directory.as_encoded_bytes(), machine);
                 format!("{host:016x}")
             },
-            |machine| {
-                let stated = machine.into_inner();
-                match stated.len().cmp(&capacity) {
-                    Ordering::Less | Ordering::Equal => stated,
-                    Ordering::Greater => format!("{:016x}", xxh3_64(stated.as_bytes())),
-                }
+            |machine| match machine.into_inner() {
+                stated if stated.len() <= capacity => stated,
+                stated => format!("{:016x}", xxh3_64(stated.as_bytes())),
             },
         );
         (format!("{name}-{machine}"), Settings { machine: size.unwrap_or(self.defaults.machine), ..self.defaults })
@@ -76,7 +71,7 @@ impl Settings {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn load(paths: &Paths) -> Result<Account<'_>, SettingsError> {
-    let account = Documents::load([Document::read_optional(&paths.config.join("account.toml"))]).map_err(SettingsError::Documents)?.unwrap_or_default();
-    Ok(Account { state_directory: paths.state.as_os_str(), ..account })
+pub(crate) fn load(paths: &Paths) -> Result<Profile<'_>, SettingsError> {
+    let profile = Documents::load([Document::read_optional(&paths.config.join("account.toml"))]).map_err(SettingsError::Documents)?.unwrap_or_default();
+    Ok(Profile { state_directory: paths.state.as_os_str(), ..profile })
 }

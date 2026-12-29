@@ -188,15 +188,15 @@ pub struct Period {
 #[serde_as]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Ground {
-    #[serde_as(as = "Stated<Depth, 0>")]
+    #[serde_as(as = "Stated<meter>")]
     pub depth: Length,
-    #[serde_as(as = "Option<Stated<Conductivity, 0>>")]
+    #[serde_as(as = "Option<Stated<watt_per_meter_kelvin>>")]
     pub conductivity: Option<ThermalConductivity>,
-    #[serde_as(as = "Option<Stated<Density, 0>>")]
+    #[serde_as(as = "Option<Stated<kilogram_per_cubic_meter>>")]
     pub density: Option<MassDensity>,
-    #[serde_as(as = "Option<Stated<SpecificHeat, 0>>")]
+    #[serde_as(as = "Option<Stated<joule_per_kilogram_kelvin>>")]
     pub specific_heat: Option<SpecificHeatCapacity>,
-    #[serde_as(as = "[Stated<Temperature, 2>; 12]")]
+    #[serde_as(as = "[Stated<degree_celsius, 2>; 12]")]
     pub monthly: [ThermodynamicTemperature; 12],
 }
 
@@ -258,34 +258,34 @@ macro_rules! observations {
 }
 
 observations! {
-    dry_bulb: Option<ThermodynamicTemperature> => "Coded<Temperature, 1>",
-    dew_point: Option<ThermodynamicTemperature> => "Coded<Temperature, 1>",
-    relative_humidity: Option<Ratio> => "Coded<Humidity, 0>",
-    pressure: Option<Pressure> => "Coded<Barometric, 0>",
-    extraterrestrial_horizontal: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
-    extraterrestrial_normal: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
-    infrared: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
-    global_irradiance: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
-    direct_irradiance: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
-    diffuse_irradiance: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
-    global_illuminance: Option<Illuminance> => "Coded<Daylight, 0>",
-    direct_illuminance: Option<Illuminance> => "Coded<Daylight, 0>",
-    diffuse_illuminance: Option<Illuminance> => "Coded<Daylight, 0>",
-    zenith_luminance: Option<Luminance> => "Coded<Zenith, 0>",
-    wind_direction: Option<Angle> => "Coded<Direction, 0>",
-    wind_speed: Option<Velocity> => "Coded<Speed, 1>",
-    total_sky_cover: Option<Ratio> => "Coded<Cover, 0>",
-    opaque_sky_cover: Option<Ratio> => "Coded<Cover, 0>",
-    visibility: Option<Length> => "Coded<Visibility, 1>",
+    dry_bulb: Option<ThermodynamicTemperature> => "Coded<degree_celsius, 1>",
+    dew_point: Option<ThermodynamicTemperature> => "Coded<degree_celsius, 1>",
+    relative_humidity: Option<Ratio> => "Coded<percent>",
+    pressure: Option<Pressure> => "Coded<pascal>",
+    extraterrestrial_horizontal: Option<RadiantExposure> => "Coded<watt_hour_per_square_meter>" => radiation,
+    extraterrestrial_normal: Option<RadiantExposure> => "Coded<watt_hour_per_square_meter>" => radiation,
+    infrared: Option<RadiantExposure> => "Coded<watt_hour_per_square_meter>" => radiation,
+    global_irradiance: Option<RadiantExposure> => "Coded<watt_hour_per_square_meter>" => radiation,
+    direct_irradiance: Option<RadiantExposure> => "Coded<watt_hour_per_square_meter>" => radiation,
+    diffuse_irradiance: Option<RadiantExposure> => "Coded<watt_hour_per_square_meter>" => radiation,
+    global_illuminance: Option<Illuminance> => "Coded<lux>",
+    direct_illuminance: Option<Illuminance> => "Coded<lux>",
+    diffuse_illuminance: Option<Illuminance> => "Coded<lux>",
+    zenith_luminance: Option<Luminance> => "Coded<candela_per_square_meter>",
+    wind_direction: Option<Angle> => "Coded<degree>",
+    wind_speed: Option<Velocity> => "Coded<meter_per_second, 1>",
+    total_sky_cover: Option<Ratio> => "Coded<Cover>",
+    opaque_sky_cover: Option<Ratio> => "Coded<Cover>",
+    visibility: Option<Length> => "Coded<kilometer, 1>",
     ceiling: Option<Ceiling> => "Ceilings",
     present_weather: (Option<i8>, Option<[u8; 9]>) => "(_, WeatherCodes)" => weather,
-    precipitable_water: Option<Length> => "Coded<Water, 0>",
+    precipitable_water: Option<Length> => "Coded<millimeter>",
     aerosol_optical_depth: Option<Ratio> => "Coded<Aerosol, 4>",
-    snow_depth: Option<Length> => "Coded<Snow, 0>",
-    since_snowfall: Option<Time> => "Coded<Days, 0>",
-    albedo: Option<Ratio> => "Coded<Albedo, 3>",
-    precipitation: Option<Length> => "Coded<Water, 1>",
-    precipitation_period: Option<Time> => "Coded<Accumulation, 1>",
+    snow_depth: Option<Length> => "Coded<centimeter>",
+    since_snowfall: Option<Time> => "Coded<time::day>",
+    albedo: Option<Ratio> => "Coded<ratio, 3>",
+    precipitation: Option<Length> => "Coded<millimeter, 1>",
+    precipitation_period: Option<Time> => "Coded<time::hour, 1>",
 }
 
 // --- [COLUMN_CODECS]
@@ -297,48 +297,47 @@ pub(crate) trait Column {
     fn value(quantity: Self::Quantity) -> f64;
 }
 
-macro_rules! columns {
-    ($($column:ident($quantity:ty, $unit:ty $(, $missing:expr $(, per $scale:expr)?)?);)*) => {$(
-        pub(crate) struct $column;
+struct Cover;
+struct Aerosol;
 
+macro_rules! column {
+    ($unit:ty, $quantity:ty $(, $missing:expr)?) => { column!($unit => $unit, $quantity $(, $missing)?); };
+    ($column:ty => $unit:ty, $quantity:ty $(, $missing:expr $(, per $scale:expr)?)?) => {
         impl Column for $column {
             type Quantity = $quantity;
             $(const MISSING: f64 = $missing;)?
             fn quantity(value: f64) -> $quantity { <$quantity>::new::<$unit>(value $($(/ $scale)?)?) }
             fn value(quantity: $quantity) -> f64 { quantity.get::<$unit>() $($(* $scale)?)? }
         }
-    )*};
+    };
 }
 
-columns! {
-    Temperature(ThermodynamicTemperature, degree_celsius, 99.9);
-    Humidity(Ratio, percent, 999.0);
-    Barometric(Pressure, pascal, 999_999.0);
-    Radiation(RadiantExposure, watt_hour_per_square_meter, 9999.0);
-    Daylight(Illuminance, lux, 999_900.0);
-    Zenith(Luminance, candela_per_square_meter, 9999.0);
-    Direction(Angle, degree, 999.0);
-    Speed(Velocity, meter_per_second, 999.0);
-    Cover(Ratio, ratio, 99.0, per 10.0);
-    Visibility(Length, kilometer, 9999.0);
-    Water(Length, millimeter, 999.0);
-    Aerosol(Ratio, ratio, 0.999);
-    Snow(Length, centimeter, 999.0);
-    Days(Time, time::day, 99.0);
-    Albedo(Ratio, ratio, 999.0);
-    Accumulation(Time, time::hour, 99.0);
-    Depth(Length, meter);
-    Conductivity(ThermalConductivity, watt_per_meter_kelvin);
-    Density(MassDensity, kilogram_per_cubic_meter);
-    SpecificHeat(SpecificHeatCapacity, joule_per_kilogram_kelvin);
-    Interval(TemperatureInterval, temperature_interval::degree_celsius);
-    MoistureRatio(Ratio, part_per_thousand);
-    Enthalpy(AvailableEnergy, kilojoule_per_kilogram);
-    Shielding(Frequency, cycle_per_hour);
-    Elapsed(Time, time::hour);
-}
+column!(degree_celsius, ThermodynamicTemperature, 99.9);
+column!(percent, Ratio, 999.0);
+column!(pascal, Pressure, 999_999.0);
+column!(watt_hour_per_square_meter, RadiantExposure, 9999.0);
+column!(lux, Illuminance, 999_900.0);
+column!(candela_per_square_meter, Luminance, 9999.0);
+column!(degree, Angle, 999.0);
+column!(meter_per_second, Velocity, 999.0);
+column!(Cover => ratio, Ratio, 99.0, per 10.0);
+column!(kilometer, Length, 9999.0);
+column!(millimeter, Length, 999.0);
+column!(Aerosol => ratio, Ratio, 0.999);
+column!(centimeter, Length, 999.0);
+column!(time::day, Time, 99.0);
+column!(ratio, Ratio, 999.0);
+column!(time::hour, Time, 99.0);
+column!(meter, Length);
+column!(watt_per_meter_kelvin, ThermalConductivity);
+column!(kilogram_per_cubic_meter, MassDensity);
+column!(joule_per_kilogram_kelvin, SpecificHeatCapacity);
+column!(temperature_interval::degree_celsius, TemperatureInterval);
+column!(part_per_thousand, Ratio);
+column!(kilojoule_per_kilogram, AvailableEnergy);
+column!(cycle_per_hour, Frequency);
 
-struct Coded<C, const DECIMALS: usize>(PhantomData<C>);
+struct Coded<C, const DECIMALS: usize = 0>(PhantomData<C>);
 
 impl<'de, C, const DECIMALS: usize> DeserializeAs<'de, Option<C::Quantity>> for Coded<C, DECIMALS>
 where C: Column
@@ -361,7 +360,7 @@ where C: Column
     }
 }
 
-pub(crate) struct Stated<C, const DECIMALS: usize>(PhantomData<C>);
+pub(crate) struct Stated<C, const DECIMALS: usize = 0>(PhantomData<C>);
 
 impl<'de, C, const DECIMALS: usize> DeserializeAs<'de, C::Quantity> for Stated<C, DECIMALS>
 where C: Column
@@ -404,7 +403,7 @@ impl<'de> DeserializeAs<'de, Option<Ceiling>> for Ceilings {
     where D: Deserializer<'de> {
         Option::<f64>::deserialize(deserializer).map(|stated| {
             let code = stated?;
-            CEILINGS.iter().find(|&&(threshold, _)| code >= f64::from(threshold)).map_or_else(|| Some(Ceiling::Height(Depth::quantity(code))), |&(_, ceiling)| ceiling)
+            CEILINGS.iter().find(|&&(threshold, _)| code >= f64::from(threshold)).map_or_else(|| Some(Ceiling::Height(meter::quantity(code))), |&(_, ceiling)| ceiling)
         })
     }
 }
@@ -413,7 +412,7 @@ impl SerializeAs<Option<Ceiling>> for Ceilings {
     fn serialize_as<S>(source: &Option<Ceiling>, serializer: S) -> Result<S::Ok, S::Error>
     where S: Serializer {
         match source {
-            Some(Ceiling::Height(height)) => Stated::<Depth, 0>::serialize_as(height, serializer),
+            Some(Ceiling::Height(height)) => Stated::<meter>::serialize_as(height, serializer),
             None | Some(Ceiling::Cirroform | Ceiling::Unlimited) => CEILINGS.iter().find(|(_, ceiling)| ceiling == source).map(|(code, _)| code).serialize(serializer),
         }
     }
@@ -632,8 +631,8 @@ where W: io::Write {
     let located = (place.position.latitude(), place.position.longitude(), Time::new::<time::second>(f64::from(offset.seconds())), *place.elevation);
     let mut output = WriterBuilder::new().has_headers(false).flexible(true).from_writer(writer);
 
-    output.serialize((Keyword::Location, station, SerializeAsWrap::<_, (Stated<Direction, 2>, Stated<Direction, 2>, Stated<Elapsed, 1>, Stated<Depth, 1>)>::new(&located)))?;
-    output.serialize((Keyword::DesignConditions, design::encode(design.as_ref())))?;
+    output.serialize((Keyword::Location, station, SerializeAsWrap::<_, (Stated<degree, 2>, Stated<degree, 2>, Stated<time::hour, 1>, Stated<meter, 1>)>::new(&located)))?;
+    output.serialize((Keyword::DesignConditions, design::Encoded(design.as_ref())))?;
     output.serialize((Keyword::Periods, periods.len(), periods.iter().map(|Period { name, kind, days }| (name, kind, days.start, days.last)).collect_vec()))?;
     output.serialize((Keyword::GroundTemperatures, ground.len(), ground))?;
     let leap = ["No", "Yes"][usize::from(series.iter().map(dated).any(|stated| (stated.month(), stated.day()) == (2, 29)))];

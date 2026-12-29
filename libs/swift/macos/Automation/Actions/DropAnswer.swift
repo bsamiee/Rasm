@@ -1,6 +1,7 @@
 internal import AppKit
 internal import CasePathsCore
 internal import Concurrency
+internal import Containers
 internal import Encoding
 internal import Synchronization
 

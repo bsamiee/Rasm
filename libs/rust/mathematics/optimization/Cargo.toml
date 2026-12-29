@@ -22,21 +22,21 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-rayon                = { workspace = true }
-nonempty-collections = { workspace = true, public = true }
-thiserror            = { workspace = true }
-validated            = { workspace = true, optional = true }
-derive_more          = { workspace = true }
-either               = { workspace = true, public = true, optional = true }
-itertools            = { workspace = true, optional = true }
-bounded-integer      = { workspace = true, public = true, optional = true }
-nutype               = { workspace = true, optional = true }
-typed_floats         = { workspace = true, public = true, optional = true }
-ordered-float        = { workspace = true }
-nalgebra             = { workspace = true, public = true }
-clarabel             = { workspace = true, public = true, optional = true }
-good_lp              = { workspace = true, public = true, optional = true }
-nlopt                = { workspace = true, public = true, optional = true }
+bounded-integer         = { workspace = true, public = true, optional = true }
+clarabel                = { workspace = true, public = true, optional = true }
+derive_more.workspace   = true
+either                  = { workspace = true, public = true, optional = true }
+good_lp                 = { workspace = true, public = true, optional = true }
+itertools               = { workspace = true, optional = true }
+nalgebra                = { workspace = true, public = true }
+nlopt                   = { workspace = true, public = true, optional = true }
+nonempty-collections    = { workspace = true, public = true }
+nutype                  = { workspace = true, optional = true }
+ordered-float.workspace = true
+rayon.workspace         = true
+thiserror.workspace     = true
+typed_floats            = { workspace = true, public = true, optional = true }
+validated               = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 openblas-src = { workspace = true, optional = true }

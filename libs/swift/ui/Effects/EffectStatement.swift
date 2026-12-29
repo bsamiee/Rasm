@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CoreGraphics
 internal import Encoding
 public import Rendering
@@ -150,9 +151,8 @@ extension JSONValue {
         let following = try Following(self, by: parts)
         let probe = EffectFrame(size: CGSize(width: 1_024, height: 1_024))
         func driven(_ effect: some DrawnEffect) -> (any Effect)? {
-            let maps = (effect as? any WarpStep)?.maps(in: probe) ?? []
-            let layouts = effect.draws(in: probe).compactMap { draw in draw.layout(of: record) } + maps.compactMap { map in map.layout(of: record) }
-            return layouts.first.flatMap { layout in layout.member(at: place, following: following).map { member in DrivenEffect(base: effect, member: member, of: record, in: layout) } }
+            let layout = effect.draws(in: probe).firstNonNil { draw in draw.layout(of: record) } ?? (effect as? any WarpStep)?.maps(in: probe).firstNonNil { map in map.layout(of: record) }
+            return layout.flatMap { layout in layout.member(at: place, following: following).map { member in DrivenEffect(base: effect, member: member, of: record, in: layout) } }
         }
         switch (effect as? any DrawnEffect).flatMap({ effect in driven(effect) }) {
         case let driven?: return driven

@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Containers
 internal import CoreGraphics
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -61,8 +62,6 @@ final class StepNote<Value: Sendable>: Sendable {
 // --- [STEPS]
 
 extension ComputeEffectSession {
-    private static let mostKept = 64
-
     func solver(_ owner: Any.Type, as id: Int, of settings: Identity, in graph: borrowing PassGraph) throws(RenderingError) -> ComputeEffectSession {
         let (own, isOpen) = (shared.instance(id), graph.isPrepared(storage))
         let slot = Slot(scope: own.scope, owner: ObjectIdentifier(owner))
@@ -82,13 +81,14 @@ extension ComputeEffectSession {
         step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) -> Evolved<State> {
         try RenderingError.require(clock.isValid && time.isFinite, .parameters)
-        let (reader, sought) = storage.held.withLock { held in (held.reader, held.sought) }
-        let seat = SolverSeat(slot: Slot(scope: scope, owner: ObjectIdentifier(owner)), place: stage.place, reader: reader?.slot)
-        let taken = storage.held.withLock { held in held.seats[seat] }
+        let (reader, sought, seat, taken) = storage.held.withLock { held in
+            let seat = SolverSeat(slot: Slot(scope: scope, owner: ObjectIdentifier(owner)), place: stage.place, reader: held.reader?.slot)
+            return (held.reader, held.sought, seat, held.seats[seat])
+        }
         let (shown, aim) = (reader?.time ?? time, sought.map { screen in stage.time(at: screen) })
         let lane = taken?.lane ?? 0
         let own = sought == nil || lane == 0 ? self : instance(SolverLane(index: lane))
-        let (state, run) = try own.running(owner, for: key, over: extent, keeping: parts, in: graph, make: make)
+        let (state, run) = try own.running(owner, for: key, over: extent, keeping: parts, snapshots: clock.mostSnapshots, in: graph, make: make)
         let (isOpen, again) = (graph.isPrepared(storage), graph.isPrepared(run))
         var course = run.courses.withLock { courses in again ? courses.recorded : courses.submitted }
         let (goal, moment) = (aim ?? shown, aim ?? time)
@@ -173,17 +173,17 @@ extension ComputeEffectSession {
     }
 
     private func running<State: Sendable>(
-        _ owner: Any.Type, for identity: Identity, over extent: [Int], keeping parts: [Int], in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> State
+        _ owner: Any.Type, for identity: Identity, over extent: [Int], keeping parts: [Int], snapshots: Int, in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> State
     ) throws(RenderingError) -> (state: State, run: SolverRun) {
         let (slot, revision) = (Slot(scope: scope, owner: ObjectIdentifier(owner)), graph.historyRevision)
         let (prior, history) = storage.held.withLock { held in (held.revision == revision ? held.resources[slot]?.value : nil, held.history) }
         let earlier = (prior as? (state: State, run: SolverRun)).flatMap { prior in prior.run.identity == identity && !prior.run.memory.isEmpty ? prior.run : nil }
-        return try resources(of: owner, for: .init(identity, extent, parts, history), in: graph) { allocator throws(RenderingError) in
+        return try resources(of: owner, for: .init(identity, extent, parts, history, snapshots), in: graph) { allocator throws(RenderingError) in
             let running = Allocator(on: device, continuing: earlier.flatMap { earlier in earlier.extent == extent ? earlier.memory : nil } ?? [])
             let state = try make(running)
             let memory = running.memory
             let bytes = memory.reduce(0) { total, allocation in total + allocation.allocatedSize }
-            let kept = try (0..<(bytes > 0 ? min(history / bytes, Self.mostKept) : 0)).map { _ throws(RenderingError) -> [any MTLAllocation] in
+            let kept = try (0..<(bytes > 0 ? min(history / bytes, snapshots) : 0)).map { _ throws(RenderingError) -> [any MTLAllocation] in
                 let copy = Allocator(on: device)
                 _ = try make(copy)
                 return copy.memory

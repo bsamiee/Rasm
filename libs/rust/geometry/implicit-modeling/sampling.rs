@@ -128,7 +128,7 @@ impl<'scope, 'caller, S: Sample> Sampler<'scope, 'caller, S> {
 pub fn sample<S>(shape: &Shape, evaluation: &Evaluation<'_>, points: impl IntoIterator<Item: Borrow<Point3<f64>>>) -> Result<Vec<S>, ImplicitError>
 where S: Sample {
     let points = points.into_iter().map(|point| (*point.borrow() - shape.origin).cast::<f32>()).collect::<Vec<_>>();
-    let mut sampler = Sampler::new(shape, evaluation, evaluation.variables());
+    let mut sampler = Sampler::new(shape, evaluation, evaluation.vars);
     sampler.evaluate(&points, |&point| point)?;
     Ok(sampler.samples)
 }

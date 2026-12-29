@@ -34,7 +34,7 @@ use tracing::Instrument as _;
 use uuid::Uuid;
 use validated::Validated;
 
-use super::{Catalog, DeclarationError, Router, RouterError, Server};
+use super::{Catalog, DeclarationError, Router, RouterError, Server, alternatives};
 use crate::Progress;
 use crate::errors::{ToolError, fail};
 
@@ -151,7 +151,7 @@ impl FlatSchema {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Violation {
-    #[error("not a parameter, nearest {}", nearest.iter().format(", "))]
+    #[error("not a parameter{}", alternatives(nearest))]
     Unexpected { nearest: Vec<String> },
     #[error("taken with other arguments only")]
     Excluded,
@@ -296,7 +296,7 @@ impl ToolCall {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn compile<A>(route: ToolRoute<A>) -> Validated<(Cow<'static, str>, ToolRoute<A>), DeclarationError>
+pub(super) fn compile<A>(route: ToolRoute<A>, suggestions: usize) -> Validated<(Cow<'static, str>, ToolRoute<A>), DeclarationError>
 where A: Send + Sync + 'static {
     fn branched(node: &Node) -> Result<Vec<Branch>, serde_path_to_error::Error<serde_json::Error>> {
         let inherited = node.description.clone().filter(|_| node.properties.len() == 1);
@@ -318,14 +318,14 @@ where A: Send + Sync + 'static {
         Ok(combined.collect())
     }
 
-    fn explained(error: ValidationError<'_>, parameters: &BTreeSet<String>) -> Vec<(Location, Violation)> {
+    fn explained(error: ValidationError<'_>, parameters: &BTreeSet<String>, suggestions: usize) -> Vec<(Location, Violation)> {
         match error.kind() {
             ValidationErrorKind::AdditionalProperties { unexpected } | ValidationErrorKind::UnevaluatedProperties { unexpected } => unexpected
                 .iter()
                 .map(|key| {
                     let violation = match parameters.get(key) {
                         Some(_) => Violation::Excluded,
-                        None => Violation::Unexpected { nearest: rank_nearest(key, parameters.iter().map(String::as_str)).into_iter().map(str::to_owned).collect() },
+                        None => Violation::Unexpected { nearest: rank_nearest(key, parameters, suggestions) },
                     };
                     (error.instance_path().join(key), violation)
                 })
@@ -343,7 +343,7 @@ where A: Send + Sync + 'static {
             .min_set_by_key(|&(rank, _)| rank)
             .into_iter()
             .flat_map(|(_, closest)| closest)
-            .flat_map(|held| explained(held, parameters))
+            .flat_map(|held| explained(held, parameters, suggestions))
             .collect(),
             _ => vec![(error.instance_path().clone(), Violation::Invalid(error.to_owned()))],
         }
@@ -392,7 +392,7 @@ where A: Send + Sync + 'static {
             let violations = errors
                 .into_iter()
                 .filter(|error| !matches!(error.kind(), ValidationErrorKind::UnevaluatedProperties { .. }) || !unioned.contains(error.instance_path()))
-                .flat_map(|error| explained(error, &parameters))
+                .flat_map(|error| explained(error, &parameters, suggestions))
                 .collect_vec();
             context.arguments = instance.map(object);
             match NEVec::try_from_vec(violations) {
@@ -409,7 +409,7 @@ where A: Server {
     let tools = server.routers.tools.load_full().ok_or_else(ErrorData::method_not_found::<CallToolRequestMethod>)?;
     let declared = tools.router.get(&request.name).ok_or_else(|| RouterError::ToolNotFound {
         tool: request.name.clone(),
-        nearest: rank_nearest(&request.name, tools.router.map.keys().filter(|name| tools.router.has_route(name))).into_iter().cloned().collect(),
+        nearest: rank_nearest(&request.name, tools.router.map.keys().filter(|name| tools.router.has_route(name)), server.routers.suggestions),
     })?;
     let destructive = declared.annotations.as_ref().is_none_or(|hints| hints.read_only_hint != Some(true) && hints.is_destructive());
 
@@ -427,7 +427,7 @@ where A: Server {
     let task_after = server.task_after.filter(|_| running.pending.is_empty() && context.client_capabilities().is_some_and(|capabilities| capabilities.supports_tasks()));
     let progress = running.progress.clone();
     progress
-        .relay(&context, async {
+        .relay(&context, server.progress_grace, async {
             tokio::select! {
                 biased;
                 () = context.ct.cancelled() => Err(fail(ServiceError::Cancelled { reason: None })),
@@ -449,8 +449,8 @@ fn deliver(key: &str, responder: oneshot::Sender<Value>, answer: Result<Value, T
     }
 }
 
-fn rank_nearest<T>(given: &str, names: impl IntoIterator<Item = T>) -> Vec<T>
-where T: AsRef<str> {
+fn rank_nearest<'catalog, T>(given: &str, names: impl IntoIterator<Item = &'catalog T>, suggestions: usize) -> Vec<T>
+where T: AsRef<str> + Clone + 'catalog {
     let similarity = |name: &T| strsim::normalized_damerau_levenshtein(given, name.as_ref());
-    names.into_iter().map(|name| (similarity(&name), name)).k_largest_by(3, |(left, _), (right, _)| left.total_cmp(right)).map(|(_, name)| name).collect()
+    names.into_iter().map(|name| (similarity(name), name)).k_largest_by(suggestions, |(left, _), (right, _)| left.total_cmp(right)).map(|(_, name)| name.clone()).collect()
 }

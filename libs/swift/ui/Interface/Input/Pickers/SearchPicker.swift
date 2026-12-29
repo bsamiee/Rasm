@@ -89,11 +89,11 @@ public struct SearchPicker<Item: Identifiable & Equatable, Content: View>: View 
     private var chosen: [Item] { list.leaves(in: selection.ids) }
 
     private var summary: Text {
-        let titles = chosen.map { option($0).text.title }
-        return switch titles.first {
+        let items = chosen
+        return switch items.first.map({ option($0).text.title }) {
         case nil: Text(prompt)
-        case let title? where titles.count == 1: Text(verbatim: title)
-        case let title?: Text("\(Text(verbatim: title)) +\(titles.count - 1, format: .number)", bundle: .module)
+        case let title? where items.count == 1: Text(verbatim: title)
+        case let title?: Text("\(Text(verbatim: title)) +\(items.count - 1, format: .number)", bundle: .module)
         }
     }
 
@@ -146,7 +146,12 @@ public struct SearchPicker<Item: Identifiable & Equatable, Content: View>: View 
             list.matches?.rows.isEmpty == true ? ContentUnavailableView.search(text: list.query ?? "") : nil
             ListBox(
                 list.shown, highlighted: $list.highlighted, expanded: $list.expanded, title: { item in "\(option(item).text.title)" }, canActivate: canChoose, isLocked: isLocked,
-                activate: { item in answer(item) }
+                activate: { item in
+                    option(item).activate {
+                        selection.toggle(item.id)
+                        close(when: !selection.allowsSeveral)
+                    }
+                }
             ) { item, isHighlighted in
                 let choice = option(item)
                 row(choice, isSelected: selected.contains(item.id), isHighlighted: isHighlighted).disabled(choice.isDisabled || isShut(item))
@@ -254,15 +259,6 @@ public struct SearchPicker<Item: Identifiable & Equatable, Content: View>: View 
         let target = list.start(from: selection.ids, preferring: list.highlighted, where: canChoose)
         selection.choose(target)
         close(when: target != nil && !selection.allowsSeveral)
-    }
-
-    private func answer(_ item: Item) {
-        switch option(item).explain {
-        case let explain?: explain()
-        case nil:
-            selection.toggle(item.id)
-            close(when: !selection.allowsSeveral)
-        }
     }
 
     private func removeLast() -> Bool {

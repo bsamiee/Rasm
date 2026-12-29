@@ -15,12 +15,12 @@ use itertools::Either;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_mcp::errors::{ToolError, refuse};
 use rasm_mcp::hub::resync;
-use rasm_mcp::{McpError, Progress, client};
+use rasm_mcp::{McpError, Progress};
 use rmcp::handler::client::progress::ProgressDispatcher;
 use rmcp::model::{GetMeta as _, NotificationMetaObject, PingRequest, ProtocolVersion, ServerNotification, ServerPeerInfo, ServerResult, SubscribeRequestParams, SubscriptionFilter};
-use rmcp::service::{ClientInitializeError, ClientLifecycleMode, PeerRequestOptions, RequestHandle, ServiceRole, SubscriptionEnd};
+use rmcp::service::{ClientInitializeError, ClientLifecycleMode, PeerRequestOptions, RequestHandle, ServiceRole, SubscriptionEnd, serve_client_with_lifecycle_and_ct};
 use rmcp::transport::DynamicTransportError;
-use rmcp::{ErrorData, Peer, RoleClient, ServiceError, ServiceExt as _};
+use rmcp::{ErrorData, Peer, RoleClient, ServiceError};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{broadcast, watch};
 use tokio::time::{self, Instant};
@@ -91,7 +91,7 @@ impl Generation {
         let startup = Instant::now()..time::sleep(relay.timeouts.startup_timeout).deadline();
         let spawned = self.stopping.run_until_cancelled(relay.command.spawn(&self.launch, startup.end)).await;
         let outcome = match spawned {
-            Some(Ok((child, reader, writer))) => self.serve(&relay, startup, child, reader, writer).await,
+            Some(Ok((child, reader, writer))) => self.serve(child, Box::pin(self.session(&relay, startup, reader, writer))).await,
             Some(Err(reason)) => Err(Arc::from([Cause::Launch { reason }])),
             None => Ok(()),
         };
@@ -107,14 +107,7 @@ impl Generation {
         drop(self.ended.send_replace(Some(ended)));
     }
 
-    async fn serve(
-        self: &Arc<Self>,
-        relay: &Relay,
-        startup: Range<Instant>,
-        mut child: rasm_processes::Group,
-        reader: impl AsyncRead + Send + Unpin + 'static,
-        writer: impl AsyncWrite + Send + Unpin + 'static,
-    ) -> Result<(), Arc<[Cause]>> {
+    async fn serve(&self, mut child: rasm_processes::Group, session: impl Future<Output = Result<(), Option<Cause>>>) -> Result<(), Arc<[Cause]>> {
         const TAIL: usize = 8;
         const LINE: u64 = 4 << 10;
         let mut tail = VecDeque::with_capacity(TAIL);
@@ -127,7 +120,7 @@ impl Generation {
         });
 
         let reaping = child.reap(GRACE, self.stopping.cancelled().map(|()| GRACE), OptionFuture::from(stderr)).inspect(|_| self.stopping.cancel());
-        let (reaped, session) = join(reaping, self.session(relay, startup, reader, writer)).await;
+        let (reaped, session) = join(reaping, session).await;
 
         let status = reaped.as_ref().map_or_else(|error| Report::new(error).to_string(), |(status, _)| status.to_string());
         let exited = Cause::Exited { status, stderr: tail.into() };
@@ -150,12 +143,12 @@ impl Generation {
         let lifecycle =
             ClientLifecycleMode::Auto { preferred_versions: ProtocolVersion::KNOWN_VERSIONS.iter().rev().cloned().collect(), legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE) };
         let upstream = Upstream { directory: relay.command.directory.clone(), notifier: relay.notifier.clone(), generation: Arc::downgrade(self) };
-        let connecting = client::connect(upstream.into_dyn(), Box::new(reader), Box::new(writer), lifecycle, self.stopping.clone());
+        let connecting = serve_client_with_lifecycle_and_ct(upstream, (reader, writer), lifecycle, self.stopping.clone());
         let running = time::timeout_at(startup.end, connecting)
             .await
-            .map_err(|elapsed| Some(Cause::Handshake { reason: Box::new(Either::Left(elapsed)) }))?
-            .map_err(|error| Some(Cause::Handshake { reason: Box::new(Either::Right(*error)) }))?;
-        let info = running.peer_info().ok_or_else(|| Some(Cause::Handshake { reason: Box::new(Either::Right(ClientInitializeError::ExpectedInitResult(None))) }))?;
+            .map_err(|elapsed| Some(Cause::Handshake { reason: Either::Left(elapsed) }))?
+            .map_err(|error| Some(Cause::Handshake { reason: Either::Right(Box::new(error)) }))?;
+        let info = running.peer_info().ok_or_else(|| Some(Cause::Handshake { reason: Either::Right(Box::new(ClientInitializeError::ExpectedInitResult(None))) }))?;
         let cost = startup.start.elapsed();
         tracing::debug!(protocol = %info.protocol_version, ?cost, "server linked");
 

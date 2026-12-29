@@ -272,21 +272,21 @@ extension AttributeValue<AXElementHandle> {
 
     // --- [REFERENCES]
 
-    func requiredElement(process: pid_t?) throws(AccessibilityError) -> AXUIElement {
+    func requiredElement(process: @autoclosure () -> pid_t?) throws(AccessibilityError) -> AXUIElement {
         switch self {
         case .element(let handle): handle.element
-        case .refused(.known(let status)): throw AccessibilityError(status, process: process)
+        case .refused(.known(let status)): throw AccessibilityError(status, process: process())
         case .null: throw .null
         case .unresolved, .truncated: throw .incomplete(.unavailable)
         default: throw .malformed
         }
     }
 
-    func requiredElements(process: pid_t?, allowingSingle: Bool = false) throws(AccessibilityError) -> [AXUIElement] {
+    func requiredElements(process: @autoclosure () -> pid_t?, allowingSingle: Bool = false) throws(AccessibilityError) -> [AXUIElement] {
         switch self {
-        case .list(let items): try items.map { item throws(AccessibilityError) in try item.requiredElement(process: process) }
+        case .list(let items): try items.map { item throws(AccessibilityError) in try item.requiredElement(process: process()) }
         case .element where !allowingSingle: throw .malformed
-        default: [try requiredElement(process: process)]
+        default: [try requiredElement(process: process())]
         }
     }
 

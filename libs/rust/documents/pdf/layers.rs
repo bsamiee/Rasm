@@ -8,9 +8,10 @@ use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use rasm_drawing::Visibility;
+use strum::VariantArray as _;
 use validated::Validated;
 
-use crate::objects::{entry, nested, resolved};
+use crate::objects::{entry, listed, nested, resolved};
 use crate::{Document, PdfError, Subject};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -37,7 +38,7 @@ pub struct Group {
     pub view: Visibility,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::VariantArray)]
 pub enum Event {
     View,
     Print,
@@ -113,10 +114,6 @@ fn configuration<'structure>(structure: &'structure lopdf::Document, properties:
     }
 }
 
-fn listed<'structure>(structure: &'structure lopdf::Document, parent: &'structure Dictionary, key: &[u8]) -> Result<Option<&'structure [Object]>, lopdf::Error> {
-    entry(structure, parent, key)?.map(|object| object.as_array().map(Vec::as_slice)).transpose()
-}
-
 fn initial<T>(id: &T, base: &[u8], on: &HashSet<T>, off: &HashSet<T>) -> Option<Visibility>
 where T: Eq + Hash {
     match base {
@@ -147,8 +144,9 @@ fn usage_groups(structure: &lopdf::Document, configuration: &Dictionary) -> Resu
         let event = application.get_deref(EVENT, structure)?.as_name()?;
         let categories = application.get_deref(CATEGORY, structure)?.as_array()?;
         let declared = categories.iter().map(|category| resolved(structure, category)?.as_name()).process_results(|mut categories| categories.any(|category| category == event))?;
-        [Event::View, Event::Print, Event::Export]
-            .into_iter()
+        Event::VARIANTS
+            .iter()
+            .copied()
             .find(|category| category.keys()[0] == event && declared)
             .map(|category| {
                 let targets = listed(structure, application, OCGS)?.map(|groups| groups.iter().map(Object::as_reference).collect::<Result<HashSet<_>, _>>()).transpose()?;
@@ -156,20 +154,9 @@ fn usage_groups(structure: &lopdf::Document, configuration: &Dictionary) -> Resu
             })
             .transpose()
     };
-    let mut governed = HashMap::<_, Option<HashSet<_>>>::new();
     let automatic = entry(structure, configuration, AS)?.is_some() && catalog::configuration_policy(structure, None)?.0;
-    automatic.then(|| applications(structure, configuration)).transpose()?.into_iter().flatten().map(|application| application.and_then(scope)).filter_map(Result::transpose).try_for_each(
-        |selection| {
-            let (event, groups) = selection?;
-            let current = governed.entry(event).or_insert_with(|| Some(HashSet::new()));
-            *current = current.take().zip(groups).map(|(mut existing, added)| {
-                existing.extend(added);
-                existing
-            });
-            Ok::<_, lopdf::Error>(())
-        },
-    )?;
-    Ok(governed)
+    let rules = automatic.then(|| applications(structure, configuration)).transpose()?.into_iter().flatten().map(|application| application.and_then(scope));
+    rules.filter_map(Result::transpose).process_results(|rules| rules.into_grouping_map().reduce(|prior, _, added| Some(itertools::concat([prior?, added?])))).map_err(PdfError::from)
 }
 
 fn usage_visibility(structure: &lopdf::Document, id: ObjectId, group: &Dictionary, governed: &HashMap<Event, Option<HashSet<ObjectId>>>, event: Event) -> Result<Option<Visibility>, lopdf::Error> {
@@ -185,7 +172,7 @@ fn usage_visibility(structure: &lopdf::Document, id: ObjectId, group: &Dictionar
 }
 
 fn applications<'structure>(structure: &'structure lopdf::Document, configuration: &'structure Dictionary) -> Result<impl Iterator<Item = Result<&'structure Dictionary, lopdf::Error>>, lopdf::Error> {
-    Ok(entry(structure, configuration, AS)?.map(Object::as_array).transpose()?.into_iter().flatten().map(|listed| resolved(structure, listed).and_then(Object::as_dict)))
+    Ok(listed(structure, configuration, AS)?.into_iter().flatten().map(|item| resolved(structure, item).and_then(Object::as_dict)))
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

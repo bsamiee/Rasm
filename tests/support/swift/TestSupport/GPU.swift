@@ -41,12 +41,7 @@ public struct GPU: CaseResource {
     }
 
     package static func withoutShaderValidation(_ body: @Sendable (Self) async throws -> Void) async throws {
-        let child =
-            switch ExitTest.current {
-            case .some: true
-            case nil: false
-            }
-        try #require(child, "Shader validation can change only in a dedicated exit test")
+        try #require(ExitTest.current != nil, "Shader validation can change only in a dedicated exit test")
         let setting = "MTL_SHADER_VALIDATION"
         let previous = ProcessInfo.processInfo.environment[setting]
         _ = unsafe unsetenv(setting)

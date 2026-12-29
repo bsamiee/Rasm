@@ -1,3 +1,4 @@
+internal import Containers
 internal import CoreGraphics
 internal import Encoding
 public import Imaging

@@ -22,7 +22,7 @@ use crate::report::{emit, suggest};
 lint!(|_, shared| Pass {
     format_args: FormatArgsStorage = shared.format_args.clone(),
     renderings: Renderings = shared.renderings.clone(),
-    pending: LocalDefIdMap<Vec<(HirId, Span, Option<(String, Applicability)>)>> = LocalDefIdMap::default(),
+    pending: LocalDefIdMap<Vec<(HirId, Span, Option<(String, Applicability)>)>>,
 };
     DISPLAY_FORMAT: "`format!` wrapping one non-text `Display` value without formatting options",
     LITERAL_WRITE: "writing a literal through `Formatter::write_fmt` in place of `Formatter::write_str`",

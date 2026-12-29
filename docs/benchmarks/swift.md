@@ -238,7 +238,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Surfaces` `ColorScale`: `chart_scaled_colors` filters readings whose cells match its pixels (`gpu_ns`)
 - `Surfaces` `ViewportSurfaces`, `hill-shaded`: `viewport_measured` works the slope out for each lamp (`gpu_ns`)
 - `Surfaces` `Renderer`: passes with timestamps between them are split into encoders of their own (`gpu_ns`)
-- `Surfaces` `ComputeEffectSession`: `ImagePyramid.passes` reduces each level from level 0 (`gpu_ns`)
+- In `Surfaces` and `ComputeEffectSession`, `MipPyramid.passes` reduces each level from level 0 (`gpu_ns`)
 - `Surfaces` `reconstruction_frame_history`: `reconstruction_history_plan` splits depth and motion into separate dispatches (`gpu_ns`)
 - `HostCalls` `SurfaceLumaSensor`: `SurfaceLumaSensor.reduce` ignores bounded sampling (`wall_ns`)
 - `HostCalls` `PipelineLibrary`: shader helpers inline or unroll further, so a first frame waits longer for its pipeline (`wall_ns`)

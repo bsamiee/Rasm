@@ -1,3 +1,4 @@
+internal import Containers
 public import CoreGraphics
 internal import Encoding
 internal import MemberwiseInit
@@ -20,6 +21,7 @@ public import SimulationLayout
     public var body: LayerBody = LayerBody(
         outline: .picture, surface: LayerSurface(profile: LayerProfile(rise: 12, width: 12), material: .glass(shading_dielectric.water, dispersion: 0), backing: LayerBacking(thickness: 12)))
     public var substeps: Int = 2
+    public var cycles: Int = 2
     public var clock: SimulationClock = .init()
     public var id: Int = 0
 
@@ -44,9 +46,8 @@ public import SimulationLayout
         let counts = grid.domain.cells(near: cell / length)
         let spawn = SIMD4(Float(region.minX), Float(region.minY), Float(region.width), Float(region.height)) * SIMD4(grid.size.x, grid.size.y, grid.size.x, grid.size.y)
         let scene = simulation_liquid_frame(
-            domain: grid.domain, cells: grid.with(cells: counts).counts, matter: liquid.held, start: .init(x: spawn.x, y: spawn.y, z: 0),
-            span: .init(x: spawn.z, y: spawn.w, z: grid.size.z), interval: 0, time: 0, before: 0, scale: length, seed: seed,
-            count: UInt32(exactly: count) ?? 0, substeps: UInt32(clamping: substeps), cycles: 2)
+            domain: grid.domain, cells: grid.with(cells: counts).counts, matter: liquid.held, start: .init(x: spawn.x, y: spawn.y, z: 0), span: .init(x: spawn.z, y: spawn.w, z: grid.size.z),
+            interval: 0, time: 0, before: 0, scale: length, seed: seed, count: UInt32(exactly: count) ?? 0, substeps: UInt32(clamping: substeps), cycles: UInt32(clamping: cycles))
         func plan(_ step: SimulationStep, on stream: Pass.Plan.Stream, within walls: (any MTLTexture)? = nil) -> Pass.Plan {
             let reading: [simulation_liquid_role: Pass.Plan.Resource?] = [.container: walls.map { walls in .texture(walls) }]
             return Pass.Plan(size: size, reading: reading, making: [.particles, .affine], stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle)) {
@@ -57,14 +58,12 @@ public import SimulationLayout
                 return unsafe simulation_liquid_plan(&moving, request, storage, bytes, refusal)
             }
         }
-        let session = try textures.session.solver(Self.self, as: id, of: .init(count, liquid.version, spawn, length, cell, pixel, container, seed, substeps, clock), in: graph)
+        let session = try textures.session.solver(Self.self, as: id, of: .init(count, liquid.version, spawn, length, cell, pixel, container, seed, substeps, cycles, clock), in: graph)
         let poured = try session.evolve(
             Self.self, for: .init(count, seed, spawn), clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(.first, on: stream) } },
             step: { stream, step, graph throws(RenderingError) in
-                let walls = try (step.index == 0 ? nil : container).map { field throws(RenderingError) in
-                    try graph.picture(of: field, over: textures, format: .r16Float, in: frame.at(step.time))
-                }
+                let walls = try (step.index == 0 ? nil : container).map { field throws(RenderingError) in try graph.picture(of: field, over: textures, format: .r16Float, in: frame.at(step.time)) }
                 return [.plan(plan(step, on: stream, within: walls))]
             })
         let stream = poured.state.recorded(in: graph)

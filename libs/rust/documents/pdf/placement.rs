@@ -1,6 +1,7 @@
 use core::{iter, ptr};
 use std::collections::{BTreeSet, HashMap};
 
+use hayro_interpret::RectExt as _;
 use hayro_syntax::Pdf;
 use hayro_syntax::object::dict::keys::{ART_BOX, BBOX, BLEED_BOX, CATALOG, EXTENSIONS, FORM, GROUP, OCPROPERTIES, PAGE, PAGES, RESOURCES, ROOT, SUBTYPE, TRIM_BOX, TYPE, VERSION, XOBJECT};
 use hayro_syntax::page::Page;
@@ -13,7 +14,7 @@ use lopdf::{Dictionary, Object, ObjectId, Stream, dictionary};
 use crate::document::frame;
 use crate::layers::selection::Selection;
 use crate::objects::graph::import;
-use crate::objects::{PDF_2_0, entry, page_id, place, resources, streams, version};
+use crate::objects::{PDF_2_0, entry, page_id, place, rectangle, resources, streams, version};
 use crate::{Document, PdfError, layers};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,7 +45,7 @@ impl Boundary {
             Self::Art => page.raw().get(ART_BOX).unwrap_or(crop),
         }
         .intersect(media);
-        area(Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1))
+        area(bounds.to_kurbo())
     }
 }
 
@@ -225,11 +226,11 @@ fn page_form(structure: &lopdf::Document, page: &Page<'_>) -> Result<Stream, Pdf
 
 // --- [FORM_XOBJECTS]
 
-pub(crate) fn form(Rect { x0, y0, x1, y1 }: Rect, resources: Dictionary, bytes: Vec<u8>) -> Result<Stream, lopdf::Error> {
+pub(crate) fn form(bounds: Rect, resources: Dictionary, bytes: Vec<u8>) -> Result<Stream, lopdf::Error> {
     let dictionary = dictionary! {
         TYPE => Object::Name(XOBJECT.to_vec()),
         SUBTYPE => Object::Name(FORM.to_vec()),
-        BBOX => [x0, y0, x1, y1].map(Object::from).to_vec(),
+        BBOX => rectangle(bounds),
         RESOURCES => resources,
     };
     let mut stream = Stream::new(dictionary, bytes);

@@ -28,7 +28,7 @@ impl Format {
         let drawing = |source| CadError::Drawing { operation: Operation::Write(self), source };
         let dxf = |writer: DxfWriter<'_>, target| {
             let writer = writer.with_version(document.version);
-            match NEVec::try_from_vec(writer.omitted_architecture_records()) {
+            match NEVec::try_from_vec(writer.omitted_aec_records()) {
                 Some(records) => Err(CadError::Omitted { records }),
                 None => writer.write_to_writer(target).map_err(drawing),
             }

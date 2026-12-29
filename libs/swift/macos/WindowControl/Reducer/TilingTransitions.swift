@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Containers
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
@@ -265,9 +266,12 @@ extension DesktopState {
 
     mutating func drop(_ plan: TileDropPlan) -> [DesktopEffect] {
         let shown = projection(for: plan.workspace)
-        let source = windows[plan.windowID].flatMap { window in isProjectedVisible(window) && !window.isFullscreen && stash[id: window.id] == nil ? workspaceKey(for: window) : nil }
+        let canDrop =
+            windows[plan.windowID].map { window in
+                !window.isFullscreen && stash[id: window.id] == nil && workspaceKey(for: window) == plan.workspace && isProjectedVisible(window, in: plan.workspace, using: shown)
+            } ?? false
         let current = layoutWorkspaces[plan.workspace]
-        return windows[plan.targetID]?.creationRank == plan.targetCreationRank && shown?.display == plan.display && shown?.frames[plan.targetID] == plan.targetFrame && source == plan.workspace
+        return windows[plan.targetID]?.creationRank == plan.targetCreationRank && shown?.display == plan.display && shown?.frames[plan.targetID] == plan.targetFrame && canDrop
             && current?.layout == plan.previous && isWorkspaceVisible(plan.workspace)
             ? editLayout(in: plan.workspace, focusing: plan.windowID) { workspace in
                 workspace.layout = plan.next
@@ -454,11 +458,12 @@ extension DesktopState {
 
     // --- [STRIP_CAMERA]
 
-    mutating func beginStripSwipe(_ gesture: TrackpadGestureEvent, sign: Double) -> [DesktopEffect] {
+    mutating func beginStripSwipe(_ gesture: TrackpadGestureEvent) -> [DesktopEffect] {
         let key = workspaceKey(for: activeSpaceID).flatMap { key in isWorkspaceVisible(key) ? key : nil }
         let shown = key.flatMap { key in projection(for: key) }
         switch (gesture.kind, key, shown, shown?.stripGeometry, key.flatMap { key in layoutWorkspaces[key] }) {
         case (.swipe(let direction, _), let key?, let shown?, let geometry?, let current?) where shown.strip?.activeColumn != nil && direction.axis == shown.strip?.axis:
+            let sign = -Double(direction.step.dx + direction.step.dy)
             let camera = fitted(current.strip, to: shown.bounds)
             layoutWorkspaces[key]?.strip = camera
             layoutWorkspaces[key]?.stripMotion = nil
@@ -564,8 +569,6 @@ extension DesktopState {
 
     // --- [WINDOW_LIFECYCLE]
 
-    mutating func observe(_ snapshot: WindowSnapshot) -> [DesktopEffect] { observe([snapshot]) }
-
     mutating func observe(_ snapshots: [WindowSnapshot]) -> [DesktopEffect] {
         let observations = snapshots.map { ingest($0) }
         let updates = observations.map { observation in
@@ -581,7 +584,7 @@ extension DesktopState {
                     prior.isHidden != window.isHidden || prior.isMinimized != window.isMinimized || prior.isFullscreen != window.isFullscreen || prior.tabGroupID != window.tabGroupID
                         || prior.isSticky != window.isSticky
                 } ?? true
-            let needsLayout = previous == nil || home != currentHome || changed || previous?.ruleTarget != window.ruleTarget || previous?.nativeMembershipConfirmed != window.nativeMembershipConfirmed
+            let needsLayout = home != currentHome || changed || previous?.ruleTarget != window.ruleTarget || previous?.nativeMembershipConfirmed != window.nativeMembershipConfirmed
             let resizing: [DesktopEffect] =
                 switch previous {
                 case let prior? where !needsLayout && observation.reportedMembership: followNativeResize(of: window, after: prior.frame)

@@ -108,26 +108,20 @@ where
     K: Sync,
     M: Model,
 {
-    [Input::Responses.expects(1, observations.values.nrows()), observations.determines(space.len().get())]
-        .into_iter()
-        .map(|result| result.map_err(EstimationError::from))
-        .collect::<Validated<(), _>>()
-        .ok()?;
-    let scales = &observations.scales;
-    let derivatives = differentiation(model, observations, scales);
+    single_response(observations, space.len().get())?;
+    let derivatives = differentiation(model, observations);
     let finite = |values: &DVector<f64>| values.iter().position(|entry| !entry.is_finite()).map_or(Ok(()), |point| Err(EstimationError::Model { point }));
     let residual = |point: &DVector<f64>| {
-        let values = DVector::from_iterator(scales.len(), residuals(model, &observations.sites, &observations.values, scales, point.as_view()));
+        let values = DVector::from_iterator(observations.sites.ncols(), residuals(model, &observations.sites, observations, point.as_view()));
         finite(&values).map(|()| values)
     };
-    let (distinct, failures) = minima(space, &bounds(space), starts, options, hooks, &residual, &|point: &DVector<f64>| {
+    let jacobian = |point: &DVector<f64>| {
         let (values, slopes) = derivatives(point);
         finite(&values)?;
         refused_slopes(&slopes).next().transpose()?;
         Ok((values, slopes))
-    })?;
-    let point = &distinct.first().point;
-    Ok(Fit { estimate: linearized(derivatives(point), options, point, hooks)?, active: active(space, point), minima: distinct, failures })
+    };
+    minima(space, bounds(space), starts, options, hooks, Search { residual, jacobian }, |point| linearized(derivatives(point), options, point, hooks))
 }
 
 pub fn separable<K, S>(
@@ -143,16 +137,10 @@ where
     S: Separable,
 {
     let (shapes, points) = (space.len().get(), observations.sites.ncols());
-    [Input::Responses.expects(1, observations.values.nrows()), observations.determines(shapes.saturating_add(model.terms()))]
-        .into_iter()
-        .map(|result| result.map_err(EstimationError::from))
-        .collect::<Validated<(), _>>()
-        .ok()?;
-    let scales = &observations.scales;
-
+    single_response(observations, shapes.saturating_add(model.terms()))?;
     let target = observations.weighted_targets();
     let projected = |shape: DVectorView<'_, f64>| {
-        let basis = DMatrix::from_fn(points, model.terms(), |point, term| model.basis(observations.sites.column(point), shape.as_view(), term) * scales[point]);
+        let basis = DMatrix::from_fn(points, model.terms(), |point, term| model.basis(observations.sites.column(point), shape.as_view(), term) * observations.scales[point]);
         refused_slopes(&basis).next().transpose()?;
         robust(&basis, &target, options, hooks).map(|solved| (basis, solved))
     };
@@ -178,13 +166,15 @@ where
         refused_slopes(&derivatives).next().transpose()?;
         Ok((values, derivatives))
     };
-    let (distinct, failures) = minima(space, &box_bounds, starts, Options { loss: Loss::Squared, ..options }, hooks, &residual, &jacobian)?;
+    minima(space, box_bounds, starts, Options { loss: Loss::Squared, ..options }, hooks, Search { residual: &residual, jacobian }, |shape| {
+        let (_, solved) = projected(shape.as_view())?;
+        let joint = DVector::from_iterator(shapes + solved.parameters.len(), iter::chain(shape.iter(), solved.parameters.iter()).copied());
+        linearized(differentiation(&Joint { separable: model, shapes }, observations)(&joint), options, &joint, hooks)
+    })
+}
 
-    let shape = &distinct.first().point;
-    let (_, solved) = projected(shape.as_view())?;
-    let joint = DVector::from_iterator(shapes + solved.parameters.len(), iter::chain(shape.iter(), solved.parameters.iter()).copied());
-    let linearization = differentiation(&Joint { separable: model, shapes }, observations, scales)(&joint);
-    Ok(Fit { estimate: linearized(linearization, options, &joint, hooks)?, active: active(space, shape), minima: distinct, failures })
+fn single_response(observations: &Observations, parameters: usize) -> Result<(), NEVec<EstimationError>> {
+    [Input::Responses.expects(1, observations.values.nrows()), observations.determines(parameters)].into_iter().map(|result| result.map_err(EstimationError::from)).collect::<Validated<(), _>>().ok()
 }
 
 fn bounds<K>(space: &NEBTreeMap<K, Bounds>) -> [DVector<f64>; 2] {
@@ -192,29 +182,29 @@ fn bounds<K>(space: &NEBTreeMap<K, Bounds>) -> [DVector<f64>; 2] {
     [DVector::from_vec(lower), DVector::from_vec(upper)]
 }
 
-fn differentiation<'call, M>(model: &'call M, observations: &'call Observations, scales: &'call DVector<f64>) -> impl Fn(&DVector<f64>) -> (DVector<f64>, DMatrix<f64>) + Sync + 'call
+fn differentiation<M>(model: &M, observations: &Observations) -> impl Fn(&DVector<f64>) -> (DVector<f64>, DMatrix<f64>) + Sync
 where M: Model {
     let sites = observations.sites.map(DualDVec64::from_re);
-    move |point| jacobian(|parameters: DVector<DualDVec64>| DVector::from_iterator(scales.len(), residuals(model, &sites, &observations.values, scales, parameters.as_view())), point)
+    move |point| jacobian(|parameters: DVector<DualDVec64>| DVector::from_iterator(sites.ncols(), residuals(model, &sites, observations, parameters.as_view())), point)
 }
 
-fn residuals<'call, M, D>(model: &'call M, sites: &'call DMatrix<D>, values: &'call DMatrix<f64>, scales: &'call DVector<f64>, parameters: DVectorView<'call, D>) -> impl ExactSizeIterator<Item = D>
+fn residuals<M, D>(model: &M, sites: &DMatrix<D>, observations: &Observations, parameters: DVectorView<'_, D>) -> impl ExactSizeIterator<Item = D>
 where
     M: Model,
     D: DualNum<Primitive = f64>,
 {
-    izip!(sites.column_iter(), values.iter(), scales.iter()).map(move |(site, &value, &scale)| weighted_residual(model.evaluate(site, parameters.as_view()), value, scale))
+    izip!(sites.column_iter(), &observations.values, &observations.scales).map(move |(site, &value, &scale)| weighted_residual(model.evaluate(site, parameters.as_view()), value, scale))
 }
 
 fn minima<K, R, J>(
     space: &NEBTreeMap<K, Bounds>,
-    [lower, upper]: &[DVector<f64>; 2],
+    [lower, upper]: [DVector<f64>; 2],
     starts: DMatrixView<'_, f64>,
     options: Options,
     hooks: SearchControl<'_>,
-    residual: &R,
-    jacobian: &J,
-) -> Result<(NEVec<Minimum>, Vec<EstimationError>), NEVec<EstimationError>>
+    search: Search<R, J>,
+    estimate: impl FnOnce(&DVector<f64>) -> Result<Estimate, NEVec<EstimationError>>,
+) -> Result<Fit, NEVec<EstimationError>>
 where
     K: Sync,
     R: Fn(&DVector<f64>) -> Result<DVector<f64>, EstimationError> + Sync,
@@ -230,8 +220,8 @@ where
         .ok()?;
 
     let (function, scale) = options.loss.function();
-    let search = Constrained::new(Search { residual, jacobian }, ConstraintSet::new().with_bounds(BoxBounds::new(Some(lower.clone()), Some(upper.clone()))));
-    let (failed, solved): (Vec<_>, Vec<_>) = starts
+    let search = Constrained::new(search, ConstraintSet::new().with_bounds(BoxBounds::new(Some(lower), Some(upper))));
+    let (failures, solved): (Vec<_>, Vec<_>) = starts
         .par_column_iter()
         .map(|start| {
             let executor = Executor::from_start(
@@ -266,8 +256,12 @@ where
         kept
     });
     match NEVec::try_from_vec(distinct) {
-        Some(distinct) => Ok((distinct, failed)),
-        None => Err(NEVec::try_from_vec(failed).unwrap_or_else(|| EstimationError::from(AnalysisError::Shape { input: Input::Starts, expected: 1, found: 0 }).into())),
+        Some(minima) => {
+            let point = &minima.first().point;
+            let active = iter::zip(point.iter(), space.values()).positions(|(&value, bounds)| almost::equal(value, bounds.start) || almost::equal(value, bounds.last)).collect();
+            Ok(Fit { estimate: estimate(point)?, active, minima, failures })
+        }
+        None => Err(NEVec::try_from_vec(failures).unwrap_or_else(|| EstimationError::from(AnalysisError::Shape { input: Input::Starts, expected: 1, found: 0 }).into())),
     }
 }
 
@@ -278,20 +272,15 @@ fn linearized((weighted, slopes): (DVector<f64>, DMatrix<f64>), options: Options
     solve(&scaled(&slopes, &reweights), &target, options.regularization, Some(point), hooks).map(Solution::estimate).map_err(NEVec::from)
 }
 
-fn active<K>(space: &NEBTreeMap<K, Bounds>, point: &DVector<f64>) -> Vec<usize> {
-    iter::zip(point.iter(), space.values()).positions(|(&value, bounds)| almost::equal(value, bounds.start) || almost::equal(value, bounds.last)).collect()
-}
-
 // --- [LIKELIHOOD]
 
 pub fn log_density<'call, M>(model: &'call M, observations: &'call Observations, sigma: StrictlyPositiveFinite) -> Result<impl Fn(&[f64], &mut [f64]) -> f64 + Sync + 'call, EstimationError>
 where M: Model {
     Input::Responses.expects(1, observations.values.nrows())?;
-    let scales = &observations.scales;
     let sites = observations.sites.map(DualDVec64::from_re);
     Ok(move |point: &[f64], slot: &mut [f64]| {
         let (value, slope) = gradient(
-            |parameters: DVector<DualDVec64>| residuals(model, &sites, &observations.values, scales, parameters.as_view()).map(|residual| (residual / sigma.get()).powi(2)).sum::<DualDVec64>(),
+            |parameters: DVector<DualDVec64>| residuals(model, &sites, observations, parameters.as_view()).map(|residual| (residual / sigma.get()).powi(2)).sum::<DualDVec64>(),
             &DVector::from_column_slice(point),
         );
         slot.copy_from_slice((slope * -0.5).as_slice());

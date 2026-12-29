@@ -33,6 +33,8 @@ public enum SpaceLayout: Equatable, Sendable {
 
     public var showsFullScreenSpace: Bool { activation.current.flatMap { id in spaces[id: id] }?.isFullscreen == true }
 
+    fileprivate var needsRecovery: Bool { spaces.isEmpty || activation == .unavailable }
+
     public var managedSpaceIDs: [SpaceRecord.ID] { Array(spaces.lazy.filter { $0.kind == .desktop && $0.id != 0 }.map(\.id)) }
 
     func spaceID(for target: NativeSpaceTarget) -> SpaceRecord.ID? {
@@ -176,12 +178,7 @@ extension ServerTransport {
         let records: [ManagedDisplayRecord] =
             switch (displays, SLSManagedDisplayIteratorAdvance) {
             case (let displays?, let advance?):
-                sequence(state: displays) { iterator in
-                    switch advance(iterator) {
-                    case true: iterator
-                    case false: nil
-                    }
-                }.compactMap { display in
+                sequence(state: displays) { advance($0) ? $0 : nil }.compactMap { display in
                     (SLSManagedDisplayIteratorGetUUIDBytes?(display)).map { bytes in
                         let uuid = withUnsafeBytes(of: bytes) { raw in unsafe UUID(uuid: raw.loadUnaligned(as: uuid_t.self)) }
                         let rows = IdentifiedArray(spaceRecords(unsafe SLSManagedDisplayIteratorCopyManagedSpaces?(display)?.takeRetainedValue()) ?? []) { first, _ in first }
@@ -191,7 +188,7 @@ extension ServerTransport {
             default: []
             }
         switch records {
-        case _ where records.isEmpty || records.contains(where: { $0.spaces.isEmpty || $0.activation == .unavailable }):
+        case _ where records.isEmpty || records.contains(where: \.needsRecovery):
             let descriptions = unsafe SLSCopyManagedDisplaySpaces?(connectionID)?.takeRetainedValue() as? [[String: Any]]
             let recovered = (descriptions ?? []).compactMap { description -> ManagedDisplayRecord? in
                 (description["Display Identifier"] as? String).flatMap { identifier in
@@ -209,13 +206,8 @@ extension ServerTransport {
                 }
             }
             let fallback = recovered.keyed(by: \.displayUUID) { _, first, _ in first }
-            let merged = records.map { record in
-                switch fallback[record.displayUUID] {
-                case let recovered? where record.spaces.isEmpty || record.activation == .unavailable: recovered
-                default: record
-                }
-            }
-            return Array((merged + recovered).uniqued(on: \.displayUUID))
+            let merged = records.lazy.map { record in record.needsRecovery ? fallback[record.displayUUID] ?? record : record }
+            return Array(chain(merged, recovered).uniqued(on: \.displayUUID))
         default: return records
         }
     }
@@ -224,11 +216,9 @@ extension ServerTransport {
 
     private static func managedDisplay(_ uuid: UUID, spaces: IdentifiedArrayOf<SpaceRecord>, identifier: String, on connection: Int32, current: SpaceRecord.ID? = nil) -> ManagedDisplayRecord {
         let identity = identifier as CFString
-        let activation: ManagedDisplayRecord.Activation =
-            switch SLSManagedDisplayIsAnimating?(connection, identity) {
-            case true?: .transitioning
-            case false?, nil: ((SLSManagedDisplayGetCurrentSpace?(connection, identity)).flatMap(SpaceRecord.identifier) ?? current).flatMap { spaces[id: $0] }.map { .current($0.id) } ?? .unavailable
-            }
-        return ManagedDisplayRecord(displayUUID: uuid, spaces: spaces, activation: activation)
+        return switch SLSManagedDisplayIsAnimating?(connection, identity) {
+        case true?: ManagedDisplayRecord(displayUUID: uuid, spaces: spaces, activation: .transitioning)
+        case false?, nil: ManagedDisplayRecord(displayUUID: uuid, spaces: spaces, currentSpaceID: (SLSManagedDisplayGetCurrentSpace?(connection, identity)).flatMap(SpaceRecord.identifier) ?? current)
+        }
     }
 }

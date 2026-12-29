@@ -30,63 +30,63 @@ stream   = ["dep:futures-core", "dep:futures-util", "dep:tokio", "dep:tokio-util
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-cap-fs-ext                         = { workspace = true }
-cap-std                            = { workspace = true, public = true }
-cap-tempfile                       = { workspace = true }
-codespan-reporting                 = { workspace = true, public = true }
-csv                                = { workspace = true, optional = true }
-derive_more                        = { workspace = true }
-ecow                               = { workspace = true, public = true }
-futures-core                       = { workspace = true, optional = true, public = true }
-futures-util                       = { workspace = true, optional = true, features = ["alloc"] }
-i_overlay                          = { workspace = true }
-indexmap                           = { workspace = true, features = ["rayon"], public = true }
-itertools                          = { workspace = true }
-jiff                               = { workspace = true, public = true }
-kurbo                              = { workspace = true }
-merman                             = { workspace = true, optional = true, public = true }
-merman-core-preprocess             = { workspace = true, optional = true }
-merman-layout-shoal                = { workspace = true, public = true }
-merman-render-core                 = { workspace = true, public = true }
-opentelemetry-semantic-conventions = { workspace = true }
-png                                = { workspace = true, public = true }
-rayon                              = { workspace = true, public = true }
-read-fonts                         = { workspace = true, public = true }
-reqwest                            = { workspace = true, optional = true, public = true }
-roxmltree                          = { workspace = true, optional = true }
-rstar                              = { workspace = true }
-rustc-hash                         = { workspace = true, public = true }
-serde                              = { workspace = true }
-serde-content                      = { workspace = true, public = true }
-serde_core                         = { workspace = true, public = true }
-serde_path_to_error                = { workspace = true, public = true }
-tar                                = { workspace = true, public = true }
-thiserror                          = { workspace = true }
-tiny-skia                          = { workspace = true, public = true }
-tokio                              = { workspace = true, features = ["rt"], optional = true, public = true }
-tokio-util                         = { workspace = true, features = ["rt"], optional = true }
-toml                               = { workspace = true }
-tracing                            = { workspace = true }
-ttf-parser                         = { workspace = true }
-typst                              = { workspace = true, public = true }
-typst-assets                       = { workspace = true }
-typst-bundle                       = { workspace = true, public = true }
-typst-eval                         = { workspace = true }
-typst-html                         = { workspace = true, public = true }
-typst-ide                          = { workspace = true, optional = true, public = true }
-typst-kit                          = { workspace = true, public = true }
-typst-layout                       = { workspace = true, public = true }
-typst-library                      = { workspace = true, public = true }
-typst-pdf                          = { workspace = true, public = true }
-typst-render                       = { workspace = true, public = true }
-typst-svg                          = { workspace = true, public = true }
-typst-syntax                       = { workspace = true, public = true }
-typst-utils                        = { workspace = true, public = true }
-typstyle-core                      = { workspace = true, optional = true, public = true }
-unicode-bidi                       = { workspace = true, optional = true }
-validated                          = { workspace = true, public = true }
-xxhash-rust                        = { workspace = true, features = ["std"] }
-zink_d3                            = { workspace = true, public = true }
+cap-fs-ext.workspace                         = true
+cap-std                                      = { workspace = true, public = true }
+cap-tempfile.workspace                       = true
+codespan-reporting                           = { workspace = true, public = true }
+comemo.workspace                             = true
+csv                                          = { workspace = true, optional = true }
+derive_more.workspace                        = true
+ecow                                         = { workspace = true, public = true }
+futures-core                                 = { workspace = true, optional = true, public = true }
+futures-util                                 = { workspace = true, optional = true, features = ["alloc"] }
+i_overlay.workspace                          = true
+indexmap                                     = { workspace = true, features = ["rayon"], public = true }
+itertools.workspace                          = true
+jiff                                         = { workspace = true, public = true }
+kurbo.workspace                              = true
+merman                                       = { workspace = true, optional = true, public = true }
+merman-core-preprocess                       = { workspace = true, optional = true }
+merman-layout-shoal                          = { workspace = true, public = true }
+merman-render-core                           = { workspace = true, public = true }
+opentelemetry-semantic-conventions.workspace = true
+png                                          = { workspace = true, public = true }
+rayon                                        = { workspace = true, public = true }
+read-fonts                                   = { workspace = true, public = true }
+reqwest                                      = { workspace = true, features = ["blocking"], optional = true, public = true }
+roxmltree                                    = { workspace = true, optional = true }
+rstar.workspace                              = true
+rustc-hash                                   = { workspace = true, public = true }
+serde.workspace                              = true
+serde-content                                = { workspace = true, public = true }
+serde_core                                   = { workspace = true, public = true }
+serde_path_to_error                          = { workspace = true, public = true }
+tar                                          = { workspace = true, public = true }
+thiserror.workspace                          = true
+tiny-skia                                    = { workspace = true, public = true }
+tokio                                        = { workspace = true, features = ["rt"], optional = true, public = true }
+tokio-util                                   = { workspace = true, features = ["rt"], optional = true }
+toml.workspace                               = true
+tracing.workspace                            = true
+ttf-parser.workspace                         = true
+typst                                        = { workspace = true, public = true }
+typst-bundle                                 = { workspace = true, public = true }
+typst-eval.workspace                         = true
+typst-html                                   = { workspace = true, public = true }
+typst-ide                                    = { workspace = true, optional = true, public = true }
+typst-kit                                    = { workspace = true, features = ["embedded-fonts"], public = true }
+typst-layout                                 = { workspace = true, public = true }
+typst-library                                = { workspace = true, public = true }
+typst-pdf                                    = { workspace = true, public = true }
+typst-render                                 = { workspace = true, public = true }
+typst-svg                                    = { workspace = true, public = true }
+typst-syntax                                 = { workspace = true, public = true }
+typst-utils                                  = { workspace = true, public = true }
+typstyle-core                                = { workspace = true, optional = true, public = true }
+unicode-bidi                                 = { workspace = true, optional = true }
+validated                                    = { workspace = true, public = true }
+xxhash-rust                                  = { workspace = true, features = ["std"] }
+zink_d3                                      = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

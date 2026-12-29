@@ -7,14 +7,13 @@ use clippy_utils::macros::{MacroCall, find_assert_args, find_assert_eq_args, fir
 use clippy_utils::res::MaybeResPath as _;
 use clippy_utils::{is_in_cfg_test, is_in_test_function, is_inside_always_const_context, sym};
 use itertools::Itertools as _;
-use rustc_data_structures::fx::FxHashSet;
-use rustc_hir::def_id::{CRATE_DEF_ID, DefId};
+use rustc_hir::def_id::CRATE_DEF_ID;
 use rustc_hir::{BinOpKind, CRATE_HIR_ID, Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::{FileName, Symbol};
 
-use crate::origins::{METADATA, assertions, cargo_test_target, expanded_externally};
+use crate::origins::{METADATA, assertion, cargo_test_target, expanded_externally};
 use crate::report::emit;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -67,7 +66,6 @@ fn reflexive<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, call: &MacroC
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
-    assertions: FxHashSet<DefId> = assertions(tcx),
     test_target: Option<bool> = cargo_test_target(tcx).then_some(true),
 };
     ASSERTIONS_OUTSIDE_TESTS:
@@ -93,7 +91,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     });
                 }),
             Some(_) if self.test_target != Some(true) => calls
-                .find(|call| self.assertions.contains(&call.def_id) && !expanded_externally(cx, call.span))
+                .find(|call| assertion(tcx, call.def_id) && !expanded_externally(cx, call.span))
                 .filter(|_| !is_in_cfg_test(tcx, expr.hir_id) && !is_inside_always_const_context(tcx, expr.hir_id))
                 .filter(|_| {
                     let owner = tcx.hir_enclosing_body_owner(expr.hir_id);

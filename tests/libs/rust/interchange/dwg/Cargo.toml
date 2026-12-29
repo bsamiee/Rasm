@@ -13,22 +13,22 @@ path = "dwg.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-acadrust             = { workspace = true }
-approx               = { workspace = true }
-color                = { workspace = true }
-kurbo                = { workspace = true }
-linesweeper          = { workspace = true }
-nonempty-collections = { workspace = true }
-parlance             = { workspace = true }
-proptest             = { workspace = true }
-rasm-drawing         = { workspace = true }
-rasm-dwg             = { workspace = true }
-rstest               = { workspace = true }
-stacksafe            = { workspace = true }
-strict-num           = { workspace = true }
-derive_more          = { workspace = true }
-typed_floats         = { workspace = true }
-uom                  = { workspace = true }
+acadrust                       = { workspace = true, features = ["arch"] }
+approx.workspace               = true
+color.workspace                = true
+derive_more.workspace          = true
+kurbo.workspace                = true
+linesweeper.workspace          = true
+nonempty-collections.workspace = true
+parlance.workspace             = true
+proptest.workspace             = true
+rasm-drawing.workspace         = true
+rasm-dwg.workspace             = true
+rstest.workspace               = true
+stacksafe.workspace            = true
+strict-num.workspace           = true
+typed_floats.workspace         = true
+uom.workspace                  = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -32,7 +32,7 @@ lint!(|tcx, _| {
     ),
     detach_all: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["tokio::task::JoinSet::detach_all"]),
 
-    unowned: FxIndexMap<HirId, (Span, (DefId, &'static str))> = FxIndexMap::default(),
+    unowned: FxIndexMap<HirId, (Span, (DefId, &'static str))>,
 }; DETACHED_TASK: "task and thread handle drops that detach work, and `JoinSet::detach_all` calls");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {

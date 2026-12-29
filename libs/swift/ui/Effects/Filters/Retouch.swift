@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Containers
 internal import CoreGraphics
 internal import Encoding
 public import Imaging
@@ -193,8 +194,8 @@ extension Retouch {
     ) throws(RenderingError) -> (shown: Shot, beside: [Int: Shot]) {
         let (ahead, room) = (ahead, ahead + behind + 2)
         let run = try textures.session.staged { stage in stage.shift -= lead }.evolve(
-            Self.self, for: .init(room), over: [light.width, light.height], clock: clock, to: frame.context.time + lead, retakes: true,
-            decidedBy: { _ in Pass.Plan.Past(pictures: room - 1) }, into: &graph,
+            Self.self, for: .init(room), over: [light.width, light.height], clock: clock, to: frame.context.time + lead, retakes: true, decidedBy: { _ in Pass.Plan.Past(pictures: room - 1) },
+            into: &graph,
             make: { allocator throws(RenderingError) in
                 try (0..<room).map { _ throws(RenderingError) in
                     Shot(

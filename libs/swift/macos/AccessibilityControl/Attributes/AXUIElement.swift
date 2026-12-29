@@ -123,19 +123,19 @@ extension AXError {
         }
     }
 
-    package func answered<Value>(_ value: Value?, process: pid_t?, call: AccessibilityCall = .read) throws(AccessibilityError) -> Value? {
+    package func answered<Value>(_ value: Value?, process: @autoclosure () -> pid_t?, call: AccessibilityCall = .read) throws(AccessibilityError) -> Value? {
         switch (self, call, value) {
         case (.success, _, let value?): value
         case (.success, _, nil): throw .missing
         case (let absent, .read, _) where absent.isAbsent: nil
-        case (let refused, _, _): throw AccessibilityError(refused, process: process, call: call)
+        case (let refused, _, _): throw AccessibilityError(refused, process: process(), call: call)
         }
     }
 
-    package func check(process: pid_t?, call: AccessibilityCall = .read) throws(AccessibilityError) {
+    package func check(process: @autoclosure () -> pid_t?, call: AccessibilityCall = .read) throws(AccessibilityError) {
         switch self {
         case .success: ()
-        case let refusal: throw AccessibilityError(refusal, process: process, call: call)
+        case let refusal: throw AccessibilityError(refusal, process: process(), call: call)
         }
     }
 }
@@ -331,9 +331,7 @@ extension AXUIElement {
         try copyNames(until: deadline) { list in unsafe AXUIElementCopyAttributeNames(self, &list) }
     }
 
-    package func parameterizedAttributes() throws(AccessibilityError) -> Set<NSAccessibility.ParameterizedAttribute> { try parameterizedAttributes(until: ProcessRequests.deadline) }
-
-    func parameterizedAttributes(until deadline: ContinuousClock.Instant?) throws(AccessibilityError) -> Set<NSAccessibility.ParameterizedAttribute> {
+    package func parameterizedAttributes(until deadline: ContinuousClock.Instant? = ProcessRequests.deadline) throws(AccessibilityError) -> Set<NSAccessibility.ParameterizedAttribute> {
         try Set(copyNames(until: deadline) { list in unsafe AXUIElementCopyParameterizedAttributeNames(self, &list) })
     }
 
@@ -371,9 +369,7 @@ extension AXUIElement {
 
     // --- [ACTIONS]
 
-    package func actions() throws(AccessibilityError) -> [NSAccessibility.Action] { try actions(until: ProcessRequests.deadline) }
-
-    func actions(until deadline: ContinuousClock.Instant?) throws(AccessibilityError) -> [NSAccessibility.Action] {
+    package func actions(until deadline: ContinuousClock.Instant? = ProcessRequests.deadline) throws(AccessibilityError) -> [NSAccessibility.Action] {
         try copyNames(until: deadline) { list in unsafe AXUIElementCopyActionNames(self, &list) }
     }
 

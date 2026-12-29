@@ -13,27 +13,27 @@ path = "bcf.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-color                = { workspace = true }
-enum-map             = { workspace = true }
-indexmap             = { workspace = true }
-insta                = { workspace = true }
-itertools            = { workspace = true }
-jiff                 = { workspace = true }
-nalgebra             = { workspace = true }
-newtype-uuid         = { workspace = true }
-nonempty-collections = { workspace = true }
-proptest             = { workspace = true }
-rasm-bcf             = { workspace = true }
-rasm-drawing         = { workspace = true }
-rasm-testing         = { workspace = true }
-rstest               = { workspace = true }
-similar-asserts      = { workspace = true }
-derive_more          = { workspace = true }
-typed-path           = { workspace = true }
-typed_floats         = { workspace = true }
-uom                  = { workspace = true }
-uuid                 = { workspace = true }
-zip                  = { workspace = true }
+color.workspace                = true
+derive_more.workspace          = true
+enum-map.workspace             = true
+indexmap.workspace             = true
+insta.workspace                = true
+itertools.workspace            = true
+jiff.workspace                 = true
+nalgebra.workspace             = true
+newtype-uuid.workspace         = true
+nonempty-collections.workspace = true
+proptest.workspace             = true
+rasm-bcf.workspace             = true
+rasm-drawing.workspace         = true
+rasm-testing.workspace         = true
+rstest.workspace               = true
+similar-asserts.workspace      = true
+typed-path.workspace           = true
+typed_floats.workspace         = true
+uom.workspace                  = true
+uuid.workspace                 = true
+zip.workspace                  = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

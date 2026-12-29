@@ -27,27 +27,10 @@ public struct ScratchArena: ~Copyable, Sendable {
         }
     }
 
-    private struct Slab: Sendable {
-        let buffer: any MTLBuffer
-        let length: Int
-        let address: MTLGPUAddress
-
-        init(_ buffer: any MTLBuffer) {
-            self.buffer = buffer
-            length = buffer.length
-            address = buffer.gpuAddress
-        }
-
-        func start(after end: Int, bytes: Int, alignment: Int) -> Int? {
-            let start = end + Int((0 &- (address &+ UInt64(end))) & UInt64(alignment - 1))
-            return bytes <= length - start ? start : nil
-        }
-    }
-
     private let device: any MTLDevice
     private let initialCapacity: Int
-    private var slabs: FramePool<Int, Slab>
-    private var active: (slab: Slab, end: Int)?
+    private var slabs: FramePool<Int, any MTLBuffer>
+    private var active: (slab: any MTLBuffer, end: Int)?
 
     public init(device: any MTLDevice, configuration: Configuration = .standard) {
         self.device = device
@@ -55,7 +38,7 @@ public struct ScratchArena: ~Copyable, Sendable {
         slabs = FramePool(idleFrames: configuration.idleFrameRetention)
     }
 
-    public var buffers: [any MTLBuffer] { slabs.elements.map(\.buffer) }
+    public var buffers: [any MTLBuffer] { slabs.elements }
 
     // --- [ALLOCATION]
 
@@ -79,19 +62,20 @@ public struct ScratchArena: ~Copyable, Sendable {
         let bytes = max(byteCount, 1)
         let limit = device.maxBufferLength
         let alignment = min(max(alignment, MemoryLayout<SIMD4<UInt32>>.alignment), limit).nextPowerOfTwo
-        try RenderingError.require(bytes <= limit - alignment, .capacity(max(bytes, alignment), limit: limit))
-        switch active.flatMap({ active in active.slab.start(after: active.end, bytes: bytes, alignment: alignment).map { (active.slab, $0) } }) {
-        case (let slab, let start)?:
+        try RenderingError.require(bytes <= limit - (alignment - 1), .capacity(max(bytes, alignment), limit: limit))
+        func offset(in buffer: any MTLBuffer, after end: Int) -> Int { end + Int((0 &- (buffer.gpuAddress &+ UInt64(end))) & UInt64(alignment - 1)) }
+        switch active.map({ ($0.slab, offset(in: $0.slab, after: $0.end)) }) {
+        case (let slab, let start)? where bytes <= slab.length - start:
             active = (slab, start + bytes)
-            return ScratchSlice(buffer: slab.buffer, offset: start, byteCount: byteCount)
-        case nil:
+            return ScratchSlice(buffer: slab, offset: start, byteCount: byteCount)
+        default:
             let next = min(active.map { active in 2 * active.slab.length } ?? initialCapacity, limit)
             let needed = bytes + alignment - 1
             let length = needed > next ? min(needed.nextPowerOfTwo, limit) : next
-            let slab = try slabs.lend(length) { [device] () throws(RenderingError) in Slab(try device.buffer(of: UInt8.self, count: length, options: .storageModeShared, label: "Scratch")) }
-            let start = slab.start(after: 0, bytes: bytes, alignment: alignment) ?? 0
+            let slab = try slabs.lend(length) { [device] () throws(RenderingError) in try device.buffer(of: UInt8.self, count: length, options: .storageModeShared, label: "Scratch") }
+            let start = offset(in: slab, after: 0)
             active = needed > next ? active : (slab, start + bytes)
-            return ScratchSlice(buffer: slab.buffer, offset: start, byteCount: byteCount)
+            return ScratchSlice(buffer: slab, offset: start, byteCount: byteCount)
         }
     }
 

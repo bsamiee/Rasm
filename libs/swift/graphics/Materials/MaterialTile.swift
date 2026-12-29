@@ -33,14 +33,10 @@ private struct TileCells {
     private let uniform: material_texel
     private let rows: [Int: [SIMD4<Float>]]
 
-    static var rowMask: UInt64 {
-        let hidden: [material_property] = highlights.flatMap { held in [held.variance, held.covariance] } + [.slope]
-        let rows: [Int] = Array(0..<(shading_surface_tile_slope / 4)) + hidden.map { property in Int(property.rawValue) / 4 }
-        return rows.reduce(into: UInt64(0)) { mask, row in mask |= UInt64(1) << UInt64(row) }
-    }
+    static let rowMask = MaterialMaps.surface(including: highlights.flatMap { held in [held.variance, held.covariance] } + [.slope])
 
     init(_ maps: MaterialMaps) {
-        let held = (0..<UInt64.bitWidth).filter { row in maps.rowMask >> UInt64(row) & 1 == 1 }
+        let held = MaterialMaps.rows(in: maps.rowMask)
         uniform = maps.uniform
         rows = Dictionary(uniqueKeysWithValues: held.enumerated().map { slice, row in (row, maps.rows?.texels(slice: slice) ?? []) })
     }
@@ -54,8 +50,8 @@ private struct TileCells {
     private func place(_ property: material_property) -> Int { Int(property.rawValue) }
 
     private func values(_ lane: Int) -> [Float] {
-        let even = withUnsafeBytes(of: uniform) { bytes in unsafe bytes.loadUnaligned(fromByteOffset: lane * MemoryLayout<Float>.stride, as: Float.self) }
-        return rows[lane / 4].map { texels in texels.map { texel in texel[lane % 4] } } ?? [even]
+        let (row, component) = lane.quotientAndRemainder(dividingBy: SIMD4<Float>.scalarCount)
+        return rows[row].map { texels in texels.map { texel in texel[component] } } ?? [uniform.float(at: lane)]
     }
 
     private func resolved(_ held: Highlight) -> [(Int, [Float])] {

@@ -28,22 +28,19 @@ extension shading_camera_pose {
 }
 
 extension reconstruction_frame_motion {
-    private static let widestStep: Float = .pi / 90
-    private static let mostPoses: Float = 128
-
-    public func parted(over exposure: imaging_shutter, after interval: Float) -> (traveled: Self, poses: [packed_float4x4]) {
+    public func parted(over exposure: imaging_shutter, after interval: Float, angularStep: Float = .pi / 90, poseLimit: UInt32 = 128) -> (traveled: Self, poses: [packed_float4x4]) {
         let lens = current.camera.lens
         switch lens.kind {
-        case .rectilinear where !shading_camera_bends(lens.distortion):
+        case .rectilinear where !shading_camera_bends(lens.distortion) && interval.isFinite && interval != 0 && angularStep > 0 && poseLimit > 1:
             let turn = current.camera.turn.inverse * previous.turn
             let span = imaging_shutter_span(exposure, SIMD2(0, 1))
             let shares = SIMD2(span.x, span.y) / -interval
             let whole: Float = 2 * acos(min(abs(turn.real), 1))
             let turned: Float = whole * abs(shares.y - shares.x)
-            let steps: Float = (turned / Self.widestStep).rounded(.up)
-            let last: Float = min(max(steps, 1), Self.mostPoses - 1)
-            let poses = (0...Int(last)).map { index in
-                let share: Float = shares.x + (shares.y - shares.x) * Float(index) / last
+            let steps = (turned / angularStep).rounded(.up)
+            let last = min(max(Int(exactly: steps) ?? Int(poseLimit), 1), Int(poseLimit) - 1)
+            let poses = (0...last).map { index in
+                let share: Float = shares.x + (shares.y - shares.x) * Float(index) / Float(last)
                 return imaging_camera_turned(lens, simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), turn, share).vector)
             }
             var traveled = self
@@ -67,7 +64,7 @@ extension imaging_motion_blur {
     public func plan(of scene: any MTLTexture, turning poses: [packed_float4x4] = [], reading measures: [imaging_motion_blur_role: (any MTLTexture)?] = [:], into picture: any MTLTexture) -> Pass.Plan
     {
         let read = measures.merging([.scene: scene]) { _, light in light }
-        return plan(turning: poses, reading: read.mapValues { held in held.map { texture in .texture(texture) } }, writing: [.picture: .texture(picture)])
+        return plan(turning: poses, reading: read.resources, writing: [.picture: .texture(picture)])
     }
 
     public func plan(

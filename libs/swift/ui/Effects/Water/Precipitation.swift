@@ -52,7 +52,8 @@ public import ShadingLayout
             let size = SIMD2(target.width, target.height)
             let (seen, shelter) = (try scene.pictures(beside: light, over: textures, in: frame, into: &graph), try storm.sheltered(by: textures, in: frame, into: &graph))
             let fields: [effect_precipitation_role: (any MTLTexture)?] = [
-                .scene: light, .depth: seen.depth, .whole: seen.whole, .cover: share.picture, .shelter: shelter.depth, .surroundings: seen.surroundings, .crystal: try crystal?.ice(of: textures, in: frame, into: &graph)
+                .scene: light, .depth: seen.depth, .whole: seen.whole, .cover: share.picture, .shelter: shelter.depth, .surroundings: seen.surroundings,
+                .crystal: try crystal?.ice(of: textures, in: frame, into: &graph)
             ]
             let plan = try plan(
                 size: size, raining: share.value, seen: scene.views(of: size, in: frame), under: shelter.view, at: frame.context.time,

@@ -129,6 +129,8 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
     public var drawerGripSize: CGSize = .init(width: 28, height: 4)
     public var drawerGripDepth: CGFloat = 24
     public var drawerDismissVelocity: CGFloat = 320
+    public var drawerDismissDistance: CGFloat = Overlay.Swipe(toward: []).distance
+    public var drawerScrollHandoffDistance: CGFloat = 6
     public var sidebarWidth: CGFloat = 220
     public var commandPaletteSize: CGSize = .init(width: 560, height: 360)
 }

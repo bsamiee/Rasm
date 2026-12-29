@@ -73,10 +73,3 @@ impl<G: Network> Topology<G> {
 
     fn locate(&self, node: G::NodeId) -> Validated<usize, Refusal<G::NodeId>> { self.nodes.get_index_of(&node).ok_or(Refusal::Missing(node)).into() }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn present<G>(graph: G, node: G::NodeId) -> Result<(), NetworkError<G::NodeId, G::EdgeId>>
-where G: Network {
-    graph.node_identifiers().contains(&node).ok_or_else(|| NetworkError::Refused(NEVec::new(Refusal::Missing(node))))
-}

@@ -44,13 +44,10 @@ impl SavedSnapshot {
         let rejected = |error: &ProviderError| [ErrorKind::RequestRateLimited, ErrorKind::Busy { reason: BusyReason::SaveInProgress }].contains(error.kind());
         let save = |previous: Option<Self>| {
             let send = || active().map_or_else(|error| Ok(Err(error)), |()| sandbox.client.save_snapshot(&sandbox.id, name, exact).map(Ok));
-            let submitted = wait.remaining(started).retry_if(send, rejected);
-            let uncertain = match submitted {
+            let uncertain = match wait.remaining(started).retry_if(send, rejected) {
                 Ok(receipt) => receipt.map(|_| None),
-                Err(error) => match (error.is_indeterminate(), error) {
-                    (true, unknown) => Ok(Some(unknown)),
-                    (false, refused) => Err(refused.into()),
-                },
+                Err(error) if error.is_indeterminate() => Ok(Some(error)),
+                Err(error) => Err(error.into()),
             }?;
             let current = |snapshot: &Self| snapshot.source_id.as_ref() == Some(&sandbox.id) && (uncertain.is_none() || previous.as_ref() != Some(snapshot));
             let result = wait.remaining(started).until(|remaining| {
@@ -63,7 +60,7 @@ impl SavedSnapshot {
                 (artifact, _) => Ok::<_, E>(artifact),
             }
         };
-        baseline.filter(|_| !wait.remaining(started).timeout.is_zero()).map(save).transpose().map(Option::flatten)
+        baseline.filter(|_| !wait.remaining(started).timeout.is_zero()).map_or(Ok(None), save)
     }
 
     fn completion(self, previous: Option<&Self>) -> Result<Option<String>, ProviderError> {

@@ -5,6 +5,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Clocks
 internal import Concurrency
+internal import Containers
 internal import CoreGraphics
 internal import Desktop
 internal import Encoding
@@ -930,7 +931,7 @@ public actor WindowController: Service {
                 switch try? session.connection.window(id: number, reading: []) {
                 case let live? where live.ownerPID == pid:
                     switch state.windows[id] {
-                    case let previous? where previous.matches(live) && previous.process?.hasExited != true && state.pendingWorkspacePlacement?.expectsProcess(pid) != true: ()
+                    case let previous? where previous.matches(live) && previous.process?.hasExited != true && state.pendingWorkspacePlacement?.expectsWindow(pid: pid) != true: ()
                     default:
                         await apply(observations: windowObservations([number], in: session))
                         refreshDragTargets(in: session)
@@ -1068,7 +1069,7 @@ public actor WindowController: Service {
         case (.workspacePlacementExpired(let revision), let session?, let placement?) where placement.revision == revision && placement.hasPending:
             await apply(observations: windowObservations(in: session, pending: placement))
             event = received
-        case (.windowObserved(let window), _, let placement?) where window.process == nil && placement.expectsProcess(window.pid):
+        case (.windowObserved(let window), _, let placement?) where window.process == nil && placement.expectsWindow(pid: window.pid):
             event = .windowObserved(window.with { current in current.process = try? ProcessInstance(of: window.pid) })
         default: event = received
         }
@@ -1437,7 +1438,7 @@ public actor WindowController: Service {
         _ requests: [FrameWriteRequest], motion: WindowMotion, policy: FrameWritePolicy, from previous: DesktopState, into next: inout DesktopState, onDeparture: (CGWindowID) -> Void = { _ in }
     ) async throws(WindowControlError) -> [CGWindowID: FrameWriteOutcome] {
         let (parked, active) = requests.partitioned { next.managed[.init(rawValue: $0.windowID)]?.isParked != true }
-        parked.forEach { next.settleWorkspacePlacement($0, accepted: false) }
+        parked.forEach { request in next.settleWorkspacePlacement(next.pendingWorkspacePlacement?.write(matching: request), accepted: false) }
         let receipt: (report: FrameWriteReport, failures: [WindowServerError])
         switch (effects, active) {
         case (_, []): receipt = (FrameWriteReport(), [])

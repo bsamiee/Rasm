@@ -17,7 +17,7 @@ use clap_complete::CompleteEnv;
 use enum_map::EnumMap;
 use etcetera::base_strategy::{BaseStrategy, Xdg, choose_native_strategy};
 use futures_core::stream::BoxStream;
-use heck::ToShoutySnakeCase as _;
+use heck::{ToKebabCase as _, ToShoutySnakeCase as _};
 use itertools::{Either, Itertools as _};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use rasm_processes::signals::{Signal, subscribe};
@@ -58,7 +58,8 @@ pub enum Artifact {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::Display, enum_map::Enum, strum::EnumDiscriminants)]
 #[display(rename_all = "lowercase")]
-#[strum_discriminants(name(Root), derive(derive_more::Display, enum_map::Enum), display(rename_all = "lowercase"))]
+#[strum_discriminants(name(Root), derive(derive_more::Display, enum_map::Enum, strum::IntoStaticStr, strum::VariantArray))]
+#[strum_discriminants(display(rename_all = "lowercase"), strum(serialize_all = "snake_case", suffix = "_dir"))]
 pub enum Folder {
     #[display("{_0}")]
     Output(Artifact),
@@ -75,6 +76,20 @@ impl Folder {
             Self::Output(artifact) => root.join(<&str>::from(artifact)),
             Self::Config | Self::Cache | Self::State | Self::Runtime => root,
         }
+    }
+}
+
+impl Root {
+    fn argument(self) -> Arg {
+        let id = <&str>::from(self);
+        let help = match self {
+            Self::Output => "Folder of logs, images, video, and audio, each kind in its own subfolder, default the program's own per-user log folder and its cache folder by kind",
+            Self::Config => "Folder of configuration files, default the per-user configuration folder",
+            Self::Cache => "Folder of cached files, default the per-user cache folder",
+            Self::State => "Folder of kept state, default the per-user state folder",
+            Self::Runtime => "Folder of sockets and locks, default the per-user runtime folder",
+        };
+        Arg::new(id).long(id.to_kebab_case()).global(true).add(Variable::Prefixed).value_name("DIRECTORY").value_hint(ValueHint::DirPath).value_parser(Lenient(Utf8PathBuf::from_str)).help(help)
     }
 }
 
@@ -132,26 +147,10 @@ impl clap::builder::TypedValueParser for Manual {
 
 #[derive(Args)]
 #[group(skip)]
-#[command(next_help_heading = "Process")]
+#[command(next_help_heading = "Process", args(Root::VARIANTS.iter().copied().map(Root::argument)))]
 struct Options {
     #[command(flatten)]
     color: colorchoice_clap::Color,
-    #[arg(long, global = true, add = Variable::Prefixed, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, value_parser = Lenient(Utf8PathBuf::from_str))]
-    #[arg(help = "Folder of logs, images, video, and audio, each kind in its own subfolder, default the program's own per-user log folder and its cache folder by kind")]
-    output_dir: Option<Result<Option<Utf8PathBuf>, Refusal>>,
-    #[arg(long, global = true, add = Variable::Prefixed, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, value_parser = Lenient(Utf8PathBuf::from_str))]
-    #[arg(help = "Folder of configuration files, default the per-user configuration folder")]
-    config_dir: Option<Result<Option<Utf8PathBuf>, Refusal>>,
-    #[arg(long, global = true, add = Variable::Prefixed, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, value_parser = Lenient(Utf8PathBuf::from_str))]
-    #[arg(help = "Folder of cached files, default the per-user cache folder")]
-    cache_dir: Option<Result<Option<Utf8PathBuf>, Refusal>>,
-    #[arg(long, global = true, add = Variable::Prefixed, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, value_parser = Lenient(Utf8PathBuf::from_str))]
-    #[arg(help = "Folder of kept state, default the per-user state folder")]
-    state_dir: Option<Result<Option<Utf8PathBuf>, Refusal>>,
-    #[arg(long, global = true, add = Variable::Prefixed, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, value_parser = Lenient(Utf8PathBuf::from_str))]
-    #[arg(help = "Folder of sockets and locks, default the per-user runtime folder")]
-    runtime_dir: Option<Result<Option<Utf8PathBuf>, Refusal>>,
-
     #[command(flatten)]
     telemetry: process::Options,
 }
@@ -402,13 +401,12 @@ impl<B, L: Layer> Application<B, L> {
         let finished = try bikeshed Result<ExitCode, ExitCode> {
             let mut matches = started.map_err(|action| action.either(written, convert::identity))?;
             let (export, settings) = environment(&command, &matches);
-            let Augmented { options: Options { color, output_dir, config_dir, cache_dir, state_dir, runtime_dir, telemetry }, args } =
-                Augmented::<Options, A>::from_arg_matches_mut(&mut matches).map_err(|error| exited(&error.format(&mut command.clone())))?;
+            let chosen = EnumMap::from_fn(|root: Root| matches.remove_one::<Result<Option<Utf8PathBuf>, Refusal>>(root.into()).unwrap_or(Ok(None)));
+            let Augmented { options: Options { color, telemetry }, args } = Augmented::<Options, A>::from_arg_matches_mut(&mut matches).map_err(|error| exited(&error.format(&mut command.clone())))?;
             color.write_global();
 
             let executable = env::current_exe().map_err(|source| reported(InvocationError::Io { operation: Operation::Executable, source }))?;
             let executor = executor(&args).enable_all().build().map_err(|source| reported(InvocationError::Io { operation: Operation::Executor, source }))?;
-            let chosen = EnumMap::<Root, _>::from_array([output_dir, config_dir, cache_dir, state_dir, runtime_dir].map(|row| row.transpose().map(Option::flatten)));
             let defaults = directories.folders(command.get_name());
             let folders = EnumMap::from_fn(|folder: Folder| chosen[Root::from(folder)].as_ref().ok().and_then(Option::as_ref).map(|root| folder.nested(root.clone())).or_else(|| defaults(folder)));
 

@@ -1,4 +1,3 @@
-internal import Algorithms
 public import Color
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
@@ -17,8 +16,7 @@ extension imaging_noise {
     }
 
     public func plan(of picture: any MTLTexture, profile: (any MTLTexture)? = nil, strength: (any MTLTexture)? = nil, into quiet: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_noise_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .profile: profile.map { .texture($0) }, .strength: strength.map { .texture($0) }]
-        return Pass.Plan(unsafe imaging_noise_plan, self, reading: reading, writing: [.quiet: .texture(quiet)], library: .imaging)
+        Pass.Plan(unsafe imaging_noise_plan, self, sampling: [imaging_noise_role.picture: picture, .profile: profile, .strength: strength], writing: [.quiet: quiet])
     }
 }
 
@@ -26,8 +24,7 @@ extension imaging_extremum {
     public func plan(of picture: any MTLTexture, table: (any MTLTexture)? = nil, into extreme: any MTLTexture) -> Pass.Plan {
         var sized = self
         (sized.columns, sized.rows) = (UInt32(clamping: table?.width ?? 0), UInt32(clamping: table?.height ?? 0))
-        let reading: [imaging_extremum_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .table: table.map { .texture($0) }]
-        return Pass.Plan(unsafe imaging_extremum_plan, sized, reading: reading, writing: [.extreme: .texture(extreme)], library: .imaging)
+        return Pass.Plan(unsafe imaging_extremum_plan, sized, sampling: [imaging_extremum_role.picture: picture, .table: table], writing: [.extreme: extreme])
     }
 }
 
@@ -58,14 +55,13 @@ extension imaging_guided_filter {
     }
 
     public func plan(of picture: any MTLTexture, guide: (any MTLTexture)? = nil, weights: (any MTLTexture)? = nil, into smoothed: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_guided_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .guide: guide.map { .texture($0) }, .weights: weights.map { .texture($0) }]
-        return Pass.Plan(unsafe imaging_guided_filter_plan, self, reading: reading, writing: [.smoothed: .texture(smoothed)], library: .imaging)
+        Pass.Plan(unsafe imaging_guided_filter_plan, self, sampling: [imaging_guided_role.picture: picture, .guide: guide, .weights: weights], writing: [.smoothed: smoothed])
     }
 }
 
 extension imaging_fringe_removal {
     public func plan(of picture: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_fringe_removal_plan, self, reading: [imaging_restoration_role.picture: .texture(picture)], writing: [.restored: .texture(restored)], library: .imaging)
+        Pass.Plan(unsafe imaging_fringe_removal_plan, self, sampling: [imaging_restoration_role.picture: picture], writing: [.restored: restored])
     }
 }
 
@@ -73,20 +69,18 @@ extension imaging_flicker_removal {
     public init(amount: Float, limit: Float = 1) { self.init(amount: amount, limit: limit, origin: .init(), whole: .init()) }
 
     public func plan(of picture: any MTLTexture, levels: any MTLTexture, steady: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_flicker_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .levels: .texture(levels), .steady: .texture(steady)]
-        return Pass.Plan(unsafe imaging_flicker_plan, self, reading: reading, writing: [.restored: .texture(restored)], library: .imaging)
+        Pass.Plan(unsafe imaging_flicker_plan, self, sampling: [imaging_flicker_role.picture: picture, .levels: levels, .steady: steady], writing: [.restored: restored])
     }
 }
 
 extension imaging_antialias {
     public func plan(of picture: any MTLTexture, keeping kept: (any MTLTexture)? = nil, into smooth: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_antialiasing_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .kept: kept.map { .texture($0) }]
-        return Pass.Plan(unsafe imaging_antialiasing_plan, self, reading: reading, writing: [.smooth: .texture(smooth)], library: .imaging)
+        Pass.Plan(unsafe imaging_antialiasing_plan, self, sampling: [imaging_antialiasing_role.picture: picture, .kept: kept], writing: [.smooth: smooth])
     }
 }
 
 extension imaging_debanding {
     public func plan(of picture: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_debanding_plan, self, reading: [imaging_restoration_role.picture: .texture(picture)], writing: [.restored: .texture(restored)], library: .imaging)
+        Pass.Plan(unsafe imaging_debanding_plan, self, sampling: [imaging_restoration_role.picture: picture], writing: [.restored: restored])
     }
 }

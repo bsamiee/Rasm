@@ -18,7 +18,8 @@ struct FoldedCandidate: Sendable {
     let keywords: [String]
     let subtitle: String
     let titleLetters: LetterSet
-    let letters: LetterSet
+
+    var letters: LetterSet { titleLetters.union(LetterSet(chain(keywords.joined(), subtitle))) }
 }
 
 struct TracedText {
@@ -47,9 +48,7 @@ struct TextFolding: Sendable {
 
     func folded(_ candidate: SearchableCandidate, title: String, subtitle: String? = nil) -> FoldedCandidate {
         let (keywords, subtitle) = (candidate.keywords.map(folded), subtitle ?? candidate.subtitle.map(folded) ?? "")
-        let titleLetters = LetterSet(title)
-        return FoldedCandidate(
-            source: candidate.title, title: title, keywords: keywords, subtitle: subtitle, titleLetters: titleLetters, letters: titleLetters.union(LetterSet(chain(keywords.joined(), subtitle))))
+        return FoldedCandidate(source: candidate.title, title: title, keywords: keywords, subtitle: subtitle, titleLetters: LetterSet(title))
     }
 
     func traced(_ source: String) -> TracedText {
@@ -108,9 +107,8 @@ final class WordBreaker {
 
 extension Unicode.Scalar.Properties {
     fileprivate var isUnread: Bool {
-        let (points, diacritics): (ClosedRange<UInt8>, ClosedRange<UInt8>) = (10...35, 200...240)
-        let place = canonicalCombiningClass.rawValue
-        return generalCategory == .format || isVariationSelector || points.contains(place) || diacritics.contains(place)
+        generalCategory == .format || isVariationSelector || (10...35).contains(canonicalCombiningClass.rawValue)
+            || (Unicode.CanonicalCombiningClass.attachedBelowLeft ... .iotaSubscript).contains(canonicalCombiningClass)
     }
 }
 

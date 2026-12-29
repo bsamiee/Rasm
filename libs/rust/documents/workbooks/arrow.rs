@@ -29,7 +29,7 @@ pub const FIELD_ID: &str = "workbooks.field_id";
 pub const REVISION: &str = "workbooks.revision";
 pub const SHEET_ID: &str = "workbooks.sheet_id";
 
-const UUID_WIDTH: i32 = 16;
+const UUID_WIDTH: i32 = size_of::<uuid::Bytes>().strict_cast();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,24 +62,30 @@ enum Reader<'array> {
 
 // --- [SCHEMA]
 
-fn physical(kind: &FieldKind) -> DataType {
+fn physical(kind: &FieldKind) -> Field {
+    let leaf = |data_type| Field::new_list_field(data_type, true);
     match kind {
-        FieldKind::Text | FieldKind::Select(_) | FieldKind::Lookup { .. } | FieldKind::Rollup { .. } | FieldKind::Formula(_) => DataType::LargeUtf8,
-        FieldKind::Number => DataType::Float64,
-        FieldKind::Integer | FieldKind::Count(_) => DataType::Int64,
-        FieldKind::Boolean => DataType::Boolean,
-        FieldKind::Date => DataType::Date32,
-        FieldKind::DateTime => DataType::Timestamp(TimeUnit::Nanosecond, None),
-        FieldKind::Time => DataType::Time64(TimeUnit::Nanosecond),
-        FieldKind::Duration => DataType::Duration(TimeUnit::Nanosecond),
-        FieldKind::Link { many: false, .. } => DataType::FixedSizeBinary(UUID_WIDTH),
-        FieldKind::Link { many: true, .. } => DataType::LargeList(Arc::new(Field::new_list_field(DataType::FixedSizeBinary(UUID_WIDTH), false).with_extension_type(arrow_schema::extension::Uuid))),
-        FieldKind::MultiSelect(_) => DataType::new_large_list(DataType::LargeUtf8, false),
+        FieldKind::Text | FieldKind::Select(_) | FieldKind::Lookup { .. } => leaf(DataType::LargeUtf8),
+        FieldKind::Rollup { .. } | FieldKind::Formula(_) => leaf(DataType::LargeUtf8).with_extension_type(Json::default()),
+        FieldKind::Number => leaf(DataType::Float64),
+        FieldKind::Integer | FieldKind::Count(_) => leaf(DataType::Int64),
+        FieldKind::Boolean => leaf(DataType::Boolean),
+        FieldKind::Date => leaf(DataType::Date32),
+        FieldKind::DateTime => leaf(DataType::Timestamp(TimeUnit::Nanosecond, None)),
+        FieldKind::Time => leaf(DataType::Time64(TimeUnit::Nanosecond)),
+        FieldKind::Duration => leaf(DataType::Duration(TimeUnit::Nanosecond)),
+        FieldKind::Link { many, .. } => {
+            let id = Field::new_list_field(DataType::FixedSizeBinary(UUID_WIDTH), !many).with_extension_type(arrow_schema::extension::Uuid);
+            match many {
+                true => leaf(DataType::LargeList(Arc::new(id))),
+                false => id,
+            }
+        }
+        FieldKind::MultiSelect(_) => leaf(DataType::new_large_list(DataType::LargeUtf8, false)),
     }
 }
 
 fn compatible(actual: &DataType, expected: &DataType) -> bool {
-    let same_shape = actual == expected;
     match (actual, expected) {
         (DataType::Null, _)
         | (DataType::Utf8 | DataType::Utf8View, DataType::LargeUtf8)
@@ -90,7 +96,7 @@ fn compatible(actual: &DataType, expected: &DataType) -> bool {
         (actual, DataType::Int64) => actual.is_integer(),
         (actual, DataType::Float64) => actual.is_floating(),
         (DataType::List(actual) | DataType::LargeList(actual), DataType::LargeList(expected)) => compatible(actual.data_type(), expected.data_type()),
-        _ => same_shape,
+        _ => actual == expected,
     }
 }
 
@@ -124,25 +130,7 @@ fn arrow_error(error: ExchangeError) -> ArrowError {
 }
 
 fn column(id: FieldId, output: Output<'_>) -> Field {
-    let item = Field::new_list_field(physical(output.kind), true);
-    let leaf = match output.kind {
-        FieldKind::Link { many: false, .. } => item.with_extension_type(arrow_schema::extension::Uuid),
-        FieldKind::Rollup { .. } | FieldKind::Formula(_) => item.with_extension_type(Json::default()),
-        FieldKind::Link { many: true, .. }
-        | FieldKind::Text
-        | FieldKind::Number
-        | FieldKind::Integer
-        | FieldKind::Boolean
-        | FieldKind::Date
-        | FieldKind::DateTime
-        | FieldKind::Time
-        | FieldKind::Duration
-        | FieldKind::Select(_)
-        | FieldKind::MultiSelect(_)
-        | FieldKind::Lookup { .. }
-        | FieldKind::Count(_) => item,
-    };
-    let mut field = (0..output.depth).fold(leaf, |element, _| Field::new_list_field(DataType::LargeList(Arc::new(element)), true));
+    let mut field = (0..output.depth).fold(physical(output.kind), |element, _| Field::new_list_field(DataType::LargeList(Arc::new(element)), true));
     field.metadata_mut().insert(FIELD_ID, id.to_string());
     field.with_name(&output.field.name).with_nullable(!output.field.required)
 }
@@ -288,7 +276,7 @@ pub fn records<'batch>(
         .columns()
         .get(identity)
         .and_then(|array| array.as_fixed_size_binary_opt())
-        .filter(|keys| keys.value_length() == UUID_WIDTH)
+        .filter(|keys| compatible(keys.data_type(), &DataType::FixedSizeBinary(UUID_WIDTH)))
         .ok_or_else(|| ArrowError::SchemaError(format!("identity column {identity} needs fixed-size binary UUID storage")))?;
     let mut seen = HashSet::new();
     let columns = fields
@@ -301,9 +289,10 @@ pub fn records<'batch>(
                 (true, false) => Ok(None),
                 (false, _) => {
                     let array = batch.columns().get(position).ok_or_else(|| ArrowError::SchemaError(format!("column {position} for field {id} is missing")))?;
-                    let expected = physical(kind);
+                    let storage = physical(kind);
+                    let expected = storage.data_type();
                     let actual = array.data_type();
-                    compatible(actual, &expected).then_some(()).ok_or_else(|| ArrowError::SchemaError(format!("field {id} uses {actual}, expected {expected}")))?;
+                    compatible(actual, expected).then_some(()).ok_or_else(|| ArrowError::SchemaError(format!("field {id} uses {actual}, expected {expected}")))?;
                     let reader = match kind.link() {
                         Some(_) => Some(Reader::Links(array.as_ref())),
                         None => scalar_reader(array.as_ref()),
@@ -359,7 +348,7 @@ fn metadata_id(value: Option<&String>, key: &str) -> Result<Uuid, ArrowError> {
 
 fn record_id(array: &FixedSizeBinaryArray, index: usize) -> Option<RecordId> {
     array.is_valid(index).then_some(())?;
-    array.value(index).as_array::<16>().copied().map(Uuid::from_bytes).map(RecordId)
+    array.value(index).as_array().copied().map(Uuid::from_bytes).map(RecordId)
 }
 
 fn decode_links(array: &dyn Array, row: usize) -> Option<Vec<RecordId>> {

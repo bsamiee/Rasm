@@ -59,7 +59,7 @@ internal import simd
         public let patches: [SIMD4<Float>]
 
         fileprivate init(_ held: Held, to asked: PictureMeasurement) {
-            let texels = held.tables.mapValues(ImageGPU.texels)
+            let texels = held.tables.mapValues(\.rgba32FloatTexels)
             func table(_ role: imaging_measurement_role) -> [SIMD4<Float>] { texels[role] ?? [] }
             func rows(_ role: imaging_measurement_role) -> [Reading] { table(role).chunks(ofCount: Int(imaging_measured_columns)).map(Reading.init) }
             let colors = table(.palette)
@@ -87,9 +87,7 @@ internal import simd
                 .palette: asked.palette.map { palette in SIMD2(Int(palette.count), 2) }, .tones: asked.tiles.map { tiles in SIMD2(Int(tiles.columns), Int(tiles.rows)) },
                 .patches: asked.patches.map { patches in SIMD2(Int(patches.columns), Int(patches.rows)) }
             ]
-            tables = try sizes.compactMapValues(\.self).mapValues { size throws(RenderingError) in
-                try ImageGPU.texture(on: device, width: size.x, height: size.y, format: .rgba32Float, storage: .shared, usage: [.shaderRead, .shaderWrite])
-            }
+            tables = try sizes.compactMapValues(\.self).mapValues { size throws(RenderingError) in try device.texture(width: size.x, height: size.y, storage: .shared) }
             let bins = asked.scopes.map(\.bins).reduce(0, +)
             tallies = bins == 0 ? nil : try device.buffer(copying: [UInt32](repeating: 0, count: bins).span)
         }
@@ -129,8 +127,8 @@ internal import simd
         making: Set<imaging_measurement_role> = [], stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
         let read = reading.merging([.picture: .texture(picture)]) { _, scene in scene }
-        return Pass.Plan(size: SIMD2(picture.width, picture.height), reading: read.mapValues(Optional.some), writing: writing, making: making, stream: stream, library: .imaging) {
-            request, storage, size, refusal in unsafe withRecord { record in unsafe imaging_measurement_plan(record, request, storage, size, refusal) }
+        return Pass.Plan(size: SIMD2(picture.width, picture.height), reading: read, writing: writing, making: making, stream: stream, library: .imaging) { request, storage, size, refusal in
+            unsafe withRecord { record in unsafe imaging_measurement_plan(record, request, storage, size, refusal) }
         }
     }
 
@@ -143,9 +141,8 @@ internal import simd
     public func answers(
         of frames: [(picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource])], following stream: Pass.Plan.Stream? = nil, using renderer: Renderer
     ) async throws(RenderingError) -> [Answers] {
-        var asked = self
-        asked.isSingleColumn = false
-        let asking = asked
+        var asking = self
+        asking.isSingleColumn = false
         let held = try frames.map { _ throws(RenderingError) in try Held(asking, on: renderer.device) }
         _ = try await renderer.run(zip(frames, held).map { frame, held in .plan(asking.plan(of: frame.picture, reading: frame.reading, writing: held.resources, stream: stream)) })
         return held.map { held in Answers(held, to: asking) }

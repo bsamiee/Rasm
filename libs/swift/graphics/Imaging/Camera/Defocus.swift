@@ -10,7 +10,7 @@ extension imaging_defocus {
     public func plan(
         of scene: any MTLTexture, following fields: Data = Data(), over pictures: [any MTLTexture] = [], reading measures: [imaging_defocus_role: any MTLTexture] = [:], into picture: any MTLTexture
     ) -> Pass.Plan {
-        let followed = pictures.enumerated().compactMap { index, texture in imaging_defocus_role(rawValue: imaging_defocus_role.followed.rawValue + UInt32(index)).map { role in (role, texture) } }
+        let followed = imaging_defocus_role.followed.binding(pictures)
         let reading = measures.merging(followed) { stated, _ in stated }.merging([.scene: scene]) { _, light in light }
         return plan(reading: reading.mapValues { texture in .texture(texture) }, following: fields, writing: [.picture: .texture(picture)])
     }

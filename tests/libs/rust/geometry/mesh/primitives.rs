@@ -19,7 +19,7 @@ use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
 use crate::errors::Failure;
-use crate::fixtures::{cuboid, rectangle, volume};
+use crate::fixtures::{UNIT_DENSITY, cuboid, rectangle, volume};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -36,8 +36,8 @@ fn tetrahedron() -> Result<TriMesh, TriMeshBuilderError> { TriMesh::new(TETRAHED
 fn extruded_box_matches_analytic_mass_area_com_and_inertia_tensor() -> Result<(), Failure> {
     let bounds = Aabb::new(Vector::ZERO, Vector::new(2.0, 3.0, 4.0));
     let solid = cuboid([0.0; 3], bounds.extents().to_array())?;
-    let props = measure(&solid);
-    let analytic = MassProperties::from_cuboid(1.0, bounds.half_extents());
+    let props = measure(&solid, UNIT_DENSITY);
+    let analytic = MassProperties::from_cuboid(UNIT_DENSITY.get(), bounds.half_extents());
     assert_abs_diff_eq!(props.mass_properties.mass(), analytic.mass(), epsilon = 1.0e-10);
     assert_abs_diff_eq!(props.surface_area, 2.0 * bounds.half_area(), epsilon = 1.0e-10);
     assert_eq!(props.genus, 0);
@@ -49,7 +49,7 @@ fn extruded_box_matches_analytic_mass_area_com_and_inertia_tensor() -> Result<()
 #[test]
 fn negative_height_extrusion_preserves_volume_and_reflects_centroid() -> Result<(), Failure> {
     let downward = cuboid([0.0; 3], [2.0, 1.0, -3.0])?;
-    let props = measure(&downward);
+    let props = measure(&downward, UNIT_DENSITY);
     assert_abs_diff_eq!(props.mass_properties.mass(), 6.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!(props.mass_properties.local_com.z, -1.5, epsilon = 1.0e-10);
     Ok(())
@@ -87,7 +87,7 @@ fn clockwise_profile_without_positive_area_is_refused() {
 fn revolved_torus_matches_pappus_theorem_and_genus_one() -> Result<(), Failure> {
     let section = rectangle([2.0, -0.5], [1.0; 2]);
     let torus = Solid::revolve([section], BoundedU16::const_new::<64>(), Angle::FULL_TURN, None)?.ok_or(Location::caller())?;
-    let props = measure(&torus);
+    let props = measure(&torus, UNIT_DENSITY);
     assert_eq!(props.genus, 1);
     assert_abs_diff_eq!(props.mass_properties.mass(), 5.0 * PI, epsilon = 0.05);
     assert_abs_diff_eq!(props.surface_area, 20.0 * PI, epsilon = 0.15);
@@ -98,7 +98,7 @@ fn revolved_torus_matches_pappus_theorem_and_genus_one() -> Result<(), Failure> 
 fn point_hull_matches_volume_of_enclosed_box() -> Result<(), Failure> {
     let bounds = Aabb::new(Vector::ZERO, Vector::new(2.0, 3.0, 1.0));
     let hulled = Solid::hull(bounds.vertices().map(Point3::from))?.ok_or(Location::caller())?;
-    let properties = measure(&hulled).mass_properties;
+    let properties = measure(&hulled, UNIT_DENSITY).mass_properties;
     assert_abs_diff_eq!(properties.mass(), bounds.volume(), epsilon = 1.0e-10);
     assert_abs_diff_eq!(properties.local_com.to_array(), bounds.center().to_array(), epsilon = 1.0e-10);
     Ok(())
@@ -108,7 +108,7 @@ fn point_hull_matches_volume_of_enclosed_box() -> Result<(), Failure> {
 fn hull_of_separated_solids_spans_gap() -> Result<(), Failure> {
     let [left, right] = [[0.0; 3], [3.0, 0.0, 0.0]].try_map(|origin| cuboid(origin, [1.0; 3]))?;
     let spanned = Solid::hull_solids([&left, &right])?.ok_or(Location::caller())?;
-    let properties = measure(&spanned).mass_properties;
+    let properties = measure(&spanned, UNIT_DENSITY).mass_properties;
     assert_abs_diff_eq!(properties.mass(), 4.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!(properties.local_com.to_array(), [2.0, 0.5, 0.5], epsilon = 1.0e-10);
     Ok(())

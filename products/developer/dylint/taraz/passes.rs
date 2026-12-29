@@ -47,7 +47,7 @@ macro_rules! lint {
     ($pass:ty; $($visibility:vis $lint:ident: $description:literal),+ $(,)?) => {
         $(::rustc_lint::declare_lint! { $visibility $lint, Warn, $description, })+
         ::rustc_lint::impl_lint_pass!($pass => [$($lint),+]);
-        pub(crate) static LINTS: ::std::sync::LazyLock<::rustc_lint::LintVec> = ::std::sync::LazyLock::new(<$pass>::lint_vec);
+        pub(crate) fn lints() -> impl Iterator<Item = &'static ::rustc_lint::Lint> { [$($lint),+].into_iter() }
     };
     ($($lints:tt)+) => {
         lint!(Pass; $($lints)+);
@@ -71,8 +71,11 @@ macro_rules! callbacks {
 
 macro_rules! catalog {
     ($($domain:ident { $($rule:ident $(<$lt:lifetime>)?),+ $(,)? })+) => {
-        pub(crate) static LINTS: ::std::sync::LazyLock<::rustc_lint::LintVec> =
-            ::std::sync::LazyLock::new(|| [$($(&*crate::$domain::$rule::LINTS,)+)+].into_iter().flatten().copied().collect());
+        pub(crate) static LINTS: ::std::sync::LazyLock<::rustc_lint::LintVec> = ::std::sync::LazyLock::new(|| {
+            let mut lints = ::rustc_lint::LintVec::new();
+            $($(lints.extend(crate::$domain::$rule::lints());)+)+
+            lints
+        });
 
         pub(crate) struct Passes<'tcx> {
             $($($rule: Option<crate::$domain::$rule::Pass$(<$lt>)?>,)+)+
@@ -80,7 +83,7 @@ macro_rules! catalog {
 
         impl<'tcx> Passes<'tcx> {
             pub(crate) fn new(tcx: ::rustc_middle::ty::TyCtxt<'tcx>, shared: &Shared<'tcx>) -> Self {
-                Self { $($($rule: ::rustc_lint::is_lint_pass_required(shared.skippable, &crate::$domain::$rule::LINTS).then(|| crate::$domain::$rule::Pass::new(tcx, shared)),)+)+ }
+                Self { $($($rule: crate::$domain::$rule::lints().any(|lint| shared.active(lint)).then(|| crate::$domain::$rule::Pass::new(tcx, shared)),)+)+ }
             }
         }
 

@@ -3,10 +3,10 @@ use core::time::{Duration, TryFromFloatSecsError};
 use core::{fmt, iter};
 use std::io;
 
+use http::StatusCode;
+use http::header::{RETRY_AFTER, ToStrError};
 use jiff::Timestamp;
-use reqwest::StatusCode;
 use reqwest::blocking::Response;
-use reqwest::header::{RETRY_AFTER, ToStrError};
 use serde::Deserialize;
 
 use crate::account::{EnvironmentUpgrade, StartWindow};
@@ -108,11 +108,9 @@ impl From<StatusCode> for ErrorKind {
             StatusCode::NOT_FOUND => Self::NotFound,
             StatusCode::CONFLICT => Self::Conflict,
             StatusCode::TOO_MANY_REQUESTS => Self::RequestRateLimited,
-            status => match status.as_u16() {
-                400..=499 => Self::InvalidRequest,
-                500..=599 => Self::Server,
-                _ => Self::Unknown,
-            },
+            status if status.is_client_error() => Self::InvalidRequest,
+            status if status.is_server_error() => Self::Server,
+            _ => Self::Unknown,
         }
     }
 }
@@ -281,28 +279,25 @@ impl ProviderError {
     pub fn is_transient(&self) -> bool {
         let retryable = self.refusal().and_then(|refusal| refusal.retryable);
         let kind = self.kind();
-        !matches!(kind, ErrorKind::RateLimited { .. })
-            && retryable.unwrap_or_else(|| [ErrorKind::Server, ErrorKind::RequestRateLimited].contains(kind) || matches!(self, Self::Http { kind: ErrorKind::Transport, .. }))
+        !matches!(kind, ErrorKind::RateLimited { .. }) && retryable.unwrap_or_else(|| *kind == ErrorKind::RequestRateLimited || self.server_or_transport_failure())
     }
 
     #[must_use]
     pub fn can_retry_access(&self) -> bool {
         let retryable = self.refusal().and_then(|refusal| refusal.retryable);
-        let kind = self.kind();
-        let waiting = [BusyReason::Preparing, BusyReason::Starting, BusyReason::Resuming].map(|reason| ErrorKind::Busy { reason });
-        retryable.unwrap_or_else(|| self.is_transient() || *kind == ErrorKind::NotRunning || waiting.contains(kind))
+        let waiting = matches!(self.kind(), ErrorKind::Busy { reason } if [BusyReason::Preparing, BusyReason::Starting, BusyReason::Resuming].contains(reason));
+        retryable.unwrap_or_else(|| self.is_transient() || *self.kind() == ErrorKind::NotRunning || waiting)
     }
 
-    pub(super) fn is_indeterminate(&self) -> bool { [ErrorKind::Server, ErrorKind::InvalidResponse].contains(self.kind()) || matches!(self, Self::Http { kind: ErrorKind::Transport, .. }) }
+    fn server_or_transport_failure(&self) -> bool { *self.kind() == ErrorKind::Server || matches!(self, Self::Http { kind: ErrorKind::Transport, .. }) }
+
+    pub(super) fn is_indeterminate(&self) -> bool { *self.kind() == ErrorKind::InvalidResponse || self.server_or_transport_failure() }
 
     #[must_use]
     pub fn retry_create<Key>(&self, key: Key, next_key: impl FnOnce() -> Key) -> Option<Key> {
         let refusal = self.refusal().map(|refusal| &refusal.kind);
-        let replay = || {
-            let pending = refusal == Some(&ErrorKind::Busy { reason: BusyReason::IdempotencyInProgress });
-            (pending || self.is_transient() || matches!(self, Self::Decode(_))).then_some(key)
-        };
-        (refusal == Some(&ErrorKind::AtCapacity)).then(next_key).or_else(replay)
+        let pending = refusal == Some(&ErrorKind::Busy { reason: BusyReason::IdempotencyInProgress });
+        (refusal == Some(&ErrorKind::AtCapacity)).then(next_key).or_else(|| (pending || self.is_transient() || matches!(self, Self::Decode(_))).then_some(key))
     }
 
     #[must_use]

@@ -4,11 +4,11 @@ use core::str::Utf8Error;
 
 use geo_types::Coord;
 use hayro_syntax::object::dict::keys::{ADBE, BASE_VERSION, BBOX, BOUNDS, EXTENSION_LEVEL, EXTENSIONS, FORM, IMAGE, MEASURE, NAME, SUBTYPE, TYPE, VERSION, VP};
-use kurbo::{Affine, BezPath, ParamCurveNearest, PathSeg, Point, Rect, Shape, Vec2};
+use kurbo::{Affine, BezPath, ParamCurveNearest, PathSeg, Point, Rect, Shape};
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary, text_string};
-use nalgebra::{Matrix2, MatrixXx2};
 use pdf_oxide::measure::{CoordinateSystem, GeospatialMeasure};
 use pdf_oxide::object::ObjectRef;
+use rasm_drawing::{LineworkError, Placement};
 use rasm_site::SiteError;
 use rasm_site::crs::{Crs, Encoding};
 use typed_floats::tf64::PositiveFinite;
@@ -16,8 +16,8 @@ use typed_floats::tf64::PositiveFinite;
 use super::coordinates::{GEOGRAPHIC, Grid, PROJECTED, crs, includes, pairs, unit_point};
 use crate::document::frame;
 use crate::extraction::resources::ImagePlacement;
-use crate::measurement::append_viewports;
-use crate::objects::{PDF_2_0, entry, nested, page_id, place, resolved, version};
+use crate::measurement::{append_viewports, inverse_point};
+use crate::objects::{PDF_2_0, entry, listed, nested, page_id, place, rectangle, resolved, version};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -83,15 +83,18 @@ impl Georeference {
         match nested(source, owner, &[MEASURE])? {
             Some(fields) if entry(source, fields, SUBTYPE)?.map(Object::as_name).transpose()? == Some(b"GEO") => {
                 let (name, transform) = placement()?;
-                let unit_to_display = invertible(transform).ok_or(RegistrationError::Bounds)?;
+                let unit_to_display = registered(transform, RegistrationError::Bounds)?;
                 let mut measure = GeospatialMeasure::default();
                 measure.gcs = system(source, fields, b"GCS")?;
                 measure.dcs = system(source, fields, b"DCS")?;
-                measure.display_units =
-                    array(source, fields, b"PDU")?.iter().map(|value| Ok::<_, RegistrationError>(str::from_utf8(resolved(source, value)?.as_name()?)?.to_owned())).collect::<Result<_, _>>()?;
+                measure.display_units = listed(source, fields, b"PDU")?
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|value| Ok::<_, RegistrationError>(str::from_utf8(resolved(source, value)?.as_name()?)?.to_owned()))
+                    .collect::<Result<_, _>>()?;
                 [measure.local_points, measure.geo_points] = controls(source, fields)?;
-                measure.bounds = match entry(source, fields, BOUNDS)? {
-                    Some(boundary) => values(source, boundary.as_array()?)?,
+                measure.bounds = match listed(source, fields, BOUNDS)? {
+                    Some(boundary) => values(source, boundary)?,
                     None => vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0],
                 };
                 let neatline = unit_to_display * polygon(pairs(&measure.bounds).ok_or(RegistrationError::Bounds)?)?;
@@ -102,7 +105,7 @@ impl Georeference {
                             && let Some(matrix) = entry(source, fields, b"PCSM")? =>
                     {
                         let [xx, xy, _, yx, yy, _, _, _, _, tx, ty, _] = numbers(source, matrix, || RegistrationError::Matrix)?;
-                        Some(invertible(Affine::new([xx, xy, yx, yy, tx, ty])).ok_or(RegistrationError::Matrix)?)
+                        Some(registered(Affine::new([xx, xy, yx, yy, tx, ty]), RegistrationError::Matrix)?)
                     }
                     _ => None,
                 };
@@ -131,7 +134,7 @@ impl Georeference {
                 (transform, Some(observed))
             }
         };
-        let display_to_crs = invertible(unit_to_crs * self.unit_to_display.inverse()).ok_or(RegistrationError::Controls)?;
+        let display_to_crs = registered(unit_to_crs * self.unit_to_display.inverse(), RegistrationError::Controls)?;
         let crs = match coordinates {
             Grid::Geographic(Some(degrees)) => degrees,
             Grid::Geographic(None) | Grid::Legacy(_) | Grid::Projected => crs,
@@ -162,7 +165,7 @@ impl Map<'_> {
 
     #[must_use]
     pub fn page_point(&self, Coord { x, y }: Coord<f64>) -> Option<Point> {
-        let point = self.display_to_crs.with_translation(Vec2::ZERO).inverse() * (Point::new(x, y) - self.display_to_crs.translation());
+        let point = inverse_point(self.display_to_crs, Point::new(x, y));
         self.reference.includes(point).then_some(point)
     }
 }
@@ -192,7 +195,7 @@ pub fn viewports(document: &Document, page: usize) -> Result<Vec<Result<Georefer
             Ok((name, to_display * Affine::map_unit_square(bounds(source, viewport)?)))
         })
     };
-    Ok(array(source, source.get_dictionary(page_id(sheet)?)?, VP)?.iter().map(read).filter_map(Result::transpose).collect())
+    Ok(listed(source, source.get_dictionary(page_id(sheet)?)?, VP)?.unwrap_or_default().iter().map(read).filter_map(Result::transpose).collect())
 }
 
 pub fn xobject(document: &Document, page: usize, object: ObjectRef, object_to_page: Affine) -> Result<Option<Georeference>, RegistrationError> {
@@ -224,10 +227,6 @@ fn read_object(document: &Document, id: ObjectId, to_display: Affine, clip: Rect
     }
 }
 
-fn array<'source>(source: &'source lopdf::Document, fields: &'source Dictionary, key: &[u8]) -> Result<&'source [Object], lopdf::Error> {
-    Ok(entry(source, fields, key)?.map(Object::as_array).transpose()?.map_or(&[], Vec::as_slice))
-}
-
 fn bounds(source: &lopdf::Document, owner: &Dictionary) -> Result<Rect, RegistrationError> {
     let bbox = entry(source, owner, BBOX)?.ok_or(RegistrationError::Bounds)?;
     let [left, bottom, right, top] = numbers(source, bbox, || RegistrationError::Bounds)?;
@@ -241,7 +240,7 @@ fn numbers<const N: usize>(source: &lopdf::Document, data: &Object, error: fn() 
 
 fn values(source: &lopdf::Document, data: &[Object]) -> Result<Vec<f64>, lopdf::Error> { data.iter().map(|value| resolved(source, value)?.as_float_f64()).collect() }
 
-fn controls(source: &lopdf::Document, fields: &Dictionary) -> Result<[Vec<f64>; 2], lopdf::Error> { [b"LPTS", b"GPTS"].try_map(|key| values(source, array(source, fields, key)?)) }
+fn controls(source: &lopdf::Document, fields: &Dictionary) -> Result<[Vec<f64>; 2], lopdf::Error> { [b"LPTS", b"GPTS"].try_map(|key| values(source, listed(source, fields, key)?.unwrap_or_default())) }
 
 fn system(source: &lopdf::Document, fields: &Dictionary, key: &[u8]) -> Result<Option<CoordinateSystem>, RegistrationError> {
     nested(source, fields, &[key])?
@@ -308,10 +307,7 @@ fn viewport(Calibration { area, crs, controls, neatline, name }: Calibration<'_>
             Ok::<_, RegistrationError>(())
         })
         .transpose()?;
-    let mut viewport = dictionary! {
-        BBOX => [bounds.x0, bounds.y0, bounds.x1, bounds.y1].map(Object::from).to_vec(),
-        MEASURE => measure,
-    };
+    let mut viewport = dictionary! { BBOX => rectangle(bounds), MEASURE => measure };
     place(&mut viewport, NAME, name.map(text_string));
     Ok(viewport)
 }
@@ -350,7 +346,13 @@ pub(super) fn promote(measure: &Dictionary, source: &lopdf::Document) -> Result<
 
 // --- [GEOMETRY]
 
-fn invertible(affine: Affine) -> Option<Affine> { (affine.is_finite() && affine.determinant().is_normal() && affine.inverse().is_finite()).then_some(affine) }
+fn registered(transform: Affine, invalid: RegistrationError) -> Result<Affine, RegistrationError> {
+    Placement::try_new(transform).map(Placement::into_inner).map_err(|error| match error {
+        LineworkError::Placement(_) => invalid,
+        other @ (LineworkError::Sweep(_) | LineworkError::Scaled(_) | LineworkError::Spacing { .. } | LineworkError::Element { .. } | LineworkError::Layer { .. }) =>
+            RegistrationError::Pdf(PdfError::Linework(other)),
+    })
+}
 
 fn polygon(boundary: impl Iterator<Item = Point>) -> Result<BezPath, RegistrationError> {
     let mut boundary = boundary.map(|point| unit_point(point).then_some(point).ok_or(RegistrationError::Bounds));
@@ -363,29 +365,7 @@ fn polygon(boundary: impl Iterator<Item = Point>) -> Result<BezPath, Registratio
 }
 
 fn fit(points: &(impl ExactSizeIterator<Item = (Point, Point)> + Clone)) -> Result<Affine, RegistrationError> {
-    (points.len() >= 3).ok_or(RegistrationError::Controls)?;
-    let count = points.len() as f64;
-    let first = points.clone().next().ok_or(RegistrationError::Controls)?;
-    let center = |axis: fn((Point, Point)) -> Point| {
-        let origin = axis(first);
-        let offsets = points.clone().map(|pair| axis(pair) - origin);
-        let mean = offsets.clone().map(|offset| offset / count).sum::<Vec2>();
-        let matrix = MatrixXx2::from_row_iterator(
-            points.len(),
-            offsets.flat_map(|offset| {
-                let Vec2 { x, y } = offset - mean;
-                [x, y]
-            }),
-        );
-        (origin.to_vec2() + mean, matrix)
-    };
-    let (source_center, source) = center(|pair| pair.0);
-    let (target_center, mut target) = center(|pair| pair.1);
-    let qr = source.qr();
-    qr.q_tr_mul(&mut target);
-    let upper = qr.unpack_r().fixed_view::<2, 2>(0, 0).into_owned();
-    let full_rank = |matrix: &Matrix2<f64>| matrix.determinant().abs() > f64::EPSILON * count * matrix.norm_squared();
-    let linear = full_rank(&upper).then(|| upper.solve_upper_triangular(&target.fixed_rows::<2>(0))).flatten().filter(full_rank).ok_or(RegistrationError::Controls)?;
-    let [[xx, yx], [xy, yy]]: [[f64; 2]; 2] = linear.into();
-    invertible(Affine::new([xx, xy, yx, yy, 0.0, 0.0]).pre_translate(-source_center).then_translate(target_center)).ok_or(RegistrationError::Controls)
+    let tolerance = f64::EPSILON * points.len() as f64;
+    let transform = super::fit(points, |upper, linear| [upper, linear].into_iter().all(|matrix| matrix.determinant().abs() > tolerance * matrix.norm_squared())).ok_or(RegistrationError::Controls)?;
+    registered(transform, RegistrationError::Controls)
 }

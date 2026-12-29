@@ -21,7 +21,7 @@ public struct ViewportPlane: Equatable, Sendable {
         let facing = simd_normalize(normal)
         let up = simd_cross(facing, axis)
         switch simd_length_squared(up) {
-        case Double.leastNormalMagnitude...Double.greatestFiniteMagnitude where origin.sum().isFinite: self.init(at: origin, across: simd_normalize(simd_cross(up, facing)), up: simd_normalize(up))
+        case Double.leastNormalMagnitude...Double.greatestFiniteMagnitude where origin.isFinite: self.init(at: origin, across: simd_normalize(simd_cross(up, facing)), up: simd_normalize(up))
         default: return nil
         }
     }
@@ -45,8 +45,10 @@ extension ViewportSection {
     func record(seen view: shading_camera_view, from origin: SIMD3<Double>) throws(RenderingError) -> viewport_section {
         let limit = Int(viewport_section_most_planes)
         try RenderingError.require(planes.count <= limit, .capacity(planes.count, limit: limit))
-        let held = planes.map { plane in plane.record(from: origin) } + repeatElement(viewport_plane(), count: limit - planes.count)
-        let cut = viewport_cut(planes: (held[0], held[1], held[2], held[3], held[4], held[5], held[6], held[7]), count: UInt32(planes.count), notched: isNotched ? 1 : 0)
+        var cut = viewport_cut()
+        (cut.count, cut.notched) = (UInt32(planes.count), isNotched ? 1 : 0)
+        let records = planes.map { $0.record(from: origin) }
+        withUnsafeMutableBytes(of: &cut.planes) { target in records.withUnsafeBytes { bytes in unsafe target.copyMemory(from: bytes) } }
         return viewport_section(camera: view, cut: cut, tolerance: max(0, tolerance))
     }
 }
@@ -58,7 +60,7 @@ extension packed_float3 {
 
     func unit() throws(RenderingError) -> Self {
         let unit = simd_normalize(vector / simd_reduce_max(simd_abs(vector)))
-        try RenderingError.require(unit.sum().isFinite, .parameters)
+        try RenderingError.require(unit.isFinite, .parameters)
         return Self(unit)
     }
 }

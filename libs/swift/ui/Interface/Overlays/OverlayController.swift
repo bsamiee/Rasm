@@ -32,8 +32,6 @@ extension Overlay {
 }
 
 @MainActor @Observable public final class OverlayController {
-    private static let inputsPerTurn = 256
-
     struct Card: Identifiable, Equatable {
         let id: Overlay.Presentation.ID
         let slot: Tagged<OverlaySchedule.Slot, UUID>
@@ -78,6 +76,7 @@ extension Overlay {
     @ObservationIgnored private var departing: Set<Overlay.Presentation.ID> = []
     @ObservationIgnored private(set) var cardFrames: [Overlay.Presentation.ID: CGRect] = [:] { didSet { reportCards() } }
     @ObservationIgnored var onCardsMoved: (@MainActor () -> Void)?
+    @ObservationIgnored private let inputsPerTurn: Int
     @ObservationIgnored private var inbox: ArraySlice<OverlaySchedule.Input>?
     @ObservationIgnored private var wake: (deadline: Duration, task: Task<Void, Never>)?
     @ObservationIgnored private let broadcast = Broadcast<Overlay.Event>()
@@ -85,7 +84,8 @@ extension Overlay {
     @ObservationIgnored private let epoch: AnyClock<Duration>.Instant
     @ObservationIgnored let panelHost: PanelHost
 
-    public init(clock: any Clock<Duration> = ContinuousClock(), host panelHost: PanelHost = .live) {
+    public init(clock: any Clock<Duration> = ContinuousClock(), host panelHost: PanelHost = .live, inputsPerTurn: Int = 256) {
+        self.inputsPerTurn = max(1, inputsPerTurn)
         self.clock = AnyClock(clock)
         epoch = self.clock.now
         self.panelHost = panelHost
@@ -267,7 +267,7 @@ extension Overlay {
     }
 
     private func drain() {
-        sequence(state: self) { $0.inbox?.popFirst() }.prefix(Self.inputsPerTurn).forEach(receive)
+        sequence(state: self) { $0.inbox?.popFirst() }.prefix(inputsPerTurn).forEach(receive)
         switch inbox?.first {
         case nil: inbox = nil
         case .some: Task { [weak self] in self?.drain() }

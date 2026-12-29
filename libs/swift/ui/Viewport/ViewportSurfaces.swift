@@ -30,12 +30,7 @@ internal import simd
             }
         }
 
-        func bound(at positions: some RawRepresentable<UInt32>, or depths: some RawRepresentable<UInt32>) -> [SurfaceRole: Pass.Plan.Resource?] {
-            switch self {
-            case .positions(let texture): [SurfaceRole(positions): .texture(texture)]
-            case .depths(let texture): [SurfaceRole(depths): .texture(texture)]
-            }
-        }
+        var role: Pass.Plan.Role { .init(areDepths ? viewport_surface_role.depths : .positions) }
     }
 
     static let library = Pass.Library.bundle(EffectLibrary.bundle)
@@ -49,30 +44,19 @@ internal import simd
     public var cuts: [ViewportPlane] = []
 }
 
-struct SurfaceRole: RawRepresentable, Hashable, Sendable {
-    let rawValue: UInt32
-
-    init(rawValue: UInt32) { self.rawValue = rawValue }
-
-    init(_ role: some RawRepresentable<UInt32>) { rawValue = role.rawValue }
-}
-
 // --- [ROLES]
 
 extension ViewportSurfaces {
-    var bound: [SurfaceRole: Pass.Plan.Resource?] {
-        let planes: [SurfaceRole: Pass.Plan.Resource?] = [
-            SurfaceRole(viewport_surface_role.normals): normals.map { texture in .texture(texture) }, SurfaceRole(viewport_surface_role.identities): identities.map { texture in .texture(texture) }
-        ]
-        return points.bound(at: viewport_surface_role.positions, or: viewport_surface_role.depths).merging(planes) { points, _ in points }
+    var bound: [Pass.Plan.Role: Pass.Plan.Resource?] {
+        [points.role: .texture(points.texture), .init(viewport_surface_role.normals): normals.map { .texture($0) }, .init(viewport_surface_role.identities): identities.map { .texture($0) }]
     }
 
-    func reading<Role: RawRepresentable<UInt32> & Hashable>(_ own: [Role: (any MTLTexture)?]) -> [SurfaceRole: Pass.Plan.Resource?] {
-        bound.merging(own.map { role, texture -> (SurfaceRole, Pass.Plan.Resource?) in (SurfaceRole(role), texture.map { texture in .texture(texture) }) }) { _, own in own }
+    func reading<Role: RawRepresentable<UInt32> & Hashable>(_ own: [Role: (any MTLTexture)?]) -> [Pass.Plan.Role: Pass.Plan.Resource?] {
+        bound.merging(own.map { role, texture -> (Pass.Plan.Role, Pass.Plan.Resource?) in (Pass.Plan.Role(role), texture.map { texture in .texture(texture) }) }) { _, own in own }
     }
 
-    func writing<Role: RawRepresentable<UInt32> & Hashable>(_ results: [Role: any MTLTexture]) -> [SurfaceRole: Pass.Plan.Resource] {
-        Dictionary(uniqueKeysWithValues: results.map { role, texture in (SurfaceRole(role), .texture(texture)) })
+    func writing<Role: RawRepresentable<UInt32> & Hashable>(_ results: [Role: any MTLTexture]) -> [Pass.Plan.Role: Pass.Plan.Resource] {
+        Dictionary(uniqueKeysWithValues: results.map { role, texture in (Pass.Plan.Role(role), .texture(texture)) })
     }
 
     func depths(graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
@@ -108,9 +92,7 @@ extension ViewportSurfaces {
         let level: SIMD3<Float> = measure.north.vector - record.axis.vector * simd_dot(measure.north.vector, record.axis.vector)
         record.north = try measure.reading == .heading ? packed_float3(level).unit() : measure.north
         (record.camera, record.lamps) = (try camera.view(of: values), UInt32(clamping: lamps.count))
-        let hiding: [SurfaceRole: Pass.Plan.Resource?] = scenes.map { scene in scene.bound(at: viewport_measure_role.scene, or: viewport_measure_role.scene_depths) }.reduce([:]) { held, next in
-            held.merging(next) { _, next in next }
-        }
+        let hiding = scenes.map { scene -> (Pass.Plan.Role, Pass.Plan.Resource?) in (.init(scene.areDepths ? viewport_measure_role.scene_depths : .scene), .texture(scene.texture)) }
         return Pass.Plan(reading: bound.merging(hiding) { _, scene in scene }, writing: writing([viewport_measure_role.picture: values]), library: Self.library) {
             [record] request, storage, size, refusal in
             lamps.withUnsafeBufferPointer { lamps in

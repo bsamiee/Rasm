@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Logging
 internal import MemberwiseInit
 internal import Synchronization
@@ -30,9 +31,9 @@ public final class LogFilter: Sendable {
             case let resolved?: return resolved
             case nil:
                 let level =
-                    sequence(first: scope[...]) { name in name.lastIndex(of: ".").map { end in name[..<end] } }.lazy.compactMap { (name: Substring) -> Logger.Level? in
+                    sequence(first: scope[...]) { name in name.lastIndex(of: ".").map { end in name[..<end] } }.firstNonNil { name in
                         state.rules.scopes[String(name)] ?? (roots.contains(name) ? state.rules.level : nil)
-                    }.first ?? state.rules.others
+                    } ?? state.rules.others
                 state.resolved[scope] = level
                 return level
             }

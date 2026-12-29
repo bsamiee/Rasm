@@ -89,38 +89,38 @@ path = "ui.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-cavalier_contours                  = { workspace = true }
-arc-swap                           = { workspace = true }
-strum                              = { workspace = true }
-itertools                          = { workspace = true }
-petgraph                           = { workspace = true }
-cargo_metadata                     = { workspace = true }
-futures                            = { workspace = true }
-tokio                              = { workspace = true }
-tokio-stream                       = { workspace = true }
-tokio-util                         = { workspace = true }
-rayon                              = { workspace = true }
-anyhow                             = { workspace = true }
-nonempty-collections               = { workspace = true }
-thiserror                          = { workspace = true }
-validated                          = { workspace = true }
-derive_more                        = { workspace = true }
-serde                              = { workspace = true }
-serde_json                         = { workspace = true }
-serde_path_to_error                = { workspace = true }
-schemars                           = { workspace = true }
-uuid                               = { workspace = true }
-xot                                = { workspace = true }
-fs-err                             = { workspace = true, features = ["tokio"] }
-walkdir                            = { workspace = true }
-rmcp                               = { workspace = true }
-opentelemetry                      = { workspace = true }
-opentelemetry-otlp                 = { workspace = true }
-opentelemetry-semantic-conventions = { workspace = true }
-tracing                            = { workspace = true }
-clap                               = { workspace = true }
-nuts-rs                            = { workspace = true }
-taraz-auxiliary                    = { workspace = true }
+anyhow.workspace                             = true
+arc-swap.workspace                           = true
+cargo_metadata.workspace                     = true
+cavalier_contours.workspace                  = true
+clap.workspace                               = true
+derive_more.workspace                        = true
+fs-err                                       = { workspace = true, features = ["tokio"] }
+futures.workspace                            = true
+itertools.workspace                          = true
+nonempty-collections.workspace               = true
+nuts-rs.workspace                            = true
+opentelemetry.workspace                      = true
+opentelemetry-otlp.workspace                 = true
+opentelemetry-semantic-conventions.workspace = true
+petgraph.workspace                           = true
+rayon.workspace                              = true
+rmcp.workspace                               = true
+schemars.workspace                           = true
+serde.workspace                              = true
+serde_json.workspace                         = true
+serde_path_to_error.workspace                = true
+strum.workspace                              = true
+taraz-auxiliary.workspace                    = true
+thiserror.workspace                          = true
+tokio.workspace                              = true
+tokio-stream.workspace                       = true
+tokio-util.workspace                         = true
+tracing.workspace                            = true
+uuid.workspace                               = true
+validated.workspace                          = true
+walkdir.workspace                            = true
+xot.workspace                                = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -2,55 +2,23 @@ internal import Foundation
 internal import IOSurface
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+internal import SchedulingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public protocol ImageKernel: ShaderRecord {}
+
+extension ImageKernel { public static var library: Pass.Library { .imaging } }
 
 public struct ImageColorTable: Sendable {
     public let count: Int
     public let texture: any MTLTexture
 
     public init(_ samples: [SIMD4<Float>], on device: any MTLDevice, rowWidth: Int? = nil) throws(RenderingError) {
-        count = samples.count
-        texture = try ImageGPU.table(samples, on: device, rowWidth: rowWidth)
-    }
-}
-
-extension ImageKernel { public static var library: Pass.Library { .imaging } }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ShaderBundle { public static let imaging = Self(.module, digest: shaderInterfaceDigest) }
-
-extension Pass.Library { public static var imaging: Self { .bundle(.imaging) } }
-
-extension RawRepresentable<UInt32> where Self: Hashable {
-    package func numbering<Value>(_ values: [Value], limit: Int = .max) throws(RenderingError) -> [Self: Value] {
-        let roles = (rawValue...).prefix(values.count).compactMap { number in Self(rawValue: number) }
-        try RenderingError.require(values.count <= limit && roles.count == values.count, .capacity(values.count, limit: min(limit, roles.count)))
-        return Dictionary(uniqueKeysWithValues: zip(roles, values))
-    }
-
-    package func resources(following pictures: [any MTLTexture], beside own: [Self: (any MTLTexture)?] = [:], limit: Int = .max) throws(RenderingError) -> [Self: Pass.Plan.Resource] {
-        try own.compactMapValues(\.self).merging(numbering(pictures, limit: limit)) { own, _ in own }.mapValues { texture in .texture(texture) }
-    }
-}
-
-package enum ImageGPU {
-    // --- [TEXTURES]
-
-    static func surface(_ reference: any MTLTexture, width: Int? = nil, height: Int? = nil, format: MTLPixelFormat = .rgba32Float) throws(RenderingError) -> any MTLTexture {
-        try texture(on: reference.device, width: width ?? reference.width, height: height ?? reference.height, format: format, storage: .private, usage: [.shaderRead, .shaderWrite])
-    }
-
-    package static func table(_ samples: [SIMD4<Float>], on device: any MTLDevice, rowWidth: Int? = nil) throws(RenderingError) -> any MTLTexture {
         let width = rowWidth ?? min(samples.count, device.maximumTexture2DExtent)
-        let height = width > 0 ? 1 + (samples.count - 1) / width : 0
-        try RenderingError.require(!samples.isEmpty && width > 0 && width <= samples.count && height <= Int.max / width, .parameters)
-        let target = try texture(on: device, width: width, height: height, format: .rgba32Float, storage: .shared, usage: .shaderRead)
+        try RenderingError.require(width > 0 && width <= samples.count, .parameters)
         let (rows, remainder) = samples.count.quotientAndRemainder(dividingBy: width)
+        let target = try device.texture(width: width, height: rows + (remainder == 0 ? 0 : 1), storage: .shared, usage: .shaderRead)
         let bytesPerRow = width * MemoryLayout<SIMD4<Float>>.stride
         func write(_ pixels: Span<SIMD4<Float>>, at row: Int) {
             let region = MTLRegionMake2D(0, row, width, pixels.count / width)
@@ -63,48 +31,57 @@ package enum ImageGPU {
             let tail = samples.suffix(remainder) + repeatElement(SIMD4<Float>.zero, count: width - remainder)
             write(tail.span, at: rows)
         }
-        return target
+        (count, texture) = (samples.count, target)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ShaderBundle { public static let imaging = Self(.module, digest: shaderInterfaceDigest) }
+
+extension Pass.Library { public static var imaging: Self { .bundle(.imaging) } }
+
+extension Pass.Plan {
+    @safe init<Record: BitwiseCopyable & Sendable, Role: RawRepresentable<UInt32> & Hashable>(
+        _ planner: @escaping @Sendable (UnsafePointer<Record>, UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int, _ record: Record,
+        size: SIMD2<Int>? = nil, sampling: [Role: (any MTLTexture)?], writing: [Role: (any MTLTexture)?], making: Set<Role> = [], stream: Stream? = nil, step: Int? = nil
+    ) { self.init(planner, record, size: size, reading: sampling.resources, writing: writing.resources, making: making, stream: stream, step: step, library: .imaging) }
+}
+
+extension Dictionary where Value == (any MTLTexture)? { var resources: [Key: Pass.Plan.Resource] { compactMapValues { texture in texture.map { .texture($0) } } } }
+
+extension RawRepresentable<UInt32> where Self: Hashable {
+    func binding<Value>(_ values: some Sequence<Value>) -> [Self: Value] {
+        Dictionary(uniqueKeysWithValues: zip(rawValue...UInt32.max, values).compactMap { number, value in Self(rawValue: number).map { role in (role, value) } })
     }
 
-    static func texels(of picture: any MTLTexture) -> [SIMD4<Float>] {
-        let (width, height) = (picture.width, picture.height)
-        return unsafe Array(unsafeUninitializedCapacity: width * height) { texels, count in
-            unsafe picture.getBytes(texels.baseAddress.unsafelyUnwrapped, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+    func numbering<Value>(_ values: [Value], limit: Int = .max) throws(RenderingError) -> [Self: Value] {
+        let bound = binding(values)
+        try RenderingError.require(values.count <= limit && bound.count == values.count, .capacity(values.count, limit: min(limit, bound.count)))
+        return bound
+    }
+
+    package func resources(following pictures: [any MTLTexture], beside own: [Self: (any MTLTexture)?] = [:], limit: Int = .max) throws(RenderingError) -> [Self: Pass.Plan.Resource] {
+        try own.compactMapValues(\.self).merging(numbering(pictures, limit: limit)) { own, _ in own }.mapValues { texture in .texture(texture) }
+    }
+}
+
+extension MTLTexture {
+    var rgba32FloatTexels: [SIMD4<Float>] {
+        unsafe Array(unsafeUninitializedCapacity: width * height) { texels, count in
+            unsafe getBytes(texels.baseAddress.unsafelyUnwrapped, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
             count = width * height
         }
     }
+}
 
-    static func texture(
-        on device: any MTLDevice, width: Int, height: Int, format: MTLPixelFormat, storage: MTLStorageMode, usage: MTLTextureUsage, over plane: (surface: IOSurfaceRef, index: Int)? = nil
+extension MTLDevice {
+    func texture(
+        width: Int, height: Int, format: MTLPixelFormat = .rgba32Float, storage: MTLStorageMode = .private, usage: MTLTextureUsage = [.shaderRead, .shaderWrite],
+        over plane: (surface: IOSurfaceRef, index: Int)? = nil
     ) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         (descriptor.storageMode, descriptor.usage) = (storage, usage)
-        return try device.texture(descriptor, over: plane)
-    }
-
-    // --- [VALIDATION]
-
-    static func match(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(RenderingError) {
-        try RenderingError.requireMatchingExtent(inputs, target, sampling: tables, type: type)
-        try RenderingError.requireDisjoint(inputs + tables, from: target)
-    }
-
-    // --- [KERNELS]
-
-    static func pass<Record: ShaderRecord & BitwiseCopyable>(
-        _ record: Record, function: String = Record.function, into target: any MTLTexture, matching inputs: [any MTLTexture] = [], sampling tables: [any MTLTexture] = [],
-        attaching handles: [(WritableKeyPath<Record, shading_texture_table>, (any MTLTexture)?)]? = nil, buffers: [Pass.Argument?] = [], grid: Pass.Grid? = nil
-    ) throws(RenderingError) -> Pass {
-        try match(inputs, target, sampling: tables)
-        return try Pass(record, function: function, into: target, reading: inputs + tables, attaching: handles, buffers: buffers, grid: grid)
-    }
-
-    static func kernel(
-        _ function: String, into target: any MTLTexture, alsoWriting outputs: [any MTLTexture] = [], reading inputs: [(any MTLTexture)?] = [], buffers: [Pass.Argument?] = [], grid: Pass.Grid? = nil,
-        indirectReads: [any MTLAllocation]? = nil
-    ) -> Pass {
-        let accesses = indirectReads.map { $0.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } }
-        let arguments = accesses.map { uses in buffers.prefix(1).map { $0?.declaringAccesses(uses) } + buffers.dropFirst() } ?? buffers
-        return Pass(function, bindings: Pass.bindings([target] + outputs + inputs, buffers: arguments), library: .imaging, grid: grid)
+        return try texture(descriptor, over: plane)
     }
 }

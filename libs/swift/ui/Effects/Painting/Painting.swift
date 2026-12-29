@@ -27,8 +27,7 @@ internal import ShadingLayout
         var gold = imaging_paint_step.gilded
         (gold.medium, gold.drawing) = (2, 1)
         let painting = ImagePainting(
-            sheet: .hotPressed, media: [.gouache, .illumination], steps: [.washed, gold],
-            light: .init(toward: .init(x: -0.35, y: -0.2, z: 1), ambient: 0.5, spread: 0.08, polarized: 0, behind: 0))
+            sheet: .hotPressed, media: [.gouache, .illumination], steps: [.washed, gold], light: .init(toward: .init(x: -0.35, y: -0.2, z: 1), ambient: 0.5, spread: 0.08, polarized: 0, behind: 0))
         return Self(painting: painting, width: width, drawings: [drawing])
     }
 

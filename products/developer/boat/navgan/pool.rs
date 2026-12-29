@@ -28,9 +28,9 @@ use crate::{Context, output, provider, system, telemetry, transport};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-pub(crate) const LABEL_PROJECT: &str = "navgan.project";
-pub(crate) const LABEL_ROLE: &str = "navgan.use";
-pub(crate) const LABEL_SNAPSHOT: &str = "navgan.snapshot";
+pub(crate) const LABEL_PROJECT: &str = namespaced!("project");
+pub(crate) const LABEL_ROLE: &str = namespaced!("use");
+pub(crate) const LABEL_SNAPSHOT: &str = namespaced!("snapshot");
 const START_LIMIT: Duration = Duration::from_mins(5);
 const DELETION_LIMIT: Duration = Duration::from_mins(5);
 
@@ -43,7 +43,6 @@ pub(crate) struct Taken {
     pub(crate) acquired: &'static str,
     pub(crate) warm: bool,
     pub(crate) waited: Duration,
-    pub(crate) connected: Duration,
     pub(crate) renewal: JoinSet<()>,
 }
 
@@ -128,7 +127,9 @@ impl<'host> Pool<'host> {
                 Ok::<_, PoolError>(accepted)
             };
             let accepted = selected.deletion().map_or_else(request, |pending| policy.retry(|| self.provider.deletion(&pending.operation)).map(Some).map_err(PoolError::from))?;
-            _ = target.remove_files();
+            fs_err::remove_file(&target.config).unwrap_or_else(|error| {
+                (error.kind() != std::io::ErrorKind::NotFound).then(|| output::note(format_args!("could not remove the SSH configuration: {error}")));
+            });
             match accepted {
                 None => {
                     output::note(format_args!("{name} ({id}) was already gone at the provider"));

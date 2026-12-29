@@ -18,7 +18,7 @@ use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_proximity::Assembly;
 use rasm_site::solar::envelope::{Envelope, envelope};
-use rasm_site::solar::events::{sampled, windows};
+use rasm_site::solar::events::{samples, windows};
 use rasm_site::solar::exposure::{Occlusion, Sensor, SkyMeasure};
 use rasm_site::solar::{Refraction, Sun};
 use rasm_site::{Elevation, Place};
@@ -196,7 +196,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 sun,
             }
         },
-        |annual| sampled(&annual.sun, annual.cells.iter().copied(), &annual.rule),
+        |annual| samples(&annual.sun, annual.cells.iter().copied(), &annual.rule)?.collect::<Result<Vec<_>, _>>(),
         |annual, found| {
             let found = found.as_ref().or_refuse("sunlit sampling")?;
             let pairs = annual.rule.as_node_weight_pairs();

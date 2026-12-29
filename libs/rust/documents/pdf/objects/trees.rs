@@ -3,10 +3,10 @@ use core::iter;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hayro_syntax::object::dict::keys::{KIDS, LIMITS, NAMES, NUMS};
-use itertools::Either;
+use itertools::{Either, Itertools as _};
 use lopdf::{Dictionary, Object, ObjectId, StringFormat};
 
-use super::{entry, place, resolved};
+use super::{listed, place, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,43 +25,11 @@ impl Kind {
     }
 }
 
-#[derive(PartialEq, Eq, Hash)]
-enum Key<'held> {
-    Name(&'held [u8]),
-    Number(i64),
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct Slot {
     pub(crate) leaf: Option<ObjectId>,
     pub(crate) list: Option<ObjectId>,
     pub(crate) index: usize,
-}
-
-impl Slot {
-    pub(crate) fn edit<T>(
-        self,
-        structure: &mut lopdf::Document,
-        kind: Kind,
-        root: impl FnOnce(&mut lopdf::Document) -> Result<&mut Dictionary, lopdf::Error>,
-        edit: impl FnOnce(&mut Object) -> Result<T, lopdf::Error>,
-    ) -> Result<T, lopdf::Error> {
-        let list = match (self.leaf, self.list) {
-            (_, Some(id)) => structure.get_object_mut(id)?.as_array_mut()?,
-            (Some(id), None) => structure.get_dictionary_mut(id)?.get_mut(kind.key())?.as_array_mut()?,
-            (None, None) => root(structure)?.get_mut(kind.key())?.as_array_mut()?,
-        };
-        list.get_mut(self.index).ok_or(lopdf::Error::InvalidOffset(self.index)).and_then(edit)
-    }
-
-    pub(crate) fn read(self, structure: &lopdf::Document, kind: Kind, root: impl FnOnce(&lopdf::Document) -> Result<&Dictionary, lopdf::Error>) -> Result<&Object, lopdf::Error> {
-        let list = match (self.leaf, self.list) {
-            (_, Some(id)) => structure.get_object(id)?.as_array()?,
-            (Some(id), None) => structure.get_dictionary(id)?.get(kind.key())?.as_array()?,
-            (None, None) => root(structure)?.get(kind.key())?.as_array()?,
-        };
-        list.get(self.index).ok_or(lopdf::Error::InvalidOffset(self.index))
-    }
 }
 
 pub(crate) struct Leaf<'held> {
@@ -85,23 +53,21 @@ pub(crate) fn leaves<'held>(structure: &'held lopdf::Document, root: Option<&'he
             leaf.filter(|&id| !seen.insert(id)).map_or(Ok(()), |id| Err(lopdf::Error::ReferenceCycle(id)))?;
             let node = (!(top && object.is_null())).then(|| object.as_dict()).transpose()?;
             let (list, pairs) = node.map(|node| pair_list(structure, node, kind)).transpose()?.unwrap_or_default();
-            let children = node.map(|node| entry(structure, node, KIDS)).transpose()?.flatten().map(Object::as_array).transpose()?;
+            let children = node.map(|node| listed(structure, node, KIDS)).transpose()?.flatten();
             pending.extend(children.into_iter().flatten().rev().map(|child| (false, child)));
             Ok::<_, lopdf::Error>((leaf, list, pairs))
         })
     })
-    .flat_map(move |result| match result {
-        Ok((leaf, list, pairs)) =>
-            Either::Left(pairs.iter().enumerate().map(move |(position, [key, value])| Ok(Leaf { key: resolved(structure, key)?, value, slot: Slot { leaf, list, index: 2 * position + 1 } }))),
-        Err(error) => Either::Right(iter::once(Err(error))),
-    })
+    .map_ok(|(leaf, list, pairs)| pairs.iter().enumerate().map(move |(position, pair)| (Slot { leaf, list, index: 2 * position + 1 }, pair)))
+    .flatten_ok()
     .map(move |leaf| {
-        let leaf = leaf?;
-        let key = match kind {
-            Kind::Names => Key::Name(leaf.key.as_str()?),
-            Kind::Numbers => Key::Number(leaf.key.as_i64()?),
+        let (slot, [key, value]) = leaf?;
+        let key = resolved(structure, key)?;
+        let identity = match kind {
+            Kind::Names => Either::Left(key.as_str()?),
+            Kind::Numbers => Either::Right(key.as_i64()?),
         };
-        keys.insert(key).then_some(leaf).ok_or_else(|| lopdf::Error::Syntax("duplicate PDF tree key".to_owned()))
+        keys.insert(identity).then_some(Leaf { key, value, slot }).ok_or_else(|| lopdf::Error::Syntax("duplicate PDF tree key".to_owned()))
     })
 }
 

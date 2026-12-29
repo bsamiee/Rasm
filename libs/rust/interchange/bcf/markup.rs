@@ -4,7 +4,7 @@ use either::Either;
 use indexmap::{IndexMap, IndexSet};
 use itertools::EitherOrBoth;
 use jiff::{Timestamp, civil};
-use newtype_uuid::{TypedUuid, TypedUuidKind, TypedUuidTag};
+use newtype_uuid::TypedUuid;
 use validated::Validated;
 use xot::Node;
 
@@ -84,10 +84,6 @@ impl Topic {
     }
 }
 
-impl TypedUuidKind for Topic {
-    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("topic") } }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub ifc_project: Option<IfcGuid>,
@@ -135,10 +131,6 @@ pub struct DocumentReference {
     pub description: Option<Text>,
 }
 
-impl TypedUuidKind for DocumentReference {
-    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("document_reference") } }
-}
-
 impl Codec for Either<TypedUuid<Document>, Text> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
         const REFERENCED: &str = "ReferencedDocument";
@@ -179,10 +171,6 @@ pub struct Comment {
     pub modified_author: Option<Text>,
 }
 
-impl TypedUuidKind for Comment {
-    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("comment") } }
-}
-
 impl Codec for EitherOrBoth<Text, TypedUuid<Viewpoint>> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { sides(reader, reader.element(node, &[], COMMENT), reader.attribute(node, &[VIEWPOINT], GUID), COMMENT) }
 
@@ -197,10 +185,6 @@ impl Codec for EitherOrBoth<Text, TypedUuid<Viewpoint>> {
 pub struct Viewpoint {
     pub visualization: Option<Visualization>,
     pub snapshot: Option<Image>,
-}
-
-impl TypedUuidKind for Viewpoint {
-    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("viewpoint") } }
 }
 
 impl Keyed for Viewpoint {

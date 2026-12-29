@@ -1,3 +1,4 @@
+internal import Containers
 internal import Effects
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
@@ -11,9 +12,9 @@ public import ViewportLayout
 // --- [ROWS]
 
 extension viewport_mark {
-    public init(_ family: shading_hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut plane: UInt32 = viewport_every_surface, facing: viewport_facing = .any, sheet: UInt32 = 0) {
-        self.init(family: family, ink: ink, material: material, cut: plane, facing: facing, sheet: sheet)
-    }
+    public init(
+        _ family: shading_hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut plane: UInt32 = viewport_every_surface, facing: viewport_facing = .any, sheet: UInt32 = 0
+    ) { self.init(family: family, ink: ink, material: material, cut: plane, facing: facing, sheet: sheet) }
 
     public static func hatch(
         angle: Angle = .radians(0.5), wander: Float = 0.2, width: Float = 0.86, crossingFrom onset: Float = 0.2, over softness: Float = 0.2, ink: SIMD4<Float> = SIMD4(0.1, 0.1, 0.12, 1)
@@ -51,7 +52,8 @@ extension viewport_marks {
 
 extension ViewportSurfaces {
     public func marked(
-        _ rows: [viewport_mark], as marks: viewport_marks = .drawn, on plane: ViewportPlane = .ground, sheets additional: [ViewportPlane] = [], toned light: (any MTLTexture)? = nil, into ink: any MTLTexture
+        _ rows: [viewport_mark], as marks: viewport_marks = .drawn, on plane: ViewportPlane = .ground, sheets additional: [ViewportPlane] = [], toned light: (any MTLTexture)? = nil,
+        into ink: any MTLTexture
     ) throws(RenderingError) -> Pass.Plan {
         try RenderingError.require(none: viewport_marks.refusals(of: Double(rows.count), at: \.count))
         let held = rows.map { row in viewport_mark(row.family.held, ink: row.ink, on: row.material, cut: row.cut, facing: row.facing, sheet: row.sheet) }

@@ -9,6 +9,7 @@
 #include <ranges>
 #include <vector>
 
+#include "data/outcomes/requirements.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -90,9 +91,14 @@ auto scale_of(const simulation_reaction_step& frame, double period) -> std::expe
                 within("parameters.ratio", asked.ratio, divides ? 0.1 : 0.0, 1.0),
                 within_limits(frame, asked.stretch, asked.speed, asked.period));
         })
-        .and_then([&] { return within("parameters.spacing", asked.spacing, cell * natural_spacing(asked) / coarsest, greatest_finite); })
         .and_then([&] {
-            const auto unit = double{asked.spacing} / natural_spacing(asked);
+            const auto spacing = natural_spacing(asked);
+            const auto unit = double{asked.spacing} / spacing;
+            return data::outcomes::require(std::isfinite(asked.spacing) && cell <= unit * coarsest,
+                scheduling_refusal{.control = "parameters.spacing", .value = double{asked.spacing}, .least = cell * spacing / coarsest, .most = greatest_finite})
+                .transform([unit] { return unit; });
+        })
+        .and_then([&](double unit) {
             const auto tick = unit * natural_speed(asked) / double{asked.speed};
             const auto step = longest_step(frame, unit) * tick;
             const auto limit = period > 0.0 ? std::min(step, period) : step;
@@ -187,6 +193,8 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
 }
 
 }
+
+extern "C" auto simulation_reaction_maximum_cell(const simulation_reaction_parameters* parameters) noexcept -> double { return double{parameters->spacing} / natural_spacing(*parameters) * coarsest; }
 
 extern "C" auto simulation_reaction_plan(const simulation_reaction_step* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {

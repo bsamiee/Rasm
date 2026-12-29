@@ -1,6 +1,5 @@
 use core::f64::consts::PI;
 use core::iter;
-use core::num::NonZero;
 use core::range::Range;
 
 use gauss_quad::GaussLegendre;
@@ -31,7 +30,7 @@ use crate::{Hour, Hours, WeatherError};
 // --- [WEATHER_ADJUSTMENTS]
 
 impl Hours<Sun> {
-    pub fn completed(&self) -> Result<Self, WeatherError> {
+    pub fn completed(&self, rule: &GaussLegendre) -> Result<Self, WeatherError> {
         fn irradiance(hour: &Hour, site: &Sun) -> Result<[Option<HeatFluxDensity>; 2], WeatherError> {
             let available = [hour.direct_irradiance, hour.diffuse_irradiance];
             match (hour.global_irradiance, available) {
@@ -70,7 +69,7 @@ impl Hours<Sun> {
         let missing = |hour: &Hour| hour.extraterrestrial_horizontal.is_none() || hour.extraterrestrial_normal.is_none();
         let lacking = self.records.iter().positions(missing).collect_vec();
         let mut incoming = vec![[HeatFluxDensity::ZERO; 2]; lacking.len()];
-        samples(&self.site, lacking.iter().map(|&index| self.records[index].interval), &GaussLegendre::new(const { NonZero::new(3).unwrap() }))?.try_for_each(|entry| {
+        samples(&self.site, lacking.iter().map(|&index| self.records[index].interval), rule)?.try_for_each(|entry| {
             let (member, prepared, position, duration) = entry?;
             let arriving = extraterrestrial(&prepared) * (duration.get::<second>() / length(self.records[lacking[member]].interval).as_secs_f64());
             let [on_horizontal, on_normal] = &mut incoming[member];

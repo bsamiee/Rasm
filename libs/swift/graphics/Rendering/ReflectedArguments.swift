@@ -6,7 +6,7 @@ internal import ShadingLayout
 
 struct ReflectedArguments: Sendable {
     struct Binding: Sendable {
-        let value: Pass.Argument
+        var value: Pass.Argument
         let index: Int
         let alignment: Int
         let usages: [PassResourceUsage]
@@ -47,20 +47,20 @@ struct ReflectedArguments: Sendable {
 
     var usages: [PassResourceUsage] { bindings.flatMap(\.usages) }
 
-    var gridOrigin: SIMD3<UInt32>? {
-        bindings.firstNonNil { binding in
+    var gridOrigin: (index: Int, value: SIMD3<UInt32>)? {
+        bindings.enumerated().firstNonNil { index, binding in
             switch binding.value {
-            case .bytes(let bytes, _, _, _) where binding.index == Int(shading_grid_origin_slot): bytes.withUnsafeBytes { unsafe $0.loadUnaligned(as: SIMD3<UInt32>.self) }
-            default: nil
+            case .bytes(let bytes, _, _, _) where binding.index == Int(shading_grid_origin_slot) && bytes.count >= MemoryLayout<(UInt32, UInt32, UInt32)>.size:
+                let (x, y, z) = bytes.withUnsafeBytes { unsafe $0.loadUnaligned(as: (UInt32, UInt32, UInt32).self) }
+                return (index, SIMD3(x, y, z))
+            default: return nil
             }
         }
     }
 
-    func moved(to origin: SIMD3<UInt32>) -> Self {
+    func moved(to origin: SIMD3<UInt32>, at index: Int) -> Self {
         var moved = self
-        moved.bindings = bindings.map { binding in
-            binding.index == Int(shading_grid_origin_slot) ? Binding(value: .value(origin), index: binding.index, alignment: binding.alignment, usages: binding.usages) : binding
-        }
+        moved.bindings[index].value = .value(origin)
         return moved
     }
 
@@ -169,7 +169,7 @@ struct ReflectedArguments: Sendable {
         }
         let value: Pass.Argument =
             switch (argument, stages) {
-            case (.threadgroupMemory(let length), .dispatch): .threadgroupMemory(((length - 1) / 16 + 1) * 16)
+            case (.threadgroupMemory(let length), .dispatch): .threadgroupMemory(RecordArena.aligned(length, alignment: MemoryLayout<SIMD4<UInt32>>.alignment))
             default: argument
             }
         return Binding(value: value, index: binding.index, alignment: alignment, usages: argument.usages(for: access) + referenced)

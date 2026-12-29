@@ -13,19 +13,19 @@ path = "optimization.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx               = { workspace = true }
-bounded-integer      = { workspace = true }
-clarabel             = { workspace = true }
-good_lp              = { workspace = true }
-itertools            = { workspace = true }
-nalgebra             = { workspace = true }
-nlopt                = { workspace = true }
-nonempty-collections = { workspace = true }
-proptest             = { workspace = true }
-rasm-optimization    = { workspace = true, features = ["conic", "linear", "nonlinear"] }
-rstest               = { workspace = true }
-derive_more          = { workspace = true }
-typed_floats         = { workspace = true }
+approx.workspace               = true
+bounded-integer.workspace      = true
+clarabel.workspace             = true
+derive_more.workspace          = true
+good_lp.workspace              = true
+itertools.workspace            = true
+nalgebra.workspace             = true
+nlopt.workspace                = true
+nonempty-collections.workspace = true
+proptest.workspace             = true
+rasm-optimization              = { workspace = true, features = ["conic", "linear", "nonlinear"] }
+rstest.workspace               = true
+typed_floats.workspace         = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -1,3 +1,4 @@
+public import Containers
 internal import CoreGraphics
 internal import EffectsLayout
 public import Imaging
@@ -58,9 +59,7 @@ extension RenderedTransition {
 extension TransitionExposure {
     fileprivate func shown(over pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) -> (effect_transition_role, any MTLTexture) {
         let pixels = shading_color_pixel(encoding: .init(), alpha: .premultiplied)
-        func picture(_ label: String, in graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-            try graph.effectTexture(like: pair.source, format: .rgba16Float, label: label)
-        }
+        func picture(_ label: String, in graph: inout PassGraph) throws(RenderingError) -> any MTLTexture { try graph.effectTexture(like: pair.source, format: .rgba16Float, label: label) }
         func light(in graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
             let first = try picture("Transition.Light", in: &graph)
             try graph.encode(ImagePresentation.copy(pair.source, into: first, color: .init(from: pair.pixels.source, to: pixels)))
@@ -71,27 +70,30 @@ extension TransitionExposure {
         case .played(let tape): return (.played, tape)
         case .film(let burning, let wear):
             let first = try light(in: &graph)
-            let strip = try wear.map { wear throws(RenderingError) in
-                let worn = try picture("Transition.Wear", in: &graph)
-                try graph.encode(wear.passes(from: first, on: burning.frame, into: worn))
-                return worn
-            } ?? first
+            let strip =
+                try wear.map { wear throws(RenderingError) in
+                    let worn = try picture("Transition.Wear", in: &graph)
+                    try graph.encode(wear.passes(from: first, on: burning.frame, into: worn))
+                    return worn
+                } ?? first
             let passed = try picture("Transition.Film", in: &graph)
             try graph.encode(burning.passes(from: strip, into: passed))
             return (.transmitted, passed)
         case .tape(let path, let seconds, let glitch):
             let first = try light(in: &graph)
-            let signal = try glitch.map { glitch throws(RenderingError) in
-                let torn = try picture("Transition.Signal", in: &graph)
-                _ = try graph.encode(glitch.plan(of: first, holding: pixels, following: pair.maps.motion, into: torn))
-                return torn
-            } ?? first
+            let signal =
+                try glitch.map { glitch throws(RenderingError) in
+                    let torn = try picture("Transition.Signal", in: &graph)
+                    _ = try graph.encode(glitch.plan(of: first, holding: pixels, following: pair.maps.motion, into: torn))
+                    return torn
+                } ?? first
             let played = try picture("Transition.Tape", in: &graph)
             var video = imaging_video()
             (video.path, video.seconds) = (path, seconds)
             video.path.receiver.open_lines = 1
             let plan = Pass.Plan(
-                unsafe imaging_video_plan, video, size: SIMD2(first.width, first.height), reading: [imaging_video_role.picture: .texture(signal)], writing: [.seen: .texture(played)], library: .imaging)
+                unsafe imaging_video_plan, video, size: SIMD2(first.width, first.height), reading: [imaging_video_role.picture: .texture(signal)], writing: [.seen: .texture(played)], library: .imaging
+            )
             _ = try graph.encode(plan)
             return (.played, played)
         }
@@ -155,7 +157,8 @@ extension PictureTransition: RenderedTransition {
         (record.scene.frame.source, record.scene.frame.destination, record.scene.frame.output) = (first.pixels, second?.pixels ?? pair.pixels.destination, pair.pixels.output)
         let exposure = try (stage.changes && Geometry.code == .flat ? maps.exposure : nil).map { exposure throws(RenderingError) in try exposure.shown(over: pair, into: &graph) }
         let sources: [effect_transition_role: (any MTLTexture)?] = [
-            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .first_depth: maps.sourceDepth, .second_depth: maps.destinationDepth, .guide: arriving, .labels: Geometry.code == .shatter ? maps.labels : nil
+            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .first_depth: maps.sourceDepth, .second_depth: maps.destinationDepth, .guide: arriving,
+            .labels: Geometry.code == .shatter ? maps.labels : nil
         ]
         let fields = sources.merging(exposure.map { [$0.0: $0.1] } ?? [:]) { given, _ in given }
         let overlaps = fields.values.compactMap(\.self).contains { image in StorageIdentity.overlaps(image, output) }

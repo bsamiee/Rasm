@@ -13,20 +13,20 @@ path = "mesh.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx          = { workspace = true }
-bounded-integer = { workspace = true }
-itertools       = { workspace = true }
-manifold-rust   = { workspace = true }
-meshopt         = { workspace = true }
-nalgebra        = { workspace = true }
-parry3d-f64     = { workspace = true }
-proptest        = { workspace = true }
-rasm-mesh       = { workspace = true }
-rstest          = { workspace = true }
-strict-num      = { workspace = true }
-derive_more     = { workspace = true }
-typed_floats    = { workspace = true }
-uom             = { workspace = true }
+approx.workspace          = true
+bounded-integer.workspace = true
+derive_more.workspace     = true
+itertools.workspace       = true
+manifold-rust.workspace   = true
+meshopt.workspace         = true
+nalgebra.workspace        = true
+parry3d-f64.workspace     = true
+proptest.workspace        = true
+rasm-mesh.workspace       = true
+rstest.workspace          = true
+strict-num.workspace      = true
+typed_floats.workspace    = true
+uom.workspace             = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -61,7 +61,7 @@ struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
         case (.lines, nil) where buffer.readableBytes > 0: return buffer.readSlice(length: buffer.readableBytes)
         case (.contentLength, nil) where seenEOF && (announced != nil || buffer.readableBytes > 0):
             try JSONRPCError.checkCancellation()
-            throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "The input ended within a Content-Length frame")))
+            throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "The input ended within a \(Dialect.Framing.lengthField) frame")))
         default: return rest
         }
     }
@@ -101,13 +101,13 @@ struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
         case let end?:
             let size = end.upperBound - buffer.readerIndex
             scanned = 0
-            let fields = buffer.readString(length: size)?.split(whereSeparator: \.isNewline).map { field in field.split(separator: ":", maxSplits: 1) }
+            let fields = buffer.readString(length: size)?.split(whereSeparator: \.isNewline).lazy.map { field in field.split(separator: ":", maxSplits: 1) }
             let length = fields?.first { field in field.first?.caseInsensitiveCompare(Dialect.Framing.lengthField) == .orderedSame }?.last.flatMap { text in
-                UInt32(text.trimmingCharacters(in: .whitespaces))
+                UInt(text.trimmingCharacters(in: .whitespaces)).flatMap(Int.init(exactly:))
             }
             switch length {
-            case let length?: return Int(length)
-            case nil: throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "A message header states no Content-Length")))
+            case let length?: return length
+            case nil: throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "A message header states no \(Dialect.Framing.lengthField)")))
             }
         }
     }

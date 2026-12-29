@@ -15,7 +15,7 @@ use nonempty_collections::NEVec;
 
 use crate::document::frame;
 use crate::objects::trees::{self, Kind, Leaf};
-use crate::objects::{dictionary, dictionary_mut, entry, graph, nested, page_id, place, present, resolved, streams};
+use crate::objects::{date, dictionary, dictionary_mut, entry, graph, listed, nested, page_id, place, present, rectangle, resolved, streams};
 use crate::{Document, PdfError, Scope};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -155,10 +155,7 @@ fn variants<'document>(structure: &'document lopdf::Document, fields: &'document
     let files = [UF, F, DOS, MAC, UNIX]
         .into_iter()
         .filter_map(|key| entry(structure, streams, key).transpose().map(|object| object.and_then(Object::as_stream).map(|stream| (key, stream))))
-        .filter(|result| match result {
-            Ok((_, stream)) => seen.insert(ptr::from_ref(*stream)),
-            Err(_) => true,
-        })
+        .filter_ok(|(_, stream)| seen.insert(ptr::from_ref(*stream)))
         .map(|result| {
             let (key, stream) = result?;
             let filenames = match (key, preferred) {
@@ -242,8 +239,6 @@ fn embedded(structure: &mut lopdf::Document, file: Embedding<'_>) -> Result<Obje
     structure.try_add_object(specification)
 }
 
-fn date(timestamp: Timestamp) -> Object { Object::string_literal(timestamp.strftime("D:%Y%m%d%H%M%SZ").to_string()) }
-
 // --- [REMOVAL]
 
 pub fn remove(document: &Document, mut select: impl FnMut(&Attachment<'_>) -> bool) -> Result<Document, PdfError> {
@@ -299,11 +294,10 @@ fn annotated(document: &Document, structure: &mut lopdf::Document, marker: Marke
     let sheet = page_id(page)?;
     let area = marker.area.abs();
     (area.is_finite() && area.width() > 0.0 && area.height() > 0.0).ok_or(PdfError::Area(marker.area))?;
-    let Rect { x0, y0, x1, y1 } = frame(page).0.inverse().transform_rect_bbox(area);
     let mut annotation = dictionary! {
         TYPE => Object::Name(ANNOT.to_vec()),
         SUBTYPE => Object::Name(FILE_ATTACHMENT.to_vec()),
-        RECT => Object::Array([x0, y0, x1, y1].into_iter().map(Object::Real).collect()),
+        RECT => rectangle(frame(page).0.inverse().transform_rect_bbox(area)),
         P => sheet,
         FS => specification.clone(),
     };
@@ -349,9 +343,11 @@ fn untag(structure: &mut lopdf::Document, annotations: &HashSet<ObjectId>) -> Re
         .map(|(id, kid)| match resolved(structure, kid)? {
             Object::Array(items) => {
                 let kept = items.iter().map(retained).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
-                let changed = kept.len() != items.len();
-                let kids = (!kept.is_empty()).then(|| Object::Array(kept.into_iter().cloned().collect()));
-                Ok(changed.then_some((id, kids)))
+                Ok(match kept.len() {
+                    count if count == items.len() => None,
+                    0 => Some((id, None)),
+                    _ => Some((id, Some(Object::Array(kept.into_iter().cloned().collect())))),
+                })
             }
             _ => removed(kid).map(|removed| removed.then_some((id, None))),
         })
@@ -379,17 +375,10 @@ fn drop_parent_keys(structure: &mut lopdf::Document, parent_keys: &HashSet<i64>)
             Ok::<_, lopdf::Error>(trees::numbers(tree.as_dict()?.clone(), numbers))
         })
         .transpose()?;
-    replacement
-        .map(|replacement| {
-            match structure.catalog()?.get(STRUCT_TREE_ROOT)? {
-                Object::Reference(owner) => structure.get_dictionary_mut(*owner)?,
-                _ => structure.catalog_mut()?.get_mut(STRUCT_TREE_ROOT)?.as_dict_mut()?,
-            }
-            .set(PARENT_TREE, replacement);
-            Ok(())
-        })
-        .transpose()
-        .map(|_| ())
+    replacement.into_iter().try_for_each(|replacement| {
+        catalog_entry_mut(structure, STRUCT_TREE_ROOT)?.set(PARENT_TREE, replacement);
+        Ok(())
+    })
 }
 
 // --- [OBJECTS]
@@ -407,7 +396,7 @@ pub(crate) fn child_target<'held>(structure: &'held lopdf::Document, action: &'h
 }
 
 fn reachable(structure: &lopdf::Document) -> Result<impl Iterator<Item = (ObjectId, &Object)>, lopdf::Error> {
-    let ids = graph::reachable(structure, structure.trailer.iter().map(|(_, value)| value), |_, object| Ok(object.is_some()))?;
+    let ids = graph::reachable(structure, structure.trailer.as_hashmap().values(), |_, object| Ok(object.is_some()))?;
     Ok(ids.into_iter().map(move |id| (id, &structure.objects[&id])))
 }
 
@@ -418,8 +407,15 @@ fn remove_orphans(structure: &mut lopdf::Document, previous: Vec<ObjectId>) {
     });
 }
 
+fn catalog_entry_mut<'document>(structure: &'document mut lopdf::Document, key: &[u8]) -> Result<&'document mut Dictionary, lopdf::Error> {
+    match structure.catalog()?.get(key)? {
+        Object::Reference(id) => structure.get_dictionary_mut(*id),
+        _ => structure.catalog_mut()?.get_mut(key)?.as_dict_mut(),
+    }
+}
+
 fn array<'document>(structure: &'document lopdf::Document, dictionary: &'document Dictionary, key: &[u8]) -> Result<&'document [Object], lopdf::Error> {
-    Ok(entry(structure, dictionary, key)?.map(Object::as_array).transpose()?.map_or(&[], Vec::as_slice))
+    Ok(listed(structure, dictionary, key)?.unwrap_or_default())
 }
 
 fn set_array(structure: &mut lopdf::Document, owner: ObjectId, key: &[u8], entries: Vec<Object>) -> Result<(), lopdf::Error> {

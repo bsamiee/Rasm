@@ -30,12 +30,11 @@ mod routes;
 pub struct Extent(Size);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
+#[display(rename_all = "lowercase")]
 pub enum Shape {
     #[display("box")]
     Rectangle,
-    #[display("ellipse")]
     Ellipse,
-    #[display("diamond")]
     Diamond,
 }
 

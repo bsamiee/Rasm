@@ -234,7 +234,7 @@ impl<'document> TextIndex<'document> {
             .enumerate()
             .filter_map(|(index, cluster)| {
                 let source = cluster.source.as_ref()?;
-                let (start, end) = (i64::try_from(source.bytes.start).ok()?, i64::try_from(source.bytes.end).ok()?);
+                let (start, end) = (source.bytes.start.checked_cast::<i64>()?, source.bytes.end.checked_cast::<i64>()?);
                 let file = source.span.id()?;
                 (start < end).then(|| (file, GeomWithData::new([start, end], index)))
             })
@@ -246,8 +246,8 @@ impl<'document> TextIndex<'document> {
     }
 
     pub fn source(&self, file: FileId, bytes: Range<usize>) -> impl ExactSizeIterator<Item = &Cluster<'document>> {
-        let start = i64::try_from(bytes.start).unwrap_or(i64::MAX);
-        let end = i64::try_from(bytes.end).unwrap_or(i64::MAX);
+        let start = bytes.start.saturating_cast::<i64>();
+        let end = bytes.end.saturating_cast::<i64>();
         self.sources
             .get(&file)
             .filter(|_| start < end)

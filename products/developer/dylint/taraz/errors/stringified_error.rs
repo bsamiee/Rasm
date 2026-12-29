@@ -8,7 +8,7 @@ use clippy_utils::{ExprUseNode, fn_def_id, fn_def_id_with_node_args, get_expr_us
 use itertools::{Either, Itertools as _};
 use rustc_ast::{BinOp, BinOpKind, FormatArgsPiece, UnOp};
 use rustc_attr_ir::lang_items::LangItem;
-use rustc_data_structures::fx::{FxHashMap, FxHashSet};
+use rustc_data_structures::fx::FxHashMap;
 use rustc_data_structures::sso::SsoHashSet;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{Arm, Block, Body, Expr, ExprKind, HirId, LetStmt, MatchSource, Node, Pat, PatKind};
@@ -21,7 +21,7 @@ use self::uses::Uses;
 use crate::bodies::{constructed, fn_item_value, parameter};
 use crate::definitions::{associated_trait, impl_owner, path, paths};
 use crate::errors::classification::{text_source, untyped_kind};
-use crate::origins::{assertions, cargo_test_target, expanded_externally, in_test};
+use crate::origins::{assertion, cargo_test_target, expanded_externally, in_test};
 use crate::renderings::Renderings;
 use crate::report::emit;
 use crate::types::{is_error, is_text, pointee, result_parts, signature};
@@ -76,8 +76,6 @@ lint!(|tcx, shared| {
         (&["slice::join"], &[0, 1], ControlFlow::Continue(())),
         (
             &[
-                "core::option::Option::unwrap_or_default",
-                "core::option::Option::as_deref",
                 "str::split_once",
                 "str::trim_start",
                 "str::trim_end",
@@ -97,15 +95,13 @@ lint!(|tcx, shared| {
 } Pass<'tcx> {
     format_args: FormatArgsStorage = shared.format_args.clone(),
     renderings: Renderings = shared.renderings.clone(),
-    assertions: FxHashSet<DefId> = assertions(tcx),
     test_target: bool = cargo_test_target(tcx),
     calls: FxHashMap<DefId, (&'static [usize], ControlFlow<Sink>)> = calls
         .into_iter()
         .flat_map(|(listed, positions, flow)| paths(tcx, PathNS::Value, listed).into_iter().map(move |callee| (callee, (positions, flow))))
         .collect(),
-    applied: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["core::option::Option::map", "core::result::Result::map", "core::result::Result::map_err"]),
     io_error: Option<DefId> = path(tcx, PathNS::Type, "std::io::Error"),
-    uses: FxHashMap<LocalDefId, Uses<'tcx>> = FxHashMap::default(),
+    uses: FxHashMap<LocalDefId, Uses<'tcx>>,
 }; STRINGIFIED_ERROR: "errors rendered to text that is stored, returned, or compared, and values rendered to text that is compared, text adapters aside");
 
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
@@ -118,8 +114,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             (rendered, rendering): (&'tcx Expr<'tcx>, Rendering),
         ) -> Option<Sink> {
             fn asserted(cx: &LateContext<'_>, pass: &Pass<'_>, comparison: &Expr<'_>) -> bool {
-                let entered = |expr: &Expr<'_>| first_node_macro_backtrace(cx, expr).any(|call| pass.assertions.contains(&call.def_id));
-                let relaying = |expr: &Expr<'_>| macro_backtrace(expr.span).any(|call| pass.assertions.contains(&call.def_id) || call.def_id.is_diag_item(cx, sym::matches_macro));
+                let entered = |expr: &Expr<'_>| first_node_macro_backtrace(cx, expr).any(|call| assertion(cx.tcx, call.def_id));
+                let relaying = |expr: &Expr<'_>| macro_backtrace(expr.span).any(|call| assertion(cx.tcx, call.def_id) || call.def_id.is_diag_item(cx, sym::matches_macro));
                 (pass.test_target || in_test(cx.tcx, comparison.hir_id))
                     && match comparison.kind {
                         ExprKind::Tup(_) => true,
@@ -170,7 +166,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     _ if let Some(&(positions, flow)) = pass.calls.get(&callee)
                         && positions.contains(&position) =>
                         Some(flow.map_continue(|()| (call, rendering))),
-                    (1, _) if pass.applied.contains(&callee) => Some(ControlFlow::Continue((call, applied))),
+                    (0, _) if tcx.inherent_impl_of_assoc(callee).opt_impl_ty(cx).is_diag_item(cx, sym::Option) && matches!(tcx.item_name(callee), sym::unwrap_or_default | sym::as_deref) => relayed,
+                    (1, _)
+                        if matches!(tcx.inherent_impl_of_assoc(callee).opt_impl_ty(cx).opt_diag_name(cx), Some(sym::Option | sym::Result))
+                            && matches!(tcx.item_name(callee), sym::map | sym::map_err) =>
+                        Some(ControlFlow::Continue((call, applied))),
                     (0, Some(sym::iterator_collect_fn))
                         if let ty::Adt(collection, args) = produced.kind()
                             && collection.is_diag_item(cx, sym::Vec)
@@ -239,7 +239,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 (Node::Expr(Expr { kind: ExprKind::Match(scrutinee, arms, _), .. }), _) if scrutinee.hir_id == site.child_id && arms.iter().any(|arm| literal(arm.pat)) =>
                     Some(ControlFlow::Break(Sink::Compared)),
                 (Node::Expr(Expr { kind: ExprKind::Let(binding), .. }), _) if binding.init.hir_id == site.child_id && literal(binding.pat) => Some(ControlFlow::Break(Sink::Compared)),
-                (Node::Expr(Expr { kind: ExprKind::Tup(_), span, .. }), _) if macro_backtrace(*span).any(|call| pass.assertions.contains(&call.def_id)) => Some(ControlFlow::Break(Sink::Compared)),
+                (Node::Expr(Expr { kind: ExprKind::Tup(_), span, .. }), _) if macro_backtrace(*span).any(|call| assertion(cx.tcx, call.def_id)) => Some(ControlFlow::Break(Sink::Compared)),
                 (Node::Expr(Expr { kind: ExprKind::Array(_) | ExprKind::Tup(_), .. }), _) => Some(ControlFlow::Break(Sink::Stored)),
                 (Node::Expr(parent), ExprUseNode::Callee) => {
                     let called = match (rendering, typeck.expr_ty(rendered).peel_refs().kind()) {

@@ -69,7 +69,6 @@ private struct BadgeSurface<Content: View>: View {
     @ContentBuilder let content: () -> Content
 
     @Environment(\.theme) private var theme
-    @Environment(\.theme.badge) private var badgeMetrics
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.controlSize) private var controlSize
     @Environment(\.pixelLength) private var pixelLength
@@ -78,7 +77,7 @@ private struct BadgeSurface<Content: View>: View {
 
     var body: some View {
         let shape = Capsule()
-        let (colors, fonts, spacing) = (theme.colors, theme.typography, theme.spacing)
+        let (colors, fonts, spacing, badgeMetrics) = (theme.colors, theme.typography, theme.spacing, theme.badge)
         let color = tint ?? colors[tone]
         let preferred = tint ?? colors[tone == .secondary ? .primary : tone]
         let (symbol, wash, _) = tone.status

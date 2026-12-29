@@ -54,18 +54,14 @@ struct TransientPool: ~Copyable, Sendable {
     }
 
     mutating func buffer(length: Int, label: String?) throws(RenderingError) -> any MTLBuffer {
-        let limit = device.maxBufferLength
-        try RenderingError.require(length > 0 && length <= limit, .capacity(length, limit: limit))
-        let rounded = min(max(length, 256).nextPowerOfTwo, limit)
-        let buffer = try buffers.lend(rounded) { [device] () throws(RenderingError) in try device.buffer(of: UInt8.self, count: rounded) }
+        let buffer = try buffers.lend(length: length, on: device, options: .storageModePrivate)
         buffer.label = label
         return buffer
     }
 
     mutating func buffer(copying bytes: [UInt8]) throws(RenderingError) -> any MTLBuffer {
-        let length = max(bytes.count, 256).nextPowerOfTwo
-        let buffer = try uploads.lend(length) { [device] () throws(RenderingError) in try device.buffer(of: UInt8.self, count: length, options: .storageModeShared) }
-        bytes.withUnsafeBytes { source in unsafe UnsafeMutableRawBufferPointer(start: buffer.contents(), count: length).copyMemory(from: source) }
+        let buffer = try uploads.lend(length: max(bytes.count, 1), on: device, options: .storageModeShared)
+        bytes.withUnsafeBytes { source in unsafe UnsafeMutableRawBufferPointer(start: buffer.contents(), count: source.count).copyMemory(from: source) }
         return buffer
     }
 
@@ -171,5 +167,14 @@ final class TransientLease: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FramePool where Key == Int, Element == any MTLBuffer {
+    fileprivate mutating func lend(length: Int, on device: any MTLDevice, options: MTLResourceOptions) throws(RenderingError) -> Element {
+        let limit = device.maxBufferLength
+        try RenderingError.require(length > 0 && length <= limit, .capacity(length, limit: limit))
+        let rounded = min(max(length, 256).nextPowerOfTwo, limit)
+        return try lend(rounded) { () throws(RenderingError) in try device.buffer(of: UInt8.self, count: rounded, options: options) }
+    }
+}
 
 extension Int { var nextPowerOfTwo: Self { 1 << (Self.bitWidth - (self - 1).leadingZeroBitCount) } }

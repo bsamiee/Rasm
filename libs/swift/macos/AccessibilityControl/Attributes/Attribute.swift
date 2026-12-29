@@ -421,12 +421,12 @@ extension Element {
         public let actionNames: Result<[NSAccessibility.Action], AccessibilityError>?
 
         fileprivate init(_ requested: Set<Kind>, on raw: AXUIElement, file: StaticString, line: UInt) {
-            func discover<Value>(_ kind: Kind, _ read: () throws(AccessibilityError) -> Value) -> Result<Value, AccessibilityError>? {
-                requested.firstIndex(of: kind).map { _ in Result(catching: read).mapError { $0.located(file: file, line: line) } }
+            func discover<Value>(_ kind: Kind, _ read: (ContinuousClock.Instant?) throws(AccessibilityError) -> Value) -> Result<Value, AccessibilityError>? {
+                requested.contains(kind) ? Result { () throws(AccessibilityError) in try read(ProcessRequests.deadline) }.mapError { $0.located(file: file, line: line) } : nil
             }
-            attributeNames = discover(.attributes) { () throws(AccessibilityError) in try raw.attributeNames(until: ProcessRequests.deadline) }
-            parameterizedAttributeNames = discover(.parameterizedAttributes, raw.parameterizedAttributes)
-            actionNames = discover(.actions, raw.actions)
+            attributeNames = discover(.attributes, raw.attributeNames(until:))
+            parameterizedAttributeNames = discover(.parameterizedAttributes, raw.parameterizedAttributes(until:))
+            actionNames = discover(.actions, raw.actions(until:))
         }
 
         public var attributes: [NSAccessibility.Attribute] { attributeNames?[case: \.success] ?? [] }
@@ -513,11 +513,12 @@ extension Element {
     ) async throws(AccessibilityError) -> [(name: NSAccessibility.Attribute, observation: Result<AttributeValue<Element>, AccessibilityError>)] {
         try await reading(priority: priority, timeout: timeout, file: file, line: line) { raw throws(AccessibilityError) in
             let reply = try raw.attributes(names, recovery: AttributeRecovery(retryingOmissions: retryingOmissions), until: ProcessRequests.deadline).answered()
-            return reply.ordered.map { name, _ in
-                let result = Result { () throws(AccessibilityError) -> AttributeValue<Element> in
-                    let value = try reply.requiredValue(name)
-                    return try client.bind(value)
-                }
+            return reply.ordered.map { name, observation in
+                let result: Result<AttributeValue<Element>, AccessibilityError> =
+                    switch reply.slotErrors[name] {
+                    case let error?: .failure(error)
+                    case nil: Result { () throws(AccessibilityError) in try client.bind(observation.requiredValue(process: reply.process)) }
+                    }
                 return (name, result.mapError { $0.located(file: file, line: line) })
             }
         }

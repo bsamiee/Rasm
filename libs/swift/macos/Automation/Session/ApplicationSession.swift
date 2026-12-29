@@ -12,6 +12,7 @@ internal import Dispatch
 internal import Encoding
 public import Foundation
 internal import IdentifiedCollections
+internal import MemberwiseInit
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
@@ -38,7 +39,7 @@ let movingNotifications: Set<NSAccessibility.Notification> = [.windowMoved, .win
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SessionPolicy: Sendable {
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct SessionPolicy: Sendable {
     public enum AccessibilityScope: Sendable {
         case attachedApplications
         case allApplications
@@ -60,11 +61,9 @@ public struct SessionPolicy: Sendable {
     public var observationRest = 4.0
     public var webContentDelay: Duration = .milliseconds(2500)
     public var crashReportBackoff: [Duration] = InstanceState.defaultReportBackoff
-    public var recognition = Recognition.Policy.standard
+    public var recognition: Recognition.Policy = .standard
     public var stateDirectory: URL?
-    public var dictionaries = ScriptingDictionaries.shared
-
-    public init() {}
+    public var dictionaries: ScriptingDictionaries = .shared
 }
 
 public actor ApplicationSession {
@@ -76,10 +75,10 @@ public actor ApplicationSession {
             switch self {
             case .passive: passiveSessionNotifications
             case .active:
-                [
-                    .windowCreated, .drawerCreated, .sheetCreated, .uiElementDestroyed, .layoutChanged, .layoutComplete, .loadComplete, .rowCountChanged, .rowExpanded, .rowCollapsed,
-                    .selectedChildrenChanged, .focusedTabChanged, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved
-                ]
+                passiveSessionNotifications.union([
+                    .uiElementDestroyed, .layoutChanged, .layoutComplete, .loadComplete, .rowCountChanged, .rowExpanded, .rowCollapsed, .selectedChildrenChanged, .focusedTabChanged,
+                    .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved
+                ])
             }
         }
     }
@@ -263,7 +262,6 @@ public actor ApplicationSession {
     let referenceScope = UUID()
     nonisolated let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant
-    nonisolated let dictionaries: ScriptingDictionaries
     public nonisolated let build: String?
     public internal(set) var language: Locale.Language
     nonisolated let applicationRoot: Element
@@ -310,10 +308,8 @@ public actor ApplicationSession {
     var isPrompting: Bool { state.running?.prompting == true || open.values.contains(where: \.prompting) }
     var openCommandDocuments: OrderedSet<URL> = []
 
-    init(
-        _ instance: RunningApplication, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries
-    ) throws(AccessibilityError) {
-        (self.instance, self.connection, self.policy, self.foregroundGrant, self.dictionaries) = (instance, connection, policy, foregroundGrant, dictionaries)
+    init(_ instance: RunningApplication, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant) throws(AccessibilityError) {
+        (self.instance, self.connection, self.policy, self.foregroundGrant) = (instance, connection, policy, foregroundGrant)
         let bundle: Bundle? = instance.bundleURL.flatMap(Bundle.init(url:))
         let preferred: [String]? = bundle?.bundleIdentifier.flatMap { identifier in CFPreferencesCopyAppValue("AppleLanguages" as CFString, identifier as CFString) as? [String] }
         let localization: String? = bundle.flatMap { bundle in Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: preferred).first ?? bundle.developmentLocalization }
@@ -338,14 +334,7 @@ public actor ApplicationSession {
 
     // --- [EVENTS]
 
-    func messages() -> AsyncStream<Message> {
-        let initial: [Message] =
-            switch closed {
-            case true: [.state(state)]
-            case false: replay
-            }
-        return live.stream(initial: initial)
-    }
+    func messages() -> AsyncStream<Message> { live.stream(initial: closed ? [.state(state)] : replay) }
 
     private var replay: [Message] {
         let replayed: [Message?] = [

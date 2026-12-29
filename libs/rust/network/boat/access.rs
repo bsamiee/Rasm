@@ -5,9 +5,9 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use fs_err::File;
+use http::Method;
 use jiff::Timestamp;
 use rasm_files::{Publication, write_atomic};
-use reqwest::Method;
 use reqwest::blocking::{Body, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::json;

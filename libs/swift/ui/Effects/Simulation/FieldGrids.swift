@@ -35,10 +35,9 @@ internal import Synchronization
         let target: any MTLTexture
         var turn = 0
 
-        func used(at turn: Int) -> Self {
-            var copy = self
-            copy.turn = turn
-            return copy
+        consuming func used(at turn: Int) -> Self {
+            self.turn = turn
+            return self
         }
     }
 
@@ -53,21 +52,21 @@ internal import Synchronization
         private var isRunning = false
 
         mutating func asking(for reading: FieldReading, in frame: EffectFrame) -> (grid: Grid, failure: RenderingError?, starts: Bool) {
-            let alike: [Solved] = solved.compactMap { other, held in reading.isAlike(other) ? held : nil }
-            let shown = solved[reading] ?? alike.max { left, right in left.turn < right.turn }
-            let answered: [Moment?] = [solved[reading]?.moment, refused?.moments[reading]]
-            let isAnswered = answered.contains(Moment(frame, of: reading))
+            let exact = solved[reading]
+            let shown = exact ?? solved.lazy.filter { other, _ in reading.isAlike(other) }.max { left, right in left.value.turn < right.value.turn }?.value
+            let moment = Moment(frame, of: reading)
+            let isAnswered = exact?.moment == moment || refused?.moments[reading] == moment
             wanted[reading] = isAnswered ? nil : frame
             solved[reading]?.turn = turn
             let starts = !isRunning && !wanted.isEmpty
-            isRunning = isRunning || starts
+            isRunning = isRunning || !wanted.isEmpty
             return (shown?.grid ?? .blank, refused?.error, starts)
         }
 
         mutating func next() -> [FieldReading: EffectFrame]? {
             turn += 1
             isRunning = !wanted.isEmpty
-            return wanted.isEmpty ? nil : exchange(&wanted, with: [:])
+            return isRunning ? exchange(&wanted, with: [:]) : nil
         }
 
         mutating func session(on ring: FrameRing) -> ComputeEffectSession {

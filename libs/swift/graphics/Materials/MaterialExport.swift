@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
 public import Foundation
@@ -44,10 +45,10 @@ extension MaterialBake {
     @concurrent public func write(to url: URL, on shape: MaterialShape? = .sheet(), progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
         let kind = url.pathExtension.lowercased()
         let found = try await findings()
-        let vertices = try shape.map { shape throws(RenderingError) in try ShapeVertices(shape, over: domain) }
+        func vertices() throws(RenderingError) -> ShapeVertices? { try shape.map { shape throws(RenderingError) in try ShapeVertices(shape, over: domain) } }
         switch MaterialFormat.allCases.first(where: { format in format.extensions.contains(kind) }) {
-        case .gltf?: return try await writeGltf(to: url, on: vertices, from: found, progress: progress)
-        case .usd?: return try await writeUsd(to: url, on: vertices, from: found, progress: progress)
+        case .gltf?: return try await writeGltf(to: url, on: vertices(), from: found, progress: progress)
+        case .usd?: return try await writeUsd(to: url, on: vertices(), from: found, progress: progress)
         case .materialX?: return try await writeMaterialX(to: url, from: found, progress: progress)
         case .properties?: return try await writeProperties(to: url, from: found, progress: progress)
         case nil:
@@ -59,16 +60,16 @@ extension MaterialBake {
     @concurrent public func write(_ profile: TextureProfile, to folder: URL, named stem: String, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
         let found = try await findings()
         let surface = TextureProfile.Surface(profile, of: found)
-        let constants = found.fields(over: domain, white: surface.white) { property in surface.isStated(property, in: library) }
+        let constants = try found.fields(over: domain, white: surface.white, where: surface.isStated)
         let endless = try await bounds(of: Set(profile.properties.flatMap(surface.sources).filter(found.isEndless)))
-        let pictures = profile.files.map { file -> (file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>) in
+        let pictures = try profile.files.map { file throws(RenderingError) -> (file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>) in
             let ranges = file.packing.enumerated().map { place, lane -> ClosedRange<Float> in
                 let known: ClosedRange<Float>? = found.limits(of: lane, isColor: file.isColor && place < 3)
                 let reached: [ClosedRange<Float>] =
                     known.map { known in [known] } ?? surface.sources(of: lane.property).map { source in endless[source]?.range(lane.index) ?? found.range(source, lane: lane.index) }
                 return (reached.map(\.lowerBound).min() ?? 0)...(reached.map(\.upperBound).max() ?? 0)
             }
-            return (file: file.stored(as: "\(stem)_\(file.suffix).png", in: ranges, stating: constants + found.fields(of: file, in: ranges)), read: file.reading)
+            return (file: file.stored(as: "\(stem)_\(file.suffix).png", in: ranges, stating: constants + (try found.fields(of: file, in: ranges))), read: file.reading)
         }
         let rows = profile.files.flatMap(\.lanes).reduce(Self.read) { rows, lane in rows | UInt64(1) << UInt64(lane.address / SIMD4<Float>.scalarCount) }
         return try await deliver(to: folder) { staging async throws(RenderingError) in
@@ -82,9 +83,9 @@ extension MaterialBake {
         let properties = varying.isEmpty ? [.base] : varying
         let channels = properties.compactMap { property in library.properties[property] }
         let layers = channels.map { channel in OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes))) }
-        let described = try RenderingError.bridging(as: RenderingError.unwritten) { try JSONEncoder().encode(channels.map(MaterialFindings.Description.init)) }
-        let stated: [(String, String)] =
-            [("colorInteropID", "data"), ("material:properties", String(decoding: described, as: UTF8.self))] + found.fields(over: domain, white: nil) { property in !properties.contains(property) }
+        let described = try MaterialFindings.json(channels)
+        let constants = try found.fields(over: domain, white: nil) { property in !properties.contains(property) }
+        let stated = [("colorInteropID", "data"), ("material:properties", described)] + constants
         let file = OpenEXR(width: domain.width, height: domain.height, layers: layers, attributes: OrderedDictionary(uniqueKeysWithValues: stated))
         try await file.write(to: url, linesAtOnce: linesAtOnce) { lines async throws(RenderingError) in
             let band = try await band(lines, of: properties)
@@ -116,7 +117,7 @@ extension MaterialBake {
             let (bodies, metals, weights) = (values(.base), values(.conductor), values(.conductor_weight))
             func isMixed(_ texel: Int) -> Bool {
                 let apart: SIMD4<Float> = bodies[texel] * bodies[texel].w - metals[texel] * weights[texel].x
-                return isPart(metals[texel]) && max(abs(apart.x), abs(apart.y), abs(apart.z)) > 1 / 255
+                return isPart(metals[texel]) && max(abs(apart.x), abs(apart.y), abs(apart.z)) > 1 / Float(UInt8.max)
             }
             let tests: [MaterialDelivery.Condition: () -> Bool] = [
                 .mixed: { metals.indices.contains(where: isMixed) }, .partClear: { values(.transmission).contains(where: isPart) }, .partScattering: { values(.subsurface).contains(where: isPart) },
@@ -133,8 +134,7 @@ extension MaterialBake {
     ) async throws(RenderingError) { try await bands(over: 0..<domain.height, progress: progress) { lines async throws(RenderingError) in try await body(try await band(lines, of: properties)) } }
 
     func bands(over height: Range<Int>, progress: (@Sendable (Double) async -> Void)?, _ body: (Range<Int>) async throws(RenderingError) -> Void) async throws(RenderingError) {
-        try await stride(from: height.lowerBound, to: height.upperBound, by: linesAtOnce).async.forEach { start async throws(RenderingError) in
-            let lines = start..<min(height.upperBound, start + linesAtOnce)
+        try await height.chunks(ofCount: linesAtOnce).async.forEach { lines async throws(RenderingError) in
             try await body(lines)
             await progress?(Double(lines.upperBound) / Double(height.upperBound))
         }
@@ -170,14 +170,12 @@ extension MTLTexture {
 // --- [FIELDS]
 
 extension MaterialFindings {
-    fileprivate struct Description: Encodable {
-        let name: String
-        let exchange: String
-        let meaning: String
-        let code: String
-        let lanes: Int
-
-        init(_ channel: MaterialLibrary.Channel) { (name, exchange, meaning, code, lanes) = (channel.name, channel.exchange, channel.meaning, channel.code, channel.lanes) }
+    static func json(_ value: some Encodable) throws(RenderingError) -> String {
+        try RenderingError.bridging(as: RenderingError.unwritten) {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            return String(decoding: try encoder.encode(value), as: UTF8.self)
+        }
     }
 
     func limits(of lane: TextureProfile.Lane, isColor: Bool) -> ClosedRange<Float>? {
@@ -192,29 +190,29 @@ extension MaterialFindings {
         }
     }
 
-    func fields(over domain: MaterialProgram.Domain, white: Float?, where isStated: (material_property) -> Bool = { _ in true }) -> [(String, String)] {
-        let stated = stored.filter { channel in isStated(channel.property) }.map { channel in (channel: channel, lanes: (0..<channel.lanes).map { lane in constant(channel.property, lane: lane) }) }
-        let whole = stated.filter { row in !row.lanes.contains(nil) }.map { row in "\"\(row.channel.exchange)\":[\(row.lanes.compactMap(\.self).map(\.json).joined(separator: ","))]" }
-        let parts = stated.filter { row in row.lanes.contains(nil) }.flatMap { row in
-            row.lanes.enumerated().compactMap { lane, value in value.map { value in "\"\(row.channel.exchange).\(lane)\":\(value.json)" } }
+    func fields(over domain: MaterialProgram.Domain, white: Float?, where isStated: (material_property) -> Bool) throws(RenderingError) -> [(String, String)] {
+        let stated = stored.filter { channel in isStated(channel.property) }.map { channel in
+            (name: channel.exchange, lanes: (0..<channel.lanes).map { lane in constant(channel.property, lane: lane)?.finiteValue })
         }
+        let whole = stated.filter { row in !row.lanes.contains(nil) }.map { row in (row.name, row.lanes.compactMap(\.self)) }
+        let parts = stated.filter { row in row.lanes.contains(nil) }.flatMap { row in row.lanes.enumerated().compactMap { lane, value in value.map { value in ("\(row.name).\(lane)", value) } } }
         let texel = domain.placement.texel
         let rows: [(String, String?)] = [
-            ("material:texel", "{\(whole.joined(separator: ","))}"), ("material:components", parts.isEmpty ? nil : "{\(parts.joined(separator: ","))}"),
+            ("material:texel", try Self.json(Dictionary(whole) { _, last in last })), ("material:components", parts.isEmpty ? nil : try Self.json(Dictionary(parts) { _, last in last })),
             ("material:texel-meters", texel > 0 ? "\(Double(texel))" : nil), ("material:uaddressmode", domain.across.names.address), ("material:vaddressmode", domain.down.names.address),
-            ("material:texcoord", domain.positions == nil ? nil : ""), ("material:emission_luminance", white.map(\.json))
+            ("material:texcoord", domain.positions == nil ? nil : ""), ("material:emission_luminance", white.map { value in "\(value.finiteValue)" })
         ]
         return rows.compactMap { name, text in text.map { text in (name, text) } }
     }
 
-    fileprivate func fields(of file: TextureProfile.File, in ranges: [ClosedRange<Float>]) -> [(String, String)] {
+    fileprivate func fields(of file: TextureProfile.File, in ranges: [ClosedRange<Float>]) throws(RenderingError) -> [(String, String)] {
         let names = file.lanes.map { lane in "\(library.properties[lane.property]?.exchange ?? "").\(lane.index)" }
-        let addresses = zip(file.lanes, names).map { lane, name in "\"\(lane.isInverted ? "-" : "")\(name)\"" }.joined(separator: ",")
-        let texture = "{\"suffix\":\"\(file.suffix)\",\"channels\":[\(addresses)],\"color\":\(file.isColor),\"depth\":\"\(file.depth.rawValue)\"}"
-        return [("material:texture", texture)] + zip(names, ranges).map { name, range in ("material:\(name)", "[\(range.lowerBound), \(range.upperBound)]") }
+        let addresses = zip(file.lanes, names).map { lane, name in lane.isInverted ? "-\(name)" : name }
+        let texture = TextureProfile.Row(suffix: file.suffix, channels: addresses, color: file.isColor, depth: file.depth)
+        return [("material:texture", try Self.json(texture))] + zip(names, ranges).map { name, range in ("material:\(name)", "[\(range.lowerBound), \(range.upperBound)]") }
     }
 }
 
-extension Float { fileprivate var json: String { isFinite ? "\(self)" : "\(sign == .minus ? -Float.greatestFiniteMagnitude : .greatestFiniteMagnitude)" } }
+extension Float { fileprivate var finiteValue: Self { isFinite ? self : (sign == .minus ? -.greatestFiniteMagnitude : .greatestFiniteMagnitude) } }
 
 extension URL { var stem: String { deletingPathExtension().lastPathComponent } }

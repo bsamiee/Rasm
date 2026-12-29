@@ -89,6 +89,11 @@ pub(crate) fn occupied_bounds(frame: &Frame) -> Rect {
     ink_bounds(frame).map_or(allocated, |ink| union(allocated, ink))
 }
 
+pub(crate) fn occupied(frame: Frame) -> Frame {
+    let bounds = occupied_bounds(&frame);
+    enclose(frame, bounds)
+}
+
 pub(crate) fn enclose(frame: Frame, bounds: Rect) -> Frame {
     let offset = -bounds.min;
     match bounds.size() {

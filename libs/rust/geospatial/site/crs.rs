@@ -6,7 +6,6 @@ use geo_types::{Rect, coord};
 use proj::wkt::WktVersion;
 use proj::{Area, Identifier, Proj, ProjCreateError, ProjError};
 use serde::{Deserialize, Serialize};
-use serde_core::{Deserializer, de};
 
 use crate::location::half_turn;
 use crate::{Position, SiteError};
@@ -45,8 +44,9 @@ pub struct Context<'path> {
     pub search_path: Option<&'path Path>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display, derive_more::AsRef, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display, derive_more::AsRef, Serialize, Deserialize)]
 #[as_ref(str)]
+#[serde(try_from = "Cow<'static, str>")]
 pub struct Crs(Cow<'static, str>);
 
 impl Crs {
@@ -61,7 +61,7 @@ impl Crs {
             (72.0.., 9.0..21.0) => 33,
             (72.0.., 21.0..33.0) => 35,
             (72.0.., 33.0..42.0) => 37,
-            _ => (east.floor() + 180.0).rem_euclid(360.0).div_euclid(6.0).to_int_saturating::<u32>() + 1,
+            _ => (east.floor() + half_turn()).rem_euclid(2.0 * half_turn()).div_euclid(6.0).to_int_saturating::<u32>() + 1,
         };
         let code = match north {
             84.0.. => 32_661,
@@ -112,13 +112,6 @@ impl TryFrom<Cow<'static, str>> for Crs {
         };
         let canonical = proj.identifiers().map_err(crs.failed())?.into_iter().try_find(exact)?;
         Ok(canonical.map_or(crs, |identifier| Self(Cow::Owned(identifier.to_string()))))
-    }
-}
-
-impl<'de> Deserialize<'de> for Crs {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where D: Deserializer<'de> {
-        Self::try_from(Cow::deserialize(deserializer)?).map_err(de::Error::custom)
     }
 }
 

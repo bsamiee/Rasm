@@ -15,7 +15,7 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-thiserror = { workspace = true }
+thiserror.workspace = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

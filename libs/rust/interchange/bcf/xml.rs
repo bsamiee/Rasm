@@ -516,13 +516,7 @@ impl<'xml> Writer<'xml> {
 // --- [RECORDS]
 
 pub(crate) fn sides<L, R>(reader: &Reader<'_>, left_found: Validated<Option<L>, BcfError>, right_found: Validated<Option<R>, BcfError>, element: &str) -> Validated<EitherOrBoth<L, R>, BcfError> {
-    match left_found.map2(right_found, |left, right| (left, right)) {
-        Validated::Good((Some(left), Some(right))) => Validated::Good(EitherOrBoth::Both(left, right)),
-        Validated::Good((Some(left), None)) => Validated::Good(EitherOrBoth::Left(left)),
-        Validated::Good((None, Some(right))) => Validated::Good(EitherOrBoth::Right(right)),
-        Validated::Good((None, None)) => Validated::fail(reader.refused(element, None)),
-        Validated::Fail(failures) => Validated::Fail(failures),
-    }
+    left_found.map2(right_found, |left, right| left.into_iter().zip_longest(right).next()).and_then(|pair| Validated::from(pair.ok_or_else(|| reader.refused(element, None))))
 }
 
 pub(crate) fn unique<K, V>(entry: &str, entries: impl Iterator<Item = Validated<(TypedUuid<K>, V), BcfError>>) -> Validated<IndexMap<TypedUuid<K>, V>, BcfError>

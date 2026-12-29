@@ -260,15 +260,14 @@ where M: Copy {
     let segments = segments.into_iter().filter_map(|(segment, value)| paths::tangents(&segment).map(|tangents| (segment, tangents, value))).collect::<Vec<_>>();
     let vertex = |point: Point| [point.x, point.y];
     let tree = RTree::bulk_load(
-        segments.iter().enumerate().flat_map(|(index, &(segment, ..))| [GeomWithData::new(vertex(segment.start()), (index, 0)), GeomWithData::new(vertex(segment.end()), (index, 1))]).collect(),
+        segments.iter().enumerate().flat_map(|(index, &(segment, ..))| [GeomWithData::new(vertex(segment.start()), (index, false)), GeomWithData::new(vertex(segment.end()), (index, true))]).collect(),
     );
     let reach = tolerance.get().powi(2);
 
     let free = vec![Cell::new(true); segments.len()];
-    let oriented = |(index, direction): (usize, usize)| {
-        let (segment, (start, end), value) = segments[index];
-        let (incoming, outgoing) = [(start, end), (-end, -start)][direction];
-        ([segment, segment.reverse()][direction], incoming, outgoing, value)
+    let oriented = |(index, reversed): (usize, bool)| match segments[index] {
+        (segment, (start, end), value) if reversed => (segment.reverse(), -end, -start, value),
+        (segment, (start, end), value) => (segment, start, end, value),
     };
     let next = |link| {
         let (segment, _, incoming, _) = oriented(link);
@@ -284,9 +283,9 @@ where M: Copy {
     (0..segments.len())
         .filter(|&seed| free[seed].replace(false))
         .map(|seed| {
-            let first = (seed, 0);
+            let first = (seed, false);
             let forward = iter::successors(Some(first), |&link| next(link)).map(oriented).collect::<Vec<_>>();
-            let backward = iter::successors(next((seed, 1)), |&link| next(link)).map(oriented).collect::<Vec<_>>();
+            let backward = iter::successors(next((seed, true)), |&link| next(link)).map(oriented).collect::<Vec<_>>();
             let origin = backward.last().map_or_else(|| oriented(first).0.start(), |(segment, ..)| segment.end());
             let closed = backward.len() + forward.len() > 1 && forward.last().is_some_and(|(segment, ..)| segment.end().distance(origin) <= tolerance.get());
             let run = backward.iter().rev().map(|&(segment, _, _, value)| (segment.reverse(), value)).chain(forward.iter().map(|&(segment, _, _, value)| (segment, value)));

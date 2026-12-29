@@ -10,10 +10,10 @@ use parry3d_f64::shape::SharedShape;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_proximity::cloud::{Cloud, Neighborhood};
+use rasm_proximity::cloud::{Cloud, Decomposition, Neighborhood};
 use rasm_proximity::contacts::{Interference, clashes};
 use rasm_proximity::projections::{Projection, containing, project};
-use rasm_proximity::registration::{Icp, Metric, Target, register};
+use rasm_proximity::registration::{Icp, Target, register};
 use rasm_proximity::{Assembly, rays};
 use rasm_stats::OpenUnitInterval;
 use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
@@ -102,6 +102,7 @@ struct Alignment {
     cloud: Cloud,
     source: Vec<Point3<f64>>,
     truth: Isometry3<f64>,
+    fit: Fit,
     icp: Icp,
 }
 
@@ -350,7 +351,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let (points, tilt) = scan(scanned, &mut ChaCha8Rng::seed_from_u64(SEED));
             Orientation { cloud: cloud(&points), points, viewpoint: tilt * Point3::new(0.0, 0.0, 10.0), normal: tilt * Vector3::z_axis() }
         },
-        |input| input.cloud.normals(&input.points, Neighborhood::Nearest { max_qty: NEIGHBORS }, Some(input.viewpoint)),
+        |input| input.cloud.normals(&input.points, Neighborhood::Nearest { max_qty: NEIGHBORS }, Decomposition { .. }, Some(input.viewpoint)),
         |input, output| {
             let found = output.as_ref().or_refuse("normal query refused")?;
             Refused::equal(found.len(), input.points.len(), "one normal per query")?;
@@ -376,20 +377,17 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 cloud: cloud(&source.iter().map(|point| truth * point).collect_vec()),
                 source,
                 truth,
-                icp: Icp {
-                    iterations: const { NonZero::new(50).unwrap() },
-                    tolerance: must(OpenUnitInterval::try_new(1.0e-10)),
-                    metric: match fit {
-                        Fit::Point => Metric::Point,
-                        Fit::Plane => Metric::Plane(Neighborhood::Nearest { max_qty: NEIGHBORS }),
-                    },
-                    ..
-                },
+                fit,
+                icp: Icp { iterations: const { NonZero::new(50).unwrap() }, tolerance: must(OpenUnitInterval::try_new(1.0e-10)), .. },
             }
         },
         |input| {
             let source = NESlice::try_from_slice(&input.source)?;
-            Some(register(Target::Cloud(&input.cloud), source, Isometry3::identity(), input.icp).try_fold(None, |_, step| step.map(Some)))
+            let target = match input.fit {
+                Fit::Point => Target::Cloud(&input.cloud),
+                Fit::Plane => Target::CloudPlanes(&input.cloud, Neighborhood::Nearest { max_qty: NEIGHBORS }),
+            };
+            Some(register(target, source, Isometry3::identity(), input.icp).try_fold(None, |_, step| step.map(Some)))
         },
         |input, output| {
             let registration =

@@ -39,9 +39,14 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
 
     public func outcome() async -> Result<Success, Failure>? {
         switch (Task.isCancelled, state.withLock(\.outcome)) {
-        case (true, _): nil
-        case (false, let outcome?): outcome
-        case (false, nil): await firstAnswer()
+        case (true, _): return nil
+        case (false, let outcome?): return outcome
+        case (false, nil):
+            let (answers, answer) = AsyncStream<Result<Success, Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+            let id = notify { outcome in answer.yield(outcome) }
+            defer { state.withLock { held in held.waiters[id] = nil } }
+            let outcome = await answers.first { _ in true }
+            return Task.isCancelled ? nil : outcome
         }
     }
 
@@ -66,25 +71,20 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
         }
     }
 
-    private func firstAnswer() async -> Result<Success, Failure>? {
-        let (answers, answer) = AsyncStream<Result<Success, Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
-        let id = notify { outcome in answer.yield(outcome) }
-        defer { state.withLock { held in held.waiters[id] = nil } }
-        let outcome = await answers.first { _ in true }
-        return Task.isCancelled ? nil : outcome
-    }
-
     @discardableResult private func notify(_ waiter: @escaping @Sendable (Result<Success, Failure>) -> Void) -> UInt64 {
-        let (id, deliver) = state.withLock { held -> (UInt64, (@Sendable () -> Void)?) in
+        let (id, outcome) = state.withLock { held -> (UInt64, Result<Success, Failure>?) in
             defer { held.nextID += 1 }
             switch held.outcome {
-            case let outcome?: return (held.nextID, { waiter(outcome) })
+            case let outcome?: return (held.nextID, outcome)
             case nil:
                 held.waiters[held.nextID] = waiter
                 return (held.nextID, nil)
             }
         }
-        deliver?()
+        switch outcome {
+        case let outcome?: waiter(outcome)
+        case nil: ()
+        }
         return id
     }
 }

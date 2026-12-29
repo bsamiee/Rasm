@@ -84,15 +84,11 @@ fn embed_media_type(structure: &mut lopdf::Document, source: &Dictionary) -> Res
     let embedded = nested(structure, source, &[EF])?
         .into_iter()
         .flat_map(Dictionary::iter)
-        .map(|(_, object)| structure.dereference(object))
-        .filter_map(|result| {
-            result
-                .map(|(id, object)| match object {
-                    Object::Stream(stream) if !stream.dict.has(SUBTYPE) => id,
-                    _ => None,
-                })
-                .transpose()
+        .map(|(_, object)| {
+            let (id, object) = structure.dereference(object)?;
+            Ok::<_, lopdf::Error>(id.filter(|_| matches!(object, Object::Stream(stream) if !stream.dict.has(SUBTYPE))))
         })
+        .filter_map(Result::transpose)
         .collect::<Result<BTreeSet<_>, _>>()?;
     embedded.into_iter().try_for_each(|id| {
         structure.get_object_mut(id)?.as_stream_mut()?.dict.set(SUBTYPE, Object::Name(BINARY_MEDIA_TYPE.to_vec()));

@@ -145,7 +145,7 @@ extension Contrast {
                 let share = (3 - 5.0.squareRoot()) / 2
                 let reach = share * (bounds.1 - bounds.0)
                 let initial = (start: bounds.0, near: probe(bounds.0 + reach), far: probe(bounds.1 - reach), end: bounds.1)
-                let narrowed = (0..<24).reduce(initial) { held, _ in
+                let narrowed = (0...Float.significandBitCount).reduce(initial) { held, _ in
                     held.near.margin < held.far.margin
                         ? (held.near.point, held.far, probe(held.end - share * (held.end - held.near.point)), held.end)
                         : (held.start, probe(held.start + share * (held.far.point - held.start)), held.near, held.far.point)
@@ -169,10 +169,11 @@ extension Contrast {
                 let ordered = (samples + peaks).sorted(by: isNearer)
                 let bracket = ordered.adjacentPairs().first { _, far in far.margin >= 1 }
                 return bracket.map { failed, passed in
-                    (0..<24).reduce((failed: failed, passed: passed)) { bracket, _ in
-                        let middle = probe((bracket.failed.point + bracket.passed.point) / 2)
-                        return middle.margin >= 1 ? (bracket.failed, middle) : (middle, bracket.passed)
-                    }.passed
+                    firstAccepted(from: failed.point, to: passed.point) { point in
+                        point == failed.point ? failed : point == passed.point ? passed : probe(point)
+                    } where: { sample in
+                        sample.margin >= 1
+                    } ?? passed
                 } ?? ordered.max { lhs, rhs in lhs.margin < rhs.margin } ?? initial
             }
 

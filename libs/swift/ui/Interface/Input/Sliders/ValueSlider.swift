@@ -23,6 +23,7 @@ public import SwiftUI
     }
 
     public var layout: Layout = .stacked
+    public var hoverDwell: HoverDwell = .tooltip
     public var thumb: Thumb = .stepped
     public var grab: Grab = .track
     public var feedback: AdjustmentFeedback = .ends
@@ -115,7 +116,7 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
                     ForEach(isSwapped ? [Part.fields, .track] : [.title, .track, .fields], id: \.self) { part in
                         switch part {
                         case .title: name
-                        case .track: track.onHoverIntent(dwell: HoverDwell(enterDelay: .milliseconds(500), exitDelay: .milliseconds(250))) { isHovered = $0 }
+                        case .track: track.onHoverIntent(dwell: theme.slider.hoverDwell) { isHovered = $0 }
                         case .fields: fields
                         }
                     }
@@ -167,25 +168,21 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     }
 
     private func systemSlider(_ part: AdjustableAxis) -> some View {
-        Slider(value: Binding(get: { thumb ?? scale.clamp(values.x) }, set: move), in: scale.range, neutralValue: scale.neutral, enabledBounds: part.admitted.range) {
+        let position = Binding(get: { thumb ?? scale.clamp(values.x) }) { @MainActor value, transaction in
+            thumb = theme.slider.thumb == .continuous && $values.isActive ? value : nil
+            withTransaction(transaction) { $values.set(SIMD2(part.admitted.resting(at: value), 0)) }
+        }
+        return Slider(value: position, in: scale.range, neutralValue: scale.neutral, enabledBounds: part.admitted.range) {
             title
         } ticks: {
             SliderTickContentForEach(scale.ticks(along: width, every: theme.slider.tickSpacing ?? theme.spacing.lg), id: \.self) { SliderTick($0) }
         } onEditingChanged: { began in
             began ? $values.begin() : $values.end()
             withAnimation(theme.motion.animation(.micro, policy: motionPolicy)) { thumb = nil }
-        }.labelsHidden().onGeometryChange(for: CGFloat.self) { geometry in
-            geometry.size.width
-        } action: { measured in
-            width = measured
-        }.modifier(AdjustingByKey(session: $values, parts: parts, pointer: .position())).accessibilityValue(part.describe(values.x, locale)).accessibilityAdjustableAction { direction in
-            $values.set(SIMD2(part.admitted.advance(values.x, by: direction == .increment ? 1 : -1), 0))
-        }
-    }
-
-    private func move(to position: Double) {
-        thumb = theme.slider.thumb == .continuous && $values.isActive ? position : nil
-        $values.binding.wrappedValue = SIMD2(parts[0].admitted.resting(at: position), 0)
+        }.labelsHidden().onGeometryChange(for: CGFloat.self, of: \.size.width) { measured in width = measured }.modifier(AdjustingByKey(session: $values, parts: [part], pointer: .position()))
+            .accessibilityValue(part.describe(values.x, locale)).accessibilityAdjustableAction { direction in
+                $values.set(SIMD2(part.admitted.advance(values.x, by: direction == .increment ? 1 : -1), 0))
+            }
     }
 }
 

@@ -18,15 +18,11 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use xxhash_rust::xxh3::{Xxh3Default, Xxh3DefaultBuilder, xxh3_64};
 
 use super::overlay::{Overlay, Registration, overlay};
-use super::{Appearance, Comparison, Difference, Raster, Renderer, difference_tiles, text};
+use super::{Appearance, Comparison, Difference, Raster, Renderer, comparison, text};
 use crate::extraction::text::{Matching, Text, pages};
 use crate::placement::{Placement, area};
 use crate::prepress::{Intent, Sheet, impose};
 use crate::{Document, PdfError, Subject, frame};
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const GRID: u32 = 8;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,6 +31,10 @@ pub struct Alignment {
     pub reading_order: ReadingOrder,
     pub matching: Matching,
     pub thumbnail_edge: NonZero<u16>,
+    pub grid_edge: NonZero<u8>,
+    pub text_fraction: NormalizedF64,
+    pub size_weight: NormalizedF64,
+    pub scan_size_weight: NormalizedF64,
     pub minimum_similarity: NormalizedF64,
 }
 
@@ -44,6 +44,10 @@ impl Default for Alignment {
             reading_order: ReadingOrder::ColumnAware,
             matching: Matching { ignore_case: true, ignore_diacritics: true },
             thumbnail_edge: const { NonZero::new(96).unwrap() },
+            grid_edge: const { NonZero::new(8).unwrap() },
+            text_fraction: NormalizedF64::new_clamped(0.75),
+            size_weight: NormalizedF64::new_clamped(0.04),
+            scan_size_weight: NormalizedF64::new_clamped(0.05),
             minimum_similarity: NormalizedF64::new_clamped(0.5),
         }
     }
@@ -91,8 +95,8 @@ impl<'document> Review<'document> {
                 [old, new] if identical && old == new => old.map(|index| [index; 2]).collect(),
                 [old, new] => {
                     let [first, second] = &mut renderers;
-                    let profiles = [(first, &text[0], old), (second, &text[1], new)].try_map(|(renderer, content, range)| signatures(renderer, content, range, alignment))?;
-                    align(profiles.each_ref().map(Vec::as_slice), alignment.minimum_similarity)
+                    let profiles = [(first, &text[0], old), (second, &text[1], new)].try_map(|(renderer, content, range)| signatures(renderer, content, range, &alignment))?;
+                    align(profiles.each_ref().map(Vec::as_slice), &alignment)
                 }
             };
             let matches = paired.into_iter().map(|pages| Registration { pages, .. });
@@ -140,25 +144,24 @@ impl<'document> Review<'document> {
 
     // --- [VISUAL_CHANGES]
 
+    fn paired(&self) -> impl Iterator<Item = (usize, Registration)> {
+        self.pages.iter().enumerate().filter_map(|(row, &entry)| match entry {
+            PageMatch::Paired(registration) => Some((row, registration)),
+            PageMatch::Deleted(_) | PageMatch::Inserted(_) => None,
+        })
+    }
+
     pub fn visual<'review, 'options>(
         &'review self,
         raster: &Raster,
         options: &'options DiffOptions,
     ) -> Result<impl Iterator<Item = Result<(usize, Difference), PdfError>> + use<'document, 'review, 'options>, PdfError> {
-        let pairs = self.pages.iter().copied().enumerate().filter_map(|(row, entry)| match entry {
-            PageMatch::Paired(registration) => Some((row, self.comparison(registration))),
-            PageMatch::Deleted(_) | PageMatch::Inserted(_) => None,
-        });
-        let rows = pairs.clone().map(|(row, _)| row).collect::<Vec<_>>();
-        Ok(difference_tiles(self.documents, pairs.map(|(_, pair)| pair), raster, options)?.map(move |tile| tile.map(|(pair, difference)| (rows[pair], difference))))
+        let pairs = self.paired().map(|(row, registration)| (row, self.comparison(registration)));
+        comparison::compare(self.documents, pairs, raster, options)
     }
 
     pub fn overlay(&self, appearance: Overlay) -> Result<Document, PdfError> {
-        let matched = self.pages.iter().filter_map(|entry| match entry {
-            PageMatch::Paired(registration) => Some(*registration),
-            PageMatch::Deleted(_) | PageMatch::Inserted(_) => None,
-        });
-        let mut matched = matched.peekable();
+        let mut matched = self.paired().map(|(_, registration)| registration).peekable();
         let paired = matched.peek().is_some().then(|| overlay(self.documents, matched, appearance)).transpose()?;
         match paired {
             Some(paired) if paired.page_count() == self.pages.len() => Ok(paired),
@@ -187,17 +190,20 @@ struct Profile {
     index: usize,
     signature: u128,
     terms: BTreeSet<u64>,
-    ink: [[u8; 3]; (GRID * GRID) as usize],
+    ink: Box<[[u8; 3]]>,
     size: Size,
 }
 
 impl Profile {
-    fn gain(&self, other: &Self, minimum: f64, weights: &HashMap<u64, f64>, total: f64) -> f64 {
-        let (lexical, visual, geometry): (f64, f64, f64) = match (&self.terms, &other.terms) {
-            (left, right) if left.is_empty() || right.is_empty() => (0.0, 0.95, 0.05),
+    fn gain(&self, other: &Self, alignment: &Alignment, weights: &HashMap<u64, f64>, total: f64) -> f64 {
+        let minimum = alignment.minimum_similarity.get();
+        let (lexical, visual, geometry) = match (&self.terms, &other.terms) {
+            (left, right) if left.is_empty() || right.is_empty() => (0.0, 1.0 - alignment.scan_size_weight.get(), alignment.scan_size_weight.get()),
             (left, right) => {
                 let overlap = left.intersection(right).map(|word| weights[word]).sum::<f64>();
-                (1.44 * overlap / total, 0.24, 0.04)
+                let geometry = alignment.size_weight.get();
+                let text = (1.0 - geometry) * alignment.text_fraction.get();
+                (2.0 * text * overlap / total, 1.0 - geometry - text, geometry)
             }
         };
         match lexical + visual + geometry {
@@ -244,12 +250,13 @@ fn gaps([old, new]: [Range<usize>; 2], anchors: impl Iterator<Item = Registratio
     })
 }
 
-fn signatures(renderer: &mut Renderer<'_>, text: &[Text], span: Range<usize>, alignment: Alignment) -> Result<Vec<Profile>, PdfError> {
+fn signatures(renderer: &mut Renderer<'_>, text: &[Text], span: Range<usize>, alignment: &Alignment) -> Result<Vec<Profile>, PdfError> {
     let mut content = text[text.partition_point(|page| page.index < span.start)..].iter().peekable();
     let mut resizer = Resizer::new();
     let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear)).use_alpha(false);
     let mut thumbnail = RgbaImage::new(0, 0);
-    let mut sampled = RgbaImage::new(GRID, GRID);
+    let edge = NonZero::<u32>::from(alignment.grid_edge).get();
+    let mut sampled = RgbaImage::new(edge, edge);
     span.map(|index| {
         let page = content.next_if(|page| page.index == index);
         let size = match page {
@@ -258,22 +265,20 @@ fn signatures(renderer: &mut Renderer<'_>, text: &[Text], span: Range<usize>, al
         };
         renderer.render_fit_into(index, alignment.thumbnail_edge, &mut thumbnail)?;
         resizer.resize(&thumbnail, &mut sampled, &options)?;
-        let ink = core::array::from_fn(|cell| {
-            let [red, green, blue, _] = sampled.as_raw().as_chunks::<4>().0[cell];
-            [red, green, blue].map(|sample| u8::MAX - sample)
-        });
+        let ink = sampled.pixels().map(|&image::Rgba([red, green, blue, _])| [red, green, blue].map(|sample| u8::MAX - sample)).collect::<Box<[_]>>();
         let canonical = page.map(|page| alignment.matching.key(page.as_ref()));
         let mut digest = Xxh3Default::new();
         Hash::hash(&(&canonical, thumbnail.as_raw(), size.width.to_bits(), size.height.to_bits()), &mut digest);
         let words = canonical.iter().flat_map(|key| key.unicode_words()).map(|word| xxh3_64(word.as_bytes())).collect::<Vec<_>>();
         let phrases = words.array_windows::<3>().map(|phrase| Xxh3DefaultBuilder::new().hash_one(phrase));
-        let terms = iter::chain(words.iter().copied(), phrases).unique().k_smallest_relaxed((GRID * GRID) as usize).collect();
+        let terms = iter::chain(words.iter().copied(), phrases).unique().k_smallest_relaxed(ink.len()).collect();
         Ok(Profile { index, signature: digest.digest128(), terms, ink, size })
     })
     .collect()
 }
 
-fn align([before, after]: [&[Profile]; 2], minimum: NormalizedF64) -> Vec<[usize; 2]> {
+fn align([before, after]: [&[Profile]; 2], alignment: &Alignment) -> Vec<[usize; 2]> {
+    let minimum = alignment.minimum_similarity;
     let matches = capture_diff_slices_by_key(Algorithm::Myers, before, after, |page| page.signature);
     let runs = matches.iter().filter(|op| op.tag() == DiffTag::Equal);
     let exact = runs.clone().map(|op| op.old_range().len()).sum::<usize>();
@@ -281,11 +286,12 @@ fn align([before, after]: [&[Profile]; 2], minimum: NormalizedF64) -> Vec<[usize
         limits if limits.contains(&0) || minimum == NormalizedF64::ONE =>
             runs.flat_map(|op| iter::zip(op.old_range(), op.new_range())).map(|(old, new)| [before[old].index, after[new].index]).collect(),
         _ => {
-            let weights = iter::chain(before, after).flat_map(|page| &page.terms).copied().counts().into_iter().map(|(word, count)| (word, (count as f64).sqrt().recip())).collect();
-            let weighted = [before, after].map(|pages| totals(pages, &weights));
+            let weights = iter::chain(before, after).flat_map(|page| &page.terms).copied().counts().into_iter().map(|(word, count)| (word, (count as f64).sqrt().recip())).collect::<HashMap<_, _>>();
+            let total = |page: &Profile| page.terms.iter().map(|term| weights[term]).sum::<f64>();
+            let weighted = [before, after].map(|pages| pages.iter().map(|page| (page, total(page))).collect::<Vec<_>>());
             let gain = |&(left, first): &(&Profile, f64), &(right, second): &(&Profile, f64)| match left.signature {
                 signature if signature == right.signature => 1.0 - minimum.get(),
-                _ => left.gain(right, minimum.get(), &weights, first + second),
+                _ => left.gain(right, alignment, &weights, first + second),
             };
             let diagonal = iter::zip(&weighted[0], &weighted[1]).map(|(left, right)| gain(left, right).max(0.0)).sum::<f64>();
             let bound = exact.max((diagonal / (1.0 - minimum.get())).to_int_saturating::<usize>());
@@ -296,8 +302,6 @@ fn align([before, after]: [&[Profile]; 2], minimum: NormalizedF64) -> Vec<[usize
         }
     }
 }
-
-fn totals<'page>(pages: &'page [Profile], weights: &HashMap<u64, f64>) -> Vec<(&'page Profile, f64)> { pages.iter().map(|page| (page, page.terms.iter().map(|term| weights[term]).sum())).collect() }
 
 // --- [SEQUENCE_ALIGNMENT]
 

@@ -41,9 +41,7 @@ extension imaging_picture_repair {
         let reading: [imaging_repair_role: (any MTLTexture)?] = [
             .picture: picture, .holes: holes, .first: first?.picture, .second: second?.picture, .first_motion: first?.motion, .second_motion: second?.motion, .allowed: allowed
         ]
-        return Pass.Plan(
-            unsafe imaging_repair_plan, self, reading: reading.merging(held.mapValues(Optional.some)) { given, _ in given }.mapValues { $0.map { .texture($0) } },
-            writing: findings.merging([.repaired: repaired]) { _, repaired in repaired }.mapValues { .texture($0) }, library: .imaging)
+        return Pass.Plan(unsafe imaging_repair_plan, self, sampling: reading.merging(held) { given, _ in given }, writing: findings.merging([.repaired: repaired]) { _, repaired in repaired })
     }
 }
 
@@ -59,6 +57,6 @@ extension imaging_defects {
         let reading: [imaging_defects_role: (any MTLTexture)?] = [
             .picture: picture, .before: frames?.before.picture, .after: frames?.after.picture, .before_motion: frames?.before.motion, .after_motion: frames?.after.motion, .kept: kept
         ]
-        return Pass.Plan(unsafe imaging_defects_plan, self, reading: reading.mapValues { $0.map { .texture($0) } }, writing: [.marks: .texture(marks)], library: .imaging)
+        return Pass.Plan(unsafe imaging_defects_plan, self, sampling: reading, writing: [.marks: marks])
     }
 }

@@ -172,7 +172,7 @@ fn sort_by(structure: &lopdf::Document, schema: &Dictionary, previous: Option<&D
 // --- [ITEMS]
 
 fn assign<'data>(structure: &mut lopdf::Document, schema: &Dictionary, slot: Slot, values: impl IntoIterator<Item = (&'data str, CollectionValue, Option<&'data str>)>) -> Result<(), lopdf::Error> {
-    let file = slot.read(structure, Kind::Names, |source| nested(source, source.catalog()?, &[NAMES, EMBEDDED_FILES])?.ok_or_else(|| lopdf::Error::DictKey("EmbeddedFiles".to_owned())))?.clone();
+    let file = names::member_mut(structure, slot)?.clone();
     let updated = collection_item(structure, &file, |structure, mut item| {
         values.into_iter().try_for_each(|(key, value, prefix)| {
             let prior = match entry(structure, &item, key)? {
@@ -185,15 +185,10 @@ fn assign<'data>(structure: &mut lopdf::Document, schema: &Dictionary, slot: Slo
         })?;
         Ok(item)
     })?;
-    updated
-        .map(|updated| {
-            slot.edit(structure, Kind::Names, names::directory_root_mut, |entry| {
-                *entry = updated;
-                Ok(())
-            })
-        })
-        .transpose()
-        .map(|_| ())
+    updated.into_iter().try_for_each(|updated| {
+        *names::member_mut(structure, slot)? = updated;
+        Ok(())
+    })
 }
 
 fn collection_item(

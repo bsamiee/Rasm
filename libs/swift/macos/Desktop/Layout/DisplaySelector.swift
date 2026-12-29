@@ -112,27 +112,27 @@ extension Collection<Display> {
         case .next, .previous:
             let usable = usable
             let ring = usable.arranged(usable.count > 2 ? order : .rows, by: \.bounds)
-            let ordered = selector == .next ? ring : ring.reversed()
-            return ordered.firstIndex { display in display.id == origin }.flatMap { index in ordered.dropFirst(index + 1).first ?? (wraps ? ordered.first : nil) }
+            let forward = selector == .next
+            return ring.firstIndex { $0.id == origin }.flatMap { index in ring.element(at: index + (forward ? 1 : -1)) ?? (wraps ? (forward ? ring.first : ring.last) : nil) }
         }
     }
 
     public func neighbor(of origin: Display.ID, toward direction: Direction, wraps: Bool = true, minimumAlignment: Double = 0.1) -> Display? {
         let usable = usable
         return usable[id: origin].flatMap { (origin: Display) -> Display? in
-            let others = usable.filter { display in display.id != origin.id }
             let source = origin.bounds.facing(direction)
-            let ahead = others.filter { display in display.bounds.facing(direction).midX > source.midX }
-            func isAligned(_ display: Display) -> Bool {
-                let overlap = display.bounds.overlap(origin.bounds, across: direction)
-                return overlap.shared >= overlap.shorter * minimumAlignment
-            }
-            func wrappedRank(_ display: Display) -> (Int, CGFloat, CGFloat, Display.ID) {
+            return usable.lazy.compactMap { display -> (display: Display, rank: (Int, CGFloat, CGFloat, Display.ID))? in
                 let frame = display.bounds.facing(direction)
-                return (isAligned(display) ? 0 : 1, frame.midX, abs(frame.midY - source.midY), display.id)
-            }
-            let direct = ahead.filter { display in display.bounds.facing(direction).midX > source.maxX && isAligned(display) }
-            return direct.nearest(to: origin.bounds) ?? ahead.nearest(to: origin.bounds) ?? (wraps ? others.min { lhs, rhs in wrappedRank(lhs) < wrappedRank(rhs) } : nil)
+                let overlap = display.bounds.overlap(origin.bounds, across: direction)
+                let aligned = overlap.shared >= overlap.shorter * minimumAlignment
+                let rise = abs(frame.midY - source.midY)
+                return switch frame.midX - source.midX {
+                case _ where display.id == origin.id: nil
+                case let travel where travel > 0: (display, (aligned && frame.midX > source.maxX ? 0 : 1, hypot(travel, rise), 0, display.id))
+                case _ where wraps: (display, (aligned ? 2 : 3, frame.midX, rise, display.id))
+                default: nil
+                }
+            }.min { lhs, rhs in lhs.rank < rhs.rank }?.display
         }
     }
 

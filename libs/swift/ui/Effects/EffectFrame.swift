@@ -1,8 +1,9 @@
+public import Containers
 public import CoreGraphics
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
-public import Rendering
+internal import Rendering
 internal import SchedulingLayout
 public import ShadingLayout
 
@@ -40,7 +41,7 @@ extension EffectFrame {
         let drawn = canvas.map(bounds.intersection) ?? bounds
         let pixels = Double(max(1, drawn.width * drawn.height / (context.pixelLength * context.pixelLength)))
         let share = Double(budget.readsPerFrame) / (pixels * Double(max(1, passes)))
-        let range = EffectBudget.readsPerPixel
+        let range = budget.readsPerPixel
         return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
     }
 
@@ -89,10 +90,10 @@ extension EffectFrame {
     }
 
     func viewed(in view: CGRect, showing layer: CGRect?, over canvas: CGRect? = nil, reading grids: FieldGrids? = nil) -> Self {
-        var frame = self
-        (frame.bounds, frame.canvas) = (layer.map { layer in layer.offsetBy(dx: view.minX, dy: view.minY) } ?? view, canvas ?? view)
-        (frame.window, frame.grids) = (layer == nil ? nil : view.origin, grids)
-        return frame
+        with { frame in
+            (frame.bounds, frame.canvas) = (layer.map { layer in layer.offsetBy(dx: view.minX, dy: view.minY) } ?? view, canvas ?? view)
+            (frame.window, frame.grids) = (layer == nil ? nil : view.origin, grids)
+        }
     }
 
     public func at(_ time: Double) -> Self { with { frame in frame.context.time = time } }

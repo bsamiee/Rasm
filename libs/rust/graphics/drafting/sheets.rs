@@ -138,18 +138,13 @@ pub enum Fit {
 pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec<DraftingError>> {
     let Set { layers: table, sheets, targets } = set;
 
-    let visible_for = |usage| {
-        EnumMap::from_fn(|channel| match (channel, usage) {
-            (Usage::Print, Usage::Print) | (Usage::View, Usage::View) => Visibility::Visible,
-            (Usage::Print, Usage::View) | (Usage::View, Usage::Print) => Visibility::Hidden,
-        })
-    };
+    let visible_for = |usage: Usage| EnumMap::from_fn(|channel| [Visibility::Hidden, Visibility::Visible][usize::from(channel == usage)]);
     let usage_names = table
         .iter()
         .filter(|(_, states)| states.values().all(|&state| state == Visibility::Visible))
         .scan(table.keys().map(|name| name.to_lowercase()).collect::<HashSet<_>>(), |occupied, (name, _)| {
             Some(
-                EnumMap::from_fn(|usage| {
+                EnumMap::try_from_fn(|usage| {
                     let base = format!("{name} ({usage})");
                     iter::once(base.clone())
                         .chain((2..=usize::MAX).map(|ordinal| format!("{base} {ordinal}")))
@@ -157,7 +152,6 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                         .map(Arc::<str>::from)
                         .ok_or(DraftingError::Geometry(Geometry::Domain))
                 })
-                .try_map(|_, derived| derived)
                 .map(|derived| (name, derived)),
             )
         })
@@ -206,21 +200,22 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
 
         let masks = |usage| marked.iter().filter(move |(_, states, .., mask)| states[usage] == Visibility::Visible && !mask.contours.is_empty()).map(|(.., mask)| mask);
         let union = |usage| masks(usage).try_into_nonempty_iter().map(|masks| Region::union(masks, style.tolerance)).transpose().map_err(DraftingError::from);
-        let on_paper = union(Usage::Print)?;
-        let on_screen = (!masks(Usage::Print).eq(masks(Usage::View))).then(|| union(Usage::View)).transpose()?.unwrap_or_else(|| on_paper.clone());
-        let distinct = match (&on_paper, &on_screen) {
-            (None, None) => false,
-            (Some(left), Some(right)) if left == right => false,
-            (Some(left), Some(right)) if left.bounding_box() == right.bounding_box() => !boolean(left, [right], BinaryOp::Xor, style.tolerance).map_err(DraftingError::from)?.contours.is_empty(),
-            _ => true,
-        };
         let trim = |region: Region| -> Result<_, DraftingError> {
             let region = region.transform(Placement::try_new(placement.inverse())?)?;
             let tolerance = StrictlyPositiveFinite::new(style.tolerance.get() / placement.spectral_norm())?;
             Ok((region, tolerance))
         };
+        let on_paper = union(Usage::Print)?;
+        let on_screen = (!masks(Usage::Print).eq(masks(Usage::View))).then(|| union(Usage::View)).transpose()?;
+        let view_mask = match (&on_paper, on_screen) {
+            (_, None) => None,
+            (Some(left), Some(Some(right))) if left == &right => None,
+            (Some(left), Some(Some(right)))
+                if left.bounding_box() == right.bounding_box() && boolean(left, [&right], BinaryOp::Xor, style.tolerance).map_err(DraftingError::from)?.contours.is_empty() =>
+                None,
+            (_, Some(mask)) => Some(mask.map(trim).transpose()?),
+        };
         let print_mask = on_paper.map(trim).transpose()?;
-        let view_mask = distinct.then(|| on_screen.map(trim).transpose()).transpose()?;
 
         let clipped = |mask: Option<&(Region, StrictlyPositiveFinite)>, elements: Vec<Element>| match mask {
             Some((region, tolerance)) => cleanup::clip(elements, region, Side::Outside, *tolerance).map_err(DraftingError::linework),
@@ -237,7 +232,7 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                 let (printing, viewing) = match (states[Usage::Print], states[Usage::View]) {
                     (Visibility::Hidden, Visibility::Hidden) => (Ok(model), None),
                     (Visibility::Hidden, Visibility::Visible) => (clipped(view, model), None),
-                    (Visibility::Visible, Visibility::Visible) if distinct => (clipped(print, model.clone()), Some(clipped(view, model))),
+                    (Visibility::Visible, Visibility::Visible) if view_mask.is_some() => (clipped(print, model.clone()), Some(clipped(view, model))),
                     (Visibility::Visible, Visibility::Hidden | Visibility::Visible) => (clipped(print, model), None),
                 };
                 let paper = match boundary {

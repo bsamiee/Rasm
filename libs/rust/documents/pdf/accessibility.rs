@@ -3,13 +3,13 @@ use core::iter;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hayro_syntax::object::dict::keys::{
-    A, ACTUAL_TEXT, ALT, C, E, K, LANG, MCID, NUMS, OBJ, OBJR, P, PARENT_TREE, PG, R, ROOT, S, STRUCT_ELEM, STRUCT_PARENT, STRUCT_PARENTS, STRUCT_TREE_ROOT, T, TYPE,
+    A, ACTUAL_TEXT, ALT, C, E, K, LANG, MCID, NUMS, OBJ, OBJR, P, PARENT_TREE, PG, R, REF, ROOT, S, STRUCT_ELEM, STRUCT_PARENT, STRUCT_PARENTS, STRUCT_TREE_ROOT, T, TYPE,
 };
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, dictionary};
 
 use crate::objects::trees::{Kind, Slot, leaves};
-use crate::objects::{dictionary, entry, place, resolved};
+use crate::objects::{dictionary, entry, listed, place, reference, resolved};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -228,8 +228,9 @@ impl Draft<'_, '_> {
 
     fn set_owner(&mut self, key: i64, mcid: Option<usize>, source: ObjectId, destination: ObjectId) -> Result<(), RemediationError> {
         let structure = self.tree.structure;
+        let missing = || RemediationError::Owner { element: source, key };
         let parents = self.number_slots.get_or_try_init(|| number_slots(structure, self.tree.properties.get(PARENT_TREE)?))?;
-        let Slot { leaf, list, index } = *parents.slots.get(&key).ok_or(RemediationError::Owner { element: source, key })?;
+        let Slot { leaf, list, index } = *parents.slots.get(&key).ok_or_else(missing)?;
         let shared = &parents.shared;
         let objects = &mut self.objects;
         let tree = self.tree;
@@ -238,10 +239,10 @@ impl Draft<'_, '_> {
             (Some(id), None) => stage(tree, objects, id)?.as_dict_mut()?.get_mut(NUMS)?.as_array_mut()?,
             (None, None) => stage(tree, objects, tree.root)?.as_dict_mut()?.get_mut(PARENT_TREE)?.as_dict_mut()?.get_mut(NUMS)?.as_array_mut()?,
         };
-        let value = list.get_mut(index).ok_or(RemediationError::Owner { element: source, key })?;
+        let value = list.get_mut(index).ok_or_else(missing)?;
         let edit = |owner: Option<&mut Object>| {
-            let owner = owner.ok_or(RemediationError::Owner { element: source, key })?;
-            (structure.dereference(owner)?.0 == Some(source)).then(|| *owner = Object::Reference(destination)).ok_or(RemediationError::Owner { element: source, key })
+            let owner = owner.ok_or_else(missing)?;
+            (structure.dereference(owner)?.0 == Some(source)).then(|| *owner = Object::Reference(destination)).ok_or_else(missing)
         };
         match mcid {
             None => edit(Some(value)),
@@ -332,8 +333,6 @@ pub(crate) fn child<'held>(structure: &'held lopdf::Document, page: Option<Objec
     }
 }
 
-fn reference(properties: &Dictionary, key: &[u8]) -> Result<Option<ObjectId>, lopdf::Error> { properties.as_hashmap().get(key).filter(|value| !value.is_null()).map(Object::as_reference).transpose() }
-
 // --- [REVISION]
 
 fn stage<'draft>(tree: &Tree<'_>, objects: &'draft mut BTreeMap<ObjectId, Object>, id: ObjectId) -> Result<&'draft mut Object, lopdf::Error> {
@@ -350,19 +349,13 @@ fn permitted(tree: &Tree<'_>, key: &[u8], object: &Object, value: &Object) -> Re
         (ACTUAL_TEXT | ALT | E | LANG | T | b"Phoneme", Object::String(..) | Object::Null)
         | (A, Object::Dictionary(_) | Object::Array(_) | Object::Stream(_) | Object::Null)
         | (C, Object::Name(_) | Object::Array(_) | Object::Null)
-        | (b"NS" | b"Ref" | b"PhoneticAlphabet", Object::Null)
+        | (b"NS" | REF | b"PhoneticAlphabet", Object::Null)
         | (R, Object::Integer(0..) | Object::Null) => true,
         (b"NS", Object::Dictionary(_)) => {
             let id = object.as_reference()?;
-            entry(tree.structure, tree.properties, b"Namespaces")?
-                .map(Object::as_array)
-                .transpose()?
-                .into_iter()
-                .flatten()
-                .map(Object::as_reference)
-                .process_results(|mut ids| ids.any(|item| item == id))?
+            listed(tree.structure, tree.properties, b"Namespaces")?.unwrap_or_default().iter().map(Object::as_reference).process_results(|mut ids| ids.any(|item| item == id))?
         }
-        (b"Ref", Object::Array(values)) => values.iter().map(Object::as_reference).process_results(|mut ids| ids.all(|id| tree.get(id).is_some()))?,
+        (REF, Object::Array(values)) => values.iter().map(Object::as_reference).process_results(|mut ids| ids.all(|id| tree.get(id).is_some()))?,
         _ => false,
     })
 }

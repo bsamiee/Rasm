@@ -2,7 +2,7 @@ use core::ops::Range;
 use core::{iter, mem, str};
 use std::borrow::Cow;
 
-use memchr::memmem::Finder;
+use bstr::Finder;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,9 +34,11 @@ impl BytePattern {
         let input = prepend(pending, Cow::Borrowed(chunk));
         let mut next = 0;
         let mut output = None;
-        self.matches(&input, |following| (finished || following.is_some()) && accepts(following))
-            .flat_map(|span| [&input[mem::replace(&mut next, span.end)..span.start], replacement])
-            .for_each(|part| output.get_or_insert_with(|| Vec::with_capacity(input.len())).extend_from_slice(part));
+        self.matches(&input, |following| (finished || following.is_some()) && accepts(following)).for_each(|span| {
+            let bytes = output.get_or_insert_with(|| Vec::with_capacity(input.len()));
+            bytes.extend_from_slice(&input[mem::replace(&mut next, span.end)..span.start]);
+            bytes.extend_from_slice(replacement);
+        });
         let end = input.get(next..).filter(|_| !finished).map_or(input.len(), |tail| next + self.suffix_start(tail));
         pending.extend_from_slice(&input[end..]);
         match output {
@@ -59,9 +61,12 @@ impl Utf8Chunks {
     #[must_use]
     pub fn push<'chunk>(&mut self, bytes: Cow<'chunk, [u8]>) -> Cow<'chunk, [u8]> {
         let input = prepend(&mut self.0, bytes);
-        let tail = input.len().saturating_sub(char::MAX_LEN_UTF8 - 1);
-        let end =
-            input[tail..].iter().rposition(|&byte| byte >= 0xC2).map(|at| tail + at).filter(|&at| str::from_utf8(&input[at..]).is_err_and(|error| error.error_len().is_none())).unwrap_or(input.len());
+        let (last, width) = bstr::decode_last_utf8(&input);
+        let start = input.len() - width;
+        let end = match last {
+            None if str::from_utf8(&input[start..]).is_err_and(|error| error.error_len().is_none()) => start,
+            _ => input.len(),
+        };
         self.0.extend_from_slice(&input[end..]);
         truncate(input, end)
     }

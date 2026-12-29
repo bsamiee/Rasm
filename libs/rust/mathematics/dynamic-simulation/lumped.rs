@@ -104,13 +104,13 @@ impl Network {
 
     fn free<'values, Value>(&self, values: &'values [Value]) -> impl ExactSizeIterator<Item = &'values Value> { self.states.iter().map(|&node| &values[node]) }
 
-    fn links(&self) -> impl Iterator<Item = (usize, usize, usize)> { self.links.iter().copied() }
+    fn structure(&self) -> Result<&Arc<Structure>, DynamicsError> { self.structure.get_or_try_init(|| Structure::new(self).map(Arc::new)).map_err(DynamicsError::from) }
 
     // --- [SOLVERS]
 
     pub fn steady(&self, time: Time, temperature: impl Fn(Time, &mut [ThermodynamicTemperature]), heat: impl Fn(Time, &mut [Power])) -> Result<Vec<ThermodynamicTemperature>, DynamicsError> {
         let conductance = |edge: usize| self.graph.raw_edges()[edge].weight.get::<watt_per_kelvin>();
-        let factor = self.structure.get_or_try_init(|| Structure::new(self).map(Arc::new))?.steady(self, conductance)?;
+        let factor = self.structure()?.steady(self, conductance)?;
         let mut scratch = Scratch::new(self, vec![ThermodynamicTemperature::default(); self.graph.node_count()]);
         temperature(time, &mut scratch.prescribed);
         heat(time, &mut scratch.heats);
@@ -155,7 +155,7 @@ impl Network {
     fn temperature(&self, node: usize, state: &impl Fn(usize) -> f64, prescribed: &[ThermodynamicTemperature]) -> f64 { self.rows[node].map_or_else(|| prescribed[node].get::<kelvin>(), state) }
 
     fn conduct(&self, conductance: impl Fn(usize) -> f64, temperature: impl Fn(usize) -> f64, inflows: &mut [f64]) {
-        self.links().for_each(|(edge, source, target)| {
+        self.links.iter().for_each(|&(edge, source, target)| {
             let flow = conductance(edge) * (temperature(source) - temperature(target));
             self.rows[source].into_iter().for_each(|row| inflows[row] -= flow);
             self.rows[target].into_iter().for_each(|row| inflows[row] += flow);
@@ -163,17 +163,16 @@ impl Network {
     }
 
     fn stiffness(&self) -> impl Iterator<Item = (usize, usize, usize, f64)> {
-        self.links().flat_map(|(edge, source, target)| {
+        self.links.iter().flat_map(|&(edge, source, target)| {
             let (source, target) = (self.rows[source], self.rows[target]);
             [(source, source, 1.0), (target, target, 1.0), (source, target, -1.0), (target, source, -1.0)].into_iter().filter_map(move |(row, column, sign)| Some((row?, column?, edge, sign)))
         })
     }
 
-    fn masses(&self) -> impl Iterator<Item = (usize, usize, f64)> { self.differential.iter().map(|&row| (row, row, 1.0)) }
-
     fn sensitivity(&self, scales: &[f64], nets: &[f64], temperature: impl Fn(usize) -> f64) -> impl Iterator<Item = (usize, usize, f64)> {
-        self.links()
-            .flat_map(move |(edge, source, target)| {
+        self.links
+            .iter()
+            .flat_map(move |&(edge, source, target)| {
                 let change = temperature(source) - temperature(target);
                 [(source, -change), (target, change)].into_iter().filter_map(move |(node, value)| {
                     let row = self.rows[node]?;

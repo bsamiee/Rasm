@@ -1,4 +1,4 @@
-#![feature(default_field_values, lazy_cell_into_inner)]
+#![feature(array_try_from_fn, lazy_cell_into_inner)]
 #![cfg_attr(target_os = "linux", feature(array_try_map))]
 
 // --- [MODULES] -------------------------------------------------------------------------

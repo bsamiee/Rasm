@@ -4,7 +4,6 @@ use std::borrow::Cow;
 use itertools::{Either, Itertools as _};
 use kurbo::{BezPath, Cap, Join, PathEl, PathSeg, Point, Shape as _, Stroke, StrokeOpts, Vec2, segments, stroke};
 use nonempty_collections::{NEVec, NonEmptyIterator as _};
-use smallvec::SmallVec;
 use strict_num::NormalizedF64;
 use typed_floats::InvalidNumber;
 use typed_floats::tf64::{NonNaNFinite, PositiveFinite, StrictlyPositiveFinite};
@@ -12,13 +11,17 @@ use validated::Validated;
 
 use crate::{Color, Deflection, LineworkError, Target};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const STROKE: &Stroke = &Stroke::new(1.0);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[nutype::nutype(const_fn, validate(finite, greater_or_equal = 1.0), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
 pub struct MiterLimit(f64);
 
 impl MiterLimit {
-    pub const DEFAULT: Self = Self::try_new(4.0_f64).ok().unwrap();
+    pub const DEFAULT: Self = Self::try_new(STROKE.miter_limit).ok().unwrap();
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,8 +30,8 @@ pub struct Pen {
     pub color: Color,
     pub opacity: NormalizedF64 = NormalizedF64::ONE,
 
-    pub cap: Cap = Cap::Round,
-    pub join: Join = Join::Round,
+    pub cap: Cap = STROKE.start_cap,
+    pub join: Join = STROKE.join,
     pub miter_limit: MiterLimit = MiterLimit::DEFAULT,
 }
 
@@ -89,7 +92,7 @@ impl Linetype {
 pub fn dash(path: &BezPath, linetype: &Linetype, tolerance: StrictlyPositiveFinite) -> BezPath { joined(phases(path, linetype, tolerance), tolerance).collect() }
 
 pub fn phases<'path>(path: &'path BezPath, linetype: &Linetype, tolerance: StrictlyPositiveFinite) -> impl Iterator<Item = (Cow<'path, [PathEl]>, f64, kurbo::Dashes)> + use<'path> {
-    let pattern: kurbo::Dashes = SmallVec::from_iter(linetype.dashes.iter().copied());
+    let pattern = kurbo::Dashes::from_slice(linetype.dashes.as_ref().as_slice());
     let first = *linetype.dashes.first();
     let period = linetype.dashes.iter().sum::<f64>();
     let length = move |elements: &[PathEl]| elements.perimeter(tolerance.get() / elements.len().saturating_sub(1).max(1) as f64);
@@ -182,25 +185,19 @@ fn joined<'path>(pieces: impl Iterator<Item = (Cow<'path, [PathEl]>, f64, kurbo:
 
 #[must_use]
 pub fn outline(path: &BezPath, pen: &Pen, linetype: Option<&Linetype>, tolerance: StrictlyPositiveFinite) -> BezPath {
-    let dotted = |mut pattern: kurbo::Dashes| {
-        let (pairs, _) = pattern.as_chunks_mut::<2>();
-        let gap = pairs.iter().filter_map(|&[on, off]| (on == 0.0 && off > 0.0).then_some(off)).reduce(f64::min);
-        let dot = gap.map_or(0.0, |gap| gap.min(tolerance.get()));
-        pairs.iter_mut().filter(|[on, off]| *on == 0.0 && *off > 0.0).for_each(|[on, off]| {
-            *on = dot;
-            *off -= dot;
-        });
-        (dot / 2.0, pattern)
-    };
-    let style = Stroke::new(pen.width.get()).with_caps(pen.cap).with_join(pen.join).with_miter_limit(pen.miter_limit.into_inner());
+    let style = || Stroke::new(pen.width.get()).with_caps(pen.cap).with_join(pen.join).with_miter_limit(pen.miter_limit.into_inner());
+    let options = StrokeOpts::default();
     match linetype {
-        None => stroke(path.iter(), &style, &StrokeOpts::default(), tolerance.get()),
+        None => stroke(path.iter(), &style(), &options, tolerance.get()),
         Some(linetype) => {
-            let pieces = phases(path, linetype, tolerance).map(|(piece, offset, pattern)| {
-                let (shift, pattern) = dotted(pattern);
-                (piece, offset + shift, pattern)
-            });
-            stroke(joined(pieces, tolerance), &style, &StrokeOpts::default(), tolerance.get())
+            let pairs = linetype.dashes.as_ref().as_chunks::<2>().0;
+            let separate = pairs.iter().all(|&[on, off]| on == 0.0 || off > 0.0);
+            let dashed = |offset| style().with_dashes(offset, pairs.iter().filter(|&&[on, off]| on > 0.0 || off > 0.0).flatten());
+            match linetype.alignment {
+                Alignment::Start { dash_offset } if separate => stroke(path.iter(), &dashed(dash_offset.get()), &options, tolerance.get()),
+                Alignment::Center if separate => phases(path, linetype, tolerance).flat_map(|(piece, offset, _)| stroke(piece.iter().copied(), &dashed(offset), &options, tolerance.get())).collect(),
+                Alignment::Start { .. } | Alignment::Center | Alignment::Corners { .. } => stroke(joined(phases(path, linetype, tolerance), tolerance), &style(), &options, tolerance.get()),
+            }
         }
     }
 }

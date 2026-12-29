@@ -160,28 +160,28 @@ impl Sandbox {
         let id = self.id.clone();
         let mut initial = Some(self);
         let mut inspect = || match continue_waiting(&id) {
-            Ok(active) => active.then(|| client.get(&id)).transpose().map(Ok),
+            Ok(true) => client.get(&id).map(|sandbox| Ok(sandbox.map_or(Some(StartOutcome::Missing), Self::start_outcome))),
+            Ok(false) => Ok(Ok(Some(StartOutcome::Abandoned))),
             Err(error) => Ok(Err(error)),
         };
-        wait.until(|remaining| {
-            let observed = match initial.take() {
-                Some(sandbox) => Some(Some(sandbox)),
-                None => remaining.retry(&mut inspect)??,
-            };
-            Ok(match observed {
-                Some(Some(Self { state: SandboxState::Starting, .. })) => None,
-                Some(Some(sandbox @ Self { state: SandboxState::Running, .. })) => match sandbox.setup_state {
-                    Some(SetupState::Pending | SetupState::Running) => None,
-                    Some(SetupState::Failed) => Some(StartOutcome::Failed(sandbox)),
-                    Some(SetupState::Done) | None => Some(StartOutcome::Running(sandbox)),
-                },
-                Some(Some(sandbox @ Self { state: SandboxState::Error | SandboxState::Cancelled, .. })) => Some(StartOutcome::Failed(sandbox)),
-                Some(Some(sandbox @ Self { state: SandboxState::Stopping | SandboxState::Stopped, .. })) => Some(StartOutcome::Stopped(sandbox)),
-                Some(None) => Some(StartOutcome::Missing),
-                None => Some(StartOutcome::Abandoned),
-            })
+        wait.until(|remaining| match initial.take() {
+            Some(sandbox) => Ok(sandbox.start_outcome()),
+            None => remaining.retry(&mut inspect)?,
         })
         .map(|outcome| outcome.unwrap_or(StartOutcome::TimedOut))
+    }
+
+    fn start_outcome(self) -> Option<StartOutcome> {
+        match self.state {
+            SandboxState::Starting => None,
+            SandboxState::Running => match self.setup_state {
+                Some(SetupState::Pending | SetupState::Running) => None,
+                Some(SetupState::Done) | None => Some(StartOutcome::Running(self)),
+                Some(SetupState::Failed) => Some(StartOutcome::Failed(self)),
+            },
+            SandboxState::Error | SandboxState::Cancelled => Some(StartOutcome::Failed(self)),
+            SandboxState::Stopping | SandboxState::Stopped => Some(StartOutcome::Stopped(self)),
+        }
     }
 }
 

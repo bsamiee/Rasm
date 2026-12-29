@@ -2,9 +2,11 @@ use core::ops::RangeBounds;
 use std::collections::btree_map::Entry;
 
 use hayro_syntax::object::dict::keys;
+use kurbo::{Affine, Point, Vec2};
 use lopdf::{Dictionary, Object, ObjectId};
+use nalgebra::{Matrix2, MatrixXx2};
 
-use crate::objects::{entry, graph};
+use crate::objects::{entry, graph, listed};
 use crate::{Document, PdfError};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -16,6 +18,43 @@ pub mod geospatial;
 pub mod rectilinear;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [REGISTRATION]
+
+fn inverse_point(transform: Affine, point: Point) -> Point { transform.with_translation(Vec2::ZERO).inverse() * (point - transform.translation()) }
+
+pub(crate) fn fit(points: &(impl ExactSizeIterator<Item = (Point, Point)> + Clone), full_rank: impl FnOnce(Matrix2<f64>, Matrix2<f64>) -> bool) -> Option<Affine> {
+    (points.len() >= 3).then_some(())?;
+    let count = points.len() as f64;
+    let first = points.clone().next()?;
+    let center = |axis: fn((Point, Point)) -> Point| {
+        let origin = axis(first);
+        let offsets = points.clone().map(|pair| axis(pair) - origin);
+        let mean = offsets.clone().map(|offset| offset / count).sum::<Vec2>();
+        let mut matrix = MatrixXx2::from_row_iterator(
+            points.len(),
+            offsets.flat_map(|offset| {
+                let Vec2 { x, y } = offset - mean;
+                [x, y]
+            }),
+        );
+        let scale = matrix.amax();
+        (scale.is_finite() && scale > 0.0).then(|| {
+            matrix.unscale_mut(scale);
+            (origin.to_vec2() + mean, scale, matrix)
+        })
+    };
+    let (source_center, source_scale, source) = center(|pair| pair.0)?;
+    let (target_center, target_scale, mut target) = center(|pair| pair.1)?;
+    let qr = source.qr();
+    qr.q_tr_mul(&mut target);
+    let upper = qr.unpack_r().fixed_view::<2, 2>(0, 0).into_owned();
+    let linear = upper.solve_upper_triangular(&target.fixed_rows::<2>(0))?;
+    full_rank(upper, linear).then(|| {
+        let [[xx, yx], [xy, yy]]: [[f64; 2]; 2] = linear.into();
+        Affine::new([xx, xy, yx, yy, 0.0, 0.0]).then_scale(target_scale / source_scale).pre_translate(-source_center).then_translate(target_center)
+    })
+}
 
 // --- [PROJECTION]
 
@@ -77,7 +116,7 @@ fn append(prior: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, vi
     match page.as_hashmap_mut().get_mut(keys::VP) {
         Some(Object::Array(views)) => views.push(viewport.into()),
         _ => {
-            let mut views = entry(prior, page, keys::VP)?.map(Object::as_array).transpose()?.cloned().unwrap_or_default();
+            let mut views = listed(prior, page, keys::VP)?.unwrap_or_default().to_vec();
             views.push(viewport.into());
             page.set(keys::VP, views);
         }

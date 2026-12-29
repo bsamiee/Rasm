@@ -10,9 +10,15 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect, EffectGroup {
 
     init(base: Base, member: AuthoredRecord.Member, of record: String, in layout: RecordLayout) { (self.base, self.member, self.record, self.layout) = (base, member, record, layout) }
 
-    private func warp(in frame: EffectFrame) -> Warp? {
-        let isDrawn = base.draws(in: frame).contains { draw in draw.holds(record) && !draw.needsTextures }
-        return isDrawn ? nil : (self as? any WarpStep).map { step in Warp { step } }
+    private func drawing(in frame: EffectFrame) -> (warp: Warp?, draws: [EffectDraw]) {
+        let draws = base.draws(in: frame)
+        let targets = draws.lazy.filter { draw in draw.holds(record) }
+        switch self as? any WarpStep {
+        case let step? where targets.allSatisfy(\.needsTextures): return (Warp { step }, [])
+        case .some, nil:
+            let all = targets.isEmpty
+            return (nil, draws.map { draw in all || draw.holds(record) ? draw.driven(by: member, of: record) : draw })
+        }
     }
 
     public var drivers: EffectDriver { base.drivers.union(member.read?.drivers ?? []) }
@@ -20,31 +26,32 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect, EffectGroup {
     public var withoutFlashes: Self { Self(base: base.withoutFlashes, member: member, of: record, in: layout) }
     public var withoutTransparency: Self { Self(base: base.withoutTransparency, member: member, of: record, in: layout) }
 
-    public func draw(in frame: EffectFrame) -> EffectDraw { warp(in: frame)?.draw(in: frame) ?? base.draw(in: frame).driven(by: member, of: record) }
-
-    public func draws(in frame: EffectFrame) -> [EffectDraw] {
-        switch warp(in: frame) {
-        case let warp?: return warp.draws(in: frame)
-        case nil:
-            let draws = base.draws(in: frame)
-            let known = draws.filter { draw in draw.holds(record) }
-            return draws.map { draw in known.isEmpty || draw.holds(record) ? draw.driven(by: member, of: record) : draw }
-        }
+    public func draw(in frame: EffectFrame) -> EffectDraw {
+        let warp = self is any WarpStep ? drawing(in: frame).warp : nil
+        return warp?.draw(in: frame) ?? base.draw(in: frame).driven(by: member, of: record)
     }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { warp(in: frame)?.refusals(in: frame) ?? refusals(of: draws(in: frame)) }
+    public func draws(in frame: EffectFrame) -> [EffectDraw] {
+        let (warp, draws) = drawing(in: frame)
+        return warp?.draws(in: frame) ?? draws
+    }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        let (warp, draws) = drawing(in: frame)
+        return warp?.refusals(in: frame) ?? refusals(of: draws)
+    }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
-        switch warp(in: frame) {
-        case let warp?: try warp.reach(in: frame)
-        case nil: try reach(of: draws(in: frame), in: frame)
+        switch drawing(in: frame) {
+        case (let warp?, _): try warp.reach(in: frame)
+        case (nil, let draws): try reach(of: draws, in: frame)
         }
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        switch warp(in: frame) {
-        case let warp?: try warp.encode(textures, in: frame, into: &graph)
-        case nil: try encode(draws(in: frame), textures, in: frame, into: &graph)
+        switch drawing(in: frame) {
+        case (let warp?, _): try warp.encode(textures, in: frame, into: &graph)
+        case (nil, let draws): try encode(draws, textures, in: frame, into: &graph)
         }
     }
 }

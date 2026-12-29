@@ -13,36 +13,36 @@ path = "workbooks.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-arrow                = { workspace = true }
-formualizer-workbook = { workspace = true, features = ["xlsx-recalc"] }
-arrow-array          = { workspace = true }
-arrow-schema         = { workspace = true }
-calamine             = { workspace = true }
-chrono               = { workspace = true }
-formualizer-common   = { workspace = true }
-formualizer-eval     = { workspace = true }
-formualizer-parse    = { workspace = true }
-futures              = { workspace = true }
-indexmap             = { workspace = true }
-serde_json           = { workspace = true }
-serde_path_to_error  = { workspace = true }
-uuid                 = { workspace = true }
-csv                  = { workspace = true }
-ironcalc             = { workspace = true }
-jiff                 = { workspace = true }
-msoffice-crypto      = { workspace = true }
-proptest             = { workspace = true }
-rasm-workbooks       = { workspace = true, features = ["arrow", "calculation", "ods"] }
-rstest               = { workspace = true }
-rust_xlsxwriter      = { workspace = true, features = ["streaming", "serde", "jiff"] }
-secrecy              = { workspace = true }
-serde                = { workspace = true }
-derive_more          = { workspace = true }
-umya-spreadsheet     = { workspace = true }
-spreadsheet-ods      = { workspace = true }
-xlsx-intact          = { workspace = true }
-zip                  = { workspace = true }
-roxmltree            = { workspace = true }
+arrow.workspace               = true
+arrow-array.workspace         = true
+arrow-schema.workspace        = true
+calamine.workspace            = true
+chrono.workspace              = true
+csv.workspace                 = true
+derive_more.workspace         = true
+formualizer-common.workspace  = true
+formualizer-eval.workspace    = true
+formualizer-parse.workspace   = true
+formualizer-workbook          = { workspace = true, features = ["xlsx-recalc"] }
+futures.workspace             = true
+indexmap.workspace            = true
+ironcalc.workspace            = true
+jiff.workspace                = true
+msoffice-crypto.workspace     = true
+proptest.workspace            = true
+rasm-workbooks                = { workspace = true, features = ["arrow", "calculation", "ods"] }
+roxmltree.workspace           = true
+rstest.workspace              = true
+rust_xlsxwriter               = { workspace = true, features = ["jiff", "serde", "streaming"] }
+secrecy.workspace             = true
+serde.workspace               = true
+serde_json.workspace          = true
+serde_path_to_error.workspace = true
+spreadsheet-ods.workspace     = true
+umya-spreadsheet.workspace    = true
+uuid.workspace                = true
+xlsx-intact.workspace         = true
+zip.workspace                 = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

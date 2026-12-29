@@ -9,12 +9,9 @@ public import ShadingLayout
 
 // --- [RECORDS]
 
-public protocol ColorRecord: ShaderRecord { static var code: imaging_color_step_code { get } }
+public protocol ColorRecord: ImageKernel { static var code: imaging_color_step_code { get } }
 
-extension ColorRecord {
-    public static var library: Pass.Library { .imaging }
-    public static var function: String { code.function }
-}
+extension ColorRecord { public static var function: String { code.function } }
 
 // --- [PROGRAMS]
 
@@ -69,13 +66,12 @@ public struct ImageColorProgram: Sendable {
 
     public func plan(of picture: any MTLTexture, origin: shading_kernel_origin = .init(), in whole: shading_kernel_origin = .init(), into shown: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         let slices = shown.textureType == .type2DArray ? shown.arrayLength : 0
-        try ImageGPU.match([], shown, sampling: [picture], type: slices > 0 ? .type2DArray : .type2D)
-        try RenderingError.requireDisjoint(reads, from: shown)
-        let named = try imaging_color_role.textures.numbering(reads, limit: Int(imaging_color_program_limit.textures.rawValue)).merging([.picture: picture]) { _, picture in picture }
+        try RenderingError.requireCompatible([picture], shown, type: slices > 0 ? .type2DArray : .type2D)
+        try RenderingError.requireDisjoint([picture] + reads, from: shown)
+        let named = try imaging_color_role.textures.resources(following: reads, beside: [.picture: picture], limit: Int(imaging_color_program_limit.textures.rawValue))
         let isDrawn = !shown.usage.contains(.shaderWrite)
         let extent = (UInt32(picture.width), UInt32(picture.height), slices > 0 ? UInt32(picture.arrayLength) : 0)
-        return Pass.Plan(size: SIMD2(shown.width, shown.height), reading: named.mapValues { .texture($0) }, writing: [.shown: .texture(shown)], library: .imaging) {
-            [bytes, textures, count, alpha] request, storage, size, refusal in
+        return Pass.Plan(reading: named, writing: [.shown: .texture(shown)], library: .imaging) { [bytes, textures, count, alpha] request, storage, size, refusal in
             let arena = RecordArena()
             let work = unsafe imaging_color_work(
                 steps: arena.copy(bytes), bytes: bytes.count, functions: nil, textures: arena.list(textures), step_count: UInt32(clamping: count), texture_count: UInt32(textures.count),

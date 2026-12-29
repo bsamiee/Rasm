@@ -42,11 +42,11 @@ private struct TubeStation {
 
     func ring(of sides: Int) -> [(place: SIMD3<Float>, normal: SIMD3<Float>)] {
         let up = simd_cross(along, aside)
+        let steepness = max(0, 1 - lean * lean).squareRoot()
         return (0..<sides).map { side in
             let angle = 2 * Float.pi * Float(side) / Float(sides)
             let (right, rise): (Float, Float) = (cos(angle), sin(angle))
             let outward: SIMD3<Float> = aside * right + up * rise
-            let steepness: Float = (1 - lean * lean).squareRoot()
             let normal: SIMD3<Float> = outward * steepness + along * lean
             return (middle + outward * radius, normal)
         }
@@ -56,49 +56,44 @@ private struct TubeStation {
 // --- [SWEEPING]
 
 extension CubicTube {
-    private static let finest = 256
+    fileprivate var isDrawn: Bool { [start, startHandle, endHandle, end].allSatisfy { control in control.w > 0 && control.isFinite } }
 
-    private var controls: [SIMD4<Float>] { [start, startHandle, endHandle, end] }
-
-    fileprivate var isDrawn: Bool { controls.allSatisfy { control in control.w > 0 && (0..<4).allSatisfy { lane in control[lane].isFinite } } }
-
-    private func place(at share: Float) -> (place: SIMD4<Float>, slope: SIMD4<Float>) {
-        let (first, second, third) = (mix(start, startHandle, t: share), mix(startHandle, endHandle, t: share), mix(endHandle, end, t: share))
-        let (before, after) = (mix(first, second, t: share), mix(second, third, t: share))
-        return (mix(before, after, t: share), 3 * (after - before))
-    }
-
-    private func heading(at share: Float) -> SIMD3<Float> {
-        let slopes: [SIMD4<Float>] = [place(at: share).slope, place(at: share < 0.5 ? share + 1e-3 : share - 1e-3).slope, end - start]
-        let ways = slopes.map { slope in simd_make_float3(slope) }
-        return simd_normalize(ways.first { way in simd_length_squared(way) > 1e-14 } ?? SIMD3(0, 0, 1))
-    }
-
-    fileprivate func stations(sides: Int, within tolerance: Float) -> [TubeStation] {
+    fileprivate func stations(rounds: Int, within tolerance: Float, maximumSegments: Int, limit: Int) throws(RenderingError) -> [TubeStation] {
         let first: SIMD4<Float> = start - 2 * startHandle + endHandle
         let last: SIMD4<Float> = startHandle - 2 * endHandle + end
         let pieces: Float = (0.75 * max(simd_length(first), simd_length(last)) / max(tolerance, .ulpOfOne)).squareRoot()
-        let steps = min(max(Int(pieces.rounded(.up)), 1), Self.finest)
-        let rounds = max(sides / 4, 1)
-        func cap(at share: Float, ending: Bool) -> [TubeStation] {
-            let (at, way) = (place(at: share).place, heading(at: share))
-            return (0..<rounds).map { step in
+        let steps = min(maximumSegments, max(1, Int(exactly: pieces.rounded(.up)) ?? maximumSegments))
+        let available = limit - 2 * rounds - 1
+        try RenderingError.require(steps <= available, .capacity(steps, limit: max(0, available)))
+        let body = (0...steps).map { step in
+            let share = Float(step) / Float(steps)
+            let (a, b, c) = (mix(start, startHandle, t: share), mix(startHandle, endHandle, t: share), mix(endHandle, end, t: share))
+            let (before, after) = (mix(a, b, t: share), mix(b, c, t: share))
+            let (at, slope) = (mix(before, after, t: share), 3 * (after - before))
+            let velocity = simd_make_float3(slope)
+            let run = simd_length(velocity)
+            let along: SIMD3<Float>
+            switch run {
+            case 0:
+                let acceleration = simd_make_float3(mix(first, last, t: share))
+                let directions = [share < 0.5 ? acceleration : -acceleration, simd_make_float3(last - first)]
+                along = directions.first { simd_length_squared($0) > 0 }.map { simd_normalize($0) } ?? SIMD3(0, 0, 1)
+            default: along = velocity / run
+            }
+            return TubeStation(middle: simd_make_float3(at), radius: at.w, along: along, lean: run > 0 ? -slope.w / simd_length(slope) : 0)
+        }
+        func cap(at station: TubeStation, ending: Bool) -> [TubeStation] {
+            (0..<rounds).map { step in
                 let turn = ending ? step + 1 : step - rounds
                 let angle: Float = .pi / 2 * Float(turn) / Float(rounds)
                 let (reach, lean): (Float, Float) = (cos(angle), sin(angle))
                 let isPole = ending ? step == rounds - 1 : step == 0
-                return TubeStation(middle: simd_make_float3(at) + way * (at.w * lean), radius: isPole ? 0 : at.w * reach, along: way, lean: lean)
+                return TubeStation(middle: station.middle + station.along * (station.radius * lean), radius: isPole ? 0 : station.radius * reach, along: station.along, lean: lean)
             }
         }
-        let body = (0...steps).map { step in
-            let share = Float(step) / Float(steps)
-            let (at, slope) = place(at: share)
-            let run = simd_length(simd_make_float3(slope))
-            return TubeStation(middle: simd_make_float3(at), radius: at.w, along: heading(at: share), lean: run > 0 ? -slope.w / (run * run + slope.w * slope.w).squareRoot() : 0)
-        }
-        let runs: [[TubeStation]] = [cap(at: 0, ending: false), body, cap(at: 1, ending: true)]
-        let stations = Array(runs.joined())
-        let begun = stations[0].standing(on: abs(stations[0].along.z) < 0.9 ? SIMD3(0, 0, 1) : SIMD3(1, 0, 0))
+        let stations = cap(at: body[0], ending: false) + body + cap(at: body[steps], ending: true)
+        let axis = stations[0].along
+        let begun = stations[0].standing(on: abs(axis.z) <= abs(axis.x) ? SIMD3(0, 0, 1) : SIMD3(1, 0, 0))
         return Array(stations.dropFirst().reductions(begun) { held, station in station.turned(from: held) })
     }
 }
@@ -106,11 +101,12 @@ extension CubicTube {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ViewportMesh {
-    public init(tubes: [CubicTube], sides: Int = 12, within tolerance: Float = 0.001, from origin: SIMD3<Double> = .zero, on device: any MTLDevice) throws(RenderingError) {
-        try RenderingError.require(!tubes.isEmpty && sides >= 3 && tubes.allSatisfy(\.isDrawn), .parameters)
-        let swept = tubes.map { tube in tube.stations(sides: sides, within: tolerance) }
-        let starts = swept.map(\.count).reductions(0) { start, count in start + count }
-        let limit = Int(UInt32.max) / (6 * sides)
+    public init(tubes: [CubicTube], sides: Int = 12, within tolerance: Float = 0.001, maximumSegments: Int = 256, from origin: SIMD3<Double> = .zero, on device: any MTLDevice) throws(RenderingError) {
+        try RenderingError.require(!tubes.isEmpty && sides >= 3 && maximumSegments > 0 && tubes.allSatisfy(\.isDrawn), .parameters)
+        let limit = Int(UInt32.max) / 6 / sides
+        let rounds = max(sides / 4, 1)
+        let swept = try tubes.map { tube throws(RenderingError) in try tube.stations(rounds: rounds, within: tolerance, maximumSegments: maximumSegments, limit: limit) }
+        let starts = swept.map(\.count).reductions(0, +)
         try RenderingError.require(starts[tubes.count] <= limit, .capacity(starts[tubes.count], limit: limit))
         let rings = swept.joined().flatMap { station in station.ring(of: sides) }
         let faces = zip(swept, starts).map { stations, first in
@@ -123,8 +119,8 @@ extension ViewportMesh {
             }
         }
         let isPlain = tubes.allSatisfy { tube in tube.color == .one }
-        let colors: [SIMD4<Float>] = zip(tubes, swept).flatMap { tube, stations in repeatElement(tube.color, count: stations.count * sides) }
+        let colors: [SIMD4<Float>] = isPlain ? [] : zip(tubes, swept).flatMap { tube, stations in repeatElement(tube.color, count: stations.count * sides) }
         let parts: [UInt32] = faces.enumerated().flatMap { index, corners in repeatElement(UInt32(index), count: corners.count / 3) }
-        try self.init(positions: rings.map(\.place), triangles: faces.flatMap(\.self), normals: rings.map(\.normal), colors: isPlain ? [] : colors, parts: parts, from: origin, on: device)
+        try self.init(positions: rings.map(\.place), triangles: faces.flatMap(\.self), normals: rings.map(\.normal), colors: colors, parts: parts, from: origin, on: device)
     }
 }

@@ -26,7 +26,7 @@ public struct TextureProfile: Equatable, Sendable {
     }
 
     public struct File: Equatable, Sendable {
-        public enum Depth: String, Decodable, Sendable {
+        public enum Depth: String, Codable, Sendable {
             case eight = "UINT8"
             case sixteen = "UINT16"
         }
@@ -66,9 +66,7 @@ public struct TextureProfile: Equatable, Sendable {
 
     public init(_ name: String, _ files: [File]) { (self.name, self.files) = (name, files) }
 
-    public var properties: OrderedSet<material_property> { OrderedSet(files.flatMap { file in file.lanes.map(\.property) }) }
-
-    func holds(_ property: material_property, lane: Int) -> Bool { files.contains { file in file.lanes.contains { held in held.address == Int(property.rawValue) + lane } } }
+    public var properties: OrderedSet<material_property> { OrderedSet(files.lazy.flatMap(\.lanes).map(\.property)) }
 }
 
 // --- [TAKING_IN]
@@ -84,13 +82,16 @@ extension TextureProfile {
 
         init(_ profile: TextureProfile, of found: MaterialFindings) {
             library = found.library
+            let properties = profile.properties
+            let addresses = Set(profile.files.lazy.flatMap(\.lanes).map(\.address))
+            func holds(_ property: material_property, lane: Int = 0) -> Bool { addresses.contains(Int(property.rawValue) + lane) }
             let layers: [material_property] = [.coat, .subsurface, .transmission, .fluorescence]
-            let isBare = { (layer: material_property) in !profile.holds(layer, lane: 0) && !profile.holds(layer, lane: 3) }
-            let bare: [material_property] = profile.properties.contains(.color) ? layers.filter(isBare) : []
+            let isBare = { (layer: material_property) in !holds(layer) && !holds(layer, lane: 3) }
+            let bare: [material_property] = properties.contains(.color) ? layers.filter(isBare) : []
             sunk = bare.contains { layer in found.range(layer, lane: 3).upperBound > 0 } ? Set(bare) : []
-            white = profile.holds(.emission, lane: 0) && !profile.holds(.emission, lane: 3) ? found.range(.emission, lane: 3).upperBound : nil
-            isRaised = profile.holds(.height, lane: 0) && !profile.holds(.coat_height, lane: 0)
-            isJoined = profile.properties.contains(.joined_roughness) || profile.properties.contains(.joined_direction)
+            white = holds(.emission) && !holds(.emission, lane: 3) ? found.range(.emission, lane: 3).upperBound : nil
+            isRaised = holds(.height) && !holds(.coat_height)
+            isJoined = properties.contains(.joined_roughness) || properties.contains(.joined_direction)
             taken = SIMD3(bare.contains(.coat) ? 1 : 0, bare.contains(.subsurface) ? 1 : 0, bare.contains(.transmission) ? 1 : 0)
         }
 
@@ -104,7 +105,7 @@ extension TextureProfile {
             }
         }
 
-        func isStated(_ property: material_property, in library: MaterialLibrary) -> Bool {
+        func isStated(_ property: material_property) -> Bool {
             let owner = library.weights[property]?.lane.property ?? property
             return !sunk.contains(owner) && !(isJoined && owner == .haze)
         }
@@ -125,7 +126,7 @@ extension TextureProfile {
 // --- [LISTING]
 
 extension TextureProfile {
-    struct Row: Decodable {
+    struct Row: Codable {
         let suffix: String
         let channels: [String]
         let color: Bool?
@@ -139,11 +140,12 @@ extension TextureProfile {
 
 extension TextureProfile.Lane {
     init(_ address: String, naming channels: OrderedDictionary<String, MaterialLibrary.Channel>) throws(RenderingError) {
-        let parts = address.drop { letter in letter == "-" }.split(separator: ".")
+        let inverted = address.hasPrefix("-")
+        let parts = address.dropFirst(inverted ? 1 : 0).split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
         let name = parts.first.map { part in String(part) } ?? ""
         let index = parts.count < 2 ? 0 : Int(parts[1])
         switch (channels[name] ?? channels.values.first { channel in channel.exchange == name }, index) {
-        case (let channel?, let index?) where index < channel.lanes: self.init(channel.property, index: index, isInverted: address.hasPrefix("-"))
+        case (let channel?, let index?) where (0..<channel.lanes).contains(index): self.init(channel.property, index: index, isInverted: inverted)
         default: throw .functionNotFound([address])
         }
     }
@@ -157,7 +159,7 @@ extension MaterialLibrary {
         let seen: [material_property: material_property] = [
             .specular_roughness: .resolved_roughness, .coat_roughness: .coat_resolved_roughness, .haze_roughness: .haze_resolved_roughness, .slope: .geometry_normal, .coat_slope: .geometry_coat_normal
         ]
-        let files = (deliveries["open_pbr"]?.properties ?? []).filter { property in !taken.contains(property) }.flatMap { property -> [TextureProfile.File] in
+        let files = (deliveries[MaterialFormat.materialX.delivery]?.properties ?? []).filter { property in !taken.contains(property) }.flatMap { property -> [TextureProfile.File] in
             let shown = seen[property] ?? property
             let name = properties[property == .slope || property == .coat_slope ? shown : property]?.exchange ?? ""
             return properties[shown].map { channel in files(of: channel, named: name) } ?? []

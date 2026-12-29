@@ -23,6 +23,14 @@ public struct PickerOption<Content: View>: ~Sendable {
 
     var isLocked: Bool { !isDisabled && explain != nil }
 
+    @MainActor func activate(_ choose: () -> Void) {
+        switch (isDisabled, explain) {
+        case (true, _): break
+        case (false, let explain?): explain()
+        case (false, nil): choose()
+        }
+    }
+
     public func unavailableOption(_ explain: @escaping @MainActor () -> Void) -> Self {
         var locked = self
         locked.explain = explain

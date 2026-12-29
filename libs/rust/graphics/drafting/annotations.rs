@@ -1,4 +1,5 @@
 use core::borrow::Borrow;
+use core::iter;
 
 use kurbo::{Affine, Point, Shape, Vec2};
 use linesweeper::FillRule;
@@ -10,7 +11,7 @@ use rasm_drawing::{Element, Placement, PositiveLength};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
 use crate::errors::indexed;
-use crate::graphics::{stroked, transformed};
+use crate::graphics::{located, stroked};
 use crate::legends::Legend;
 use crate::marks::Mark;
 use crate::symbols::Instance;
@@ -52,6 +53,28 @@ pub enum Content {
     Control(FeatureControl),
 }
 
+impl Content {
+    pub(crate) fn draw(
+        &self,
+        typesetter: &mut Typesetter,
+        style: &Style,
+        placement: Placement,
+        at: Point,
+        anchor: Anchor,
+        baseline: Baseline,
+        width: Option<PositiveFinite>,
+    ) -> Result<Graphics, NEVec<DraftingError>> {
+        match self {
+            Self::Label(label) => label.draw(typesetter, style, at, Vec2::new(1.0, 0.0), anchor, baseline, iter::chain(width, label.max_advance).min(), label.frame),
+            Self::Symbol(instance) => symbols::draw(typesetter, style, placement, instance, placement.inverse() * at, None),
+            Self::Control(control) => control.draw(typesetter, style, placement, placement.inverse() * at).and_then(|frame| {
+                let shift = at.y - frame.bounds(Affine::IDENTITY).center().y;
+                frame.transformed(Affine::translate((0.0, shift)))
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Annotation {
     Note(Note),
@@ -67,7 +90,10 @@ pub enum Annotation {
 impl Annotation {
     pub fn render(&self, typesetter: &mut Typesetter, style: &Style, placement: Placement) -> Result<Graphics, NEVec<DraftingError>> {
         match self {
-            Self::Note(note) => text::draw(typesetter, style, placement, note),
+            Self::Note(Note { at, angle, anchor, baseline, label }) => {
+                let (point, direction) = located(placement, *at, *angle);
+                text::labelled(typesetter, style, label, point, direction, *anchor, *baseline)
+            }
             Self::Dimension(dimension) => dimensions::draw(typesetter, style, placement, dimension),
             Self::FeatureControl(control) => control.draw(typesetter, style, placement, control.at),
             Self::Leader(leader) => leaders::draw(typesetter, style, placement, leader),
@@ -92,15 +118,4 @@ where I: IntoIterator<Item: Borrow<Annotation>> {
     let graphics = indexed::<_, Vec<_>>(annotations.into_iter().map(|annotation| annotation.borrow().render(typesetter, style, placement)))?;
     let mask = Region::union(graphics.iter().flat_map(|drawn| &drawn.masks), style.tolerance).map_err(DraftingError::from)?;
     Ok(Drawing { graphics, mask })
-}
-
-pub(crate) fn drawn(typesetter: &mut Typesetter, style: &Style, placement: Placement, content: &Content, at: Point, anchor: Anchor, baseline: Baseline) -> Result<Graphics, NEVec<DraftingError>> {
-    match content {
-        Content::Label(label) => text::labelled(typesetter, style, label, at, Vec2::new(1.0, 0.0), anchor, baseline),
-        Content::Symbol(instance) => symbols::draw(typesetter, style, placement, instance, placement.inverse() * at, None),
-        Content::Control(control) => control.draw(typesetter, style, placement, placement.inverse() * at).and_then(|frame| {
-            let shift = at.y - frame.bounds(Affine::IDENTITY).center().y;
-            transformed(frame, Affine::translate((0.0, shift)))
-        }),
-    }
 }

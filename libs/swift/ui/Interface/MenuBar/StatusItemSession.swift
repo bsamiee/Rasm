@@ -249,9 +249,7 @@ enum SessionAnswer: Equatable {
             item.expandedInterfaceDelegate = nil
             item.menu = nil
             item.button?.removeTarget(responder, action: #selector(StatusItemResponder.press), for: .primaryActionTriggered)
-            let preferences = StatusItemPreferenceKeys.preservedValues(for: autosaveName, in: defaults)
-            NSStatusBar.system.removeStatusItem(item)
-            StatusItemPreferenceKeys.restore(preferences, into: defaults)
+            defaults.withPreservedStatusItem(named: autosaveName) { NSStatusBar.system.removeStatusItem(item) }
         case nil: break
         }
     }
@@ -451,19 +449,11 @@ enum SessionAnswer: Equatable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-package enum StatusItemPreferenceKeys: Sendable {
-    public static func visibleKey(autosaveName: String) -> String { "NSStatusItem Visible \(autosaveName)" }
-
-    public static func visibleCCKey(autosaveName: String) -> String { "NSStatusItem VisibleCC \(autosaveName)" }
-
-    public static func preferredPositionKey(autosaveName: String) -> String { "NSStatusItem Preferred Position \(autosaveName)" }
-
-    public static func preservedValues(for autosaveName: String, in defaults: UserDefaults = .standard) -> [String: Any] {
-        Dictionary(
-            uniqueKeysWithValues: [visibleKey(autosaveName: autosaveName), visibleCCKey(autosaveName: autosaveName), preferredPositionKey(autosaveName: autosaveName)].compactMap { key in
-                defaults.object(forKey: key).map { value in (key, value) }
-            })
+extension UserDefaults {
+    func withPreservedStatusItem(named name: String, _ remove: () -> Void) {
+        let keys = ["Visible", "VisibleCC", "Preferred Position"].map { "NSStatusItem \($0) \(name)" }
+        let preferences = keys.compactMap { key in object(forKey: key).map { (key, $0) } }
+        remove()
+        preferences.forEach { key, value in set(value, forKey: key) }
     }
-
-    static func restore(_ values: [String: Any], into defaults: UserDefaults = .standard) { values.forEach { key, value in defaults.set(value, forKey: key) } }
 }

@@ -13,16 +13,16 @@ public struct NumericScale: Hashable, Sendable {
     private let origin: Double
     private let end: Double
 
-    public init(in range: ClosedRange<Double> = -.infinity ... .infinity, step: Double? = nil, neutral: Double? = nil, neutralReach: Double = 0, snaps: Bool = true) {
+    public init(in range: ClosedRange<Double> = -.infinity ... .infinity, step: Double? = nil, neutral: Double? = nil, neutralReach: Double = 0, snaps: Bool = true, subdivisions: Int = 100) {
         let limit = Double.greatestFiniteMagnitude
         let (lower, upper) = (min(max(range.lowerBound, -limit), limit), min(max(range.upperBound, -limit), limit))
-        let hundredth = lower > -limit && upper < limit ? upper / 100 - lower / 100 : 0
+        let divisions = Double(max(1, subdivisions))
         self.range = lower...upper
         self.step = step.flatMap(\.positiveFinite)
         self.neutral = neutral.flatMap { lower...upper ~= $0 ? $0 : nil }
         self.neutralReach = neutralReach
         self.snaps = snaps
-        increment = self.step ?? (hundredth > 0 ? hundredth : 1)
+        increment = self.step ?? (lower > -limit && upper < limit ? (upper / divisions - lower / divisions).positiveFinite : nil) ?? 1
         origin = lower > -limit ? lower : min(0, upper)
         end = upper
     }
@@ -66,19 +66,23 @@ public struct NumericScale: Hashable, Sendable {
         case nil: return neutral.map { [$0] } ?? []
         case let step?:
             let (first, last) = (index(of: range.lowerBound, step: step, rounded: .up), index(of: range.upperBound, step: step, rounded: .down))
-            let fitting = last - first < Double(count) ? 0..<max(Int(last - first) + 1, 0) : 0..<0
-            let steps = fitting.map { stop(first + Double($0), step: step) }
+            let intervals = Int(exactly: last - first)
+            let fitting = intervals.flatMap { (0..<max(0, count)).contains($0) ? $0 + 1 : nil } ?? 0
+            let steps = (0..<fitting).map { stop(first + Double($0), step: step) }
             let others = [steps.isEmpty ? nil : end, neutral].compacted()
             return Set(steps).union(others).filter(range.contains).sorted()
         }
     }
 
-    func ticks(along length: CGFloat, every spacing: CGFloat) -> [Double] { ticks(fitting: Int(min(max(length / max(spacing, 1), 0), 10_000))) }
+    private func intervals(along length: CGFloat, every spacing: CGFloat) -> Int? { Int(exactly: ((length.nonnegativeFinite ?? 0) / (spacing.positiveFinite ?? 1)).rounded(.down)) }
 
-    func marks(around value: Double, within steps: Int) -> [(index: Double, value: Double)] {
+    func ticks(along length: CGFloat, every spacing: CGFloat) -> [Double] { ticks(fitting: intervals(along: length, every: max(1, spacing)) ?? .max) }
+
+    func marks(around value: Double, along length: CGFloat, every spacing: CGFloat) -> [(index: Double, value: Double)] {
+        let radius = (intervals(along: length, every: spacing) ?? 0) / 2 + 1
         let nearest = ((clamp(value) - origin) / increment).rounded()
-        return (0...2 * max(steps, 0)).map { offset in
-            let index = nearest + Double(offset - steps)
+        return (-radius...radius).map { offset in
+            let index = nearest + Double(offset)
             let value: Double = step.map { stop(index, step: $0) } ?? origin + index * increment
             return (index, value)
         }.filter { mark in range ~= mark.value }
@@ -101,11 +105,12 @@ public struct NumericScale: Hashable, Sendable {
         }
     }
 
-    func resting(at cursor: Double, from value: Double? = nil, isFine: Bool = false) -> Double {
+    func resting(at cursor: Double, from value: Double? = nil, factor: Double = 1) -> Double {
         let cursor = clamp(cursor)
+        let isFine = factor < 1
         let snapped = isFine ? cursor : snap(cursor)
         let isExact = !isFine && snaps && step != nil || snapped != cursor || isEndOrNeutral(cursor)
-        let next = isExact ? snapped : clamp(rounded(cursor, to: increment / (isFine ? 100 : 10)))
+        let next = isExact ? snapped : clamp(rounded(cursor, to: increment * min(1, factor) / 10))
         return value.map { value in cursor < value ? min(value, next) : max(value, next) } ?? next
     }
 

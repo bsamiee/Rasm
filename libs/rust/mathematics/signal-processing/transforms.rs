@@ -6,7 +6,7 @@ use core::ops::Range;
 use core::{iter, mem};
 
 use itertools::Itertools as _;
-use ndarray::{Array, Array1, ArrayRef, Axis, CowArray, Dimension, Ix1, NdProducer, Zip};
+use ndarray::{Array, Array1, ArrayRef, Axis, CowArray, Dimension, Ix1, Zip};
 use num_complex::Complex;
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 use rayon::slice::ParallelSliceMut as _;
@@ -48,16 +48,7 @@ where D: Dimension {
     let len = NonZero::new(len).ok_or(SpectraError::Empty)?.get();
     let plan = RealFftPlanner::new().plan_fft_forward(len);
     let mut output = Array::zeros(shape);
-    real_lanes(
-        input.lanes(half),
-        &mut output,
-        half,
-        || (plan.make_input_vec(), plan.make_scratch_vec()),
-        |lane, bins, (buffer, scratch)| {
-            buffer.iter_mut().set_from(lane.iter().copied());
-            plan.process_with_scratch(buffer, bins, scratch)
-        },
-    )?;
+    real_lanes(input, &mut output, half, || (plan.make_input_vec(), plan.make_scratch_vec()), |buffer, bins, scratch| plan.process_with_scratch(buffer, bins, scratch))?;
     complex(&mut output, axes, FftDirection::Forward);
     Ok(output)
 }
@@ -81,12 +72,11 @@ where D: Dimension {
     };
     let scale = (len as f64).recip();
     real_lanes(
-        transformed.lanes(half),
+        &transformed,
         &mut output,
         half,
         || (plan.make_input_vec(), plan.make_scratch_vec()),
-        |lane, samples, (buffer, scratch)| {
-            buffer.iter_mut().set_from(lane.iter().copied());
+        |buffer, samples, scratch| {
             normalize_half(buffer, len, scale);
             plan.process_with_scratch(buffer, samples, scratch)
         },
@@ -104,12 +94,11 @@ where D: Dimension {
     let scale = (len as f64).recip();
     let mut output = Array::zeros(shape);
     real_lanes(
-        input.lanes(axis),
+        input,
         &mut output,
         axis,
         || (forward.make_input_vec(), vec![Complex::ZERO; scratch_len]),
-        |lane, values, (buffer, scratch)| {
-            buffer.iter_mut().set_from(lane.iter().copied());
+        |buffer, values, scratch| {
             let (bins, negative) = values.split_at_mut(forward.complex_len());
             forward.process_with_scratch(buffer, bins, scratch)?;
             bins.iter_mut().for_each(|bin| *bin *= scale);
@@ -232,7 +221,7 @@ where D: Dimension {
         };
         match (array.stride_of(axis) == 1).then(|| array.as_slice_memory_order_mut()).flatten() {
             Some(values) => {
-                let batch = (values.len() / len).div_ceil(rayon::current_num_threads()).max(1) * len;
+                let batch = (values.len() / len).div_ceil(rayon::current_num_threads()) * len;
                 values.par_chunks_mut(batch).for_each_init(|| vec![Complex::ZERO; scratch_len], |scratch, batch| transform(batch, scratch));
             }
             None => inplace(array, axis, scratch_len, transform),
@@ -362,28 +351,31 @@ where
     );
 }
 
-fn real_lanes<A, B, D, W>(
-    input: impl NdProducer<Item = A, Dim = D::Smaller> + Send,
+fn real_lanes<A, B, D>(
+    input: &ArrayRef<A, D>,
     output: &mut ArrayRef<B, D>,
     axis: Axis,
-    workspace: impl Fn() -> W + Sync + Send,
-    process: impl Fn(A, &mut [B], &mut W) -> Result<(), FftError> + Sync + Send,
+    workspace: impl Fn() -> (Vec<A>, Vec<Complex<f64>>) + Sync + Send,
+    process: impl Fn(&mut [A], &mut [B], &mut [Complex<f64>]) -> Result<(), FftError> + Sync + Send,
 ) -> Result<(), FftError>
 where
-    A: Send,
+    A: Copy + Sync,
     B: Copy + Default + Send,
     D: Dimension,
 {
     let size = output.len_of(axis);
-    Zip::from(input).and(output.lanes_mut(axis)).into_par_iter().try_for_each_init(
+    Zip::from(input.lanes(axis)).and(output.lanes_mut(axis)).into_par_iter().try_for_each_init(
         || (workspace(), Vec::new()),
-        |(workspace, staged), (lane, mut out)| match out.as_slice_mut() {
-            Some(values) => process(lane, values, workspace),
-            None => {
-                staged.resize(size, B::default());
-                process(lane, staged, workspace)?;
-                out.iter_mut().set_from(staged.iter().copied());
-                Ok(())
+        |((buffer, scratch), staged), (lane, mut out)| {
+            buffer.iter_mut().set_from(lane.iter().copied());
+            match out.as_slice_mut() {
+                Some(values) => process(buffer, values, scratch),
+                None => {
+                    staged.resize(size, B::default());
+                    process(buffer, staged, scratch)?;
+                    out.iter_mut().set_from(staged.iter().copied());
+                    Ok(())
+                }
             }
         },
     )

@@ -6,7 +6,6 @@ use std::io;
 use std::path::PathBuf;
 
 use camino::Utf8Path;
-use itertools::Itertools as _;
 use jiff::Timestamp;
 use rasm_boat::access::HostedPort;
 use rasm_processes::stdio::is_file_or_pipe;
@@ -27,7 +26,7 @@ use crate::runs::{self, Allocation, Call, End, Execution, Outcome, Phases, Recor
 use crate::state::{Lease, LeaseKind, ServiceSpec};
 use crate::stream::Stream;
 use crate::sync::{self, Caller, MirrorState, RunCredentials};
-use crate::transport::{TransferError, shell_quote};
+use crate::transport::TransferError;
 use crate::{Context, system, telemetry};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -67,7 +66,7 @@ impl Run<'_> {
         *phase(&mut self.record.execution.phases) += lap;
     }
 
-    fn perform(&mut self, kind: LeaseKind, invocation: &Invocation<'_>, initial: Result<(Workspace, Definition), AppError>) -> Result<u8, AppError> {
+    fn perform(&mut self, kind: LeaseKind, invocation: &Invocation, initial: Result<(Workspace, Definition), AppError>) -> Result<u8, AppError> {
         let ctx = self.ctx;
         let (workspace, stated) = initial?;
         workspace.head()?;
@@ -78,7 +77,8 @@ impl Run<'_> {
             .map(|path| Utf8Path::from_path(path).map(ToString::to_string).ok_or_else(|| TransferError::io("decoding the checkout-relative working directory")(io::ErrorKind::InvalidData.into())))
             .transpose()?;
         let caller = &mut self.record.caller;
-        caller.beside = caller.scratch.is_none() && invocation.words().is_some_and(|words| stated.config.run.own.iter().any(|row| opens_with(words.iter().map(OsStr::new), row)));
+        let words = invocation.words();
+        caller.beside = caller.scratch.is_none() && !words.is_empty() && stated.config.run.own.iter().any(|row| opens_with(words.iter().map(OsStr::new), row));
         let call = &mut self.record.execution.call;
         (call.project, call.workspace) = (Some(stated.name.clone()), Some(workspace.key()));
         self.stream.relocate(&stated.checkout, &workspace.worktree.root);
@@ -114,10 +114,10 @@ impl Run<'_> {
         self.record.execution.phases.connect += opening.saturating_sub(waited);
         let mut connection = opened?;
 
-        let spec = Spec::with_env(&project.config, self.serve.iter().flat_map(ServeArgs::environment));
+        let spec = Spec::new(&project.config, self.serve.iter().flat_map(ServeArgs::environment));
         let attempt = self.attempt(spec.as_ref(), &mut connection);
         let Connection { taken, start, .. } = &connection;
-        let id = taken.target.alias();
+        let id = taken.target.alias.as_str();
         self.record.execution.sandbox = Some(Allocation {
             member: taken.member.name.clone(),
             sandbox: id.to_owned(),
@@ -209,17 +209,13 @@ impl Run<'_> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn run(ctx: &Context, args: RunArgs) -> Result<u8, AppError> {
-    match args.line.invocation() {
-        Invocation::Sync => super::sync::run(ctx, args.commit.as_deref()),
-        invocation @ (Invocation::Arguments(_) | Invocation::Routed(_) | Invocation::Shell(_)) => {
+    match args.line.into_invocation() {
+        None => super::sync::run(ctx, args.commit.as_deref()),
+        Some(invocation) => {
             let input = is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?;
             let revision = args.commit.as_deref().or((args.scratch.is_some() && !args.working_tree).then_some("HEAD"));
             let prepared = Workspace::open(&ctx.paths, revision);
-            let sharding = prepared
-                .as_ref()
-                .ok()
-                .zip(invocation.words().filter(|_| !input && args.scratch.is_none()))
-                .and_then(|((workspace, project), words)| shards::of(ctx, workspace, project, words, || render(&invocation, Some(project))));
+            let sharding = prepared.as_ref().ok().filter(|_| !input && args.scratch.is_none()).and_then(|(workspace, project)| shards::of(ctx, workspace, project, &invocation));
             match sharding {
                 Some(split) => shards::run(ctx, &split),
                 None => Ok(execute(ctx, &invocation, None, Caller { scratch: args.scratch, input, ..Caller::default() }, prepared).0),
@@ -228,19 +224,10 @@ pub(super) fn run(ctx: &Context, args: RunArgs) -> Result<u8, AppError> {
     }
 }
 
-fn render(invocation: &Invocation<'_>, project: Option<&Definition>) -> String {
-    match (invocation, project) {
-        (Invocation::Sync, _) => String::new(),
-        (Invocation::Shell(line), _) => (*line).to_owned(),
-        (Invocation::Routed(words), Some(project)) => project.routed_command(words),
-        (other @ (Invocation::Routed(_) | Invocation::Arguments(_)), _) => other.words().into_iter().flatten().map(|word| shell_quote(word)).join(" "),
-    }
-}
-
-pub(super) fn execute(ctx: &Context, invocation: &Invocation<'_>, serve: Option<ServeArgs>, caller: Caller, prepared: Result<(Workspace, Definition), AppError>) -> (u8, Record) {
+pub(super) fn execute(ctx: &Context, invocation: &Invocation, serve: Option<ServeArgs>, caller: Caller, prepared: Result<(Workspace, Definition), AppError>) -> (u8, Record) {
     let (started, began) = (Timestamp::now(), Instant::now());
     let (lease_kind, kind) = serve.as_ref().map_or((LeaseKind::Run, RecordKind::Run), |_| (LeaseKind::Serve, RecordKind::Serve));
-    let command = render(invocation, prepared.as_ref().ok().filter(|_| caller.scratch.is_none()).map(|(_, project)| project));
+    let command = invocation.render(prepared.as_ref().ok().filter(|_| caller.scratch.is_none()).and_then(|(_, project)| project.config.run.script.as_deref()));
     let execution = Execution { call: Call { kind, command, ..Call::default() }, ..Execution::default() };
     let record = Record { timing: Timing { started, elapsed: Duration::ZERO }, execution, caller, ..Record::default() };
     let mut run = Run { ctx, stream: Stream::new(ctx.out.is_json()), serve, exposed: Vec::new(), base_warning: None, began, lapped: began, launched: None, record };

@@ -11,10 +11,6 @@ use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock, JsonObject, Tool, object};
 use serde::Serialize;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const BUDGET: usize = 6000;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, derive_more::Display)]
@@ -62,14 +58,14 @@ impl Row {
 
     pub fn cut(self, level: usize) -> Self { Self { cut: Some(level), ..self } }
 
-    pub fn page<K>(self, rows: impl IntoIterator<Item = (K, Self)>, next: impl Fn(Option<&K>) -> Call) -> (Self, Option<K>) {
+    pub fn page<K>(self, budget: usize, rows: impl IntoIterator<Item = (K, Self)>, next: impl Fn(Option<&K>) -> Call) -> (Self, Option<K>) {
         let (shown, cursor, _) = rows
             .into_iter()
             .try_fold((Vec::new(), None, 0), |(mut shown, cursor, used), (key, row)| {
                 let call = next(Some(&key));
                 let total = row.measure(1) + used;
                 match cursor {
-                    Some(_) if total.saturating_add(self.line("", Some(&call)).as_deref().map_or(0, width)) > BUDGET => ControlFlow::Break((shown, cursor, used)),
+                    Some(_) if total.saturating_add(self.line("", Some(&call)).as_deref().map_or(0, width)) > budget => ControlFlow::Break((shown, cursor, used)),
                     _ => {
                         shown.push(row);
                         ControlFlow::Continue((shown, Some((key, call)), total))
@@ -96,15 +92,20 @@ impl Row {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Report {
-    rows: Vec<Row>,
+    pub rows: Vec<Row>,
+    pub budget: usize = Self::DEFAULT_BUDGET,
+}
+
+impl Report {
+    pub const DEFAULT_BUDGET: usize = 6000;
 }
 
 impl FromIterator<Row> for Report {
     fn from_iter<T>(iter: T) -> Self
     where T: IntoIterator<Item = Row> {
-        Self { rows: iter.into_iter().collect() }
+        Self { rows: iter.into_iter().collect(), .. }
     }
 }
 
@@ -112,14 +113,13 @@ impl IntoCallToolResult for Report {
     fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
         let mut levels = BTreeSet::from([0]);
         let cells = Cell::layout(&self.rows, 0, &mut levels);
-        let level = levels.iter().copied().find(|&level| Cell::render(&cells, 0, level, None, 0, &mut |_| {}) <= BUDGET);
-        let (level, budget) = level.map_or_else(|| (levels.last().copied().unwrap_or_default(), Some(BUDGET)), |level| (level, None));
+        let level = levels.iter().copied().find(|&level| Cell::render(&cells, 0, level, None, 0, &mut |_| {}) <= self.budget);
+        let (level, budget) = level.map_or_else(|| (levels.last().copied().unwrap_or_default(), Some(self.budget)), |level| (level, None));
         let mut text = String::new();
         Cell::render(&cells, 0, level, budget, 0, &mut |line| {
             (!text.is_empty()).then(|| text.push('\n'));
             text.push_str(line);
         });
-        text.shrink_to(BUDGET * char::MAX.len_utf8());
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
     }
 }

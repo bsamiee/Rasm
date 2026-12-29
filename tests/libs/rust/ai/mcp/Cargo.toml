@@ -20,31 +20,31 @@ path = "mcp.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-http                   = { workspace = true }
-tracing                = { workspace = true }
-tracing-test           = { workspace = true, features = ["no-env-filter"] }
-axum                   = { workspace = true }
-bytes                  = { workspace = true }
-futures                = { workspace = true }
-itertools              = { workspace = true }
-jiff                   = { workspace = true }
-proptest               = { workspace = true }
-proptest-state-machine = { workspace = true }
-rasm-mcp               = { workspace = true, features = ["routing", "http", "stdio"] }
-rasm-testing           = { workspace = true }
-reqwest                = { workspace = true }
-rmcp                   = { workspace = true, features = ["server", "macros", "elicitation", "transport-async-rw", "transport-streamable-http-server"] }
-rstest                 = { workspace = true }
-schemars               = { workspace = true }
-serde                  = { workspace = true }
-serde_json             = { workspace = true }
-serde_path_to_error    = { workspace = true }
-sysexits               = { workspace = true }
-derive_more            = { workspace = true }
-tokio                  = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "test-util", "time"] }
-tokio-stream           = { workspace = true, features = ["sync"] }
-tokio-util             = { workspace = true, features = ["codec", "rt"] }
-uuid                   = { workspace = true }
+axum.workspace                   = true
+bytes.workspace                  = true
+derive_more.workspace            = true
+futures.workspace                = true
+http.workspace                   = true
+itertools.workspace              = true
+jiff.workspace                   = true
+proptest.workspace               = true
+proptest-state-machine.workspace = true
+rasm-mcp                         = { workspace = true, features = ["http", "routing", "stdio"] }
+rasm-testing.workspace           = true
+reqwest                          = { workspace = true, features = ["json"] }
+rmcp                             = { workspace = true, features = ["elicitation", "macros", "server", "transport-async-rw", "transport-streamable-http-server"] }
+rstest.workspace                 = true
+schemars.workspace               = true
+serde.workspace                  = true
+serde_json.workspace             = true
+serde_path_to_error.workspace    = true
+sysexits.workspace               = true
+tokio                            = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "test-util", "time"] }
+tokio-stream                     = { workspace = true, features = ["sync"] }
+tokio-util                       = { workspace = true, features = ["codec", "rt"] }
+tracing.workspace                = true
+tracing-test                     = { workspace = true, features = ["no-env-filter"] }
+uuid.workspace                   = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

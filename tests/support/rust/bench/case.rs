@@ -1,7 +1,7 @@
 use core::cell::LazyCell;
 use core::hint::black_box;
+use core::mem;
 use core::time::Duration;
-use core::{fmt, mem};
 use std::io;
 
 use criterion::measurement::WallTime;
@@ -30,13 +30,15 @@ pub enum Threads {
     Pool,
 }
 
+#[derive(derive_more::Debug)]
 pub struct Case {
     pub id: Id,
     pub throughput: Throughput,
 
-    pub threads: Threads = Threads::One,
-    pub measurement_time: Option<Duration> = None,
+    pub threads: Threads,
+    pub measurement_time: Option<Duration>,
 
+    #[debug(skip)]
     prepare: Box<dyn FnOnce(Id) -> Result<Held, BenchError>>,
 }
 
@@ -57,7 +59,7 @@ impl Case {
                 let digest = workload.digest().map_err(|refusal| Fault::Refused { id: case_id, refusal })?;
                 Ok(Held { id: case_id, digest, workload: Box::new(workload) })
             });
-            Self { id, throughput, prepare, .. }
+            Self { id, throughput, threads: Threads::One, measurement_time: None, prepare }
         })
     }
 
@@ -351,16 +353,12 @@ impl Case {
     }
 }
 
-impl fmt::Debug for Case {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Case").field("id", &self.id).field("throughput", &self.throughput).field("threads", &self.threads).field("measurement_time", &self.measurement_time).finish_non_exhaustive()
-    }
-}
-
+#[derive(derive_more::Debug)]
 pub struct Held {
     id: Id,
     pub(crate) digest: u64,
 
+    #[debug(skip)]
     workload: Box<dyn Workload>,
 }
 
@@ -389,10 +387,6 @@ impl Held {
             actual => Err(Fault::Digest { id: self.id, expected: self.digest, actual }.into()),
         }
     }
-}
-
-impl fmt::Debug for Held {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Held").field("id", &self.id).field("digest", &self.digest).finish_non_exhaustive() }
 }
 
 enum Trial<R, O> {

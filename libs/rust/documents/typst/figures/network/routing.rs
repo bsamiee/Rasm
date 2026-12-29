@@ -5,8 +5,8 @@ use itertools::{Itertools as _, izip};
 use kurbo::{Line, PathSeg, Rect};
 use merman_layout_shoal::ortho::{OrthogonalSpan, SpanRouteRequest, route_spans};
 use merman_layout_shoal::{
-    Axis, EdgeGeometry, EdgeSpec, Endpoint, Graph, LayoutError, LayoutGeometry, LayoutOutput, NoopWorkControl, Options, Point, PortSideHint, RoutePoint, ShapeContourHint, Side, Size, TitlePosition,
-    layout,
+    Axis, EdgeGeometry, EdgeSpec, Endpoint, Graph, LayoutError, LayoutGeometry, LayoutOutput, NoopWorkControl, Options, PORT_INK_GAP, Point, PortSideHint, RoutePoint, ShapeContourHint, Side, Size,
+    Spacing, TitlePosition, layout,
 };
 use merman_render_core::route_paint::{marker_bounds, marker_lead};
 use merman_render_core::route_types::Marker;
@@ -54,24 +54,19 @@ pub(super) fn solve<'route>(
                 Axis::Vertical => point.y = contours::contact(rect, hint, side, point.x - rect.center().x).y,
             }
         });
-    let mut pins = iter::zip(&mut geometry.nodes, positions).filter_map(|(rect, position)| Some((rect, position?)));
-    let pinned = match pins.next() {
-        None => false,
-        Some(first) => {
-            iter::once(first).chain(pins).for_each(|(rect, position)| {
-                rect.x = position.x.to_pt();
-                rect.y = position.y.to_pt();
-            });
-            enclose(graph, geometry);
-            true
-        }
-    };
-    let mut edits = routes.enumerate().filter(|(_, route)| pinned || route.constrained() || route.labels.iter().any(Option::is_some));
+    let mut pins = iter::zip(&mut geometry.nodes, positions).filter_map(|(rect, position)| Some((rect, position?))).peekable();
+    let pinned = pins.peek().is_some();
+    pins.for_each(|(rect, position)| {
+        rect.x = position.x.to_pt();
+        rect.y = position.y.to_pt();
+    });
+    _ = pinned.then(|| enclose(graph, geometry));
+    let mut edits = routes.enumerate().filter(|(_, route)| pinned || route.constrained() || route.labels.iter().any(Option::is_some)).peekable();
     let stats = &mut output.stats;
-    (stats.routed_crossings, stats.truncated_border_ports) = match edits.next() {
+    (stats.routed_crossings, stats.truncated_border_ports) = match edits.peek() {
         None => (stats.routed_crossings, stats.truncated_border_ports),
-        Some(first) => {
-            place(graph, options, geometry, pinned, iter::once(first).chain(edits))?;
+        Some(_) => {
+            place(graph, options, geometry, pinned, edits)?;
             (crossings(&geometry.edges), geometry.truncated_routes.len().strict_cast())
         }
     };
@@ -130,6 +125,7 @@ pub(super) fn connect(
     spec: &EdgeSpec,
     route: &Route,
     request: &SpanRouteRequest<'_>,
+    spacing: &Spacing,
     groups: &[merman_layout_shoal::GroupGeometry],
     contours: &[ShapeContourHint],
 ) -> Result<((Side, Side), Vec<RoutePoint>), LayoutError> {
@@ -148,7 +144,10 @@ pub(super) fn connect(
                     && area.y1 > obstacle.y0
             })
     };
-    let leads = |endpoint, port, marker, fraction| {
+    let ink = spec.start_marker.width.max(spec.shaft_width).midpoint(spec.end_marker.width.max(spec.shaft_width));
+    let pitch = spacing.port_sep.max(spacing.min_port_pitch).max(ink + PORT_INK_GAP);
+    let port_span = spacing.corner_clearance.mul_add(2.0, pitch);
+    let leads = |endpoint, port, marker, shift: f64| {
         let (rect, hint) = match endpoint {
             Endpoint::Node(id) => (request.obstacles[id.0.strict_cast::<usize>()], contours[id.0.strict_cast::<usize>()]),
             Endpoint::Group(id) => (groups[id.0.strict_cast::<usize>()].rect, ShapeContourHint::Rectangle),
@@ -165,7 +164,7 @@ pub(super) fn connect(
                     Axis::Horizontal => rect.height,
                     Axis::Vertical => rect.width,
                 };
-                let across = fixed.unwrap_or(extent * fraction);
+                let across = fixed.unwrap_or_else(|| shift * (extent / port_span).min(1.0));
                 let tip = contours::contact(rect, hint, side, across);
                 let border = contours::contact(rect, ShapeContourHint::Rectangle, side, across);
                 let (_, lead) = marker_lead(tip, side, marker);
@@ -175,7 +174,7 @@ pub(super) fn connect(
             })
             .collect_vec()
     };
-    let spread = f64::from(spec.source == spec.target) / 6.0;
+    let spread = f64::from(spec.source == spec.target) * pitch / 2.0;
     let [starts, ends] = &route.alternatives;
     let [start_marker, end_marker] = markers(spec);
     let mut start = iter::once(spec.source_port).chain(starts.iter().copied()).flat_map(|port| leads(spec.source, port, start_marker, -spread)).collect_vec();
@@ -272,7 +271,7 @@ fn place<'route>(graph: &Graph, options: &Options, geometry: &mut LayoutGeometry
             let moved = pinned || route.constrained();
             let positions = label_centers(edge);
             [edge.start_label_center, edge.label_center, edge.end_label_center] =
-                [0, 1, 2].map(|slot| route.labels[slot].map(|point| Point { x: point.x.to_pt(), y: point.y.to_pt() }).or(positions[slot].filter(|_| !moved)));
+                core::array::from_fn(|slot| route.labels[slot].map(|point| Point { x: point.x.to_pt(), y: point.y.to_pt() }).or(positions[slot].filter(|_| !moved)));
             moved.then_some((index, route))
         })
         .collect::<IndexMap<_, _>>();
@@ -293,13 +292,13 @@ fn place<'route>(graph: &Graph, options: &Options, geometry: &mut LayoutGeometry
         let mut request = SpanRouteRequest::new(&obstacles, &[], gap * 2.0);
         request.parallel_spacing = options.spacing.edge;
         request.trails = &trails;
-        (edge.ports, edge.points) = connect(spec, route, &request, &geometry.groups, &contours)?;
+        (edge.ports, edge.points) = connect(spec, route, &request, &options.spacing, &geometry.groups, &contours)?;
         edge.corridor_clearance = 0.0;
         let positions = label_centers(edge);
-        [edge.start_label_center, edge.label_center, edge.end_label_center] = [0, 1, 2].map(|slot| {
+        [edge.start_label_center, edge.label_center, edge.end_label_center] = core::array::from_fn(|slot| {
             positions[slot].or_else(|| {
                 let size = sizes[slot]?;
-                let point = anchor(&edge.points, size, slot, gap, &occupied)?;
+                let point = anchor(&edge.points, size, slot, gap, &options.spacing, &occupied)?;
                 occupied.push(centered(point, size));
                 Some(point)
             })
@@ -310,9 +309,11 @@ fn place<'route>(graph: &Graph, options: &Options, geometry: &mut LayoutGeometry
 
 const fn labels(spec: &EdgeSpec) -> [Option<Size>; 3] { [spec.start_label, spec.label, spec.end_label] }
 
-fn captions(edge: &EdgeGeometry, spec: &EdgeSpec) -> impl Iterator<Item = Rect> + use<> { iter::zip(label_centers(edge), labels(spec)).filter_map(|(center, size)| Some(centered(center?, size?))) }
+pub(super) fn captions(edge: &EdgeGeometry, spec: &EdgeSpec) -> impl Iterator<Item = Rect> + use<> {
+    iter::zip(label_centers(edge), labels(spec)).filter_map(|(center, size)| Some(centered(center?, size?)))
+}
 
-fn anchor(points: &[RoutePoint], size: Size, slot: usize, gap: f64, occupied: &[Rect]) -> Option<Point> {
+fn anchor(points: &[RoutePoint], size: Size, slot: usize, gap: f64, spacing: &Spacing, occupied: &[Rect]) -> Option<Point> {
     let mut segments = points.array_windows().map(|&[first, last]| segment(first, last)).filter(|part| part.length() > 0.0);
     let part = match slot {
         0 => segments.next(),
@@ -320,13 +321,14 @@ fn anchor(points: &[RoutePoint], size: Size, slot: usize, gap: f64, occupied: &[
         _ => segments.max_by(|first, last| first.length().total_cmp(&last.length())),
     }?;
     let unit = (part.p1 - part.p0).normalize();
-    let origin = match slot {
-        0 => part.p0 + unit * (half_projection(unit, size) + gap),
-        2 => part.p1 - unit * (half_projection(unit, size) + gap),
-        _ => part.midpoint(),
+    let along = unit * (half_projection(unit, size) + gap.max(spacing.end_label_along));
+    let (origin, clearance) = match slot {
+        0 => (part.p0 + along, gap.max(spacing.end_label_across)),
+        2 => (part.p1 - along, gap.max(spacing.end_label_across)),
+        _ => (part.midpoint(), gap),
     };
     let normal = unit.turn_90();
-    let shift = normal * (gap + half_projection(normal, size));
+    let shift = normal * (clearance + half_projection(normal, size));
     [origin - shift, origin + shift].map(|center| Point { x: center.x, y: center.y }).into_iter().min_by_key(|&point| {
         let bounds = centered(point, size);
         occupied.iter().filter(|&&rect| bounds.overlaps(rect)).count()
@@ -368,7 +370,7 @@ fn crossings(edges: &[EdgeGeometry]) -> u64 {
 
 // --- [GEOMETRY]
 
-fn rectangle(rect: merman_layout_shoal::Rect) -> Rect { Rect::from_origin_size((rect.x, rect.y), (rect.width, rect.height)) }
+pub(super) fn rectangle(rect: merman_layout_shoal::Rect) -> Rect { Rect::from_origin_size((rect.x, rect.y), (rect.width, rect.height)) }
 
 const fn frame(rect: Rect) -> merman_layout_shoal::Rect { merman_layout_shoal::Rect { x: rect.x0, y: rect.y0, width: rect.width(), height: rect.height() } }
 

@@ -21,7 +21,7 @@ use uom::si::acceleration::{meter_per_second_squared, standard_gravity};
 use uom::si::angle::degree;
 use uom::si::f64::{Acceleration, Angle, HeatFluxDensity, Length, Pressure, Ratio, ThermodynamicTemperature, Time, Velocity};
 use uom::si::heat_flux_density::watt_per_square_meter;
-use uom::si::length::{meter, millimeter};
+use uom::si::length::{meter, micrometer, millimeter};
 use uom::si::pressure::pascal;
 use uom::si::ratio::percent;
 use uom::si::thermodynamic_temperature::kelvin;
@@ -38,7 +38,6 @@ mod grids;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RESOLUTION: f64 = 1.0e-6;
 const GRID_RELATIVE: u8 = 0b0000_1000;
 const AVERAGE: StatisticalProcessType = StatisticalProcessType(0);
 const ACCUMULATION: StatisticalProcessType = StatisticalProcessType(1);
@@ -55,6 +54,8 @@ pub struct Sampled {
 
 #[derive(Debug)]
 pub struct Sampler<'places> {
+    pub screen_height: Length,
+    pub wind_height: Length,
     places: &'places [Place],
     locations: Vec<(f64, f64)>,
     layouts: HashMap<GridDefinition, SamplingGrid>,
@@ -63,9 +64,9 @@ pub struct Sampler<'places> {
 
 impl<'places> Sampler<'places> {
     #[must_use]
-    pub fn new(places: &'places [Place]) -> Self {
+    pub fn new(places: &'places [Place], screen_height: Length, wind_height: Length) -> Self {
         let locations = places.iter().map(|place| (place.position.latitude().get::<degree>(), place.position.longitude().get::<degree>())).collect();
-        Self { places, locations, layouts: HashMap::new(), values: Vec::new() }
+        Self { screen_height, wind_height, places, locations, layouts: HashMap::new(), values: Vec::new() }
     }
 
     pub fn read<R, I>(&mut self, files: I) -> Result<Vec<Sampled>, WeatherError>
@@ -77,25 +78,8 @@ impl<'places> Sampler<'places> {
         let mut receive = |site: usize, member, reading: Reading| {
             let (surface, series) = &mut sites[site];
             match reading.field {
-                Field::Orography => *surface = surface.or(reading.value.map(|height| Length::new::<meter>(height.x))),
-                Field::DryBulb
-                | Field::DewPoint
-                | Field::RelativeHumidity
-                | Field::Pressure
-                | Field::Infrared
-                | Field::GlobalIrradiance
-                | Field::DirectHorizontal
-                | Field::WindDirection
-                | Field::WindSpeed
-                | Field::Eastward
-                | Field::Northward
-                | Field::TotalSkyCover
-                | Field::Visibility
-                | Field::PrecipitableWater
-                | Field::SnowDepth
-                | Field::Albedo
-                | Field::Precipitation
-                | Field::PrecipitationRate => series.entry(member).or_default().push(reading),
+                Field::Orography | Field::Geopotential => *surface = surface.or(reading.value.map(|height| Length::new::<meter>(height.x))),
+                Field::Scalar(_) | Field::WindDirection | Field::Eastward | Field::Northward => series.entry(member).or_default().push(reading),
             }
         };
 
@@ -119,39 +103,9 @@ impl<'places> Sampler<'places> {
 
     fn sample<R>(&mut self, message: SubMessage<'_, R>, mut receive: impl FnMut(usize, Option<u8>, Reading)) -> Result<(), Malformed>
     where R: Grib2Read {
-        const METEOROLOGY: u8 = 0;
-        const GEOPOTENTIAL: (u8, Option<u8>, Option<u8>) = (METEOROLOGY, Some(3), Some(4));
-        const PARAMETERS: [(u8, u8, u8, Option<f64>, Field); 24] = {
-            const GROUND: u8 = 1;
-            const ATMOSPHERE: u8 = 10;
-            const HEIGHT: u8 = 103;
-            [
-                (0, 0, HEIGHT, Some(2.0), Field::DryBulb),
-                (0, 6, HEIGHT, Some(2.0), Field::DewPoint),
-                (1, 1, HEIGHT, Some(2.0), Field::RelativeHumidity),
-                (3, 0, GROUND, None, Field::Pressure),
-                (3, 4, GROUND, None, Field::Orography),
-                (3, 5, GROUND, None, Field::Orography),
-                (5, 3, GROUND, None, Field::Infrared),
-                (4, 7, GROUND, None, Field::GlobalIrradiance),
-                (4, 13, GROUND, None, Field::DirectHorizontal),
-                (2, 0, HEIGHT, Some(10.0), Field::WindDirection),
-                (2, 1, HEIGHT, Some(10.0), Field::WindSpeed),
-                (2, 2, HEIGHT, Some(10.0), Field::Eastward),
-                (2, 3, HEIGHT, Some(10.0), Field::Northward),
-                (6, 1, GROUND, None, Field::TotalSkyCover),
-                (6, 1, ATMOSPHERE, None, Field::TotalSkyCover),
-                (19, 0, GROUND, None, Field::Visibility),
-                (1, 3, ATMOSPHERE, None, Field::PrecipitableWater),
-                (1, 64, GROUND, None, Field::PrecipitableWater),
-                (1, 64, ATMOSPHERE, None, Field::PrecipitableWater),
-                (1, 11, GROUND, None, Field::SnowDepth),
-                (19, 1, GROUND, None, Field::Albedo),
-                (1, 7, GROUND, None, Field::PrecipitationRate),
-                (1, 8, GROUND, None, Field::Precipitation),
-                (1, 52, GROUND, None, Field::PrecipitationRate),
-            ]
-        };
+        const GROUND: u8 = 1;
+        const ATMOSPHERE: u8 = 10;
+        const HEIGHT: u8 = 103;
         fn dated(time: &DateTime) -> Result<civil::DateTime, Malformed> {
             let year = time.year.checked_cast::<i16>().ok_or(Malformed::Undated)?;
             let [month, day, hour, minute, seconds] = [time.month, time.day, time.hour, time.minute, time.second].try_map(u8::checked_cast::<i8>).ok_or(Malformed::Undated)?;
@@ -179,12 +133,32 @@ impl<'places> Sampler<'places> {
         };
         let perturbation = |EnsembleForecast { perturbation_num, .. }: EnsembleForecast| Some(perturbation_num);
         let product = message.prod_def();
-        let parameter = (message.indicator().discipline, product.parameter_category(), product.parameter_number());
-        let surfaces = product.fixed_surfaces().filter(|_| matches!(product.prod_tmpl_num(), 0 | 1 | 8 | 11));
-        let supported = PARAMETERS.into_iter().find_map(|(category, number, surface_type, height, field)| {
-            (parameter == (METEOROLOGY, Some(category), Some(number))
-                && surfaces.as_ref().is_some_and(|(surface, _)| surface.surface_type == surface_type && height.is_none_or(|metres| (surface.value() - metres).abs() < RESOLUTION)))
-            .then_some(field)
+        let supported = product.fixed_surfaces().filter(|_| message.indicator().discipline == 0 && matches!(product.prod_tmpl_num(), 0 | 1 | 8 | 11)).and_then(|(surface, _)| {
+            let scalar = |field| Some(Field::Scalar(field));
+            let at = |level: Length| (Length::new::<meter>(surface.value()) - level).abs() < Length::new::<micrometer>(1.0);
+            match (product.parameter_category()?, product.parameter_number()?, surface.surface_type) {
+                (0, 0, HEIGHT) if at(self.screen_height) => scalar(Scalar::DryBulb),
+                (0, 6, HEIGHT) if at(self.screen_height) => scalar(Scalar::DewPoint),
+                (1, 1, HEIGHT) if at(self.screen_height) => scalar(Scalar::RelativeHumidity),
+                (2, 0, HEIGHT) if at(self.wind_height) => Some(Field::WindDirection),
+                (2, 1, HEIGHT) if at(self.wind_height) => scalar(Scalar::WindSpeed),
+                (2, 2, HEIGHT) if at(self.wind_height) => Some(Field::Eastward),
+                (2, 3, HEIGHT) if at(self.wind_height) => Some(Field::Northward),
+                (3, 0, GROUND) => scalar(Scalar::Pressure),
+                (3, 4, GROUND) => Some(Field::Geopotential),
+                (3, 5, GROUND) => Some(Field::Orography),
+                (5, 3, GROUND) => scalar(Scalar::Infrared),
+                (4, 7, GROUND) => scalar(Scalar::GlobalIrradiance),
+                (4, 13, GROUND) => scalar(Scalar::DirectHorizontal),
+                (6, 1, GROUND | ATMOSPHERE) => scalar(Scalar::TotalSkyCover),
+                (19, 0, GROUND) => scalar(Scalar::Visibility),
+                (1, 3 | 64, ATMOSPHERE) | (1, 64, GROUND) => scalar(Scalar::PrecipitableWater),
+                (1, 11, GROUND) => scalar(Scalar::SnowDepth),
+                (19, 1, GROUND) => scalar(Scalar::Albedo),
+                (1, 7 | 52, GROUND) => scalar(Scalar::PrecipitationRate),
+                (1, 8, GROUND) => scalar(Scalar::Precipitation),
+                _ => None,
+            }
         });
         let timing = supported.map(|_| message.section4()).transpose()?.and_then(|section| match section.payload.template {
             ProductDefinitionTemplate::_4_0(Template4_0 { forecast_time, .. }) => Some((forecast_time, None, None)),
@@ -203,10 +177,13 @@ impl<'places> Sampler<'places> {
                     None => Some((start, None)),
                     Some(Statistical { end_of_overall_time_interval, time_ranges, .. }) => {
                         let end = Offset::UTC.to_timestamp(dated(&end_of_overall_time_interval)?)?;
+                        let accumulable = match field {
+                            Field::Scalar(_) | Field::Eastward | Field::Northward => true,
+                            Field::WindDirection | Field::Orography | Field::Geopotential => false,
+                        };
                         match &time_ranges {
                             [StatisticalProcess { statistical_process_type: process @ AVERAGE, .. }] if end > start => Some((end, Some(*process))),
-                            [StatisticalProcess { statistical_process_type: process @ ACCUMULATION, .. }] if end > start && field != Field::Orography && field != Field::WindDirection =>
-                                Some((end, Some(*process))),
+                            [StatisticalProcess { statistical_process_type: process @ ACCUMULATION, .. }] if end > start && accumulable => Some((end, Some(*process))),
                             _ => None,
                         }
                     }
@@ -224,17 +201,13 @@ impl<'places> Sampler<'places> {
                     Some(grid) => grid,
                     None => self.layouts.entry(definition.clone()).insert_entry(SamplingGrid::new(&message, &self.locations)?).into_mut(),
                 };
-                let scale = match parameter {
-                    GEOPOTENTIAL => Acceleration::new::<standard_gravity>(1.0).get::<meter_per_second_squared>().recip(),
-                    _ => 1.0,
-                };
                 let decoder = Grib2SubmessageDecoder::from(message)?;
                 let mut samples = decoder.dispatch()?;
                 self.values.clear();
                 self.values.reserve(grid.skips.len());
                 grid.skips.iter().try_for_each(|&skip| samples.nth(skip).map(|value| self.values.push(value)).ok_or(Malformed::Grid))?;
                 grid.sites.iter().enumerate().for_each(|(site, cell)| {
-                    let value = scale * cell.sample(&self.values, reading.field);
+                    let value = cell.sample(&self.values, reading.field);
                     receive(site, member, Reading { value: value.iter().all(|component| component.is_finite()).then_some(value), ..reading });
                 });
                 Ok(())
@@ -274,22 +247,8 @@ impl Cell<usize> {
                 let axis = Vector2::ith(usize::from(field == Field::Northward), 1.0);
                 self.rotation.map_or(axis, |rotation| rotation * axis) * scalar()
             }
-            Field::DryBulb
-            | Field::DewPoint
-            | Field::RelativeHumidity
-            | Field::Pressure
-            | Field::Infrared
-            | Field::GlobalIrradiance
-            | Field::DirectHorizontal
-            | Field::WindSpeed
-            | Field::TotalSkyCover
-            | Field::Visibility
-            | Field::PrecipitableWater
-            | Field::SnowDepth
-            | Field::Albedo
-            | Field::Precipitation
-            | Field::PrecipitationRate
-            | Field::Orography => Vector2::new(scalar(), 0.0),
+            Field::Scalar(_) | Field::Orography => Vector2::new(scalar(), 0.0),
+            Field::Geopotential => Vector2::new(scalar() * Acceleration::new::<standard_gravity>(1.0).get::<meter_per_second_squared>().recip(), 0.0),
         }
     }
 }
@@ -337,8 +296,18 @@ impl SamplingGrid {
 
 // --- [READINGS]
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Field {
+    Scalar(Scalar),
+    WindDirection,
+    Eastward,
+    Northward,
+    Orography,
+    Geopotential,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Scalar {
     DryBulb,
     DewPoint,
     RelativeHumidity,
@@ -346,10 +315,7 @@ enum Field {
     Infrared,
     GlobalIrradiance,
     DirectHorizontal,
-    WindDirection,
     WindSpeed,
-    Eastward,
-    Northward,
     TotalSkyCover,
     Visibility,
     PrecipitableWater,
@@ -357,7 +323,6 @@ enum Field {
     Albedo,
     Precipitation,
     PrecipitationRate,
-    Orography,
 }
 
 #[derive(Clone, Copy)]
@@ -370,14 +335,6 @@ struct Reading {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub fn read<R, I>(places: &[Place], files: I) -> Result<Vec<Sampled>, WeatherError>
-where
-    R: io::Read + io::Seek,
-    I: IntoIterator<Item = R>,
-{
-    Sampler::new(places).read(files)
-}
 
 fn series(place: &Place, readings: Vec<Reading>) -> Result<Hours, WeatherError> {
     fn period_value(steps: &mut iter::Peekable<impl Iterator<Item = (Range<Timestamp>, Vector2<f64>)>>, interval: Range<Timestamp>) -> Option<Vector2<f64>> {
@@ -403,13 +360,10 @@ fn series(place: &Place, readings: Vec<Reading>) -> Result<Hours, WeatherError> 
     let mut steps = periods.into_iter().into_group_map_by(|reading| reading.field).into_iter().map(|(field, periods)| (field, steps(periods).into_iter().peekable())).collect::<HashMap<_, _>>();
     let instantaneous = instants
         .into_iter()
-        .filter(|reading| reading.field != Field::Precipitation)
+        .filter(|reading| reading.field != Field::Scalar(Scalar::Precipitation))
         .filter_map(|reading| Some(((reading.interval.end, reading.field), (reading.reference, reading.value?))))
         .into_grouping_map()
-        .reduce(|previous, _, current| match previous.0.cmp(&current.0) {
-            core::cmp::Ordering::Greater => previous,
-            _ => current,
-        });
+        .max_by_key(|_, &(reference, _)| reference);
 
     let hour = |interval: Range<Timestamp>| {
         let elapsed = length(interval);
@@ -419,27 +373,27 @@ fn series(place: &Place, readings: Vec<Reading>) -> Result<Hours, WeatherError> 
         };
         let wind = reading(Field::Eastward).zip(reading(Field::Northward)).map(|(eastward, northward)| -(eastward + northward));
         let wind_direction = reading(Field::WindDirection).filter(|toward| toward.norm() > f64::EPSILON).or(wind.filter(|toward| toward.norm() > 0.0)).map(bearing);
-        let mut value = |field| reading(field).map(|sampled| sampled.x);
-        let [dry_bulb, dew_point] = [Field::DryBulb, Field::DewPoint].map(|field| value(field).map(ThermodynamicTemperature::new::<kelvin>));
+        let mut value = |field| reading(Field::Scalar(field)).map(|sampled| sampled.x);
+        let [dry_bulb, dew_point] = [Scalar::DryBulb, Scalar::DewPoint].map(|field| value(field).map(ThermodynamicTemperature::new::<kelvin>));
         let [infrared, global_irradiance, beam] =
-            [Field::Infrared, Field::GlobalIrradiance, Field::DirectHorizontal].map(|field| value(field).map(|flux| HeatFluxDensity::new::<watt_per_square_meter>(flux.max(0.0))));
-        let precipitation = value(Field::Precipitation).or_else(|| value(Field::PrecipitationRate)).map(|rate| Length::new::<millimeter>((rate * elapsed.as_secs_f64()).max(0.0)));
+            [Scalar::Infrared, Scalar::GlobalIrradiance, Scalar::DirectHorizontal].map(|field| value(field).map(|flux| HeatFluxDensity::new::<watt_per_square_meter>(flux.max(0.0))));
+        let precipitation = value(Scalar::Precipitation).or_else(|| value(Scalar::PrecipitationRate)).map(|rate| Length::new::<millimeter>((rate * elapsed.as_secs_f64()).max(0.0)));
         Hour {
             interval,
             dry_bulb,
             dew_point,
-            relative_humidity: value(Field::RelativeHumidity).map(|humidity| Ratio::new::<percent>(humidity).min(Ratio::new::<percent>(100.0))),
-            pressure: value(Field::Pressure).map(Pressure::new::<pascal>),
+            relative_humidity: value(Scalar::RelativeHumidity).map(|humidity| Ratio::new::<percent>(humidity).min(Ratio::new::<percent>(100.0))),
+            pressure: value(Scalar::Pressure).map(Pressure::new::<pascal>),
             infrared,
             global_irradiance,
             diffuse_irradiance: global_irradiance.zip(beam).map(|(global, beam)| (global - beam).max(HeatFluxDensity::ZERO)),
             wind_direction,
-            wind_speed: value(Field::WindSpeed).or_else(|| wind.as_ref().map(Vector2::norm)).map(Velocity::new::<meter_per_second>),
-            total_sky_cover: value(Field::TotalSkyCover).map(Ratio::new::<percent>),
-            visibility: value(Field::Visibility).map(Length::new::<meter>),
-            precipitable_water: value(Field::PrecipitableWater).map(|depth| Length::new::<millimeter>(depth.max(0.0))),
-            snow_depth: value(Field::SnowDepth).map(|depth| Length::new::<meter>(depth.max(0.0))),
-            albedo: value(Field::Albedo).map(Ratio::new::<percent>),
+            wind_speed: value(Scalar::WindSpeed).or_else(|| wind.as_ref().map(Vector2::norm)).map(Velocity::new::<meter_per_second>),
+            total_sky_cover: value(Scalar::TotalSkyCover).map(Ratio::new::<percent>),
+            visibility: value(Scalar::Visibility).map(Length::new::<meter>),
+            precipitable_water: value(Scalar::PrecipitableWater).map(|depth| Length::new::<millimeter>(depth.max(0.0))),
+            snow_depth: value(Scalar::SnowDepth).map(|depth| Length::new::<meter>(depth.max(0.0))),
+            albedo: value(Scalar::Albedo).map(Ratio::new::<percent>),
             precipitation,
             precipitation_period: precipitation.map(|_| Time::new::<second>(elapsed.as_secs_f64())),
             ..

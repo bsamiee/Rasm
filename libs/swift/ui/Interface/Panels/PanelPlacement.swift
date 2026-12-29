@@ -6,6 +6,8 @@ internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+extension NSScreen { @MainActor var menuBarHeight: CGFloat { max(safeAreaInsets.top, frame.maxY - visibleFrame.maxY, NSStatusBar.system.thickness) } }
+
 public struct NotchGeometry: Equatable, Sendable {
     public static let defaultMenuBarHeight: CGFloat = 24
     public static let defaultExpandedSize = CGSize(width: 420, height: 180)
@@ -44,16 +46,17 @@ public struct NotchGeometry: Equatable, Sendable {
     public var hasHardwareNotch: Bool { notchWidth > 0 && notchHeight > 0 }
 
     @MainActor public static func resolve(for screen: NSScreen, expandedSize: CGSize = Self.defaultExpandedSize, clearance: MenuBarClearance? = nil) -> Self {
-        let (frame, id) = (screen.frame, screen.cgDirectDisplayID)
-        let available = clearance.flatMap { $0.displayID.rawValue == id ? $0 : nil }
+        let (frame, id) = (screen.frame, screen.displayID)
+        let available = clearance.flatMap { $0.displayID == id ? $0 : nil }
         let notchHeight = screen.safeAreaInsets.top
-        let barHeight = max(notchHeight, available?.menuBarHeight ?? max(Self.defaultMenuBarHeight, frame.maxY - screen.visibleFrame.maxY))
+        let barHeight = max(notchHeight, available?.menuBarHeight ?? screen.menuBarHeight)
         let fallbackHalfWidth = min(collapsedFallbackMinimumWidth, frame.width) * 0.5
         let cutout: Range<CGFloat>? =
-            switch (notchHeight > 0, screen.auxiliaryTopLeftArea, screen.auxiliaryTopRightArea) {
-            case (false, _, _): nil
-            case (true, let left?, let right?) where left.maxX >= frame.minX && right.minX <= frame.maxX && left.maxX < right.minX: left.maxX..<right.minX
-            case (true, _, _): (frame.midX - fallbackHalfWidth)..<(frame.midX + fallbackHalfWidth)
+            switch (notchHeight > 0, screen.auxiliaryTopLeftArea, screen.auxiliaryTopRightArea, available?.notch) {
+            case (false, _, _, _): nil
+            case (true, let left?, let right?, _) where left.maxX >= frame.minX && right.minX <= frame.maxX && left.maxX < right.minX: left.maxX..<right.minX
+            case (true, _, _, let notch?) where !notch.isEmpty && notch.lowerBound >= frame.minX && notch.upperBound <= frame.maxX: CGFloat(notch.lowerBound)..<CGFloat(notch.upperBound)
+            case (true, _, _, _): (frame.midX - fallbackHalfWidth)..<(frame.midX + fallbackHalfWidth)
             }
         let leftEdge = cutout?.lowerBound ?? frame.midX
         let rightEdge = cutout?.upperBound ?? frame.midX
@@ -61,8 +64,8 @@ public struct NotchGeometry: Equatable, Sendable {
         let leftWing = occupied.left <= leftEdge && occupied.right >= leftEdge ? leftEdge - occupied.left : 0
         let rightWing = occupied.left <= rightEdge && occupied.right >= rightEdge ? occupied.right - rightEdge : 0
         return Self(
-            displayUUID: screen.display()?.uuid, screenFrame: frame, notchWidth: rightEdge - leftEdge, notchHeight: notchHeight, menuBarHeight: barHeight, leftWingWidth: leftWing,
-            rightWingWidth: rightWing, expandedSize: expandedSize, notchCenterX: (leftEdge + rightEdge) * 0.5, backingScaleFactor: screen.backingScaleFactor)
+            displayUUID: id?.uuid, screenFrame: frame, notchWidth: rightEdge - leftEdge, notchHeight: notchHeight, menuBarHeight: barHeight, leftWingWidth: leftWing, rightWingWidth: rightWing,
+            expandedSize: expandedSize, notchCenterX: (leftEdge + rightEdge) * 0.5, backingScaleFactor: screen.backingScaleFactor)
     }
 
     public func collapsedFrame(backingScaleFactor: CGFloat? = nil) -> CGRect {
@@ -195,8 +198,8 @@ extension Edge {
 
     static func statusBand(of screen: NSScreen) -> CGRect {
         let frame = screen.frame
-        let height = max(screen.safeAreaInsets.top, frame.maxY - screen.visibleFrame.maxY, NSStatusBar.system.thickness)
-        return CGRect(x: frame.minX, y: frame.maxY - height - PanelPlacement.defaultAnchorMargin, width: frame.width, height: height + PanelPlacement.defaultAnchorMargin)
+        let height = screen.menuBarHeight + PanelPlacement.defaultAnchorMargin
+        return CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height)
     }
 
     // --- [PLACEMENT]
@@ -217,7 +220,7 @@ extension Edge {
 
         case .screen(let unit, let inset, _):
             let x = direction == .rightToLeft ? 1 - unit.x : unit.x
-            let top = min(bounds.maxY, screen.flatMap { unit.y == 0 ? statusBand(of: $0).minY + PanelPlacement.defaultAnchorMargin : nil } ?? bounds.maxY)
+            let top = min(bounds.maxY, screen.flatMap { unit.y == 0 ? $0.frame.maxY - $0.menuBarHeight : nil } ?? bounds.maxY)
             let point = CGPoint(x: bounds.minX + x * bounds.width + inset.width * (1 - 2 * x), y: top - unit.y * bounds.height - inset.height * (1 - 2 * unit.y))
             let directionX = Edge.trailing.physical(in: direction).outwardNormal.dx
             let horizontal = (unit.x > UnitPoint.center.x ? -step : step) * directionX

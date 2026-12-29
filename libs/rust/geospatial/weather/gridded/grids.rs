@@ -7,11 +7,16 @@ use grib::{GridPointIndex, LatLons};
 use itertools::Itertools as _;
 use nalgebra::{Rotation2, Rotation3, Vector2, Vector3};
 use uom::si::angle::degree;
-use uom::si::f64::Angle;
+use uom::si::f64::{Angle, Length};
+use uom::si::length::{meter, millimeter};
 use validated::Validated;
 
-use super::{Cell, GRID_RELATIVE, RESOLUTION};
+use super::{Cell, GRID_RELATIVE};
 use crate::Malformed;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const MICRODEGREE: f64 = 1.0e-6;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -88,7 +93,7 @@ where G: Clone + GridPointIndex + LatLons {
 
 pub(super) fn rotated(grid: &Grid, rotation: &Rotation) -> Result<(Rotation3<f64>, bool), Malformed> {
     let unit = match (grid.initial_production_domain_basic_angle, grid.basic_angle_subdivisions) {
-        (0, _) => Some(RESOLUTION),
+        (0, _) => Some(MICRODEGREE),
         (_, 0 | u32::MAX) => None,
         (basic, subdivisions) => Some(f64::from(basic) / f64::from(subdivisions)),
     }
@@ -101,12 +106,10 @@ pub(super) fn rotated(grid: &Grid, rotation: &Rotation) -> Result<(Rotation3<f64
 }
 
 pub(super) fn projected((ni, nj): (usize, usize), template: &GridDefinitionTemplate, relative: bool, locations: &[(f64, f64)]) -> Result<Vec<Cell<(usize, usize)>>, Malformed> {
-    const ANGLE: f64 = 1.0e-6;
-    const SPACING: f64 = 1.0e-3;
     (ni >= 2 && nj >= 2).ok_or(Malformed::Grid)?;
     let ellipsoid = |shape: &EarthShape| shape.radii().map(|(major, minor)| projection::Ellipsoid::from_a_and_b(major, minor)).ok_or(Malformed::Grid);
     let spacing = |scanning: &ScanningMode, dx: u32, dy: u32| {
-        [(dx, scanning.scans_positively_for_i()), (dy, scanning.scans_positively_for_j())].map(|(step, positive)| f64::from(step) * SPACING * directed(positive))
+        [(dx, scanning.scans_positively_for_i()), (dy, scanning.scans_positively_for_j())].map(|(step, positive)| Length::new::<millimeter>(f64::from(step)).get::<meter>() * directed(positive))
     };
     let radians = |longitude: f64, latitude: f64| (longitude.to_radians(), latitude.to_radians());
     let locate = |projection: &dyn Project, first: (f64, f64), [dx, dy]: [f64; 2]| -> Result<Vec<Cell<(usize, usize)>>, Malformed> {
@@ -146,38 +149,38 @@ pub(super) fn projected((ni, nj): (usize, usize), template: &GridDefinitionTempl
         GridDefinitionTemplate::_3_30(Template3_30 { earth_shape, first_point_lat, first_point_lon, lad, lov, dx, dy, scanning_mode, latin1, latin2, .. }) => {
             let projection = Lcc::new(&LccParams {
                 ellipsoid: ellipsoid(earth_shape)?,
-                lat_0: f64::from(*lad) * ANGLE,
-                lon_0: f64::from(*lov) * ANGLE,
-                lat_1: f64::from(*latin1) * ANGLE,
-                lat_2: f64::from(*latin2) * ANGLE,
+                lat_0: f64::from(*lad) * MICRODEGREE,
+                lon_0: f64::from(*lov) * MICRODEGREE,
+                lat_1: f64::from(*latin1) * MICRODEGREE,
+                lat_2: f64::from(*latin2) * MICRODEGREE,
             })
             .map_err(Malformed::Projection)?;
-            locate(&projection, radians(f64::from(*first_point_lon) * ANGLE, f64::from(*first_point_lat) * ANGLE), spacing(scanning_mode, *dx, *dy))
+            locate(&projection, radians(f64::from(*first_point_lon) * MICRODEGREE, f64::from(*first_point_lat) * MICRODEGREE), spacing(scanning_mode, *dx, *dy))
         }
         GridDefinitionTemplate::_3_20(Template3_20 { earth_shape, first_point_lat, first_point_lon, lad, lov, dx, dy, projection_centre, scanning_mode, .. }) if !projection_centre.is_bipolar() => {
             let projection = Stere::new(&StereParams {
                 ellipsoid: ellipsoid(earth_shape)?,
-                lat_ts: f64::from(*lad) * ANGLE,
+                lat_ts: f64::from(*lad) * MICRODEGREE,
                 lat_0: 90.0 * directed(projection_centre.contains_north_pole_on_projection_plane()),
-                lon_0: f64::from(*lov) * ANGLE,
+                lon_0: f64::from(*lov) * MICRODEGREE,
                 k_0: 1.0,
             })
             .map_err(Malformed::Projection)?;
-            locate(&projection, radians(f64::from(*first_point_lon) * ANGLE, f64::from(*first_point_lat) * ANGLE), spacing(scanning_mode, *dx, *dy))
+            locate(&projection, radians(f64::from(*first_point_lon) * MICRODEGREE, f64::from(*first_point_lat) * MICRODEGREE), spacing(scanning_mode, *dx, *dy))
         }
         GridDefinitionTemplate::_3_10(Template3_10 { earth_shape, first_point_lat, first_point_lon, lad, last_point_lat, last_point_lon, scanning_mode, orientation: 0, .. }) => {
             let full = Angle::FULL_TURN.get::<degree>();
-            let [west, east] = [first_point_lon, last_point_lon].map(|&longitude| f64::from(longitude) * ANGLE);
+            let [west, east] = [first_point_lon, last_point_lon].map(|&longitude| f64::from(longitude) * MICRODEGREE);
             let (west, east) = match (scanning_mode.scans_positively_for_i(), east - west) {
                 (true, gap) if gap < 0.0 => (west, east + full),
                 (false, gap) if gap > 0.0 => (west + full, east),
                 (true | false, _) => (west, east),
             };
-            let projection = Merc::new(&MercParams { ellipsoid: ellipsoid(earth_shape)?, lat_ts: f64::from(*lad) * ANGLE, lon_0: west.midpoint(east) }).map_err(Malformed::Projection)?;
+            let projection = Merc::new(&MercParams { ellipsoid: ellipsoid(earth_shape)?, lat_ts: f64::from(*lad) * MICRODEGREE, lon_0: west.midpoint(east) }).map_err(Malformed::Projection)?;
             let [start, end] = [(west, *first_point_lat), (east, *last_point_lat)]
-                .try_map(|(longitude, latitude)| projection.project(&radians(longitude, f64::from(latitude) * ANGLE), false).map_err(Malformed::Projection))?;
+                .try_map(|(longitude, latitude)| projection.project(&radians(longitude, f64::from(latitude) * MICRODEGREE), false).map_err(Malformed::Projection))?;
             let increments = [(end.0 - start.0, ni), (end.1 - start.1, nj)].map(|(span, count)| span / (count - 1) as f64);
-            locate(&projection, radians(west, f64::from(*first_point_lat) * ANGLE), increments)
+            locate(&projection, radians(west, f64::from(*first_point_lat) * MICRODEGREE), increments)
         }
         _ => Err(Malformed::Grid),
     }

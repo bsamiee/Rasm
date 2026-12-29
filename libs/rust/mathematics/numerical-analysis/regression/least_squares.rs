@@ -10,12 +10,10 @@ use faer::{Accum, Mat, MatMut, MatRef, get_global_parallelism};
 use itertools::Itertools as _;
 use nalgebra::{DMatrix, DVector};
 use num_dual::DualNum;
-use rasm_stats::Bounds;
-use typed_floats::as_const;
 
-use super::{Estimate, EstimationError, Loss, Options, Regularization};
-use crate::errors::{AnalysisError, RootSource};
-use crate::roots::{SearchControl, minimum};
+use super::{Estimate, EstimationError, Loss, Options, Regularization, cross_validation};
+use crate::AnalysisError;
+use crate::roots::SearchControl;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -89,14 +87,11 @@ pub(super) fn solve(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization
             let clamp = |value: f64| value.clamp(f64::from_bits(1).ln(), f64::MAX.ln());
             let start = clamp(2.0_f64.mul_add(singular[smallest].ln(), f64::EPSILON.ln()));
             let last = clamp(2.0 * largest.ln());
-            let bracket = RangeInclusive { start, last };
-            match bracket {
-                bracket if start < last => {
-                    let interval = Bounds::try_new(bracket).map_err(|source| AnalysisError::Root { bracket, source: RootSource::Bounds(source) })?;
-                    minimum(gcv, interval, as_const!(StrictlyPositiveFinite, f64::from(almost::F32_TOLERANCE)), hooks)?.0.exp().min(f64::MAX)
-                }
-                _ => start.exp().min(f64::MAX),
-            }
+            let exponent = match start.total_cmp(&last) {
+                core::cmp::Ordering::Less => cross_validation(RangeInclusive { start, last }, hooks, gcv)?,
+                core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => start,
+            };
+            exponent.exp().min(f64::MAX)
         }
     };
 

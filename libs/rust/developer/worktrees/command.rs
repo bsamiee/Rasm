@@ -4,25 +4,16 @@ use std::process::{Command, Output, Stdio};
 use itertools::Itertools as _;
 use rasm_processes::output_with_input;
 
-use crate::{GitError, Worktree};
+use crate::GitError;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(super) fn git(worktree: &Worktree, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
-    command.current_dir(&worktree.root).env("GIT_DIR", worktree.repo.git_dir()).env("GIT_WORK_TREE", &worktree.root).env("GIT_INDEX_FILE", &worktree.index).args(args);
-    command
-}
 
 pub(super) fn run(command: &mut Command) -> Result<Vec<u8>, GitError> { pipe(command, &[], Stdio::piped()) }
 
 pub(super) fn attempt(output: Result<Vec<u8>, GitError>) -> Result<ControlFlow<String, Vec<u8>>, GitError> {
     match output {
         Ok(bytes) => Ok(ControlFlow::Continue(bytes)),
-        Err(GitError::Rejected { command, status, stderr }) => match status.code() {
-            Some(1) => Ok(ControlFlow::Break(stderr)),
-            _ => Err(GitError::Rejected { command, status, stderr }),
-        },
+        Err(GitError::Rejected { status, stderr, .. }) if status.code() == Some(1) => Ok(ControlFlow::Break(stderr)),
         Err(error) => Err(error),
     }
 }

@@ -317,7 +317,7 @@ internal import Tracing
         operations[token] = run
         model?.running = run
         switch operation {
-        case .signIn: signIn = SignInAttempt(id: id, provider: provider, run: run)
+        case .signIn: signIn = SignInAttempt(provider: provider, run: run)
         case .activate, .refresh, .remove: break
         }
         return task
@@ -477,14 +477,14 @@ internal import Tracing
     private func finishSignIn(_ outcome: Result<AccountModel, AccountError>, of existing: AccountModel?, provider: Provider) {
         switch (outcome, existing) {
         case (.success(let model), _):
-            signIn = existing == nil ? signIn?.ended(.connected, id: model.id) : nil
+            signIn = existing == nil ? signIn.map { SignInAttempt(provider: provider, run: $0.run, phase: .connected(model.id)) } : nil
             checkUsage(model)
         case (.failure(let error), _) where error.isCancellation || Task.isCancelled: logger.notice("sign-in canceled", metadata: ["provider": "\(provider, privacy: .public)"])
         case (.failure(let error), let model?):
             record(error, of: .signIn, for: model)
-            signIn = signIn?.ended(.refused(error))
+            signIn?.phase = .refused(error)
         case (.failure(let error), nil):
-            signIn = signIn?.ended(.refused(error))
+            signIn?.phase = .refused(error)
             trace(error)
             logger.error("sign-in failed for new account", error: error, metadata: ["provider": "\(provider, privacy: .public)"])
         }

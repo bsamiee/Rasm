@@ -6,6 +6,6 @@ public import Rendering
 
 extension imaging_peak_key {
     public func plan(of picture: any MTLTexture, into matte: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_peak_key_plan, self, reading: [imaging_peak_key_role.picture: .texture(picture)], writing: [.matte: .texture(matte)], library: .imaging)
+        Pass.Plan(unsafe imaging_peak_key_plan, self, sampling: [imaging_peak_key_role.picture: picture], writing: [.matte: matte])
     }
 }

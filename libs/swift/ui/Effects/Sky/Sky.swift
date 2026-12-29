@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Containers
 internal import Darwin
 public import EffectsLayout
 internal import Encoding
@@ -187,7 +188,9 @@ internal import simd
         let shaded = try shade.map { shade throws(RenderingError) in try open(shade.depth.holding(.data), device) }
         let cast = try shade.flatMap { shade in shaded.map { depth in (shade, depth) } }.map { shade, depth throws(RenderingError) in try shade.record(over: depth) }
         let stars = night?.stars ?? []
-        let own: [effect_sky_role: Pass.Plan.Resource?] = [.cover: picture ? try held(cover?.holding(.data)) : nil, .galaxy: try held(night?.galaxy), .stars: stars.isEmpty ? nil : .array(stars), .shade: shaded]
+        let own: [effect_sky_role: Pass.Plan.Resource?] = [
+            .cover: picture ? try held(cover?.holding(.data)) : nil, .galaxy: try held(night?.galaxy), .stars: stars.isEmpty ? nil : .array(stars), .shade: shaded
+        ]
         let reading = own.merging(numbered) { _, picture in picture }.merging(given) { own, given in given ?? own }
         let most = writing.values.contains { $0.texture?.pixelFormat == .rgba16Float } ? Float(Float16.greatestFiniteMagnitude) : .infinity
         return Pass.Plan(size: size, reading: reading, writing: writing, making: making, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
@@ -197,7 +200,9 @@ internal import simd
         }
     }
 
-    public func lighting(seen view: shading_camera_view, at time: Double = 0, side: Int = 512, using renderer: Renderer) async throws(RenderingError) -> (radiance: any MTLTexture, lamps: [shading_light]) {
+    public func lighting(
+        seen view: shading_camera_view, at time: Double = 0, side: Int = 512, using renderer: Renderer
+    ) async throws(RenderingError) -> (radiance: any MTLTexture, lamps: [shading_light]) {
         try RenderingError.require(side > 0 && side.nonzeroBitCount == 1, .parameters)
         func texture(_ format: MTLPixelFormat, levels: Bool) throws(RenderingError) -> any MTLTexture {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: side, height: side, mipmapped: levels)
@@ -217,9 +222,7 @@ internal import simd
         outputs[.lights] = lights.map { .buffer($0) }
         let sky = try plan(seen: view, at: time, reading: [.curtains: curtains.map { .texture($0.0) }], writing: outputs)
         _ = try await renderer.run([curtains.map { Pass.plan($0.1) }, .plan(sky)].compactMap(\.self))
-        let lamps = lights.map { buffer in
-            (0..<count).map { index in unsafe buffer.contents().load(fromByteOffset: index * MemoryLayout<shading_light>.stride, as: shading_light.self) }
-        }
+        let lamps = lights.map { buffer in (0..<count).map { index in unsafe buffer.contents().load(fromByteOffset: index * MemoryLayout<shading_light>.stride, as: shading_light.self) } }
         return (radiance, lamps ?? [])
     }
 

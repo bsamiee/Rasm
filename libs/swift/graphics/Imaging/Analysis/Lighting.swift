@@ -11,17 +11,14 @@ public struct LightReadings: Sendable {
     public let facings: (any MTLTexture)?
 
     public init(on device: any MTLDevice, shaped isShaped: Bool = false) throws(RenderingError) {
-        func target(_ width: Int, _ height: Int) throws(RenderingError) -> any MTLTexture {
-            try ImageGPU.texture(on: device, width: width, height: height, format: .rgba32Float, storage: .shared, usage: [.shaderRead, .shaderWrite])
-        }
         let side = Int(imaging_light_facing_side)
-        table = try target(Int(imaging_measured_columns), Int(imaging_light_row.count.rawValue))
-        facings = isShaped ? try target(side, side) : nil
+        table = try device.texture(width: Int(imaging_measured_columns), height: Int(imaging_light_row.count.rawValue), storage: .shared)
+        facings = isShaped ? try device.texture(width: side, height: side, storage: .shared) : nil
     }
 
     public func light(under lighting: imaging_lighting) -> imaging_light? {
         var light = imaging_light()
-        let (rows, faces) = (ImageGPU.texels(of: table), facings.map(ImageGPU.texels))
+        let (rows, faces) = (table.rgba32FloatTexels, facings?.rgba32FloatTexels)
         rows.withUnsafeBytes { rows in
             (faces ?? []).withUnsafeBytes { faces in
                 withUnsafePointer(to: lighting) { lighting in
@@ -44,9 +41,9 @@ extension imaging_lighting {
     }
 
     public func plan(of scene: any MTLTexture, reading measures: [imaging_light_role: any MTLTexture] = [:], into readings: LightReadings, following stream: Pass.Plan.Stream? = nil) -> Pass.Plan {
-        let reading: [imaging_light_role: Pass.Plan.Resource?] = measures.merging([.scene: scene]) { _, scene in scene }.mapValues { texture in .texture(texture) }
-        let writing: [imaging_light_role: Pass.Plan.Resource?] = [.readings: .texture(readings.table), .facings: readings.facings.map { .texture($0) }]
-        return Pass.Plan(unsafe imaging_lighting_plan, self, size: SIMD2(scene.width, scene.height), reading: reading, writing: writing.compactMapValues(\.self), stream: stream, library: .imaging)
+        Pass.Plan(
+            unsafe imaging_lighting_plan, self, size: SIMD2(scene.width, scene.height), sampling: measures.merging([.scene: scene]) { _, scene in scene },
+            writing: [.readings: readings.table, .facings: readings.facings], stream: stream)
     }
 
     public func light(

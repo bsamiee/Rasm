@@ -31,7 +31,7 @@ fn report_prunes_by_cut_level_and_appends_overflow_notice_past_budget() -> Resul
     let (_, pruned) = completed_text(Report::from_iter(rows))?;
     assert!(!pruned.lines().any(|line| line.starts_with("  low ")), "all cut-level 0 rows pruned to fit budget");
     assert_equal(pruned.lines().filter(|line| line.starts_with("  mid ")), (0..25).map(|idx| format!("  mid {idx}: kept")));
-    assert!(pruned.chars().count() <= 6000, "pruned output fits inside 6000-char budget");
+    assert!(pruned.chars().count() <= Report::DEFAULT_BUDGET, "pruned output fits inside the default character budget");
 
     let multibyte = "λ".repeat(300);
     let (total, shown) = (40, 19);
@@ -45,13 +45,13 @@ fn report_prunes_by_cut_level_and_appends_overflow_notice_past_budget() -> Resul
 #[test]
 fn row_page_cuts_off_at_budget_and_handles_empty_input() {
     let make_call = |cursor: Option<&usize>| Call { name: "list".into(), arguments: cursor.map_or_else(JsonObject::new, |after| object(json!({ "after": after }))) };
-    let (empty_row, empty_kept) = Row::new(["items"]).page(core::iter::empty::<(usize, Row)>(), make_call);
+    let (empty_row, empty_kept) = Row::new(["items"]).page(Report::DEFAULT_BUDGET, core::iter::empty::<(usize, Row)>(), make_call);
     assert_eq!(empty_kept, None, "empty page keeps no cursor");
     assert_matches!(empty_row.call, Some(Call { name, arguments }) if name == "list" && arguments.is_empty(), "empty page uses None call");
 
     let detail = "z".repeat(300);
     let entries = (0..50).map(|idx| (idx, Row::new([format_args!("entry {idx}")]).value(&detail)));
-    let (paged, last) = Row::new(["items"]).page(entries, make_call);
+    let (paged, last) = Row::new(["items"]).page(Report::DEFAULT_BUDGET, entries, make_call);
     assert_eq!(last, Some(18), "the 20th row would exceed the budget");
     assert_equal(paged.rows.iter().map(|row| row.head.as_str()), (0..19).map(|idx| format!("entry {idx}")));
     assert_eq!(paged.call.map(|call| call.arguments), Some(object(json!({"after": last}))), "page call carries last cursor");

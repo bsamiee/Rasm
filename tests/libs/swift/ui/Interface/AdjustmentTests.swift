@@ -36,8 +36,8 @@ struct NumericScaleTests {
     @Test(.timeLimit(.minutes(1))) func ticksFarFromZeroEnd() {
         let far = NumericScale(in: 0...1e300, step: 1).restricted(to: 1e299...1e299)
         #expect(far.ticks(fitting: 10) == [1e299])
-        #expect(Set(NumericScale().marks(around: 1e300, within: 3).map(\.value)) == [1e300])
-        #expect(NumericScale(in: 0...10, step: 1).marks(around: 5, within: 1).map(\.value) == [4, 5, 6])
+        #expect(Set(NumericScale().marks(around: 1e300, along: 40, every: 10).map(\.value)) == [1e300])
+        #expect(NumericScale(in: 0...10, step: 1).marks(around: 5, along: 10, every: 10).map(\.value) == [4, 5, 6])
     }
 
     // --- [STOPS]
@@ -106,7 +106,7 @@ struct NumericScaleTests {
         #expect(scale.resting(at: 2.6, from: 2.3) == 3)
         #expect(scale.resting(at: 2.25, from: 2.3) == 2)
         #expect(scale.resting(at: 2.4) == 2)
-        #expect(scale.resting(at: 2.347, from: 2, isFine: true) == 2.35)
+        #expect(scale.resting(at: 2.347, from: 2, factor: 0.1) == 2.35)
     }
 
     @Test(

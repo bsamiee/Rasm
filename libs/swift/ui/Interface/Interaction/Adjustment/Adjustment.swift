@@ -150,7 +150,7 @@ struct AdjustmentTrack: Equatable {
             switch pointer {
             case .position:
                 let cursor = parts[part].scale.value(at: track(of: part).fraction(at: sample.location[parts[part].axis] + hold.offset))
-                return (cursor, parts[part].admitted.resting(at: cursor, isFine: factor < 1))
+                return (cursor, parts[part].admitted.resting(at: cursor, factor: factor))
             case .steps: return push(part, from: hold.cursor[part], by: CGVector(dx: sample.delta.width, dy: sample.delta.height), factor: factor, value: values[part])
             }
         }
@@ -220,7 +220,7 @@ struct AdjustmentTrack: Equatable {
             case .steps(_, let movesScale): Double((movesScale ? -forward : forward) / distance) * scale.increment
             }
         let cursor = admitted.clamp(cursor + distance * factor)
-        return (cursor, forward == 0 ? value : admitted.resting(at: cursor, from: value, isFine: factor < 1))
+        return (cursor, forward == 0 ? value : admitted.resting(at: cursor, from: value, factor: factor))
     }
 }
 

@@ -6,7 +6,7 @@ use typst::layout::{Abs, Dir, Fragment, Frame, Point, Rect, Regions, Rel, Size};
 use typst_utils::Numeric as _;
 
 use self::balance::Series;
-use super::{enclose, occupied_bounds};
+use super::occupied;
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -106,14 +106,8 @@ impl Columns {
             _ = (!page.has_baseline() && frame.has_baseline()).then(|| page.set_baseline(origin.y + frame.baseline()));
             page.push_frame(origin, frame.clone());
         };
-        groups
-            .chunk_by(|left, right| matches!((left, right), (Group::Column(_), Group::Column(_))))
-            .scan(0, |index, run| {
-                let offset = *index;
-                *index += run.len();
-                Some((offset, run))
-            })
-            .for_each(|(offset, run)| match run {
+        groups.chunk_by(|left, right| matches!((left, right), (Group::Column(_), Group::Column(_)))).filter_map(|run| Some((groups.subslice_range(run)?.start, run))).for_each(
+            |(offset, run)| match run {
                 [Group::Band(fragment)] => fragment.iter().enumerate().for_each(|(index, frame)| {
                     let allocation = cursor.band(offset, index, frame.size(), self.gap);
                     place(allocation.page, allocation.bounds.min, frame);
@@ -127,7 +121,8 @@ impl Columns {
                     chosen.iter().flat_map(|entry| series.positions(entry)).for_each(|(page, origin, frame)| place(page, origin, frame));
                     allocations.extend(chosen);
                 }
-            });
+            },
+        );
         Plan { allocations, fragment: Fragment::frames(pages) }
     }
 }
@@ -167,10 +162,5 @@ impl Cursor<'_> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn occupied(frame: Frame) -> Frame {
-    let bounds = occupied_bounds(&frame);
-    enclose(frame, bounds)
-}
 
 fn occupied_fragment(fragment: Fragment) -> Fragment { Fragment::frames(fragment.into_iter().map(occupied).collect()) }

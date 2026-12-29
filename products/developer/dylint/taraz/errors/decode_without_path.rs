@@ -1,7 +1,7 @@
 use core::iter;
 
 use clippy_utils::paths::PathNS;
-use clippy_utils::res::MaybeResPath as _;
+use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::visitors::local_used_once;
 use clippy_utils::{fn_def_id, get_enclosing_block, sym};
 use rustc_ast::tokenstream::TokenTree;
@@ -91,7 +91,6 @@ lint!(|tcx, _| Pass {
         PathNS::Type,
         &["serde::de::value::MapDeserializer", "serde_core::de::value::MapDeserializer", "serde::de::value::SeqDeserializer", "serde_core::de::value::SeqDeserializer"],
     ),
-    empty: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["core::iter::Empty"]),
     deserialize_derive: FxHashSet<DefId> = paths(tcx, PathNS::Macro, &["serde::Deserialize"]),
 };
     DECODE_WITHOUT_PATH: "untracked decodes into types other than primitives, text, dynamic documents, or derived unit enums decoded by `StrDeserializer`",
@@ -167,7 +166,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let source_adt = source.peel_refs().ty_adt_def()
             && !matches!(source.peel_refs().kind(), TyKind::Adt(adt, args) if self.tracked.contains(&adt.did())
                 || self.unit_deserializers.contains(&adt.did())
-                || self.containers.contains(&adt.did()) && args.types().next().and_then(Ty::ty_adt_def).is_some_and(|iter| self.empty.contains(&iter.did())))
+                || self.containers.contains(&adt.did()) && args.types().next().is_diag_item(cx, sym::IterEmpty))
             && let Some((decoded, _)) = result_parts(cx, typeck.expr_ty(expr))
             && !untyped(cx, &self.documents, decoded)
             && !matches!(decoded.peel_refs().ty_adt_def(), Some(held) if source_adt.is_some_and(|adt| self.str_deserializers.contains(&adt.did()))

@@ -44,7 +44,7 @@ extension PerceptualColor {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = trimmed.dropFirst(prefixes.first { prefix in !prefix.isEmpty && trimmed.hasPrefix(prefix) }?.count ?? 0)
         let digits = body.count < 5 ? String(body.flatMap { digit in [digit, digit] }) : String(body)
-        switch try? [UInt8](hexEncoded: digits).lazy.map({ byte in Double(byte) / 255 }) {
+        switch try? [UInt8](hexEncoded: digits).lazy.map({ byte in Double(byte) / Double(UInt8.max) }) {
         case let channels? where 3...4 ~= channels.count: self.init(gamut: gamut, encoded: SIMD3(channels.prefix(3)), alpha: channels.dropFirst(3).first ?? 1)
         default: return nil
         }

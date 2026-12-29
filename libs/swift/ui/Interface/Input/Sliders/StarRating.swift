@@ -28,10 +28,10 @@ public struct StarRating: View {
     @State private var hovered: Double?
 
     public init(
-        _ title: LocalizedStringResource, rating: Binding<Double>, maximum: Int = 5, allowsHalfSteps: Bool = false, allowsClear: Bool = true, isReadOnly: Bool = false,
-        valueLabel: ((Double) -> Text)? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }
+        _ title: LocalizedStringResource, rating: Binding<Double>, maximum: Int = 5, stepsPerStar: Int = 1, allowsClear: Bool = true, isReadOnly: Bool = false, valueLabel: ((Double) -> Text)? = nil,
+        onEditingChanged: @escaping (Bool) -> Void = { _ in }
     ) {
-        let step = allowsHalfSteps ? 0.5 : 1
+        let step = 1 / Double(max(1, stepsPerStar))
         let scale = NumericScale(in: (allowsClear ? 0 : step)...Double(max(maximum, 1)), step: step)
         _values = Edited(rating.paired, onEditingChanged: onEditingChanged)
         part = AdjustableAxis(Text(title), on: scale) { value, locale in

@@ -11,7 +11,8 @@ internal import UniformTypeIdentifiers
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MaterialPicker: View {
-    private struct Query: Hashable {
+    private struct Query: Equatable {
+        let search: ObjectIdentifier
         let text: String
         let photograph: URL?
     }
@@ -20,7 +21,7 @@ public struct MaterialPicker: View {
     @Binding private var selection: MaterialSearch.Match?
     @State private var text = ""
     @State private var photograph: URL?
-    @State private var measured: (photograph: URL, appearance: MaterialAppearance)?
+    @State private var measured: (library: ObjectIdentifier, photograph: URL, appearance: MaterialAppearance)?
     @State private var isChoosing = false
     @State private var matches: MaterialSearch.Matches?
     @State private var refusal: RenderingError?
@@ -49,10 +50,12 @@ public struct MaterialPicker: View {
                 }.overlay { matches?.isEmpty == true ? ContentUnavailableView.search(text: text) : nil }
                 refusal.map { error in MaterialFailure(error: error, isBrief: true) }
             }
-            (pointed ?? selection).map { match in MaterialProof(match: match, search: search, studio: studio).frame(maxWidth: .infinity) }
-        }.accessibilityElement(children: .contain).accessibilityLabel(Text(title)).task(id: Query(text: text, photograph: photograph)) { await find(text, like: photograph) }.dropDestination(
-            for: URL.self, isEnabled: search.comparesLooks
-        ) { files, _ in photograph = files.first ?? photograph }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image]) { outcome in photograph = (try? outcome.get()) ?? photograph }
+            (pointed ?? selection).map { match in MaterialProof(match: match, search: search, studio: studio).id(match.id).id(ObjectIdentifier(search)).frame(maxWidth: .infinity) }
+        }.accessibilityElement(children: .contain).accessibilityLabel(Text(title)).task(id: Query(search: ObjectIdentifier(search), text: text, photograph: photograph)) {
+            await find(text, like: photograph)
+        }.dropDestination(for: URL.self, isEnabled: search.comparesLooks) { files, _ in photograph = files.first ?? photograph }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image]) {
+            outcome in photograph = (try? outcome.get()) ?? photograph
+        }
     }
 
     private var likeness: some View {
@@ -91,13 +94,13 @@ public struct MaterialPicker: View {
         do throws(RenderingError) {
             let found = try await Self.matches(text, like: appearance(of: photograph).map { appearance in material_likeness(appearance) }, in: search)
             (matches, refusal) = Task.isCancelled ? (matches, refusal) : (found, nil)
-        } catch { refusal = error }
+        } catch { refusal = Task.isCancelled ? refusal : error }
     }
 
     private func appearance(of photograph: URL?) async throws(RenderingError) -> MaterialAppearance? {
         switch (photograph, measured) {
         case (nil, _): return nil
-        case (let photograph?, let held?) where held.photograph == photograph: return held.appearance
+        case (let photograph?, let held?) where held.library == ObjectIdentifier(search.library) && held.photograph == photograph: return held.appearance
         case (let photograph?, _):
             let isScoped = photograph.startAccessingSecurityScopedResource()
             defer {
@@ -107,7 +110,7 @@ public struct MaterialPicker: View {
                 }
             }
             let appearance = try await search.library.appearance(of: .file(photograph))
-            measured = (photograph, appearance)
+            measured = (ObjectIdentifier(search.library), photograph, appearance)
             return appearance
         }
     }

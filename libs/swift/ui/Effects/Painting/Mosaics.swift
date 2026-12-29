@@ -167,7 +167,7 @@ internal import Synchronization
                 let texture = try RenderingError.bridging(as: RenderingError.renderFailed) {
                     try MTKTextureLoader(device: textures.session.device).newTexture(cgImage: drawn.image, options: [.SRGB: false, .textureUsage: MTLTextureUsage.shaderRead.rawValue])
                 }
-                let text = try glyphs.reading.isEmpty ? nil : ImageGPU.table(glyphs.reading.map { letter in SIMD4(Float(letter), 0, 0, 0) }, on: allocator.device)
+                let text = try glyphs.reading.isEmpty ? nil : ImageColorTable(glyphs.reading.map { letter in SIMD4(Float(letter), 0, 0, 0) }, on: allocator.device).texture
                 allocator.track(texture)
                 text.map { text in allocator.track(text) }
                 return (texture, text)
@@ -207,7 +207,9 @@ extension GlyphMosaic.Glyphs: Codable {
         let shapes = drawn?.compactMap { text in Path(text) }
         switch shapes {
         case let shapes? where shapes.count == drawn?.count: self = .shapes(shapes)
-        case .some: throw DecodingError.dataCorruptedError(forKey: .shapes, in: stated, debugDescription: "One of these shapes is no path. A path states the points of a step before its letter: 0 0 m 10 0 l h")
+        case .some:
+            throw DecodingError.dataCorruptedError(
+                forKey: .shapes, in: stated, debugDescription: "One of these shapes is no path. A path states the points of a step before its letter: 0 0 m 10 0 l h")
         case nil:
             self = .text(
                 try stated.decode([String].self, forKey: .text), fonts: try stated.decodeIfPresent([String].self, forKey: .fonts) ?? [],

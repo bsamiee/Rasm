@@ -5,11 +5,12 @@ use std::io::Cursor;
 
 use approx::assert_abs_diff_eq;
 use jiff::Timestamp;
-use rasm_weather::gridded::{Sampled, read};
+use rasm_weather::gridded::{Sampled, Sampler};
 use rasm_weather::{Hour, Hours, Refusal, WeatherError};
 use rstest::rstest;
 use uom::si::angle::degree;
-use uom::si::length::millimeter;
+use uom::si::f64::Length;
+use uom::si::length::{meter, millimeter};
 use uom::si::thermodynamic_temperature::kelvin;
 use uom::si::time::second;
 use uom::si::velocity::meter_per_second;
@@ -26,7 +27,7 @@ fn sampled<'message>(latitude: f64, longitude: f64, messages: impl IntoIterator<
 fn sample<'message>(latitude: f64, longitude: f64, messages: impl IntoIterator<Item = Message<'message>>) -> Result<Sampled, Failure> {
     let mut wire = Vec::new();
     messages.into_iter().try_for_each(|message| write_message(message, &mut wire))?;
-    read(&[place(latitude, longitude, 0.0)?], [Cursor::new(wire)])?.into_iter().next().ok_or(Failure::Missing(Location::caller()))
+    Sampler::new(&[place(latitude, longitude, 0.0)?], Length::new::<meter>(2.0), Length::new::<meter>(10.0)).read([Cursor::new(wire)])?.into_iter().next().ok_or(Failure::Missing(Location::caller()))
 }
 
 fn signed(value: i32) -> [u8; 4] { (value.unsigned_abs() | (u32::from(value.is_negative()) << 31)).to_be_bytes() }

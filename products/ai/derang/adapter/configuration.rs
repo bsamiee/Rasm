@@ -6,12 +6,13 @@ use core::pin::pin;
 use core::ptr::{self, NonNull};
 use std::ffi::OsStr;
 #[cfg(target_os = "macos")]
-use std::panic;
+use std::io;
 use std::path::Path;
 
 #[cfg(target_os = "macos")]
 use camino::FromPathBufError;
 use camino::{Utf8Path, Utf8PathBuf};
+use dap_types::{StartDebuggingRequestArguments, StartDebuggingRequestArgumentsRequest};
 use futures::future::OptionFuture;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use itertools::Itertools as _;
@@ -25,8 +26,6 @@ use objc2_foundation::NSString;
 use objc2_security::{SecCSFlags, SecCode, SecCodeSignatureFlags, SecStaticCode, kSecCSRequirementInformation, kSecCodeInfoEntitlementsDict, kSecCodeInfoFlags, kSecCodeInfoPlatformIdentifier};
 use rasm_mcp::report::Row;
 use serde_json::{Value, json};
-#[cfg(target_os = "macos")]
-use tokio::task;
 
 use super::executable::{RUSTC, inspect_images, rustc_commit};
 #[cfg(target_os = "macos")]
@@ -67,7 +66,7 @@ pub(super) async fn adapter(
     #[cfg(target_os = "macos")]
     #[expect(unsafe_code, reason = "Security.framework returns retained signing information as raw pointers and CF dictionaries")]
     OptionFuture::from(binary.filter(|_| profile.native && !matches!(start.target, Target::Attach(AttachTarget::Core { .. }))).map(Utf8Path::to_owned).map(|program| {
-        task::spawn_blocking(move || {
+        rasm_processes::blocking(move || {
             let url = CFURL::from_file_path(&program)?;
             let (mut code, mut information) = (ptr::null(), ptr::null());
             unsafe { SecStaticCode::create_with_path(&url, SecCSFlags::DefaultFlags, NonNull::from(&mut code)) };
@@ -88,7 +87,7 @@ pub(super) async fn adapter(
     }))
     .await
     .transpose()
-    .unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))
+    .map_err(io::Error::other)?
     .flatten()
     .map_or(Ok(()), Err)?;
 
@@ -219,7 +218,11 @@ pub(super) async fn adapter(
         (Transport::Process { invocation, server }, report)
     };
 
-    let configuration = merge(base, &[json!({ "type": profile.kind, profile.entry: start.stop_on_entry }), document, Value::Object(start.settings.clone())]);
+    let request = match start.target {
+        Target::Launch(_) => StartDebuggingRequestArgumentsRequest::Launch,
+        Target::Attach(_) => StartDebuggingRequestArgumentsRequest::Attach,
+    };
+    let configuration = merge(base, &[json!({ "request": request, "type": profile.kind, profile.entry: start.stop_on_entry }), document, Value::Object(start.settings.clone())]);
     let adapter = Adapter { environment, root, release: None };
-    Ok(Prepared { adapter, transport, configuration, notice: missing.or(python) })
+    Ok(Prepared { adapter, transport, arguments: StartDebuggingRequestArguments { configuration, request }, notice: missing.or(python) })
 }

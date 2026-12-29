@@ -61,10 +61,9 @@ fn index(curve: &typst::visualize::Curve, viewport: AABB<[f64; 2]>) -> RTree<Cac
     let native: BezPath = elements(curve, kurbo_point).collect();
     let paths = native
         .subpaths()
-        .scan(1, |offset, run| {
-            let commands = *offset..;
-            *offset += run.len();
-            Some(commands.zip(segments(run.iter().copied())))
+        .filter_map(|run| {
+            let commands = native.elements().subslice_range(run)?;
+            Some((commands.start + 1..commands.end).zip(segments(run.iter().copied())))
         })
         .flatten();
     let visible = paths.filter(|(_, path)| !matches!(path, PathSeg::Line(line) if line.p0 == line.p1)).flat_map(|(command, path)| {

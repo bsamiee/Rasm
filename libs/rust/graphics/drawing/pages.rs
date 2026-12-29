@@ -7,9 +7,8 @@ use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as
 use stacksafe::StackSafe;
 use validated::Validated;
 
-use crate::coordinates::Mapping;
 use crate::regions::Region;
-use crate::{Element, LineworkError, Placement, PositiveLength, Side, Visibility};
+use crate::{Element, LineworkError, Placement, PositiveLength, Side, Visibility, transform};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,27 +61,19 @@ pub struct Page {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn paper(viewport: Viewport) -> Result<Vec<Layer>, NEVec<LineworkError>> {
-    let mapping = Mapping::new(affine(&viewport)?);
+    let placement = affine(&viewport)?;
     let Viewport { boundary, layers, .. } = viewport;
     layers
         .into_iter()
-        .map(|Layer { name, print, view, elements }| {
-            let placed = match mapping {
-                Some(mapping) => mapping.elements(elements).ok(),
-                None => Ok(elements),
-            };
-            match placed {
-                Ok(placed) => Ok(Layer {
-                    name,
-                    print,
-                    view,
-                    elements: match &boundary {
-                        Some(region) => vec![Element::Clip { region: region.clone(), keep: Side::Inside, elements: placed.into() }],
-                        None => placed,
-                    },
-                }),
-                Err(errors) => Err(LineworkError::Layer { name, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() }),
-            }
+        .map(|layer| match transform(layer.elements, placement) {
+            Ok(placed) => Ok(Layer {
+                elements: match &boundary {
+                    Some(region) => vec![Element::Clip { region: region.clone(), keep: Side::Inside, elements: placed.into() }],
+                    None => placed,
+                },
+                ..layer
+            }),
+            Err(errors) => Err(LineworkError::Layer { name: layer.name, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() }),
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()

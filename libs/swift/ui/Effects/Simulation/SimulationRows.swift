@@ -13,8 +13,9 @@ internal import SimulationLayout
 private let bases: [String: [Int]] = Dictionary(
     uniqueKeysWithValues: (1..<field_kind.added.rawValue).compactMap { number in
         field_kind(rawValue: number).map { kind -> (String, [Int]) in
-            let members = unsafe UnsafeBufferPointer(start: field_kind_type(kind).pointee.members, count: field_kind_type(kind).pointee.member_count)
-            return unsafe (String(cString: field_kind_type(kind).pointee.name), members.filter { member in member.kind == .basis }.map { member in Int(member.offset) })
+            let type = unsafe field_kind_type(kind).pointee
+            let members = unsafe UnsafeBufferPointer(start: type.members, count: type.member_count)
+            return unsafe (String(cString: type.name), members.compactMap { member in member.kind == .basis ? Int(member.offset) : nil })
         }
     })
 
@@ -70,14 +71,6 @@ public struct SimulationRow<Row>: Equatable, Sendable {
 }
 
 // --- [PLANS]
-
-struct PlanRole: RawRepresentable, Hashable, Sendable {
-    let rawValue: UInt32
-
-    init(rawValue: UInt32) { self.rawValue = rawValue }
-
-    init(_ role: some RawRepresentable<UInt32>) { rawValue = role.rawValue }
-}
 
 protocol RecordOverRows: Sendable {
     associatedtype Record
@@ -139,16 +132,15 @@ extension RecordOverRows {
         showing read: (UnsafePointer<Record>, UnsafeMutablePointer<field_picture_slot>?, Int) -> Int, from pictures: Role, on device: (any MTLDevice)?, reading held: [Role: Pass.Plan.Resource?] = [:],
         writing results: [Role: Pass.Plan.Resource] = [:], making made: Set<Role> = [], stream: Pass.Plan.Stream? = nil, step: Int? = nil
     ) throws(RenderingError) -> Pass.Plan where Role: Hashable {
-        func numbered<Value>(_ given: [Role: Value]) -> [PlanRole: Value] { Dictionary(uniqueKeysWithValues: given.map { role, value in (PlanRole(role), value) }) }
         let shown = try device.map { device throws(RenderingError) in
             try self.pictures(named: read).enumerated().map { place, picture throws(RenderingError) in
                 let texture = try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) }
-                return (PlanRole(rawValue: pictures.rawValue + UInt32(place)), Pass.Plan.Resource?.some(.texture(texture)))
+                return (Pass.Plan.Role(pictures, offset: UInt32(place)), Pass.Plan.Resource?.some(.texture(texture)))
             }
         }
         return Pass.Plan(
-            size: .one, reading: numbered(held).merging(shown ?? []) { held, _ in held }, writing: numbered(results), making: Set(made.map { role in PlanRole(role) }), stream: stream, step: step,
-            library: .bundle(EffectLibrary.bundle)
+            size: .one, reading: Pass.Plan.Role.numbered(held).merging(shown ?? []) { held, _ in held }, writing: Pass.Plan.Role.numbered(results),
+            making: Set(made.map { role in Pass.Plan.Role(role) }), stream: stream, step: step, library: .bundle(EffectLibrary.bundle)
         ) { request, storage, bytes, refusal in stating { record, _ in unsafe planner(record, request, storage, bytes, refusal) } }
     }
 
@@ -177,41 +169,28 @@ extension PassGraph {
     }
 }
 
-extension [AuthoredRecord] { func framed(over extent: SIMD2<Float>) -> [Field] { .init(flatMap { record in record.reads.flatMap { field in field.framed(over: extent) } }.uniqued()) } }
+extension [AuthoredRecord] { func framed(over extent: SIMD2<Float>) -> [Field] { .init(flatMap { record in record.reads.flatMap { field in field.framed(over: extent).fields } }.uniqued()) } }
 
-extension AuthoredRecord {
-    func stated<Record: BitwiseCopyable>(as _: Record.Type = Record.self) -> Record { unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
-}
+extension AuthoredRecord { func stated<Record: BitwiseCopyable>(as _: Record.Type = Record.self) -> Record { unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } } }
 
 extension Field {
-    private struct Contents {
-        let isFramed: Bool
-        let isShared: Bool
-
-        func beside(_ other: Self) -> Self { Self(isFramed: isFramed || other.isFramed, isShared: isShared && other.isShared) }
-    }
-
-    private func contents(over extent: SIMD2<Float>) -> Contents {
+    fileprivate func framed(over extent: SIMD2<Float>) -> (isShared: Bool, fields: [Field]) {
         let record = record(over: extent)
-        let isDrawn = record.pictures.contains { picture in
-            switch picture.source {
-            case .content, .made: true
-            case .texture, .file, .image: false
+        let children = record.reads.map { field in field.framed(over: extent) }
+        switch bases[record.name] {
+        case let offsets? where children.allSatisfy(\.isShared):
+            let isDrawn = record.pictures.contains { picture in
+                switch picture.source {
+                case .content, .made: true
+                case .texture, .file, .image: false
+                }
             }
-        }
-        let isLaid = bases[record.name, default: []].contains { offset in
-            let basis = unsafe record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
-            return basis == field_basis.frame.rawValue || basis == field_basis.side.rawValue
-        }
-        return record.reads.reduce(Contents(isFramed: isDrawn || isLaid, isShared: bases[record.name] != nil)) { held, next in held.beside(next.contents(over: extent)) }
-    }
-
-    fileprivate func framed(over extent: SIMD2<Float>) -> [Field] {
-        let contents = contents(over: extent)
-        return switch (contents.isFramed, contents.isShared) {
-        case (false, _): []
-        case (true, true): [self]
-        case (true, false): record(over: extent).reads.flatMap { field in field.framed(over: extent) }
+            let isLaid = offsets.contains { offset in
+                let basis = unsafe record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
+                return basis == field_basis.frame.rawValue || basis == field_basis.side.rawValue
+            }
+            return (true, isDrawn || isLaid || children.contains { child in !child.fields.isEmpty } ? [self] : [])
+        case .some, nil: return (false, children.flatMap(\.fields))
         }
     }
 }

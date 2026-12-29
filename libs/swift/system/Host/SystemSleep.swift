@@ -139,13 +139,13 @@ extension SystemSleep {
     ) throws(HostError) -> AsyncStream<PowerChange> {
         let (changes, continuation) = AsyncStream<PowerChange>.makeStream(bufferingPolicy: bufferingPolicy)
         let stop = try register { message, id in
-            let awaited: Set<HostQuery> =
+            let replies: [HostQuery: @Sendable () -> IOReturn] =
                 switch (message, acknowledgment) {
-                case (.canSleep, .manual): [.allowPowerChange, .cancelPowerChange]
-                case (.canSleep, .automatic), (.willSleep, _): [.allowPowerChange]
-                case (.willNotSleep, _), (.willPowerOn, _), (.hasPoweredOn, _): []
+                case (.canSleep, .manual): answers(id)
+                case (.canSleep, .automatic), (.willSleep, _): answers(id).filter { $0.key == .allowPowerChange }
+                case (.willNotSleep, _), (.willPowerOn, _), (.hasPoweredOn, _): [:]
                 }
-            let change = PowerChange(message: message, answers: answers(id).filter { answer in awaited.contains(answer.key) })
+            let change = PowerChange(message: message, answers: replies)
             switch acknowledgment {
             case .automatic: _ = Result { () throws(HostError) in try change.allow() }
             case .manual: ()

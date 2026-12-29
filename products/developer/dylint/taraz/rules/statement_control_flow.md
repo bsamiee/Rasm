@@ -24,6 +24,7 @@ fn first_even(values: &[u32]) -> Option<u32> { values.iter().copied().find(|valu
 ```
 
 - Use an iterator or stream operation for repeated work and `let` for each resulting value
+- A `for` loop that yields items from its enclosing `gen` body is itself part of the iterator. A nested closure or generator yields only for its own body
 - Gate effects with `bool::then` or `Option::filter` and choose results with `?` or a tail `match`
 - Run an effect over an `Option` or `Result` with `.into_iter().for_each(..)`, a `match` yielding `Some` from the acting arm and `None` from the empty one
 - Refusals yield `Err` from their arm, and one `?` applies to the `match` (`match x { P(v) => Ok(v), _ => Err(e) }?`)

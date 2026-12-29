@@ -18,7 +18,7 @@ pub fn project(
     points: impl IntoIterator<Item: Borrow<Point3<f64>>>,
 ) -> Result<Vec<Option<Point3<f64>>>, ImplicitError> {
     let origin = shape.origin;
-    let mut gradients = Sampler::<(f64, Vector3<f64>)>::new(shape, evaluation, evaluation.variables());
+    let mut gradients = Sampler::<(f64, Vector3<f64>)>::new(shape, evaluation, evaluation.vars);
     let inputs = points.into_iter().map(|point| *point.borrow()).enumerate().collect::<Vec<_>>();
     let mut projected = vec![None; inputs.len()];
 
@@ -41,11 +41,8 @@ pub fn project(
         },
     });
 
-    let pending = match next {
-        ControlFlow::Break(result) => result?,
-        ControlFlow::Continue(unresolved) => unresolved,
-    };
-    let mut scalar = Sampler::<f64>::new(shape, evaluation, evaluation.variables());
+    let pending = next.map_continue(Ok).into_value()?;
+    let mut scalar = Sampler::<f64>::new(shape, evaluation, evaluation.vars);
     let samples = active(&mut scalar, origin, &pending)?;
     iter::zip(pending, samples).for_each(|((index, point), value)| projected[index] = (value.abs() <= tolerance).then_some(point));
     Ok(projected)
