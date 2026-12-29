@@ -104,12 +104,12 @@ struct Fragment_cursor {
 
     auto operator*() const noexcept -> const ON_SubDMeshFragment& { return *current; }
 
+    auto operator++(int) noexcept -> Fragment_cursor { return {.current = std::exchange(current, current->m_next_fragment)}; }
+
     auto operator++() noexcept -> Fragment_cursor& {
-        current = current->m_next_fragment;
+        (*this)++;
         return *this;
     }
-
-    auto operator++(int) noexcept -> void { ++*this; }
 
     friend auto operator==(const Fragment_cursor&, const Fragment_cursor&) noexcept -> bool = default;
 };

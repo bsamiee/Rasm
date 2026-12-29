@@ -1,7 +1,5 @@
 #pragma once
 
-#include <glaze/core/common.hpp>
-#include <glaze/core/tuple.hpp>
 #include <glaze/json/generic_fwd.hpp>
 #include <glaze/util/for_each.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -260,10 +258,11 @@ inline auto text_json(std::string_view held) -> std::optional<glz::generic> { re
 
 template <typename... Members>
     requires(sizeof...(Members) % 2UZ == 0UZ)
-auto json_object(glz::obj<Members...> members, glz::generic made = glz::generic::object_t{}) -> glz::generic {
+auto json_object(glz::generic made, Members&&... members) -> glz::generic {
     glz::for_each<sizeof...(Members) / 2UZ>([&]<std::size_t Index> {
-        std::optional<glz::generic> value = glz::get<2UZ * Index + 1UZ>(std::move(members.value));
-        std::ranges::for_each(value, [&](glz::generic& held) { made[glz::get<2UZ * Index>(members.value)] = std::move(held); });
+        const std::string_view key = members...[2UZ * Index];
+        std::optional<glz::generic> value = std::forward<Members...[2UZ * Index + 1UZ]>(members...[2UZ * Index + 1UZ]);
+        std::ranges::for_each(value, [&](glz::generic& held) { made[key] = std::move(held); });
     });
     return made;
 }
@@ -272,7 +271,7 @@ auto json_array(auto&& rows, auto made) -> glz::generic { return std::forward<de
 
 inline auto laid_parts(const glz::generic& listed) -> glz::generic {
     const auto part = [&](std::string_view key) { return member(listed, key).transform([](const glz::generic& held) static { return held; }); };
-    return json_object(glz::obj{"fields", part("fields"), "stages", part("stages")});
+    return json_object(glz::generic::object_t{}, "fields", part("fields"), "stages", part("stages"));
 }
 
 // --- [SCALARS]

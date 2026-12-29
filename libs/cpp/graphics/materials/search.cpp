@@ -1,6 +1,5 @@
 #include "search.h"
 
-#include <glaze/core/common.hpp>
 #include <glaze/core/meta.hpp>
 #include <glaze/json/generic_fwd.hpp>
 #include <glaze/json/read.hpp>
@@ -632,7 +631,7 @@ auto pattern_of(const Catalog& catalog, const Definition& stage, std::string_vie
         const auto exact = rise[0] > 0.0 ? std::optional{(1.0 - rise[1]) / rise[0]} : std::ranges::any_of(outlines, shaped) ? proportion_in(look) : std::nullopt;
         const bool keeps = parts_in(bond, "sizes").empty() && std::ranges::all_of(outlines, is_unit) && (rise[0] > 0.0 || std::is_eq(rise[1] <=> 1.0));
         return Search_index::Pattern{
-            .edit = json_object(glz::obj{"bond", json_of(Step{.record = bond}), "angle", lanes_in(look, "angle")[0]}),
+            .edit = json_object(glz::generic::object_t{}, "bond", json_of(Step{.record = bond}), "angle", lanes_in(look, "angle")[0]),
             .whole = false,
             .longest = !keeps                                     ? std::numeric_limits<double>::infinity()
                        : std::ranges::any_of(outlines, is_turned) ? turned_unit
@@ -642,7 +641,7 @@ auto pattern_of(const Catalog& catalog, const Definition& stage, std::string_vie
     };
     return preset_record(catalog, stage, preset).transform([&](const Record& look) {
         const auto bond = parts_in(look, "bond");
-        return bond.empty() ? Search_index::Pattern{.edit = json_object(glz::obj{"stage", std::string_view{stage.name}, "base", preset}), .whole = true} : taken(look, bond.front());
+        return bond.empty() ? Search_index::Pattern{.edit = json_object(glz::generic::object_t{}, "stage", std::string_view{stage.name}, "base", preset), .whole = true} : taken(look, bond.front());
     });
 }
 
@@ -898,8 +897,7 @@ auto repatterned(Laid laid, const Search_index::Pattern& pattern, const Search_i
     const auto& [name, listed] = *own.chain;
     const auto edit = [&](glz::generic& step) {
         const auto kept = [&](std::string_view key) { return find(step.get_object(), key).transform([](glz::generic& value) static { return std::move(value); }); };
-        step = pattern.whole ? json_object(glz::obj{"name", kept("name"), "on", kept("on")}, pattern.edit)
-                             : json_object(glz::obj{"bond", pattern.edit["bond"], "angle", pattern.edit["angle"]}, std::move(step));
+        step = pattern.whole ? json_object(pattern.edit, "name", kept("name"), "on", kept("on")) : json_object(std::move(step), "bond", pattern.edit["bond"], "angle", pattern.edit["angle"]);
         laid.places.push_back(std::format("chains.{}.stages[{}]{}", name, own.index, pattern.whole ? "" : ".bond"));
         return std::move(laid);
     };
@@ -1004,7 +1002,7 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
             const auto split = path.find('.');
             auto& field = step.get_object()[std::string{path.substr(0U, split)}];
             const auto preset = text_of(answer.preset);
-            field = split == std::string_view::npos ? glz::generic(preset) : json_object(glz::obj{path.substr(split + 1U), preset});
+            field = split == std::string_view::npos ? glz::generic(preset) : json_object(glz::generic::object_t{}, path.substr(split + 1U), preset);
         });
         const auto stood = std::format("formed[{}]", made.led);
         std::ranges::transform(found.answers | std::views::as_rvalue, found.answers.begin(), [&](Search_result::Answer answer) {
