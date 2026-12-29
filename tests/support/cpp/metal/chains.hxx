@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/pictures.h"
 
 namespace test::metal {
 

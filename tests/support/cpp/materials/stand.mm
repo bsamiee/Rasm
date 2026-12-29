@@ -78,6 +78,7 @@ struct Stand {
     std::uint32_t samples;
     NSData* stated;
     NSDictionary* scene;
+    NSArray<NSArray<NSNumber*>*>* places;
     test::material::Library library;
     id<MTLDevice> device;
 };
@@ -381,7 +382,7 @@ auto draw(const Stand& stand, const Shown_design& design, const Drawing& drawing
 
 // --- [PROPERTIES]
 
-auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* points) -> std::expected<void, Compute_error> {
+auto read_rows(const Stand& stand, const Shown_design& design) -> std::expected<void, Compute_error> {
     @autoreleasepool {
         const auto listed = stand.library.channels();
         const auto mask_of = [](const material_channel& held) static {
@@ -389,9 +390,6 @@ auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* poi
             return row < material_texel_rows ? std::uint64_t{1} << row : std::uint64_t{};
         };
         const auto is_stored = [&](const std::string& name) { return std::ranges::any_of(listed, [&](const material_channel& held) { return mask_of(held) != 0U && name == held.name; }); };
-        NSArray<NSDictionary*>* const entries = points[@"points"];
-        NSMutableArray<NSArray<NSNumber*>*>* const places = [NSMutableArray arrayWithCapacity:entries.count];
-        std::ranges::for_each(std::views::indices(entries.count), [&](NSUInteger index) { [places addObject:entries[index][@"place"]]; });
         NSMutableDictionary* const values = [NSMutableDictionary new];
         const auto valued = [&](const test::material::Baked& baked) {
             const auto at = [&](std::size_t property, NSArray<NSNumber*>* place) {
@@ -408,11 +406,11 @@ auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* poi
                 return std::lerp(line(y), line(beside(y)), down);
             };
             std::ranges::for_each(listed | std::views::filter([&](const material_channel& held) { return (mask_of(held) & baked.region.row_mask) != 0U; }), [&](const material_channel& found) {
-                NSMutableArray* const rows = [NSMutableArray arrayWithCapacity:places.count];
-                std::ranges::for_each(std::views::indices(places.count), [&](NSUInteger index) {
+                NSMutableArray* const rows = [NSMutableArray arrayWithCapacity:stand.places.count];
+                std::ranges::for_each(std::views::indices(stand.places.count), [&](NSUInteger index) {
                     NSMutableArray* const lanes = [NSMutableArray arrayWithCapacity:found.lanes];
                     std::ranges::for_each(std::views::indices(found.lanes), [&](std::uint32_t lane) {
-                        const auto value = at(std::to_underlying(found.property) + lane, places[index]);
+                        const auto value = at(std::to_underlying(found.property) + lane, stand.places[index]);
                         [lanes addObject:std::isfinite(value) ? static_cast<id>(@(value)) : NSNull.null];
                     });
                     [rows addObject:lanes];
@@ -433,7 +431,7 @@ auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* poi
                     @"design" : ns_string(design.name),
                     @"producer" : @"material-stand",
                     @"read_from" : @"rows baked as the picture bakes them, filtered as it samples them",
-                    @"points" : places,
+                    @"points" : stand.places,
                     @"values" : values,
                     @"absent" : absent,
                     @"converted" : @{}
@@ -496,12 +494,12 @@ auto state_captures(const Stand& stand, const Shown_design& design, std::span<co
         stand.output / design.name / "manifest.json");
 }
 
-auto show(const Stand& stand, NSDictionary* points, const std::string& name, NSDictionary* row) -> std::expected<void, Compute_error> {
+auto show(const Stand& stand, const std::string& name, NSDictionary* row) -> std::expected<void, Compute_error> {
     std::filesystem::create_directories(stand.output / name);
     return compiled(stand, name, row).and_then([&](const Shown_design& design) {
         const auto wanted = stand.samples > 0U ? drawings(stand, design) : std::vector<Drawing>{};
         const auto drawn = [&](const Drawing& drawing) { return draw(stand, design, drawing).transform([&] { std::println("{}/{}-{}", name, drawing.shot, drawing.light); }); };
-        return read_rows(stand, design, points).and_then([&] { return each(wanted, drawn); }).and_then([&] {
+        return read_rows(stand, design).and_then([&] { return each(wanted, drawn); }).and_then([&] {
             return wanted.empty() ? std::expected<void, Compute_error>{} : state_captures(stand, design, wanted);
         });
     });
@@ -517,7 +515,17 @@ auto show_all(std::span<const std::string> words) -> std::expected<void, Compute
         return test::metal::require(read.ec == std::errc{} && read.ptr == std::to_address(word.end()), Compute_failure::command, "the samples are no whole number").transform([&] { return count; });
     };
     const auto chosen = words.subspan(3U);
-    const auto shown = [&](const Stand& stand, NSDictionary* index, NSDictionary* points) {
+    const auto places_of = [](NSDictionary* points) static {
+        NSArray<NSDictionary*>* const entries = points[@"points"];
+        NSMutableArray<NSArray<NSNumber*>*>* const places = [NSMutableArray arrayWithCapacity:entries.count];
+        return each(std::views::indices(entries.count), [&](NSUInteger index) {
+            NSArray<NSNumber*>* const place = entries[index][@"place"];
+            return test::metal::present(place, Compute_failure::command, std::format("Point {} has no place", index)).transform([&](NSArray<NSNumber*>* coordinates) {
+                [places addObject:coordinates];
+            });
+        }).transform([&] { return places; });
+    };
+    const auto shown = [&](const Stand& stand, NSDictionary* index) {
         const auto rows = chosen.empty() ? names([index.allKeys sortedArrayUsingSelector:@selector(compare:)]) : chosen | std::ranges::to<std::vector>();
         return each(rows, [&](const std::string& name) -> std::expected<void, Compute_error> {
             NSDictionary* const row = index[ns_string(name)];
@@ -526,17 +534,18 @@ auto show_all(std::span<const std::string> words) -> std::expected<void, Compute
             return row == nil                   ? test::metal::failure(Compute_failure::command, std::format("{} is in no index", name))
                    : !stands && !chosen.empty() ? test::metal::failure(Compute_failure::command, std::format("{} stands in another scene than the block", name))
                    : !stands                    ? std::expected<void, Compute_error>{}
-                                                : show(stand, points, name, row);
+                                                : show(stand, name, row);
         });
     };
     return samples().and_then([&](std::uint32_t count) {
         return loaded(folder / "block" / "scene.json").and_then([&](NSData* stated) {
             return parsed(stated).and_then([&](NSDictionary* scene) {
                 return loaded(folder / "designs" / "index.json").and_then(parsed).and_then([&](NSDictionary* index) {
-                    return loaded(folder / "block" / "points.json").and_then(parsed).and_then([&](NSDictionary* points) {
+                    return loaded(folder / "block" / "points.json").and_then(parsed).and_then(places_of).and_then([&](NSArray<NSArray<NSNumber*>*>* places) {
                         return test::material::Library::open().and_then([&](test::material::Library library) {
                             return test::metal::default_device().and_then([&](id<MTLDevice> device) {
-                                return shown({.folder = folder, .output = output, .samples = count, .stated = stated, .scene = scene, .library = std::move(library), .device = device}, index, points);
+                                return shown(
+                                    {.folder = folder, .output = output, .samples = count, .stated = stated, .scene = scene, .places = places, .library = std::move(library), .device = device}, index);
                             });
                         });
                     });
