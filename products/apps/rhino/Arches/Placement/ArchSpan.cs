@@ -155,11 +155,13 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
     private static Vector3d Unit(Vector3d along, Vector3d fallback) => along.IsTiny() ? fallback : along / along.Length;
 }
 
-[SmartEnum]
+[SmartEnum<string>]
+[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
+[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class ArchPlane {
-    public static readonly ArchPlane Facing = new(static ground => ground.Facing);
-    public static readonly ArchPlane Vertical = new(static ground => ground.Upright);
-    public static readonly ArchPlane CPlane = new(static ground => (ground.Construction.XAxis, ground.Construction.ZAxis, None));
+    public static readonly ArchPlane Facing = new(nameof(Facing), static ground => ground.Facing);
+    public static readonly ArchPlane Vertical = new(nameof(Vertical), static ground => ground.Upright);
+    public static readonly ArchPlane CPlane = new(nameof(CPlane), static ground => (ground.Construction.XAxis, ground.Construction.ZAxis, None));
 
     [UseDelegateFromConstructor]
     public partial (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) Laid(ArchGround ground);

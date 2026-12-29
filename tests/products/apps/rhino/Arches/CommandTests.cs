@@ -37,7 +37,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     // --- [READINGS]
 
     private static Seq<Guid> Present(RhinoDoc doc)
-        => toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true }).Select(static found => found.Id).Order());
+        => toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true }).Select(static found => found.Id).Order()).Strict();
 
     private static Seq<Guid> Parts(RhinoDoc doc, Guid arch) => ArchObjects.Definition.ObjectIds(ArchDocument.Live(doc, arch));
 
@@ -81,13 +81,13 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     [InlineData(true, true)]
     public async Task TheCircularToolbarUsesTheFirstPickAsTheFootOrMiddleAndEndsOnTheSecondPick(bool named, bool centered) {
         XElement[] toolbars = [.. session.File.Descendants("tool_bar")];
-        XElement toolbar = Assert.Single(toolbars, static row => string.Equals(row.Element("text")?.Value, nameof(Arches), StringComparison.Ordinal));
+        XElement toolbar = Assert.Single(toolbars, static row => string.Equals(row.Element("text")?.Element("locale_1033")?.Value, nameof(Arches), StringComparison.Ordinal));
         XElement circular = Assert.Single(toolbar.Elements("tool_bar_item"),
-            static row => string.Equals(row.Element("text")?.Value, nameof(ArchFamily.Circular), StringComparison.Ordinal));
+            static row => string.Equals(row.Element("text")?.Element("locale_1033")?.Value, nameof(ArchFamily.Circular), StringComparison.Ordinal));
         Guid flyoutId = (Guid)Assert.Single(circular.Elements("link"));
         XElement flyout = Assert.Single(toolbars, row => (Guid?)row.Attribute("guid") == flyoutId);
         XElement semicircular = Assert.Single(flyout.Elements("tool_bar_item"),
-            static row => string.Equals(row.Element("text")?.Value, nameof(ArchType.Semicircular), StringComparison.Ordinal));
+            static row => string.Equals(row.Element("text")?.Element("locale_1033")?.Value, nameof(ArchType.Semicircular), StringComparison.Ordinal));
         Guid macroId = (Guid)Assert.Single((named ? semicircular : circular).Elements(centered ? "right_macro_id" : "left_macro_id"));
         XElement macro = Assert.Single(session.File.Descendants("macro_item"), row => (Guid?)row.Attribute("guid") == macroId);
         string script = Assert.Single(macro.Elements("script")).Value;
@@ -105,7 +105,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 RhinoHost.PointsClose(span.From, curve.PointAtStart, doc.ModelAbsoluteTolerance);
                 RhinoHost.PointsClose(span.To, curve.PointAtEnd, doc.ModelAbsoluteTolerance);
                 RhinoHost.PointsClose(new Point3d(2d * metre, 6d * metre, 0d), curve.PointAtNormalizedLength(0.5), doc.ModelAbsoluteTolerance);
-                Assert.Contains(nameof(ArchFamily.Circular), Assert.Single(doc.GetUndoRecords()).Description, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains(ArchType.Semicircular.Title, Assert.Single(doc.GetUndoRecords()).Description, StringComparison.OrdinalIgnoreCase);
             }).OnMainThread
             from undone in UndoRecords.Move(doc, -1)
             from removed in IO.lift(() => Assert.Empty(Present(doc))).OnMainThread
@@ -352,7 +352,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     }
 
     [Fact]
-    public async Task UndoingTheWallStepAloneIsLeftToRedoAndMadeGoodAtTheNextChangeOfTheModel() {
+    public async Task TheWallAndItsArchMoveTogetherThroughUndoAndRedo() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (Point3d before, Point3d after) = (new(-4.5, 1d, -1d), new(6.5, 1d, -1d));
         await RhinoHost.RunAsync(RhinoHost.Native(
@@ -361,13 +361,13 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from shifted in Commits.Commit(doc, "Shift", ObjectEdits.Transform(doc, new ObjectTarget.Ids([cut.Arch]), Transform.Translation(3d, 0d, 0d)))
             from turned in MainLoop.Turn
             from followed in IO.lift(() =>
-                Assert.Equal((true, false, records + 2), (Filled(doc, cut.Wall, before), Filled(doc, cut.Wall, after), doc.GetUndoRecords().Length)))
+                Assert.Equal((true, false, records + 1), (Filled(doc, cut.Wall, before), Filled(doc, cut.Wall, after), doc.GetUndoRecords().Length)))
             from undone in UndoRecords.Move(doc, -1)
             from looked in Calls.Script(doc, "! _SelNone")
             from idle in MainLoop.Turn
             from left in IO.lift(() =>
                 Assert.Equal((false, true, 1), (Filled(doc, cut.Wall, before), Filled(doc, cut.Wall, after), doc.GetRedoRecords().Length)))
-            from drawn in Calls.Script(doc, "! _Point w0,50,0")
+            from redone in UndoRecords.Move(doc, 1)
             from agreed in IO.lift(() => Assert.Equal((true, false), (Filled(doc, cut.Wall, before), Filled(doc, cut.Wall, after))))
             select agreed));
     }

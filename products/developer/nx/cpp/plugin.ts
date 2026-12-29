@@ -255,6 +255,10 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                                             ownCalls.filter(({ name: command }) => command === 'target_presets' || command === 'target_listing'),
                                             () => posix.join(escapeGlob(directory(folder)), '*-listing/**/*.h'),
                                         ),
+                                        ...when(
+                                            ownCalls.filter(({ name: command, words: [, kind] }) => command === 'add_library' && kind === 'SHARED'),
+                                            () => posix.join(escapeGlob(folder), 'interface', escapeGlob(name), 'include'),
+                                        ),
                                     ],
                                 }),
                             })),

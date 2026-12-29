@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Arches.Viewport.Drawing;
+using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Masonry;
 using Rasm.RhinoCommon;
@@ -133,7 +134,8 @@ internal static class WallOpening {
     };
 
     public static IO<Unit> For(RhinoDoc document, Guid arch, bool restore = false)
-        => (Macro.Of(Definition, MacroStep.Word(restore ? RestoreWall : nameof(Arch)), MacroStep.Of(arch)) with { Scripted = true }).Run(document, fromMenu: true);
+        => SelectionSet.Empty.Select(document, SelectionChange.Replace)
+            >> (Macro.Of(Definition, MacroStep.Word(restore ? RestoreWall : nameof(Arch)), MacroStep.Of(arch)) with { Scripted = true }).Run(document, fromMenu: true);
 
     private static bool IsArch(RhinoObject found) => ArchObjects.Definition.OwnerOf(found).IsSome;
 

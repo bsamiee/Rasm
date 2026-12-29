@@ -49,7 +49,7 @@ const plugin = Plugin({
                 configurations: configurationPlatforms,
                 target: {
                     ...target,
-                    dependsOn: [...target.dependsOn, ...(archives.length > 0 ? [{ projects: archives, target: context.targetName('archive') }] : [])],
+                    dependsOn: [...target.dependsOn, ...(archives.length > 0 ? [`^${context.targetName('archive')}`] : [])],
                     executor: context.executor('pack'),
                     options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] },
                     metadata: { description: `Packs ${name} into Rhino Yak archives` },

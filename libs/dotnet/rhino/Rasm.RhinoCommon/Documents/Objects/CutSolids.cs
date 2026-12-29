@@ -22,7 +22,7 @@ internal sealed record CutSolid<T>(SolidCuts<T> Cuts, GeometryBase Whole) where 
     internal static DictionaryCodec<CutSolid<T>> Stored(string name, int version) {
         DictionaryCodec<SolidCuts<T>> cuts = DictionaryCodec.Json<SolidCuts<T>>(name, version);
         return new(name, version,
-            held => cuts.Encode(held.Cuts).Bind(stored => Fault.Unless(stored.Set(nameof(Whole), held.Whole), RhinoReason.Unwritable, held.Cuts.Solid).Map(_ => stored)),
+            held => cuts.Encode(held.Cuts).Bind(stored => Fault.Unless(stored.Set(nameof(Whole), held.Whole.Duplicate()), RhinoReason.Unwritable, held.Cuts.Solid).Map(_ => stored)),
             stored => from read in cuts.Decode(stored)
                       from whole in stored.Required<GeometryBase>(nameof(Whole))
                       select new CutSolid<T>(read, whole)) {

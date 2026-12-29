@@ -65,7 +65,7 @@
         <ItemGroup>
             <ConsumerItem Include="@(LayoutDigest->'&lt;PackagedLayout Include=&quot;%(Identity)&quot; Digest=&quot;%(Digest)&quot; /&gt;')" />
             <LayoutDigest Include="@(PackagedLayout)" />
-            <AssemblyMetadata Include="@(LayoutDigest->'layout %(Identity)')" Value="%(Digest)" />
+            <AssemblyMetadata Include="layout %(LayoutDigest.Identity)" Value="%(LayoutDigest.Digest)" />
         </ItemGroup>
         <MakeDir Directories="$(_MetalObjects)" />
         <WriteLinesToFile File="$(_MetalObjects)layout.metal" Lines="@(LayoutDigest->'[[visible]] void layout_%(Digest)() {}'->Distinct())" Overwrite="true" WriteOnlyWhenDifferent="true" />
