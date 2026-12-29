@@ -5,20 +5,21 @@
 #include <simd/geometry.h>
 #include <simd/vector_types.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
 #include <span>
-#include <string>
-#include <utility>
 #include <vector>
 
 #include "graphics/imaging/color/grading.h"
 #include "graphics/imaging/color/program.h"
 #include "graphics/imaging/masks/chains.hxx"
 #include "graphics/imaging/masks/selection.h"
+#include "graphics/shading/color/spaces.h"
 #include "metal/image.hxx"
+#include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
 
 namespace imaging {
@@ -32,16 +33,12 @@ constexpr imaging_selective_grade untouched{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto step(const auto& record, std::span<const std::byte> trailing = {}, float kept = 0) -> std::vector<std::byte> {
+auto step(imaging_color_step_code code, const auto& record, std::span<const std::byte> trailing) -> std::vector<std::byte> {
     constexpr auto unit = sizeof(imaging_color_step);
     const auto body = std::as_bytes(std::span{&record, 1UZ});
     const auto padding = std::views::repeat(std::byte{}, (unit - body.size() % unit) % unit);
-    const imaging_color_step header{.stride = static_cast<std::uint32_t>(unit + body.size() + padding.size() + trailing.size()), .kept = kept};
+    const imaging_color_step header{.stride = static_cast<std::uint32_t>(unit + body.size() + padding.size() + trailing.size()), .code = code};
     return std::views::concat(std::as_bytes(std::span{&header, 1UZ}), body, padding, trailing) | std::ranges::to<std::vector>();
-}
-
-auto worked(const Image& image, std::string function, std::span<const std::byte> steps, std::span<const std::array<float, 4>> colors) {
-    return image.color_program(std::vector{std::move(function)}, checked(image.gpu.upload(steps)), colors);
 }
 
 }
@@ -61,8 +58,14 @@ TEST_CASE("A selective grade turns the hues it picks at constant luminance, and 
     grade.fields = 1U;
     grade.shown = view;
     const auto picked = chained(picture_field(nil), window_key(1U, imaging_measure_hue, -0.25F, 0.25F, 1.0F / 6));
-    with_image(hue_wheel.size(), 1, [&](const Image& image) {
-        image.each_pixel(worked(image, "imaging_selective_grade", step(grade, picked), hue_wheel), [&](NSUInteger x, NSUInteger, const auto& pixel) {
+    const auto steps = step(imaging_color_step_code_selective_grade, grade, picked);
+    const imaging_color_work work{.steps = steps.data(), .bytes = steps.size(), .step_count = 1U, .given = shading_color_alpha_straight, .taken = shading_color_alpha_straight};
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{hue_wheel.size(), 1U};
+        const auto wheel = stage.plane([](std::uint32_t x, std::uint32_t) static { return hue_wheel[x]; });
+        const auto pixels = stage.picture(imaging_color_plan, work, imaging_color_role_shown, {{.role = imaging_color_role_picture, .object = wheel}});
+        REQUIRE(pixels.size() == hue_wheel.size());
+        std::ranges::for_each(std::views::indices(pixels.size()), [&](std::size_t x) {
             constexpr simd_float3 luma{untouched.light.rgb.x, untouched.light.rgb.y, untouched.light.rgb.z};
             const auto [red, green, blue, alpha] = hue_wheel[x];
             const simd_float3 rgb{red, green, blue};
@@ -72,9 +75,9 @@ TEST_CASE("A selective grade turns the hues it picks at constant luminance, and 
             const simd_float3 weight = weights[x];
             const auto expected = reference(rgb, gray, graded, weight);
             CAPTURE(grade.shown, hue_wheel[x], weights[x]);
-            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{expected.x, expected.y, expected.z, alpha}, test::Tolerance{5e-6, 5e-6}));
+            CHECK_THAT(pixels[x], Catch::Matchers::RangeEquals(std::array{expected.x, expected.y, expected.z, alpha}, test::Tolerance{5e-6, 5e-6}));
         });
-    });
+    }
 }
 
 }

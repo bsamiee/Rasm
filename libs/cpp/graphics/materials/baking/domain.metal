@@ -17,6 +17,11 @@
 #include "graphics/shading/textures.h"
 #include "region.h"
 
+constant bool stock_stated [[function_constant(material_stock_constant)]];
+constant bool outlines_stated [[function_constant(material_outlines_constant)]];
+constant bool places_stated [[function_constant(material_places_constant)]];
+constant bool regions_stated [[function_constant(material_regions_constant)]];
+
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -48,12 +53,12 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     metal::texture2d<float, metal::access::read> distances [[texture(2)]],
     metal::texture2d<uint, metal::access::read> units [[texture(3)]],
     constant material_region& region [[buffer(2)]],
-    constant imaging_region_stock* stock [[buffer(3)]],
+    constant imaging_region_stock* stock [[buffer(3), function_constant(stock_stated)]],
     device Surface_state* after [[buffer(4)]],
-    const device material_set_unit* rows [[buffer(5)]],
-    const device field_tree* outlines [[buffer(6)]],
-    const device Surface_location* places [[buffer(7)]],
-    const device imaging_region* regions [[buffer(8)]],
+    const device material_set_unit* rows [[buffer(5), function_constant(stock_stated)]],
+    const device field_tree* outlines [[buffer(6), function_constant(outlines_stated)]],
+    const device Surface_location* places [[buffer(7), function_constant(places_stated)]],
+    const device imaging_region* regions [[buffer(8), function_constant(regions_stated)]],
     const device material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
     constant material_supply_row* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
@@ -62,7 +67,8 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     const auto flat = [&] { return planar(float3(graphics::shading::sample_position(continued_pixel(region, texel.pixel)) * step, 0.0F), step); };
     const auto listed = [&] { return place_of(points[texel.index]).shifted(float3(float2(uint2(region.continued.x, region.continued.y)) * size_of(region), 0.0F)); };
     const auto shown = [&] { return placed(material_has_points() ? listed() : metal::is_null_texture(positions) ? flat() : stated(), region); };
-    const Surface_location place = spread(tiled(places != nullptr ? places[texel.index] : shown(), region), region);
+    const bool moved = is_function_constant_defined(places_stated) && places_stated;
+    const Surface_location place = spread(tiled(moved ? places[texel.index] : shown(), region), region);
     const Raster_place seat = raster_place(texel.pixel % extent_of(region), place, region);
     const uint2 raster = seat.texel(region.domain, extent_of(region));
     const Supplies known{supplies, seat, region};
@@ -83,9 +89,10 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(material_has_points() ? owner() : Surface_object{region.object, region.instance, region.face});
     const Surface_state risen = stated_on(bare, known, false);
     const auto drawn = [&] {
-        const bool pictured = outlines == nullptr;
+        const bool pictured = !is_function_constant_defined(outlines_stated) || !outlines_stated;
+        const bool mapped = is_function_constant_defined(regions_stated) && regions_stated;
         const uint4 entry = pictured ? units.read(raster) : uint4(0U);
-        const bool meshed = entry.x != 0U && regions != nullptr;
+        const bool meshed = entry.x != 0U && mapped;
         const imaging_region found = meshed ? regions[entry.x] : imaging_region{};
         const auto steps = [&] {
             const Surface_location there = stated();
@@ -95,7 +102,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
         const Surface_location own = meshed ? found.laid(within(place, region)) : pictured ? pictured_place() : place;
         const auto texels = [&]() -> Drawn_edge {
             const float4 edge = distances.read(raster);
-            const float2 slope = edge.yz * (regions != nullptr ? steps() : step);
+            const float2 slope = edge.yz * (mapped ? steps() : step);
             const float distance = metal::abs(edge.x) < float(HALF_MAX) ? edge.x : metal::copysign(FLT_MAX, edge.x);
             return {
                 seat.seen(Dual<2>(distance + metal::dot(slope, seat.beside()), slope)),
@@ -139,7 +146,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
         const bool inside = edge.unit != field_none && (pictured || unfired || edge.distance.value <= outlines->seam);
         return (inside ? laid() : risen).with<&Surface_state::edge>(edge.distance);
     };
-    after[texel.index] = stock == nullptr ? risen : drawn();
+    after[texel.index] = is_function_constant_defined(stock_stated) && stock_stated ? drawn() : risen;
 }
 
 [[kernel]] void material_finished(constant material_region& region [[buffer(2)]],

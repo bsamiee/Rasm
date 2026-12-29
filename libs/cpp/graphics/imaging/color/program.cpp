@@ -15,11 +15,13 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
+#include "grading.h"
 #include "graphics/imaging/presentation.h"
 #include "graphics/imaging/records.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #include "step_arguments.h"
 
@@ -53,6 +55,7 @@ struct Forms {
 
 struct Step {
     std::optional<scheduling_function> function MEANING("A change of alpha has no function of its own, as the incoming color may already have that form");
+    std::optional<scheduling_constant> kinds;
     Forms forms;
     std::size_t start;
     std::span<const std::byte> bytes;
@@ -88,21 +91,27 @@ auto forms_of(imaging_color_step_code code, std::span<const std::byte> record) -
 auto step_of(std::span<const std::byte> bytes, std::size_t start, const imaging_color_function& function, std::span<const imaging_color_texture> textures, std::uint32_t row)
     -> std::expected<Step, scheduling_refusal> {
     const auto [stride, code, space, kept] = loaded<imaging_color_step>(bytes);
+    const auto record = bytes.subspan(sizeof(imaging_color_step));
     const auto name = borrowed(function.name);
     const bool aces = !name && code == imaging_color_step_code_aces;
     const bool presents = !name && code == imaging_color_step_code_present_step;
-    const auto body = aces ? sizeof(imaging_aces) : presents ? sizeof(imaging_present_color) : 0UZ;
-    return every(within("steps.stride", stride, sizeof(imaging_color_step) + body, bytes.size(), row),
+    const bool grades = !name && code == imaging_color_step_code_selective_grade;
+    const auto body = aces ? sizeof(imaging_aces) : presents ? sizeof(imaging_present_color) : grades ? sizeof(imaging_selective_grade) : 0UZ;
+    const bool follows = grades && loaded<imaging_selective_grade>(record).fields != 0U;
+    const auto payload = record.subspan(std::min(record.size(), body));
+    const auto chain = follows ? loaded<field_chain_header>(payload) : field_chain_header{};
+    const auto trailing = follows ? std::max(sizeof(chain), std::size_t{chain.bytes}) + chain.pictures * sizeof(shading_texture_table) : 0UZ;
+    return every(within("steps.stride", stride, sizeof(imaging_color_step) + body + trailing, bytes.size(), row),
         within("steps.code", name ? 0U : std::to_underlying(code), 0.0, imaging_color_step_code_present_step, row),
         within("functions.constants", name && function.constants == nullptr ? function.constant_count : 0UZ, 0UZ, 0UZ, row))
         .transform([&] {
-            const auto record = bytes.subspan(sizeof(imaging_color_step));
             const auto table = start + sizeof(imaging_color_step) + offsetof(imaging_aces, tables);
             const bool turns = !name && (code == imaging_color_step_code_premultiplied || code == imaging_color_step_code_unpremultiplied);
             const auto operation =
                 name ? scheduling_function{.name = &*name, .constants = function.constants, .constant_count = function.constant_count} : scheduling_function{.name = imaging_color_step_name(code)};
             return Step{
                 .function = turns ? std::nullopt : std::optional{operation},
+                .kinds = grades ? std::optional{scheduling::chain_of(follows ? payload.data() : nullptr).kinds} : std::nullopt,
                 .forms = name ? Forms{.takes = function.alpha, .leaves = function.alpha} : forms_of(code, record),
                 .start = start,
                 .bytes = bytes,
@@ -132,7 +141,10 @@ auto joined(const imaging_color_work& work, const std::vector<Step>& steps) -> P
         const auto& [held, step] = pair;
         turned(held, step.forms.takes);
         program.starts.push_back(program.bytes.size());
-        laid(step.function, step.bytes);
+        const auto specialized = [&](const scheduling_function& function) {
+            return step.kinds ? scheduling_function{.name = function.name, .constants = &*step.kinds, .constant_count = 1UZ} : function;
+        };
+        laid(step.function.transform(specialized), step.bytes);
     });
     const auto left = steps.empty() ? work.given : steps.back().forms.leaves;
     const auto taken = !steps.empty() && steps.back().presents ? left : work.taken;

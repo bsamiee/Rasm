@@ -8,6 +8,8 @@
 #include "graphics/shading/textures.h"
 #include "region.h"
 
+constant bool partials_stated [[function_constant(material_partials_constant)]];
+
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -57,14 +59,15 @@ auto source_pixel(const constant material_region& region, const uint2 local) -> 
     metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
     constant material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]],
-    device Reduced_area* partials [[buffer(4)]]) {
+    device Reduced_area* partials [[buffer(4), function_constant(partials_stated)]]) {
     const Bake_pixel texel{region};
     const uint factor = region.words;
     const uint samples = factor * factor;
     const uint remaining = samples - region.word;
     const uint2 output = texel.pixel - uint2(region.first.x, region.first.y);
     const uint slot = output.y * (region.stride / factor) + output.x;
-    const Reduced_area previous = partials != nullptr && region.word != 0U ? partials[slot] : Reduced_area{};
+    const bool split = is_function_constant_defined(partials_stated) && partials_stated;
+    const Reduced_area previous = split && region.word != 0U ? partials[slot] : Reduced_area{};
     const auto found = fold(Steps<material_reduction_texels>(remaining), previous, [&](const uint offset, const Reduced_area& held) __attribute__((always_inline)) {
         const uint child = region.word + offset;
         const uint2 local = output * factor + uint2(child % factor, child / factor);
@@ -72,7 +75,7 @@ auto source_pixel(const constant material_region& region, const uint2 local) -> 
         return stated != 0.0F ? Reduced_area{held.area.joined(texel_of(state[local.y * region.stride + local.x], 1.0F)), held.covered + metal::max(stated, 0.0F)} : held;
     });
     const float stated = found.covered > 0.0F ? found.covered / float(samples) : -float(found.area.mean.coverage > 0.0F);
-    remaining > material_reduction_texels ? void(partials[slot] = found) : write_rows(rows, region, texel.stored, found.area.mean, stated);
+    split&& remaining > material_reduction_texels ? void(partials[slot] = found) : write_rows(rows, region, texel.stored, found.area.mean, stated);
 }
 
 template <typename Channel>

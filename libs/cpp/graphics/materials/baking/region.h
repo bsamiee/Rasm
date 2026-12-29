@@ -24,6 +24,17 @@ enum { material_piece_lanes = 4, material_piece_probes = 32, material_pieces_sid
 
 enum { material_supplies_buffer = 13, material_supplies_constant = 5, material_supplies_most = 128, material_supply_lanes = 5 };
 
+enum {
+    material_stock_constant = 8,
+    material_outlines_constant,
+    material_places_constant,
+    material_regions_constant,
+    material_before_constant,
+    material_reached_constant,
+    material_tops_constant,
+    material_partials_constant
+};
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_region {
@@ -97,6 +108,7 @@ static_assert(sizeof(material_name_texture) == 8U && sizeof(material_supply_row)
 #ifdef __METAL_VERSION__
 
 constant uint material_supplies_stated [[function_constant(material_supplies_constant)]];
+constant bool material_reached_stated [[function_constant(material_reached_constant)]];
 
 static inline auto material_supply_count() -> uint { return is_function_constant_defined(material_supplies_stated) ? material_supplies_stated : 0U; }
 

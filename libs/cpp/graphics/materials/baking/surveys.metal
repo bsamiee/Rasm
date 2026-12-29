@@ -19,6 +19,8 @@
 constexpr constant float piece_shares = 256.0F;
 constexpr constant float piece_steps = 4096.0F;
 
+constant bool before_stated [[function_constant(material_before_constant)]];
+
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -128,9 +130,9 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
     metal::texture2d<float, metal::access::sample> soil [[texture(6)]],
     metal::texture2d<float, metal::access::sample> unworn [[texture(7)]],
     constant material_region& region [[buffer(2)]],
-    const device Surface_state* before [[buffer(3)]],
+    const device Surface_state* before [[buffer(3), function_constant(before_stated)]],
     device Surface_state* states [[buffer(4)]],
-    const device float* reached [[buffer(5)]],
+    const device float* reached [[buffer(5), function_constant(material_reached_stated)]],
     const device material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
     constant material_pages& table [[buffer(material_pages_buffer), function_constant(material_points_stated)]],
     const device material_listed* listed [[buffer(material_listed_buffer), function_constant(material_points_stated)]],
@@ -138,7 +140,8 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
     constant material_supply_row* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const auto surround = [&] {
-        const Surface_state held = before != nullptr ? before[texel.index] : states[texel.index];
+        const bool separate = is_function_constant_defined(before_stated) && before_stated;
+        const Surface_state held = separate ? before[texel.index] : states[texel.index];
         const Raster_place seat = raster_place(texel.pixel, held.site, region);
         const float2 windowed = seat.at + float2(window_origin(region));
         const auto nearest = [&](const float2 at, const imaging_relief_domain domain, const auto image) { return Raster_place{at}.texel(domain, texture_extent(image)); };
@@ -203,9 +206,8 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
             const auto levels = spread(ground);
             const auto formed = [&] { return seat.seen(image_duals(heights, region.measured, windowed)[0]); };
             const Dual<2> worn = max((metal::is_null_texture(unworn) ? formed() : spread(unworn)[0]) - levels[0], 0.0F);
-            const Surface_state left =
-                held.with<&Surface_state::surroundings>(surrounded(max(levels[1], 0.0F), max(levels[2], 0.0F), before != nullptr ? worn : held.surroundings.worn, levels[3].value));
-            return before != nullptr ? left : lowered(left, worn);
+            const Surface_state left = held.with<&Surface_state::surroundings>(surrounded(max(levels[1], 0.0F), max(levels[2], 0.0F), separate ? worn : held.surroundings.worn, levels[3].value));
+            return separate ? left : lowered(left, worn);
         };
         const auto wetted = [&](const Surface_state left) __attribute__((always_inline)) {
             const auto lanes = spread(soil);
@@ -215,5 +217,5 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
         const Surface_state left = has_erosion ? weathered() : held.with<&Surface_state::surroundings>(surrounded(held.surroundings.loose, held.surroundings.water, held.surroundings.worn, 0.0F));
         states[texel.index] = metal::is_null_texture(soil) ? left : wetted(left);
     };
-    (reached != nullptr && reached[texel.index] <= 0.0F) ? void() : surround();
+    (is_function_constant_defined(material_reached_stated) && material_reached_stated && reached[texel.index] <= 0.0F) ? void() : surround();
 }

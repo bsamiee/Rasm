@@ -13,6 +13,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -82,8 +83,19 @@ struct Recorder {
 
     // --- [PASSES]
 
-    static auto pass(
-        scheduling::Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const material_region& constants)
+    struct Buffer {
+        std::size_t slot;
+        std::optional<scheduling::Range> range;
+        std::optional<std::uint32_t> condition;
+
+        Buffer(std::size_t index, std::optional<scheduling::Range> held, std::optional<std::uint32_t> flag = {})
+            : slot{index}, range{held}, condition{flag} {}
+
+        Buffer(std::size_t index, id<MTLBuffer> _Nullable held, std::optional<std::uint32_t> flag = {})
+            : Buffer{index, scheduling::filled(held).transform([](id<MTLBuffer> found) static { return scheduling::Range{.buffer = found}; }), flag} {}
+    };
+
+    static auto pass(scheduling::Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, std::initializer_list<Buffer> buffers, const material_region& constants)
         -> scheduling::Pass;
 
     auto enqueue(const scheduling::Pass& pass) -> void;

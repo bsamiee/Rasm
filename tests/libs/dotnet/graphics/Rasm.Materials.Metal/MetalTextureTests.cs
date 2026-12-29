@@ -42,6 +42,7 @@ public sealed class MetalTextureTests : IDisposable {
         CancellationToken token = TestContext.Current.CancellationToken;
         MaterialDesign sheet = MaterialDesign.Of("sheet", new material_texture {
             color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), normal = Vector3.UnitZ, metalness = 0.375f, roughness = 0.25f, ior = 1.75f,
+            film_ior = MaterialPresets.material_texture_photograph.Read(static (ref material_texture stage) => ref stage.film_ior).ToFin().ThrowIfFail(),
         }, _library).ThrowIfFail();
         using MaterialProgram program = await _library.Compile(sheet).RunAsync(token);
         using MaterialRaster raster = await program.Raster(s_panel).RunAsync(token);

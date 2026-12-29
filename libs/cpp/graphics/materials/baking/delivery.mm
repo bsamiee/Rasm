@@ -12,6 +12,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/relief/padding.h"
+#include "region.h"
 
 using graphics::scheduling::bytes;
 using graphics::scheduling::filled;
@@ -177,7 +178,7 @@ auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile
             auto writing = stored.placed(Recorder::pass({.name = reduction > 1U ? "material_reduce" : "material_rows"},
                 stored,
                 {target.texture, id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}},
-                {{3U, state}, {4U, partials}},
+                {{3U, state}, {4U, partials, material_partials_constant}},
                 settings));
             writing.weight = static_cast<double>(std::min<std::uint32_t>(material_reduction_texels, samples - settings.word));
             recorder.enqueue(writing);

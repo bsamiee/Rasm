@@ -6,20 +6,24 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "region.h"
 
+constant bool tops_stated [[function_constant(material_tops_constant)]];
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void material_copied(
-    constant material_region& region [[buffer(2)]], const device Surface_state* before [[buffer(3)]], device Surface_state* state [[buffer(4)]], const device float* reached [[buffer(5)]]) {
+[[kernel]] void material_copied(constant material_region& region [[buffer(2)]],
+    const device Surface_state* before [[buffer(3)]],
+    device Surface_state* state [[buffer(4)]],
+    const device float* reached [[buffer(5), function_constant(material_reached_stated)]]) {
     const uint index = Bake_pixel{region}.index;
     const auto copy = [&] { state[index] = before[index]; };
-    (reached != nullptr && reached[index] <= 0.0F) ? void() : copy();
+    (is_function_constant_defined(material_reached_stated) && material_reached_stated && reached[index] <= 0.0F) ? void() : copy();
 }
 
 [[kernel]] void material_merged(constant material_region& region [[buffer(2)]],
     const device Surface_state* formed [[buffer(3)]],
     device Surface_state* state [[buffer(4)]],
     const device float* reached [[buffer(5)]],
-    device Differential* tops [[buffer(6)]]) {
+    device Differential* tops [[buffer(6), function_constant(tops_stated)]]) {
     const uint index = Bake_pixel{region}.index;
     const float share = reached[index];
     const auto merge = [&]() {
@@ -31,7 +35,7 @@
         state[index] = share < 1.0F ? beside() : found;
     };
     share > 0.0F ? merge() : void();
-    tops != nullptr ? void(tops[index] = Differential(Dual<2>(state[index].coat))) : void();
+    is_function_constant_defined(tops_stated) && tops_stated ? void(tops[index] = Differential(Dual<2>(state[index].coat))) : void();
 }
 
 [[kernel]] void material_sampled(constant uint& count [[buffer(1)]],

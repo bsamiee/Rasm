@@ -74,10 +74,14 @@ auto repeated(Remains remains, Advance advance) -> std::expected<void, Failure> 
 
 // --- [PASSES]
 
-auto Recorder::pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const material_region& constants)
-    -> Pass {
+auto Recorder::pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, std::initializer_list<Buffer> buffers, const material_region& constants) -> Pass {
     std::vector<Argument> arguments{{.slot = 2U, .value = bytes(constants)}};
-    std::ranges::for_each(buffers, [&](const auto& bound) { arguments.insert(arguments.end(), bound.second != nil ? 1U : 0U, Argument{.slot = bound.first, .value = Range{.buffer = bound.second}}); });
+    std::ranges::for_each(buffers, [&](const Buffer& bound) {
+        std::ranges::for_each(bound.range, [&](const Range& range) {
+            arguments.push_back({.slot = bound.slot, .value = range});
+            std::ranges::for_each(bound.condition, [&](std::uint32_t index) { kernel.constants.push_back({.index = index, .value = 1U, .type = scheduling_constant_type_bool}); });
+        });
+    });
     return {
         .kernel = std::move(kernel),
         .grid = MTLSizeMake(tile.width, tile.height, 1U),

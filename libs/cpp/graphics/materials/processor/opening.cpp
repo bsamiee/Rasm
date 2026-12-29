@@ -71,7 +71,7 @@ auto native_beside(std::string_view stated) -> std::optional<std::string> {
         std::error_code fault{};
         return std::filesystem::is_regular_file(file, fault) ? std::optional{file.string()} : std::nullopt;
     }) | std::views::join;
-    auto first = files.begin();
+    const auto first = files.begin();
     return first == files.end() ? std::nullopt : std::optional{std::move(*first)};
 }
 

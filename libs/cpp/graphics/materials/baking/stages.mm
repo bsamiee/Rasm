@@ -11,6 +11,7 @@
 #include <concepts>
 #include <expected>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -23,6 +24,7 @@
 #include "graphics/materials/sampling/pages.h"
 #include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/plan.hxx"
+#include "region.h"
 
 using graphics::scheduling::bytes;
 using graphics::scheduling::Digest;
@@ -165,10 +167,6 @@ struct Stages::Tile_run {
         return range(buffer, entry, size).transform([](const Range& found) static { return found.buffer.gpuAddress + found.offset; }).value_or(0U);
     }
 
-    static auto bind(Pass& pass, std::size_t slot, std::optional<Range> found) -> void {
-        std::ranges::for_each(found, [&](const Range& range) { pass.arguments.push_back({.slot = slot, .value = range}); });
-    }
-
     auto region() const -> material_region { return stages.domain.region(tile, stages.side, continued); }
 
     auto standing(const Forming_step& step, material_region settings) const -> material_region {
@@ -223,7 +221,7 @@ struct Stages::Tile_run {
             recorder.enqueue(stages.supplied(tile.placed(Recorder::pass({.name = "material_surrounded"},
                 tile,
                 {maps.sky, maps.ground, maps.runoff, maps.regions, maps.heights, maps.washed, maps.soil, maps.unworn},
-                {{3U, before}, {4U, after}, {5U, step.worn != 0U ? reached() : nil}},
+                {{3U, before, material_before_constant}, {4U, after}, {5U, step.worn != 0U ? reached() : nil, material_reached_constant}},
                 settings))));
         });
     }
@@ -273,10 +271,10 @@ struct Stages::Tile_run {
     }
 
     auto copy(id<MTLBuffer> before, id<MTLBuffer> after, id<MTLBuffer> _Nullable within) const -> void {
-        recorder.enqueue(Recorder::pass({.name = "material_copied"}, tile, {}, {{3U, before}, {4U, after}, {5U, within}}, region()));
+        recorder.enqueue(Recorder::pass({.name = "material_copied"}, tile, {}, {{3U, before}, {4U, after}, {5U, within, material_reached_constant}}, region()));
     }
 
-    auto called(const Forming_step& step, id<MTLBuffer> ground, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers) -> Pass {
+    auto called(const Forming_step& step, id<MTLBuffer> ground, std::initializer_list<Recorder::Buffer> buffers) -> Pass {
         std::ranges::for_each(stages.evaluations.needed(step.node), [&](std::size_t evaluation) { evaluate(step, ground, evaluation); });
         const auto& name = stages.program->surfaces.nodes[step.node].stage;
         const bool varied = !stages.evaluations.plan().stages[step.node].controls.empty();
@@ -297,22 +295,22 @@ struct Stages::Tile_run {
         const auto maps = stages.placement.value_or(Placement_maps{});
         auto settings = standing(step, region());
         settings.finest = stages.surveys.finest();
-        auto placing = stages.supplied(tile.placed(Recorder::pass({.name = "material_placed"},
+        recorder.enqueue(stages.supplied(tile.placed(Recorder::pass({.name = "material_placed"},
             tile,
             {id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.charts}, maps.distances, maps.units},
-            {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}, {8U, maps.regions}},
-            settings)));
-        bind(placing, 7U, range(places(), step.place, stages.place_size));
-        recorder.enqueue(placing);
+            {{3U, maps.stock, material_stock_constant},
+                {4U, state(step.after)},
+                {5U, maps.rows},
+                {6U, maps.outlines, material_outlines_constant},
+                {7U, range(places(), step.place, stages.place_size), material_places_constant},
+                {8U, maps.regions, material_regions_constant}},
+            settings))));
         surround(step, surveyed(&Stage_surveys::output, 0U), nil, state(step.after));
     }
 
     auto lose(const Forming_step& step) -> void {
         const id<MTLBuffer> ground = ground_of(step);
-        auto measuring = called(step, ground, {{3U, ground}});
-        bind(measuring, 4U, range(losses(), step.taken, sizeof(material_stored_loss)));
-        bind(measuring, 5U, range(places(), step.moved, stages.place_size));
-        recorder.enqueue(measuring);
+        recorder.enqueue(called(step, ground, {{3U, ground}, {4U, range(losses(), step.taken, sizeof(material_stored_loss))}, {5U, range(places(), step.moved, stages.place_size)}}));
     }
 
     auto form(const Forming_step& step) -> void {
@@ -345,8 +343,8 @@ struct Stages::Tile_run {
     }
 
     auto read_depths(const Forming_step& step) const -> void {
-        auto reading = Recorder::pass({.name = "material_depths"}, tile, {}, {{3U, depths()}, {4U, worn()}, {5U, reached()}, {6U, losses()}}, region());
-        bind(reading, 0U, filled(stages.reading_rows[count]).transform([&](id<MTLBuffer> found) { return Range{.buffer = found, .offset = step.first * sizeof(material_loss_reading)}; }));
+        const auto rows = filled(stages.reading_rows[count]).transform([&](id<MTLBuffer> found) { return Range{.buffer = found, .offset = step.first * sizeof(material_loss_reading)}; });
+        auto reading = Recorder::pass({.name = "material_depths"}, tile, {}, {{0U, rows}, {3U, depths()}, {4U, worn()}, {5U, reached()}, {6U, losses()}}, region());
         reading.arguments.push_back({.slot = 1U, .value = bytes(static_cast<std::uint32_t>(step.count))});
         reading.arguments.push_back({.slot = 7U, .value = std::as_bytes(std::span{stages.sunken}) | std::ranges::to<std::vector>()});
         reading.arguments.push_back({.slot = 8U, .value = bytes(static_cast<std::uint32_t>(step.mark))});
@@ -356,9 +354,8 @@ struct Stages::Tile_run {
     auto merge(const Forming_step& step) const -> void {
         const id<MTLBuffer> after = state(step.after);
         std::ranges::for_each(std::views::indices(apart(step.replaced, step.after) ? 1 : 0), [&](int) { copy(state(step.replaced), after, nil); });
-        auto merging = Recorder::pass({.name = "material_merged"}, tile, {}, {{3U, state(step.before)}, {4U, after}, {5U, reached()}}, region());
-        bind(merging, 6U, range(depths(), step.kept, depth_size));
-        recorder.enqueue(merging);
+        recorder.enqueue(Recorder::pass(
+            {.name = "material_merged"}, tile, {}, {{3U, state(step.before)}, {4U, after}, {5U, reached()}, {6U, range(depths(), step.kept, depth_size), material_tops_constant}}, region()));
     }
 
     auto read_sample(id<MTLBuffer> into) const -> void {
