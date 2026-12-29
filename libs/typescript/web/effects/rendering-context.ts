@@ -1,25 +1,17 @@
 import { Array, Cache, Cause, Context, Effect, Equal, Function, Layer, MutableRef, Predicate, RcRef, Record, Schedule, Stream } from 'effect';
 import { type ProgramInfo, bindFramebufferInfo, createFramebufferInfo, createProgramInfoFromProgram, createTexture, setUniforms } from 'twgl.js';
 import { ToneMap } from '#/generated/tone-map';
+import { Pass } from '#/shaders/pass.gpu';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CLOSING = { fragment: ToneMap.fragment, scale: 1, resolution: 0, steps: 1, rate: 0, initial: [0, 0, 0, 0], hasMipmaps: false } as const;
+const CLOSING = Pass.make({ fragment: ToneMap.fragment });
 
 const WHOLE = [0, 0, 1, 1] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Pass {
-    readonly fragment: string;
-    readonly scale: number;
-    readonly resolution: number;
-    readonly steps: number | 'halving';
-    readonly rate: number;
-    readonly initial: readonly [number, number, number, number];
-    readonly hasMipmaps: boolean;
-    readonly cells?: readonly [width: number, height: number];
-}
+type RenderPass = typeof Pass.Type & { readonly cells?: readonly [width: number, height: number] };
 
 interface Image {
     readonly texture: WebGLTexture;
@@ -43,7 +35,7 @@ interface Drawing extends Look {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const offsets = (steps: Pass['steps'], [width, height]: readonly [number, number]): readonly number[] => {
+const offsets = (steps: RenderPass['steps'], [width, height]: readonly [number, number]): readonly number[] => {
     const halvings = Math.ceil(Math.log2(Math.max(width, height)));
     return steps === 'halving' ? [0, ...Array.makeBy(halvings, (index) => 2 ** (halvings - 1 - index))] : Array.makeBy(steps, Function.identity);
 };
@@ -133,7 +125,7 @@ const open = Effect.gen(function* () {
         gl.generateMipmap(gl.TEXTURE_2D);
     };
 
-    const target = ({ initial, hasMipmaps }: Pick<Pass, 'initial' | 'hasMipmaps'>, [width, height]: readonly [number, number]) =>
+    const target = ({ initial, hasMipmaps }: Pick<RenderPass, 'initial' | 'hasMipmaps'>, [width, height]: readonly [number, number]) =>
         Effect.acquireRelease(
             Effect.sync(() => {
                 const texture = createTexture(gl, { internalFormat: gl.RGBA16F, width, height, min: hasMipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR, mag: gl.LINEAR, wrap: gl.CLAMP_TO_EDGE, auto: false });
@@ -157,7 +149,7 @@ const open = Effect.gen(function* () {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
-    const stage = Effect.fnUntraced(function* (pass: Pass, { width, height }: { readonly width: number; readonly height: number }) {
+    const stage = Effect.fnUntraced(function* (pass: RenderPass, { width, height }: { readonly width: number; readonly height: number }) {
         const { scale, resolution, steps, rate, hasMipmaps, fragment, cells } = pass;
         const program = yield* Cache.get(programs, fragment);
         const share = resolution === 0 ? scale : Math.min(1, resolution / Math.min(width, height));
@@ -227,7 +219,7 @@ const open = Effect.gen(function* () {
     return {
         colorSpace,
         lost: Stream.runHead(Stream.fromEventListener(canvas, 'webglcontextlost')),
-        surface: Effect.fnUntraced(function* ({ influence, layers, ...box }: { readonly influence: readonly Pass[]; readonly layers: readonly (readonly Pass[])[]; readonly width: number; readonly height: number }) {
+        surface: Effect.fnUntraced(function* ({ influence, layers, ...box }: { readonly influence: readonly RenderPass[]; readonly layers: readonly (readonly RenderPass[])[]; readonly width: number; readonly height: number }) {
             const size = fitCanvas(box);
             const finish = yield* Cache.get(programs, CLOSING.fragment);
             const calmImage = yield* image(gl.NEAREST, gl.NEAREST);

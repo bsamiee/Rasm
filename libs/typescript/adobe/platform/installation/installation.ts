@@ -28,15 +28,15 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
         dictionaries = '/Library/Application Support/Adobe/Scripting Dictionaries CC',
     }: { readonly registry?: string | undefined; readonly library?: string | undefined; readonly dictionaries?: string | undefined } = {}) {
         const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const bundleOf = (application: Pick<Installation, 'url'>) => Effect.map(path.fromFileUrl(application.url), (folder) => ({ folder, name: path.basename(folder, '.app') }));
         const shippedTools = yield* Cache.makeWith(
             Effect.fnUntraced(function* ({ href, urlSchemes, locale }: { readonly href: string; readonly release: Option.Option<string>; readonly urlSchemes: Installation['urlSchemes']; readonly locale: string }) {
                 const schemes = new Set(Option.getOrElse(urlSchemes, Array.empty).map(String.toLowerCase));
-                const root = path.join((yield* bundleOf({ url: new URL(href) })).folder, 'Contents', 'Required', 'UXP');
+                const root = path.join(yield* path.fromFileUrl(new URL(href)), 'Contents', 'Required', 'UXP');
                 const catalogFiles = yield* schemes.size === 0 ? Effect.succeed([]) : files.glob(PathFilter.select(`**/com.adobe.unifiedpanel/locale/${Glob.escape(locale)}/*/curatedContent.json`, { dot: true }), { root });
                 const catalogs = yield* Effect.forEach(catalogFiles, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(decodeCatalog)), { concurrency: 'unbounded' });
                 const tools: Tools = HashMap.fromIterable(
                     catalogs
+                        .values()
                         .filter(({ meta: { host } }) => schemes.has(String.toLowerCase(`adobe+${host}`)))
                         .flatMap(({ items }) => items)
                         .filter(({ context, itemId }) => context?.trigger === 'tool_technique' && itemId !== '')
@@ -55,7 +55,7 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
         return {
             identify: Effect.fn('AdobeInstallation.identify')(function* (installations: readonly Installation[]) {
                 const rows = yield* findProducts().pipe(Effect.provide(SqliteNode.layer({ filename: registry, readonly: true })), Effect.when(files.exists(registry)));
-                const registered = rows.pipe(Option.toArray, Array.flatten, Record.fromIterableBy(Struct.get('executable')));
+                const registered = Record.fromIterableBy(Option.getOrElse(rows, Array.empty), Struct.get('executable'));
                 const products = yield* Effect.forEach(
                     installations,
                     Effect.fnUntraced(function* (installation) {
@@ -74,7 +74,7 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
                 );
             }),
             settings: Effect.fn('AdobeInstallation.settings')(function* (application: Pick<typeof Application.Type, 'url' | 'channel'>, pattern: string) {
-                const { name } = yield* bundleOf(application);
+                const name = path.basename(yield* path.fromFileUrl(application.url), '.app');
                 const isBeta = Option.match(application.channel, { onNone: () => BETA.test(name), onSome: (channel) => channel === 'beta' });
                 const root = path.join(library, 'Preferences');
                 const entries = yield* files.glob(PathFilter.select([PathFilter.include(`${Glob.escape(name)} *Settings/${pattern}`, { dot: true }), PathFilter.exclude({ match: (entry) => !entry.includes('/') && BETA.test(entry) !== isBeta }, { directoryOnly: true })]), { root });
@@ -101,7 +101,13 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
                     return words.size > 0 && words.isSubsetOf(nameWords);
                 });
                 const releaseFolders = [...Array.map(Option.toArray(version), (release) => release.split('.', 2).join('.')), ''];
-                const candidates = Array.match(matches, { onEmpty: Array.empty<string>, onNonEmpty: (folders) => releaseFolders.map((release) => path.join(root, Array.max(folders, Order.mapInput(Order.Number, String.length)), release)) });
+                const candidates = Array.match(matches, {
+                    onEmpty: Array.empty<string>,
+                    onNonEmpty: (folders) => {
+                        const folder = Array.max(folders, Order.mapInput(Order.Number, String.length));
+                        return releaseFolders.map((release) => path.join(root, folder, release));
+                    },
+                });
                 const folder = yield* Effect.findFirst(candidates, files.exists);
                 return yield* folder.pipe(Option.map(path.toFileUrl), Effect.transposeOption, Effect.map(Option.map((url) => ({ url, glob: 'UXPLogs_*.log' }))));
             }),
@@ -130,11 +136,11 @@ const findProducts = SqlSchema.findAll({
     execute: () =>
         SqlClient.SqlClient.use(
             (sql) => sql`SELECT
-                CASE WHEN SAPCode GLOB '?*BETA' THEN substr(SAPCode, 1, length(SAPCode) - 4) ELSE SAPCode END AS product,
-                CASE WHEN SAPCode GLOB '?*BETA' THEN 'beta' ELSE 'release' END AS channel,
+                substr(SAPCode, 1, length(SAPCode) - length(suffix)) AS product,
+                CASE WHEN suffix = '' THEN 'release' ELSE 'beta' END AS channel,
                 build,
                 rtrim(directory, '/') || substr(launch, instr(launch, '/')) AS executable
-            FROM (SELECT SAPCode,
+            FROM (SELECT SAPCode, CASE WHEN SAPCode GLOB '?*BETA' THEN 'BETA' ELSE '' END AS suffix,
             MAX(Value) FILTER (WHERE Key = 'InstallDir') AS directory,
             MAX(Value) FILTER (WHERE Key = 'AppLaunch') AS launch,
             NULLIF(MAX(Value) FILTER (WHERE Key = 'BuildVersion'), '') AS build

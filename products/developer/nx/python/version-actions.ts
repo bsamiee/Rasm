@@ -13,7 +13,6 @@ import { UvWorkspace } from '#/uv-workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MANIFEST = 'pyproject.toml';
 const REQUIREMENT = /^\s*(?<name>[0-9a-z]+(?:[\-._]+[0-9a-z]+)*)\s*(?:\[[^\]]*\])?/iv;
 const EXACT_OPERATORS = new Set(['==', '===']);
 const LOWER_BOUNDS = EXACT_OPERATORS.union(new Set(['~=', '>=']));
@@ -65,7 +64,7 @@ const raiseLowerBounds = (specifier: string, version: string) => {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const PythonVersionActions = versionActions({
-    manifests: [MANIFEST],
+    manifests: [UvWorkspace.manifest],
     options: Schema.Struct({ lock: Schema.optionalKey(Schema.NonEmptyString) }),
     manifest: ({ text }) =>
         Toml.parse(text).pipe(
@@ -95,7 +94,7 @@ const PythonVersionActions = versionActions({
     readDependency: Effect.fnUntraced(function* ({ read }, graph, name) {
         const { requirements } = (yield* read()).manifest;
         const dependency = yield* Effect.fromNullishOr(graph.nodes[name]).pipe(
-            Effect.flatMap(({ data }) => read(joinPathFragments(data.root, MANIFEST))),
+            Effect.flatMap(({ data }) => read(joinPathFragments(data.root, UvWorkspace.manifest))),
             Effect.option,
         );
         const rows = requirements.filter((row) => Option.exists(dependency, ({ manifest }) => manifest.name === row.name));
@@ -110,7 +109,7 @@ const PythonVersionActions = versionActions({
                 Record.toEntries(versions),
                 Effect.fnUntraced(function* ([name, next]) {
                     const { data } = yield* Effect.fromNullishOr(graph.nodes[name]);
-                    const { manifest } = yield* read(joinPathFragments(data.root, MANIFEST));
+                    const { manifest } = yield* read(joinPathFragments(data.root, UvWorkspace.manifest));
                     return [manifest.name, yield* toPep440(next)] as const;
                 }),
                 { concurrency: 'unbounded' },
@@ -144,7 +143,7 @@ const PythonVersionActions = versionActions({
     }),
 });
 
-const afterAllProjectsVersioned = updateLocks('uv.lock', ['uv', 'lock', '--no-locked', '--no-frozen', '--project', '.']);
+const afterAllProjectsVersioned = updateLocks(UvWorkspace.lockFile, ['uv', 'lock', '--no-locked', '--no-frozen', '--project', '.']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

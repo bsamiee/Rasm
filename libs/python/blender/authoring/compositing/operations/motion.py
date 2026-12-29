@@ -1,6 +1,6 @@
 """Clocks, shutters and waves an effect moves by, random patterns that change with the frame, and the trail motion leaves."""
 
-from enum import auto, Enum
+from enum import Enum
 from math import floor, tau
 from types import MappingProxyType
 from typing import Annotated, Final, Self, TYPE_CHECKING
@@ -24,7 +24,7 @@ from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.rasters.arithmetic import periodic
 from rasm.rasters.sampling.noise import Seed
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import keyed, Outcome
 from rasm.records.fields import Count, Identifier, NonNegative
 
 if TYPE_CHECKING:
@@ -146,11 +146,11 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         def baked(lengths: NDArray[numpy.float64]) -> Outcome[dict[Identifier, Keyframes]]:
             moments = tuple((numpy.asarray(frames) + (opening + side) * lengths).tolist() for side in range(2))
 
-            def sampled(socket: Socket, side: int) -> Outcome[tuple[Identifier, Keyframes]]:
+            def sampled(socket: Socket, side: int) -> Outcome[Keyframes]:
                 values = placed.input(socket.key).bind(lambda source: animation.sample(source, "value", moments[side]))
-                return values.map(lambda held: (self.key(side, socket.key), Keyframes(frames=frames, values=held)))
+                return values.map(lambda held: Keyframes(frames=frames, values=held))
 
-            return accumulated(sampled(socket, side) for socket in self.sockets for side in range(2)).map(dict[Identifier, Keyframes])
+            return keyed((self.key(side, socket.key), sampled(socket, side)) for socket in self.sockets for side in range(2))
 
         return animation.sample(scene.render, "motion_blur_shutter", frames).bind(baked) if self.sockets else Ok({})
 
@@ -158,9 +158,9 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
 class WaveForm(Enum):
     """Rise and fall within one wave."""
 
-    SINE = auto()
-    SAW = auto()
-    TRIANGLE = auto()
+    SINE = "SIN"
+    SAW = "SAW"
+    TRIANGLE = "TRI"
 
 
 class Oscillation(msgspec.Struct, frozen=True, kw_only=True):
@@ -173,8 +173,8 @@ class Oscillation(msgspec.Struct, frozen=True, kw_only=True):
 
     def levels(self, *places: Expr) -> tuple[Expr, ...]:
         """Height from 0 to 1 at places counted in waves."""
-        moved = tuple(place + (math("DIVIDE", self.phase, tau) - self.clock.time()) for place in places)
-        cases = {form: tuple(periodic(kind, place, array_api) for place in moved) for form, kind in ((WaveForm.SINE, "SIN"), (WaveForm.SAW, "SAW"), (WaveForm.TRIANGLE, "TRI"))}
+        shift = math("DIVIDE", self.phase, tau) - self.clock.time()
+        cases = {form: tuple(periodic(form.value, place + shift, array_api) for place in places) for form in WaveForm}
         smooth = menu_switches(self.form, cases)
         return tuple(switch(self.steps, level, math("MINIMUM", math("FLOOR", level * math("ADD", self.steps, 1.0)) / self.steps, 1.0)) for level in smooth)
 

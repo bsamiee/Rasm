@@ -3,6 +3,7 @@ import { Locale } from '@rasm/intl/locale';
 import { isResponsiveChartDefinition } from '@tanstack/charts/runtime';
 import { createChartScene, defaultChartTheme } from '@tanstack/charts/scene';
 import type { ChartBounds, ChartDefinition, ChartPoint, ChartScene, ChartTextMeasurer, ChartValue, InitializedMark, MarkRenderContext, MarkResolvedLayoutContext, ResolvedScale, SceneFocusGuideAxis, SceneGroup, SceneLabel, SceneNode, StaticChartDefinition } from '@tanstack/charts/types';
+import { pairs } from 'd3-array';
 import { Array, Function, Graph, Match, Number, Option, Order, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import { ChartInspection } from '#/inspection';
 import type { ChartProvider } from '#/provider';
@@ -25,8 +26,6 @@ const SAME_PLACE = 10_000;
 const BAR_SHARE = 0.8;
 
 const DASHES = ['', '8 5', '1 5', '10 5 1 5'];
-
-const TURNS = [-45, -90] as const;
 
 const SETTINGS: ReadonlySet<string> = new Set<keyof Intl.DateTimeFormatOptions>(['calendar', 'hour12', 'hourCycle', 'numberingSystem', 'timeZone']);
 
@@ -58,8 +57,9 @@ const powerBelow = (values: readonly unknown[], base: number) => {
 
 const widthOf = (positions: readonly number[]) => {
     const sorted = Array.sort(new Set(positions), Number.Order);
-    const distances = Array.zip(sorted, sorted.slice(1)).map(([before, after]) => after - before);
-    const separations = distances.filter((distance) => distance > Number.ReducerMax.combineAll(distances) / SAME_PLACE);
+    const distances = pairs(sorted, (before, after) => after - before);
+    const smallest = Number.ReducerMax.combineAll(distances) / SAME_PLACE;
+    const separations = distances.filter((distance) => distance > smallest);
     return separations.length === distances.length ? 0 : Number.ReducerMin.combineAll(separations) * BAR_SHARE;
 };
 
@@ -245,7 +245,7 @@ const orderOf = ({ domain }: ResolvedScale, points: readonly ChartPoint[], value
     const runs = Object.values(Array.groupBy(points, ({ markId }) => markId))
         .flatMap((own) => Object.values(Array.groupBy(own, ({ group }) => `${group}`)))
         .map((run) => run.flatMap((point) => Array.fromNullishOr(places.get(same(point[value])))));
-    const links = new Map(runs.flatMap((run) => Array.zip(run, run.slice(1)).filter(([one, other]) => one !== other)).map((link) => [link.join(), link]));
+    const links = new Map(runs.flatMap((run) => pairs(run).filter(([one, other]) => one !== other)).map((link) => [link.join(), link]));
     const graph = Graph.directed<ChartValue, null>((mutable) => {
         domain.forEach((entry) => {
             Graph.addNode(mutable, entry);
@@ -335,9 +335,11 @@ const compileScene = <D, X extends ChartValue, Y extends ChartValue>(
             text,
             measure,
             leading,
+            labelLines: Math.max(1, theme.labelLines),
             fontSize: font.size,
             stroke: theme.grid,
             crossLength: crossLength * theme.labelShare,
+            overhang: (length * theme.labelShare) / 2,
             title: UndefinedOr.map(caption, (captionOptions) => ({ ...captionOptions, text: title?.replaceAll(/[^\n]+/gv, 'Ég') ?? '' })),
             rightToLeft: direction === 'rtl',
             empty: !values.some(Predicate.isNotNullish),
@@ -363,8 +365,8 @@ const compileScene = <D, X extends ChartValue, Y extends ChartValue>(
         return channel === 'x' && labels?.thin !== false && labels?.rotate === undefined && (settled.scales[id]?.ticks.some(({ value, label }) => Predicate.isString(value) && label === '') ?? false);
     });
     const ticksOf = (scene: ChartScene) => Object.keys(crowded).flatMap((id) => Array.fromNullishOr(scene.scales[id]?.ticks));
-    const spacing = Number.ReducerMin.combineAll(ticksOf(settled).flatMap((ticks) => Array.zipWith(ticks, ticks.slice(1), (one, other) => Math.abs(other.position - one.position))));
-    const arrangements = [...TURNS.map((turn) => ({ turn })), { cuts: true }]
+    const spacing = Number.ReducerMin.combineAll(ticksOf(settled).flatMap((ticks) => pairs(ticks, (one, other) => Math.abs(other.position - one.position))));
+    const arrangements = [...theme.labelAngles.map((turn) => ({ turn })), { cuts: true }]
         .filter(({ turn = 90 }: Changes) => Record.size(crowded) > 0 && spacing * Math.abs(Math.sin((turn * Math.PI) / 180)) >= leading * font.size)
         .map((change) => compile({ ...changes, ...Record.map(crowded, (_fact, id) => ({ ...changes[id], ...change })) }))
         .filter((scene) => ticksOf(scene).every((ticks) => new Set(ticks.map(({ label }) => label).filter(Boolean)).size === ticks.length));
@@ -390,7 +392,8 @@ const compileScene = <D, X extends ChartValue, Y extends ChartValue>(
     const { dashes = live ? [] : DASHES, patterns, fade } = theme;
     const nth = (name: string, { length }: { readonly length: number }) => (series.slot(name) ?? 0) % length;
     const dashed = series.restyle(SceneSeries.adopt(trim(compiled.nodes.map(lone), compiled.chart), compiled.points), (leaf, name) => (leaf.kind === 'polyline' && leaf.style?.strokeDasharray === undefined ? { strokeDasharray: dashes[nth(name, dashes)] ?? '' } : {}));
-    const isShown = (name = '') => !hidden.includes(name);
+    const excluded = new Set(hidden);
+    const isShown = (name = '') => !excluded.has(name);
     const nodes = SceneSeries.keep(dashed, (unit) => isShown(series.ofNode(unit)));
     const scene = { ...compiled, nodes, points: compiled.points.filter((point) => isShown(series.nameOf(point))) };
     const painted = (list: readonly SceneNode[]) =>

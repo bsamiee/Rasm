@@ -1,5 +1,5 @@
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Context, Data, Duration, Effect, Equal, Exit, Hash, Layer, Match, Number, Option, Pool, Predicate, RcMap, RcRef, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, Context, Data, Duration, Effect, Equal, Exit, Hash, Layer, Match, Number, Option, Pool, Predicate, RcMap, RcRef, Schema, Scope, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcServer, RpcWorker } from 'effect/rpc';
 import { Transferable, type WorkerRunner } from 'effect/workers';
@@ -42,12 +42,7 @@ const Rpcs = RpcGroup.make(
     Rpc.make('Extract', { payload: { ...Id, page: Schema.Natural, options: Schema.optional(TextLayout.Options) }, success: TextLayout, error: PdfError }),
     Rpc.make('Inspect', { payload: { ...Id, page: Schema.Natural }, success: PageInventory, error: PdfError }),
     Rpc.make('Search', { payload: { ...Id, query: Schema.Union([Schema.String, Schema.RegExp]), options: Schema.optional(TextLayout.SearchOptions) }, success: Schema.Struct({ page: Schema.Natural, quads: Schema.NonEmptyArray(Quad) }), error: PdfError, stream: true }),
-    Rpc.make('MakeSearchable', {
-        payload: { ...Id, options: Schema.Struct({ ...Struct.omit(Raster.Options.fields, ['transparent']), languages: Schema.Array(TextLayout.Options.fields.locale.schema), pages: Schema.Natural.pipe(Schema.Array, Schema.optionalKey) }) },
-        success: Schema.Struct({ page: Schema.Natural, wordCount: Schema.Natural }),
-        error: PdfError,
-        stream: true,
-    }),
+    Rpc.make('MakeSearchable', { payload: { ...Id, options: Recognition.Options }, success: Schema.Struct({ page: Schema.Natural, wordCount: Schema.Natural }), error: PdfError, stream: true }),
     Rpc.make('Save', { payload: { ...Id, options: Schema.optional(PdfDocument.SaveOptions) }, success: Bytes, error: PdfError }),
 );
 
@@ -68,7 +63,7 @@ const make = Effect.fnUntraced(function* <Options>(poolOptions: Omit<Parameters<
                     extract: (index: number, options?: typeof TextLayout.Options.Type): Effect.Effect<TextLayout, WorkerFailure> => client.Extract({ id, page: index, options }),
                     inspect: (index: number): Effect.Effect<PageInventory, WorkerFailure> => client.Inspect({ id, page: index }),
                     search: (query: string | RegExp, options?: typeof TextLayout.SearchOptions.Type) => client.Search({ id, query, options }),
-                    makeSearchable: (options: Parameters<typeof Recognition.makeSearchable>[1]) => client.MakeSearchable({ id, options }),
+                    makeSearchable: (options: typeof Recognition.Options.Type) => client.MakeSearchable({ id, options }),
                     save: (options?: typeof PdfDocument.SaveOptions.Type) => client.Save({ id, options }),
                 } as const;
             },

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-BLENDS: Final[Mapping[str, str]] = MappingProxyType({"ADD": "ADD", "DIVIDE": "DIVIDE", "MAXIMUM": "LIGHTEN", "MINIMUM": "DARKEN", "MULTIPLY": "MULTIPLY", "SUBTRACT": "SUBTRACT"})
+BLENDS: Final[Mapping[str, str]] = MappingProxyType({name: name for name in ("ADD", "DIVIDE", "MULTIPLY", "SUBTRACT")} | {"MAXIMUM": "LIGHTEN", "MINIMUM": "DARKEN"})
 ROTATION_AXES: Final[Mapping[object, str]] = MappingProxyType({None: "EULER_XYZ", (1.0, 0.0, 0.0): "X_AXIS", (0.0, 1.0, 0.0): "Y_AXIS", (0.0, 0.0, 1.0): "Z_AXIS"})
 SCALAR_OPERANDS: Final[Mapping[object, int]] = MappingProxyType({"REFRACT": 2, "SCALE": 1})
 SCALAR_SOCKETS: Final = (bpy.types.NodeSocketBool, bpy.types.NodeSocketInt, bpy.types.NodeSocketFloat)
@@ -89,14 +89,8 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         stated = {**members, **settings, **({"structure_type": structure_type} if structured else {})}
         placed = ((index, term) for index, held in enumerate(operands) for term in (held if several(held) else (held,)))
         addressed = tuple((address, term) for address, term in (*placed, *inputs.items()) if term is not None)
-        return cls(
-            kind=kind,
-            inputs=addressed,
-            socket=socket,
-            socket_type=socket_type or output_type(kind, socket, stated, dict(addressed)),
-            structure_type=structure_type,
-            members={**stated, **carried_type(kind, stated, dict(addressed), socket_type)},
-        )
+        resolved = {**stated, **carried_type(kind, stated, dict(addressed), socket_type)}
+        return cls(kind=kind, inputs=addressed, socket=socket, socket_type=socket_type or output_type(kind, socket, resolved), structure_type=structure_type, members=resolved)
 
     @property
     def declaration(self) -> tuple[object, ...]:
@@ -181,7 +175,7 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         origin = self.occurrence
         held = next((expr for expr in (self, origin) if expr.socket == socket), None)
         stated = (held.socket_type, held.structure_type) if held is not None else None if self.content is None else self.content.outputs.get(socket)
-        shape, structure = stated or (socket_type or output_type(self.kind, socket, self.members, dict(self.inputs)), "AUTO")
+        shape, structure = stated or (socket_type or output_type(self.kind, socket, {**self.members, **carried_type(self.kind, self.members, dict(self.inputs))}), "AUTO")
         return msgspec.structs.replace(self, socket=socket, socket_type=socket_type or shape, structure_type=structure_type or structure, _origin=origin)
 
     def keyed(self, key: Identifier) -> "Expr":
@@ -349,19 +343,15 @@ def socket_type_of(*terms: Input) -> type[bpy.types.NodeSocket]:
             case _:
                 return bpy.types.NodeSocketFloat
 
-    shapes = tuple(map(carrier, terms))
-    composite = tuple(shape for shape in shapes if shape not in SCALAR_SOCKETS)
-    return composite[0] if composite else max(shapes, key=SCALAR_SOCKETS.index, default=bpy.types.NodeSocketFloat)
+    return max(map(carrier, terms), key=lambda shape: SCALAR_SOCKETS.index(shape) if shape in SCALAR_SOCKETS else len(SCALAR_SOCKETS), default=bpy.types.NodeSocketFloat)
 
 
-def output_type(kind: type[bpy.types.Node], socket: str | int, members: Mapping[str, Value], inputs: Mapping[str | int, Input], /) -> type[bpy.types.NodeSocket]:
+def output_type(kind: type[bpy.types.Node], socket: str | int, members: Mapping[str, Value], /) -> type[bpy.types.NodeSocket]:
     """Socket type of an output by the template of its class, else as Blender makes the node under its modes, a number where the node has no such output yet."""
     template = declared_type(kind, socket, output=True)
     if template is not None:
         return template
-    modes = {
-        name: value for name, value in {**members, **carried_type(kind, members, inputs)}.items() if isinstance(value, str) and isinstance(kind.bl_rna.properties.get(name), bpy.types.EnumProperty)
-    }
+    modes = {name: value for name, value in members.items() if isinstance(value, str) and isinstance(kind.bl_rna.properties.get(name), bpy.types.EnumProperty)}
     return node_form(kind, tuple(sorted(modes.items()))).outputs.get(socket, bpy.types.NodeSocketFloat)
 
 

@@ -34,8 +34,8 @@ lazy from rasm.records.iterables import grouped, reachable
 class _Attachment(msgspec.Struct, frozen=True, kw_only=True):
     """Class of marks with the point of each, and the point on every letter they sit on, by the letter and the suffix of a ligature's component."""
 
-    marks: dict[str, tuple[int, int]]
-    letters: dict[tuple[str, str], tuple[int, int]]
+    marks: frozendict[str, tuple[int, int]] = frozendict()
+    letters: frozendict[tuple[str, str], tuple[int, int]] = frozendict()
 
     def differs(self, other: _Attachment, /) -> bool:
         """Whether another class holds another point for one of its marks or letters."""
@@ -414,7 +414,7 @@ def _placed(subs: Sequence[BaseTable], named: Mapping[str, GlyphName], /) -> Ite
             grown = _Attachment(marks=whole.marks | {mark: point for mark, point in one.marks.items() if mark in coded}, letters=whole.letters | one.letters)
             return held if one.differs(whole) or any(other.meets(grown) and other.differs(grown) for other in classes) else (places | {place}, grown)
 
-        places, _ = reduce(joined, (place for place in reversed(range(len(classes))) if sides[place] is side), (frozenset[int](), _Attachment(marks={}, letters={})))
+        places, _ = reduce(joined, (place for place in reversed(range(len(classes))) if sides[place] is side), (frozenset[int](), _Attachment()))
         return places
 
     shared = {place: side for side in Side for place in agreeing(side)}
@@ -458,8 +458,8 @@ def _mark_classes(subs: Iterable[BaseTable], /) -> Iterator[_Attachment]:
                 continue
         yield from (
             _Attachment(
-                marks={str(mark): (record.MarkAnchor.XCoordinate, record.MarkAnchor.YCoordinate) for mark, record in zip(marks, records, strict=True) if record.Class == klass},
-                letters={(str(letter), part): (point.XCoordinate, point.YCoordinate) for letter, part, points in held if (point := points[klass])},
+                marks=frozendict({str(mark): (record.MarkAnchor.XCoordinate, record.MarkAnchor.YCoordinate) for mark, record in zip(marks, records, strict=True) if record.Class == klass}),
+                letters=frozendict({(str(letter), part): (point.XCoordinate, point.YCoordinate) for letter, part, points in held if (point := points[klass])}),
             )
             for klass in sorted({record.Class for record in records})
         )

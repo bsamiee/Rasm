@@ -1,6 +1,8 @@
-import type { ChartContinuousDomain, ChartPoint, ChartPositionScaleOptions, ChartScene, ChartValue, ConfiguredScaleLike, ResolvedScale } from '@tanstack/charts/types';
+import type { ChartContinuousDomain, ChartPoint, ChartPositionScaleOptions, ChartScene, ChartValue, ResolvedScale } from '@tanstack/charts/types';
+import { pairs } from 'd3-array';
 import { Array, Equal, Function, Match, Number, Option, Predicate, Record, Struct } from 'effect';
 import type { ChartInspection } from '#/inspection';
+import { mapScale } from '#/scene/map-scale';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -11,12 +13,6 @@ const EDGE = 0.5;
 type Axis = 'x' | 'y';
 
 type Interval = typeof ChartInspection.Interval.Type;
-
-interface Categories extends Omit<ConfiguredScaleLike<ChartValue>, 'copy' | 'range'> {
-    (value: ChartValue): number | undefined;
-    readonly copy: () => Categories;
-    readonly range: { (): readonly number[]; (values: Iterable<number>): Categories };
-}
 
 class ChartWindow {
     readonly #scene: Pick<ChartScene, 'chart' | 'points' | 'scales'>;
@@ -136,34 +132,8 @@ const isContinuous = (interval: readonly [ChartValue, ChartValue] | undefined): 
 
 const closest = (positions: readonly number[]): number => {
     const ordered = Array.sort([...new Set(positions)], Number.Order);
-    return Number.ReducerMin.combineAll(Array.zipWith(ordered, ordered.slice(1), (one, next) => next - one));
+    return Number.ReducerMin.combineAll(pairs(ordered, (one, next) => next - one));
 };
-
-const stretch = (scale: Categories, [first, last]: readonly [number, number]): Categories => {
-    const { copy, range } = scale;
-    const count = last - first + 1;
-    return Object.assign(scale, {
-        copy: () => stretch(copy(), [first, last]),
-        range: (values?: Iterable<number>) => {
-            const [from = 0, to = 0] = values ?? [];
-            const length = (to - from) / count;
-            return values === undefined ? range() : range([from - first * length, from + (scale.domain().length - first) * length]);
-        },
-    });
-};
-
-const narrow = (scale: unknown, ends: readonly [number, number]): ChartPositionScaleOptions['scale'] =>
-    Match.value(scale).pipe(
-        Match.when(
-            (source: unknown): source is Categories => Predicate.isFunction(source) && 'copy' in source,
-            (configured) => stretch(configured.copy(), ends),
-        ),
-        Match.when(
-            (source: unknown): source is () => unknown => Predicate.isFunction(source),
-            (factory) => () => narrow(factory(), ends),
-        ),
-        Match.orElseAbsurd,
-    );
 
 const stretchCategories = ({ scale, axis = {}, ...options }: ChartPositionScaleOptions, domain: readonly ChartValue[], interval: readonly [ChartValue, ChartValue]): ChartPositionScaleOptions => {
     const ends = interval.map((value) => domain.findIndex((entry) => Equal.equals(entry, value)));
@@ -172,7 +142,20 @@ const stretchCategories = ({ scale, axis = {}, ...options }: ChartPositionScaleO
     const visible = domain.slice(first, last + 1);
     const { ticks = {} } = axis === false ? {} : axis;
     const values = ticks === false ? visible : (ticks.values?.filter((value) => visible.some((entry) => Equal.equals(entry, value))) ?? visible);
-    return { ...options, axis: axis === false ? false : { ...axis, ticks: ticks === false ? false : { ...Struct.omit(ticks, ['count', 'spacing']), values } }, scale: narrow(scale, [first, last]) };
+    return {
+        ...options,
+        axis: axis === false ? false : { ...axis, ticks: ticks === false ? false : { ...Struct.omit(ticks, ['count', 'spacing']), values } },
+        scale: mapScale(scale, (instance) => {
+            const { range } = instance;
+            return Object.assign(instance, {
+                range: (span?: Iterable<number>) => {
+                    const [from = 0, to = 0] = span ?? [];
+                    const length = (to - from) / visible.length;
+                    return span === undefined ? range() : range([from - first * length, from + (instance.domain().length - first) * length]);
+                },
+            });
+        }),
+    };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

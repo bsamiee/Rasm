@@ -1,6 +1,6 @@
 import { ATTR_ERROR_TYPE } from '@opentelemetry/semantic-conventions';
 import { ATTR_OTEL_COMPONENT_TYPE, METRIC_OTEL_SDK_PROCESSOR_LOG_PROCESSED, METRIC_OTEL_SDK_PROCESSOR_SPAN_PROCESSED, OTEL_COMPONENT_TYPE_VALUE_BATCHING_LOG_PROCESSOR, OTEL_COMPONENT_TYPE_VALUE_BATCHING_SPAN_PROCESSOR } from '@opentelemetry/semantic-conventions/incubating';
-import { Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, LogLevel, Metric, Option, Predicate, Record, Schema, SchemaTransformation, String, UndefinedOr } from 'effect';
+import { Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, LogLevel, Metric, Option, Predicate, Record, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { Headers } from 'effect/http';
 import { type Otlp, OtlpExporter, OtlpLogger, OtlpMetrics, OtlpSerialization, OtlpTracer } from 'effect/observability';
 import { LogRecord } from '#/logs/record';
@@ -33,9 +33,7 @@ const beneathEnvironment = ({ baseUrl, headers, compression, metricsTemporality 
         ConfigProvider.fromEnvRecord(
             Record.filter(
                 {
-                    OTEL_LOGS_EXPORTER: 'otlp',
-                    OTEL_METRICS_EXPORTER: 'otlp',
-                    OTEL_TRACES_EXPORTER: 'otlp',
+                    ...Struct.Record(['OTEL_LOGS_EXPORTER', 'OTEL_METRICS_EXPORTER', 'OTEL_TRACES_EXPORTER'], 'otlp'),
                     OTEL_EXPORTER_OTLP_ENDPOINT: baseUrl,
                     OTEL_EXPORTER_OTLP_HEADERS: UndefinedOr.map(headers, (input) =>
                         Object.entries<string>(Headers.fromInput(input))
@@ -46,11 +44,9 @@ const beneathEnvironment = ({ baseUrl, headers, compression, metricsTemporality 
                     OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: metricsTemporality,
                     OTEL_EXPORTER_OTLP_TIMEOUT: millis(shutdownTimeout),
                     OTEL_BLRP_SCHEDULE_DELAY: millis(loggerExportInterval),
-                    OTEL_BLRP_MAX_EXPORT_BATCH_SIZE: amount(maxBatchSize),
-                    OTEL_BLRP_MAX_QUEUE_SIZE: amount(maxQueueSize),
+                    ...Struct.Record(['OTEL_BLRP_MAX_EXPORT_BATCH_SIZE', 'OTEL_BSP_MAX_EXPORT_BATCH_SIZE'], amount(maxBatchSize)),
+                    ...Struct.Record(['OTEL_BLRP_MAX_QUEUE_SIZE', 'OTEL_BSP_MAX_QUEUE_SIZE'], amount(maxQueueSize)),
                     OTEL_BSP_SCHEDULE_DELAY: millis(tracerExportInterval),
-                    OTEL_BSP_MAX_EXPORT_BATCH_SIZE: amount(maxBatchSize),
-                    OTEL_BSP_MAX_QUEUE_SIZE: amount(maxQueueSize),
                     OTEL_METRIC_EXPORT_INTERVAL: millis(metricsExportInterval),
                     OTEL_TRACES_SAMPLER: UndefinedOr.map(tracerSampler, ({ parentBased = true }) => (parentBased ? 'parentbased_traceidratio' : 'traceidratio')),
                     OTEL_TRACES_SAMPLER_ARG: amount(tracerSampler?.ratio),

@@ -10,7 +10,7 @@ from rasm.materials.designs.definitions import shared_definitions
 from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.trees import DesignTree
 from rasm.testing.outcomes import settled
-from rasm.textures.materials.listing import packaged_listing, Role
+from rasm.textures.materials.listing import packaged_listing, Role, SlotKind
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ def test_blender_reports_what_a_worn_design_reads(registered: Callable[[Declarat
     registered((shared_definitions(packaged_listing),))
     shared, wall = (settled(DesignTree.new(name)) for name in ("Wall", "North Wall"))
     image, mask = bpy.data.images.new("Damage", 8, 8), shared.add("field_picture")
-    next(iter(mask.pictures)).image = image
+    next(iter(mask.sources(SlotKind.PICTURE).values())).image = image
     stages = (stage for stage in settled(packaged_listing()).stages.values() if stage.role is Role.SUBSTANCE)
     stage, path = next((stage, control.path) for stage in stages for control in stage.controls if control.code == "m" and control.varies and control.lanes == 1)
     settled(shared.follow(shared.add(stage.name), path, mask))

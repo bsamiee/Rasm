@@ -16,7 +16,7 @@ from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.settings.contents import EditorSettings
-from rasm.nodes.trees.declarations import applied_changes, DeclaredItem, native_defaults, restated, Side, withdrawn, writable_members
+from rasm.nodes.trees.declarations import applied_changes, DeclaredItem, member_changes, native_defaults, Side, writable_members
 from rasm.nodes.trees.keys import InterfaceItem, KeyedTree
 from rasm.nodes.trees.links import interface_of
 from rasm.records.faults import accumulated, completed, Fault, Outcome, typed
@@ -150,11 +150,12 @@ def _drawn(control: EditorSettings, live: InterfaceItem, rollback: ExitStack, /)
 def _pending(live: InterfaceItem, before: DeclaredItem | None, item: DeclaredItem, /) -> Mapping[str, Value]:
     """Members to write: what a declaration changes, and Blender's default of what it no longer states. The socket type goes first where it changes, or where a value or limit goes back, as it resets them all."""
     native, said, members = live.type_recast(), {} if before is None else before.members, item.members
-    dropped, kind = withdrawn(native, said, members), members.get("socket_type")
+    stated, dropped = member_changes(native, said, members)
+    kind = members.get("socket_type")
     defaults = native_defaults(native, (path for path in dropped if path not in RESET_BY_TYPE))
     if kind is not None and (kind != said.get("socket_type", getattr(native, "socket_type", None)) or not RESET_BY_TYPE.isdisjoint(dropped)):
         return {"socket_type": kind, **defaults, **members}
-    return {**defaults, **{path: value for path, value in restated(native, said, members).items() if path != "socket_type"}}
+    return {**defaults, **{path: value for path, value in stated.items() if path != "socket_type"}}
 
 
 def _stated(rollback: ExitStack, watch_users: Callable[[], None], live: InterfaceItem, members: Mapping[str, Value], /) -> Outcome[bool]:
@@ -170,9 +171,9 @@ def _stated(rollback: ExitStack, watch_users: Callable[[], None], live: Interfac
 
 def _written(live: InterfaceItem, members: Mapping[str, Value], /) -> Outcome[bool]:
     """Writes members in order through the class each write leaves the item with, a socket type even where it is the same, a refused one leaving the rest to follow."""
-    return accumulated(bpy_call(live, setattr, live, path, value).map(bool) if path == "socket_type" else write(live.type_recast(), {path: value}).map(bool) for path, value in members.items()).map(
-        any
-    )
+    return accumulated(
+        bpy_call(live, setattr, live, path, value).map(lambda _: True) if path == "socket_type" else write(live.type_recast(), {path: value}).map(bool) for path, value in members.items()
+    ).map(any)
 
 
 def _moved(interface: bpy.types.NodeTreeInterface, item: bpy.types.NodeTreeInterfaceItem, parent: bpy.types.NodeTreeInterfacePanel, position: int, rollback: ExitStack, /) -> bool:

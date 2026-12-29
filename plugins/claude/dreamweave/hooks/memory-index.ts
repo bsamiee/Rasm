@@ -27,8 +27,7 @@ type Writer = (typeof AGENTS)[number] | 'manual';
 const Row = Schema.TaggedUnion({
     Finding: { severity: Schema.Literals(['error', 'warning']), path: Schema.String, line: Schema.Finite, message: Schema.String },
     Change: { path: Schema.String, stem: Schema.String, status: Schema.Literals(Struct.keys(CHANGES)), insertions: Schema.Finite, deletions: Schema.Finite, bytes: Schema.Finite, uncommitted: Schema.Boolean },
-    Head: { commit: Schema.String },
-    Reverted: { commit: Schema.String },
+    ...Struct.Record(['Head', 'Reverted'], { commit: Schema.String }),
     Refusal: { message: Schema.String },
 });
 const Stamp = Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), script: Schema.String, head: Schema.optionalKey(Schema.String), rows: Row.pipe(Schema.Array, Schema.optionalKey) });
@@ -79,11 +78,7 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
         const script = path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py');
         const scriptStamp = Effect.map(engine.fs.stat(script, { resolve: true }), ({ realPath, size, mtimeMs, version }) => [realPath, size, mtimeMs, version].join(':'));
         const amend = (facts: Partial<typeof start>) => Ref.update(session, (current) => ({ ...current, ...facts }));
-        const indexOf = (folder: string) =>
-            session.pipe(
-                Ref.get,
-                Effect.map(({ index }) => Option.filter(index, (candidate) => candidate.folder === folder)),
-            );
+        const indexOf = (folder: string) => Effect.map(Ref.get(session), ({ index }) => Option.filter(index, (candidate) => candidate.folder === folder));
         const head = (folder: string) => Effect.map(indexOf(folder), Option.flatMap(Struct.get('head')));
         const runScript = Effect.fnUntraced(
             function* (args: readonly string[]) {
@@ -158,9 +153,9 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
                     Option.filter(stored, (candidate) => candidate.script === stamp && sameEntries(entries, candidate.entries)),
                     {
                         onNone: () => reindex(folder),
-                        onSome: Effect.fnUntraced(function* ({ head: commit, rows = [] }) {
-                            const outcome = new Outcome({ rows });
-                            yield* amend({ index: Option.some({ folder, entries, head: Option.fromUndefinedOr(commit) }) });
+                        onSome: Effect.fnUntraced(function* (stampEntry) {
+                            const outcome = new Outcome({ rows: stampEntry.rows ?? [] });
+                            yield* amend({ index: Option.some({ folder, entries, head: Option.fromUndefinedOr(stampEntry.head) }) });
                             yield* announce(outcome);
                             return outcome;
                         }),

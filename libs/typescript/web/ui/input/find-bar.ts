@@ -2,7 +2,7 @@ import { translate } from '@rasm/intl/translate';
 import { isForeground } from '@rasm/web-interaction/focus/is-foreground';
 import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
-import { Array, Effect, Function, MutableRef, Number, Option, Predicate, Queue, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, MutableRef, Number, Option, Predicate, Queue, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, Input } from 'effect/ui/kit';
@@ -120,22 +120,27 @@ const scrollToRange = (range: Range): void =>
     });
 
 const updateHighlight = (name: string, previousRanges: readonly Range[], ranges: readonly Range[]) => {
-    const highlight = UndefinedOr.match(CSS.highlights.get(name), { onUndefined: () => new Highlight(), onDefined: Function.identity });
+    const register = () => {
+        const rangesForName = new Highlight();
+        CSS.highlights.set(name, rangesForName);
+        return rangesForName;
+    };
+    const highlight = CSS.highlights.get(name) ?? register();
     previousRanges.forEach((range) => {
         highlight.delete(range);
     });
     ranges.forEach((range) => {
         highlight.add(range);
     });
-    CSS.highlights.set(name, highlight);
 };
 
 const MatchHighlight = Mount.makeStream('FindBar.Highlight', { args: { query: FindQuery, selection: Schema.optional(Schema.Array(FindQuery.Span)) } }, (node: HTMLElement, initialArgs, changes) =>
     Stream.unwrap(
         Effect.gen(function* () {
             const args = MutableRef.make(initialArgs);
-            const highlightedRanges = MutableRef.make<{ readonly matches: readonly Range[]; readonly active: readonly Range[] }>({ matches: [], active: [] });
-            const highlight = (ranges: { readonly matches: readonly Range[]; readonly active: readonly Range[] }) => {
+            const empty = { matches: Array.empty<Range>(), active: Array.empty<Range>() };
+            const highlightedRanges = MutableRef.make(empty);
+            const highlight = (ranges: typeof empty) => {
                 const previousRanges = MutableRef.getAndSet(highlightedRanges, ranges);
                 updateHighlight('find', previousRanges.matches, ranges.matches);
                 updateHighlight('find-active', previousRanges.active, ranges.active);
@@ -151,7 +156,7 @@ const MatchHighlight = Mount.makeStream('FindBar.Highlight', { args: { query: Fi
                 active.filter((range) => !previousRanges.active.some((previousRange) => previousRange.compareBoundaryPoints(Range.START_TO_START, range) === 0)).forEach(scrollToRange);
                 return { text };
             });
-            yield* Effect.addFinalizer(() => Effect.sync(() => highlight({ matches: [], active: [] })));
+            yield* Effect.addFinalizer(() => Effect.sync(() => highlight(empty)));
             const mutations = Stream.callback<void>((queue) =>
                 Effect.acquireRelease(
                     Effect.sync(() => {
@@ -169,7 +174,7 @@ const MatchHighlight = Mount.makeStream('FindBar.Highlight', { args: { query: Fi
             });
             return Stream.merge(argChanges, mutations).pipe(
                 Stream.mapEffect(() => refresh),
-                Stream.changesWith((previous, next) => previous.text === next.text),
+                Stream.changes,
             );
         }),
     ),

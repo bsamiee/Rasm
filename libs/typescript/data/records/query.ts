@@ -25,6 +25,7 @@ const Named = Schema.Record(Schema.String, Schema.Unknown);
 // --- [VALUES]
 
 const utf8 = new TextEncoder();
+const highCodePoints = /[\u{E000}-\u{10FFFF}]/v;
 
 const orderWhere =
     <A>(is: Predicate.Refinement<unknown, A>, order: Order.Order<A>): Order.Order<unknown> =>
@@ -32,7 +33,7 @@ const orderWhere =
         is(self) && is(that) ? order(self, that) : 0;
 
 const byValue = Order.combineAll([
-    orderWhere(Predicate.isString, (self, that) => (/[\u{E000}-\u{10FFFF}]/v.test(self) && /[\u{E000}-\u{10FFFF}]/v.test(that) ? Bytes.Order(utf8.encode(self), utf8.encode(that)) : Order.String(self, that))),
+    orderWhere(Predicate.isString, (self, that) => (highCodePoints.test(self) && highCodePoints.test(that) ? Bytes.Order(utf8.encode(self), utf8.encode(that)) : Order.String(self, that))),
     orderWhere(Predicate.isNumber, Order.Number),
     orderWhere(Predicate.isBoolean, Order.Boolean),
     orderWhere(DateTime.isDateTime, DateTime.Order),
@@ -65,7 +66,7 @@ const compareWith =
 
 const bounds = { gt: compareWith(Order.isGreaterThan), gte: compareWith(Order.isGreaterThanOrEqualTo), lt: compareWith(Order.isLessThan), lte: compareWith(Order.isLessThanOrEqualTo) };
 
-const matchers: Record.ReadonlyRecord<string, (operand: unknown) => Predicate.Predicate<Option.Option<unknown>>> = { ...bounds, matchAny, not: Function.flow(matchAny, Predicate.not) };
+const matchers = { ...bounds, not: Function.flow(matchAny, Predicate.not) };
 
 // --- [QUERY]
 
@@ -83,7 +84,7 @@ const RecordQuery = <const F extends Schema.Struct.Fields>({ fields }: { readonl
     const names = Schema.Literals(Struct.keys(fields));
     const condition = makeExactStruct(Record.map(rules, ({ rule }) => Schema.optionalKey(rule)));
     const holds = (name: string, rule: unknown): Predicate.Predicate<Record.ReadonlyRecord<string, unknown>> => {
-        const judge = Predicate.every(Record.collect(Predicate.isObject(rule) && rules[name]?.isListed(rule) === false ? rule : { matchAny: rule }, (part, operand) => matchers[part]?.(operand) ?? Function.constTrue));
+        const judge = Predicate.isObject(rule) && rules[name]?.isListed(rule) === false ? Predicate.every(Struct.keys(matchers).flatMap((part) => (Predicate.hasProperty(rule, part) ? [matchers[part](rule[part])] : []))) : matchAny(rule);
         return (row) => judge(toOption(row[name]));
     };
     const query = makeExactStruct({

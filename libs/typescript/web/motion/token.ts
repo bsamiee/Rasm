@@ -1,4 +1,5 @@
 import { Schema, Struct } from 'effect';
+import { memo, secondsToMilliseconds } from 'motion-utils';
 import { Transition } from '#/transition';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -11,18 +12,23 @@ const Token = Schema.Literals(Struct.keys(scale));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const referenceDuration = memo(() => Transition.spring('1 second').timing().duration);
+
 const advances = (node: Element) => node.ownerDocument.visibilityState === 'visible';
 
 const MotionToken = Object.assign(Token, {
     scale,
     timing: (node: Element, token: typeof Token.Type): { readonly duration: number; readonly easing: string } => {
         const style = getComputedStyle(node);
-        const duration = style.getPropertyValue(`--motion-${token}-duration`);
-        return { duration: advances(node) ? Number.parseFloat(duration || '0') * (duration.endsWith('ms') ? 1 : 1000) : 0, easing: style.getPropertyValue(`--motion-${token}-easing`) || 'linear' };
+        const prefix = `--motion-${token}`;
+        const length = style.getPropertyValue(`${prefix}-duration`).trim();
+        const value = Number.parseFloat(length || '0');
+        const duration = length.endsWith('ms') ? value : secondsToMilliseconds(value);
+        return { duration: advances(node) ? duration : 0, easing: style.getPropertyValue(`${prefix}-easing`) || 'linear' };
     },
     transition: (node: Element, token: typeof Token.Type): Transition => {
         const { duration } = MotionToken.timing(node, token);
-        return duration > 0 ? Transition.spring((1000 * duration) / Transition.spring('1 second').timing().duration) : Transition.instant;
+        return duration > 0 ? Transition.spring(secondsToMilliseconds(duration / referenceDuration())) : Transition.instant;
     },
     hasTravel: (node: Element): boolean => advances(node) && Number.parseFloat(getComputedStyle(node).getPropertyValue('--motion-travel')) > 0,
 });

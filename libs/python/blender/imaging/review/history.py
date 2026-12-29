@@ -107,7 +107,7 @@ class RenderHistory:
     def latest(self, scene: bpy.types.Scene, /) -> Option[StoredRender]:
         """Returns the last render of a scene through its camera, made by this session or a queue."""
         origin = RenderOrigin.of(scene)
-        return option.of_optional(next((render for render in self.stored.latest(self._named(scene.session_uid), origin) if render.origin.camera_name == origin.camera_name), None))
+        return option.of_optional(self.stored.latest(self._named(scene.session_uid), origin).get(origin.camera_name))
 
     def rendered(self, scene: bpy.types.Scene, /) -> bool:
         """Whether a render slot or the history holds a picture of a scene through its camera."""
@@ -205,9 +205,9 @@ class RenderHistory:
         file = completed.file
 
         def filled(files: RenderFiles) -> Outcome[object]:
-            codes = completed.codes.bind(lambda path: Ok(None) if path is None else files.keep_codes(path).map(lambda _: None))
+            codes = completed.codes.bind(lambda path: Ok(None) if path is None else files.keep(path, codes=True))
             self.addon.log.faults(combined(_write_picture(completed, files.picture), codes).outcome)
-            return files.keep_frame(file.path).bind(lambda _: files.settings.write(settings))
+            return files.keep(file.path).bind(lambda _: files.settings.write(settings))
 
         def stored(picture: ContentHash, space: str, capacity: int) -> Outcome[None]:
             origin, session = completed.origin, "" if completed.scene is None else self._named(completed.scene.uid)

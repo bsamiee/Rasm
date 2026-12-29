@@ -17,7 +17,7 @@ interface Prose<Msg, R, InlineR> extends Markdown.ViewConfig<Msg, R, InlineR> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const getText = (content: readonly Markdown.Inline[]): string => content.map((inline) => [...('value' in inline ? [inline.value] : []), ...('content' in inline ? [getText(inline.content)] : [])].join('')).join('');
+const getText = (content: readonly Markdown.Inline[]): string => content.map((inline) => ('value' in inline ? inline.value : '') + ('content' in inline ? getText(inline.content) : '')).join('');
 
 const hasLink = (content: readonly Markdown.Inline[]): boolean => content.some((inline) => inline._tag === 'Link' || ('content' in inline && hasLink(inline.content)));
 
@@ -37,11 +37,10 @@ const createHeadingIds = (headings: readonly Markdown.Heading[], idPrefix: strin
                 .trim()
                 .replaceAll(' ', '-');
             const base = text === '' ? 'section' : text;
-            const candidates = Iterable.makeBy((index) => (index === 0 ? base : `${base}-${index + 1}`));
-            const slug = Option.getOrElse(
-                Iterable.findFirst(candidates, (candidate) => !HashSet.has(usedSlugs, candidate)),
-                () => base,
-            );
+            const slug =
+                Iterator.from(Iterable.range(1))
+                    .map((index) => (index === 1 ? base : `${base}-${index}`))
+                    .find((candidate) => !HashSet.has(usedSlugs, candidate)) ?? base;
             return [HashSet.add(usedSlugs, slug), [heading, `${idPrefix}${slug}`] as const];
         })[1],
     );

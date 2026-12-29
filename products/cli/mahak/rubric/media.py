@@ -1,9 +1,10 @@
 """Graded media, their panel sizes, standard views, and attribute definitions."""
 
 from collections.abc import Iterable, Mapping
+from enum import auto
 from typing import Final
 
-from rasm.mahak.rubric.attributes import Attribute, markdown_table
+from rasm.mahak.rubric.attributes import Attribute, ATTRIBUTE_FLOOR, HALF_STEP_LIMIT, markdown_table, PASS_GRADE
 from rasm.mahak.views.shots import View
 from rasm.records.structs import FieldEnum
 
@@ -30,14 +31,14 @@ class Medium(FieldEnum):
     """Graded medium with its minimum panel size, standard views, and judge guidance."""
 
     MATERIAL = (
-        "material",
+        auto(),
         2,
         (View.WALL, View.ARM, View.HAND, View.LOUPE, View.MICROSCOPE, View.GRAZING, View.OBJECT, View.MOVING_LIGHT, View.APPROACH, View.SAMPLES, View.MAPS),
         "Judge the material and the processes evident in its shape, reflection, transmission and changes of scale.",
         {},
     )
     SCENE = (
-        "scene",
+        auto(),
         2,
         (View.CAMERA_PATH, View.ESTABLISHING, View.SUBJECT, View.CLOSE),
         "Judge the frame as a film and each thing the camera reaches as a material.",
@@ -55,7 +56,7 @@ class Medium(FieldEnum):
         },
     )
     FILM = (
-        "film",
+        auto(),
         2,
         (View.TAKE,),
         "Judge the recording, its lens and its stock.",
@@ -73,7 +74,7 @@ class Medium(FieldEnum):
         },
     )
     EFFECT = (
-        "effect",
+        auto(),
         3,
         (View.RUN,),
         "Judge the whole run from birth to end, over each ground it stands on.",
@@ -90,10 +91,10 @@ class Medium(FieldEnum):
             Attribute.BEAUTY: "Timing and shape one wants to see again",
         },
     )
-    PRINT = "print", 3, _PRINT_VIEWS, "Judge the ink, the stock and the press that joined them.", _PRINT_MEANINGS
-    PATTERN = "pattern", 3, (View.REPEAT, *_PRINT_VIEWS), "Judge the motif over its repeats, then as a print.", _PRINT_MEANINGS
+    PRINT = auto(), 3, _PRINT_VIEWS, "Judge the ink, the stock and the press that joined them.", _PRINT_MEANINGS
+    PATTERN = auto(), 3, (View.REPEAT, *_PRINT_VIEWS), "Judge the motif over its repeats, then as a print.", _PRINT_MEANINGS
     INTERFACE = (
-        "interface",
+        auto(),
         3,
         (View.STATES,),
         "Judge the interface in use, in the appearance, ground and scale each clip shows.",
@@ -124,14 +125,15 @@ class Medium(FieldEnum):
     @property
     def uses_physical_scale(self) -> bool:
         """Whether physical width in meters governs relief, variety, and detail coverage."""
-        return self in {Medium.MATERIAL, Medium.EFFECT, Medium.PRINT, Medium.PATTERN}
+        return self.uses_controlled_lighting or self is Medium.EFFECT
 
     def context(self, attributes: Iterable[Attribute] = tuple(Attribute), /) -> str:
         """Judge prompt text describing this medium, its attribute meanings, and surface grade anchors."""
         asked = tuple(attributes)
         meant = (f"- {attribute.label}: {self.meanings[attribute]}" for attribute in asked if attribute in self.meanings)
+        anchors = 5.0, 8.0, HALF_STEP_LIMIT, ATTRIBUTE_FLOOR, PASS_GRADE, 10.0
         looks = (
-            f"{attribute.label}\n\n{markdown_table(('Grade', 'Picture'), ((f'{grade:g}', look) for grade, look in zip((5.0, 8.0, 9.0, 9.3, 9.5, 10.0), attribute.looks, strict=True)))}"
+            f"{attribute.label}\n\n{markdown_table(('Grade', 'Picture'), ((f'{grade:g}', look) for grade, look in zip(anchors, attribute.looks, strict=True)))}"
             for attribute in asked
             if self in {Medium.MATERIAL, Medium.SCENE}
         )

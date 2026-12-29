@@ -1,34 +1,13 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { ProcessError } from '@rasm/process/errors';
-import { Cause, PlatformError, Schema } from 'effect';
+import { Cause, PlatformError, Record, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const INVALID_PARAMETER = 23;
-const sftpTags = new Map<number, PlatformError.SystemErrorTag>([
-    [1, 'UnexpectedEof'],
-    [2, 'NotFound'],
-    [3, 'PermissionDenied'],
-    [5, 'InvalidData'],
-    [7, 'UnexpectedEof'],
-    [9, 'BadResource'],
-    [10, 'NotFound'],
-    [11, 'AlreadyExists'],
-    [12, 'PermissionDenied'],
-    [17, 'Busy'],
-    [18, 'DirectoryNotEmpty'],
-    [19, 'BadResource'],
-    [20, 'InvalidData'],
-    [21, 'BadResource'],
-    [22, 'PermissionDenied'],
-    [24, 'BadResource'],
-    [25, 'Busy'],
-    [26, 'PermissionDenied'],
-    [27, 'Busy'],
-    [28, 'InvalidData'],
-    [29, 'InvalidData'],
-    [30, 'InvalidData'],
-]);
+const sftpTags = new Map<number, PlatformError.SystemErrorTag>(
+    Record.toEntries({ AlreadyExists: [11], BadResource: [9, 19, 21, 24], Busy: [17, 25, 27], DirectoryNotEmpty: [18], InvalidData: [5, 20, 28, 29, 30], NotFound: [2, 10], PermissionDenied: [3, 12, 22, 26], UnexpectedEof: [1, 7] }).flatMap(([tag, codes]) => codes.map((code) => [code, tag] as const)),
+);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

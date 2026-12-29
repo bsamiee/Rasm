@@ -1,4 +1,4 @@
-import { Array, Option, Schema, type Stream } from 'effect';
+import { Option, Schema, type Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { ClipboardItems } from '#/clipboard-items';
 import { track } from '#/track';
@@ -13,9 +13,9 @@ declare global {
     }
 }
 
-const Args = Schema.Struct({ items: Schema.Array(ClipboardItems.Item), accept: Schema.String.pipe(Schema.Array, Schema.optional), allowCut: Schema.optional(Schema.Boolean) });
+const Args = Schema.Struct({ items: ClipboardItems.Items, accept: ClipboardItems.Accept, allowCut: Schema.optional(Schema.Boolean) });
 
-const Event = UiSchema.TaggedEnum({ Copied: {}, Cut: {}, Pasted: { items: Schema.Array(ClipboardItems.Item), files: Schema.Array(Schema.instanceOf(File)) } });
+const Event = UiSchema.TaggedEnum({ Copied: {}, Cut: {}, Pasted: ClipboardItems.Paste });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ const stream = (node: HTMLElement, initialArgs: typeof Args.Type, changes?: Stre
                         cut: send(true),
                         paste: (state, { clipboardData }, args) =>
                             Option.fromNullOr(canPaste(args) ? clipboardData : null).pipe(
-                                Option.map((data) => ({ items: ClipboardItems.read(data), files: Array.fromIterable(data.files) })),
+                                Option.map(ClipboardItems.paste),
                                 Option.filter(({ items, files }) => files.length > 0 || items.some((item) => args.accept?.some((type) => type in item) === true)),
                                 Option.map((pasted) => ({ state, emit: [Event.Pasted(pasted)], consume: true })),
                                 Option.getOrUndefined,

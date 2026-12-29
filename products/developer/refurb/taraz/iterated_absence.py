@@ -50,7 +50,7 @@ def _unpacked(target: Expression, source: Expression | Type, /) -> tuple[tuple[E
 def _passed(call: CallExpr, /) -> tuple[tuple[Expression, Type], ...]:
     """Arguments a call's matched signature takes as an iterable."""
     actuals = tuple(map(value_type, call.args))
-    selected = formals(call) if any(map(_held, actuals)) else {}
+    selected = formals(call, actuals=actuals) if any(map(_held, actuals)) else {}
     return tuple(
         (argument, actual)
         for index, (argument, actual, kind) in enumerate(zip(call.args, actuals, call.arg_kinds))

@@ -35,7 +35,7 @@ type Faces = _Text | _Ornament
 # --- [SETS]
 
 
-class _Group(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, dict=True):
+class _Group(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
     """Named group of faces under one folder of originals, each a table of a face's own fields."""
 
     name: Name
@@ -43,9 +43,17 @@ class _Group(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
     faces: Annotated[tuple[frozendict[str, object], ...], msgspec.Meta(min_length=1)]
     notes: str | None = None
 
-    def _converted[T](self, kind: type[T], proportions: Proportions, /) -> tuple[T, ...]:
-        base = msgspec.to_builtins(proportions)
-        return tuple(msgspec.convert(row | {"family": self.name, "proportions": base | msgspec.convert(row.get("proportions", {}), dict[str, object])}, type=kind) for row in self.faces)
+    def declared[T: Faces](self, kind: type[T], proportions: Proportions | None = None, /) -> tuple[T, ...]:
+        """Decodes face settings over the family's proportions, with original paths relative to the declaration."""
+
+        def face(row: frozendict[str, object], /) -> T:
+            fields = dict(row)
+            settings = msgspec.convert(fields.pop("proportions", {}), dict[str, object])
+            base = msgspec.convert(fields | {"family": self.name}, type=kind)
+            measures = msgspec.convert(msgspec.structs.asdict(proportions or base.proportions) | settings, type=Proportions)
+            return msgspec.structs.replace(base, original=f"{self.original}/{base.original}", proportions=measures)
+
+        return tuple(map(face, self.faces))
 
 
 class _Family(_Group, frozen=True, kw_only=True):
@@ -54,7 +62,7 @@ class _Family(_Group, frozen=True, kw_only=True):
     genre: Genre = Genre.TEXT_NASKH
     languages: tuple[Literal["fa", "ar"], ...] = ("fa", "ar")
 
-    @cached_property
+    @property
     def members(self) -> tuple[_Text, ...]:
         """Every face of the family in declaration order, a Persian seven drawn as its turned eight over the original's own."""
         default = Coverage()
@@ -68,16 +76,7 @@ class _Family(_Group, frozen=True, kw_only=True):
             ),
             excluded=default.excluded | {"Latin small capital N the originals hang a hamza sign on": frozenset({0x0274})},
         )
-        return tuple(copy.replace(face, coverage=coverage) for face in self._converted(_Text, self.genre.proportions))
-
-
-class _OrnamentSet(_Group, frozen=True, kw_only=True):
-    """Ornament family."""
-
-    @cached_property
-    def members(self) -> tuple[_Ornament, ...]:
-        """Every face of the set in declaration order."""
-        return self._converted(_Ornament, OrnamentFace(family=self.name, style="Regular").proportions)
+        return tuple(copy.replace(face, coverage=coverage) for face in self.declared(_Text, self.genre.proportions))
 
 
 class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, dict=True):
@@ -87,7 +86,7 @@ class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
     corpus: str | None = None
     approvals: str = "shaping"
     families: tuple[_Family, ...] = ()
-    ornaments: tuple[_OrnamentSet, ...] = ()
+    ornaments: tuple[_Group, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuses a group name or PostScript name declared twice.
@@ -95,30 +94,23 @@ class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
         Raises:
             ValueError: If a group name or PostScript name repeats.
         """
-        match tuple(name for name, count in Counter((*(group.name for group in self.groups), *(face.postscript for face in self.faces))).items() if count > 1):
-            case ():
-                return
-            case repeated:
-                raise ValueError(f"declared twice: {', '.join(repeated)}")
-
-    @property
-    def groups(self) -> tuple[_Family | _OrnamentSet, ...]:
-        """Every family and ornament set in declaration order."""
-        return (*self.families, *self.ornaments)
+        counts = Counter((*(group.name for group in (*self.families, *self.ornaments)), *(face.postscript for face in self.faces)))
+        if repeated := tuple(name for name, count in counts.items() if count > 1):
+            raise ValueError(f"declared twice: {', '.join(repeated)}")
 
     @cached_property
     def faces(self) -> tuple[Faces, ...]:
         """Every text and ornament face in declaration order, its original by its path from the declaration."""
-        return tuple(msgspec.structs.replace(face, original=f"{group.original}/{face.original}") for group in self.groups for face in group.members)
+        return (*(face for family in self.families for face in family.members), *(face for group in self.ornaments for face in group.declared(_Ornament)))
 
-    def selected(self, *names: str) -> Outcome[tuple[Faces, ...]]:
-        """Returns the faces of some families, families with their suffix, or PostScript names in declaration order, every face for no name.
+    def selected(self, *names: str) -> Outcome[frozenset[str]]:
+        """Returns PostScript names for the requested families, families with their suffix, or individual faces, every face for no name.
 
         Returns:
-            Ok(faces), `ABSENT` naming each name the set does not hold.
+            Ok(names), `ABSENT` naming each name the set does not hold.
         """
         spelled = {face.postscript: {self.name, face.family, face.typographic, face.postscript} for face in self.faces}
         held = frozenset().union(*spelled.values())
         return accumulated(Ok(name).filter_with(held.__contains__, lambda name: Fault.of(Reason.ABSENT, self.name, member=f"family or face {name}")) for name in names).map(
-            lambda known: tuple(face for face in self.faces if not known or not spelled[face.postscript].isdisjoint(known))
+            lambda known: frozenset(name for name, labels in spelled.items() if not known or not labels.isdisjoint(known))
         )

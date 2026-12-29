@@ -2,7 +2,7 @@ import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Array, Cause, Effect, FileSystem, flow, Formatter, Function, Option, PathFilter, Predicate, Scope } from 'effect';
-import type { Plugin, ResolvedEnvironmentOptions, Rolldown } from 'vite';
+import type { Plugin, ResolvedEnvironmentOptions } from 'vite';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,10 +63,7 @@ const emitFiles = ({
                     const folders = selections.filter(({ dest }) => dest !== '').map(({ dest }) => posix.join(config.base, dest, '/'));
                     return () => {
                         middlewares.use(({ url, originalUrl = '' }, response, next) => {
-                            const refuse = () => {
-                                response.writeHead(404).end();
-                            };
-                            const answer = url === '/index.html' && folders.some((folder) => originalUrl.startsWith(folder)) ? refuse : next;
+                            const answer = url === '/index.html' && folders.some((folder) => originalUrl.startsWith(folder)) ? () => response.writeHead(404).end() : next;
                             answer();
                         });
                     };
@@ -84,13 +81,20 @@ const emitFiles = ({
                             return alone.rules.some(({ _tag }) => _tag === 'Include') && matches.every((file) => PathFilter.excludes(alone, file));
                         });
                         yield* Array.isArrayNonEmpty(unmatched) ? new Cause.NoSuchElementError(`no file under ${root} matches ${Formatter.format(unmatched)}`) : Effect.void;
-                        return yield* Effect.forEach(matches, (file) => Effect.map(fs.readFile(join(root, file)), (source) => ({ type: 'asset', fileName: posix.join(dest, file), originalFileName: join(root, file), source }) satisfies Rolldown.EmittedAsset), { concurrency: 'unbounded' });
+                        return yield* Effect.forEach(
+                            matches,
+                            (file) => {
+                                const originalFileName = join(root, file);
+                                return Effect.map(fs.readFile(originalFileName), (source) => ({ fileName: posix.join(dest, file), originalFileName, source }));
+                            },
+                            { concurrency: 'unbounded' },
+                        );
                     }),
                     { concurrency: 'unbounded' },
                 );
                 assets.flat().forEach((asset) => {
                     this.addWatchFile(asset.originalFileName);
-                    this.emitFile(asset);
+                    this.emitFile({ type: 'asset', ...asset });
                 });
             }).pipe(Effect.provide(layer), Effect.runPromise);
         },

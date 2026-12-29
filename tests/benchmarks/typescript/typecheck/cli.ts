@@ -5,7 +5,7 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { runBenchmarks } from '@rasm/bench/run-benchmarks';
 import { API } from '@typescript/native/async';
-import { Array, Effect, Function, Record, Result, Struct } from 'effect';
+import { Array, Effect, Record, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -27,13 +27,17 @@ const modes = ['profile'] as const;
                     Effect.map(
                         Effect.promise(() => api.parseConfigFile(path)),
                         ({ fileNames, options }) => {
-                            const listed = Array.filterMap(fileNames, (file) => Result.map(Result.fromNullishOr(findPackageJSON('.', pathToFileURL(file)), Function.constVoid), (manifest) => ({ file, library: relative(libraries, dirname(manifest)) })));
-                            return Record.toEntries(
-                                Array.groupBy(
-                                    listed.filter(({ library }) => !library.startsWith('..')),
-                                    Struct.get('library'),
-                                ),
-                            ).map(([library, rows]) => ({ name: `${library} ${basename(path, '.json')}`, files: rows.map(Struct.get('file')), options: { ...Struct.omit(options, ['declarationDir', 'outDir', 'plugins']), Effect: undefined, checkers: 1, rootDir: workspace } }));
+                            const runtime = basename(path, '.json');
+                            const compiler = { ...Struct.omit(options, ['declarationDir', 'outDir', 'plugins']), Effect: undefined, checkers: 1, rootDir: workspace };
+                            return Map.groupBy(fileNames, (file) => findPackageJSON('.', pathToFileURL(file)))
+                                .entries()
+                                .flatMap(([manifest, files]) =>
+                                    Array.fromNullishOr(manifest).flatMap((file) => {
+                                        const library = relative(libraries, dirname(file));
+                                        return library.startsWith('..') ? [] : [{ name: `${library} ${runtime}`, files, options: compiler }];
+                                    }),
+                                )
+                                .toArray();
                         },
                     ),
                 );

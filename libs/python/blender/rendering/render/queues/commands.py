@@ -32,6 +32,7 @@ from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.image_data.images import awaited_files
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, present, Reason, typed
 from rasm.records.files import Update
+from rasm.records.iterables import grouped
 from rasm.records.progress import continued
 from rasm.render.capture.results import RENDERS
 from rasm.render.execution.preflight import file_audit, Preflight, preflight, templated
@@ -49,7 +50,7 @@ from rasm.render.sets.controls import RenderSet
 from rasm.render.view_layers.selection import layer_of
 from rasm.render_jobs.queues.files import QueueFile, Watched
 from rasm.render_jobs.queues.jobs import RenderQueue
-from rasm.render_jobs.queues.notices import due_notice, Failed, Notice
+from rasm.render_jobs.queues.notices import Notice
 from rasm.render_jobs.queues.progress import Progress, Status
 from rasm.render_jobs.workers.batches import receive_batch
 from rasm.render_jobs.workers.supervision import PowerOff, Run, supervise
@@ -200,11 +201,11 @@ def supervised(addon: Addon, run: Run) -> Outcome[int]:
             addon.log.faults(preferences.post(notice))
 
         def changed(queue: RenderQueue, update: Update[Progress]) -> None:
-            seq.iter(posted)(due_notice(queue, update.before, update.after, datetime.datetime.now(datetime.UTC)).to_list())
+            seq.iter(posted)(Notice.due(queue, update.before, update.after, datetime.datetime.now(datetime.UTC)).to_list())
 
         def refused(faults: Faults) -> Outcome[Progress]:
             if faults[0].reason is not Reason.LOCKED:
-                posted(Failed(job=host.machine, reason=" ".join(fault.message for fault in faults)))
+                posted(Notice.failed(job=host.machine, reason=" ".join(fault.message for fault in faults)))
             return Error(faults)
 
         ended = supervise(run, host, changed=changed, awake=preferences.awake, power_off=PowerOff() if preferences.shutdown else None)
@@ -294,8 +295,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         day = plan.moment.astimezone().date()
 
         def sent(preferences: QueuePreferences, host: bpy.types.Preferences) -> Outcome[None]:
+            target = preferences.target
             jobs = accumulated(scene_of(scope.scene).bind(partial(audited, addon, scope, day)) for scope in plan.scopes)
-            return combined(file_audit(), shared_files(preferences.target), jobs).bind(lambda *_: QUEUES[addon].launch(plan, preferences.target, host.filepaths.render_output_directory))
+            return combined(file_audit(), shared_files(target), jobs).bind(lambda *_: QUEUES[addon].launch(plan, target, host.filepaths.render_output_directory))
 
         ready = combined(QUEUE_PREFERENCES.read(addon), context_member(bpy.context, bpy.types.Preferences))
         return ready.bind(sent).bind(lambda _: QUEUES[addon].follow())
@@ -358,9 +360,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     def draw_progress(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
         """Draws every queue of the file's folder as it was last read: a bar with its state and the share of its work done, why jobs failed, and the commands that fit it. Finished ones follow."""
-        timeout, queues = QUEUES[addon].timeout, self.runs(addon)
-        finished = tuple(held for held in queues if held.status(timeout) is Status.SUCCEEDED)
-        for held in (held for held in queues if held not in finished):
+        timeout = QUEUES[addon].timeout
+        queues = grouped((held.status(timeout) is Status.SUCCEEDED, held) for held in self.runs(addon))
+        for held in queues.get(False, ()):
             fitting = (*((stop_queue,) if held.pending(timeout) else ()), *((resume_queue,) if held.resumable(timeout) else ()), *((open_queue_log,) if held.file is not None else ()))
             text, done = held.described(timeout)
             row = layout.row(align=True)
@@ -369,7 +371,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
                 Button(OperatorCall(command, {"queue": held.folder.key}), text="").draw(row, context, addon)
             for reason in held.failures(timeout):
                 layout.label_multiline(text=reason, translate=False, icon=ICONS[Status.FAILED])
-        for held in finished:
+        for held in queues.get(True, ()):
             row = layout.row(align=True)
             row.label(text=f"{held.title} · {held.plan.moment.astimezone():%d %b %H:%M}", translate=False, icon=ICONS[Status.SUCCEEDED])
             Button(OperatorCall(open_queue_log, {"queue": held.folder.key}), text="").draw(row, context, addon)

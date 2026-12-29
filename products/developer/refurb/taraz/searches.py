@@ -72,14 +72,11 @@ class ErrorCollectedSearch(Rule):
             reads = frozenset(file.references.get(target.node, ())) - {target}
             return not zeroed.isdisjoint(reads) and reads <= allowed
 
-        def searching(call: CallExpr) -> str | None:
+        def tested(site: Context, call: CallExpr, test: str) -> tuple[Edit, ...]:
             """The same call through `search`, none where the module binds no name for it or `regex` takes an option by name."""
             callee = file.text(call.callee)
             spelled = f"{callee.removesuffix(call.callee.name)}search" if isinstance(call.callee, MemberExpr) else file.spelling(f"{resolved(call.callee).partition('.')[0]}.search")
-            return None if spelled is None or any(call.arg_names) else f"{spelled}{file.text(call).removeprefix(callee)}"
-
-        def tested(site: Context, call: CallExpr, test: str) -> tuple[Edit, ...]:
-            return () if (search := searching(call)) is None else (Edit.of(site, f"{search}{test}"),)
+            return () if spelled is None or any(call.arg_names) else (Edit.of(site, f"{spelled}{file.text(call).removeprefix(callee)}{test}"),)
 
         taken = chain(
             ((found, _collected(source)) for found, source in file.firsts),

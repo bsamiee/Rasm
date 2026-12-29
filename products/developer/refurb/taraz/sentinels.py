@@ -1,7 +1,7 @@
 """Sentinels marking absence by identity."""
 
 from collections.abc import Iterable
-from itertools import chain, pairwise
+from itertools import pairwise
 from typing import override, Self
 
 from mypy.nodes import (
@@ -21,28 +21,17 @@ from mypy.nodes import (
     StrExpr,
     TypeInfo,
 )
-from mypy.types import CallableType, get_proper_type, Instance, NoneType, TupleType, Type, UnionType
+from mypy.types import Instance, NoneType
 
 from refurb_taraz.modules import Module
 from refurb_taraz.rules import Rule
-from refurb_taraz.traversal import bound, descended
+from refurb_taraz.traversal import bound
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _MARKERS = frozenset(f"__{name}__" for name in ("repr", "str", "format", "bool", "copy", "deepcopy", "reduce", "reduce_ex", "new", "init_subclass"))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _parts(declaration: Type, /) -> tuple[Type, ...]:
-    """Types a declared type holds, an alias left unexpanded as it may name itself."""
-    match declaration:
-        case Instance(args=items) | UnionType(items=items) | TupleType(items=items):
-            return tuple(items)
-        case CallableType(arg_types=items, ret_type=returned):
-            return (*items, returned)
-        case _:
-            return ()
 
 
 def _marking(statement: Statement, /) -> bool:
@@ -87,35 +76,21 @@ class ErrorIdentitySentinel(Rule):
     @classmethod
     def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports identity comparisons against module and class bindings that mark absence."""
-        declared = (
-            *chain.from_iterable((*function.type.arg_types, function.type.ret_type) for function in file.nodes(FuncDef) if isinstance(function.type, CallableType)),
-            *(found.type for found in file.nodes(AssignmentStmt) if found.type is not None),
-        )
-        optional = frozenset(
-            member.type
-            for proper in map(get_proper_type, descended(declared, _parts))
-            if isinstance(proper, UnionType) and any(isinstance(get_proper_type(item), NoneType) for item in proper.items)
-            for member in map(get_proper_type, proper.items)
-            if isinstance(member, Instance)
-        )
-
-        def marker(info: TypeInfo) -> bool:
-            definition = info.defn
-            return (
-                info.module_name == file.tree.fullname
-                and not definition.keywords
-                and definition.metaclass is None
-                and all(isinstance(base, RefExpr) and base.fullname == "builtins.object" for base in definition.base_type_exprs)
-                and all(map(_marking, definition.defs.body))
-                and info not in optional
-            )
+        optional = frozenset(member.type for union in file.unions(FuncDef, AssignmentStmt) if any(isinstance(item, NoneType) for item in union) for member in union if isinstance(member, Instance))
 
         def sentinel(value: Expression) -> bool:
             match value:
                 case CallExpr(callee=RefExpr(fullname="builtins.object"), args=[]):
                     return True
-                case CallExpr(callee=NameExpr(node=TypeInfo() as info), args=[]):
-                    return marker(info)
+                case CallExpr(callee=NameExpr(node=TypeInfo(defn=definition) as info), args=[]):
+                    return (
+                        info.module_name == file.tree.fullname
+                        and info not in optional
+                        and not definition.keywords
+                        and definition.metaclass is None
+                        and all(isinstance(base, RefExpr) and base.fullname == "builtins.object" for base in definition.base_type_exprs)
+                        and all(map(_marking, definition.defs.body))
+                    )
                 case _:
                     return False
 
@@ -127,12 +102,11 @@ class ErrorIdentitySentinel(Rule):
             for operand in operands
             if isinstance(operand, RefExpr) and operand.node is not None
         )
+        identity = '`sentinel("<NAME>")` where `None` is a value the binding holds, ' if file.version >= (3, 15) else ""
         return (
             cls.at(
                 found,
-                f'`{file.line(target)}` is a sentinel that marks absence by identity, use `sentinel("<NAME>")` where `None` is a value the binding holds, `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes'
-                if file.version >= (3, 15)
-                else f"`{file.line(target)}` is a sentinel that marks absence by identity, use `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes",
+                f"`{file.line(target)}` is a sentinel that marks absence by identity, use {identity}`Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes",
             )
             for found, target, value in file.bindings
             if value is not None and isinstance(target, NameExpr) and target.node in compared and found in file.outer and any(map(sentinel, bound((value,))))

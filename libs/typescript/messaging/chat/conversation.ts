@@ -1,4 +1,4 @@
-import { Array, ByteSize, Chunk, Data, Effect, Function, HashSet, Option, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, ByteSize, Chunk, Data, Effect, Function, HashSet, Option, Predicate, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Prompt, type Response, type Tool } from 'effect/ai';
 import { Chat, ChatInteraction, ChatMarkdown, type ChatMessage, type ChatThread } from 'effect/chat';
 import { degradeContent } from '#/degrade-content';
@@ -26,9 +26,8 @@ class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }
                 const decide = Effect.fnUntraced(function* (approved: boolean, { approvalId }: typeof Approval.Type, { userId, thread, messageId }: Pick<typeof Decision.Type, 'userId' | 'thread'> & { readonly messageId: string | undefined }, reason?: string) {
                     const response = { approvalId, approved, ...(reason !== undefined && { reason }) };
                     const isFirst = yield* Ref.modify(decided, (ids) => [!HashSet.has(ids, approvalId), HashSet.add(ids, approvalId)]);
-                    const work = onDecision({ ...response, userId, thread, ...(messageId !== undefined && { messageId }) }, Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart(response)] }));
                     yield* isFirst
-                        ? work.pipe(
+                        ? Effect.suspend(() => onDecision({ ...response, userId, thread, ...(messageId !== undefined && { messageId }) }, Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart(response)] }))).pipe(
                               Effect.onError(() => Ref.update(decided, HashSet.remove(approvalId))),
                               Effect.ignoreCause({ log: 'Error', message: 'Tool decision not worked' }),
                               Effect.forkIn(scope, { startImmediately: true }),
@@ -92,7 +91,7 @@ class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }
 
     reply<Tools extends Record<string, Tool.Any>, Mode extends Response.ToolParametersMode = 'decoded', E = never, R = never, RPart = never>(
         parts: Stream.Stream<Response.StreamPart<Tools, Mode>, E, R>,
-        { stopSignal = Effect.never, ...options }: ChatMarkdown.Options<RPart> & { readonly recipient?: string | undefined; readonly stopSignal?: Effect.Effect<void> | undefined } = {},
+        { stopSignal = Effect.never, ...options }: NonNullable<Parameters<typeof ChatMarkdown.stream<E, R, RPart>>[2]> & { readonly stopSignal?: Effect.Effect<void> | undefined } = {},
     ) {
         return Effect.gen({ self: this }, function* () {
             const streamedParts = yield* Ref.make(Chunk.empty<Response.StreamPart<Tools, Mode>>());
@@ -127,7 +126,7 @@ class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }
             const descriptor = yield* chat.descriptor(this.thread.platform);
             const edit = descriptor.capabilities.has('edit') ? request.edit : undefined;
             const subject = toolName === undefined ? `Tool call \`${toolCallId}\`` : `Tool \`${toolName}\` (\`${toolCallId}\`)`;
-            const { content, degraded } = degradeContent(descriptor, { markdown: Array.getSomes([Option.fromUndefinedOr(edit?.markdown), Option.some(`${subject} requires approval.`), Option.fromUndefinedOr(summary)]).join('\n\n'), actions: Conversation.approvalActions(approvalId, labels) });
+            const { content, degraded } = degradeContent(descriptor, { markdown: [edit?.markdown, `${subject} requires approval.`, summary].filter(Predicate.isNotUndefined).join('\n\n'), actions: Conversation.approvalActions(approvalId, labels) });
             const messageId = yield* UndefinedOr.match(edit, { onUndefined: () => Effect.map(chat.post(this.thread, content), ({ id }) => id), onDefined: (part) => Effect.as(chat.edit(this.thread, part.messageId, content), part.messageId) });
             return { messageId, degraded };
         }).pipe(Effect.withSpan('Conversation.requestApproval'));
@@ -146,8 +145,8 @@ const chooseAttachments = (messages: readonly ChatMessage.ChatMessage[], policy:
             [(attachment.size ?? 0) > maxBytes, 'TooLarge'],
             [remainingFiles <= 0, 'OverLimit'],
         ] as const;
-        const refusal = Array.findFirst(refusals, ([isRefused]) => isRefused).pipe(Option.map(([, _tag]) => ({ attachment, reason: { _tag } })));
-        return [Option.isSome(refusal) ? remainingFiles : remainingFiles - 1, Result.flip(Result.fromOption(refusal, () => attachment))] as const;
+        const refusal = refusals.find(([isRefused]) => isRefused);
+        return [refusal === undefined ? remainingFiles - 1 : remainingFiles, refusal === undefined ? Result.succeed(attachment) : Result.fail({ attachment, reason: { _tag: refusal[1] } })] as const;
     };
     const [, latestFirst] = Array.mapAccum(messages.toReversed(), maxFiles, (remainingFiles, { author, attachments }) => Array.mapAccum(policy === undefined || author.isSelf ? [] : attachments, remainingFiles, choose));
     return { maxBytes, choices: latestFirst.toReversed() };

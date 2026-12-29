@@ -31,26 +31,18 @@ type Scope = { readonly root: string; readonly environment: NodeJS.ProcessEnv; r
 const cases = new AsyncLocalStorage<Scope>();
 
 const state = (environment: NodeJS.ProcessEnv, variables: Variables) => {
-    Record.toEntries(variables).forEach(([name, value]) =>
-        UndefinedOr.match(value, {
-            onUndefined: () => {
-                Reflect.deleteProperty(environment, name);
-            },
-            onDefined: (defined) => {
-                Object.assign(environment, { [name]: defined });
-            },
-        }),
-    );
+    Record.toEntries(variables).forEach(([name, value]) => {
+        UndefinedOr.match(value, { onUndefined: () => Reflect.deleteProperty(environment, name), onDefined: (defined) => Reflect.set(environment, name, defined) });
+    });
     return environment;
 };
 
-const ambient = state(
-    process.env,
-    Record.map(
-        Record.filter({ ...process.env }, (_, name) => LAUNCHER.test(name)),
-        () => undefined,
-    ),
-);
+const ambient = process.env;
+Object.keys(ambient)
+    .filter((name) => LAUNCHER.test(name))
+    .forEach((name) => {
+        Reflect.deleteProperty(ambient, name);
+    });
 const copied = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => new Proxy({ ...environment }, { set: (target, name, value) => Reflect.set(target, name, String(value)) });
 
 const file: Scope = { root: CHECKOUT, environment: ambient, stubbed: new Map(), started: 0 };
@@ -87,14 +79,16 @@ const CaseScope = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const getter = (name: string, get: () => unknown) => ({ [name]: { configurable: true, enumerable: true, get } });
-Object.defineProperties(
+const getter = (get: () => unknown) => ({ configurable: true, enumerable: true, get });
+Object.defineProperty(
     process,
-    getter('env', () => current().environment),
+    'env',
+    getter(() => current().environment),
 );
-Object.defineProperties(
+Object.defineProperty(
     createRequire(import.meta.url)('nx/src/utils/workspace-root'),
-    getter('workspaceRoot', () => cases.getStore()?.root ?? CHECKOUT),
+    'workspaceRoot',
+    getter(() => cases.getStore()?.root ?? CHECKOUT),
 );
 
 const isStarting = Schema.is(Schema.Struct({ options: Schema.Struct({ stdio: Schema.Array(Schema.Struct({ fd: Schema.optionalKey(Schema.Unknown) })) }) }));

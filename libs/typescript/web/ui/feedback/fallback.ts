@@ -27,21 +27,15 @@ const Fallback = <Msg, A, E, R = never>(
         failure,
         empty,
         children,
-    }: {
-        readonly label: string;
-        readonly sample?: NoInfer<A> | undefined;
-        readonly failure: (error: E) => Notice<Msg, R>;
-        readonly empty?: (ListItem<Msg, R> & { readonly when: (value: NoInfer<A>) => boolean; readonly actions?: readonly ActionButton<Msg, R>[] | undefined }) | undefined;
-        readonly children: (value: A) => View.Input<Msg, R>;
-    },
+    }: { readonly label: string; readonly sample?: NoInfer<A> | undefined; readonly failure: (error: E) => Notice<Msg, R>; readonly empty?: (ListItem<Msg, R> & Pick<Notice<Msg, R>, 'actions'> & { readonly when: (value: NoInfer<A>) => boolean }) | undefined; readonly children: (value: A) => View.Input<Msg, R> },
 ) => {
     const text = texts(h.reads.locale);
     const isFailed = AsyncResult.isFailure(result) && !result.waiting;
     const toFailureNotice = (): Notice<Msg, R> => Option.match(AsyncResult.error(result), { onNone: () => ({ label: text.failed({ label }) }), onSome: failure });
-    const renderEmpty = ({ when: _, actions = [], ...item }: NonNullable<typeof empty>) =>
+    const renderEmpty = (item: NonNullable<typeof empty>) =>
         Part(h.div.class('part-Fallback-empty'), 'stack', { align: 'center', gap: 's' }).children(
             ListItem(h, item, h.div.class('part-Fallback-message')),
-            actions.length === 0 ? undefined : Part(h.div, 'stack', { axis: 'inline', justify: 'center', gap: '2xs' }).children(actions.map((action) => h.span.key(action.id ?? action.label).children(ActionButton(h, action)))),
+            item.actions === undefined || item.actions.length === 0 ? undefined : Part(h.div, 'stack', { axis: 'inline', justify: 'center', gap: '2xs' }).children(item.actions.map((action) => h.span.key(action.id ?? action.label).children(ActionButton(h, action)))),
         );
     return h.div.attrs({ class: 'part-Fallback', 'aria-busy': result.waiting || AsyncResult.isInitial(result) ? 'true' : undefined }).children(
         Option.match(AsyncResult.value(result), {

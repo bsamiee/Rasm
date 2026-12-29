@@ -223,22 +223,12 @@ def _built[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], co
         live = (node for tree in nested(held.node_group for held in scene.compositor_effects if held.node_group is not None) for node in tree.nodes)
         return render_layers(scene, (layer,), lambda _layer, node: Ok(output_ports(node)), live).map(lambda found: found[layer])
 
-    def read(resolved: Interface) -> tuple[Mapping[Identifier, Socket], Entry[R]]:
-        sockets = {socket.key: socket for socket in resolved.input_sockets()}
-        reads = {key: group_input(socket) for key, socket in sockets.items()}
-        blend = None if entry.blend is None else replace_controls(entry.blend, reads, Entry.blend)
-        return sockets, Entry(replace_controls(entry.record, reads), blend=blend)
-
     def output(key: Identifier, expression: Expr, *, association: Identifier) -> Outcome[Expr]:
         converted = Ok(expression) if space is None else matrix(key, space, linear, expression)
         return converted.map(lambda term: reassociated(association, term, source)) if straight else converted
 
     def mixing(held: Entry[R], graphed: Expr | ResultOverBase) -> Outcome[Expr]:
-        match graphed:
-            case ResultOverBase(result=result, base=background):
-                sides = output("space_out", result, association="color"), output("space_base", background, association="color_base")
-            case result:
-                sides = output("space_out", result, association="color"), Ok(original)
+        result, base = (graphed.result, output("space_base", graphed.base, association="color_base")) if isinstance(graphed, ResultOverBase) else (graphed, Ok(original))
 
         def finished(color: Expr, background: Expr) -> Outcome[Expr]:
             alpha = original["Alpha"].keyed(item_key(COLOR_RESULT.key, "alpha_split"))
@@ -250,10 +240,11 @@ def _built[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], co
                 lambda cover: mixed_back(item_key(Entry.blend), background, result, blend.mode, blend.opacity if cover is None else math("MULTIPLY", blend.opacity, cover), over=effect.mix is Mix.OVER)
             )
 
-        return combined(*sides).bind(finished)
+        return combined(output("space_out", result, association="color"), base).bind(finished)
 
     def graphed(resolved: Interface) -> Outcome[Expr]:
-        sockets, held = read(resolved)
+        sockets = {socket.key: socket for socket in resolved.input_sockets()}
+        held = entry.with_controls({key: group_input(socket) for key, socket in sockets.items()})
         color = Ok(source) if space is None else matrix("space_in", linear, space, source)
         return combined(color, passes()).bind(
             lambda color, ports: held.record.graph(GraphInputs(context=context, color=color, render=render, sockets=sockets, output_ports=ports)).bind(partial(mixing, held))

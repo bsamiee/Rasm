@@ -4,7 +4,6 @@ import { attachElement } from '@rasm/testing/web/attach-element';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { MotionScheme } from '@rasm/web-motion/scheme';
-import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
 import { Array, Duration, Effect, MutableRef, Option, Record } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
@@ -72,7 +71,7 @@ const straysOf = (drawn: readonly Glyph[], expected: readonly Glyph[]): readonly
 
 const open = Effect.fnUntraced(function* (state: (typeof TextTransitionCases)[keyof typeof TextTransitionCases]) {
     yield* Effect.promise(() => page.viewport(800, 600));
-    yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier(LENGTH, [0.4, 0, 0.6, 1])) }).toCss() });
+    yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier(LENGTH, [0.4, 0, 0.6, 1]) }).toCss() });
     const container = yield* attachElement('main');
     yield* BrowserCase.mount(state, container);
     const status = page.getByRole('status').element();

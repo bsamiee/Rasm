@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from mypy.nodes import Expression, NameExpr
+from mypy.nodes import Expression, GeneratorExpr, NameExpr
 from mypy.types import get_proper_type, Instance
 from refurb.checks.common import extract_typeinfo
 
@@ -17,30 +17,15 @@ _CONTAINERS = frozenset(map(fullname, (list, tuple, dict, set, frozenset, str, b
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _of(expression: Expression, kind: type, /) -> bool:
-    return (info := classed(expression)) is not None and info.fullname == fullname(kind)
-
-
-def _holds_containers(_file: Module, _found: Expression, held: Mapping[str, Expression], /) -> bool:
-    match typed(held["rows"]):
-        case Instance(type=info, args=[item]) if info.fullname in {fullname(list), fullname(tuple)}:
-            return (element := extract_typeinfo(get_proper_type(item))) is not None and element.fullname in _CONTAINERS
-        case _:
-            return False
-
-
-def _lazy(_file: Module, _found: Expression, held: Mapping[str, Expression], /) -> bool:
-    return isinstance(held["item"], NameExpr) and isinstance(held["row"], NameExpr)
-
-
-def _eager(file: Module, found: Expression, held: Mapping[str, Expression], /) -> bool:
-    return _lazy(file, found, held) and (info := classed(held["row"])) is not None and info.fullname in _CONTAINERS
-
-
-def _merged(_file: Module, _found: Expression, held: Mapping[str, Expression], /) -> bool:
+def _unpacked(_file: Module, found: Expression, held: Mapping[str, Expression], /) -> bool:
+    """Unpacking preserves a generator's laziness and the eager forms' traversal of builtin rows."""
     match held:
         case {"key": NameExpr(node=key), "value": NameExpr(node=value), "row": NameExpr() as row}:
-            return key is not value and _of(row, dict)
+            return key is not value and (info := classed(row)) is not None and info.fullname == fullname(dict)
+        case {"item": NameExpr(), "row": NameExpr() as row}:
+            return isinstance(found, GeneratorExpr) or ((info := classed(row)) is not None and info.fullname in _CONTAINERS)
+        case {"rows": rows} if isinstance(source := typed(rows), Instance) and source.type.fullname in {fullname(list), fullname(tuple)} and len(source.args) == 1:
+            return (element := extract_typeinfo(get_proper_type(source.args[0]))) is not None and element.fullname in _CONTAINERS
         case _:
             return False
 
@@ -73,17 +58,17 @@ class ErrorChainFlattening(Rule):
             "itertools.chain(*rows)",
             "itertools.chain.from_iterable(rows)",
             "Call `{}` to flatten the immutable outer tuple without expanding arguments",
-            lambda _file, _found, held: _of(held["rows"], tuple),
+            lambda _file, _found, held: (info := classed(held["rows"])) is not None and info.fullname == fullname(tuple),
         ),
         *(
-            Form(before, after, "Flatten through comprehension unpacking `{}`", holds, (3, 15))
-            for before, after, holds in (
-                ("list(itertools.chain.from_iterable(rows))", "[*row for row in rows]", _holds_containers),
-                ("set(itertools.chain.from_iterable(rows))", "{*row for row in rows}", _holds_containers),
-                ("[item for row in rows for item in row]", "[*row for row in rows]", _eager),
-                ("{item for row in rows for item in row}", "{*row for row in rows}", _eager),
-                ("(item for row in rows for item in row)", "(*row for row in rows)", _lazy),
-                ("{key: value for row in rows for key, value in row.items()}", "{**row for row in rows}", _merged),
+            Form(before, after, "Flatten through comprehension unpacking `{}`", _unpacked, (3, 15))
+            for before, after in (
+                ("list(itertools.chain.from_iterable(rows))", "[*row for row in rows]"),
+                ("set(itertools.chain.from_iterable(rows))", "{*row for row in rows}"),
+                ("[item for row in rows for item in row]", "[*row for row in rows]"),
+                ("{item for row in rows for item in row}", "{*row for row in rows}"),
+                ("(item for row in rows for item in row)", "(*row for row in rows)"),
+                ("{key: value for row in rows for key, value in row.items()}", "{**row for row in rows}"),
             )
         ),
     )

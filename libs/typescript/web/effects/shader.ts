@@ -9,10 +9,8 @@ import { Pacing } from '#/pacing';
 import { Paint } from '#/paint';
 import { Quantity } from '#/quantity';
 import { RenderingContext } from '#/rendering-context';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const STEPS = 255;
+import { Pass } from '#/shaders/pass.gpu';
+import { Signal } from '#/signal';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,8 +26,6 @@ const settings = Struct.lambda<AsSetting>((value) => Schema.optionalKey(Predicat
 const Settings = Schema.Record(Schema.String, Schema.Union([Quantity, Pair]));
 
 const Values = Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Tuple([Schema.Finite, Schema.Finite])]));
-
-const Pass = Schema.Struct({ fragment: Schema.String, scale: Schema.Finite, resolution: Schema.Finite, steps: Schema.Union([Schema.Finite, Schema.Literal('halving')]), rate: Schema.Finite, initial: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]), hasMipmaps: Schema.Boolean });
 
 const Program = Schema.Struct({ params: Values, domain: Values, record: Values, moves: Schema.NullOr(Schema.Array(Schema.String)), settles: Schema.Finite, quality: Schema.Finite, colored: Schema.Boolean, passes: Schema.Array(Pass) });
 
@@ -83,7 +79,7 @@ const drawRamp = (painter: OffscreenCanvasRenderingContext2D, colors: readonly s
     const [, rows] = Array.mapAccum(places, 0, (from, row) => [from + row.length, row.map((position, index) => ({ position, color: colors[from + index] ?? 'transparent' }))]);
     Object.assign(painter.canvas, { height: places.length });
     rows.forEach((stops, row) => {
-        Array.makeBy(STEPS + 1, (shade) => Object.assign(painter, { fillStyle: mixStops(stops, shade / STEPS) }).fillRect(shade, row, 1, 1));
+        Array.makeBy(Paint.levels + 1, (shade) => Object.assign(painter, { fillStyle: mixStops(stops, shade / Paint.levels) }).fillRect(shade, row, 1, 1));
     });
     return painter.canvas;
 };
@@ -118,13 +114,9 @@ const placePicture = (picture: Picture, box: { readonly width: number; readonly 
     return [left / box.width, 1 - (top + renderedSize[1]) / box.height, renderedSize[0] / box.width, renderedSize[1] / box.height];
 };
 
-const isSingle = (value: (typeof Settings.Type)[string]): value is typeof Quantity.Type => Predicate.isNumber(value) || Predicate.hasProperty(value, 'follows');
-
-const read = (values: typeof Settings.Type, style: CSSStyleDeclaration) => Record.map(values, (value) => (isSingle(value) ? Quantity.read(value, style) : value.map((part) => Quantity.read(part, style))));
+const read = (values: typeof Settings.Type, style: CSSStyleDeclaration) => Record.map(values, (value) => (Predicate.isNumber(value) || 'follows' in value ? Quantity.read(value, style) : value.map((part) => Quantity.read(part, style))));
 
 const least = (value: typeof Quantity.Type): number => (Predicate.isNumber(value) ? value : Math.min(value.from, value.to));
-
-const listSignals = (value: unknown): readonly string[] => (Predicate.isObjectOrArray(value) ? Object.entries<unknown>(value).flatMap(([key, entry]) => (key === 'follows' && Predicate.isString(entry) ? [entry.startsWith('--') ? entry : `--${entry}`] : listSignals(entry))) : []);
 
 const readPresses = (signals: CSSStyleDeclaration, now: number, life: number) =>
     Array.chunksOf(signals.getPropertyValue('--presses').split(' ').map(globalThis.Number), 5).flatMap(([x, y = 0, began = 0, ended = 0, strength = 0]) => {
@@ -215,7 +207,7 @@ const Draw = Mount.make('Shader', { args: Scene }, (canvas: HTMLCanvasElement, {
                     height: Math.max(1, Math.round(box.height * ratio)),
                 });
                 const painter = yield* Effect.fromNullishOr(canvas.getContext('2d', { colorSpace: rendering.colorSpace }));
-                const shades = yield* Effect.fromNullishOr(new OffscreenCanvas(STEPS + 1, 1).getContext('2d', { colorSpace: rendering.colorSpace }));
+                const shades = yield* Effect.fromNullishOr(new OffscreenCanvas(Paint.levels + 1, 1).getContext('2d', { colorSpace: rendering.colorSpace }));
                 const media = yield* watch(canvas, surface.pictureSlots, surface.picture);
                 const paint = Effect.fnUntraced(function* (time: number, gap: number) {
                     const { pictures } = yield* Ref.get(media.pictureState);
@@ -237,7 +229,7 @@ const Draw = Mount.make('Shader', { args: Scene }, (canvas: HTMLCanvasElement, {
                         frame: { 'frameValues.box': [box.width, box.height], 'frameValues.bleed': bleed, 'frameValues.presses': presses.length },
                         places: pictures.map((picture) => placePicture(picture, box)),
                         presses: presses.length === 0 ? [[0, 0, 0, 0]] : presses,
-                        influence: { params: touch, values: {}, settles: Math.log(STEPS) * (life + duration / (2 * Math.PI * Math.max(1 - bounce, 1 / STEPS))) },
+                        influence: { params: touch, values: {}, settles: Math.log(Paint.levels) * (life + duration / (2 * Math.PI * Math.max(1 - bounce, 1 / Paint.levels))) },
                         layers: layerLooks,
                     });
                     canvas.toggleAttribute('data-drawn', true);
@@ -272,7 +264,7 @@ class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
             presence: { follows: 'pointer-presence', from: 0, to: 1 } as const,
             ...influence,
         };
-        const properties = Array.dedupe(['--shader-ramp', '--motion-ambient', ...(stirring === undefined ? [] : ['--presses']), ...listSignals([stirring, first.speed, layers.map(({ params, domain, toneMap, ramp, records }) => [params, domain, toneMap, ramp, records])])]).filter(
+        const properties = Array.dedupe(['--shader-ramp', '--motion-ambient', ...(stirring === undefined ? [] : ['--presses']), ...Signal.properties([stirring, first.speed, layers.map(({ params, domain, toneMap, ramp, records }) => [params, domain, toneMap, ramp, records])])]).filter(
             (property) => property !== '--phase' || first.phase === undefined,
         );
         return Decoration.view(h, 'shader', first, {}, [

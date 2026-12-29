@@ -77,15 +77,11 @@ const EditorModel = Schema.Struct({
     leaving: Schema.Boolean,
 });
 
-const confirmedCases = {
-    ConfirmedReplaceDraft: { revision: Schema.Natural },
-    ConfirmedReloadDraft: {},
-    ConfirmedSignOut: {},
-    RemovedEntries: { keys: Schema.Array(Schema.String) },
-    UpdatedCompositions: { entryId: Portfolio.Entry.fields.id, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) },
-    ConfirmedDeleteAsset: { id: Asset.Id },
-    ConfirmedDiscardUpload: { upload: Api.IncompleteUpload },
-};
+const entryTarget = { entryId: Portfolio.Entry.fields.id };
+const compositionTarget = { ...entryTarget, compositionId: Portfolio.Composition.fields.id };
+const entryCompositions = { ...entryTarget, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) };
+
+const confirmedCases = { ConfirmedReplaceDraft: { revision: Schema.Natural }, ConfirmedReloadDraft: {}, ConfirmedSignOut: {}, RemovedEntries: { keys: Schema.Array(Schema.String) }, UpdatedCompositions: entryCompositions, ConfirmedDeleteAsset: { id: Asset.Id }, ConfirmedDiscardUpload: { upload: Api.IncompleteUpload } };
 
 const ConfirmedAction = UiSchema.TaggedEnum(confirmedCases);
 
@@ -104,27 +100,27 @@ const EditorMessage = UiSchema.TaggedEnum({
     CompletedSaveDraft: { outcome: EditorState.SaveDraftOutcome },
     ClickedPreview: {},
     SelectedTab: { tab: EditorState.Tab },
-    OpenedEntry: { entryId: Portfolio.Entry.fields.id, compositionId: Schema.NullOr(Portfolio.Composition.fields.id) },
-    ReturnedToEntries: { lastOpenedId: Schema.NullOr(Portfolio.Entry.fields.id) },
-    OpenedPicker: { entryId: Portfolio.Entry.fields.id, assetId: Schema.NullOr(Asset.Id) },
+    OpenedEntry: Struct.omit(EditorState.EntriesPage.cases.Entry.fields, ['_tag']),
+    ReturnedToEntries: Struct.omit(EditorState.EntriesPage.cases.List.fields, ['_tag']),
+    OpenedPicker: Struct.omit(EditorState.EntriesPage.cases.Picker.fields, ['_tag']),
     PickedAsset: { assetId: Schema.NullOr(Asset.Id) },
-    AddedCompositions: { entryId: Portfolio.Entry.fields.id, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) },
+    AddedCompositions: entryCompositions,
     RequestedEntry: { kind: Portfolio.Entry.fields.kind },
     CreatedEntry: Struct.pick(Portfolio.Entry.fields, ['id', 'kind']),
     ReorderedEntries: { entries: Portfolio.Entry.pipe(Schema.toType, Schema.Array) },
     ToggledEntryDetails: { open: Schema.Boolean },
-    UpdatedEntryField: { entryId: Portfolio.Entry.fields.id, key: EditorState.EntryField, value: Schema.String },
-    RequestedUnpair: { entryId: Portfolio.Entry.fields.id, compositionId: Portfolio.Composition.fields.id },
-    UnpairedComposition: { entryId: Portfolio.Entry.fields.id, compositionId: Portfolio.Composition.fields.id, second: Portfolio.Composition.fields.id },
-    UpdatedEntryKind: { entryId: Portfolio.Entry.fields.id, kind: Portfolio.Entry.fields.kind },
-    ClearedEntryCover: { entryId: Portfolio.Entry.fields.id },
+    UpdatedEntryField: { ...entryTarget, key: EditorState.EntryField, value: Schema.String },
+    RequestedUnpair: compositionTarget,
+    UnpairedComposition: { ...compositionTarget, second: Portfolio.Composition.fields.id },
+    UpdatedEntryKind: { ...entryTarget, kind: Portfolio.Entry.fields.kind },
+    ClearedEntryCover: entryTarget,
     ToggledSequence: {},
-    SelectedComposition: { entryId: Portfolio.Entry.fields.id, compositionId: Portfolio.Composition.fields.id },
+    SelectedComposition: compositionTarget,
     SetHero: { placement: Placement.pipe(Schema.toType, Schema.NullOr) },
-    SetEntryCover: { entryId: Portfolio.Entry.fields.id, placement: Schema.toType(Placement) },
+    SetEntryCover: { ...entryTarget, placement: Schema.toType(Placement) },
     UpdatedProfileField: { name: EditorState.ProfileField, value: Schema.String },
     RequestedChooseHero: {},
-    RequestedUploadForEntry: { entryId: Portfolio.Entry.fields.id },
+    RequestedUploadForEntry: entryTarget,
     SelectedAsset: { id: Schema.NullOr(Asset.Id) },
     CompletedDeleteAsset: { outcome: EditorState.DeleteAssetOutcome },
     RefreshedIncompleteUploads: {},
@@ -157,8 +153,8 @@ const isUnsaved = ({ document, uploads }: typeof EditorModel.Type) => uploads.so
 
 const focusControl = <T extends HTMLElement>(ref: Renderer.Ref<T>) => HtmlCommand.Focus.make({ ref }).pipe(Command.asNoop);
 
-const loadDraftCommand = () => Command.map(EditorState.LoadDraft.make({}), (outcome) => EditorMessage.CompletedLoadDraft({ outcome }));
-const loadIncompleteUploadsCommand = () => Command.map(EditorState.LoadIncompleteUploads.make({}), (outcome) => EditorMessage.CompletedLoadIncompleteUploads({ outcome }));
+const loadDraftCommand = Command.map(EditorState.LoadDraft.make({}), (outcome) => EditorMessage.CompletedLoadDraft({ outcome }));
+const loadIncompleteUploadsCommand = Command.map(EditorState.LoadIncompleteUploads.make({}), (outcome) => EditorMessage.CompletedLoadIncompleteUploads({ outcome }));
 const saveDraftCommand = (args: Parameters<typeof EditorState.SaveDraft.make>[0]) => Command.map(EditorState.SaveDraft.make(args), (outcome) => EditorMessage.CompletedSaveDraft({ outcome }));
 const markUpload = (id: (typeof EditorState.UploadItem.Type)['id'], status: typeof EditorState.UploadStatus.Type) => Array.map((item: typeof EditorState.UploadItem.Type) => (item.id === id ? { ...item, status } : item));
 
@@ -166,7 +162,7 @@ const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadI
 
 const editDraft = (model: typeof EditorModel.Type, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): typeof EditorModel.Type => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.Loaded({ draft: update(model.document.draft) }) } : model);
 
-const draftStatus = Match.type<{ readonly busy: (typeof EditorModel.Type)['busy']; readonly dirty: boolean; readonly online: boolean; readonly hasRestoredEdits: boolean; readonly savedAs: (typeof EditorModel.Type)['savedAs'] }>().pipe(
+const draftStatus = Match.type<Pick<typeof EditorModel.Type, 'busy' | 'online' | 'hasRestoredEdits' | 'savedAs'> & { readonly dirty: boolean }>().pipe(
     Match.when({ busy: 'reloading' }, () => 'Loading latest draft…'),
     Match.when({ busy: 'saving' }, () => 'Saving…'),
     Match.when({ dirty: true, hasRestoredEdits: true }, () => 'Unsaved edits restored from this device'),
@@ -205,19 +201,19 @@ const EditorPanel = Component.provide(
                 hasRestoredEdits: false,
                 online: true,
                 leaving: false,
-            }).run(loadDraftCommand(), loadIncompleteUploadsCommand()),
+            }).run(loadDraftCommand, loadIncompleteUploadsCommand),
         subscriptions: ({ model }) => [HtmlSubscription.onConnectivity((online) => EditorMessage.ChangedConnection({ online })), isUnsaved(model) && !model.leaving && warnOnUnload],
         onPropsChange: (props, prev) => (props.open && !prev.open ? EditorMessage.OpenedDialog() : undefined),
         update: {
-            OpenedDialog: ($) => (EditorState.DraftLoad.guards.Failed($.model.document) ? $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadIncompleteUploadsCommand(), loadDraftCommand()) : $.run(loadIncompleteUploadsCommand())),
+            OpenedDialog: ($) => (EditorState.DraftLoad.guards.Failed($.model.document) ? $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadIncompleteUploadsCommand, loadDraftCommand) : $.run(loadIncompleteUploadsCommand)),
             RequestedClose: ($) => $.emit(EditorEvents.RequestedClose()),
-            RetriedLoad: ($) => $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadDraftCommand()),
+            RetriedLoad: ($) => $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadDraftCommand),
             CompletedLoadDraft: ($, { outcome }) => {
                 const next = $.evolve({ document: outcome });
                 return EditorState.DraftLoad.guards.Loaded(outcome) ? next.run(Command.map(EditorState.RestoreEdits.make({ draft: outcome.draft }), (edits) => (edits === null ? Component.noop : EditorMessage.RestoredEdits(edits)))) : next;
             },
             RestoredEdits: ($, { draft, conflict }) => $.evolve({ document: EditorState.DraftLoad.Loaded({ draft }), hasRestoredEdits: draft.portfolio !== draft.saved, saveError: conflict === null ? null : EditorState.SaveDraftOutcome.cases.Failed.make({ error: conflict, portfolio: draft.portfolio }) }),
-            ChangedConnection: ($, { online }) => (online && EditorState.DraftLoad.guards.Failed($.model.document) ? $.evolve({ online, document: EditorState.DraftLoad.Loading() }).run(loadDraftCommand()) : $.evolve({ online })),
+            ChangedConnection: ($, { online }) => (online && EditorState.DraftLoad.guards.Failed($.model.document) ? $.evolve({ online, document: EditorState.DraftLoad.Loading() }).run(loadDraftCommand) : $.evolve({ online })),
             ConfirmedSignOut: ($) => $.evolve({ leaving: true }).run(Router.Load.make({ href: Session.paths.signOut }).pipe(Command.asNoop)),
             CompletedReloadDraft: ($, { outcome }) =>
                 EditorState.DraftLoad.matchOrElse(
@@ -308,9 +304,9 @@ const EditorPanel = Component.provide(
             CompletedDeleteAsset: ($, { outcome }) =>
                 EditorState.DeleteAssetOutcome.match(outcome, {
                     Deleted: ({ id }) => $.set(editDraft($.model, Struct.evolve({ assets: Record.remove(id) }))).evolve({ busy: null, deleteError: null, selectedAssetId: (selectedId) => (selectedId === id ? null : selectedId) }),
-                    Failed: ({ error }) => $.evolve({ busy: null, deleteError: error }).run(loadIncompleteUploadsCommand()),
+                    Failed: ({ error }) => $.evolve({ busy: null, deleteError: error }).run(loadIncompleteUploadsCommand),
                 }),
-            RefreshedIncompleteUploads: ($) => $.evolve({ incompleteUploads: EditorState.RecoveryLoad.Loading() }).run(loadIncompleteUploadsCommand()),
+            RefreshedIncompleteUploads: ($) => $.evolve({ incompleteUploads: EditorState.RecoveryLoad.Loading() }).run(loadIncompleteUploadsCommand),
             CompletedLoadIncompleteUploads: ($, { outcome }) => $.evolve({ incompleteUploads: outcome }),
             ConfirmedDiscardUpload: ($, { upload }) => $.evolve({ discarding: true, discardError: null }).run(Command.map(EditorState.DiscardUpload.make({ upload }), (outcome) => EditorMessage.CompletedDiscardUpload({ outcome }))),
             CompletedDiscardUpload: ($, { outcome }) =>
@@ -318,7 +314,7 @@ const EditorPanel = Component.provide(
                     Discarded: ({ upload }) =>
                         $.set(upload.status === 'removing' ? editDraft($.model, Struct.evolve({ assets: Record.remove(upload.id) })) : $.model)
                             .evolve({ discarding: false, discardError: null })
-                            .run(loadIncompleteUploadsCommand()),
+                            .run(loadIncompleteUploadsCommand),
                     Failed: (failed) => $.evolve({ discarding: false, discardError: failed }),
                 }),
             SetUploadDestination: ($, { destination }) => $.evolve({ uploadDestination: destination }),
@@ -344,16 +340,11 @@ const EditorPanel = Component.provide(
                 ),
             RemovedUpload: ($, { id }) => {
                 const next = $.evolve({ uploads: Array.filter((candidate) => candidate.id !== id), selectedUploadId: (selected) => (selected === id ? null : selected) });
-                return $.model.uploads.some((candidate) => candidate.id === id && EditorState.UploadStatus.guards.Failed(candidate.status)) ? next.run(loadIncompleteUploadsCommand()) : next;
+                return $.model.uploads.some((candidate) => candidate.id === id && EditorState.UploadStatus.guards.Failed(candidate.status)) ? next.run(loadIncompleteUploadsCommand) : next;
             },
             ClearedCompletedUploads: ($) => {
-                const doneIds = new Set(
-                    $.model.uploads
-                        .values()
-                        .filter(({ status }) => EditorState.UploadStatus.guards.Done(status))
-                        .map(Struct.get('id')),
-                );
-                return $.evolve({ uploads: Array.filter(({ id }) => !doneIds.has(id)), selectedUploadId: (selected) => (selected !== null && doneIds.has(selected) ? null : selected) });
+                const { uploads, selectedUploadId } = $.model;
+                return $.evolve({ uploads: Array.filter(EditorState.isPendingUpload), selectedUploadId: uploads.some(({ id, status }) => id === selectedUploadId && EditorState.UploadStatus.guards.Done(status)) ? null : selectedUploadId });
             },
             ReceivedUploadEvent: ($, { id, event }) =>
                 UploadFile.Event.matchOrElse(
@@ -387,9 +378,9 @@ const EditorPanel = Component.provide(
                                       });
                             return $.set(next)
                                 .evolve({ uploads: markUpload(id, EditorState.UploadStatus.cases.Done.make({ assetId: asset.id, compositions: compositions.map(Struct.get('id')) })) })
-                                .run(loadIncompleteUploadsCommand());
+                                .run(loadIncompleteUploadsCommand);
                         },
-                        Failed: ({ message }) => $.evolve({ uploads: markUpload(id, EditorState.UploadStatus.cases.Failed.make({ message })) }).run(loadIncompleteUploadsCommand()),
+                        Failed: ({ message }) => $.evolve({ uploads: markUpload(id, EditorState.UploadStatus.cases.Failed.make({ message })) }).run(loadIncompleteUploadsCommand),
                     },
                     (status) => $.evolve({ uploads: markUpload(id, status) }),
                 ),
@@ -415,9 +406,20 @@ const EditorPanel = Component.provide(
         view: (h, model) => {
             const { open, popupId } = h.props;
             const isBusy = model.busy !== null;
-            const pendingCount = model.uploads.filter(EditorState.isPendingUpload).length;
+            const pendingCount = Array.countBy(model.uploads, EditorState.isPendingUpload);
+            const confirmButton = (prompt: ReturnType<typeof Labels.confirm>, action: typeof ConfirmedAction.Type, disabled = isBusy) =>
+                Button(h, { props: { disabled }, onPress: EditorMessage.RequestedConfirmation({ prompt, action }) })
+                    .class('button', 'button-ghost')
+                    .children(prompt.title);
+            const onAddToEntry = (entryId: typeof Portfolio.Entry.fields.id.Type, assetId: typeof Asset.Id.Type) => EditorMessage.OpenedPicker({ entryId, assetId });
+            const onUseHero = (placement: typeof Placement.Type) => EditorMessage.SetHero({ placement });
             const formId = h.id(FormRef.name);
             const uploadsHintId = pendingCount > 0 ? h.id('pending-uploads') : undefined;
+            const actions = [
+                { value: 'save', label: 'Save draft', disabled: isBusy, element: h.button.ref(SaveRef).class('button', 'button-ghost'), attrs: { form: formId, type: 'submit' }, message: EditorMessage.ClickedSave({ publish: false }) },
+                { value: 'preview', label: 'Preview draft', disabled: isBusy, element: h.button.class('button', 'button-ghost'), attrs: { type: 'button' }, message: EditorMessage.ClickedPreview() },
+                { value: 'publish', label: 'Publish', disabled: isBusy || pendingCount > 0, element: h.button.class('button'), attrs: { 'aria-describedby': uploadsHintId, form: formId, type: 'submit' }, message: EditorMessage.ClickedSave({ publish: true }) },
+            ] as const;
             const tabLabels = { entries: 'Projects and studies', files: pendingCount > 0 ? `Files (${pendingCount})` : 'Files', profile: 'Profile and hero' } satisfies Record<typeof EditorState.Tab.Type, string>;
             const heading = (title: string, back: View.Content<typeof EditorMessage.Type>) => h.div.class('panel-heading').attr('data-row', 'between').children(h.h3.ref(HeadingRef).class('heading').attr('tabindex', '-1').children(title), back);
             const entriesList = (draft: typeof EditorState.Draft.Type, lastOpenedId: Portfolio['entries'][number]['id'] | null) => [
@@ -470,38 +472,20 @@ const EditorPanel = Component.provide(
                                         .children(
                                             Toolbar(h, {
                                                 key: 'draft-toolbar',
-                                                props: {
-                                                    items: [
-                                                        { value: 'save', disabled: isBusy },
-                                                        { value: 'preview', disabled: isBusy },
-                                                        { value: 'publish', disabled: isBusy || pendingCount > 0 },
-                                                    ],
-                                                },
+                                                props: { items: actions.map(({ value, disabled }) => ({ value, disabled })) },
                                                 view: (toolbar) =>
                                                     toolbar.root(h.div.attrs({ 'aria-label': 'Draft', 'data-row': '' })).children(
-                                                        toolbar
-                                                            .button({ element: h.button.ref(SaveRef).class('button', 'button-ghost'), value: 'save' })
-                                                            .attrs({ form: formId, type: 'submit', disabled: isBusy ? '' : undefined })
-                                                            .on('click', EditorMessage.ClickedSave({ publish: false }))
-                                                            .children('Save draft'),
-                                                        toolbar
-                                                            .button({ element: h.button.class('button', 'button-ghost'), value: 'preview' })
-                                                            .attrs({ type: 'button', disabled: isBusy ? '' : undefined })
-                                                            .on('click', EditorMessage.ClickedPreview())
-                                                            .children('Preview draft'),
-                                                        toolbar
-                                                            .button({ element: h.button.class('button'), value: 'publish' })
-                                                            .attrs({ 'aria-describedby': uploadsHintId, form: formId, type: 'submit', disabled: isBusy || pendingCount > 0 ? '' : undefined })
-                                                            .on('click', EditorMessage.ClickedSave({ publish: true }))
-                                                            .children('Publish'),
+                                                        actions.map(({ value, element, attrs, message, label, disabled }) =>
+                                                            toolbar
+                                                                .button({ element, value })
+                                                                .attrs({ ...attrs, disabled: disabled ? '' : undefined })
+                                                                .on('click', message)
+                                                                .children(label),
+                                                        ),
                                                     ),
                                             }),
-                                            h.output(draftStatus({ ...Struct.pick(model, ['busy', 'online', 'hasRestoredEdits', 'savedAs']), dirty: draft.portfolio !== draft.saved })),
-                                            model.hasRestoredEdits
-                                                ? Button(h, { props: { disabled: isBusy }, onPress: EditorMessage.RequestedConfirmation({ prompt: discard, action: ConfirmedAction.ConfirmedReloadDraft() }) })
-                                                      .class('button', 'button-ghost')
-                                                      .children(discard.title)
-                                                : undefined,
+                                            h.output(draftStatus({ ...model, dirty: draft.portfolio !== draft.saved })),
+                                            model.hasRestoredEdits ? confirmButton(discard, ConfirmedAction.ConfirmedReloadDraft()) : undefined,
                                             Option.match(Option.fromNullOr(model.saveError), {
                                                 onNone: () => undefined,
                                                 onSome: ({ error, portfolio }) =>
@@ -512,14 +496,7 @@ const EditorPanel = Component.provide(
                                                             {
                                                                 PreconditionFailed: ({ revision }) => {
                                                                     const replaceConfirmation = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
-                                                                    return h.div.attr('data-row', '').children(
-                                                                        Button(h, { props: { disabled: isBusy || pendingCount > 0 }, onPress: EditorMessage.RequestedConfirmation({ prompt: reload, action: ConfirmedAction.ConfirmedReloadDraft() }) })
-                                                                            .class('button', 'button-ghost')
-                                                                            .children(reload.title),
-                                                                        Button(h, { props: { disabled: isBusy }, onPress: EditorMessage.RequestedConfirmation({ prompt: replaceConfirmation, action: ConfirmedAction.ConfirmedReplaceDraft({ revision }) }) })
-                                                                            .class('button', 'button-ghost')
-                                                                            .children(replaceConfirmation.title),
-                                                                    );
+                                                                    return h.div.attr('data-row', '').children(confirmButton(reload, ConfirmedAction.ConfirmedReloadDraft(), isBusy || pendingCount > 0), confirmButton(replaceConfirmation, ConfirmedAction.ConfirmedReplaceDraft({ revision })));
                                                                 },
                                                             },
                                                             () => undefined,
@@ -563,7 +540,7 @@ const EditorPanel = Component.provide(
                                                                                   LibraryPicker(h, {
                                                                                       key: `picker-${entry.id}-${opened.assetId ?? 'none'}`,
                                                                                       props: { assets: draft.assets, assetId: opened.assetId },
-                                                                                      onEmit: { SelectedAsset: ({ assetId }) => EditorMessage.PickedAsset({ assetId }), AddedCompositions: ({ compositions }) => EditorMessage.AddedCompositions({ entryId: entry.id, compositions }) },
+                                                                                      onEmit: { SelectedAsset: EditorMessage.PickedAsset, AddedCompositions: ({ compositions }) => EditorMessage.AddedCompositions({ entryId: entry.id, compositions }) },
                                                                                   }),
                                                                               ]
                                                                             : h.div
@@ -599,7 +576,7 @@ const EditorPanel = Component.provide(
                                                                                           onUnpair: (compositionId) => EditorMessage.RequestedUnpair({ entryId: entry.id, compositionId }),
                                                                                           onUpdateCompositions: (compositions) => EditorMessage.UpdatedCompositions({ entryId: entry.id, compositions }),
                                                                                           onRemove: (prompt, compositions) => EditorMessage.RequestedConfirmation({ prompt, action: ConfirmedAction.UpdatedCompositions({ entryId: entry.id, compositions }) }),
-                                                                                          onUseHero: (placement) => EditorMessage.SetHero({ placement }),
+                                                                                          onUseHero,
                                                                                           onUseCover: (placement) => EditorMessage.SetEntryCover({ entryId: entry.id, placement }),
                                                                                       }),
                                                                                   );
@@ -627,7 +604,7 @@ const EditorPanel = Component.provide(
                                                                 onRetry: (id) => EditorMessage.RetriedUpload({ id }),
                                                                 onRemove: (id) => EditorMessage.RemovedUpload({ id }),
                                                                 onClearDone: EditorMessage.ClearedCompletedUploads(),
-                                                                onAddToEntry: (entryId, assetId) => EditorMessage.OpenedPicker({ entryId, assetId }),
+                                                                onAddToEntry,
                                                             }),
                                                             IncompleteUploads(h, {
                                                                 incompleteUploads: model.incompleteUploads,
@@ -645,8 +622,8 @@ const EditorPanel = Component.provide(
                                                                 filesRef: FilesRef,
                                                                 detailRef: FileDetailRef,
                                                                 onSelect: (id) => EditorMessage.SelectedAsset({ id }),
-                                                                onAddToEntry: (entryId, assetId) => EditorMessage.OpenedPicker({ entryId, assetId }),
-                                                                onUseHero: (placement) => EditorMessage.SetHero({ placement }),
+                                                                onAddToEntry,
+                                                                onUseHero,
                                                                 onDelete: (prompt, id) => EditorMessage.RequestedConfirmation({ prompt, action: ConfirmedAction.ConfirmedDeleteAsset({ id }) }),
                                                             }),
                                                         ),

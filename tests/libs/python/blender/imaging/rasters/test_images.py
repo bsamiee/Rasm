@@ -11,9 +11,9 @@ import pytest
 
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.rasters.files import formats, images
-from rasm.rasters.files.buffers import Coding, Depth
+from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Codec, Deflate, Dwa, Format, Plain, Storage
-from rasm.rasters.files.images import ImageFile, read_codes, read_file
+from rasm.rasters.files.images import emitted, ImageFile, read_codes, read_file, Subimage
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
@@ -58,20 +58,16 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
 def test_an_exr_records_every_codec_its_format_lists(tmp_path: pathlib.Path) -> None:
     """OpenImageIO writes ZIP for a codec its OpenEXR lacks, so the list names only codecs a written file reads back."""
     exr = settled(Format.of(tmp_path / "shot.exr"))
-    listed = tuple(form.codec.value for form in exr.compressions if isinstance(form, Plain))
+    listed = tuple(form for form in exr.compressions if isinstance(form, Plain))
 
-    def recorded(codec: str) -> str:
-        spec = OpenImageIO.ImageSpec(4, 4, 3, OpenImageIO.HALF)
-        spec.attribute("compression", codec)
-        path = tmp_path / f"{codec}.exr"
-        with closing(OpenImageIO.ImageOutput.create(str(path))) as output:
-            output.open(str(path), spec)
-            output.write_image(numpy.zeros((4, 4, 3), dtype=numpy.float32))
+    def recorded(form: Plain) -> str:
+        part = Subimage.of(numpy.zeros((4, 4, 3), dtype=numpy.float16), form.attributes)
+        path = settled(emitted(tmp_path / f"{form.codec}.exr", (part,)))
         with closing(OpenImageIO.ImageInput.open(str(path))) as image:
             return image.spec().get_string_attribute("compression")
 
-    assert "piz" in listed
-    assert tuple(map(recorded, listed)) == listed
+    assert Plain(codec=Codec.PIZ) in listed
+    assert tuple(map(recorded, listed)) == tuple(form.codec.value for form in listed)
 
 
 def test_jpeg_generations_degrades_repeatedly_and_zero_count_is_identity() -> None:
@@ -94,11 +90,11 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
 
     png_path = tmp_path / "display.png"
     display_img = ImageFile(pixels=plane, colorspace="sRGB - Display")
-    settled(display_img.written(png_path, Storage(depth=Depth.UINT8, coding=Coding.ROUNDED), {"Artist": "Rasm"}, ocio_config))
+    settled(display_img.written(png_path, Storage(depth=Depth.UINT8), {"Artist": "Nora"}, ocio_config))
 
     reloaded_png = settled(read_file(png_path, ocio_config))
     assert reloaded_png.colorspace == "sRGB Encoded Rec.709 (sRGB)"
-    assert reloaded_png.header.get_string_attribute("Artist") == "Rasm"
+    assert reloaded_png.header.get_string_attribute("Artist") == "Nora"
     assert tuple(reloaded_png.header.getattribute("CICP")) == (1, 13, 0, 1)
 
     assert settled(read_file(png_path, ocio_config, channels=())).pixels.shape == (*plane.shape[:2], 0)

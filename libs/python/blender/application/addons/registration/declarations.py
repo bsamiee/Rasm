@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, ExitStack
-from enum import auto, Enum
+from dataclasses import dataclass, field
 from functools import partial
 from itertools import chain
 import logging
@@ -87,26 +87,7 @@ class Keyed(msgspec.Struct, frozen=True, kw_only=True):
         return hash((type(self), self.key))
 
 
-class _Stage(Enum):
-    """Classes and host state waiting until every declaration is known, in registration order."""
-
-    PREFERENCES = auto()
-    OPERATORS = auto()
-    INTERFACE = auto()
-    CALLBACKS = auto()
-
-    @classmethod
-    def of(cls, kind: type, /) -> "_Stage":
-        """Return the stage of a native class other than a property group, which registers where it is declared."""
-        return (
-            cls.PREFERENCES
-            if issubclass(kind, bpy.types.AddonPreferences | bpy.types.KeyConfigPreferences)
-            else cls.OPERATORS
-            if issubclass(kind, bpy.types.Operator | bpy.types.Macro)
-            else cls.INTERFACE
-        )
-
-
+@dataclass(frozen=True, slots=True, eq=False)
 class Registration:
     """`register` and `unregister` of one extension over its declarations, native classes and context managers among them.
 
@@ -115,11 +96,9 @@ class Registration:
     Equal declarations register once. A refusal is logged and releases everything registered before it, `register` raising its faults and `opened` returning them.
     """
 
-    __slots__ = ("declarations", "log", "package")
-
-    def __init__(self, package: str, declarations: Declarations, /, *, log: type[Log] = Log) -> None:
-        """Take the extension's `__name__`, its declarations and the log it writes, `Telemetry` for one with spans."""
-        self.package, self.declarations, self.log = package, declarations, log
+    package: str
+    declarations: Declarations
+    log: type[Log] = field(default=Log, kw_only=True)
 
     def register(self) -> None:
         """Register the declarations until `unregister`, first releasing what the package still holds.
@@ -162,16 +141,15 @@ class Registration:
         stack.callback(lambda: context_member(bpy.context, bpy.types.WindowManager).map(lambda manager: manager.keyconfigs.update(keep_properties=True)))
         stack.callback(release_shaders)
         settings = stack.enter_context(ExitStack())
-        stages = {stage: (stack.enter_context(ExitStack()), dict[_Entry, None]()) for stage in _Stage}
+        native = {base: dict[_Entry, None]() for base in (bpy.types.AddonPreferences | bpy.types.KeyConfigPreferences, bpy.types.Operator | bpy.types.Macro)}
+        interface: dict[_Entry, None] = {}
+        callbacks: dict[_Entry, None] = {}
+        stages = tuple((stack.enter_context(ExitStack()), entries) for entries in (*native.values(), interface, callbacks))
         groups: Groups = {}
         declared: list[Declaration] = []
         expanding: set[int] = set()
 
-        def waiting(stage: _Stage, entry: _Entry) -> None:
-            stages[stage][1][entry] = None
-
-        def expanded(declarations: Iterable[Declaration]) -> Outcome[None]:
-            held = tuple(declarations)
+        def expanded(held: Declarations) -> Outcome[None]:
             forms = tuple(item for item in held if isinstance(item, type) and issubclass(item, bpy.types.PropertyGroup))
             return combined(entered(addon, settings, forms, groups), accumulated(map(reached, held))).map(lambda *_: None)
 
@@ -181,10 +159,11 @@ class Registration:
             match item:
                 case type() as kind:
                     if not issubclass(kind, bpy.types.PropertyGroup):
-                        waiting(_Stage.of(kind), kind)
+                        stage = next((entries for base, entries in native.items() if issubclass(kind, base)), interface)
+                        stage[kind] = None
                     return Ok(None)
                 case Interface():
-                    waiting(_Stage.INTERFACE, item)
+                    interface[item] = None
                     return Ok(None)
                 case _ if item in declared:
                     return Ok(None)
@@ -193,7 +172,7 @@ class Registration:
                 case _:
                     expanding.add(id(item))
                     try:
-                        return expanded(item.prerequisites if isinstance(item, Dependent) else ()).bind(lambda _: resolved(item))
+                        return expanded(item.prerequisites).bind(lambda _: resolved(item)) if isinstance(item, Dependent) else resolved(item)
                     finally:
                         expanding.remove(id(item))
 
@@ -201,7 +180,7 @@ class Registration:
             answer: _Answer = ()
             match item:
                 case Handler() | Subscription():
-                    waiting(_Stage.CALLBACKS, item.held(addon))
+                    callbacks[item.held(addon)] = None
                 case Gathering():
                     answer = item.gathered(addon, tuple(declared))
                 case Registrable():
@@ -212,11 +191,7 @@ class Registration:
                     pass
             declared.append(item)
             held = stack.enter_context(answer) if _is_scope(answer) else answer
-            return (Ok(held) if isinstance(held, tuple) else held).bind(expanded)
-
-        def staged(stage: _Stage) -> Outcome[None]:
-            scope, entries = stages[stage]
-            return entered(addon, scope, tuple(entries), groups)
+            return expanded(held) if isinstance(held, tuple) else held.bind(expanded)
 
         gathering = tuple(item for item in self.declarations if isinstance(item, Gathering))
         others = tuple(item for item in self.declarations if not isinstance(item, Gathering))
@@ -226,7 +201,7 @@ class Registration:
             expanded(others),
             expanded(gathering),
             expanded(_merging(addon, declared)),
-            *map(staged, _Stage),
+            *(entered(addon, scope, tuple(entries), groups) for scope, entries in stages),
         )).map(lambda _: None)
 
     def unregister(self) -> None:

@@ -1,14 +1,14 @@
 import { resolveChartFocusStrategy } from '@tanstack/charts/cursor/host';
 import { findNearestPoint, viewportInteractionPoints } from '@tanstack/charts/scene';
 import type { ChartFocusStrategy, ChartPoint, ChartScene, ChartValue, ResolvedScale, StaticChartDefinition } from '@tanstack/charts/types';
-import { Array, Match, Number, Option, Order, Predicate, Record, Schema } from 'effect';
+import { Array, Match, Number, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
 import { SceneSeries } from '#/scene/series';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENDS: Record.ReadonlyRecord<string, <A>(stops: readonly A[]) => Option.Option<A>> = { Home: Array.head, End: Array.last };
+const ENDS = { Home: 0, End: -1 };
 
-const MOVES: Record.ReadonlyRecord<string, readonly ['x' | 'y', 1 | -1]> = { ArrowLeft: ['x', -1], ArrowRight: ['x', 1], ArrowUp: ['y', -1], ArrowDown: ['y', 1] };
+const MOVES = { ArrowLeft: ['x', -1], ArrowRight: ['x', 1], ArrowUp: ['y', -1], ArrowDown: ['y', 1] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,14 +22,16 @@ const Interval = Schema.Struct({ x: Schema.optionalKey(Schema.Tuple([Value, Valu
 
 const Target = Schema.Struct({ value: Value, key: Schema.optionalKey(Schema.String) });
 
-interface Reading<D, X extends ChartValue, Y extends ChartValue> {
+interface Reading<D, X extends ChartValue, Y extends ChartValue> extends Pick<ChartPoint, 'x' | 'y'> {
     readonly value: ChartValue;
     readonly points: readonly ChartPoint<D, X, Y>[];
-    readonly x: number;
-    readonly y: number;
 }
 
 class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
+    static readonly move = (key: string) => Record.get<string>(key)(MOVES);
+
+    static readonly Key = Schema.Literals([...Struct.keys(MOVES), ...Struct.keys(ENDS)]);
+
     static readonly Axes = Axes;
 
     static readonly Position = Position;
@@ -129,10 +131,10 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
                 },
             });
         const neighbor = Option.flatMap(current, ({ points: [from] }) => Array.findFirst(this.#points, (point) => Predicate.hasProperty(from, 'steps') && Predicate.hasProperty(from.steps, key) && point.key === from.steps[key]));
-        return Record.get(ENDS, key).pipe(
-            Option.flatMap((end) => end(stops)),
+        return Record.get<string>(key)(ENDS).pipe(
+            Option.flatMap((index) => Option.fromUndefinedOr(stops.at(index))),
             Option.orElse(() => Option.map(neighbor, (point) => this.#read(point))),
-            Option.orElse(() => Option.flatMap(Record.get(MOVES, key), move)),
+            Option.orElse(() => Option.flatMap(ChartInspection.move(key), move)),
         );
     }
 

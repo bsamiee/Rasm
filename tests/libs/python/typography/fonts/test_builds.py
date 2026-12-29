@@ -9,7 +9,7 @@ from string import ascii_letters
 from fontTools.ttLib import TTFont
 import pytest
 
-from rasm.fonts.builds import Build, built
+from rasm.fonts.builds import Build
 from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face, OrnamentFace
 from rasm.fonts.opentype import OpenTypeFont, VerticalMetrics
@@ -84,7 +84,7 @@ def test_a_font_that_shaped_text_reaches_another_process() -> None:
 def test_an_ornament_set_builds_to_a_font_its_woff2_reads_back() -> None:
     """A set of one rosette and a space maps the space, the no-break space beside it and the rosette, draws the rosette where the original does, and states its axis values."""
     data = draw_ttf({"space": (300, ()), "rosette": (400, ((40, 0, 360, 400),))}, cmap={0x0020: "space", 0xE000: "rosette"})
-    font = settled(built(OpenTypeFont(data=data), OrnamentFace(family="Flora", style="Regular"))).font
+    font = settled(Build.from_font(OpenTypeFont(data=data), OrnamentFace(family="Flora", style="Regular"))).font
     assert font.outline(font.encoded[0xE000]).bounds == Box(40, 0, 360, 400)
     with TTFont(BytesIO(font.woff2)) as read:
         cmap = read.getBestCmap() or {}
@@ -98,7 +98,7 @@ def test_a_face_builds_to_equal_bytes_and_to_a_ufo_that_shapes_as_its_font(tmp_p
     """Two builds of one face are the same bytes, with its glyph classes and mark positions. The UFO beside the font reads as an original of its own that sets the same marks on the same letters, and as the same bytes at any time once it states no date."""
     data, _ = probe_font(2, required=(0x0627, 0x0628))
     face = copy.replace(NASKH, coverage=Coverage(texts=Corpus(prose=frozendict(fa=("ببا",)))))
-    build, again = (settled(built(OpenTypeFont(data=data), face)) for _ in range(2))
+    build, again = (settled(Build.from_font(OpenTypeFont(data=data), face)) for _ in range(2))
     assert build.font.data == again.font.data
     assert {"GDEF", "GPOS"} <= set(build.font.tables.keys())
     build.ufo.info.openTypeHeadCreated = None
@@ -146,7 +146,7 @@ def test_ornaments_deduplicates_shapes_keeps_tiles_drops_text_and_adds_nbsp() ->
         "tile": (400, ((-20, 0, 420, 400),)),
     }
     data = draw_ttf(glyphs, cmap={0x0020: "space", 0x0041: "A", 0xE050: "rosette"})
-    font = settled(built(OpenTypeFont(data=data), OrnamentFace(family="Flora", style="Regular", first=0xE100))).font
+    font = settled(Build.from_font(OpenTypeFont(data=data), OrnamentFace(family="Flora", style="Regular", first=0xE100))).font
     assert font.encoded.keys() == {0x0020, 0x00A0, 0xE050, 0xE100, 0xE101}
     assert font.encoded[0x0020] == font.encoded[0x00A0]
     assert (font.shaped(" ").width, font.shaped("\ue101").width) == (217.0, 400.0)

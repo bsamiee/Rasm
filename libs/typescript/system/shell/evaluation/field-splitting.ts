@@ -10,15 +10,10 @@ type Segment = Text | { readonly origins: HashSet.HashSet<Origin>; readonly cert
 type Items = Omit<Text, 'text'> & { readonly items: readonly string[]; readonly spread: boolean };
 type Splitting = { readonly fields: Chunk.Chunk<Chunk.Chunk<Segment>>; readonly current: Chunk.Chunk<Segment>; readonly edge: 'Field' | 'Start' | 'Closed' | 'Separated' | 'Delimiter'; readonly certain: boolean; readonly exact: boolean };
 
-class FieldSplitting {
-    readonly #scope: Pick<Scope, 'dialect' | 'separators'>;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    constructor(scope: Pick<Scope, 'dialect' | 'separators'>) {
-        this.#scope = scope;
-    }
-
-    read(record: readonly { readonly character: string; readonly quoted: boolean }[], count?: number): Option.Option<readonly string[]> {
-        const { dialect, separators } = this.#scope;
+const FieldSplitting = {
+    read({ dialect, separators }: Scope, record: readonly { readonly character: string; readonly quoted: boolean }[], count?: number): Option.Option<readonly string[]> {
         return Option.map(separators, (by) => {
             const { space, delimiter } = separatorsOf(by, dialect.isZsh);
             const spaces = new RegExp(space, 'v');
@@ -43,10 +38,9 @@ class FieldSplitting {
             const spans = dialect.isZsh || (cuts.at(-1)?.[1] ?? 0) < size ? [...cuts, [size, size] as const] : cuts;
             return spans.slice(0, count).map(([until, next], index) => source.slice(spans[index - 1]?.[1] ?? 0, index + 1 === count && (dialect.isZsh || next < size) ? trimmed : until));
         });
-    }
+    },
 
-    expand(tokens: readonly (Segment | Items)[], parts: readonly WordPart[]): { readonly fields: readonly (readonly Segment[])[]; readonly exact: boolean } {
-        const { dialect, separators } = this.#scope;
+    expand({ dialect, separators }: Scope, tokens: readonly (Segment | Items)[], parts: readonly WordPart[]): { readonly fields: readonly (readonly Segment[])[]; readonly exact: boolean } {
         const isClosing = Option.exists(Array.last(parts), isEmptyQuote) && !Option.exists(Array.findLast(parts, Predicate.not(isEmptyQuote)), endsInList);
         const space = (splitting: Splitting) => end(splitting, true, dialect.supports('leadingNulls'));
         const hasSplits = tokens.some((token) => 'split' in token && token.split);
@@ -97,10 +91,8 @@ class FieldSplitting {
         const fields = isOpen || (result.listed && !dialect.supports('listNulls')) ? Chunk.append(result.splitting.fields, current) : result.splitting.fields;
         const isNull = Chunk.isEmpty(fields) && tokens.every((token) => 'text' in token && token.text === '') && tokens.some((token) => 'text' in token && token.quoted);
         return { fields: isNull ? [[]] : Chunk.toReadonlyArray(fields).map(Chunk.toReadonlyArray), exact: exact && (!isOpen || certain) };
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    },
+};
 
 // --- [BOUNDARIES]
 

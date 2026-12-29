@@ -4,6 +4,7 @@ import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const SCRIPTS = CodePointMapData16.createScript();
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const LETTERS = CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.letter());
 const UNRESOLVED = new Set([Script.Common, Script.Inherited, Script.Unknown]);
@@ -16,7 +17,7 @@ class ScriptRun extends Data.Class<{ readonly span: Span; readonly code: string;
     static readonly #spacing = Function.memoize((script: Script) =>
         pipe(
             SPACINGS,
-            Record.findFirst(([property, value]) => !UNRESOLVED.has(script) && Iterator.from(CodePointMapData16.createScript().iterRangesForValue(script.toIntegerValue())).some((codePoint) => LETTERS.contains(codePoint) && property.get(codePoint) === value.toIntegerValue())),
+            Record.findFirst(([property, value]) => !UNRESOLVED.has(script) && Iterator.from(SCRIPTS.iterRangesForValue(script.toIntegerValue())).some((codePoint) => LETTERS.contains(codePoint) && property.get(codePoint) === value.toIntegerValue())),
             Option.match({ onNone: () => 'other' as const, onSome: Tuple.get(0) }),
         ),
     );
@@ -35,9 +36,10 @@ class ScriptRun extends Data.Class<{ readonly span: Span; readonly code: string;
             const sharedScripts = against.filter((script) => toward.includes(script));
             const breaking = Array.isReadonlyArrayNonEmpty(against) && Array.isReadonlyArrayEmpty(sharedScripts);
             const current = breaking ? offered : Array.dedupe([...[...against.slice(0, 1), ...toward.slice(0, 1)].filter((script) => sharedScripts.includes(script)).slice(0, 1), ...sharedScripts]);
-            const open = state.brackets.slice(0, Option.getOrUndefined(paired)).map((bracket) => (breaking ? { ...bracket, script: Option.orElseSome(bracket.script, () => state.script) } : bracket));
+            const remaining = Option.match(paired, { onNone: () => state.brackets, onSome: (index) => state.brackets.slice(0, index) });
+            const open = breaking ? remaining.map((bracket) => ({ ...bracket, script: Option.orElseSome(bracket.script, () => state.script) })) : remaining;
             return [
-                { start: breaking ? state.offset : state.start, offset: state.offset + character.length, current, script: current[0] ?? Script.Common, brackets: type === BidiPairedBracketType.Open ? [...open, { opener: codePoint, script: Option.none<Script>() }].slice(-32) : open },
+                { start: breaking ? state.offset : state.start, offset: state.offset + character.length, current, script: current[0] ?? Script.Common, brackets: type === BidiPairedBracketType.Open ? [...open, { opener: codePoint, script: Option.none<Script>() }] : open },
                 breaking ? [{ span: Span.between(state.start, state.offset), script: state.script }] : [],
             ] as const;
         });

@@ -1,17 +1,18 @@
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import { ScriptCompiler } from '@rasm/extendscript/script-compiler';
 import { scriptRuntime } from '@rasm/extendscript/script-runtime';
+import { uxpDeclarations } from '@rasm/uxp/declarations.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Formatter } from 'effect';
 import type { InDesignDOMObject } from 'indesign-uxp-types/flat';
-import { inDesignDeclarations } from '#/declarations.node';
+import { INDESIGN_DECLARATIONS } from '#/declarations.node';
 import { UndoStep } from '#/undo-step';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const InDesignProduct = {
     code: UxpManifest.hosts.ID.product,
-    declarations: () => inDesignDeclarations,
+    typescript: uxpDeclarations(INDESIGN_DECLARATIONS),
     script: {
         compiler: new ScriptCompiler({
             targets: UxpManifest.engine,

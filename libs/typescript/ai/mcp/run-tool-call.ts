@@ -26,7 +26,7 @@ const decodeProgressToken = Schema.decodeUnknownOption(McpSchema.ProgressToken);
 const isInputRequired = Schema.is(McpSchema.InputRequired);
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
 const isJsonObject = Schema.is(Schema.JsonObject);
-const isUuidV7 = Schema.is(Schema.String.check(Schema.isUUID(7)));
+const decodeUuidV7 = Schema.decodeOption(Schema.String.check(Schema.isUUID(7)));
 
 const textBlock = (text: string) => McpSchema.TextContent.make({ text });
 
@@ -45,18 +45,7 @@ const handleOf = (id: string, ref: HandleRef): Handle['Service'] => ({
 const openHandle = ({ handles, random }: State, requestedId: Option.Option<string>) =>
     Option.match(requestedId, {
         onNone: () => Effect.flatMap(random.uuidV7(), (id) => RcMap.get(handles, id)),
-        onSome: (id) =>
-            Effect.flatMap(
-                RcMap.getOption(handles, id),
-                Option.match({
-                    onSome: Effect.succeed,
-                    onNone: () =>
-                        Effect.succeed(id).pipe(
-                            Effect.filterOrFail(isUuidV7, () => McpSchema.InvalidParams.make({ message: `handle ${id}: not issued here, omit handle for a new one` })),
-                            Effect.flatMap((expired) => RcMap.get(handles, expired)),
-                        ),
-                }),
-            ),
+        onSome: (id) => Effect.flatMap(RcMap.getOption(handles, id), Option.match({ onSome: Effect.succeed, onNone: () => (Option.isSome(decodeUuidV7(id)) ? RcMap.get(handles, id) : Effect.fail(McpSchema.InvalidParams.make({ message: `handle ${id}: not issued here, omit handle for a new one` }))) })),
     });
 
 const endCall = Effect.fnUntraced(function* ({ limit, nextSequence }: State, { ref, callEnd }: { readonly ref: HandleRef; readonly callEnd: TxRef.TxRef<CallEnd> }, change: Partial<CallEnd>) {
@@ -74,7 +63,7 @@ const endCall = Effect.fnUntraced(function* ({ limit, nextSequence }: State, { r
     );
 }, Effect.tx);
 
-const mergeResult = ({ content, ...result }: McpSchema.CallToolResult, serverFields: Record.ReadonlyRecord<string, Schema.Json>, blocks: readonly McpSchema.ContentBlock[]) =>
+const mergeResult = ({ content, ...result }: McpSchema.CallToolResult, serverFields: Schema.JsonObject, blocks: readonly McpSchema.ContentBlock[]) =>
     Option.match(Option.liftPredicate(result.structuredContent, isJsonObject), {
         onNone: () => {
             const [otherBlocks, failure] = Array.partition(content, (block) => (result.isError === true && block.type === 'text' ? Result.fail(block.text) : Result.succeed(block)));

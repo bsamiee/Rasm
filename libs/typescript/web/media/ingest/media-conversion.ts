@@ -1,14 +1,15 @@
 import { Array, Schema } from 'effect';
 import { Transferable } from 'effect/workers';
+import { Rendition } from '#/rendition';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const extent = Schema.Int.check(Schema.isGreaterThan(0));
+const { width } = Rendition.fields;
 
 class MediaConversion extends Schema.Class<MediaConversion, { readonly brand: unique symbol }>('MediaConversion')({
     target: Schema.TaggedUnion({
-        File: { mime: Schema.Literals(['video/mp4', 'video/webm', 'video/quicktime', 'audio/aac', 'audio/flac', 'audio/mpeg', 'audio/ogg', 'audio/wav']), width: Schema.optionalKey(extent) },
-        Hls: { widths: Schema.NonEmptyArray(extent), segmentDuration: Schema.optionalKey(Schema.DurationFromMillis) },
+        File: { mime: Schema.Literals(['video/mp4', 'video/webm', 'video/quicktime', 'audio/aac', 'audio/flac', 'audio/mpeg', 'audio/ogg', 'audio/wav']), width: Schema.optionalKey(width) },
+        Hls: { widths: Schema.NonEmptyArray(width), segmentDuration: Schema.optionalKey(Schema.DurationFromMillis) },
     }),
     quality: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
     frameRate: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),

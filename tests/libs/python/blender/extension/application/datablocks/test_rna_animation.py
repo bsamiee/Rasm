@@ -95,8 +95,9 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     assert settled(clear_animation(scene, (keyed.path,))) == 1
     assert settled(sample(scene, keyed.path, (1.0, 2.0), default=9.5)).tolist() == [9.5, 9.5]
 
-    cases = (("counter", (1.0, 2.0, 3.0), (3.2, 3.8, 99.0), (3.0, 4.0, 20.0)), ("flag", (1.0, 2.0), (0.4, 1.0), (0.0, 1.0)))
-    for member, frames, values, expected in cases:
+    cases = (("counter", (3.2, 3.8, 99.0), (3.0, 4.0, 20.0)), ("flag", (0.4, 1.0), (0.0, 1.0)))
+    for member, values, expected in cases:
+        frames = range(1, len(values) + 1)
         path = f"{group}.{member}"
         settled(animate(((scene, Animation(path=path, source=Keyframes(frames=frames, values=values))),)))
         assert settled(sample(scene, path, frames)).tolist() == list(expected), member

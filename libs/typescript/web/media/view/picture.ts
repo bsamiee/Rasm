@@ -1,5 +1,5 @@
 import { Localized } from '@rasm/web-ui/localized';
-import { Array, Effect, Function, Option, Schema, Struct } from 'effect';
+import { Effect, Function, Schema, Struct, UndefinedOr } from 'effect';
 import { Component, Mount } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
@@ -9,16 +9,16 @@ import { LoadState } from '#/view/load-state';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const priorities = {
-    critical: { lazy: false, fetchpriority: 'high', decoding: undefined, preload: true },
-    visible: { lazy: false, fetchpriority: undefined, decoding: 'async', preload: false },
-    deferred: { lazy: true, fetchpriority: undefined, decoding: 'async', preload: false },
-    hidden: { lazy: true, fetchpriority: 'low', decoding: 'async', preload: false },
-} as const satisfies Record<string, { readonly lazy: boolean; readonly fetchpriority: 'high' | 'low' | undefined; readonly decoding: 'async' | undefined; readonly preload: boolean }>;
+const PRIORITIES = {
+    critical: { loading: undefined, fetchpriority: 'high', decoding: undefined },
+    visible: { loading: undefined, fetchpriority: undefined, decoding: 'async' },
+    deferred: { loading: 'lazy', fetchpriority: undefined, decoding: 'async' },
+    hidden: { loading: 'lazy', fetchpriority: 'low', decoding: 'async' },
+} as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Priority = Schema.Literals(Struct.keys(priorities));
+const Priority = Schema.Literals(Struct.keys(PRIORITIES));
 
 const Still = Schema.Struct({
     image: Schema.Struct(Struct.pick(MediaAsset.cases.image.fields, ['mime', 'width', 'height', 'dynamicRange', 'placeholder', 'color'])),
@@ -34,27 +34,11 @@ const readSources = ({ image, src, sources }: typeof Still.Type) => {
     const original = { width: image.width, mime: image.mime, src };
     const srcset = (renditions: readonly (typeof original)[]) => Rendition.srcset(renditions, Struct.get('src'));
     const groups = Rendition.sources(sources).map(({ mime, renditions }) => ({ mime, srcset: srcset(mime === image.mime ? [...renditions, original] : renditions), media: undefined }));
-    const hdr = Option.fromUndefinedOr(image.dynamicRange).pipe(
-        Option.filter((range) => groups.length > 0 && MediaAsset.cases.image.fields.dynamicRange.schema.guards.High(range)),
-        Option.map(() => ({ media: '(dynamic-range: high)', mime: image.mime, srcset: groups.find(({ mime }) => mime === image.mime)?.srcset ?? srcset([original]) })),
-    );
-    const hdrSources = Option.toArray(hdr);
-    return {
-        sources: [...hdrSources, ...groups],
-        preloads: [
-            ...hdrSources,
-            {
-                ...Option.getOrElse(Array.head(groups), () => ({ mime: image.mime, srcset: undefined })),
-                media: hdr.pipe(
-                    Option.map(({ media }) => `not all and ${media}`),
-                    Option.getOrUndefined,
-                ),
-            },
-        ],
-    };
+    const hdr = image.dynamicRange?._tag === 'High' && groups.length > 0 ? [{ media: '(dynamic-range: high)', mime: image.mime, srcset: groups.find(({ mime }) => mime === image.mime)?.srcset ?? srcset([original]) }] : [];
+    return { sources: [...hdr, ...groups], preloads: [...hdr, { ...(groups[0] ?? { mime: image.mime, srcset: undefined }), media: UndefinedOr.map(hdr[0], ({ media }) => `not all and ${media}`) }] };
 };
 
-const preload = (still: typeof Still.Type, { sizes, fetchpriority }: { readonly sizes: string; readonly fetchpriority: 'high' | 'low' | undefined }) =>
+const preload = (still: typeof Still.Type, { sizes, fetchpriority }: { readonly sizes: string; readonly fetchpriority: (typeof PRIORITIES)[typeof Priority.Type]['fetchpriority'] }) =>
     readSources(still).preloads.map(({ media, mime, srcset }) => HtmlHead.link({ rel: 'preload', as: 'image', href: still.src, type: mime, media, imagesrcset: srcset, imagesizes: srcset === undefined ? undefined : sizes, fetchpriority, key: `${mime} ${media ?? 'all'} ${still.src}` }));
 
 const PictureLoad = Mount.make('PictureLoad', {}, (node: HTMLImageElement) =>
@@ -78,13 +62,12 @@ const Picture = Object.assign(
         onPropsChange: LoadState.reload(Struct.get('src')),
         update: ($, message) => $.evolve(LoadState.next($.model, message, $.props)).emit(message),
         subscriptions: ({ model }) => [LoadState.reconnected(model)],
-        head: ({ props: { sizes, priority, ...still } }) => (priorities[priority].preload ? preload(still, { sizes, fetchpriority: priorities[priority].fetchpriority }) : []),
+        head: ({ props: { sizes, priority, ...still } }) => (priority === 'critical' ? preload(still, { sizes, fetchpriority: PRIORITIES[priority].fetchpriority }) : []),
         view: (h, { attempt, status }) => {
             const { image, src, alt, focalPoint, sizes, priority, failure } = h.props;
-            const { lazy, fetchpriority, decoding } = priorities[priority];
-            const loading = status === 'loading';
+            const attributes = PRIORITIES[priority];
             const name = Alt.guards.Described(alt) ? alt.text : undefined;
-            const sizesAttribute = lazy ? `auto, ${sizes}` : sizes;
+            const sizesAttribute = attributes.loading === undefined ? sizes : `auto, ${sizes}`;
             return status === 'error'
                 ? LoadState.failure(h, { kind: 'image', name, href: src, form: failure, extent: image, locale: h.reads.locale })
                 : h.picture
@@ -93,12 +76,8 @@ const Picture = Object.assign(
                       .children(
                           ...readSources(h.props).sources.map(({ media, mime, srcset }) => h.source.attrs({ media, type: mime, srcset, sizes: sizesAttribute })),
                           h.img
-                              .attrs({ src, alt: name ?? '', width: `${image.width}`, height: `${image.height}`, loading: lazy ? 'lazy' : undefined, fetchpriority, decoding })
-                              .style({
-                                  '--media-object-position': focalPoint === undefined ? undefined : `${focalPoint.x * 100}% ${focalPoint.y * 100}%`,
-                                  '--media-color': loading ? image.color : undefined,
-                                  '--media-placeholder': loading && image.placeholder !== undefined ? `url("${image.placeholder.dataUrl()}")` : undefined,
-                              })
+                              .attrs({ src, alt: name ?? '', width: `${image.width}`, height: `${image.height}`, ...attributes })
+                              .style({ '--media-object-position': focalPoint === undefined ? undefined : `${focalPoint.x * 100}% ${focalPoint.y * 100}%`, ...MediaAsset.placeholderStyle(status === 'loading' ? image : undefined) })
                               .on('load', LoadState.Message.Loaded())
                               .on('error', LoadState.Message.FailedLoad())
                               .onMount(PictureLoad()),

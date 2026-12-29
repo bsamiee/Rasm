@@ -117,7 +117,7 @@ class Arguments extends Data.Class<{
     }
 
     get environment(): readonly (readonly [name: string, value: Parameter])[] {
-        const unset = this.collect('unset').flatMap(({ words }) => words.flatMap(({ text }) => Option.toArray(text)));
+        const unset = Array.getSomes(this.collect('unset').flatMap(({ words }) => words.map(Struct.get('text'))));
         const assigned = Array.getSomes(this.collect('assignment').flatMap(({ words }) => words.map((word) => word.splitAssignment())));
         return [...unset.map((name) => [name, Parameter.unset] as const), ...assigned.flatMap(({ name, value }) => Option.toArray(value).map((parameter) => [name, parameter] as const))];
     }
@@ -168,7 +168,8 @@ class Arguments extends Data.Class<{
 // --- [OPERANDS]
 
 const meets = ({ flags, terminatorIndex }: Pick<Arguments, 'flags' | 'terminatorIndex'>, operandCount: number) => {
-    const isGiven = (names: readonly string[]) => names.length > 0 && ((names.includes('--') && Option.isSome(terminatorIndex)) || flags.some(Arguments.spells(...names)));
+    const supplied = new Set(flags.values().flatMap(({ spelling, spellings }) => [spelling, ...spellings]));
+    const isGiven = (names: readonly string[]) => names.some((name) => supplied.has(name) || (name === '--' && Option.isSome(terminatorIndex)));
     return ({ when, unless, only, minimumOperands }: UsageArgument) => minimumOperands <= operandCount && (when.length === 0 || isGiven(when)) && !isGiven(unless) && (only.length === 0 || flags.every(Arguments.spells(...only)));
 };
 const backupPath = (path: Field, suffix: string) =>

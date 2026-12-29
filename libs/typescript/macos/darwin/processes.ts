@@ -92,12 +92,13 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
 
         // --- [INFORMATION]
 
-        const readInfo = Effect.fnUntraced(function* (process: Instance, method: string, flavor: number, size: number) {
+        const readInfo = Effect.fnUntraced(function* <Fields extends Parameters<typeof Ffi.decodeStruct>[0]>(process: Instance, method: string, flavor: number, { size, fields }: Parameters<typeof Ffi.decodeStructs<Fields>>[0]) {
             const info = Buffer.alloc(size);
             const called = call(method, functions.proc_pidinfo, process.pid);
             const length = yield* checkErrno(called, () => functions.proc_pidinfo(process.pid, flavor, 0n, info, size), isUnread).pipe(withVerifiedProcess(process, method));
-            return yield* length === size ? Effect.succeed(info) : Effect.fail(Ffi.invalidError(called, `wrote ${length} of ${size} bytes`));
+            return yield* length === size ? Effect.succeed(Ffi.decodeStruct(fields)(info)) : Effect.fail(Ffi.invalidError(called, `wrote ${length} of ${size} bytes`));
         });
+        const task = { size: proc_taskinfo.size, fields: { ...proc_taskinfo.fields, ...proc_taskinfo.units.bytes } };
         const listDescriptors = ({ pid }: Instance, method: string) => {
             const called = call(method, functions.proc_pidinfo, pid);
             return Ffi.readRows(proc_fdinfo.size, (area) => checkErrno(called, () => functions.proc_pidinfo(pid, PROC_PIDLISTFDS, 0n, area, area?.length ?? 0), isUnread), called).pipe(Effect.map(decodeDescriptors));
@@ -187,14 +188,14 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                     },
                 };
             }),
-            workingDirectory: (process: Instance) => Effect.map(readInfo(process, 'workingDirectory', PROC_PIDVNODEPATHINFO, proc_vnodepathinfo.size), (info) => Ffi.decodeStruct(proc_vnodepathinfo.fields)(info)['pvi_cdir.vip_path']),
+            workingDirectory: (process: Instance) => Effect.map(readInfo(process, 'workingDirectory', PROC_PIDVNODEPATHINFO, proc_vnodepathinfo), Struct.get('pvi_cdir.vip_path')),
             architecture: Effect.fnUntraced(function* (process: Instance) {
-                const { p_cputype, p_cpusubtype } = Ffi.decodeStruct(proc_archinfo.fields)(yield* readInfo(process, 'architecture', PROC_PIDARCHINFO, proc_archinfo.size));
+                const { p_cputype, p_cpusubtype } = yield* readInfo(process, 'architecture', PROC_PIDARCHINFO, proc_archinfo);
                 return yield* Effect.fromNullishOr(ffi.toString(functions.macho_arch_name_for_cpu_type(p_cputype, p_cpusubtype))).pipe(
                     Effect.mapError(() => Ffi.invalidError(call('architecture', functions.macho_arch_name_for_cpu_type, process.pid), `cpu type ${p_cputype} subtype ${p_cpusubtype} names no architecture`)),
                 );
             }),
-            taskInfo: (process: Instance) => Effect.map(readInfo(process, 'taskInfo', PROC_PIDTASKINFO, proc_taskinfo.size), (info) => ({ ...Ffi.decodeStruct(proc_taskinfo.fields)(info), ...Record.map(Ffi.decodeStruct(proc_taskinfo.units.bytes)(info), ByteSize.bytes) })),
+            taskInfo: (process: Instance) => Effect.map(readInfo(process, 'taskInfo', PROC_PIDTASKINFO, task), (info) => ({ ...info, ...Record.map(Struct.pick(info, Struct.keys(proc_taskinfo.units.bytes)), ByteSize.bytes) })),
             descriptorCount: (process: Instance) => listDescriptors(process, 'descriptorCount').pipe(withVerifiedProcess(process, 'descriptorCount'), Effect.map(Struct.get('length'))),
             openFiles: (process: Instance) =>
                 listDescriptors(process, 'openFiles').pipe(

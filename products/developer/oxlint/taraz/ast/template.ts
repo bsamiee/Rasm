@@ -44,7 +44,7 @@ const BLOCK_STARTS = /^(?:\{|(?:async )?function|class|let ?\[)/v;
 type Captures = Readonly<Record<string, ESTree.Node>>;
 type Matcher = (program: Program, value: unknown, captures: Captures) => Captures | undefined;
 type Syntax = { readonly type: string; readonly start: number; readonly end: number; readonly operator?: string };
-type Fragment = { readonly type: ESTree.Node['type']; readonly range: Fix['range']; readonly text: string };
+type Fragment = Fix & Pick<ESTree.Node, 'type'>;
 
 class Template {
     static readonly #templates = new Map<string, Template>();
@@ -120,8 +120,7 @@ class Template {
                       const captures = Template.of(from).match(program, node);
                       return captures === undefined ? [] : [Template.of(to).write(program, node, captures)];
                   })
-                  .take(1)
-                  .toArray()[0];
+                  .next().value;
     }
 }
 
@@ -136,8 +135,8 @@ const nameOf = (node: unknown): string | undefined => {
     return typeof text === 'string' ? text : undefined;
 };
 const childrenOf = (node: Syntax): readonly (readonly [key: string, child: Syntax])[] =>
-    Object.keys(node).flatMap((key) =>
-        [read(node, key)]
+    Object.entries<unknown>(node).flatMap(([key, value]) =>
+        [value]
             .flat()
             .filter(isSyntax)
             .map((child) => [key, child] as const),
@@ -180,7 +179,10 @@ const FORMS: readonly ((pattern: Syntax) => Matcher | undefined)[] = [
     (pattern) => {
         const [module, operation] = memberOf(pattern) ?? [];
         const inputs = pattern.type === 'CallExpression' ? compile(read(pattern, 'arguments')) : undefined;
-        const isNamed = (program: Program, node: Node) => program.member(node)?.module === module && program.member(node)?.name === operation;
+        const isNamed = (program: Program, node: Node) => {
+            const member = program.member(node);
+            return member?.module === module && member?.name === operation;
+        };
         const matchCall: Matcher = (program, value, captures) => {
             const stage = Node.isNode(value) ? (program.steps(value).at(-1) ?? value) : undefined;
             const callee = Node.head(stage);
@@ -273,21 +275,20 @@ const stages = (program: Program, node: ESTree.Node) => {
 
 const fragment = (program: Program, piece: ESTree.Node | Fragment): Fragment => {
     const { pipe } = 'text' in piece ? { pipe: null } : stages(program, piece);
-    const whole = 'text' in piece ? piece : { type: piece.type, range: piece.range, text: program.text(piece) };
+    const whole = 'text' in piece ? piece : { type: piece.type, range: piece.range, text: program.source.getText(piece) };
     return pipe === null ? whole : { type: pipe.type, range: [pipe.range[0], piece.range[1]], text: `${program.source.text.slice(pipe.range[0], piece.range[1])})` };
 };
 
 const planImports = (program: Program, site: ESTree.Node, { replacement, fragments, modules }: { readonly replacement: Ranged; readonly fragments: readonly Ranged[]; readonly modules: ReadonlySet<string> }) => {
-    const rows = program.imports.filter(({ typeOnly }) => !typeOnly);
+    const rows = program.effects.imports;
     const visible = rows.filter(({ variable }) => program.lookup(site, variable.name) === variable);
     const localNames = new Map(visible.flatMap(({ module, name, variable }) => (module === '' || name === undefined ? [[name ?? module, variable.name] as const] : [])));
     const root = localNames.get('');
     const names = new Map([...modules].map((module) => [module, localNames.get(module) ?? (root === undefined ? module : `${root}.${module}`)] as const));
     const missing = root === undefined ? [...modules].filter((module) => !localNames.has(module)) : [];
     const isFree = missing.every((module) => !program.binds(site, module) && program.globals(new Set([module])).every(({ node }) => node.type !== 'Identifier'));
-    const unusedSpecifiers = new Set(
-        rows.filter(({ variable: { name, references } }) => references.length > 0 && !names.values().toArray().includes(name) && references.every(({ identifier }) => Node.contains(replacement, identifier) && !fragments.some((piece) => Node.contains(piece, identifier)))).map(({ specifier }) => specifier),
-    );
+    const used = new Set(names.values());
+    const unusedSpecifiers = new Set(rows.filter(({ variable: { name, references } }) => references.length > 0 && !used.has(name) && references.every(({ identifier }) => Node.contains(replacement, identifier) && !fragments.some((piece) => Node.contains(piece, identifier)))).map(({ specifier }) => specifier));
     const importSpecifiers = (declaration: ESTree.ImportDeclaration) => declaration.specifiers.filter((specifier) => specifier.type === 'ImportSpecifier');
     const declarations = [...new Set(rows.map(({ declaration }) => declaration))];
     const roots = declarations.filter((declaration) => declaration.source.value === 'effect' && importSpecifiers(declaration).length > 0);
@@ -299,7 +300,7 @@ const planImports = (program: Program, site: ESTree.Node, { replacement, fragmen
         const last = specifiers.at(-1);
         const [start, end] = declaration.range;
         const isList = target === declaration && roots.includes(declaration);
-        const texts = [...specifiers.filter((specifier) => !unusedSpecifiers.has(specifier)).map((specifier) => program.text(specifier)), ...(isList ? missing : [])];
+        const texts = [...specifiers.filter((specifier) => !unusedSpecifiers.has(specifier)).map((specifier) => program.source.getText(specifier)), ...(isList ? missing : [])];
         const separate = target === declaration && !isList ? importText : '';
         const isEmpty = texts.length === 0 && declaration.specifiers.every((specifier) => unusedSpecifiers.has(specifier));
         const isListed = !isEmpty && first !== undefined && last !== undefined && (isList || texts.length < specifiers.length);

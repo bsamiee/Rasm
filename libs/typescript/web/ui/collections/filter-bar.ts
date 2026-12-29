@@ -5,7 +5,7 @@ import { Array, DateTime, Equal, Function, Match, Option, Predicate, Record, Sch
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, Popover } from 'effect/ui/kit';
-import { CollectionQuery } from '#/collections/query';
+import { CollectionQuery, type RowSchema } from '#/collections/query';
 import { QueryKey } from '#/collections/query-key';
 import { InputChoice } from '#/input/choice';
 import { SchemaInput } from '#/input/schema-input';
@@ -124,17 +124,17 @@ type Field = Fields[string];
 
 type Condition = CollectionQuery['conditions'][number];
 
-interface RowSchema {
-    readonly fields: Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>;
-}
-
 const Operator = Schema.Literals(['is', 'isNot', 'range', 'isEmpty', 'isPresent']);
 
 const Draft = Schema.Struct({ index: Schema.NullOr(Schema.Int), field: Schema.String, operator: Operator, values: Schema.Array(Schema.Unknown), minimum: Schema.Unknown, maximum: Schema.Unknown });
 
 const Message = UiSchema.TaggedEnum({ OpenedEditor: { index: Schema.NullOr(Schema.Int) }, ClosedEditor: {}, ChangedDraft: { draft: Draft }, Submitted: {}, Queried: { query: CollectionQuery } });
 
-const isValues = Schema.is(Schema.NonEmptyArray(Schema.Json));
+const ruleSchema = CollectionQuery.fields.conditions.value.fields.rule;
+
+const isValues = Schema.is(ruleSchema.members[0]);
+
+const readRule = Schema.decodeUnknownOption(ruleSchema);
 
 const operators: Record.ReadonlyRecord<string, readonly (typeof Operator.Type)[]> = { Choice: ['is', 'isNot'], Flag: ['is'], Instant: ['range'], Number: ['range', 'is', 'isNot'], Text: ['is', 'isNot'] };
 
@@ -147,8 +147,9 @@ const createCodecs = Function.memoize((schema: RowSchema) => Record.map(schema.f
 const listOperators = ({ control, required }: Field): readonly (typeof Operator.Type)[] => [...(operators[control._tag] ?? []), ...(required ? [] : (['isEmpty', 'isPresent'] as const))];
 
 const readOperator = (rule: Condition['rule']): typeof Operator.Type => {
-    const values = isValues(rule) ? rule : rule.not;
-    const [present, absent] = isValues(rule) ? (['is', 'isEmpty'] as const) : (['isNot', 'isPresent'] as const);
+    const hasValues = isValues(rule);
+    const values = hasValues ? rule : rule.not;
+    const [present, absent] = hasValues ? (['is', 'isEmpty'] as const) : (['isNot', 'isPresent'] as const);
     const comparison = values?.every(Predicate.isNull) === true ? absent : present;
     return values === undefined ? 'range' : comparison;
 };
@@ -197,7 +198,7 @@ class ConditionField {
             );
         const included = Array.getSomes(values.map(encode));
         const range = Record.getSomes({ gte: encode(minimum), lte: encode(toEndOfDay(maximum, zone)) });
-        return Schema.decodeUnknownOption(CollectionQuery.fields.conditions.value.fields.rule)({ is: included, isNot: { not: included }, range, isEmpty: [null], isPresent: { not: [null] } }[operator]);
+        return readRule({ is: included, isNot: { not: included }, range, isEmpty: [null], isPresent: { not: [null] } }[operator]);
     }
 
     describe({ rule }: Condition, text: ReturnType<typeof texts>, format: Format, zone: DateTime.TimeZone): string {

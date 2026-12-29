@@ -1,5 +1,6 @@
 import { createMarkWithScaleValues } from '@tanstack/charts/mark/scale-values';
 import type { ChartMark, ChartMarkStateContext, ChartPoint, SceneNode } from '@tanstack/charts/types';
+import { greatest, pairs, range, rollup, sum } from 'd3-array';
 import { path } from 'd3-path';
 import { type SankeyLink, type SankeyNode, sankey, sankeyJustify } from 'd3-sankey';
 import { area, curveBumpX } from 'd3-shape';
@@ -41,7 +42,7 @@ const withoutCycles = <N, E extends { readonly value: number }>(whole: Graph.Dir
             return [graph, next] as const;
         }),
     );
-    return Array.lastNonEmpty(Array.prepend([...opened].slice(1), whole));
+    return Iterable.reduce(opened, whole, (_previous, graph) => graph);
 };
 
 const relatedTo = <Row>(network: Graph.DirectedGraph<string, Band<Row>['part']>, indexes: ReadonlyMap<string, number>) =>
@@ -67,7 +68,7 @@ const bandOf = (stops: readonly Place[], width: number) => {
         const cubicBezier = (from: number, near: number, far: number, to: number, share: number) => (1 - share) ** 3 * from + 3 * (1 - share) ** 2 * share * near + 3 * (1 - share) * share ** 2 * far + share ** 3 * to;
         return Array.makeBy(steps, (index) => (index + 1) / steps).map((share) => [cubicBezier(x1, (x1 + x2) / 2, (x1 + x2) / 2, x2, share), cubicBezier(y1, y1, y2, y2, share)] as const);
     };
-    const middle = [...stops.slice(0, 1), ...Array.zip(stops, stops.slice(1)).flatMap(([from, to]) => between(from, to))];
+    const middle = [...stops.slice(0, 1), ...pairs(stops).flatMap(([from, to]) => between(from, to))];
     const outline = area<Place>()
         .x(([x]) => x)
         .y0(([, y]) => y + width / 2)
@@ -140,14 +141,15 @@ const flowDiagram = <Row extends object>(
     const network = withoutCycles(whole);
     const forward = new Set([...Graph.values(Graph.edges(network))].map(({ data }) => data));
     const returned = parts.filter((part) => !forward.has(part));
-    const totalsOf = (side: 'source' | 'target') =>
-        Record.map(
-            Array.groupBy(parts, (part) => part[side]),
-            (own) => Number.sumAll(own.map((part) => part.value)),
+    const connections = (side: 'source' | 'target') =>
+        rollup(
+            parts,
+            (links) => ({ total: sum(links, (link) => link.value), largest: greatest(links, (link: Band<Row>['part']) => link.value)?.key }),
+            (link) => link[side],
         );
-    const sent = totalsOf('source');
-    const arrived = totalsOf('target');
-    const nodes = keys.map((key) => ({ kind: 'node' as const, key, value: Number.max(sent[key] ?? 0, arrived[key] ?? 0) }));
+    const sent = connections('source');
+    const arrived = connections('target');
+    const nodes = keys.map((key) => ({ kind: 'node' as const, key, value: Number.max(sent.get(key)?.total ?? 0, arrived.get(key)?.total ?? 0) }));
     const related = relatedTo(network, indexes);
 
     return createMarkWithScaleValues<FlowPart<Row>, string, number, never, never>(({ markIndex }) => {
@@ -188,7 +190,7 @@ const flowDiagram = <Row extends object>(
                 const routes = onward.map((part) => {
                     const from = layers.get(part.source) ?? 0;
                     const to = layers.get(part.target) ?? 0;
-                    const skipped = Array.makeBy(Number.max(1, to - from - 1), (hop) => ({ key: `${part.key}@${from + hop + 1}`, layer: from + hop + 1 })).filter(({ layer }) => layer < to);
+                    const skipped = range(from + 1, to).map((layer) => ({ key: `${part.key}@${layer}`, layer }));
                     return { part, skipped, keys: [part.source, ...skipped.map(({ key }) => key), part.target] };
                 });
                 const passing = routes.flatMap(({ part, skipped }) => skipped.map(({ key, layer }) => ({ key, layer, fixedValue: part.value })));
@@ -221,7 +223,7 @@ const flowDiagram = <Row extends object>(
                 const pitch = (chart.width - left - right - nodeWidth) / (last || 1);
                 const flow = arranged(
                     [...own, ...passing.map(({ key, fixedValue }) => ({ key, fixedValue }))],
-                    routes.flatMap(({ part, keys: through }) => Array.zipWith(through, through.slice(1), (from, to) => ({ part, source: from, target: to }))),
+                    routes.flatMap(({ part, keys: through }) => pairs(through, (from, to) => ({ part, source: from, target: to }))),
                     ({ key }) => layerOf(key),
                     { left, right, bottom: reach },
                     padding,
@@ -235,41 +237,6 @@ const flowDiagram = <Row extends object>(
                 );
                 const stops = own.flatMap(({ key, fixedValue }) => Array.fromNullishOr(boxes.get(key)).map((box) => ({ key, fixedValue, ...box })));
                 const floor = chart.y + chart.height - reach;
-                const largest = (side: 'source' | 'target', key: string) =>
-                    Array.match(
-                        parts.filter((part) => part[side] === key),
-                        {
-                            onEmpty: () => undefined,
-                            onNonEmpty: (linked) =>
-                                Array.max(
-                                    linked,
-                                    Order.mapInput(Number.Order, (part: Band<Row>['part']) => part.value),
-                                ).key,
-                        },
-                    );
-                const stacked = (all: readonly { readonly key: string; readonly y: number }[], key: string) => {
-                    const sorted = Array.sortWith(all, ({ y }) => y, Number.Order);
-                    const index = sorted.findIndex((entry) => entry.key === key);
-                    return { ArrowUp: sorted[index - 1]?.key, ArrowDown: sorted[index + 1]?.key };
-                };
-                const horizontalSteps = (back: string | undefined, on: string | undefined) => (mirrored ? { ArrowLeft: on, ArrowRight: back } : { ArrowLeft: back, ArrowRight: on });
-                const heights = stops.map(({ key, layer, y0, y1 }) => ({ key, layer, y: (y0 + y1) / 2 }));
-                const stepsOf = (part: FlowPart<Row>): Record.ReadonlyRecord<string, string | undefined> =>
-                    part.kind === 'node'
-                        ? {
-                              ...horizontalSteps(largest('target', part.key), largest('source', part.key)),
-                              ...stacked(
-                                  heights.filter(({ layer }) => layer === boxes.get(part.key)?.layer),
-                                  part.key,
-                              ),
-                          }
-                        : {
-                              ...horizontalSteps(part.source, part.target),
-                              ...stacked(
-                                  bands.filter((band) => band.part.source === part.source).map((band) => ({ key: band.part.key, y: band.y })),
-                                  part.key,
-                              ),
-                          };
                 const forwards = mirrored ? -1 : 1;
 
                 const attached = (side: 'source' | 'target'): readonly Place[] =>
@@ -303,6 +270,15 @@ const flowDiagram = <Row extends object>(
                         return { part, x: middleOf([from, to]).x, y: floor + out, draw: (paint: string) => ({ kind: 'polyline' as const, ...loop, style: { fill: 'none', stroke: paint, strokeOpacity: fillOpacity, strokeWidth: width, lineCap: 'butt' as const } }) };
                     }),
                 ];
+
+                const vertical = (positions: readonly { readonly key: string; readonly y: number; readonly column: string | number }[]) =>
+                    new Map([...Map.groupBy(positions, ({ column }) => column).values()].flatMap((column) => Array.sortWith(column, ({ y }) => y, Number.Order).map(({ key }, index, sorted) => [key, { ArrowUp: sorted[index - 1]?.key, ArrowDown: sorted[index + 1]?.key }] as const)));
+                const neighbors = vertical([...stops.map(({ key, layer, y0, y1 }) => ({ key, column: layer, y: (y0 + y1) / 2 })), ...bands.map(({ part, y }) => ({ key: part.key, column: part.source, y }))]);
+                const stepsOf = (part: FlowPart<Row>) => {
+                    const [back, on] = part.kind === 'node' ? [arrived.get(part.key)?.largest, sent.get(part.key)?.largest] : [part.source, part.target];
+                    const adjacent = neighbors.get(part.key);
+                    return { ArrowLeft: mirrored ? on : back, ArrowRight: mirrored ? back : on, ArrowUp: adjacent?.ArrowUp, ArrowDown: adjacent?.ArrowDown };
+                };
 
                 const names = Object.values(Array.groupBy(stops, ({ layer }) => String(layer))).flatMap((column) => {
                     const [{ layer, x0, x1 }] = column;
@@ -347,7 +323,8 @@ const flowDiagram = <Row extends object>(
                         });
                         const owners = new Map(bars.map(({ point }) => [point.datum.key, point]));
                         const labels = names.map(({ key, label }): SceneNode => ({ ...label, key: `${id}:${key}:name`, ...Record.getSomes({ pointOwner: Option.fromUndefinedOr(owners.get(key)) }) }));
-                        return { points: [...links, ...bars].map(({ point }) => point), nodes: [{ kind: 'group', key: id, className: 'ts-chart__link ts-chart__rect ts-chart__text', ariaHidden: true, children: [...[...links, ...bars].map(({ node }) => node), ...labels] }] };
+                        const items = [...links, ...bars];
+                        return { points: items.map(({ point }) => point), nodes: [{ kind: 'group', key: id, className: 'ts-chart__link ts-chart__rect ts-chart__text', ariaHidden: true, children: [...items.map(({ node }) => node), ...labels] }] };
                     },
                 };
             },

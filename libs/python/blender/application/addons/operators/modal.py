@@ -106,7 +106,7 @@ class Press(msgspec.Struct, frozen=True, kw_only=True):
 
 
 @dataclass(slots=True, kw_only=True)
-class _Run[S, T: bpy.types.PropertyGroup]:
+class _Run[S]:
     initial: S
     state: S
     manager: bpy.types.WindowManager
@@ -167,7 +167,7 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
 
     def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Declarations:
         """Derive the operator class with its modal callbacks, ending live gestures before the class goes."""
-        runs: dict[bpy.types.Operator, _Run[S, T]] = {}
+        runs: dict[bpy.types.Operator, _Run[S]] = {}
         cursor, tick, progress = self.cursor or self.gesture.cursor, self.tick, self.progress
         tracks = self.gesture is not Gesture.TIMED
         actions = {"CANCEL", "APPLY", "SNAP", "SNAP_OFF"} if tracks else {"CANCEL"}
@@ -176,7 +176,7 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
         def bindings(context: bpy.types.Context) -> Iterator[tuple[str, bpy.types.KeyMapItem]]:
             return ((action, item) for item in active_items(context, "Standard Modal Map") if (action := str(item.propvalue)) in actions)
 
-        def hinted(run: _Run[S, T], layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
+        def hinted(run: _Run[S], layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
             if run.workspace == context.workspace:
                 shortcuts = {action: item for action, item in reversed(tuple(bindings(context))) if action != "SNAP_OFF"} if self.event is None else {}
                 precision = next(precision_keys(context), None) if self.gesture.flags else None
@@ -228,7 +228,7 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
 
             return guarded(operator, context, lambda: self.begin(body.call(operator, context), press.travel(event, snapped=False, precise=precise(context, event, pressed))).bind(attach))
 
-        def standard(run: _Run[S, T], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
+        def standard(run: _Run[S], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
             context = call.context
             previous, run.pressed = run.pressed, pressed_keys(run.pressed, event)
             action = next((name for name, item in bindings(context) if matches_event(item, event, previous)), None) if event.type not in motion else None
@@ -253,7 +253,7 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
 
             return self.preview(call, run.state, travel).map(presented)
 
-        def consumed(run: _Run[S, T], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
+        def consumed(run: _Run[S], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
             if self.event is None:
                 return standard(run, call, event)
 
@@ -265,12 +265,12 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
 
             return self.event(call, run.state, event).map(presented)
 
-        def advanced(run: _Run[S, T], call: Call[T], event: bpy.types.Event, state: S) -> Outcome["rna_enums.OperatorReturnItems"]:
+        def advanced(run: _Run[S], call: Call[T], event: bpy.types.Event, state: S) -> Outcome["rna_enums.OperatorReturnItems"]:
             run.state = state
             redraw_status(run.window)
             return consumed(run, call, event)
 
-        def handled(run: _Run[S, T], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
+        def handled(run: _Run[S], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
             if event.type != "TIMER":
                 return consumed(run, call, event)
             if tick is None or run.timer is None or (elapsed := run.timer.time_duration) == run.elapsed:
@@ -290,8 +290,9 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
                         return Ok(body.finished(operator, combined(result, ended(operator, Some(context))).map(lambda answer, _: answer)))
 
             run = runs.get(operator)
-            left = run is None or event.type == "WINDOW_DEACTIVATE" or not run.presented(context, cursor_region=self.use_cursor_region)
-            return (Ok("CANCELLED") if run is None or left else handled(run, body.call(operator, context), event)).bind(finished)
+            if run is None or event.type == "WINDOW_DEACTIVATE" or not run.presented(context, cursor_region=self.use_cursor_region):
+                return finished("CANCELLED")
+            return handled(run, body.call(operator, context), event).bind(finished)
 
         def modal(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Flags:
             return body.reported(operator, guarded(operator, context, stepped, operator, context, event))

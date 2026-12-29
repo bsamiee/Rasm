@@ -66,6 +66,7 @@ class SettingsFile:
             try:
                 folder = Folders.of(self._program, config=next((Path(token.value) for token in stated), None)).config
             except RuntimeError:
+                self._file = None
                 return
             self._file = config.Toml(folder / "config.toml")
         self._file(app, commands, arguments)

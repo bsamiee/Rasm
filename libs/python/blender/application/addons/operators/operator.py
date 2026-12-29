@@ -20,7 +20,7 @@ from rasm.addons.operators.jobs import JOBS
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.classes import native_class
 from rasm.addons.registration.declarations import Declarations, Keyed
-from rasm.addons.settings.definitions import is_stated, property_definitions, PropertyCallbacks, scoped_form
+from rasm.addons.settings.definitions import is_stated, property_definitions, PropertyCallbacks, scoped_fields
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.values import Value
@@ -186,36 +186,30 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
     def _in_steps(self) -> bool:
         return inspect.isgeneratorfunction(_unwrapped(self.run))
 
-    @property
-    def _primary(self) -> str | None:
-        """Setting a search popup edits and an enum button describes, the form's one enum while none is stated."""
-        enums = tuple(name for name, definition in property_definitions(self.form).items() if definition.function is bpy.props.EnumProperty) if self.form is not None else ()
-        return enums[0] if self.primary is None and len(enums) == 1 else self.primary
-
     @override
     def declarations(self, addon: Addon, /) -> Declarations:
         """Register the form's nested groups and the operator class, leaving the form as it was."""
         body, invoke, draw, check, describe = Body(definition=self, addon=addon), self.invoke, self.draw, self.check, self.describe
-        groups: tuple[type[bpy.types.PropertyGroup], ...] = ()
         annotations: dict[str, bpy.props._PropertyDeferred] = {}
         if self.form is not None:
-            scoped, derived = scoped_form(addon, self.form, self.callbacks if is_stated(self.callbacks) else self.callbacks(addon), scope=f"op_{self.key}")
-            groups, annotations = scoped[:-1], property_definitions(derived)
+            annotations = scoped_fields(addon, self.form, self.callbacks if is_stated(self.callbacks) else self.callbacks(addon), scope=f"op_{self.key}")
 
+        enums = tuple(name for name, definition in annotations.items() if definition.function is bpy.props.EnumProperty)
+        in_steps = self._in_steps
         base = self.native(
             bpy.types.Operator,
             addon,
             asks=invoke is not None and invoke.asks,
-            in_steps=self._in_steps,
+            in_steps=in_steps,
             __annotations__=annotations,
             execute=body.execute,
-            bl_property=self._primary,
+            bl_property=enums[0] if self.primary is None and len(enums) == 1 else self.primary,
             draw=None if draw is None else body.drawing(draw),
             check=None if check is None else lambda operator, context: check(body.call(operator, context)),
             description=None if describe is None else classmethod(lambda _cls, context, properties: describe(Call(addon=addon, context=context, properties=properties))),
             invoke=None if self.seed is None else body.invoking(lambda operator, context, _event: Ok(body.execute(operator, context))),
         )
-        return (*groups, *((JOBS,) if self._in_steps else ()), *(invoke.classed(body, base) if invoke is not None else (base,)))
+        return (*((JOBS,) if in_steps else ()), *(invoke.classed(body, base) if invoke is not None else (base,)))
 
 
 class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):

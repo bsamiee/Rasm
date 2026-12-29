@@ -1,6 +1,6 @@
 import { chromium, type Page } from '@playwright/test';
 import { UnpackedExtension } from '@rasm/web-extension/unpacked.node';
-import { Effect, Predicate, Record, Scope } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Scope } from 'effect';
 import { test } from '#/playwright/test';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,7 +58,7 @@ const ChromeExtension = {
                         headless,
                         args: [...args, ...(launchOptions.args ?? []), ...(deviceScaleFactor === undefined ? [] : [`--force-device-scale-factor=${deviceScaleFactor}`])],
                     });
-                    await use(Effect.runSync(Effect.fromNullishOr(context.browser())));
+                    await use(Option.getOrThrow(Option.fromNullOr(context.browser())));
                 },
                 { scope: 'worker' },
             ],
@@ -75,7 +75,7 @@ const ChromeExtension = {
                 await session.detach();
             },
             context: async ({ browser, closeTabs }, use) => {
-                const context = Effect.runSync(Effect.fromNullishOr(browser.contexts().at(0)));
+                const context = Array.getUnsafe(browser.contexts(), 0);
                 await use(context);
                 await closeTabs();
                 await context.unrouteAll({ behavior: 'ignoreErrors' });

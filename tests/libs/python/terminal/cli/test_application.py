@@ -74,7 +74,8 @@ def ran(app: App, tmp_path: Path) -> _Run:
 @pytest.fixture
 def logged(tmp_path: Path) -> Callable[[], list[_Line]]:
     """Reads the log of the program the test ran."""
-    return lambda: msgspec.json.Decoder(_Line).decode_lines((tmp_path / "out" / "log" / "probe.log").read_bytes())
+    decode = msgspec.json.Decoder(_Line).decode_lines
+    return lambda: decode((tmp_path / "out" / "log" / "probe.log").read_bytes())
 
 
 @pytest.fixture
@@ -85,7 +86,8 @@ def script(tmp_path: Path) -> Iterator[_Script]:
         def start(body: str, *tokens: str, stdout: int = subprocess.PIPE) -> subprocess.Popen[bytes]:
             path = tmp_path / "probe.py"
             path.write_text(f"from rasm.cli.application import application\napp = application(__name__)\n{dedent(body)}\napp.meta()\n", encoding="utf-8")
-            program = started.enter_context(subprocess.Popen((sys.executable, str(path), *tokens, "--output-dir", str(tmp_path / "out")), stdout=stdout, stderr=subprocess.PIPE))
+            command = (sys.executable, str(path), *tokens, "--output-dir", str(tmp_path / "out"), "--config-dir", str(tmp_path))
+            program = started.enter_context(subprocess.Popen(command, stdout=stdout, stderr=subprocess.PIPE))
             started.callback(program.kill)
             return program
 
@@ -250,7 +252,8 @@ def test_a_reader_that_leaves_ends_the_command_quietly(script: _Script, logged: 
     assert program.stdout.readline() == b"0\n"
     program.stdout.close()
     assert (program.stderr.read(), program.wait()) == (b"", 141)
-    assert (logged()[-1].attributes["status"], logged()[-1].attributes["stopped_by"]) == (141, "BrokenPipeError")
+    ended = logged()[-1]
+    assert (ended.attributes["status"], ended.attributes["stopped_by"]) == (141, "BrokenPipeError")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no pipe a program can share without blocking")

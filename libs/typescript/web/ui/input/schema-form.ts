@@ -72,7 +72,7 @@ interface Form<Fields extends Schema.Struct.Fields, Msg> {
     readonly fields: FormFields<Fields, Msg>;
     readonly status: typeof UnsavedChangesGuard.Status.Type;
     readonly isEdited: boolean;
-    readonly issues: readonly { readonly path: Path; readonly label: string | undefined; readonly message: string }[];
+    readonly issues: readonly ((typeof Issues.Type)[number] & { readonly label: string | undefined })[];
     readonly focus: (path: readonly PropertyKey[]) => Msg;
     readonly submit: FormAction<Msg>;
     readonly reset: FormAction<Msg>;
@@ -113,7 +113,7 @@ const FormRef = Html.ref('SchemaForm', 'form');
 
 const toItems = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
-const toRecord = (value: unknown): Record.ReadonlyRecord<string, unknown> => (Predicate.isReadonlyObject(value) ? { ...value } : {});
+const toRecord = (value: unknown): Record.ReadonlyRecord<string, unknown> => (Predicate.isReadonlyObject(value) ? value : {});
 
 const isSame = (a: unknown, b: unknown): boolean => (a instanceof Blob || b instanceof Blob ? a === b : Equal.equals(a, b));
 
@@ -297,7 +297,7 @@ const FormEvents = UiSchema.TaggedEnum({ Submitted: { value: Schema.Unknown, ski
 
 const FormMessage = UiSchema.TaggedEnum({
     Edited: { edit: Edit },
-    Requested: { request: Schema.Literals(['save', 'discard']) },
+    Requested: { request: UnsavedChangesGuard.Request },
     Received: { value: Values },
     Restored: { draft: Draft },
     Accepted: {},
@@ -319,8 +319,7 @@ const SchemaForm = {
         const { fields: codecs }: { readonly fields: Codecs } = schema;
         const fieldDefinitions: RecordFields = RecordFields({ fields: codecs });
         const names = Struct.keys(fieldDefinitions);
-        const decodeValue = Schema.decodeUnknownResult(Schema.toType(schema), { errors: 'all' });
-        const decode = Function.memoize((value: object) => decodeValue(value));
+        const decode = Function.memoize(Schema.decodeUnknownResult(Schema.toType(schema), { errors: 'all' }));
         const normalizeValue = (value: object) => toRecord(Result.getOrElse(decode(value), () => value));
         const getErrors = (value: object, locale?: Intl.Locale) => Result.match(decode(value), { onSuccess: () => [], onFailure: ({ issue }) => formatIssue(locale)(issue) });
         const findChangedNames = (a: unknown, b: unknown) => names.filter((name) => !isSame(toRecord(a)[name], toRecord(b)[name]));
@@ -334,9 +333,9 @@ const SchemaForm = {
                 Match.orElse(() => 'saved'),
             );
 
-        function typeFields(fields: Record.ReadonlyRecord<string, InputField<unknown, FormMessage>>): FormFields<Fields, FormMessage>;
-        function typeFields(fields: unknown): unknown {
-            return fields;
+        function describeFields(context: FieldContext<FormMessage>): FormFields<Fields, FormMessage> & Record.ReadonlyRecord<string, DraftField<unknown, FormMessage>>;
+        function describeFields(context: FieldContext<FormMessage>): unknown {
+            return Record.map(fieldDefinitions, (definition, name) => describeField(context, definition, context.draft.value[name], [name]));
         }
 
         const FormComponent = Html.component({ name: 'SchemaForm', props: FormProps, model: FormModel, message: FormMessage, events: FormEvents, reads: Localized.reads }).make({
@@ -422,10 +421,10 @@ const SchemaForm = {
                 const status = getStatus(model);
                 const issues = [...listIssues(draft), ...(draft.isSubmitted ? errors : errors.filter(({ path }) => HashSet.has(draft.revealed, identify(draft, path))))];
                 const context: FieldContext<FormMessage> = { send: (edit) => FormMessage.Edited({ edit }), draft, locale, issues, warnings: warnings?.(draft.value) ?? [], isBusy: ([head]) => sent !== null && pending.includes(String(head)) && h.props.commit === 'submit' };
-                const fields = Record.map(fieldDefinitions, (definition, name) => describeField(context, definition, draft.value[name], [name]));
+                const fields = describeFields(context);
                 const { title = '', fields: stepFields = [], optional = false } = plan[step] ?? {};
                 const form: Form<Fields, FormMessage> = {
-                    fields: typeFields(fields),
+                    fields,
                     status,
                     isEdited: status !== 'saved',
                     issues: issues.map((issue) => ({ ...issue, label: fieldDefinitions[String(issue.path[0])]?.title })),

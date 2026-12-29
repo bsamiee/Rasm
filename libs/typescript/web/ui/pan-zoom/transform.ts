@@ -8,20 +8,15 @@ import { Effect, Number, Option, Schema } from 'effect';
 
 type Size = typeof Box.Size.Type;
 
-interface Range {
-    readonly minimum: number;
-    readonly maximum: number;
-}
-
-const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
+type Range = Required<typeof RubberBand.Limits.Type>;
 
 class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: unique symbol }>('PanZoomTransform')({
     center: Point.pipe(Schema.withConstructorDefault(Effect.succeed(Point.zero))),
-    scale: Positive.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
+    scale: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.withConstructorDefault(Effect.succeed(1))),
     angle: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     isFitted: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
 }) {
-    static readonly fromAnchor = (point: Point, offset: Point, { scale, angle }: { readonly scale: number; readonly angle: number }): PanZoomTransform => PanZoomTransform.make({ center: Point.subtract(point, rotate(offset, -angle, 1 / scale)), scale, angle: normalizeAngle(angle) });
+    static readonly fromAnchor = (point: Point, offset: Point, { scale, angle }: Pick<PanZoomTransform, 'scale' | 'angle'>): PanZoomTransform => PanZoomTransform.make({ center: Point.subtract(point, rotate(offset, -angle, 1 / scale)), scale, angle: normalizeAngle(angle) });
 
     static readonly fit = (content: Box, viewport: Size, { angle = 0, margin = 0, maximum = 1 }: { readonly angle?: number | undefined; readonly margin?: number | undefined; readonly maximum?: number | undefined } = {}): PanZoomTransform => {
         const { width, height } = content.transform(Transform.rotate(angle));
@@ -108,11 +103,7 @@ const EDGE = { minimum: 0, maximum: 0 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rotate = ({ x, y }: Point, angle: number, scale: number): Point => {
-    const cosine = scale * Math.cos(angle);
-    const sine = scale * Math.sin(angle);
-    return Point.of(cosine * x - sine * y, sine * x + cosine * y);
-};
+const rotate = (point: Point, angle: number, scale: number): Point => Point.scale(Transform.rotate(angle).apply(point), scale);
 
 const normalizeAngle = (angle: number): number => angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI));
 

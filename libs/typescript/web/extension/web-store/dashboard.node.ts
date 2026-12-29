@@ -8,11 +8,12 @@ import { WebStoreItem } from '#/web-store/item';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ITEM_PATH = '/webstore/devconsole/:publisher/:item([a-p]{32}){/*}?';
-const HOME_PATTERN = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/*}?' });
+const PUBLISHER_PATH = `${new URL(WebStoreClient.dashboardUrl).pathname}/:publisher`;
+const ITEM_PATTERN = new URLPattern({ pathname: `${PUBLISHER_PATH}/:item([a-p]{32}){/*}?` });
+const HOME_PATTERN = new URLPattern({ pathname: `${PUBLISHER_PATH}{/*}?` });
 const MODAL_SELECTOR = '[aria-modal=true]';
 const SAVE_DRAFT = 'Save draft';
-const IMAGES = { 'Store icon': { dropTarget: 'Store icon', isMultiple: false }, Screenshot: { dropTarget: 'Global screenshots', isMultiple: true }, 'Small promo tile': { dropTarget: 'Small promo tile', isMultiple: false }, 'Marquee promo tile': { dropTarget: 'Marquee promo tile', isMultiple: false } } as const;
+const IMAGES = ['Store icon', 'Screenshot', 'Small promo tile', 'Marquee promo tile'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,9 +29,9 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
 
     create(archive: string) {
         const { page } = this;
-        const item = page.find(([{ url }]) => Option.flatMapNullishOr(Option.fromNullishOr(url), (address) => new URLPattern({ pathname: ITEM_PATH }).exec(address)?.pathname.groups['item']), 'an item page');
+        const item = page.find(([{ url }]) => Option.flatMapNullishOr(Option.fromNullishOr(url), (address) => ITEM_PATTERN.exec(address)?.pathname.groups['item']), 'an item page');
         return page.click('button', 'Add a new item', { _tag: 'Attached', value: MODAL_SELECTOR }).pipe(
-            Effect.andThen(Effect.exit(page.upload((name) => name === 'Select file', archive, { _tag: 'Located', value: ITEM_PATH }))),
+            Effect.andThen(Effect.exit(page.upload((name) => name === 'Select file', archive, { _tag: 'Located', value: ITEM_PATTERN.pathname }))),
             Effect.flatMap((uploadExit) => Effect.catch(item, (error) => Effect.andThen(uploadExit, Effect.fail(error)))),
         );
     }
@@ -115,10 +116,12 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
     #images(controls: readonly AccessibilityNode[], images: readonly string[]) {
         const { page } = this;
         return Effect.forEach(
-            Record.toEntries(IMAGES),
-            Effect.fnUntraced(function* ([group, { dropTarget, isMultiple }]) {
+            IMAGES,
+            Effect.fnUntraced(function* (group) {
                 const fs = yield* FileSystem.FileSystem;
                 const key = String.kebabCase(group);
+                const isMultiple = group === 'Screenshot';
+                const dropTarget = isMultiple ? 'Global screenshots' : group;
                 const alt = (index: number) => (isMultiple ? `${group} ${index + 1}` : group);
                 const files = images.filter((file) => {
                     const { name, ext } = parse(file);

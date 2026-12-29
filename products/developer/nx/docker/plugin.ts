@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Equal, Option, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, Option, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,9 +14,10 @@ const plugin = Plugin({
     glob: '**/{package.json,Dockerfile,Containerfile}',
     options: Schema.Struct({ clients: Schema.NonEmptyString.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['testcontainers', '@testcontainers/*', '@pulumi/docker']))) }),
     nodes: (_missed, context) => {
-        const dockerfiles = Array.groupBy(context.configFiles.filter((file) => posix.basename(file) !== 'package.json').toSorted(), (file) => NxWorkspace.normalizeRoot(posix.dirname(file)));
+        const rootOf = (file: string) => NxWorkspace.normalizeRoot(posix.dirname(file));
+        const dockerfiles = Array.groupBy(context.configFiles.filter((file) => posix.basename(file) !== 'package.json').toSorted(), rootOf);
         return (file) => {
-            const root = NxWorkspace.normalizeRoot(posix.dirname(file));
+            const root = rootOf(file);
             const manifest = posix.join(root, 'package.json');
             const folderDockerfiles = dockerfiles[root] ?? [];
             const pinned = Option.exists(context.readJson(manifest, Images), ({ nx }) => !Equal.equals(nx.metadata.docker.images, {}));
@@ -27,8 +28,8 @@ const plugin = Plugin({
                 description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
                 help: 'regctl tag ls --help',
             });
-            const project = { ...(isClient && { metadata: { channels: ['containers'] as const } }), ...(file === (pinned ? manifest : folderDockerfiles[0]) && { targets: [upgrade] }) };
-            return context.isProject(root) && Struct.keys(project).length > 0 ? { projects: { [root]: project } } : {};
+            const ownsUpgrade = file === (pinned ? manifest : folderDockerfiles[0]);
+            return (isClient || ownsUpgrade) && context.isProject(root) ? { projects: { [root]: { ...(isClient && { metadata: { channels: ['containers'] as const } }), ...(ownsUpgrade && { targets: [upgrade] }) } } } : {};
         };
     },
 });

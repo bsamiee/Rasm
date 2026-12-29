@@ -1,4 +1,4 @@
-import { Array, type Config, Context, DateTime, Effect, Function, Layer, Option, Predicate, type Redacted, Schedule, Schema, SchemaTransformation, Stream, Struct } from 'effect';
+import { Array, type Config, Context, DateTime, Effect, Function, Layer, Predicate, type Redacted, Schedule, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { ExtensionError } from '#/errors';
 import { ExtensionManifest } from '#/manifest';
@@ -51,7 +51,7 @@ class WebStoreClient extends Context.Service<WebStoreClient>()('@rasm/web-extens
         const change = (itemId: string, operation: string, body?: object) => client.post(`/${pathOf(itemId, operation)}`, body && { body: HttpBody.jsonUnsafe(body) });
         const pages = <A, I, R>(itemId: string, operation: string, key: string, row: Schema.Codec<A, I, R>, urlParams: readonly (readonly [string, string | number | undefined])[]) => {
             const page = Schema.Struct({ nextPageToken: Schema.OptionFromOptionalKey(Schema.String), rows: withDefault(Schema.Array(row), []) }).pipe(Schema.encodeKeys({ rows: key }));
-            return Stream.paginate(Option.none<string>(), (pageToken) => Effect.map(read(itemId, operation, page, [...urlParams, ['pageToken', Option.getOrUndefined(pageToken)]]), ({ rows, nextPageToken }) => [rows, Option.map(nextPageToken, Option.some)] as const));
+            return Stream.paginate(undefined, (pageToken: string | undefined) => Effect.map(read(itemId, operation, page, [...urlParams, ['pageToken', pageToken]]), ({ rows, nextPageToken }) => [rows, nextPageToken] as const));
         };
         const status = (itemId: string) => read(itemId, ':fetchStatus', Status);
         return {

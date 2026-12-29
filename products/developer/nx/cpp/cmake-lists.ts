@@ -19,6 +19,8 @@ type Unit = { readonly file: string; readonly scope: Scope; readonly commands: C
 
 class CMakeLists extends Data.Class<{ readonly text: string; readonly file: string }> {
     static readonly filename = 'CMakeLists.txt';
+    static readonly presetsFile = 'CMakePresets.json';
+    static readonly projectName = (commands: CMakeLists['commands']) => commands.find(({ name, definition }) => name === 'project' && definition === undefined)?.words[0]?.value;
 
     get commands() {
         const tokens = this.text.matchAll(TOKEN).filter(([token]) => !token.startsWith('#') && token.trim().length > 0);
@@ -91,7 +93,7 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
         const modulePath = pathsOf('CMAKE_MODULE_PATH');
         const follow = (file: string, outer: Scope): readonly (Unit & { readonly member: boolean })[] => {
             const commands = outer.active.includes(file) ? undefined : read(file);
-            const name = file === posix.join(outer.folder, CMakeLists.filename) ? commands?.find((call) => call.name === 'project' && call.definition === undefined)?.words[0]?.value : undefined;
+            const name = file === posix.join(outer.folder, CMakeLists.filename) && commands !== undefined ? CMakeLists.projectName(commands) : undefined;
             const scope = { ...outer, ...(name !== undefined && { project: name.includes('$') ? posix.basename(outer.folder) : name, source: outer.folder }), active: [...outer.active, file] };
             const local = expand(posix.dirname(file), scope);
             const traverse: Record.ReadonlyRecord<string, (words: readonly string[], inside: Scope) => ReturnType<typeof follow>> = {

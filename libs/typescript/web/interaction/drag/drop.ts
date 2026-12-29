@@ -1,4 +1,4 @@
-import { detectPlatform } from '@tanstack/hotkeys';
+import { detectPlatform, type ParsedModifiers } from '@tanstack/hotkeys';
 import { Array, Data, Duration, Effect, Equal, FiberHandle, Function, HashSet, MutableRef, Number, Option, Order, Queue, Record, Schema, Stream, Struct } from 'effect';
 import { Mount, Renderer, UiSchema } from 'effect/ui';
 import { ancestors } from '#/ancestors';
@@ -8,6 +8,8 @@ import { ExternalDrop } from '#/drag/external';
 import { DragImage } from '#/drag/image';
 import { DragPlacement } from '#/drag/placement';
 import { readFinalLayout } from '#/final-layout';
+import { arrowDirection } from '#/keyboard/arrow-direction';
+import type { Point } from '#/point';
 import { Move } from '#/pointer/move';
 import { scrollContainers } from '#/scroll/containers';
 import { EdgeScroll } from '#/scroll/edge';
@@ -25,14 +27,13 @@ const placeAttribute = 'data-drag-drop-place';
 
 const controls = `[${item}] :is(button, a[href], input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"])):not([${handle}], [${item}])`;
 
-const arrows: Record.ReadonlyRecord<string, { readonly inline: number; readonly block: number }> = { ArrowUp: { inline: 0, block: -1 }, ArrowDown: { inline: 0, block: 1 }, ArrowLeft: { inline: -1, block: 0 }, ArrowRight: { inline: 1, block: 0 } };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Args = Schema.Struct({
     ...DragPlacement.Board.fields,
     hold: Schema.optional(Schema.Duration),
     rest: Schema.optional(Schema.Duration),
+    largeStep: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
     pending: Schema.optional(Schema.HashSet(Schema.String)),
     scroll: Schema.optional(EdgeScroll.Options),
     ...Struct.pick(ExternalDrop.Args.fields, ['directories', 'multiple']),
@@ -51,23 +52,17 @@ const Event = UiSchema.TaggedEnum({
 
 const PlaceJson = Schema.fromJsonString(DragPlacement.Place);
 
+const readPlace = Schema.decodeOption(PlaceJson);
+
+const writePlace = Schema.encodeSync(PlaceJson);
+
 type Payload = typeof DragPlacement.Payload.Type;
 
 type Place = typeof DragPlacement.Place.Type;
 
 type Operation = typeof DragPlacement.Operation.Type;
 
-interface Point {
-    readonly x: number;
-    readonly y: number;
-}
-
-interface Modifiers {
-    readonly alt: boolean;
-    readonly ctrl: boolean;
-    readonly meta: boolean;
-    readonly shift: boolean;
-}
+type Modifiers = Omit<ParsedModifiers, 'modifiers'>;
 
 interface Host {
     readonly node: HTMLElement;
@@ -131,7 +126,7 @@ const getRules = Function.memoize(DragPlacement.of);
 
 const getCarriedIds = Function.memoize(({ ids }: Payload): ReadonlySet<string> => new Set(ids));
 
-const readModifiers = ({ altKey, ctrlKey, metaKey, shiftKey }: { readonly altKey: boolean; readonly ctrlKey: boolean; readonly metaKey: boolean; readonly shiftKey: boolean }): Modifiers => ({ alt: altKey, ctrl: ctrlKey, meta: metaKey, shift: shiftKey });
+const readModifiers = ({ altKey, ctrlKey, metaKey, shiftKey }: KeyboardEvent | DragEvent): Modifiers => ({ alt: altKey, ctrl: ctrlKey, meta: metaKey, shift: shiftKey });
 
 const chooseOperation = (source: Host, payload: Payload, { alt, ctrl, meta, shift }: Modifiers): Operation => {
     const offered = getRules(source.args()).operations(payload);
@@ -556,7 +551,7 @@ const createCellFinder = (source: Host, host: Host, payload: Payload, place: Pla
     return { element, rows, findCell };
 };
 
-const findPositionBeside = (source: Host, payload: Payload, operation: Operation, from: Position, axis: 'inline' | 'block', sign: 1 | -1): Option.Option<Position> => {
+const findPositionBeside = (source: Host, payload: Payload, operation: Operation, from: Position, axis: typeof Box.Axis.Type, sign: 1 | -1): Option.Option<Position> => {
     const measure = (element: Element | undefined) => (element ?? source.node).getBoundingClientRect();
     const { element, findCell } = createCellFinder(source, from.host, payload, from.place);
     const cell = measure(findCell(from.place));
@@ -599,20 +594,20 @@ const findPositionBeside = (source: Host, payload: Payload, operation: Operation
 const findArrowPosition = (source: Host, payload: Payload, operation: Operation, from: Position, { key, shiftKey }: KeyboardEvent): Option.Option<Position> => {
     const { host, place } = from;
     const rules = getRules(host.args());
-    const { inline, block } = arrows[key] ?? { inline: 0, block: 0 };
+    const { x, y } = arrowDirection[key] ?? { x: 0, y: 0 };
     const { element, rows, findCell } = createCellFinder(source, host, payload, place);
     const sign = getComputedStyle(element ?? host.node).direction === 'rtl' ? -1 : 1;
     const line = element === undefined ? undefined : readLine(element, rows[0]);
     const cell = findCell(place);
     const index = cell === undefined ? -1 : rows.indexOf(cell);
     const isBeside = [rows[index - 1], rows[index + 1]].some((row) => row !== undefined && cell !== undefined && Box.isSameRow(row.getBoundingClientRect(), cell.getBoundingClientRect()));
-    const direction = (isBeside || line?.axis === 'inline' ? inline * sign : block) * (line?.isReversed === true ? -1 : 1);
+    const direction = (isBeside || line?.axis === 'inline' ? x * sign : y) * (line?.isReversed === true ? -1 : 1);
     const toPosition = (next: Place): Option.Option<Position> => (Equal.equals(next, place) ? Option.none() : Option.some({ host, place: next }));
     const step = (to: Parameters<typeof rules.step>[2]) => toPosition(rules.step(payload, place, to, operation));
-    const nested = inline === 0 ? Option.none() : step(inline * sign > 0 ? 'indent' : 'outdent');
+    const nested = x === 0 ? Option.none() : step(x * sign > 0 ? 'indent' : 'outdent');
     const ordered = direction === 0 ? Option.none() : step(direction > 0 ? 'next' : 'previous');
-    const count = shiftKey ? 5 : 1;
-    return DragPlacement.Place.guards.At(place) ? toPosition(rules.moveBy(place, { x: inline * count, y: block * count })) : Option.firstSomeOf([nested, ordered]).pipe(Option.orElse(() => findPositionBeside(source, payload, operation, from, inline === 0 ? 'block' : 'inline', inline + block > 0 ? 1 : -1)));
+    const count = shiftKey ? (source.args().largeStep ?? 5) : 1;
+    return DragPlacement.Place.guards.At(place) ? toPosition(rules.moveBy(place, { x: x * count, y: y * count })) : Option.firstSomeOf([nested, ordered]).pipe(Option.orElse(() => findPositionBeside(source, payload, operation, from, x === 0 ? 'block' : 'inline', x + y > 0 ? 1 : -1)));
 };
 
 const findKeyPosition = (source: Host, { payload, target }: Lifted, event: KeyboardEvent): Option.Option<Position> => {
@@ -628,14 +623,13 @@ const findKeyPosition = (source: Host, { payload, target }: Lifted, event: Keybo
         return next === undefined ? from : { host: next.host, place: next.places[0] };
     };
     const moveByArrow = (from: Position) => Option.getOrElse(findArrowPosition(source, payload, operation, from, event), () => from);
-    const moves: Record.ReadonlyRecord<string, (from: Position) => Position> = { ...Record.map(arrows, () => moveByArrow), Home: moveToEnd('first'), End: moveToEnd('last'), Tab: moveByZone(event.shiftKey ? -1 : 1) };
+    const moves: Record.ReadonlyRecord<string, (from: Position) => Position> = { ...Struct.Record(Record.keys(arrowDirection), moveByArrow), Home: moveToEnd('first'), End: moveToEnd('last'), Tab: moveByZone(event.shiftKey ? -1 : 1) };
     return Option.flatMap(Record.get(moves, event.key), (move) => Option.map(start, move));
 };
 
 const trackKeyboard = (host: Host, changes: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
     const { node } = host;
     const page = getPage(node);
-    const readPlace = Schema.decodeOption(PlaceJson);
     const findButton = (event: globalThis.Event) => {
         const pressed = event.composedPath().find((element) => element instanceof Element);
         const button = pressed?.closest(`[${handle}], [${placeAttribute}]`) ?? undefined;
@@ -932,7 +926,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
         }),
     ).pipe(Stream.map((take) => take()));
 
-const DragDrop = Object.assign(Mount.makeStream('DragDrop', { args: Args }, stream), { Args, Event, stream, item, handle, zone, ...Struct.pick(DragImage, ['image', 'preview']), place: (place: Place) => ({ [placeAttribute]: Schema.encodeSync(PlaceJson)(place) }) });
+const DragDrop = Object.assign(Mount.makeStream('DragDrop', { args: Args }, stream), { Args, Event, stream, item, handle, zone, ...Struct.pick(DragImage, ['image', 'preview']), place: (place: Place) => ({ [placeAttribute]: writePlace(place) }) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

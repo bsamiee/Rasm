@@ -21,10 +21,10 @@ from rasm.textures.materials.listing import SHIPPED
 # --- [VALUES] ---------------------------------------------------------------------------
 
 EVERY: Final = 0xFFFF_FFFF
-SITE: Final = numpy.dtype([("body", "u4"), ("triangle", "u4"), ("weights", "f4", 2), ("coverage", "f4")])
-EDGE: Final = numpy.dtype([("ends", "u4", 2), ("faces", "u4", 2)])
-CONTINUATION: Final = numpy.dtype([("column", "u4"), ("row", "u4"), ("texel", "f4", 2), ("right", "f4", 2), ("down", "f4", 2)])
-WINDOW: Final = numpy.dtype([("x", "u4"), ("y", "u4"), ("width", "u4"), ("height", "u4")])
+SITE: Final = numpy.rec.format_parser("u4,u4,2f4,f4", "body,triangle,weights,coverage", None).dtype
+EDGE: Final = numpy.rec.format_parser("2u4,2u4", "ends,faces", None).dtype
+CONTINUATION: Final = numpy.rec.format_parser("u4,u4,2f4,2f4,2f4", "column,row,texel,right,down", None).dtype
+WINDOW: Final = numpy.rec.format_parser("u4,u4,u4,u4", "x,y,width,height", None).dtype
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -171,12 +171,12 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
             Sites, and charts whose number holds the top bit where the picture lies mirrored over the shape, seen from outside, which a mirrored placement turns over.
             A texel past a border has the site the surface goes on at and the number of the chart it lies past, with a coverage of -1 where no chart covers any of it.
         """
-        sites, charts = _records(self.shape, SITE), numpy.empty(self.shape, numpy.uint32)
+        sites, charts = numpy.empty(self.shape, SITE), numpy.empty(self.shape, numpy.uint32)
         return self._read((sites, charts), progress, sites=sites, charts=charts)
 
     def position_sites(self, *, space: Space = Space.SCENE, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.void], NDArray[numpy.uint32]]]:
         """Places them as `positions` does and reads what `sites` does, in one pass."""
-        places, sites, charts = numpy.empty((*self.shape, 4), numpy.float32), _records(self.shape, SITE), numpy.empty(self.shape, numpy.uint32)
+        places, sites, charts = numpy.empty((*self.shape, 4), numpy.float32), numpy.empty(self.shape, SITE), numpy.empty(self.shape, numpy.uint32)
         return self._read((places, sites, charts), progress, space=space, sites=sites, charts=charts, positions=places)
 
     def positions(self, *, space: Space = Space.SCENE, progress: Progress | None = None) -> Outcome[NDArray[numpy.float32]]:
@@ -235,7 +235,7 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
         Returns:
             Meters, and the `SITE` the shortest way out ends at, body `EVERY` where none was found.
         """
-        depths, ends = numpy.empty(self.shape, numpy.float32), _records(self.shape, SITE)
+        depths, ends = numpy.empty(self.shape, numpy.float32), numpy.empty(self.shape, SITE)
         return self._measured("mesh_thickness_measure", (depths, ends), progress, thickness={"spread": spread, "reach": reach, "error": error}, depths=depths, ends=ends)
 
     def water(self, drainage: "MeshDrainage", /, *, error: float = 0.005, progress: Progress | None = None) -> Outcome[Water]:
@@ -295,9 +295,9 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
             Rows, their texels outside the raster on another tile, and a bit for each of the 8 neighbors that the texel there leads back to.
         """
         rectangle, (height, width) = self._window(window)
-        rows, mutual, count = _records(height * width, CONTINUATION), numpy.empty(height * width, numpy.uint32), ctypes.c_size_t()
-        read = self._measured("mesh_atlas_continue", count, progress, window=rectangle, continuations=rows, mutual=mutual, capacity=len(rows), count=count)
-        return read.map(lambda found: (rows[: found.value].copy(), mutual[: found.value].copy()))
+        rows, mutual = numpy.empty(height * width, CONTINUATION), numpy.empty(height * width, numpy.uint32)
+        read = self._measured("mesh_atlas_continue", progress, window=rectangle, continuations=rows, mutual=mutual, capacity=len(rows))
+        return read.map(lambda size: (rows[:size].copy(), mutual[:size].copy()))
 
     # --- [CHANGES]
 
@@ -313,14 +313,15 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
 
     def _changes(self, function: str, progress: Progress | None, /, **given: object) -> Outcome[NDArray[numpy.void]]:
         def read(capacity: int, /) -> Outcome[NDArray[numpy.void]]:
-            windows, count = _records(capacity, WINDOW), ctypes.c_size_t()
-            found = self._measured(function, count, progress, **given, windows=windows, capacity=capacity, count=count)
-            return found.bind(lambda size: read(size.value) if size.value > capacity else Ok(windows[: size.value].copy()))
+            windows = numpy.empty(capacity, WINDOW)
+            found = self._measured(function, progress, **given, windows=windows, capacity=capacity)
+            return found.bind(lambda size: read(size) if size > capacity else Ok(windows[:size].copy()))
 
         return read(max(self.shape))
 
-    def _measured[T](self, function: str, made: T, progress: Progress | None, /, **given: object) -> Outcome[T]:
-        return self.library.call(function, "atlas", self.native, **(progress or Progress()).members, **given).map(lambda _: made)
+    def _measured(self, function: str, progress: Progress | None, /, **given: object) -> Outcome[int]:
+        count = ctypes.c_size_t()
+        return self.library.call(function, "atlas", self.native, count=count, **(progress or Progress()).members, **given).map(lambda _: count.value)
 
     def _window(self, window: tuple[int, int, int, int] | None, /) -> tuple[Mapping[str, int], tuple[int, int]]:
         rows, columns = self.shape
@@ -344,7 +345,7 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False):
         """
 
         def prepared(native: NativeLibrary[None], /) -> Outcome[tuple[Self, ...]]:
-            handles, refused = (ctypes.POINTER(native.records.types.structure("mesh_shape")) * len(bodies))(), ctypes.c_size_t(len(bodies))
+            handles, refused = (ctypes.POINTER(native.records.structure("mesh_shape")) * len(bodies))(), ctypes.c_size_t(len(bodies))
             rows = {"bodies": tuple(map(_body, bodies)), "count": len(bodies)}
             made = native.call("mesh_shapes_create", "meshes", **rows, **(progress or Progress()).members, refused=refused, shapes=handles)
             shapes = made.map(lambda _: tuple(cls(native, native.own("mesh_shape", handle), body.triangles.size // 3) for handle, body in zip(handles, bodies, strict=True)))
@@ -358,9 +359,9 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False):
         Returns:
             Edges, whose ends are the first vertices of those that share a place and whose second face is `EVERY` on a free border, and three edges a triangle.
         """
-        edges, sides, count = ctypes.POINTER(self.library.records.types.structure("mesh_edge"))(), ctypes.POINTER(ctypes.c_uint32)(), ctypes.c_size_t()
+        edges, sides, count = ctypes.POINTER(self.library.records.structure("mesh_edge"))(), ctypes.POINTER(ctypes.c_uint32)(), ctypes.c_size_t()
         read = self.library.call("mesh_shape_edges_read", "edges", self.native, **(progress or Progress()).members, edges=edges, count=count, sides=sides)
-        return read.map(lambda _: (_copied(edges, _records(count.value, EDGE)), _copied(sides, numpy.empty((self.triangles, 3), numpy.uint32))))
+        return read.map(lambda _: (_copied(edges, numpy.empty(count.value, EDGE)), _copied(sides, numpy.empty((self.triangles, 3), numpy.uint32))))
 
     def tiles(self, *, slot: int = EVERY) -> Outcome[tuple[tuple[float, float], ...]]:
         """Lists the lower left corners of the UV tiles the mapping of a material slot covers."""
@@ -434,7 +435,7 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False):
             Sites with their distances in meters, body `EVERY` and the largest number where none is within `reach`.
         """
         places = _packed(points, numpy.float32).reshape(-1, 3)
-        sites, distances = _records(len(places), SITE), numpy.empty(len(places), numpy.float32)
+        sites, distances = numpy.empty(len(places), SITE), numpy.empty(len(places), numpy.float32)
         stated = {"points": places, "count": len(places), "body": body, "except": besides, "reach": reach}
         return self.library.call("mesh_sites_find", "points", self.native, **stated, **(progress or Progress()).members, sites=sites, distances=distances).map(lambda _: (sites, distances))
 
@@ -481,10 +482,6 @@ def _refused[T](outcome: Outcome[T], kind: str, index: int, count: int, /) -> Ou
     return outcome.map_error(lambda faults: Fault.of(faults[0].reason, f"{kind} {index}", faults[0].cause)) if index < count else outcome
 
 
-def _records(shape: int | tuple[int, ...], kind: "numpy.typing.DTypeLike", /) -> NDArray[numpy.void]:
-    return numpy.empty(shape, kind)
-
-
 def _copied[T: numpy.generic[object]](rows: "ctypes._Pointer[ctypes.Structure] | ctypes._Pointer[ctypes.c_uint32]", target: NDArray[T], /) -> NDArray[T]:
     if target.size:
         ctypes.memmove(target.ctypes.data, rows, target.nbytes)
@@ -503,8 +500,11 @@ def _frame(matrix: NDArray[numpy.float64] | None, /) -> Mapping[str, tuple[float
 
 def _body(body: MeshBody, /) -> Mapping[str, object]:
     """States a mesh with each array packed as its rows lie."""
-    kinds = {"positions": numpy.float32, "triangles": numpy.uint32, "normals": numpy.float32, "coordinates": numpy.float32, "slots": numpy.uint32, "parts": numpy.uint32}
-    arrays = {name: None if (values := getattr(body, name)) is None else _packed(values, kind) for name, kind in kinds.items()}
+    arrays = {
+        name: None if values is None else _packed(values, numpy.uint32 if name in {"triangles", "slots", "parts"} else numpy.float32)
+        for name, values in msgspec.structs.asdict(body).items()
+        if name != "frame"
+    }
     return {**arrays, "vertex_count": body.positions.size // 3, "triangle_count": body.triangles.size // 3, "frame": _frame(body.frame)}
 
 

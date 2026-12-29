@@ -13,11 +13,13 @@ const Args = Schema.Struct({ scope: Schema.String, active: Schema.optional(Schem
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const regions = (event: Event) => event.composedPath().filter((each) => each instanceof Element && each.hasAttribute(attribute));
-
 const scopeOf = (element: Element | null): string => element?.closest(`[${attribute}]`)?.getAttribute(attribute) ?? 'global';
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<never> => {
+    const locate = (used: boolean, event: Event) => {
+        const regions = event.composedPath().filter((each) => each instanceof Element && each.hasAttribute(attribute));
+        return { state: regions.length === 0 ? used : regions.includes(node) };
+    };
     const activation = MutableRef.make<{ readonly args: typeof Args.Type; readonly release: () => void } | undefined>(undefined);
     const hold = (nextArgs: typeof Args.Type | undefined) => {
         const last = MutableRef.get(activation);
@@ -27,7 +29,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
     return track<typeof Args.Type, boolean, never>(
         {
             initial: false,
-            listeners: [[node.ownerDocument, { pointerdown: (_, event) => ({ state: regions(event).includes(node) }), focusin: (used, event) => ({ state: regions(event).length === 0 ? used : regions(event).includes(node) }) }, { capture: true }]],
+            listeners: [[node.ownerDocument, { pointerdown: (_, event) => locate(false, event), focusin: locate }, { capture: true }]],
             draw: (used, _, now) => {
                 node.setAttribute(attribute, now.scope);
                 hold((now.active ?? used) ? now : undefined);

@@ -4,7 +4,6 @@ from datetime import date, datetime, UTC
 from enum import StrEnum
 import os
 from pathlib import Path
-from typing import final
 
 from expression import EffectError, Error, NOTHING, Ok
 from hypothesis import example, given, strategies
@@ -30,19 +29,6 @@ class _Outer:
 class _BytesPath:
     def __fspath__(self) -> bytes:
         return b"bytes/path.bin"
-
-
-class _Animal:
-    pass
-
-
-@final
-class _Dog(_Animal):
-    pass
-
-
-def _sample_function() -> None:
-    return None
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -83,8 +69,7 @@ def test_fault_of_formats_subject_and_member_while_keeping_raw_cause() -> None:
     assert faults == (Fault(reason=Reason.OUTSIDE, subject="/var/data/scene.blend", member="_Outer.Inner", cause=error),)
     assert faults[0].filled(_CustomReason.TRANSLATED) == "/var/data/scene.blend rejected _Outer.Inner because ValueError('bad')"
 
-    without_member = Fault.of(Reason.INVALID, _sample_function)
-    assert without_member == (Fault(reason=Reason.INVALID, subject="_sample_function"),)
+    assert Fault.of(Reason.INVALID, accumulated) == (Fault(reason=Reason.INVALID, subject="accumulated"),)
 
 
 @pytest.mark.parametrize(
@@ -94,7 +79,7 @@ def test_fault_of_formats_subject_and_member_while_keeping_raw_cause() -> None:
         (Path("/var/data/file.json"), "/var/data/file.json"),
         (_BytesPath(), "bytes/path.bin"),
         (_Outer.Inner, "_Outer.Inner"),
-        (_sample_function, "_sample_function"),
+        (accumulated, "accumulated"),
         (date(2025, 3, 14), "2025-03-14"),
         (datetime(2025, 3, 14, 9, 26, 53, tzinfo=UTC), "2025-03-14 09:26:53+00:00"),
         (numpy.array([1, 2, 3]), "[1 2 3]"),
@@ -166,12 +151,12 @@ def test_completed_lets_a_defect_in_its_source_out() -> None:
 
 def test_typed_narrows_exact_and_subclass_values_and_refuses_mismatches() -> None:
     """`typed` returns `Ok` for exact instances and subclasses, and an `OUTSIDE` fault naming the expected type as `member` and runtime class as `cause` otherwise."""
-    dog = _Dog()
-    assert settled(typed(_Dog, "pet", dog)) is dog
-    assert settled(typed(_Animal, "pet", dog)) is dog
+    moment = datetime(2025, 3, 14, tzinfo=UTC)
+    assert settled(typed(datetime, "timestamp", moment)) is moment
+    assert settled(typed(date, "timestamp", moment)) is moment
 
-    faults = refused(typed(_Dog, Path("pet.json"), _Animal()), Reason.OUTSIDE, subject="pet.json")
-    assert faults == (Fault(reason=Reason.OUTSIDE, subject="pet.json", member="_Dog", cause=_Animal),)
+    faults = refused(typed(datetime, Path("event.json"), moment.date()), Reason.OUTSIDE, subject="event.json")
+    assert faults == (Fault(reason=Reason.OUTSIDE, subject="event.json", member="datetime", cause=date),)
 
 
 def test_converted_value_reports_the_constraint_a_value_misses() -> None:

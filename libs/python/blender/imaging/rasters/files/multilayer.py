@@ -17,7 +17,7 @@ import OpenEXR
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.rasters.files.formats import Deflate, Format, Storage
+from rasm.rasters.files.formats import Codec, Deflate, Format, Storage
 from rasm.rasters.files.images import emitted, encode_subimages, headers, ImageFile, opened, PIXEL_TYPES, PixelSample, read_file, read_window, Subimage
 from rasm.rasters.files.manifests import ID_MANIFEST_ATTRIBUTES, IdManifest
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason
@@ -28,7 +28,7 @@ from rasm.records.iterables import grouped
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _SAMPLES: Final = MappingProxyType({kind: sample for sample, kind in PIXEL_TYPES.items()})
-_LOSSY: Final = frozenset({"pxr24", "b44", "b44a", "dwaa", "dwab"})
+_LOSSY: Final = frozenset({"dwaa", "dwab", *(codec.value for codec in Codec if codec.lossy)})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

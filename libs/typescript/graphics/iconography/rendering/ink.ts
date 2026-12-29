@@ -4,7 +4,7 @@ import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Effect, Function, Match, Option, Result, Schema, Struct } from 'effect';
+import { Effect, Function, Option, Result, Schema, Struct } from 'effect';
 import type { Xml } from 'effect/encoding';
 import { IconTheme } from '#/rendering/theme';
 
@@ -20,7 +20,7 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
     static readonly Paint = Paint;
     static readonly Layer = Layer;
     static readonly Metrics = Schema.Struct({ bounds: Box, centroid: Point, radius: Box.Extent });
-    static readonly regionOf = Layer.match({ Fill: ({ region }) => region, Text: ({ region }) => region, Stroke: ({ path, stroke }) => stroke.outline(path) });
+    static readonly regionOf = Layer.matchOrElse({ Stroke: ({ path, stroke }) => stroke.outline(path) }, ({ region }) => region);
 
     get roundoff(): number {
         return Path.Tolerance.binary32(this.canvas.magnitude);
@@ -51,21 +51,23 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const outlineOf = Function.memoize((ink: Ink): Region => Region.unionAll(ink.layers.map((layer) => Ink.regionOf(layer))));
+const outlineOf = Function.memoize((ink: Ink): Region => Region.unionAll(ink.layers.map(Ink.regionOf)));
 
 const mapStrokeLayers = (ink: Ink, f: (layer: typeof Layer.cases.Stroke.Type) => typeof Layer.Type): Ink => Ink.make({ ...ink, layers: ink.layers.map((layer) => (Layer.guards.Stroke(layer) ? f(layer) : layer)) });
 
 const paintAttributes = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<string, string> => Paint.matchOrElse(paint, { Part: ({ name }) => ({ [property]: 'currentColor', class: name }), Fixed: ({ color }) => ({ [property]: IconTheme.toRgba(color) }) }, () => ({ [property]: 'currentColor' }));
 
 const element = (layer: typeof Layer.Type, precision: number | undefined): Xml.Element =>
-    Match.value(layer).pipe(
-        Match.tag('Stroke', ({ path, stroke, paint, opacity }) =>
-            Result.match(encodeStroke(stroke), {
-                onSuccess: (attributes) => ({ name: 'path', attributes: { d: path.toSvg({ digits: precision }), fill: 'none', ...paintAttributes('stroke', paint), ...attributes, opacity: `${opacity}` }, children: [] }),
-                onFailure: () => element(Layer.cases.Fill.make({ region: stroke.outline(path), paint, opacity }), precision),
-            }),
-        ),
-        Match.orElse(({ region, paint, opacity }) => ({ name: 'path', attributes: { d: region.path.toSvg({ digits: precision }), 'fill-rule': region.fillRule, ...paintAttributes('fill', paint), opacity: `${opacity}` }, children: [] })),
+    Layer.matchOrElse(
+        layer,
+        {
+            Stroke: ({ path, stroke, paint, opacity }) =>
+                Result.match(encodeStroke(stroke), {
+                    onSuccess: (attributes) => ({ name: 'path', attributes: { d: path.toSvg({ digits: precision }), fill: 'none', ...paintAttributes('stroke', paint), ...attributes, opacity: `${opacity}` }, children: [] }),
+                    onFailure: () => element(Layer.cases.Fill.make({ region: stroke.outline(path), paint, opacity }), precision),
+                }),
+        },
+        ({ region, paint, opacity }) => ({ name: 'path', attributes: { d: region.path.toSvg({ digits: precision }), 'fill-rule': region.fillRule, ...paintAttributes('fill', paint), opacity: `${opacity}` }, children: [] }),
     );
 
 const encodeStroke = Schema.encodeResult(Stroke.Attributes);

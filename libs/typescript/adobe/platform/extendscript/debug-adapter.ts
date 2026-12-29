@@ -230,7 +230,7 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
                     const current = yield* session;
                     const totalFrames = framesOf(current.stop);
                     const stackFrames = yield* Effect.forEach(
-                        Array.makeBy(totalFrames, Function.identity).slice(startFrame, levels === 0 ? undefined : startFrame + levels),
+                        globalThis.Array.from({ length: Math.min(totalFrames - startFrame, levels || totalFrames) }, (_, index) => startFrame + index),
                         Effect.fnUntraced(function* (index) {
                             const frame = yield* frameAt(index);
                             const { file, onDisk } = yield* fileOf(frame);

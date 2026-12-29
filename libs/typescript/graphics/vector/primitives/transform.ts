@@ -15,7 +15,7 @@ const Align = Schema.Literals(Struct.keys(ALIGN));
 
 const Alignment = Schema.TaggedUnion({ None: {}, Uniform: { x: Align, y: Align, fit: Schema.Literals(Struct.keys(FIT)) } });
 
-class Transform extends Schema.Class<Transform, { readonly brand: unique symbol }>('Transform')({ a: Schema.Finite, b: Schema.Finite, c: Schema.Finite, d: Schema.Finite, e: Schema.Finite, f: Schema.Finite }) {
+class Transform extends Schema.Class<Transform, { readonly brand: unique symbol }>('Transform')(Struct.Record(['a', 'b', 'c', 'd', 'e', 'f'], Schema.Finite)) {
     static readonly Alignment = Alignment;
     static readonly PreserveAspectRatio = Schema.String.pipe(
         Schema.decodeTo(

@@ -86,7 +86,8 @@ class UserConfig(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Ok(configuration file), or the faults of the views, the merge or the write, the folder left as it was.
         """
-        folder, kept = self.folder, self.folder / namespace
+        folder = self.folder
+        kept = folder / namespace
 
         def staged(stage: Path) -> Outcome[object]:
             prior = kept if kept.is_dir() else folder
@@ -97,7 +98,8 @@ class UserConfig(msgspec.Struct, frozen=True, kw_only=True):
 
     def restore(self, namespace: str, /) -> Outcome[Path]:
         """Puts back the folder the namespace's first install replaced, or removes the folder where there was none."""
-        folder, kept = self.folder, self.folder / namespace
+        folder = self.folder
+        kept = folder / namespace
         if not kept.is_dir():
             return Error(Fault.of(Reason.ABSENT, folder, member=f"configuration kept for {namespace}"))
         return atomic_write(folder, lambda stage: copy_files(((kept, stage),))) if any(kept.iterdir()) else remove_folder(folder)
@@ -140,7 +142,7 @@ def display_view(owner: bpy.types.Scene | bpy.types.CompositorNodeConvertToDispl
     if not adjusted:
         return DisplayView(display=display, view=settings.view_transform)
     curves = settings.curve_mapping if settings.use_curve_mapping else None
-    black, white = (curves.black_level, curves.white_level) if curves is not None else (None, None)
+    levels = None if curves is None else (curves.black_level, curves.white_level)
     return DisplayView(
         display=display,
         view=settings.view_transform,
@@ -149,7 +151,7 @@ def display_view(owner: bpy.types.Scene | bpy.types.CompositorNodeConvertToDispl
         gamma=settings.gamma,
         white_balance=WhitePoint.from_tint(settings.white_balance_temperature, settings.white_balance_tint) if settings.use_white_balance else None,
         curve_lut=sample_curves(curves) if curves is not None else None,
-        curve_levels=((black.r, black.g, black.b), (white.r, white.g, white.b)) if black is not None and white is not None else None,
+        curve_levels=None if levels is None else ((levels[0].r, levels[0].g, levels[0].b), (levels[1].r, levels[1].g, levels[1].b)),
         curve_preserves_hue=curves is not None and curves.tone == "FILMLIKE",
     )
 

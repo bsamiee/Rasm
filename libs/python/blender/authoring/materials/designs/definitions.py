@@ -17,20 +17,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.designs.materials import ATTRIBUTE, MaterialDesign
-from rasm.materials.designs.nodes import (
-    ControlSocket,
-    FieldSocket,
-    GroupNode,
-    InputSocket,
-    MaterialDesignPoint,
-    MaterialDesignSlot,
-    MaterialDesignSource,
-    MaterialDesignValues,
-    OutputNode,
-    StageNode,
-    SurfaceSocket,
-    TREE,
-)
+from rasm.materials.designs.nodes import ControlSocket, FieldSocket, GroupNode, InputSocket, MaterialDesignSlot, MaterialDesignSource, MaterialDesignValues, OutputNode, StageNode, SurfaceSocket, TREE
 from rasm.materials.designs.trees import DesignTree
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.materials.library import MaterialLibrary
@@ -40,7 +27,6 @@ from rasm.textures.materials.listing import Listing
 
 _CLASSES: Final[tuple[type, ...]] = (
     MaterialDesignValues,
-    MaterialDesignPoint,
     MaterialDesignSlot,
     MaterialDesignSource,
     SurfaceSocket,
@@ -66,12 +52,12 @@ class _Offer:
     def enter(self) -> Outcome[None]:
         """Registers the classes, which Blender then gives every design of the open file."""
 
-        def attached(_: None, /) -> None:
+        def attached() -> None:
             design = next(kind for kind in self.classes if issubclass(kind, MaterialDesign))
             setattr(bpy.types.Material, ATTRIBUTE, bpy.props.PointerProperty(type=design, override={"LIBRARY_OVERRIDABLE"}))
             self.held.callback(delattr, bpy.types.Material, ATTRIBUTE)
 
-        return self.held.enter_context(registered(*self.classes)).bind(lambda _: bpy_call(ATTRIBUTE, attached, None))
+        return self.held.enter_context(registered(*self.classes)).bind(lambda _: bpy_call(ATTRIBUTE, attached))
 
 
 class Offered(Condition, frozen=True, kw_only=True):
@@ -154,4 +140,4 @@ LIBRARY: Final = Resource[Callable[[], Outcome[MaterialLibrary]]](made=_library)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ()
+__all__ = ["shared_definitions"]

@@ -10,7 +10,6 @@
 # ///
 """Independent codec oracle answering one JSON request per stdin line through OpenEXR, OpenImageIO, and LittleCMS."""
 
-import base64
 from collections.abc import Callable, Mapping
 from contextlib import closing
 import io
@@ -18,7 +17,7 @@ from itertools import accumulate, product
 from math import prod
 from pathlib import Path
 import sys
-from typing import Final, Literal
+from typing import Literal
 
 import msgspec
 import numpy
@@ -30,7 +29,7 @@ lazy import OpenImageIO
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _Sample(msgspec.Struct, frozen=True, rename="camel"):
+class _Sample(msgspec.Struct, frozen=True):
     name: str
     gamut: str
     transfer: str
@@ -117,13 +116,12 @@ class _ReadImage(msgspec.Struct, frozen=True, rename="camel", tag="read-image", 
 
 
 class _ReadIcc(msgspec.Struct, frozen=True, tag="read-icc", tag_field="op"):
-    bytes: str
+    profile: bytes = msgspec.field(name="bytes")
 
     def answered(self) -> dict[str, object]:
-        opened = ImageCms.getOpenProfile(io.BytesIO(base64.b64decode(self.bytes)))
-        sample = Image.new("RGB", (4, 1))
-        sample.putdata([(0, 0, 0), (128, 128, 128), (255, 255, 255), (32, 128, 224)])
-        converted = ImageCms.buildTransform(opened, ImageCms.createProfile("sRGB"), sample.mode, "RGB").apply(sample)
+        opened = ImageCms.getOpenProfile(io.BytesIO(self.profile))
+        sample = Image.fromarray(numpy.array([[[0, 0, 0], [128, 128, 128], [255, 255, 255], [32, 128, 224]]], dtype=numpy.uint8))
+        converted = ImageCms.buildTransform(opened, ImageCms.createProfile("sRGB"), sample.mode, sample.mode).apply(sample)
         return {
             "description": ImageCms.getProfileDescription(opened).strip(),
             "copyright": ImageCms.getProfileCopyright(opened).strip(),
@@ -138,7 +136,7 @@ class _ReadJpegHeader(msgspec.Struct, frozen=True, tag="read-jpeg-header", tag_f
 
     def answered(self) -> dict[str, object]:
         with JpegImagePlugin.JpegImageFile(self.path) as image:
-            return {"factors": [factor for _, x, y, _ in image.layer for factor in (x, y)], "adobeTransform": image.info.get("adobe_transform")}
+            return {"factors": [*(x, y) for _, x, y, _ in image.layer], "adobeTransform": image.info.get("adobe_transform")}
 
 
 class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field="op"):
@@ -151,114 +149,101 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
         inked = Image.new("CMYK", (8, 8), (255, 0, 255, 0))
         floats = numpy.array([[[0.25, 0.5, 0.75, 1.0], [0.125, 0.0625, 0.5, 0.5]]], dtype=numpy.float32)
         tints = ((-37.0, -50.0, 55.0), (74.0, -3.0, 48.0), (-5.0, 93.0, 89.0), (0.0, 0.0, 16.0))
-        ramp = bytes(range(256))
+        full = numpy.iinfo(numpy.uint8).max
+        ramp = bytes(range(full + 1))
         srgb = ("standard-rgb", "srgb")
 
         def lab(on: tuple[int, ...], /) -> bytes:
-            laid = [tints[ink] for ink, used in enumerate(on) if used]
-            lightness = 100.0 * prod(tint[2] / 100.0 for tint in laid)
-            return bytes((round(lightness * 2.55), round(128 + sum(tint[0] for tint in laid) * lightness / 100.0), round(128 + sum(tint[1] for tint in laid) * lightness / 100.0)))
+            laid = [tint for tint, used in zip(tints, on, strict=True) if used]
+            lightness = prod(tint[2] / 100.0 for tint in laid)
+            return bytes((round(lightness * full), *(round(128 + sum(tint[axis] for tint in laid) * lightness) for axis in range(2))))
 
-        table = b"mft1" + bytes(4) + bytes((4, 3, 2, 0)) + _fixed(1, 0, 0, 0, 1, 0, 0, 0, 1) + ramp * 4 + b"".join(map(lab, product((0, 1), repeat=4))) + ramp * 3
-        press = _profile(b"prtr", b"CMYK", b"Lab ", _named("Press") | {b"wtpt": b"XYZ " + bytes(4) + _fixed(0.9642, 1.0, 0.8249), b"A2B0": table, b"A2B1": table})
+        inputs, outputs = len(tints), len(tints[0])
+        table = b"mft1" + bytes(4) + bytes((inputs, outputs, 2, 0)) + _fixed(1, 0, 0, 0, 1, 0, 0, 0, 1) + ramp * inputs + b"".join(map(lab, product((0, 1), repeat=inputs))) + ramp * outputs
+        press = _profile("Press", b"prtr", b"CMYK", b"Lab ", {b"A2B0": table, b"A2B1": table})
         proof = ImageCms.buildTransform(ImageCms.getOpenProfile(io.BytesIO(press)), ImageCms.createProfile("sRGB"), inked.mode, "RGB", ImageCms.Intent.RELATIVE_COLORIMETRIC)
-        printed = _coded(numpy.asarray(proof.apply(inked)), 255)
+        printed = _coded(numpy.asarray(proof.apply(inked)), full)
         folder = Path(self.folder)
+        scene = _coded(floats, 1)
 
-        def png(name: str, pixels: NDArray[numpy.uint8], chunks: Mapping[bytes, bytes], /, *, icc_profile: bytes | None = None) -> None:
+        def png(
+            name: str, gamut: str, transfer: str, pixels: NDArray[numpy.uint8], chunks: Mapping[bytes, bytes], /, *, icc_profile: bytes | None = None, black: int = 0, white: int = full
+        ) -> _Sample:
             info = PngImagePlugin.PngInfo()
             for chunk, data in chunks.items():
                 info.add(chunk, data)
             Image.fromarray(pixels).save(folder / name, pnginfo=info, icc_profile=icc_profile)
+            return _Sample(name, gamut, transfer, _coded(numpy.clip(pixels, black, white) - black, white - black), alpha="Straight" if pixels.shape[-1] == 4 else "Opaque")
 
-        def unassociated(name: str, pixels: NDArray[numpy.uint16 | numpy.float32], /) -> None:
+        def unassociated(sample: _Sample, pixels: NDArray[numpy.uint16 | numpy.float32], /) -> _Sample:
             image = OpenImageIO.ImageBuf(pixels)
             image.specmod().attribute("oiio:UnassociatedAlpha", 1)
-            _required(image.write(str(folder / name)), image.geterror)
+            _required(image.write(str(folder / sample.name)), image.geterror)
+            return sample
 
-        def exr(name: str, header: Mapping[str, object], /) -> None:
+        def exr(name: str, gamut: str, header: Mapping[str, object], /) -> _Sample:
             with OpenEXR.File(dict(header), {"RGBA": floats}) as image:
                 image.write(str(folder / name))
+            return _Sample(name, gamut, "linear", scene, alpha="Associated")
 
-        png("plain.png", rgba, {})
-        png("linear.png", rgba, {b"gAMA": (100000).to_bytes(4, "big")})
-        png("pq.png", rgb, {b"cICP": bytes((9, 16, 0, 1))})
-        png("video.png", video, {b"cICP": bytes((12, 13, 0, 0))})
-        png("p3.png", rgb, {}, icc_profile=_p3_profile())
-        unassociated("wide.png", rgba.astype(numpy.uint16) * 257)
-        inked.save(folder / "press.jpg", quality=100, icc_profile=press)
-        inked.save(folder / "press.tif", icc_profile=press)
-        unassociated("float.tif", floats)
-        exr("acescg.exr", {"chromaticities": (0.713, 0.293, 0.165, 0.83, 0.128, 0.044, 0.32168, 0.33767)})
-        exr("archive.exr", {"acesImageContainerFlag": 1})
-
-        scene = _coded(floats, 1)
-        rgba_samples = _coded(rgba, 255)
-        rgb_samples = _coded(rgb, 255)
-        black, white = 16, 235
+        jpeg, tiff = folder / "press.jpg", folder / "press.tif"
+        inked.save(jpeg, quality=100, icc_profile=press)
+        inked.save(tiff, icc_profile=press)
         return {
             "samples": (
-                _Sample("plain.png", *srgb, rgba_samples),
-                _Sample("linear.png", "standard-rgb", "linear", rgba_samples),
-                _Sample("pq.png", "rec2020", "pq:203", rgb_samples, alpha="Opaque"),
-                _Sample("video.png", "display-p3", "srgb", _coded(numpy.clip(video, black, white) - black, white - black), alpha="Opaque"),
-                _Sample("p3.png", "display-p3", "gamma:2", rgb_samples, alpha="Opaque"),
-                _Sample("wide.png", *srgb, rgba_samples),
-                _Sample("press.jpg", *srgb, printed, tolerance=2 / 255, alpha="Opaque"),
-                _Sample("press.tif", *srgb, printed, tolerance=2 / 255, alpha="Opaque"),
-                _Sample("float.tif", "standard-rgb", "linear", scene),
-                _Sample("acescg.exr", "acescg", "linear", scene, alpha="Associated"),
-                _Sample("archive.exr", "aces20651", "linear", scene, alpha="Associated"),
+                png("plain.png", *srgb, rgba, {}),
+                png("linear.png", "standard-rgb", "linear", rgba, {b"gAMA": (100000).to_bytes(4, "big")}),
+                png("pq.png", "rec2020", "pq:203", rgb, {b"cICP": bytes((9, 16, 0, 1))}),
+                png("video.png", "display-p3", "srgb", video, {b"cICP": bytes((12, 13, 0, 0))}, black=16, white=235),
+                png("p3.png", "display-p3", "gamma:2", rgb, {}, icc_profile=_p3_profile()),
+                unassociated(_Sample("wide.png", *srgb, _coded(rgba, full)), rgba.astype(numpy.uint16) * (numpy.iinfo(numpy.uint16).max // full)),
+                *(_Sample(path.name, *srgb, printed, tolerance=2 / full, alpha="Opaque") for path in (jpeg, tiff)),
+                unassociated(_Sample("float.tif", "standard-rgb", "linear", scene), floats),
+                exr("acescg.exr", "acescg", {"chromaticities": (0.713, 0.293, 0.165, 0.83, 0.128, 0.044, 0.32168, 0.33767)}),
+                exr("archive.exr", "aces20651", {"acesImageContainerFlag": 1}),
             )
         }
 
 
-_REQUESTS: Final = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _ReadJpegHeader | _WriteSamples)
+_REQUESTS = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _ReadJpegHeader | _WriteSamples)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _required[T](value: T | None, error: Callable[[], str], /) -> T:
-    match value:
-        case None | False:
-            raise RuntimeError(error())
-        case _:
-            return value
+    if value is None or value is False:
+        raise RuntimeError(error())
+    return value
 
 
 def _fixed(*values: float) -> bytes:
     return b"".join(round(value * 65536).to_bytes(4, "big", signed=True) for value in values)
 
 
-def _profile(kind: bytes, space: bytes, connection: bytes, tags: Mapping[bytes, bytes], /) -> bytes:
+def _profile(text: str, kind: bytes, space: bytes, connection: bytes, fields: Mapping[bytes, bytes], /) -> bytes:
+    raw = text.encode() + b"\0"
+    white = _fixed(0.9642, 1.0, 0.8249)
+    tags = {b"desc": b"desc" + bytes(4) + len(raw).to_bytes(4, "big") + raw + bytes(78), b"cprt": b"text" + bytes(4) + raw, b"wtpt": b"XYZ " + bytes(4) + white, **fields}
+    header = bytes(4) + bytes.fromhex("02400000") + kind + space + connection + bytes(12) + b"acsp" + bytes(28) + white + bytes(48)
     padded = tuple(data + bytes(-len(data) % 4) for data in tags.values())
-    starts = accumulate(map(len, padded), initial=132 + 12 * len(tags))
+    starts = accumulate(map(len, padded), initial=8 + len(header) + 12 * len(tags))
     table = b"".join(name + start.to_bytes(4, "big") + len(data).to_bytes(4, "big") for (name, data), start in zip(tags.items(), starts, strict=False))
     body = len(tags).to_bytes(4, "big") + table + b"".join(padded)
-    header = bytes(4) + bytes.fromhex("02400000") + kind + space + connection + bytes(12) + b"acsp" + bytes(28) + _fixed(0.9642, 1.0, 0.8249) + bytes(48)
-    return (128 + len(body)).to_bytes(4, "big") + header + body
-
-
-def _named(text: str, /) -> dict[bytes, bytes]:
-    raw = text.encode() + b"\0"
-    return {b"desc": b"desc" + bytes(4) + len(raw).to_bytes(4, "big") + raw + bytes(78), b"cprt": b"text" + bytes(4) + raw}
+    return (4 + len(header) + len(body)).to_bytes(4, "big") + header + body
 
 
 def _p3_profile() -> bytes:
     curve = b"curv" + bytes(4) + (1).to_bytes(4, "big") + (2 * 256).to_bytes(2, "big")
     return _profile(
+        "P3 gamma 2",
         b"mntr",
         b"RGB ",
         b"XYZ ",
-        _named("P3 gamma 2")
-        | {
-            b"wtpt": b"XYZ " + bytes(4) + _fixed(0.9642, 1.0, 0.8249),
+        {
             b"rXYZ": b"XYZ " + bytes(4) + _fixed(0.51512, 0.2412, -0.00105),
             b"gXYZ": b"XYZ " + bytes(4) + _fixed(0.29198, 0.69225, 0.04189),
             b"bXYZ": b"XYZ " + bytes(4) + _fixed(0.1571, 0.06657, 0.78407),
-            b"rTRC": curve,
-            b"gTRC": curve,
-            b"bTRC": curve,
+            **dict.fromkeys((b"rTRC", b"gTRC", b"bTRC"), curve),
         },
     )
 
@@ -271,7 +256,7 @@ def _coded(pixels: NDArray[numpy.uint8 | numpy.float32], levels: int, /) -> tupl
 def _replied(line: str, /) -> str:
     try:
         reply = {"ok": True, "result": _REQUESTS.decode(line).answered()}
-    except (ImageCms.PyCMSError, KeyError, OSError, ValueError, RuntimeError) as error:
+    except (ImageCms.PyCMSError, KeyError, OSError, ValueError, RuntimeError, msgspec.DecodeError) as error:
         reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
     return f"{msgspec.json.encode(reply).decode()}\n"
 

@@ -22,7 +22,14 @@ class BookCover extends Schema.Class<BookCover, { readonly brand: unique symbol 
 }) {
     static readonly of = (book: ({ readonly _tag: 'Service'; readonly service: Service } & Omit<GetDimensionsArgs, 'numbers'>) | ({ readonly _tag: 'Custom' } & Omit<GetCustomDimensionsArgs, 'numbers'>)): Result.Result<BookCover, PdfError> =>
         Result.try({
-            try: () => Match.valueTags(book, { Service: ({ service, ...rest }) => ({ offered: isOffered(get_service(service), rest), cover: get_service(service).get_dimensions({ ...rest, numbers: 'number' }) }), Custom: (rest) => ({ offered: true, cover: get_custom_dimensions({ ...rest, numbers: 'number' }) }) }),
+            try: () =>
+                Match.valueTags(book, {
+                    Service: ({ service, ...rest }) => {
+                        const provider = get_service(service);
+                        return { offered: isOffered(provider, rest), cover: provider.get_dimensions({ ...rest, numbers: 'number' }) };
+                    },
+                    Custom: (rest) => ({ offered: true, cover: get_custom_dimensions({ ...rest, numbers: 'number' }) }),
+                }),
             catch: PdfError.from({ _tag: 'Invalid' }, 'book cover'),
         }).pipe(
             Result.filterOrFail(

@@ -96,10 +96,6 @@ class Triangle(msgspec.Struct, frozen=True, kw_only=True):
     vertex_c: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Third corner from the figure's position, over greater frame side")] = (0.05 * sqrt(3.0), -0.05)
     roundness: Annotated[Input[Unit], msgspec.Meta(description="Corner rounding over the radius of the circle inside")] = 0.0
 
-    def field(self, point: Expr) -> Region:
-        """Signed distance to the outline."""
-        return triangle(point, self.vertex_a, self.vertex_b, self.vertex_c, self.roundness)
-
 
 class Cross(msgspec.Struct, frozen=True, kw_only=True):
     """Two bars crossing in the middle."""
@@ -109,19 +105,11 @@ class Cross(msgspec.Struct, frozen=True, kw_only=True):
     aspect: Annotated[Input[NonNegative], msgspec.Meta(description="Length of the level bar over the upright one")] = 1.0
     roundness: Annotated[Input[Unit], msgspec.Meta(description="Corner radius over half a bar's width")] = 0.0
 
-    def field(self, point: Expr) -> Region:
-        """Signed distance to the outline."""
-        return cross(point, self.length, self.thickness, self.aspect, self.roundness)
-
 
 class Heart(msgspec.Struct, frozen=True, kw_only=True):
     """Heart standing on its tip."""
 
     height: Annotated[Input[NonNegative], msgspec.Meta(description="Height over greater frame side")] = 0.2
-
-    def field(self, point: Expr) -> Region:
-        """Signed distance to the outline."""
-        return heart(point, self.height)
 
 
 class Line(msgspec.Struct, frozen=True, kw_only=True):
@@ -131,10 +119,6 @@ class Line(msgspec.Struct, frozen=True, kw_only=True):
     width: Annotated[Input[NonNegative], msgspec.Meta(description="Line width over greater frame side")] = 0.005
     start: Annotated[Input[Unit], msgspec.Meta(description="Where the line starts along its length")] = 0.0
     end: Annotated[Input[Unit], msgspec.Meta(description="Where the line ends along its length")] = 1.0
-
-    def field(self, point: Expr) -> Region:
-        """Signed distance to the outline."""
-        return line(point, self.length, self.width, self.start, self.end)
 
 
 class Bar(Box, frozen=True, kw_only=True):
@@ -160,10 +144,6 @@ class Grid(msgspec.Struct, frozen=True, kw_only=True):
     line_width: Annotated[Input[NonNegative], msgspec.Meta(description="Line width over greater frame side")] = 0.002
     offset: Annotated[Input[Unit], msgspec.Meta(description="Shift of every second row over the cell width")] = 0.0
 
-    def field(self, point: Expr) -> Region:
-        """Signed distance to the lines."""
-        return grid(point, self.cell_width, self.cell_height, self.line_width, self.offset)
-
 
 class Polygon(msgspec.Struct, frozen=True, kw_only=True):
     """Regular polygon or star."""
@@ -172,10 +152,6 @@ class Polygon(msgspec.Struct, frozen=True, kw_only=True):
     sides: Annotated[Input[int], msgspec.Meta(ge=3, description="Corners", extra={"usual": (3, 12)})] = 5
     inset: Annotated[Input[Unit], msgspec.Meta(description="How far the middle of each side is pulled in, making a star")] = 0.0
     roundness: Annotated[Input[Unit], msgspec.Meta(description="Corner rounding over the radius")] = 0.0
-
-    def field(self, point: Expr) -> Region:
-        """Signed distance to the outline."""
-        return polygon(point, self.radius, self.sides, self.inset, self.roundness)
 
 
 class Ring(Ellipse, frozen=True, kw_only=True):
@@ -211,8 +187,19 @@ class Figure(msgspec.Struct, frozen=True, kw_only=True):
         """Signed distance to the chosen form over greater frame sides."""
         scale = switch(self.fit_short_side, 1.0, shorter(frame.extent))
         point = frame.about(self.center, self.rotation) / scale
-        forms = (self.box, self.ellipse, self.triangle, self.cross, self.heart, self.line, self.bar, self.grid, self.polygon, self.ring)
-        return Region.of(menu_switch(self.primitive, {kind: form.field(point).packed for kind, form in zip(FigurePrimitive, forms, strict=True)}) * scale)
+        forms = {
+            FigurePrimitive.BOX: self.box.field(point),
+            FigurePrimitive.ELLIPSE: self.ellipse.field(point),
+            FigurePrimitive.TRIANGLE: triangle(point, self.triangle.vertex_a, self.triangle.vertex_b, self.triangle.vertex_c, self.triangle.roundness),
+            FigurePrimitive.CROSS: cross(point, self.cross.length, self.cross.thickness, self.cross.aspect, self.cross.roundness),
+            FigurePrimitive.HEART: heart(point, self.heart.height),
+            FigurePrimitive.LINE: line(point, self.line.length, self.line.width, self.line.start, self.line.end),
+            FigurePrimitive.BAR: self.bar.field(point),
+            FigurePrimitive.GRID: grid(point, self.grid.cell_width, self.grid.cell_height, self.grid.line_width, self.grid.offset),
+            FigurePrimitive.POLYGON: polygon(point, self.polygon.radius, self.polygon.sides, self.polygon.inset, self.polygon.roundness),
+            FigurePrimitive.RING: self.ring.field(point),
+        }
+        return Region.of(menu_switch(self.primitive, {kind: form.packed for kind, form in forms.items()}) * scale)
 
 
 # --- [GRADIENTS]
@@ -243,10 +230,6 @@ class Course(msgspec.Struct, frozen=True, kw_only=True):
         projection = vector_math("DOT_PRODUCT", point, self.streak) / (stretch * (1.0 + stretch))
         return point - vector_math("SCALE", self.streak, projection)
 
-    def parameter(self, frame: FrameSpace) -> Expr:
-        """Share of the way around the start."""
-        return angular(self.local(frame))
-
 
 class LinearCourse(Course, frozen=True, kw_only=True):
     """Gradient across the frame."""
@@ -254,33 +237,17 @@ class LinearCourse(Course, frozen=True, kw_only=True):
     length: Annotated[Input[NonNegative], msgspec.Meta(description="Distance from the first color to the last over greater frame side")] = 1.0
     sweep: Annotated[Input[NonNegative], msgspec.Meta(description="Bend into arrowheads, 45 degrees at 1")] = 0.0
 
-    @override
-    def parameter(self, frame: FrameSpace) -> Expr:
-        """Share of the way along the length."""
-        return linear(self.local(frame), self.length, self.sweep)
+
+class RadiusCourse(Course, frozen=True, kw_only=True):
+    """Gradient measured from its center to a radius."""
+
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Distance to the last color over greater frame side")] = 0.5
 
 
-class RadialCourse(Course, frozen=True, kw_only=True):
+class RadialCourse(RadiusCourse, frozen=True, kw_only=True):
     """Gradient in rings."""
 
-    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Distance to the last color over greater frame side")] = 0.5
     aspect: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the rings over their height")] = 1.0
-
-    @override
-    def parameter(self, frame: FrameSpace) -> Expr:
-        """Share of the way to the radius."""
-        return radial(self.local(frame), self.radius, self.aspect)
-
-
-class DiamondCourse(Course, frozen=True, kw_only=True):
-    """Gradient in squares standing on a corner."""
-
-    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Distance to the last color over greater frame side")] = 0.5
-
-    @override
-    def parameter(self, frame: FrameSpace) -> Expr:
-        """Share of the way to the radius."""
-        return diamond(self.local(frame), self.radius)
 
 
 class RectangularCourse(Course, frozen=True, kw_only=True):
@@ -288,11 +255,6 @@ class RectangularCourse(Course, frozen=True, kw_only=True):
 
     width: Annotated[Input[NonNegative], msgspec.Meta(description="Distance to the last color sideways, over greater frame side")] = 0.5
     height: Annotated[Input[NonNegative], msgspec.Meta(description="Distance to the last color upward, over greater frame side")] = 0.5
-
-    @override
-    def parameter(self, frame: FrameSpace) -> Expr:
-        """Share of the way to the outer rectangle."""
-        return rectangular(self.local(frame), self.width, self.height)
 
 
 class Waves(Oscillation, frozen=True, kw_only=True):
@@ -315,14 +277,22 @@ class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):
     linear: LinearCourse = LinearCourse(center=(0.0, 0.5))
     radial: RadialCourse = RadialCourse()
     angular: Course = Course()
-    diamond: DiamondCourse = DiamondCourse()
+    diamond: Annotated[RadiusCourse, msgspec.Meta(description="Gradient in squares standing on a corner")] = RadiusCourse()
     rectangular: RectangularCourse = RectangularCourse()
     waves: Waves = Waves()
 
     def painted(self, frame: FrameSpace) -> tuple[Expr, Expr]:
         """Color of each pixel, and how much of it shows."""
-        courses = (self.linear, self.radial, self.angular, self.diamond, self.rectangular)
-        parameter = menu_switch(self.geometry, {kind: course.parameter(frame) for kind, course in zip(GradientGeometry, courses, strict=True)})
+        parameter = menu_switch(
+            self.geometry,
+            {
+                GradientGeometry.LINEAR: linear(self.linear.local(frame), self.linear.length, self.linear.sweep),
+                GradientGeometry.RADIAL: radial(self.radial.local(frame), self.radial.radius, self.radial.aspect),
+                GradientGeometry.ANGULAR: angular(self.angular.local(frame)),
+                GradientGeometry.DIAMOND: diamond(self.diamond.local(frame), self.diamond.radius),
+                GradientGeometry.RECTANGULAR: rectangular(self.rectangular.local(frame), self.rectangular.width, self.rectangular.height),
+            },
+        )
         place, inside = wrapped(self.extension, self.waves.along(parameter))
         color = ramp(self.ramp, place)
         return color, color["Alpha"] * inside

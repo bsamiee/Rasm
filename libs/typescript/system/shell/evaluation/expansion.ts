@@ -21,9 +21,9 @@ const anchors: Record.ReadonlyRecord<string, Parameters<Parameter['replace']>[1]
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Token = Parameters<FieldSplitting['expand']>[0][number];
+type Token = Parameters<typeof FieldSplitting.expand>[1][number];
 type Step = readonly [Scope, readonly Token[]];
-type Segments = ReturnType<FieldSplitting['expand']>['fields'][number];
+type Segments = ReturnType<typeof FieldSplitting.expand>['fields'][number];
 type Role = { readonly braces: boolean; readonly split: boolean; readonly single: boolean; readonly sole: boolean; readonly tilde: boolean; readonly colons: boolean; readonly assigns: boolean; readonly heredoc: Option.Option<boolean>; readonly glob: Parameters<typeof Field.of>[2] };
 type Reading = { readonly split: (node: Word | DblQuoted) => Option.Option<Word>; readonly secret: (part: WordPart) => boolean; readonly programs?: (body: CmdSubst | ProcSubst, scope: Scope, conditional?: boolean) => { readonly labels: readonly string[]; readonly scope: Scope; readonly text?: Option.Option<string> } };
 type Frame = Reading & { readonly role: Role; readonly quoted: boolean; readonly result: boolean; readonly conditional?: boolean };
@@ -47,12 +47,12 @@ class Expansion extends Data.Class<{ readonly fields: readonly Field[]; readonly
         const braced = role.braces ? reading.split(word) : Option.none();
         const isBraced = dialect.isZsh && Option.exists(braced, ({ parts }) => parts.some((part) => part.type === 'BraceExp'));
         const opaque = (after: Scope) => new Expansion(after, [Field.unknown(Origin.Braces())], false, role.sole);
-        return Option.match(role.braces ? expandBraces(word, { dialect, split: reading.split }, braced) : Option.some([word.parts]), {
+        return Option.match(role.braces ? expandBraces(word, { scope, split: reading.split }, braced) : Option.some([word.parts]), {
             onNone: () => opaque(scope.recover()),
             onSome: (alternatives) => {
                 const [after, words] = Array.mapAccum(alternatives, scope.recover(), (from, parts) => {
                     const [to, tokens] = expandParts(parts, from, frame);
-                    const splitResult = role.single ? { fields: [tokens.filter(isWritten)], exact: true } : new FieldSplitting(to).expand(tokens, parts);
+                    const splitResult = role.single ? { fields: [tokens.filter(isWritten)], exact: true } : FieldSplitting.expand(to, tokens, parts);
                     const drafts: readonly Segments[] = isBraced && splitResult.fields.length === 0 ? [[]] : splitResult.fields;
                     const [last, fields] = Array.mapAccum(drafts, to, (current, segments) => finish(current, segments, role));
                     const isScattered = isBraced && tokens.some((token) => 'items' in token && token.items.length > 1);
@@ -95,13 +95,9 @@ class Expansion extends Data.Class<{ readonly fields: readonly Field[]; readonly
 // --- [ROLES]
 
 const operand: Role = { braces: false, split: false, single: true, sole: false, tilde: true, colons: false, assigns: false, heredoc: Option.none(), glob: Option.none() };
-const argument = ({ options, isBash }: Dialect): Role => ({ ...operand, braces: options.braceexpand, split: true, single: false, assigns: isBash && !options.posix, glob: Option.some('Paths') });
 const roles = {
-    Operand: () => operand,
-    Evaluated: () => operand,
-    Regex: () => operand,
-    Argument: argument,
-    Declared: argument,
+    ...Struct.Record(['Operand', 'Evaluated', 'Regex'], () => operand),
+    ...Struct.Record(['Argument', 'Declared'], ({ options, isBash }: Dialect): Role => ({ ...operand, braces: options.braceexpand, split: true, single: false, assigns: isBash && !options.posix, glob: Option.some('Paths') })),
     Redirect: ({ options }: Dialect): Role => ({ ...operand, braces: options.braceexpand, split: !options.posix, single: false, sole: !options.multios, glob: options.posix ? Option.none() : Option.some('Paths') }),
     Assignment: (): Role => ({ ...operand, colons: true }),
     Pattern: (): Role => ({ ...operand, glob: Option.some('Strings') }),

@@ -5,7 +5,6 @@ from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from enum import auto
 from functools import partial, reduce
-from itertools import starmap
 import math
 from pathlib import Path
 import time
@@ -52,6 +51,7 @@ from rasm.materials.baking.positions import uv_density
 from rasm.materials.baking.surfaces import install_maps, PACKED_TEXELS, ShownMaps, texture_folder
 from rasm.materials.designs.materials import active_item
 from rasm.materials.designs.trees import NAMESPACE
+from rasm.materials.slots import active_material
 from rasm.materials.texture_maps.marks import draw_marks, mark_photograph, MarkChoice, MarkedPhotograph, MARKS, read_photograph_colors
 from rasm.materials.texture_maps.sets import shared_name
 from rasm.rasters.files.buffers import applied, Coding, Depth, pack_array, srgb_curve, unpack_array
@@ -100,7 +100,16 @@ class Photographs(msgspec.Struct, frozen=True, kw_only=True):
 
     def develop(self, addon: Addon, file: Path, part: SurfacePart | None = None, /) -> Outcome[Path]:
         """Keeps the developed photograph in the user folder and a cut of it for this session."""
-        return _developing(self, addon)(file, part)
+        return self.reader(addon)(file, part)
+
+    def reader(self, addon: Addon, /) -> Callable[[Path, SurfacePart | None], Outcome[Path]]:
+        """Capture both folders before a worker reads the pictures."""
+        folder, cuts = addon.folder / "photographs", Path(bpy.app.tempdir, "photographs")
+
+        def read(file: Path, part: SurfacePart | None, /) -> Outcome[Path]:
+            return self.developed(file, folder).bind(lambda held: Ok(held) if part is None else part.cut(held, cuts))
+
+        return read
 
 
 class Photographed:
@@ -232,7 +241,7 @@ class _Order(msgspec.Struct, frozen=True, eq=False, kw_only=True):
     """What one press asks for, read from the settings, lengths in meters.
 
     - `develop`: Turns a file of a camera, or the part of it that is the surface, into one that can be read
-    - `pictures`: Files of each picture, the width they show and what of them is the surface, and `uses` what makes an exemplar of its maps
+    - `pictures`: Files of each picture, their physical width, surface region and exemplar settings
     - `strokes`: What is painted in each layer, `(rows, columns, 4)`, its last lane 0 where no brush went
     - `folder`: Where a tile goes that is too large for the .blend file
     """
@@ -244,21 +253,22 @@ class _Order(msgspec.Struct, frozen=True, eq=False, kw_only=True):
     strength: float
     synthesis: Synthesis
     develop: Callable[[Path, SurfacePart], Outcome[Path]]
-    pictures: tuple[tuple[tuple[Path, ...], float, SurfacePart], ...]
-    uses: tuple[partial[Exemplar], ...]
+    pictures: tuple[tuple[tuple[Path, ...], float, SurfacePart, partial[Exemplar]], ...]
     strokes: Mapping[str, NDArray[numpy.uint8]]
     folder: Path | None
 
     def ground(self, exemplars: tuple[Exemplar, ...], /) -> Outcome[_Ground]:
         """States what the patches are chosen for, the files of each picture read once for what is in them."""
-        tile, contents = self.synthesis, completed(completed(map(file_hash, files)) for files, _, _ in self.pictures)
+        tile, contents = self.synthesis, completed(completed(map(file_hash, files)) for files, *_ in self.pictures)
         return contents.map(
             lambda held: _Ground(
                 size=tile.size,
                 whole=tile.whole,
                 periodic=tile.periodic,
                 patch=tile.patch,
-                pictures=tuple((tuple(map(str, files)), content, (part, width, exemplar.maps.extent)) for (files, width, part), content, exemplar in zip(self.pictures, held, exemplars, strict=True)),
+                pictures=tuple(
+                    (tuple(map(str, files)), content, (part, width, exemplar.maps.extent)) for (files, width, part, _), content, exemplar in zip(self.pictures, held, exemplars, strict=True)
+                ),
             )
         )
 
@@ -310,11 +320,12 @@ class _Laid(msgspec.Struct, frozen=True, eq=False):
     def of(cls, kept: _Kept, layers: Mapping[str, IdReference[bpy.types.Image]] = MappingProxyType({}), /) -> Self:
         """Goes by the picture as the file gives it back, which texels are compared with in this session and in later ones."""
         blank = numpy.empty((0, 0, 3), numpy.uint8)
-        return cls(kept, jpeg_decoded(kept.picture).default_value(blank) if kept.picture else blank, layers)
+        return cls(msgspec.structs.replace(kept, images={}), jpeg_decoded(kept.picture).default_value(blank) if kept.picture else blank, layers)
 
     def images(self) -> dict[str, bpy.types.Image]:
         """The layers there are, those somebody deleted left out."""
-        return {layer: image for layer, held in self.layers.items() for image in held.resolve().to_option().to_list()}
+        live = IdReference.live(self.layers.values())
+        return {layer: live[held] for layer, held in self.layers.items() if held in live}
 
     def strokes(self) -> dict[str, NDArray[numpy.uint8]]:
         """What is painted in each layer, one without an image as the file keeps it."""
@@ -359,7 +370,7 @@ class LaidMaterials:
         """What a material was laid from, read from the file where this session has not laid it. A copy goes on from what its original kept, in layers of its own."""
         uid = material.session_uid
         if uid not in self.held and (kept := _stored(material)) is not None:
-            self.held[uid] = _Laid.of(msgspec.structs.replace(kept, images={}))
+            self.held[uid] = _Laid.of(kept)
         return self.held.get(uid)
 
     def keep(self, material: bpy.types.Material, laid: _Laid, /) -> Outcome[None]:
@@ -390,7 +401,7 @@ class LaidMaterials:
 
     def _taken(self, material: bpy.types.Material, kept: _Kept, before: NDArray[numpy.uint8] | None = None, /) -> Outcome[None]:
         """Goes on from a record, its images filled as it says. After an undo an image Blender calls changed holds the strokes instead, over the picture of the record or the one from `before`."""
-        laid = _Laid.of(msgspec.structs.replace(kept, images={}))
+        laid = _Laid.of(kept)
         images = self._named(material, kept) if laid.picture.size else {}
         painted = {layer: _brushed(image, laid.picture, before) for layer, image in images.items() if before is not None and image.is_dirty}
         followed = laid.keeping({layer: plane for layer, found in painted.items() for plane in found.to_option().to_list()})
@@ -506,18 +517,7 @@ def _guide(strokes: Mapping[str, NDArray[numpy.uint8]], strength: float, /) -> G
 
 def _tile(addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Material, PhotographedTile]]:
     """The material an editor shows, or that of the active object, with what it is laid from."""
-    shown = getattr(context, "material", None) or (None if context.active_object is None else context.active_object.active_material)
-    return present(context, "active material", shown).bind(lambda material: TILE.read(addon, material).map(lambda tile: (material, tile)))
-
-
-def _developing(photographs: Photographs, addon: Addon, /) -> Callable[[Path, SurfacePart | None], Outcome[Path]]:
-    """Takes both folders before a worker reads the pictures."""
-    folder, cuts = addon.folder / "photographs", Path(bpy.app.tempdir, "photographs")
-
-    def read(file: Path, part: SurfacePart | None, /) -> Outcome[Path]:
-        return photographs.developed(file, folder).bind(lambda held: Ok(held) if part is None else part.cut(held, cuts))
-
-    return read
+    return active_material(context).bind(lambda material: TILE.read(addon, material).map(lambda tile: (material, tile)))
 
 
 def _ordered(
@@ -530,7 +530,6 @@ def _ordered(
     /,
 ) -> Outcome[_Order]:
     """Reads the settings, `unit` the meters of one length of the scene."""
-    held = tuple((files, picture, part) for files, picture, part in pictures if files)
     across, down = (length * unit for length in tile.size)
     synthesis = Synthesis(
         size=(across, down),
@@ -544,39 +543,34 @@ def _ordered(
         feather=tile.feather * unit,
         seed=tile.seed,
     )
-    uses = tuple(
-        partial(
-            Exemplar,
-            evened=picture.evened * unit or None,
-            weight=picture.weight,
-            mirrored=picture.use_mirror,
-            turns=tuple(math.tau * turn / picture.turns for turn in range(picture.turns)) if picture.turns > 1 else None,
+    sources = tuple(
+        (
+            files,
+            picture.width * unit,
+            part,
+            partial(
+                Exemplar,
+                evened=picture.evened * unit or None,
+                weight=picture.weight,
+                mirrored=picture.use_mirror,
+                turns=tuple(math.tau * turn / picture.turns for turn in range(picture.turns)) if picture.turns > 1 else None,
+            ),
         )
-        for _, picture, _ in held
+        for files, picture, part in pictures
+        if files
     )
     large = tile.texels**2 * min(across, down) / max(across, down) > PACKED_TEXELS
     folder: Outcome[Path | None] = texture_folder() if large else Ok(None)
     order = folder.map(
         lambda place: _Order(
-            name=name,
-            uv_map=tile.uv_map,
-            texels=tile.texels,
-            relief=tile.relief,
-            strength=tile.strength,
-            synthesis=synthesis,
-            develop=developing,
-            pictures=tuple((files, picture.width * unit, part) for files, picture, part in held),
-            uses=uses,
-            strokes=strokes,
-            folder=place,
+            name=name, uv_map=tile.uv_map, texels=tile.texels, relief=tile.relief, strength=tile.strength, synthesis=synthesis, develop=developing, pictures=sources, strokes=strokes, folder=place
         )
     )
-    return order if held else Error(Fault.of(Reason.ABSENT, name, member="photographs"))
+    return order if sources else Error(Fault.of(Reason.ABSENT, name, member="photographs"))
 
 
-def _exemplar(developing: Callable[[Path, SurfacePart], Outcome[Path]], picture: tuple[tuple[Path, ...], float, SurfacePart], use: partial[Exemplar], /) -> Outcome[Exemplar]:
+def _exemplar(developing: Callable[[Path, SurfacePart], Outcome[Path]], files: tuple[Path, ...], width: float, part: SurfacePart, use: partial[Exemplar], /) -> Outcome[Exemplar]:
     """Reads the maps of one picture. What is cut out of it, as a window or a passer-by, or left out by its color gives no pieces."""
-    files, width, part = picture
 
     def sized(textures: TextureSet, /) -> Outcome[Exemplar]:
         columns, rows = textures.native
@@ -589,7 +583,7 @@ def _exemplar(developing: Callable[[Path, SurfacePart], Outcome[Path]], picture:
 def _choosing(order: _Order, before: _Kept | None, /, *, anew: bool) -> Generator[float, None, Outcome[_Chosen]]:
     """Reads the pictures and chooses the patches, going on from those laid before where they still fit. Closed, it returns what is chosen so far, if anything is."""
     yield 0.0
-    read = completed(starmap(partial(_exemplar, order.develop), zip(order.pictures, order.uses, strict=True))).bind(lambda found: order.ground(found).map(lambda ground: (found, ground)))
+    read = completed(_exemplar(order.develop, *picture) for picture in order.pictures).bind(lambda found: order.ground(found).map(lambda ground: (found, ground)))
     if isinstance(read, Error):
         return read
     exemplars, ground = read.ok
@@ -750,7 +744,7 @@ def make_repeating_material(photographs: Photographs, call: Call[TileChoice], /)
 
         return TILE.read(addon, material).bind(filled)
 
-    order = chosen.bind(lambda found: _ordered(name, form, ((files, form, SurfacePart()) for files in found), {}, unit, _developing(photographs, addon)))
+    order = chosen.bind(lambda found: _ordered(name, form, ((files, form, SurfacePart()) for files in found), {}, unit, photographs.reader(addon)))
     ready = combined(active_item(call.context), order).outcome
     return (yield from continued(ready, lambda pair: _laying(addon, pair[0], pair[1], None, begun)))
 
@@ -763,7 +757,7 @@ def lay_photographs(photographs: Photographs, call: Call[LayChoice], /) -> Gener
         material, tile = held
         laid = LAID[addon].find(material)
         pictures = ((row.paths, row, row.surface) for row in tile.pictures)
-        order = _ordered(bpy.path.clean_name(material.name), tile, pictures, {} if laid is None else laid.strokes(), length_scale(context.scene), _developing(photographs, addon))
+        order = _ordered(bpy.path.clean_name(material.name), tile, pictures, {} if laid is None else laid.strokes(), length_scale(context.scene), photographs.reader(addon))
         return order.map(lambda stated: (material, stated))
 
     ready = combined(active_item(context), _tile(addon, context).bind(ordered)).outcome
@@ -823,39 +817,26 @@ def paint_photographed(call: Call[LayerChoice]) -> Outcome[OperatorResult]:
         return wiped if image is None else wiped.bind(lambda _: bpy_call(image, bpy.data.images.remove, image))
 
     def pressed(material: bpy.types.Material, tile: PhotographedTile, /) -> Outcome[object]:
-        laid = present(material, "picture to paint over yet", next((held for held in (LAID[addon].find(material),) if held is not None and held.picture.size), None))
+        previous = LAID[addon].find(material)
+        laid = present(material, "picture to paint over yet", previous if previous is not None and previous.picture.size else None)
         tools = present(context, "scene to paint in", context.tool_settings)
         return laid.bind(lambda held: wiped(material, held)) if clear else combined(laid, active_item(context), tools).bind(partial(painted, material, tile))
 
     return _tile(addon, context).bind(lambda held: pressed(*held)).map(lambda _: Finished())
 
 
-def _shown_picture(photographs: Photographs, call: Call[MarkChoice], /) -> Outcome[tuple[Outcome[Path], Callable[[], Outcome[TilePicture]]]]:
-    """Finds the file of a picture the active material is laid from, and its settings wherever an undo puts them."""
+def _shown_picture(photographs: Photographs, call: Call[MarkChoice], /) -> tuple[Outcome[Path], Callable[[], Outcome[TilePicture]]]:
+    """Find the selected picture and resolve the same material and files again after undo."""
     addon, index = call.addon, call.properties.index
+    selected = _tile(addon, call.context).map(lambda held: (IdReference.of(held[0]), tuple(path for row in held[1].pictures[index : index + 1] for path in row.paths)))
 
-    def found(held: tuple[bpy.types.Material, PhotographedTile], /) -> Outcome[tuple[Outcome[Path], Callable[[], Outcome[TilePicture]]]]:
-        material, tile = held
-        reference = IdReference.of(material)
-        paths = tuple(path for row in tile.pictures[index : index + 1] for path in row.paths)
+    def find(held: tuple[IdReference[bpy.types.Material], tuple[Path, ...]], /) -> Outcome[TilePicture]:
+        reference, paths = held
+        tile = reference.resolve().bind(lambda live: TILE.read(addon, live))
+        return tile.bind(lambda live: present(reference, paths, next((row for row in live.pictures[index : index + 1] if row.paths == paths), None)))
 
-        def find() -> Outcome[TilePicture]:
-            current = reference.resolve().bind(lambda live: TILE.read(addon, live))
-            return current.bind(lambda live: present("material", paths, next((row for row in live.pictures[index : index + 1] if row.paths == paths), None)))
-
-        return present(material, f"photograph {index + 1}", next(iter(paths), None)).map(lambda path: (photographs.develop(addon, path), find))
-
-    return _tile(addon, call.context).bind(found)
-
-
-def mark_laid_photograph(photographs: Photographs, call: Call[MarkChoice], /) -> Outcome[OperatorResult]:
-    """Shows the photograph in an Image Editor, to drag four corners onto a rectangle of the surface and a line onto something known. What lies outside gives no pieces, and a picture taken at an angle is seen straight on."""
-    return _shown_picture(photographs, call).bind(lambda held: mark_photograph(call.addon, call.context, *held, whole=call.properties.use_whole))
-
-
-def read_laid_colors(photographs: Photographs, call: Call[MarkChoice], /) -> Generator[float, None, Outcome[OperatorResult]]:
-    """Lists the colors of the surface, to turn off those of anything else, as mortar, a car or the sky."""
-    return (yield from continued(_shown_picture(photographs, call), lambda held: read_photograph_colors(call.addon, *held)))
+    file = selected.bind(lambda held: present(held[0], f"photograph {index + 1}", next(iter(held[1]), None)))
+    return file.bind(partial(photographs.develop, addon)), lambda: selected.bind(find)
 
 
 def _marks(mark: Operator[MarkChoice], colors: Operator[MarkChoice], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon, /) -> None:
@@ -881,37 +862,31 @@ def _layers(lay: Operator[LayChoice], layout: bpy.types.UILayout, context: bpy.t
                 Button(OperatorCall(paint_photographed, {"layer": layer.value, "clear": True}), text="", icon="X").draw(row, context, addon)
 
 
-class PhotographPanel(msgspec.Struct, frozen=True):
-    """Panel in Properties > Material where a material is laid from photographs, and laid again after a stroke of a brush. The .blend file keeps what was laid and painted, so both go on once it is opened again."""
+def photograph_panel(addon: Addon, photographs: Photographs, /, *, place: EditorRegion) -> Declarations:
+    """Panel and commands for laying photographs and preserving brush strokes across edits and file saves."""
+    lay, events = Operator.of(LayChoice, condition=ACTIVE_OBJECT, icon="FILE_REFRESH", options=frozenset())(partial(lay_photographs, photographs)), bpy.app.handlers
+    source = partial(_shown_picture, photographs)
+    mark = Operator.of(MarkChoice, key="mark_laid_photograph", condition=ACTIVE_OBJECT, icon="MESH_PLANE")(partial(mark_photograph, source))
+    colors = Operator.of(MarkChoice, key="read_laid_colors", condition=ACTIVE_OBJECT, icon="COLOR")(partial(read_photograph_colors, source))
+    marks = properties(TILE, controls={"corners": lambda _path: partial(_marks, mark, colors)})
 
-    photographs: Photographs
+    def heard(does: Callable[[LaidMaterials], Outcome[None]], /) -> Callable[[], Outcome[None]]:
+        return lambda: does(LAID[addon])
 
-    def declarations(self, addon: Addon, /) -> Declarations:
-        """Registers its commands and the panel, and keeps what was painted as a file opens, a brush rests and the file is saved."""
-        lay, events = Operator.of(LayChoice, condition=ACTIVE_OBJECT, icon="FILE_REFRESH", options=frozenset())(partial(lay_photographs, self.photographs)), bpy.app.handlers
-        mark = Operator.of(MarkChoice, condition=ACTIVE_OBJECT, icon="MESH_PLANE")(partial(mark_laid_photograph, self.photographs))
-        colors = Operator.of(MarkChoice, condition=ACTIVE_OBJECT, icon="COLOR")(partial(read_laid_colors, self.photographs))
-        marks = properties(TILE, controls={"corners": lambda _path: partial(_marks, mark, colors)})
-        place = EditorRegion(space="PROPERTIES", region="WINDOW", context="material")
-
-        def heard(does: Callable[[LaidMaterials], Outcome[None]], /) -> Callable[[], Outcome[None]]:
-            return lambda: does(LAID[addon])
-
-        return (
-            LAID,
-            Startup(heard(LaidMaterials.restore)),
-            Handler(events.blend_import_post, heard(LaidMaterials.restore)),
-            Handler(events.undo_post, heard(LaidMaterials.undone)),
-            Handler(events.redo_post, heard(LaidMaterials.undone)),
-            Handler(events.depsgraph_update_post, when_updated((bpy.types.Image,), lambda _scene, updates: LAID[addon].notice(updates))),
-            Handler(events.save_pre, heard(LaidMaterials.save)),
-            lay,
-            paint_photographed,
-            *MARKS,
-            mark,
-            colors,
-            Panel(key="photographs", title="Photographs", items=(partial(_layers, lay), JobProgress(), *marks), at=(place,), default_closed=True),
-        )
+    return (
+        LAID,
+        Startup(heard(LaidMaterials.restore)),
+        Handler(events.blend_import_post, heard(LaidMaterials.restore)),
+        *(Handler(event, heard(LaidMaterials.undone)) for event in (events.undo_post, events.redo_post)),
+        Handler(events.depsgraph_update_post, when_updated((bpy.types.Image,), lambda _scene, updates: LAID[addon].notice(updates))),
+        Handler(events.save_pre, heard(LaidMaterials.save)),
+        lay,
+        paint_photographed,
+        *MARKS,
+        mark,
+        colors,
+        Panel(key="photographs", title="Photographs", items=(partial(_layers, lay), JobProgress(), *marks), at=(place,), default_closed=True),
+    )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -930,4 +905,4 @@ STROKES: Final = msgspec.msgpack.Decoder(NDArray[numpy.uint8], dec_hook=unpack_a
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PhotographPanel", "Photographs", "repeating_material"]
+__all__ = ["Photographs", "photograph_panel", "repeating_material"]

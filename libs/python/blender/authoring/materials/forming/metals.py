@@ -70,7 +70,7 @@ class Metal(Process, frozen=True, kw_only=True):
         body = Substance(color=mix(self.measured, self.color, face), roughness=gloss, ior=number(1.5), metalness=number(1.0), edge_tint=mix(self.measured, self.edge_tint, edge))
         read = math("GREATER_THAN", self.measured, 0.5)
         metal = msgspec.structs.replace(
-            held.replaced(body, Solid(hardness=self.hardness)), refractive_index=vector_math("SCALE", indices.refractive_index, read), extinction=vector_math("SCALE", indices.extinction, read)
+            held.made(body, Solid(hardness=self.hardness)), refractive_index=vector_math("SCALE", indices.refractive_index, read), extinction=vector_math("SCALE", indices.extinction, read)
         )
         return metal.roughened(self.swell, held.stock, seed + 1.0, octaves=3.0).roughened(self.skin, held.stock, seed + 2.0, octaves=3.0)
 

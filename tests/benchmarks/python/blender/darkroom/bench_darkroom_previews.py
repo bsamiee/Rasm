@@ -1,7 +1,5 @@
 """Plan the pictures of Darkroom's look browser, as each change of the scene asks for while it is open."""
 
-from functools import partial
-
 import bpy
 
 from rasm.addons.addon import Addon
@@ -16,13 +14,13 @@ from rasm.testing.outcomes import settled
 def test_cached_look_browser_opened(benchmark: BenchmarkFixture, extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -> None:
     """Asks for the tile of every look, and plans one picture for each."""
     chain = extension.module("catalog").effect_chain
-    looks, asked = chain.stack_editor.looks, partial(chain.tiles.icon, addon, camera_scene)
-    planned = partial(chain.tiles.wanted, addon, bpy.context)
+    looks = chain.stack_editor.looks
     settled(write(camera_scene, {"render.engine": "CYCLES", "cycles.preview_samples": 4}))
     for name, look in looks.items():
-        asked(name, look)
+        chain.tiles.icon(addon, camera_scene, name, look)
 
-    requests = settled(benchmark(planned))
-    assert sorted(place[-1] for place in requests) == sorted(looks)
+    requests = settled(benchmark(chain.tiles.wanted, addon, bpy.context))
+    expected = sorted(looks)
+    assert sorted(place[-1] for place in requests) == expected
     assert len({request.key for request in requests.values()}) == len(requests)
-    benchmark.extra_info["digest"] = digest_bytes(repr(sorted(looks)).encode())
+    benchmark.extra_info["digest"] = digest_bytes(repr(expected).encode())

@@ -2,6 +2,7 @@ import { Digits } from '@rasm/intl/digits';
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
 import { Array, Data, Effect, FiberHandle, Function, Iterable, MutableRef, Number, Option, Result, Schema, Stream, UndefinedOr } from 'effect';
 import { Mount, Renderer } from 'effect/ui';
+import { attach } from '#/attach';
 import { Presence } from '#/presence';
 import { TextSegmentation } from '#/text/segmentation';
 import { MotionToken } from '#/token';
@@ -18,17 +19,9 @@ const FORCED_COLORS = '(forced-colors: active)';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Args = Schema.Struct({
-    transition: Schema.optionalKey(MotionToken),
-    unit: Schema.optionalKey(Schema.Literals(['grapheme', 'word'])),
-    numerals: Schema.optionalKey(Schema.Literals(['roll', 'text'])),
-    trend: Schema.optionalKey(Schema.Literals(['value', 'up', 'down', 'nearest'])),
-    turns: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-    enter: Schema.optionalKey(Presence.Keyframe),
-    exit: Schema.optionalKey(Presence.Keyframe),
-});
+const Args = Schema.Struct({ transition: Schema.optionalKey(MotionToken), ...TextSegmentation.Matching.fields, enter: Schema.optionalKey(Presence.Keyframe), exit: Schema.optionalKey(Presence.Keyframe) });
 
-type Span = { readonly start: number; readonly text: string };
+type Span = ReturnType<TextSegmentation['letters']>[number];
 
 type Point = { readonly x: number; readonly y: number };
 
@@ -51,7 +44,7 @@ type Snapshot = { readonly layout: Layout; readonly screen: DOMRect; readonly or
 type Session = {
     readonly node: HTMLElement;
     readonly layer: HTMLElement;
-    readonly options: MutableRef.MutableRef<typeof Args.Type>;
+    readonly options: () => typeof Args.Type;
     readonly snapshot: MutableRef.MutableRef<Snapshot | undefined>;
     readonly leavingPieces: MutableRef.MutableRef<readonly (Point & { readonly piece: HTMLElement })[]>;
     readonly highlight: Highlight;
@@ -60,7 +53,7 @@ type Session = {
 };
 
 class Passage extends Data.Class<{ readonly slices: readonly Slice[] }> {
-    readonly #owners = this.slices.flatMap(({ text }, index) => Array.makeBy(text.length, () => index));
+    readonly #owners = this.slices.flatMap(({ text }, index) => Array.replicate(index, text.length));
 
     slicesOf({ start, text }: Span): readonly Slice[] {
         const from = start - (this.slices[0]?.start ?? 0);
@@ -278,7 +271,7 @@ const clipToUnit = (rect: DOMRect, neighbors: readonly DOMRect[], { element, box
 
 const read = (session: Session, snapshot: Snapshot) => {
     const { node } = session;
-    const { transition = 'spatial', enter = {}, exit = enter, ...matching } = MutableRef.get(session.options);
+    const { transition = 'spatial', enter = {}, exit = enter, ...matching } = session.options();
     const style = getComputedStyle(node);
     const hasTravel = MotionToken.hasTravel(node);
     const before = snapshot.layout;
@@ -497,56 +490,48 @@ const watchOf = Function.memoize((document: Document) => {
     return { sessions, observer, highlight };
 });
 
-const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<never> =>
-    'highlights' in CSS
-        ? Stream.callback<never>(
-              Effect.fnUntraced(function* () {
-                  const run = yield* FiberHandle.makeRuntime<never>();
-                  const { sessions, observer, highlight } = watchOf(node.ownerDocument);
-                  const session: Session = {
-                      node,
-                      layer: Object.assign(createSpan(), { ariaHidden: 'true', inert: true }),
-                      options: MutableRef.make(args),
-                      snapshot: MutableRef.make<Snapshot | undefined>(undefined),
-                      leavingPieces: MutableRef.make<readonly (Point & { readonly piece: HTMLElement })[]>([]),
-                      highlight,
-                      hidden: MutableRef.make<readonly StaticRange[]>([]),
-                      clearAfter: (animations) => {
-                          run(
-                              Effect.andThen(
-                                  Effect.forEach(animations, ({ finished }) => Effect.exit(Effect.promise(() => finished)), { concurrency: 'unbounded', discard: true }),
-                                  Effect.sync(() => {
-                                      clear(session);
-                                  }),
-                              ),
-                          );
-                      },
-                  };
-                  node.toggleAttribute('data-text-transition', true);
-                  session.layer.toggleAttribute('data-moving-text', true);
-                  yield* Effect.acquireRelease(
-                      Effect.sync(() => {
-                          sessions.set(node, session);
-                          observer.observe(node, { characterData: true, childList: true, subtree: true });
-                      }),
-                      () =>
-                          Effect.sync(() => {
-                              sessions.delete(node);
-                              clear(session);
-                          }),
-                  );
-                  yield* changes.pipe(
-                      Stream.runForEach((next) => Effect.sync(() => MutableRef.set(session.options, next))),
-                      Effect.forkScoped,
-                  );
-                  yield* Renderer.onFlush({
-                      before: () => {
-                          capture(session);
-                      },
-                  });
-              }),
-          )
-        : Stream.empty;
+const animate = attach<typeof Args.Type, never>(
+    Effect.fnUntraced(function* ({ node, latest }) {
+        const run = yield* FiberHandle.makeRuntime<never>();
+        const { sessions, observer, highlight } = watchOf(node.ownerDocument);
+        const session: Session = {
+            node,
+            layer: Object.assign(createSpan(), { ariaHidden: 'true', inert: true }),
+            options: latest,
+            snapshot: MutableRef.make<Snapshot | undefined>(undefined),
+            leavingPieces: MutableRef.make<readonly (Point & { readonly piece: HTMLElement })[]>([]),
+            highlight,
+            hidden: MutableRef.make<readonly StaticRange[]>([]),
+            clearAfter: (animations) => {
+                run(
+                    Effect.andThen(
+                        Effect.forEach(animations, ({ finished }) => Effect.exit(Effect.promise(() => finished)), { concurrency: 'unbounded', discard: true }),
+                        Effect.sync(() => {
+                            clear(session);
+                        }),
+                    ),
+                );
+            },
+        };
+        node.toggleAttribute('data-text-transition', true);
+        session.layer.toggleAttribute('data-moving-text', true);
+        yield* Effect.acquireRelease(
+            Effect.sync(() => {
+                sessions.set(node, session);
+                observer.observe(node, { characterData: true, childList: true, subtree: true });
+            }),
+            () =>
+                Effect.sync(() => {
+                    sessions.delete(node);
+                    clear(session);
+                }),
+        );
+        yield* Renderer.onFlush({ before: () => capture(session) });
+        return Function.constVoid;
+    }),
+);
+
+const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>) => ('highlights' in CSS ? animate(node, args, changes) : Stream.empty);
 
 const TextTransition = Object.assign(Mount.makeStream('TextTransition', { args: Args }, stream), { Args, stream });
 

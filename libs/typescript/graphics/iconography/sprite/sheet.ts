@@ -1,5 +1,5 @@
 import { aria } from 'aria-query';
-import { Array, Data, Effect, Function, Match, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Data, Effect, Match, Order, Predicate, Record, Schema, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { IconographyError } from '#/errors';
 import type { IconFamily } from '#/family';
@@ -51,8 +51,8 @@ class SymbolScope extends Data.Class<{ readonly symbol: string; readonly namespa
             ids: new Map(elements.flatMap(({ attributes: { id } }) => Array.fromNullishOr(id)).map((id) => [id, id === attributes['id'] ? symbol : `${scopeName}:${id}`])),
             keyframes: new Map(
                 styles
-                    .flatMap((style) => findAll(parse(Xml.text(style)), Function.constTrue))
-                    .flatMap((node) => (node.type === 'Atrule' && isKeyframes(node.name) && node.prelude?.type === 'AtrulePrelude' ? node.prelude.children.toArray().filter(isName).map(readName) : []))
+                    .flatMap((style) => findAll(parse(Xml.text(style)), (node) => node.type === 'Atrule' && isKeyframes(node.name)))
+                    .flatMap((node) => (node.type === 'Atrule' && node.prelude?.type === 'AtrulePrelude' ? node.prelude.children.toArray().filter(isName).map(readName) : []))
                     .map((name) => [name, `${scopeName}:${name}`]),
             ),
         });
@@ -60,11 +60,14 @@ class SymbolScope extends Data.Class<{ readonly symbol: string; readonly namespa
 
     element(element: Xml.Element): Xml.Element {
         const isOwn = element.namespace === this.namespace;
-        const roots = Array.dedupe([this.symbol, ...this.ids.values()]).map((id) => `#${ident.encode(id)}`);
+        const roots = () =>
+            Array.dedupe([this.symbol, ...this.ids.values()])
+                .map((id) => `#${ident.encode(id)}`)
+                .join(',');
         return {
             name: isOwn ? (element.localName ?? element.name) : element.name,
             attributes: Record.map(element.attributes, (value, name) => this.#attribute(name, value)),
-            children: isOwn && element.localName === 'style' ? [`@scope (${roots.join(',')}){${this.#css(Xml.text(element), { context: 'stylesheet' })}}`] : element.children.map((child) => (Predicate.isString(child) ? child : this.element(child))),
+            children: isOwn && element.localName === 'style' ? [`@scope (${roots()}){${this.#css(Xml.text(element), { context: 'stylesheet' })}}`] : element.children.map((child) => (Predicate.isString(child) ? child : this.element(child))),
         };
     }
 

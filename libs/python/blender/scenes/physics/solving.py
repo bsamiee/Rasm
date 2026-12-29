@@ -64,10 +64,13 @@ class FluidSolver:
             Share of the steps solved.
         """
         opened = solver_library().bind(lambda library: library.identity.bind(lambda identity: _planned(recording, folder, earlier, identity, remember)).map(lambda plan: (library, plan)))
-        return (yield from continued(opened, lambda pair: self._solved(*pair) if pair[1].missing else _finished(pair[1].folder)))
+        return (yield from continued(opened, lambda pair: self._solved(*pair)))
 
     def _solved(self, library: SolverLibrary, plan: _Plan, /) -> Generator[float, None, Outcome[Path]]:
         """Solves what is missing in the order of its time, a step of the lead at a time in a box that never ran."""
+        if not plan.missing:
+            yield 1.0
+            return Ok(plan.folder)
         recording = plan.recording
         timeline = self._timed(library, recording)
         if isinstance(timeline, Error):
@@ -129,11 +132,6 @@ def _planned(recording: Recording, folder: Path, earlier: tuple[Path, ...], iden
     frames = {target / name: index for name, index in names.items()}
     taken = make_folder(target).bind(lambda _: accumulated(_linked(held[mark], path) for path, index in frames.items() if (mark := marks[index]) in held and held[mark] != path))
     return taken.map(lambda _: _Plan(recording=recording, folder=target, marks=marks, missing={path: index for path, index in frames.items() if marks[index] not in held}))
-
-
-def _finished(folder: Path, /) -> Generator[float, None, Outcome[Path]]:
-    yield 1.0
-    return Ok(folder)
 
 
 def _linked(source: Path, target: Path, /) -> Outcome[Path]:

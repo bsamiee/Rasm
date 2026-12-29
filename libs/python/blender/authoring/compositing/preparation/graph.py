@@ -19,6 +19,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, Entry, needs_
 from rasm.compositing.effects.entries import PlacedEffect, staged
 from rasm.compositing.effects.graphs import CameraFrame, GroupContext
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace, PixelGrid, uv_mapped
+from rasm.compositing.operations.filters import statistic
 from rasm.compositing.stacks.layers import RenderPass, StackLayer
 from rasm.compositing.stacks.recombination import Recombined
 from rasm.compositing.stacks.store import PlacedStack
@@ -125,9 +126,7 @@ class StagedScene:
         neutral = Expr(kind=bpy.types.CompositorNodeTranslate, inputs=(("Image", realized), ("X", -location["X"]), ("Y", -location["Y"])), socket="Image", socket_type=bpy.types.NodeSocketColor)
         space = FrameSpace.of(realized, frame.aspect, frame.scale)
         pitch = vector_math("DIVIDE", (1.0, 1.0, 0.0), space.scale)
-        minimum, maximum = (
-            tuple(Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", space.point), ("Channel", channel)), socket=socket) for channel in ("Red", "Green")) for socket in ("Minimum", "Maximum")
-        )
+        minimum, maximum = (tuple(statistic(space.point, socket, channel=channel) for channel in ("Red", "Green")) for socket in ("Minimum", "Maximum"))
         terms: Mapping[Identifier, Expr] = {
             "carrier": Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", (2, 1)),), socket="Image", socket_type=bpy.types.NodeSocketColor),
             "bounds": combine_color(
@@ -265,9 +264,7 @@ def stack_stages[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGr
 ) -> Outcome[tuple[Preparation, ...]]:
     """Returns the effects of every layer to prepare, those of a nested stack first: what runs in an evaluated copy of the scene, or without one all that could at some frame."""
 
-    def targets(tree: bpy.types.NodeTree, nested: tuple[PlacedStack[bpy.types.CompositorNodeGroup], ...], layer: StackLayer) -> Outcome[tuple[Preparation, ...]]:
-        nodes = KeyedTree.of(tree, stack.namespace).nodes
-
+    def targets(nodes: Mapping[Identifier, bpy.types.Node], nested: tuple[PlacedStack[bpy.types.CompositorNodeGroup], ...], layer: StackLayer) -> Outcome[tuple[Preparation, ...]]:
         def led(node: bpy.types.CompositorNodeGroup, found: tuple[Preparation, ...]) -> Outcome[tuple[Preparation, ...]]:
             return settable(node, stack.namespace).map(lambda _: tuple(msgspec.structs.replace(row, nodes=(node, *row.nodes)) for row in found)) if found else Ok(())
 
@@ -281,8 +278,9 @@ def stack_stages[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGr
         shown = (stack_stages(held, entry, evaluated).bind(partial(led, held.owner)) for held in nested if held.owner == nodes.get(layer.node))
         return accumulated((*shown, *map(own, layer.effects))).map(lambda found: tuple(itertools.chain.from_iterable(found))) if layer.visible else Ok(())
 
-    return combined(stack.group, stack.nested(), stack.structure() if evaluated is None else stack.at(evaluated).read()).bind(
-        lambda tree, nested, held: accumulated(targets(tree, nested, layer) for layer in held.layers).map(lambda found: tuple(itertools.chain.from_iterable(found)))
+    nodes = stack.group.map(lambda tree: KeyedTree.of(tree, stack.namespace).nodes)
+    return combined(nodes, stack.nested(), stack.structure() if evaluated is None else stack.at(evaluated).read()).bind(
+        lambda live, nested, held: accumulated(targets(live, nested, layer) for layer in held.layers).map(lambda found: tuple(itertools.chain.from_iterable(found)))
     )
 
 

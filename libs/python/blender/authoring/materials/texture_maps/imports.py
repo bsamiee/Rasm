@@ -1,9 +1,10 @@
 """Import texture sets into the active object's material slot."""
 
+from collections.abc import Sequence
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import bpy
 from expression import identity, Ok
@@ -34,22 +35,24 @@ from rasm.records.transactions import commit
 class TextureImport(bpy.types.PropertyGroup):
     """Texture placement and relief controls in the file browser."""
 
-    openpbr: Annotated[bool, bpy.props.BoolProperty(name="OpenPBR", description="Use OpenPBR shading and native map values in place of Principled BSDF", default=True)]
+    openpbr: Annotated[bool, bpy.props.BoolProperty(name="OpenPBR", description="Use OpenPBR shading and native map values in place of Principled BSDF", default=Textured().openpbr)]
     projection: Annotated[
-        str,
+        Literal["FLAT", "BOX"],
         bpy.props.EnumProperty(
             name="Projection",
             items=enum_items(item for item in Descriptor.of(bpy.types.ShaderNodeTexImage, "projection", bpy.types.EnumProperty).prop.enum_items if item.identifier in {"FLAT", "BOX"}),
-            default="FLAT",
+            default=Textured().projection,
         ),
     ]
     projection_blend: Annotated[float, bpy.props.FloatProperty(name="Box Blend", min=0.0, max=1.0, subtype="FACTOR")]
     uv_map: Annotated[str, bpy.props.StringProperty(name="UV Map", description="UV layer used by image sampling and tangent normals")]
-    repeat: Annotated[tuple[float, float], bpy.props.FloatVectorProperty(name="Repeat", size=2, default=(1.0, 1.0))]
-    opacity_channel: Annotated[str, bpy.props.EnumProperty(name="Opacity Channel", items=enum_items((channel, channel, None) for channel in ("Color", "Alpha")), default="Color")]
+    repeat: Annotated[Sequence[float], bpy.props.FloatVectorProperty(name="Repeat", size=len(Textured().repeat), default=Textured().repeat)]
+    opacity_channel: Annotated[
+        Literal["Color", "Alpha"], bpy.props.EnumProperty(name="Opacity Channel", items=enum_items((channel, channel, None) for channel in ("Color", "Alpha")), default=Textured().opacity_channel)
+    ]
     deform: Annotated[bool, bpy.props.BoolProperty(name="Displacement", description="Use the selected height map for material displacement")]
     displacement_scale: Annotated[float, bpy.props.FloatProperty(name="Scale", subtype="DISTANCE", default=1.0)]
-    midlevel: Annotated[float, bpy.props.FloatProperty(name="Midlevel", description="Texture value at rest", default=0.5)]
+    midlevel: Annotated[float, bpy.props.FloatProperty(name="Midlevel", description="Texture value at rest", default=Textured().midlevel)]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -82,14 +85,22 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
         if not found.maps:
             return Ok(Cancelled(reason="No chosen file matches a map kind"))
         form = call.properties
-        chosen = {name: getattr(form, name) for name in ("openpbr", "projection", "projection_blend", "uv_map", "opacity_channel", "midlevel")}
-        setup = msgspec.structs.replace(found, **chosen, repeat=(form.repeat[0], form.repeat[1]), displacement_scale=form.displacement_scale if form.deform else None)
-        name = shared_name(path for path in call.paths if path not in unmatched) or label(setup.ownership.key)
+        name = shared_name(path for path in call.paths if path not in unmatched) or label(found.ownership.key)
 
         def shaded(rollback: ExitStack, item: bpy.types.Object, /) -> Outcome[None]:
             chart = form.uv_map if form.projection == "BOX" else unfold(rollback, call.context, item, item, form.uv_map, repeats=True)
-            laid = setup if isinstance(item.data, bpy.types.Mesh) and chart in item.data.uv_layers else msgspec.structs.replace(setup, uv_map=chart)
-            made = setup.ownership.acquire(call.addon.manifest.id, lambda: bpy_call(name, bpy.data.materials.new, name).bind(emptied), scope=rollback)
+            laid = msgspec.structs.replace(
+                found,
+                openpbr=form.openpbr,
+                projection=form.projection,
+                projection_blend=form.projection_blend,
+                opacity_channel=form.opacity_channel,
+                uv_map=form.uv_map if isinstance(item.data, bpy.types.Mesh) and chart in item.data.uv_layers else chart,
+                repeat=tuple(form.repeat),
+                midlevel=form.midlevel,
+                displacement_scale=form.displacement_scale if form.deform else None,
+            )
+            made = laid.ownership.acquire(call.addon.manifest.id, lambda: bpy_call(name, bpy.data.materials.new, name).bind(emptied), scope=rollback)
             surfaced = made.bind(lambda material: install_surface(material, laid.outputs(), call.addon.manifest.id, method="BOTH" if form.deform else None, scope=rollback))
             return surfaced.bind(partial(assign_material, rollback, item))
 

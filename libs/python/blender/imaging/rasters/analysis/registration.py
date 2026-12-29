@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from itertools import accumulate, pairwise, starmap
 import math
+from operator import mul
 from typing import Final, Self
 
 import msgspec
@@ -35,16 +36,17 @@ class Registration(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, first: NDArray[numpy.float32 | numpy.float64], second: NDArray[numpy.float32 | numpy.float64], /) -> Self:
         """Lays two planes of lightness of one size over each other, up to half their width apart and about two times as near."""
         size, scale = numpy.array(first.shape), _nearer(_spectrum(first), _spectrum(second))
+        target = numpy.asarray(second, dtype=numpy.float64)
         middle = (size - 1.0).reshape(2, 1, 1) / 2.0
         places, window = numpy.indices(first.shape) - middle, numpy.multiply.outer(*map(numpy.hanning, first.shape))
 
         def seen(shift: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
-            return map_coordinates(second.astype(numpy.float64), scale * (places + shift.reshape(2, 1, 1)) + middle, order=1, cval=numpy.nan)
+            return map_coordinates(target, scale * (places + shift.reshape(2, 1, 1)) + middle, order=1, cval=numpy.nan)
 
         def spectrum(plane: NDArray[numpy.float64], /) -> NDArray[numpy.complex128]:
             return numpy.fft.rfft2(numpy.nan_to_num(plane - numpy.nanmean(plane)) * window)
 
-        shared = spectrum(first.astype(numpy.float64)).conj() * spectrum(seen(numpy.zeros(2)))
+        shared = spectrum(numpy.asarray(first, dtype=numpy.float64)).conj() * spectrum(seen(numpy.zeros(2)))
         agreed = numpy.fft.irfft2(shared / (numpy.abs(shared) ** 0.8 + 1e-9), first.shape)
         peak = numpy.array(numpy.unravel_index(agreed.argmax(), first.shape))
         around = numpy.array([[agreed[tuple((peak + step * axis) % size)] for step in (-1, 0, 1)] for axis in numpy.eye(2, dtype=int)])
@@ -52,7 +54,8 @@ class Registration(msgspec.Struct, frozen=True, kw_only=True):
         down, right = shift = (peak + size // 2) % size - size // 2 + between
         laid = seen(shift)
         held = numpy.isfinite(laid)
-        agreement = float(numpy.corrcoef(first[held], laid[held])[0, 1]) if held.mean() >= _LEAST and min(float(first[held].std()), float(laid[held].std())) > 0.0 else 0.0
+        one, two = first[held], laid[held]
+        agreement = float(numpy.corrcoef(one, two)[0, 1]) if held.mean() >= _LEAST and min(float(one.std()), float(two.std())) > 0.0 else 0.0
         return cls(scale=scale, shift=(float(right) / first.shape[1], float(down) / first.shape[1]), agreement=agreement)
 
     def overlap(self, first: NDArray[numpy.float64], second: NDArray[numpy.float64], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
@@ -74,7 +77,7 @@ def magnified(planes: Iterable[NDArray[numpy.float32 | numpy.float64]], /) -> tu
     Returns:
         One factor for each plane, 1 for the first.
     """
-    return tuple(accumulate(starmap(_nearer, pairwise(map(_spectrum, planes))), lambda held, step: held * step, initial=1.0))
+    return tuple(accumulate(starmap(_nearer, pairwise(map(_spectrum, planes))), mul, initial=1.0))
 
 
 def _spectrum(plane: NDArray[numpy.float32 | numpy.float64], /) -> tuple[NDArray[numpy.float64], float]:

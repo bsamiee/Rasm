@@ -1,10 +1,10 @@
 """Native signature translation, lookups that can miss, and the staging lifetime under Hatch."""
 
 import ast
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 import importlib.util
-from itertools import groupby
 from pathlib import Path
 import re
 import sys
@@ -14,14 +14,6 @@ from hatchling.builders.hooks.custom import CustomBuildHook
 from hatchling.builders.wheel import WheelBuilder
 import PyOpenColorIO
 import pytest
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _results(overloads: tuple[ast.FunctionDef, ...], /) -> set[str]:
-    """Returns the result types the overloads of a method state."""
-    return {ast.unparse(node.returns) for node in overloads if node.returns is not None}
-
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -75,22 +67,17 @@ def translated(stubbed: Callable[[ModuleType], ast.Module]) -> Callable[[str], s
 
 
 @pytest.fixture(scope="module")
-def members(hook_module: ModuleType, tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, tuple[ast.FunctionDef, ...]]:
-    """Overloads of each method in the stub of OpenColorIO, by `<class>.<method>`."""
+def results(hook_module: ModuleType, tmp_path_factory: pytest.TempPathFactory) -> Mapping[tuple[str, str], set[str]]:
+    """Result annotations of each method in the OpenColorIO stub, including all its overloads."""
     folder = tmp_path_factory.mktemp("stubs")
     hook_module.color_stubs(folder, PyOpenColorIO)
-    methods = sorted(
-        (
-            (f"{owner.name}.{node.name}", node)
-            for path in folder.rglob("*.pyi")
-            for owner in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-            if isinstance(owner, ast.ClassDef)
-            for node in owner.body
-            if isinstance(node, ast.FunctionDef)
-        ),
-        key=lambda row: row[0],
-    )
-    return {name: tuple(node for _, node in rows) for name, rows in groupby(methods, key=lambda row: row[0])}
+    classes = (node for path in folder.rglob("*.pyi") for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(node, ast.ClassDef))
+    methods = ((owner.name, node) for owner in classes for node in owner.body if isinstance(node, ast.FunctionDef))
+    annotations: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+    for owner, method in methods:
+        if method.returns is not None:
+            annotations[owner, method.name].add(ast.unparse(method.returns))
+    return dict(annotations)
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -116,11 +103,6 @@ def test_opaque_replaces_object_repr_defaults_and_keeps_enums_or_unclosed(hook_m
     assert hook_module.scrub_opaque_defaults(enum_pattern, raw) == expected
 
 
-def test_parser_rewrites_object_repr_defaults_containing_commas_before_argument_splitting(translated: Callable[[str], str]) -> None:
-    """An object repr containing commas parses as one argument defaulted to `...` instead of splitting mid-repr."""
-    assert translated("cfg: int = <Config a, b at 0xdead>, count: int = 2") == "cfg: int=..., count: int=2"
-
-
 def test_parser_keeps_unclosed_angle_bracket_as_invalid_expression(translated: Callable[[str], str], caplog: pytest.LogCaptureFixture) -> None:
     """An unclosed `<` default is left untouched so pybind11-stubgen reports it as an invalid expression."""
     translated("broken: int = <unclosed")
@@ -135,16 +117,13 @@ def test_parser_keeps_unclosed_angle_bracket_as_invalid_expression(translated: C
         ("self, x: int = 0, y: int", "self, x: int, y: int"),
         ("a: int, /, b: int = 1, *, c: int = 2, d: int", "a: int, /, b: int=1, *, c: int=2, d: int"),
         ("a: int = 1, *values: int, b: int", "a: int=1, *values: int, b: int"),
+        ("cfg: int = <Config a, b at 0xdead>, count: int = 2", "cfg: int=..., count: int=2"),
+        ("a: str, b: str = None", "a: str, b: str | None=None"),
     ],
 )
-def test_printer_repairs_positional_defaults(translated: Callable[[str], str], arguments: str, expected: str) -> None:
-    """Required positional arguments remove preceding defaults while keyword-only arguments preserve them."""
+def test_translated_defaults(translated: Callable[[str], str], arguments: str, expected: str) -> None:
+    """Opaque, nullable and required parameters retain the defaults the Python signature permits."""
     assert translated(arguments) == expected
-
-
-def test_none_is_accepted_where_it_is_the_default_and_nowhere_else(translated: Callable[[str], str]) -> None:
-    """An argument defaulting to None takes None, and a required one stated so would hide a wrong call."""
-    assert translated("a: str, b: str = None") == "a: str, b: str | None=None"
 
 
 # --- [TYPES]
@@ -169,11 +148,12 @@ def test_fix_module_names_resolves_cxx_annotations_and_qualifies_shadowed_builti
 
     body = stubbed(probe).body
     (function,) = (node for node in body if isinstance(node, ast.FunctionDef))
-    assert (function.name, ast.unparse(function.args), _results((function,))) == (make_transform.__name__, "kind: builtins.type, count: int", {LocalTransform.__name__})
+    assert function.returns is not None
+    assert (function.name, ast.unparse(function.args), ast.unparse(function.returns)) == (make_transform.__name__, "kind: builtins.type, count: int", LocalTransform.__name__)
     assert "import builtins" in map(ast.unparse, body)
 
 
-def test_color_lookups_answer_none_where_the_native_ones_do(members: Mapping[str, tuple[ast.FunctionDef, ...]]) -> None:
+def test_color_lookups_answer_none_where_the_native_ones_do(results: Mapping[tuple[str, str], set[str]]) -> None:
     """Each lookup an empty object answers with None says so, and the ones that always hold a value do not."""
     config, merger = PyOpenColorIO.Config.CreateRaw(), PyOpenColorIO.ConfigMerger.Create()
     lookups = (
@@ -186,10 +166,9 @@ def test_color_lookups_answer_none_where_the_native_ones_do(members: Mapping[str
         (merger, "getParams", (0,)),
     )
     assert [getattr(owner, name)(*arguments) for owner, name, arguments in lookups] == [None] * len(lookups)
-    stated = {f"{type(owner).__name__}.{name}": _results(members[f"{type(owner).__name__}.{name}"]) for owner, name, _ in lookups}
-    assert {member: result for member, result in stated.items() if not all(kind.endswith(" | None") for kind in result)} == {}
-    assert _results(members["ColorSpaceIterator.__next__"]) == {"ColorSpace"}
-    assert _results(members["ColorSpaceMenuParameters.getConfig"]) == {"Config"}
+    assert all(kind.endswith(" | None") for owner, name, _ in lookups for kind in results[type(owner).__name__, name])
+    assert results["ColorSpaceIterator", "__next__"] == {"ColorSpace"}
+    assert results["ColorSpaceMenuParameters", "getConfig"] == {"Config"}
 
 
 # --- [STAGING]

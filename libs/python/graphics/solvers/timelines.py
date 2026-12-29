@@ -66,9 +66,9 @@ class Timeline:
         target, held = self._index(time), self._simulation
 
         def reached(simulation: Simulation, /) -> Outcome[Frame]:
-            records = (tuple(settings.driven(index * self.frame) for settings in self.settings.values()) for index in range(self._driven, target + 1))
-            changes = (index for index, (before, after) in enumerate(pairwise(records), self._driven + 1) if before != after)
-            driven = (self._drive(simulation, index, pace, progress) for index in changes)
+            records = map(self._inputs, range(self._driven, target + 1))
+            changes = ((index, after) for index, (before, after) in enumerate(pairwise(records), self._driven + 1) if before != after)
+            driven = (self._drive(simulation, index, after, pace, progress) for index, after in changes)
             fault = next((result for result in driven if isinstance(result, Error)), None)
             if fault is not None:
                 return fault
@@ -81,15 +81,19 @@ class Timeline:
     def edit(self, settings: Mapping[str, SolverSettings], /) -> Outcome[None]:
         """Takes other settings, and solves again from the first frame they differ at. What makes a solver starts all of them anew, as does a change that a solver refused."""
         before, simulation, self.settings = self.settings, self._simulation, settings
-        same = before.keys() == settings.keys() and all(held.kind == settings[name].kind and held.made == settings[name].made for name, held in before.items())
-        times = ((index, index * self.frame) for index in range(self._driven + 1))
-        first = next((index for index, time in times if not same or any(held.driven(time) != settings[name].driven(time) for name, held in before.items())), None)
-        if first is None or simulation is None:
+        if simulation is None:
             return Ok(None)
+        same = before.keys() == settings.keys() and all(held.kind == settings[name].kind and held.made == settings[name].made for name, held in before.items())
+        frames = enumerate(map(self._inputs, range(self._driven + 1)))
+        changes = ((index, values) for index, values in frames if any(held.driven(index * self.frame) != values[name] for name, held in before.items()))
+        change = next(changes, None) if same else (0, {})
+        if change is None:
+            return Ok(None)
+        first, values = change
         if first <= self._index(simulation.earliest):
             self._simulation, self.solvers = None, {}
             return Ok(None)
-        changed = self._drive(simulation, first, None, None).bind(lambda _: simulation.advance(first * self.frame))
+        changed = self._drive(simulation, first, values).bind(lambda _: simulation.advance(first * self.frame))
         if isinstance(changed, Error):
             self.settings, self._simulation, self.solvers = before, None, {}
         return changed.map(lambda _: None)
@@ -97,6 +101,9 @@ class Timeline:
     def _index(self, time: float, /) -> int:
         fraction, whole = math.modf(max(time, 0.0) / self.frame)
         return int(whole) + (fraction >= 0.5)
+
+    def _inputs(self, index: int, /) -> Mapping[str, Mapping[str, object]]:
+        return {name: settings.driven(index * self.frame) for name, settings in self.settings.items()}
 
     def _start(self) -> Outcome[Simulation]:
         """Makes every solver at 0 seconds, in the order they are named, so one that follows another comes after it."""
@@ -115,13 +122,13 @@ class Timeline:
 
         return self.library.start(frame=self.frame, history=self.history).bind(added)
 
-    def _drive(self, simulation: Simulation, index: int, pace: Mapping[str, float] | None, progress: Progress | None, /) -> Outcome[None]:
+    def _drive(self, simulation: Simulation, index: int, records: Mapping[str, Mapping[str, object]], pace: Mapping[str, float] | None = None, progress: Progress | None = None, /) -> Outcome[None]:
         """Stands at the frame before a change and hands each solver its records, which hold from the frame of the change on."""
 
-        def edited(name: str, settings: SolverSettings, /) -> Outcome[None]:
-            return _followed(settings.driven(index * self.frame), self.solvers).bind(lambda records: self.solvers[name].edit(**records))
+        def edited(name: str, values: Mapping[str, object], /) -> Outcome[None]:
+            return _followed(values, self.solvers).bind(lambda resolved: self.solvers[name].edit(**resolved))
 
-        driven = simulation.advance((index - 1) * self.frame, pace=pace, progress=progress).bind(lambda _: accumulated(starmap(edited, self.settings.items())))
+        driven = simulation.advance((index - 1) * self.frame, pace=pace, progress=progress).bind(lambda _: accumulated(starmap(edited, records.items())))
         if driven.is_ok():
             self._driven = index
         else:

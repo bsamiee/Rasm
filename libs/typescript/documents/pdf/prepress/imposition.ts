@@ -86,28 +86,32 @@ class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbo
                     const bounds = trim.transform(turn);
                     return { page, clip, matrix: Transform.make({ ...turn, e: target.x + (target.width - bounds.width) / 2 - bounds.x, f: target.y + (target.height - bounds.height) / 2 - bounds.y }) };
                 });
-            const grid = (layout: typeof Layout.Type, slot: typeof Box.Size.Type) => {
+            const grid = (layout: typeof Layout.Type, used: readonly Box[]) => {
+                const slot = span(Number.Number(layout.rotated), used);
                 const pitch = { width: slot.width + 2 * spacing.bleed + spacing.gutter, height: slot.height + 2 * spacing.bleed + spacing.gutter };
                 const extent = { width: layout.columns * pitch.width - spacing.gutter, height: layout.rows * pitch.height - spacing.gutter };
                 return decodeFitting(this)(extent).pipe(
                     invalid,
-                    Effect.as((column: number, row: number) => Box.make({ x: (sheet.width - extent.width) / 2 + spacing.bleed + column * pitch.width, y: (sheet.height - extent.height) / 2 + spacing.bleed + row * pitch.height, ...slot })),
+                    Effect.as((page: number, column: number, row: number, rotation: number) => {
+                        const target = Box.make({ x: (sheet.width - extent.width) / 2 + spacing.bleed + column * pitch.width, y: (sheet.height - extent.height) / 2 + spacing.bleed + row * pitch.height, ...slot });
+                        return placePage(page, rotation, target, target.pad(spacing.bleed));
+                    }),
                 );
             };
             const sheets = yield* Scheme.match(this.scheme, {
                 StepAndRepeat: Effect.fnUntraced(function* ({ page, layout }) {
                     const trim = yield* Effect.fromOption(Array.get(trims, page), () => PdfError.of({ _tag: 'Missing' }, `page index ${page}`));
-                    const slot = yield* grid(layout, span(Number.Number(layout.rotated), [trim]));
-                    return [Array.makeBy(layout.columns * layout.rows, (index) => slot(index % layout.columns, Math.floor(index / layout.columns))).flatMap((target) => placePage(page, Number.Number(layout.rotated), target, target.pad(spacing.bleed)))];
+                    const place = yield* grid(layout, [trim]);
+                    return [flatSlots(layout).flatMap(({ column, row, turns }) => place(page, column, row, turns))];
                 }),
                 NUp: Effect.fnUntraced(function* ({ layout, folding }) {
                     const { order } = yield* Effect.fromResult(Imposition.plan(trims.length, layout, folding));
-                    const slot = yield* grid(layout, span(Number.Number(layout.rotated), trims));
+                    const place = yield* grid(layout, trims);
                     return order.flatMap((cells) =>
                         Side.literals
                             .map((side) => cells.filter((cell) => cell.side === side))
                             .filter(Array.isReadonlyArrayNonEmpty)
-                            .map((side) => side.flatMap(({ page, turns, column, row }) => Option.toArray(page).flatMap((index) => placePage(index, turns, slot(column, row), slot(column, row).pad(spacing.bleed))))),
+                            .map((side) => side.flatMap(({ page, turns, column, row }) => Option.toArray(page).flatMap((index) => place(index, column, row, turns)))),
                     );
                 }),
                 Booklet: Effect.fnUntraced(function* ({ creep }) {
@@ -172,8 +176,10 @@ const quarter = (turns: number): Transform => Transform.rotate((-turns * Math.PI
 
 const decodeFitting = ({ sheet, spacing }: Pick<Imposition, 'sheet' | 'spacing'>) => Schema.decodeEffect(Schema.Struct({ width: Schema.Finite.check(Schema.isLessThanOrEqualTo(sheet.width - 2 * spacing.margin)), height: Schema.Finite.check(Schema.isLessThanOrEqualTo(sheet.height - 2 * spacing.margin)) }));
 
+const flatSlots = ({ columns, rows, rotated }: typeof Layout.Type): readonly Slot[] => Array.makeBy(columns * rows, (offset) => ({ offset, side: 'Front', column: offset % columns, row: Math.floor(offset / columns), turns: Number.Number(rotated) }));
+
 const FOLDINGS = {
-    Flat: (layout: typeof Layout.Type): Result.Result<readonly Slot[], Schema.SchemaError> => Result.succeed(Array.makeBy(layout.columns * layout.rows, (offset) => ({ offset, side: 'Front', column: offset % layout.columns, row: Math.floor(offset / layout.columns), turns: layout.rotated ? 1 : 0 }))),
+    Flat: (layout: typeof Layout.Type): Result.Result<readonly Slot[], Schema.SchemaError> => Result.succeed(flatSlots(layout)),
     Folded: (layout: typeof Layout.Type): Result.Result<readonly Slot[], Schema.SchemaError> =>
         decodeSignature(layout.rotated ? { columns: layout.rows, rows: layout.columns } : { columns: layout.columns, rows: layout.rows }).pipe(
             Result.map(({ columns, rows }) => {

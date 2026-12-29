@@ -21,7 +21,7 @@ const registerToolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & 
                 ...server,
                 addTool: (registration) => {
                     const { name, description } = registration.tool;
-                    const explain = (payload: Record.ReadonlyRecord<string, Schema.Json>, invalidParams: McpSchema.InvalidParams) =>
+                    const explain = (payload: Schema.JsonObject, invalidParams: McpSchema.InvalidParams) =>
                         Option.match(Record.get(decoders, name), {
                             onNone: () => Effect.fail(invalidParams),
                             onSome: (decode) => Effect.matchEffect(decode(payload, { errors: 'all', onExcessProperty: 'error' }), { onFailure: ({ issue }) => Effect.fail(ToolCall.invalidParams(issue)), onSuccess: () => Effect.fail(invalidParams) }),
@@ -36,7 +36,7 @@ const registerToolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & 
                                 { onEmpty: () => ({}), onNonEmpty: (lines) => ({ description: lines.join('\n') }) },
                             ),
                         }),
-                        handle: (payload: Record.ReadonlyRecord<string, Schema.Json>) => Effect.catchTag(registration.handle(payload), 'InvalidParams', (invalidParams) => explain(payload, invalidParams)),
+                        handle: (payload: Schema.JsonObject) => Effect.catchTag(registration.handle(payload), 'InvalidParams', (invalidParams) => explain(payload, invalidParams)),
                     });
                 },
             }),

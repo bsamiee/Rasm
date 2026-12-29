@@ -19,7 +19,7 @@ const LibraryPickerProps = Schema.Struct({ assets: Schema.toType(Asset.Library.s
 
 const LibraryPickerModel = Schema.Struct({ order: Schema.Array(Schema.String) });
 
-const LibraryPickerMessage = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Asset.Id }, UpdatedOrder: { order: Schema.Array(Schema.String) }, ClickedAdd: {}, MadeIds: { ids: Schema.Array(Schema.String) } });
+const LibraryPickerMessage = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Asset.Id }, UpdatedOrder: LibraryPickerModel.fields, ClickedAdd: {}, MadeIds: { ids: Schema.Array(Schema.String) } });
 
 const LibraryPickerEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) } });
 
@@ -45,6 +45,7 @@ const LibraryPicker = Html.component({ name: 'LibraryPicker', props: LibraryPick
     view: (h, model) => {
         const { assets } = h.props;
         const { pages, placements } = readPlacements(h.props, model.order);
+        const positions = new Map(model.order.map((number, index) => [number, index + 1]));
         const allValues = pages.map(({ page }) => `${page.number}`);
         const files = Record.values(assets);
         return h.div.attr('data-stack', '').children(
@@ -73,7 +74,7 @@ const LibraryPicker = Html.component({ name: 'LibraryPicker', props: LibraryPick
                               ),
                               pages.map((placement) => {
                                   const number = `${placement.page.number}`;
-                                  const position = model.order.indexOf(number);
+                                  const position = positions.get(number);
                                   return h.div
                                       .key(number)
                                       .children(
@@ -86,7 +87,7 @@ const LibraryPicker = Html.component({ name: 'LibraryPicker', props: LibraryPick
                                                       .root(h.button.class('editor-checkbox').attr('data-row', ''))
                                                       .children(
                                                           checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, Check)),
-                                                          h.span.class('caption').children(Asset.sheetLabel(placement.page, placement.asset), position === -1 ? undefined : h.span.class('meta', 'meta-line').children(`Order ${position + 1}`)),
+                                                          h.span.class('caption').children(Asset.sheetLabel(placement.page, placement.asset), position === undefined ? undefined : h.span.class('meta', 'meta-line').children(`Order ${position}`)),
                                                       ),
                                           }),
                                       );

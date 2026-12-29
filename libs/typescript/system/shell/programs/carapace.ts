@@ -39,13 +39,14 @@ class Spec extends Schema.Class<Spec, { readonly brand: unique symbol }>('Spec')
             const required = modifiers.includes('=') ? count : 0;
             return { spellings: command?.spellings(names) ?? names, arity: modifiers.includes('?') ? 'delimited' : required };
         };
+        const commands = Map.groupBy(command?.Commands ?? [], Struct.get('Name'));
         return Usage.from({
             name: this.program,
             aliases: this.aliases ?? [],
             flags: Record.collect(this.flags ?? {}, flag),
             inherited: Record.collect(this.persistentflags ?? {}, flag),
             interspersed: Option.map(Option.fromUndefinedOr(this.parsing), (mode) => (mode === 'non-interspersed' ? 0 : mode)),
-            commands: this.commands?.map((child) => child.usage(command?.Commands?.find(({ Name }) => Name === child.program))) ?? [],
+            commands: this.commands?.map((child) => child.usage(commands.get(child.program)?.[0])) ?? [],
         });
     }
 }

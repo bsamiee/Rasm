@@ -11,8 +11,8 @@ from rasm.records.trees import Changed, Deleted, Inserted, Moved, Node, Position
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_KEYS = ("k0", "k1", "k2", "k3", "k4", "k5", "k6")
-_FIELDS = ("a", "b", "c")
+_KEYS = strategies.sampled_from(tuple(f"k{n}" for n in range(7)))
+_FIELDS = strategies.sampled_from(("a", "b", "c"))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -26,9 +26,9 @@ def _canonical[V, K: Hashable, N: Hashable](tree: Tree[V, K, N]) -> tuple[tuple[
 
 @strategies.composite
 def _trees(draw: strategies.DrawFn) -> Tree[int, str, str]:
-    active = draw(strategies.lists(strategies.sampled_from(_KEYS), unique=True))
+    active = draw(strategies.lists(_KEYS, unique=True))
     parents = tuple((key, draw(strategies.sampled_from((None, *active[:index])))) for index, key in enumerate(active))
-    values = strategies.dictionaries(strategies.sampled_from(_FIELDS), strategies.integers(min_value=-5, max_value=5), max_size=3)
+    values = strategies.dictionaries(_FIELDS, strategies.integers(min_value=-5, max_value=5))
     return Tree(
         roots=tuple(key for key, parent in parents if parent is None),
         rows=tuple((key, Node(rows=tuple(draw(values).items()), children=tuple(child for child, parent in parents if parent == key))) for key in active),
@@ -38,12 +38,11 @@ def _trees(draw: strategies.DrawFn) -> Tree[int, str, str]:
 @pytest.fixture
 def edited_trees() -> tuple[Tree[int, str, str], Tree[int, str, str], tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]]:
     """Builds the 1,000-node trees and the expected projection, warming `diff` and `patched` before tracing."""
+    fanout = 4
     keys = tuple(f"n{index:04d}" for index in range(1000))
-    rows = tuple((index, key, keys[index * 4 + 1 : index * 4 + 5]) for index, key in enumerate(keys))
-    before = Tree(roots=keys[:1], rows=tuple((key, Node(rows=(("a", index),), children=children)) for index, key, children in rows))
-    after = Tree(
-        roots=keys[:1], rows=tuple((key, Node(rows=(("a", index + 1),), children=children[::-1]) if index % 4 == 0 else Node(rows=(("a", index),), children=children)) for index, key, children in rows)
-    )
+    rows = tuple((key, Node(rows=(("a", index),), children=keys[index * fanout + 1 : (index + 1) * fanout + 1])) for index, key in enumerate(keys))
+    before = Tree(roots=keys[:1], rows=rows)
+    after = Tree(roots=keys[:1], rows=tuple((key, Node(rows=(("a", index + 1),), children=node.children[::-1]) if index % fanout == 0 else node) for index, (key, node) in enumerate(rows)))
     before.patched(before.diff(after))
     return before, after, _canonical(after)
 
@@ -102,7 +101,8 @@ def test_tree_diff_respects_custom_value_equality_tolerance() -> None:
 def test_tree_diff_and_patched_handle_chains_deeper_than_twice_recursion_limit() -> None:
     """Deep linear trees exceeding `2 * sys.getrecursionlimit()` diff and patch iteratively without `RecursionError`."""
     depth = 2 * sys.getrecursionlimit() + 50
-    before_rows = tuple((i, Node(rows=(("v", i),), children=((i + 1,) if i + 1 < depth else ()))) for i in range(depth))
+    keys = tuple(range(depth))
+    before_rows = tuple((i, Node(rows=(("v", i),), children=keys[i + 1 : i + 2])) for i in keys)
     after_rows = (*before_rows[:-1], (depth - 1, Node(rows=(("v", -1),), children=(depth,))), (depth, Node(rows=(("v", depth),))))
     before = Tree(roots=(0,), rows=before_rows)
     after = Tree(roots=(0,), rows=after_rows)
@@ -157,13 +157,7 @@ def test_updates_from_changes_only_shared_nodes_and_shared_value_names(target: T
     )
 
 
-@given(
-    before=_trees(),
-    source=_trees(),
-    user_edits=strategies.dictionaries(
-        strategies.sampled_from(_KEYS), strategies.dictionaries(strategies.sampled_from(_FIELDS), strategies.integers(min_value=-10, max_value=10), max_size=3), max_size=4
-    ),
-)
+@given(before=_trees(), source=_trees(), user_edits=strategies.dictionaries(_KEYS, strategies.dictionaries(_FIELDS, strategies.integers(min_value=-10, max_value=10)), max_size=4))
 def test_reversals_undo_untouched_applied_values_while_preserving_post_apply_user_edits(before: Tree[int, str, str], source: Tree[int, str, str], user_edits: dict[str, dict[str, int]]) -> None:
     """`current.reversals(applied)` restores prior values strictly where `current` still equals `applied.after` and leaves every post-apply user edit intact."""
     applied = before.updates_from(source)

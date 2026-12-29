@@ -1,6 +1,6 @@
 import { Engine } from '@rasm/claude-mods/session/engine';
 import { Store } from '@rasm/claude-mods/session/store';
-import { Array, Cause, Context, Effect, Layer, Option, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Context, Effect, Layer, Option, Record, Result, Schema, String } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -20,13 +20,18 @@ class SkillTexts extends Context.Service<SkillTexts>()('@rasm/dreamweave/hooks/s
         const saved = store.get(key, Texts).pipe(
             Effect.tapError((error) => Effect.logWarning('skill texts unread', Cause.fail(error))),
             Effect.orElseSucceed(Option.none),
-            Effect.map((stored) => Record.map(Record.fromIterableBy(Option.getOrElse(stored, Array.empty<(typeof Texts.Type)[number]>), Struct.get('name')), Struct.get('text'))),
+            Effect.map((stored) =>
+                Record.fromIterableWith(
+                    Option.getOrElse(stored, () => []),
+                    ({ name, text }) => [name, text],
+                ),
+            ),
         );
         return {
             save: (name: string, text: string) =>
                 store
                     .update(key, Texts, (stored) => {
-                        const others = Option.getOrElse(stored, Array.empty<(typeof Texts.Type)[number]>).filter((entry) => entry.name !== name);
+                        const others = Option.getOrElse(stored, () => []).filter((entry) => entry.name !== name);
                         const [, entriesWithinLimit] = Array.mapAccum([{ name, text }, ...others], 0, (used, entry) => {
                             const total = used + ENCODER.encode(entry.text).byteLength;
                             return total <= BYTES ? [total, [entry]] : [used, []];
@@ -36,17 +41,20 @@ class SkillTexts extends Context.Service<SkillTexts>()('@rasm/dreamweave/hooks/s
                     .pipe(Effect.when(Effect.succeed(name !== '')), Effect.ignore({ log: 'Warn', message: 'skill text not stored' }), Effect.annotateLogs({ skill: name })),
             restore: Effect.fnUntraced(function* (attachment: string) {
                 const texts = yield* saved;
-                const sections = Array.fromIterable(attachment.matchAll(SECTION)).map(({ groups: { head = '', name = '', body = '' } = {} }) => {
-                    const full = Option.map(Record.get(texts, name), String.trimEnd);
-                    const completed = Option.flatMap(full, (text) => complete(body, text));
-                    return { head, name, full, body: Option.getOrElse(completed, () => body) };
-                });
+                const sections = attachment
+                    .matchAll(SECTION)
+                    .map(({ groups: { head = '', name = '', body = '' } = {}, index }) => {
+                        const full = Option.map(Record.get(texts, name), String.trimEnd);
+                        const completed = Option.flatMap(full, (text) => complete(body, text));
+                        return { index, head, name, full, body: Option.getOrElse(completed, () => body) };
+                    })
+                    .toArray();
                 const [whole, cut] = Array.partition(
                     sections.filter(({ full }) => Option.isSome(full)),
                     ({ name, body, full }) => (Option.exists(full, (text) => body.startsWith(text)) ? Result.succeed(name) : Result.fail(name)),
                 );
                 yield* Array.isReadonlyArrayEmpty(cut) ? Effect.void : Effect.logWarning('skills neither whole nor cut at a bracketed line').pipe(Effect.annotateLogs({ skills: cut.join(', ') }));
-                const lead = Array.isReadonlyArrayEmpty(sections) ? attachment : attachment.slice(0, attachment.search(SECTION));
+                const lead = attachment.slice(0, sections[0]?.index);
                 const closing = Array.isReadonlyArrayEmpty(whole) ? [] : [`\n\nThese skills stand whole above and need no reload: ${whole.join(', ')}.`];
                 return [lead, ...sections.map(({ head, body }) => head + body), ...closing].join('');
             }),
@@ -60,8 +68,8 @@ class SkillTexts extends Context.Service<SkillTexts>()('@rasm/dreamweave/hooks/s
 
 const complete = (body: string, full: string) =>
     Option.map(
-        Array.findFirst(body.matchAll(BRACKETED), ({ 0: line, index }) => full.startsWith(body.slice(0, index)) && !full.startsWith(body.slice(0, index + line.length))),
-        ({ 0: line, index }) => full + body.slice(index + line.length),
+        Array.findFirst(body.matchAll(BRACKETED), (match) => full.startsWith(body.slice(0, match.index)) && !full.startsWith(body.slice(0, match.index + match[0].length))),
+        (match) => full + body.slice(match.index + match[0].length),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

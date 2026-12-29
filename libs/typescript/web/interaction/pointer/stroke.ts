@@ -1,6 +1,8 @@
 import { Array, Schema, type Stream, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { CoordinateSpace } from '#/coordinate-space';
+import { Point } from '#/point';
+import { Move } from '#/pointer/move';
 import { track } from '#/track';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -11,13 +13,13 @@ const buttons = { barrel: 2, eraser: 32 };
 
 const Tool = Schema.Literals(['pen', 'eraser', 'touch', 'mouse']);
 
-const Sample = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, time: Schema.Finite, pressure: Schema.Finite, altitude: Schema.Finite, azimuth: Schema.Finite, twist: Schema.Finite, tangentialPressure: Schema.Finite, barrel: Schema.Boolean });
+const Sample = Schema.Struct({ ...Point.fields, time: Schema.Finite, pressure: Schema.Finite, altitude: Schema.Finite, azimuth: Schema.Finite, twist: Schema.Finite, tangentialPressure: Schema.Finite, barrel: Schema.Boolean });
 
 const Event = UiSchema.TaggedEnum({
     Began: { tool: Tool, device: Schema.Int, samples: Schema.NonEmptyArray(Sample) },
     Moved: { samples: Schema.NonEmptyArray(Sample), predicted: Schema.Array(Sample) },
     Ended: { sample: Sample },
-    Cancelled: { reason: Schema.Literals(['escape', 'interrupted', 'blur', 'disabled']) },
+    Cancelled: { reason: Move.Event.cases.Cancelled.fields.reason },
     Hovered: { tool: Tool, sample: Sample },
 });
 
@@ -44,7 +46,7 @@ const sampleOf = (event: PointerEvent, map: DOMMatrixReadOnly): typeof Sample.Ty
 
 const samplesOf = (event: PointerEvent, map: DOMMatrixReadOnly) => Array.match(event.getCoalescedEvents(), { onEmpty: () => Array.of(sampleOf(event, map)), onNonEmpty: Array.map((each) => sampleOf(each, map)) });
 
-const stop = ({ space, pointerId }: Drawing, reason: 'escape' | 'interrupted' | 'blur' | 'disabled') => UndefinedOr.map(pointerId, () => ({ state: { space }, emit: [Event.Cancelled({ reason })], consume: reason === 'escape' }));
+const stop = ({ space, pointerId }: Drawing, reason: typeof Event.cases.Cancelled.fields.reason.Type) => UndefinedOr.map(pointerId, () => ({ state: { space }, emit: [Event.Cancelled({ reason })], consume: reason === 'escape' }));
 
 const interrupt = (drawing: Drawing, { pointerId }: PointerEvent) => (drawing.pointerId === pointerId ? stop(drawing, 'interrupted') : undefined);
 

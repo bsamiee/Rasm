@@ -12,14 +12,13 @@ import { matchGlobPaths } from 'nx/src/native';
 
 const Exports = Schema.Struct({ exports: Schema.Unknown });
 const Input = Schema.declare((input): input is NonNullable<TargetConfiguration['inputs']>[number] => Predicate.isString(input) || Predicate.isObject(input));
-const Env = Schema.Struct(Struct.Record(['files', 'prefixes', 'keys'], Schema.Array(Schema.String)));
 const Reply = Schema.Struct({
     ...Struct.Record(['indexHtml', 'root', 'previewRoot'], Schema.String),
     ...Struct.Record(['cacheDirs', 'outputs', 'folders', 'tsconfigs'], Schema.Array(Schema.String)),
     ...Struct.Record(['library', 'buildable', 'hasServer'], Schema.Boolean),
     servers: Schema.Record(Schema.Literals(['serve', 'preview']), Schema.Struct({ port: Schema.Int, host: Schema.optionalKey(Schema.String), readySignal: Schema.Boolean })),
     inputs: Schema.Array(Input),
-    environments: Schema.NonEmptyArray(Env),
+    environments: Schema.NonEmptyArray(Schema.Struct(Struct.Record(['files', 'prefixes', 'keys'], Schema.Array(Schema.String)))),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -35,8 +34,7 @@ const plugin = Plugin({
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options, workspaceRoot, commands, targetName, isProject, namedInput, readJson, readProjectSettings, relativize, resolveOutput, glob, codegenModuleAt, codegen } = context;
-        const relativeWithin = (path: string) => Option.liftPredicate(relativize(path), NxWorkspace.isContained);
-        const ownedPaths = (paths: readonly string[]) => Array.dedupe(paths.map(relativize)).filter((path) => path !== '.' && NxWorkspace.isContained(path));
+        const ownedPaths = (paths: readonly string[]) => paths.map(relativize).filter((path) => path !== '.' && NxWorkspace.isContained(path));
         const packages = yield* Cache.make({
             capacity: Infinity,
             lookup: Effect.fnUntraced(function* (root: string) {
@@ -79,10 +77,10 @@ const plugin = Plugin({
                       );
                       const prerequisites = [...implicitDependencies, ...linkedPackages.filter(Struct.get('needsBuild')).map((dependency) => NxWorkspace.projectSelector(dependency.root))];
                       const prerequisiteDeps = prerequisites.length > 0 ? [{ projects: prerequisites, target: build }] : [];
+                      const loader = ['--configLoader', 'native'];
                       const outDirArgs = (basedir: string) => (outDir === undefined ? [] : ['--outDir', posix.relative(relativize(basedir), outDir) || '.']);
                       const [{ files, keys }] = evaluated.environments;
-                      const folders = ownedPaths(evaluated.outputs);
-                      const caches = ownedPaths(evaluated.cacheDirs);
+                      const caches = Array.dedupe(ownedPaths(evaluated.cacheDirs));
                       const targets = [
                           ...(evaluated.buildable
                               ? [
@@ -91,7 +89,7 @@ const plugin = Plugin({
                                         platforms,
                                         target: {
                                             executor: context.nxExecutor('run'),
-                                            options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...outDirArgs(evaluated.root), ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
+                                            options: { cwd: root, commands: [['vite', 'build', ...loader, ...outDirArgs(evaluated.root), ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
                                             dependsOn: [...config.dependsOn, ...prerequisiteDeps],
                                             cache: true,
                                             inputs: [
@@ -99,13 +97,14 @@ const plugin = Plugin({
                                                 ...config.inputs,
                                                 ...files
                                                     .filter(existsSync)
-                                                    .flatMap((envFile) => Option.toArray(relativeWithin(envFile)))
+                                                    .map(relativize)
+                                                    .filter(NxWorkspace.isContained)
                                                     .map((envFile) => ({ fileset: NxWorkspace.fileset(envFile), includeIgnored: true })),
                                                 ...keys.toSorted().map((env) => ({ env })),
                                                 { env: 'NODE_ENV' },
                                                 ...evaluated.inputs,
                                             ],
-                                            outputs: folders.filter((folder) => Array.isReadonlyArrayEmpty(Array.intersection(folders, NxWorkspace.ancestors(folder)))).map((folder) => NxWorkspace.fileset(folder)),
+                                            outputs: NxWorkspace.outermostFilesets(ownedPaths(evaluated.outputs)),
                                             metadata: { description: 'Bundles every environment of the project with Vite', help: Plugin.help(`${commands().exec} vite build --help`, '--mode', 'production') },
                                         } satisfies TargetConfiguration,
                                     },
@@ -116,7 +115,7 @@ const plugin = Plugin({
                               const address = getServerAddress(port, host);
                               const target = {
                                   executor: 'nx:run-commands',
-                                  options: { cwd: root, command: [...words, '--configLoader', 'native', ...flags] },
+                                  options: { cwd: root, command: [...words, ...loader, ...flags] },
                                   dependsOn: [...config.dependsOn, ...after],
                                   continuous: true,
                                   readyWhen: readySignal ? { signal: true } : { port: `{options.port ?? ${address?.port ?? 0}}`, ...UndefinedOr.map(address?.host, (hostname) => ({ host: `{options.host ?? ${hostname}}` })) },
@@ -135,7 +134,7 @@ const plugin = Plugin({
                               },
                           },
                           folders: workspace.map(Struct.get('root')),
-                          sources: [...config.sources, ...Option.toArray(relativeWithin(evaluated.indexHtml)).map(escapeGlob), ...linkedPackages.flatMap(Struct.get('sources'))],
+                          sources: [...config.sources, ...[relativize(evaluated.indexHtml)].filter(NxWorkspace.isContained).map(escapeGlob), ...linkedPackages.flatMap(Struct.get('sources'))],
                           listings: linkedPackages.flatMap(Struct.get('listings')),
                           installed: [
                               ...config.installed,

@@ -4,7 +4,7 @@ import type { Program } from '#/ast/program';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Member = { readonly key?: string | undefined; readonly node: ESTree.Node; readonly value: ESTree.Node; readonly isAccessor: boolean };
+type Member = NonNullable<ReturnType<Program['fields']>[number]> & { readonly value: ESTree.Node };
 type Export = { readonly name: string; readonly node: ESTree.Node; readonly definition: ESTree.Node; readonly binding?: Variable; readonly typeOnly: boolean };
 
 class Exports {

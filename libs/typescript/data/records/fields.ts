@@ -1,4 +1,4 @@
-import { Array, Chunk, Data, Effect, Function, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, SchemaAST, SchemaGetter, SchemaIssue, SchemaParser, SchemaRepresentation, SchemaTransformation, String } from 'effect';
+import { Array, BigDecimal, BigInt, Chunk, Data, Effect, Function, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, SchemaAST, SchemaGetter, SchemaIssue, SchemaParser, SchemaRepresentation, SchemaTransformation, String } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -113,23 +113,34 @@ const readLimits = (node: SchemaAST.AST): Limits => {
     const elements = SchemaAST.isArrays(node) && node.elements.length > 0 ? [{ value: node.elements.length, exclusive: false }] : [];
     const least = constraints.flatMap(({ minimum, minLength, minCodePoints, minSize, exclusiveMinimum = false }) => Array.fromNullishOr(minimum ?? minLength ?? minCodePoints ?? minSize).map((bound) => ({ value: bound, exclusive: exclusiveMinimum })));
     const most = constraints.flatMap(({ maximum, maxLength, maxCodePoints, maxSize, exclusiveMaximum = false }) => Array.fromNullishOr(maximum ?? maxLength ?? maxCodePoints ?? maxSize).map((bound) => ({ value: bound, exclusive: exclusiveMaximum })));
-    const steps = [...constraints.flatMap(({ number }) => (number === 'integer' ? [1] : [])), ...annotations.flatMap(({ representation }) => Option.toArray(readMultipleOf(representation?.payload)).map(({ divisor }) => divisor))];
-    return { minimum: selectGreatest([...elements, ...least], Order.Struct({ value, exclusive: Order.Boolean })), maximum: selectGreatest(most, Order.Struct({ value: Order.flip(value), exclusive: Order.Boolean })), step: selectGreatest(steps, Order.Number) };
+    const multiples = annotations.flatMap(({ representation }) => (representation?.id === SchemaRepresentation.isMultipleOfReviver.id ? Option.toArray(readMultipleOf(representation.payload)) : []));
+    const steps = [...(constraints.some(({ number }) => number === 'integer') ? [BigDecimal.fromBigInt(1n)] : []), ...multiples.map(({ divisor }) => BigDecimal.fromNumberUnsafe(divisor))];
+    const scale = Array.reduce(steps, 0, (highest, multiple) => Math.max(highest, multiple.scale));
+    const step =
+        steps.length === 0
+            ? undefined
+            : BigDecimal.toNumberUnsafe(
+                  BigDecimal.make(
+                      Array.reduce(steps, 1n, (multiple, divisor) => BigInt.lcm(multiple, BigDecimal.scale(divisor, scale).value)),
+                      scale,
+                  ),
+              );
+    return { minimum: selectGreatest([...elements, ...least], Order.Struct({ value, exclusive: Order.Boolean })), maximum: selectGreatest(most, Order.Struct({ value: Order.flip(value), exclusive: Order.Boolean })), step };
 };
 
 // --- [CONTROLS]
 
-const makeRecordText = (record: SchemaAST.Objects): Schema.Codec<unknown, Schema.StringTree> => {
-    const types = readPropertyTypes(record);
+const makeRecordText = (types: Record.ReadonlyRecord<string, SchemaAST.AST>): Schema.Codec<unknown, Schema.StringTree> => {
     const omitted = Record.filter(types, SchemaAST.isOptional);
     const texts = Record.map(types, (type) => (SchemaAST.isLiteral(type) && !SchemaAST.isOptional(type) ? Schema.toCodecStringTree(makeCodec(SchemaAST.toType(type))) : Schema.suspend(() => makeText(type)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('')))));
     return Schema.Struct(texts).pipe(Schema.decodeTo(Schema.Record(Schema.String, Schema.Unknown), { decode: SchemaGetter.transform((row) => Record.filter(row, (value, name) => value !== undefined || !Record.has(omitted, name))), encode: SchemaGetter.transform((row) => Record.map(texts, (_, name) => row[name])) }));
 };
 
+const isTyped = Function.flow(SchemaAST.toEncoded, unwrapType, Predicate.or(SchemaAST.isString, SchemaAST.isTemplateLiteral));
+
 const readNode = Function.memoize((ast: SchemaAST.AST) => {
     const node = unwrapType(ast);
     const limits = readLimits(node);
-    const isTyped = (codec: SchemaAST.AST) => Predicate.or(SchemaAST.isString, SchemaAST.isTemplateLiteral)(unwrapType(SchemaAST.toEncoded(codec)));
     const deriveText = () =>
         Result.getOrElse(
             Result.try(() => Schema.toCodecStringTree(Schema.toType(makeCodec(node)))),
@@ -142,7 +153,10 @@ const readNode = Function.memoize((ast: SchemaAST.AST) => {
     const describeList = (item: SchemaAST.AST) => Option.match(readOptions(unwrapType(item)), { onNone: () => Control.List({ item: describeField('item', item), limits }), onSome: (options) => Control.Choices({ options, limits }) });
     return Match.value(node).pipe(
         Match.withReturnType<{ readonly control: Control; readonly text: Schema.Codec<unknown, Schema.StringTree> }>(),
-        Match.when(isRecord, (record) => ({ control: Control.Record({ fields: describeFields(record) }), text: makeRecordText(record) })),
+        Match.when(isRecord, (record) => {
+            const types = readPropertyTypes(record);
+            return { control: Control.Record({ fields: describeFields(types) }), text: makeRecordText(types) };
+        }),
         Match.tag('Arrays', ({ elements, rest: [item, ...others] }) => (item !== undefined && others.length === 0 && elements.every((element) => element === item) ? { control: describeList(item), text: Schema.Array(Schema.suspend(() => makeText(item))) } : describeTyped())),
         Match.when(isDeclaredAs(SchemaRepresentation.ChunkReviver, SchemaRepresentation.HashSetReviver, SchemaRepresentation.ReadonlySetReviver), ({ typeParameters: [item = node] }) => ({ control: describeList(item), text: deriveText() })),
         Match.when(isDeclaredAs(SchemaRepresentation.DateReviver, SchemaRepresentation.DateTimeUtcReviver, SchemaRepresentation.DateTimeZonedReviver), () => describeTyped(Control.Instant({ limits }))),
@@ -157,24 +171,14 @@ const readNode = Function.memoize((ast: SchemaAST.AST) => {
 
 const readCases = (node: SchemaAST.AST) => {
     const types = SchemaAST.isUnion(node) ? node.types : [];
-    const records = types.map(unwrapType).filter(isRecord);
-    const listLiterals = (name: string) => records.flatMap((record) => Array.fromNullishOr(readPropertyTypes(record)[name]).flatMap((type) => (SchemaAST.isLiteral(type) ? [`${type.literal}`] : [])));
-    const names = records.slice(0, 1).flatMap((record) => Record.keys(readPropertyTypes(record)));
-    return Option.map(
-        Array.findFirst(names, (name) => new Set(listLiterals(name)).size === types.length),
-        (tag) => ({
-            control: Control.Union({
-                tag,
-                cases: Record.fromEntries(
-                    Array.zip(
-                        listLiterals(tag),
-                        records.map((record) => Record.remove(describeFields(record), tag)),
-                    ),
-                ),
-            }),
-            text: Schema.Union(records.map(makeRecordText)),
-        }),
-    );
+    const records = types.map(unwrapType).filter(isRecord).map(readPropertyTypes);
+    return Array.findFirst(Record.keys(records[0] ?? {}), (tag) => {
+        const literals = records.flatMap((record) => {
+            const type = record[tag];
+            return type !== undefined && SchemaAST.isLiteral(type) ? [`${type.literal}`] : [];
+        });
+        return new Set(literals).size === types.length ? Option.some({ control: Control.Union({ tag, cases: Record.fromEntries(Array.zipWith(literals, records, (literal, record) => [literal, describeFields(Record.remove(record, tag))] as const)) }), text: Schema.Union(records.map(makeRecordText)) }) : Option.none();
+    });
 };
 
 // --- [TEXT]
@@ -224,7 +228,7 @@ const describeField = <K extends string>(name: K, ast: SchemaAST.AST, { title = 
     },
 });
 
-const describeFields = (record: SchemaAST.Objects): RecordFields => Record.map(readPropertyTypes(record), (type, name) => describeField(name, type));
+const describeFields = (types: Record.ReadonlyRecord<string, SchemaAST.AST>): RecordFields => Record.map(types, (type, name) => describeField(name, type));
 
 function RecordFields<const F extends Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>>(schema: { readonly fields: F }, texts?: { readonly [K in keyof F]?: Texts }): RecordFields<Schema.Struct.Type<F>>;
 function RecordFields({ fields }: { readonly fields: Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>> }, texts: Record.ReadonlyRecord<string, Texts | undefined> = {}): RecordFields {

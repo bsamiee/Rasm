@@ -3,9 +3,8 @@ import { assert, expect, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MotionScheme } from '@rasm/web-motion/scheme';
-import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
-import { Effect, Record } from 'effect';
+import { Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -28,7 +27,7 @@ const clipped = (element: Element) => {
 };
 
 const open = Effect.fnUntraced(function* (state: (typeof LayoutTransitionCases)[keyof typeof LayoutTransitionCases], policy: string) {
-    yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('10 minutes', [0.4, 0, 0.6, 1])) }).toCss() });
+    yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
     const container = yield* attachElement('main');
     container.dataset['motion'] = policy;
     yield* BrowserCase.mount(state, container);
@@ -247,7 +246,7 @@ it.effect(
 // --- [COLLAPSE]
 
 const disclose = Effect.fnUntraced(function* (policy: string) {
-    yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('10 minutes', [0.4, 0, 0.6, 1])) }).toCss() });
+    yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
     const container = yield* attachElement('main');
     container.dataset['motion'] = policy;
     yield* BrowserCase.mount(DisclosureCases.collapse, container);

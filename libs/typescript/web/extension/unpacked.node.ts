@@ -61,16 +61,13 @@ class ServiceWorkers {
         return Effect.gen({ self: this }, function* () {
             const isNext = (candidate: Worker) => candidate !== previous && new URL(candidate.url()).host === id;
             const worker = yield* Effect.tryPromise({ try: (signal) => Promise.resolve(context.serviceWorkers().find(isNext) ?? context.waitForEvent('serviceworker', { predicate: isNext, signal, timeout: 0 })), catch: ExtensionError.from({ _tag: 'Unavailable' }, `service worker of ${id}`) });
-            yield* this.#waitUntil(() => this.#versionsOf(`chrome-extension://${id}/`).some(([versionId, { status }]) => !knownVersionIds.has(versionId) && status === 'activated'));
+            yield* this.#waitUntil(() => this.#versionsOf(extensionOrigin(id)).some(([versionId, { status }]) => !knownVersionIds.has(versionId) && status === 'activated'));
             return worker;
         });
     }
 
     #versionsOf(origin: string) {
-        return this.#versions
-            .entries()
-            .filter(([, { scriptURL }]) => scriptURL.startsWith(origin))
-            .toArray();
+        return this.#versions.entries().filter(([, { scriptURL }]) => scriptURL.startsWith(origin));
     }
 
     #waitUntil(isReached: () => boolean) {
@@ -110,7 +107,7 @@ class UnpackedExtension {
     }
 
     get origin() {
-        return `chrome-extension://${this.id}/`;
+        return extensionOrigin(this.id);
     }
 
     // --- [LIFECYCLE]
@@ -124,7 +121,7 @@ class UnpackedExtension {
                     context,
                     ExtensionError.call(folder, () => browser.send('Extensions.loadUnpacked', { path: folder })),
                 ),
-                ({ id }) => ExtensionError.call(folder, () => browser.send('Extensions.uninstall', { id })).pipe(Effect.andThen(serviceWorkers.stopped(`chrome-extension://${id}/`)), Effect.ignore),
+                ({ id }) => ExtensionError.call(folder, () => browser.send('Extensions.uninstall', { id })).pipe(Effect.andThen(serviceWorkers.stopped(extensionOrigin(id))), Effect.ignore),
             );
             return new UnpackedExtension({ browser, context, folder, serviceWorkers, ...extension });
         });
@@ -252,6 +249,8 @@ class UnpackedExtension {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const extensionOrigin = (id: string) => `chrome-extension://${id}/`;
 
 const attachSession = (context: BrowserContext, page?: Page) =>
     Effect.acquireRelease(

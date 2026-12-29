@@ -2,7 +2,7 @@ import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Array, Effect, Number, Option, Schema, Struct } from 'effect';
+import { Array, Effect, Number, Option, Schema } from 'effect';
 import { Ink } from '#/rendering/ink';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -78,12 +78,7 @@ const sameSize = Schema.toEquivalence(Box.Size);
 const sameEnds = Schema.toEquivalence(Ends);
 const sameFinding = Schema.toEquivalence(Finding);
 
-const regionOf = (keyline: typeof Keyline.Type, margin: number): Region =>
-    Region.of(
-        Path.fromShape(
-            Keyline.match(keyline, { Circle: ({ center, radius }) => Path.Shape.cases.Circle.make({ cx: center.x, cy: center.y, r: radius + margin }), Rect: ({ box, radius }) => Path.Shape.cases.Rect.make({ ...Struct.pick(box.pad(margin), Struct.keys(Box.fields)), rx: radius + margin, ry: radius + margin }) }),
-        ),
-    );
+const regionOf = (keyline: typeof Keyline.Type, margin: number): Region => Region.of(Keyline.match(keyline, { Circle: ({ center, radius }) => Path.fromShape({ _tag: 'Circle', cx: center.x, cy: center.y, r: radius + margin }), Rect: ({ box, radius }) => Path.fromBox(box.pad(margin), { radius: radius + margin }) }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

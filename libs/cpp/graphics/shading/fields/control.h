@@ -122,8 +122,9 @@ static inline auto answered(const Knots knots, const uint count, const field_ble
         const field_knot held = knots(metal::min(index, last));
         return Knot{held.at, mixable(float4(held.value))};
     };
-    const float width = metal::max(metal::sqrt(12.0F * variance), 8.0F * FLT_EPSILON * metal::abs(at) + FLT_MIN);
-    const float2 window = at + float2(-0.5F, 0.5F) * width;
+    const float radius = metal::max(metal::sqrt(3.0F * variance), 4.0F * FLT_EPSILON * metal::abs(at) + FLT_MIN);
+    const float2 window = metal::clamp(float2(at - radius, at + radius), -FLT_MAX, FLT_MAX);
+    const float width = window.y - window.x;
     const Knot first = knot(0U);
     const Knot ending = knot(last);
     const float2 beyond = metal::saturate(float2(first.at - window.x, window.y - ending.at) / width);

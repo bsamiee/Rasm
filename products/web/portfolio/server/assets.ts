@@ -58,10 +58,7 @@ const listFiles = ({ size, mime, renditions, pages }: Pick<Body, 'size' | 'mime'
     ...(pages ?? []).flatMap((page, index) => (page.renditions ?? []).map((rendition) => ({ ...rendition, sheet: index + 1 }))),
     { sheet: undefined, width: undefined, size, mime },
 ];
-const isSameFile =
-    ({ sheet, width }: { readonly sheet?: number | undefined; readonly width?: number | undefined }) =>
-    (file: { readonly sheet?: number | undefined; readonly width?: number | undefined }) =>
-        file.sheet === sheet && file.width === width;
+const isSameFile = (target: Partial<Pick<ReturnType<typeof listFiles>[number], 'sheet' | 'width'>>) => (file: typeof target) => file.sheet === target.sheet && file.width === target.width;
 const sizeOfRequest = (request: typeof PresignedUrl.Upload.Type, size: Body['size']) =>
     PresignedUrl.Upload.matchOrElse(
         request,
@@ -119,10 +116,7 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                 Effect.map((rows) =>
                     rows.flatMap(({ id, body: { name, objectKey, removing = false, uploads } }) => {
                         const states = { removing, incomplete: objectKey === undefined, leftover: uploads.some((upload) => upload.id !== objectKey) };
-                        return Struct.keys(states)
-                            .filter((status) => states[status])
-                            .slice(0, 1)
-                            .map((status) => ({ id, name, status }));
+                        return Array.fromNullishOr(Struct.keys(states).find((status) => states[status])).map((status) => ({ id, name, status }));
                     }),
                 ),
                 orServiceUnavailable,
@@ -140,13 +134,10 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                         const openUpload = Array.findLast(uploads, ({ id: attemptId, discard }) => (objectKey === undefined ? !discard : attemptId === objectKey));
                         const updatedBody = objectKey === undefined ? { ...body, ...file } : body;
                         const inspectedObjects = yield* inspect(updatedBody, objectKey === undefined ? Option.toArray(openUpload).flatMap(Struct.get('objects')) : []);
-                        return Option.match(
-                            Option.filter(openUpload, () => inspectedObjects.every(({ state }) => state !== 'Mismatch')),
-                            {
-                                onNone: () => [{ attempt, objects }, Option.some({ ...updatedBody, uploads: [...uploads.map((upload) => ({ ...upload, discard: true })), { id: attempt, discard: false, objects }] })] as const,
-                                onSome: ({ id: attemptId }) => [{ attempt: attemptId, objects: inspectedObjects.filter(({ state }) => state === 'Missing') }, Option.some(updatedBody)] as const,
-                            },
-                        );
+                        return Option.match(inspectedObjects.some(({ state }) => state === 'Mismatch') ? Option.none() : openUpload, {
+                            onNone: () => [{ attempt, objects }, Option.some({ ...updatedBody, uploads: [...uploads.map((upload) => ({ ...upload, discard: true })), { id: attempt, discard: false, objects }] })] as const,
+                            onSome: ({ id: attemptId }) => [{ attempt: attemptId, objects: inspectedObjects.filter(({ state }) => state === 'Missing') }, Option.some(updatedBody)] as const,
+                        });
                     }),
                 );
             },
@@ -192,7 +183,8 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                 const { body, published } = yield* readAsset(id);
                 yield* published ? Effect.void : Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make());
                 const objects = body.uploads.filter((upload) => upload.id === body.objectKey).flatMap(Struct.get('objects'));
-                const [{ key }, { mime }] = yield* Effect.fromOption(Option.all([Array.findFirst(objects, isSameFile({ sheet, width })), Array.findFirst(listFiles(body), isSameFile({ sheet, width }))]));
+                const matches = isSameFile({ sheet, width });
+                const [{ key }, { mime }] = yield* Effect.fromOption(Option.all([Array.findFirst(objects, matches), Array.findFirst(listFiles(body), matches)]));
                 return yield* ObjectStorage.use((storage) => storage.serve({ key, mime, ...(width === undefined && { filename: body.name }), ...(published && { cacheControl: publishedCache }) }, { disposition: 'inline' }));
             },
             Effect.catchTag('NoSuchElementError', () => HttpApiError.NotFound.make()),

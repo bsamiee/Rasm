@@ -43,10 +43,9 @@ const emulate = (features: PageMedia, lists: readonly MediaQueryList[], matches:
 
 const emulateMedia = Effect.fnUntraced(function* (features: MediaFeatures) {
     const held = MutableRef.get(emulated);
-    const before = { ...Struct.Record(Struct.keys(features), null), ...Struct.pick(held, Struct.keys(features)) };
-    const lists = Struct.keys(features)
-        .flatMap((feature) => Array.fromNullishOr(features[feature]).map((value) => matchMedia(queries[feature](value))))
-        .filter(({ matches }) => !matches);
+    const keys = Struct.keys(features);
+    const before = { ...Struct.Record(keys, null), ...Struct.pick(held, keys) };
+    const lists = keys.flatMap((feature) => Array.fromNullishOr(features[feature]).map((value) => matchMedia(queries[feature](value)))).filter(({ matches }) => !matches);
     yield* Effect.addFinalizer(() =>
         Effect.orDie(
             Effect.andThen(

@@ -43,9 +43,7 @@ interface ReceiverOptions<K, E, R, EOpen, ROpen> {
 const Text = Schema.Uint8Array.pipe(
     Schema.decodeTo(Schema.String, { decode: SchemaGetter.transformEffect((bytes, options) => Effect.try({ try: () => decoder.decode(bytes), catch: () => new SchemaIssue.InvalidValue({ expected: 'UTF-8 byte sequence' }, bytes, options) })), encode: SchemaGetter.transform((text) => encoder.encode(text)) }),
 );
-const Form = Text.pipe(
-    Schema.decodeTo(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.NonEmptyArray(Schema.String)])), SchemaTransformation.transform({ decode: (text: string) => UrlParams.toReadonlyRecord(UrlParams.fromInput(new URLSearchParams(text))), encode: (fields) => UrlParams.toString(fields) })),
-);
+const Form = Text.pipe(Schema.decodeTo(Schema.RecordFromUrlParams.to, SchemaTransformation.transform({ decode: (text: string) => UrlParams.toReadonlyRecord(UrlParams.fromInput(new URLSearchParams(text))), encode: UrlParams.toString })));
 
 class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> extends Data.Class<Definition<S, K, R>> {
     static readonly make = <Payload extends Schema.Top, Key, Services>({

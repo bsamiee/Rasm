@@ -5,7 +5,7 @@ import { ExternalDrop } from '@rasm/web-interaction/drag/external';
 import { TextEditor } from '@rasm/web-interaction/text/editor';
 import { TokenText } from '@rasm/web-interaction/text/token-text';
 import { TextTrigger } from '@rasm/web-interaction/text/trigger';
-import { Array, Effect, Equal, Option, type Record, Schema, String } from 'effect';
+import { Array, Duration, Effect, Equal, Option, Record, Schema, String } from 'effect';
 import { Prompt } from 'effect/ai';
 import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from 'effect/ui/html';
@@ -24,7 +24,7 @@ const Mention = Schema.Struct({ mention: Schema.Struct({ trigger: Schema.String,
 
 const MentionOption = Schema.Struct({ id: Schema.String, label: Schema.String });
 
-type MentionOptions = Record.ReadonlyRecord<string, readonly (typeof MentionOption.Type)[]>;
+const Mentions = Schema.Record(Schema.String, Schema.Array(MentionOption));
 
 const FileList = Schema.Array(Schema.instanceOf(File));
 
@@ -73,9 +73,9 @@ const canSubmit = (draft: typeof Draft.Type): boolean => draft.some(isFile) || S
 
 const rankOptions = SearchMatcher.default.rank({ fields: { label: { value: ({ label }: typeof MentionOption.Type) => label, bound: 'start' } } });
 
-const createRules = (mentions: MentionOptions): readonly (typeof TextTrigger.Rule.Type)[] => Object.entries(mentions).map(([sign, options]) => ({ sign, maxWords: options.reduce((most, { label }) => Math.max(most, label.split(/\s+/v).length), 1) }));
+const createRules = (mentions: typeof Mentions.Type): readonly (typeof TextTrigger.Rule.Type)[] => Record.collect(mentions, (sign, options) => ({ sign, maxWords: options.reduce((most, { label }) => Math.max(most, label.split(/\s+/v).length), 1) }));
 
-const filterOptions = (match: Option.Option<typeof TextTrigger.Match.Type>, mentions: MentionOptions) => Option.match(match, { onNone: () => [], onSome: ({ sign, query }) => (query === '' ? (mentions[sign] ?? []) : rankOptions(mentions[sign] ?? [], query).map(({ item }) => item)) });
+const filterOptions = (match: Option.Option<typeof TextTrigger.Match.Type>, mentions: typeof Mentions.Type) => Option.match(match, { onNone: () => [], onSome: ({ sign, query }) => (query === '' ? (mentions[sign] ?? []) : rankOptions(mentions[sign] ?? [], query).map(({ item }) => item)) });
 
 const getActiveIndex = (options: readonly (typeof MentionOption.Type)[], activeId: string | null): number =>
     Math.max(
@@ -100,7 +100,7 @@ const ReadFiles = Command.make('composer/ReadFiles', { args: { files: FileList }
     ),
 );
 
-const HoldDelay = Command.make('composer/HoldDelay', {}, () => Effect.sleep('300 millis'));
+const HoldDelay = Command.make('composer/HoldDelay', { args: { delay: Schema.Duration } }, ({ delay }) => Effect.sleep(delay));
 
 const readFiles = (files: typeof FileList.Type, accept: readonly string[]) => {
     const acceptedFiles = files.filter((file) => ExternalDrop.matches(accept, file));
@@ -109,7 +109,7 @@ const readFiles = (files: typeof FileList.Type, accept: readonly string[]) => {
 
 // --- [EVENTS]
 
-const selectMention = ({ draft, mentions }: { readonly draft: typeof Draft.Type; readonly mentions: MentionOptions }, match: Option.Option<typeof TextTrigger.Match.Type>, id: string | undefined, keepsQuery = false) =>
+const selectMention = ({ draft, mentions }: { readonly draft: typeof Draft.Type; readonly mentions: typeof Mentions.Type }, match: Option.Option<typeof TextTrigger.Match.Type>, id: string | undefined, keepsQuery = false) =>
     Option.toArray(
         Option.gen(function* () {
             const query = yield* match;
@@ -184,7 +184,7 @@ const focusField = (isKeyPress: boolean) => (isKeyPress ? [HtmlCommand.focus(Fie
 const Input = Part(
     Html.component({
         name: 'Composer',
-        props: Schema.Struct({ draft: Draft, mentions: Schema.Record(Schema.String, Schema.Array(MentionOption)), completion: Schema.String, canAttach: Schema.Boolean, accept: Schema.Array(Schema.String), isListening: Schema.Boolean }),
+        props: Schema.Struct({ draft: Draft, mentions: Mentions, completion: Schema.String, canAttach: Schema.Boolean, accept: Schema.Array(Schema.String), isListening: Schema.Boolean, holdDelay: Schema.Duration, cancelDistance: Schema.Finite }),
         model: Schema.Struct({ selection: TokenText.Span, match: Schema.Option(TextTrigger.Match), activeId: Schema.NullOr(Schema.String), isTouch: Schema.Boolean, unreadableCount: Schema.Int, refusedCount: Schema.Int, pressId: Schema.Int, pressX: Schema.NullOr(Schema.Finite), isHold: Schema.Boolean }),
         message: Message,
         events: Events,
@@ -202,14 +202,13 @@ const Input = Part(
             EditorReported: ($, { event }) => {
                 const { draft, mentions } = $.props;
                 const { match, activeId } = $.model;
-                const options = filterOptions(match, mentions);
-                const activeIndex = getActiveIndex(options, activeId);
                 return TextEditor.Event.match(event, {
                     Edited: ({ value, selection }) => $.evolve({ selection, unreadableCount: 0, refusedCount: 0 }).emit(Events.DraftChanged({ draft: replaceText(draft, value) })),
                     Selected: ({ selection }) => $.evolve({ selection }),
                     Matched: ({ match: nextMatch }) => $.evolve({ match: nextMatch, activeId: Equal.equals(Option.map(nextMatch, getQuery), Option.map(match, getQuery)) ? activeId : null }),
                     Stepped: ({ by }) => {
-                        const nextId = options[(activeIndex + by + options.length) % options.length]?.id ?? null;
+                        const options = filterOptions(match, mentions);
+                        const nextId = options[(getActiveIndex(options, activeId) + by + options.length) % options.length]?.id ?? null;
                         return $.evolve({ activeId: nextId }).run(...Array.fromNullishOr(nextId).map((id) => HtmlCommand.scrollIntoView(OptionRef.at(id), () => Component.noop, { block: 'nearest' })));
                     },
                     Chosen: ({ match: chosenMatch, keepQuery }) => {
@@ -221,7 +220,7 @@ const Input = Part(
                 });
             },
             PointerChanged: ($, { isTouch }) => $.evolve({ isTouch }),
-            OptionSelected: ($, { id }) => $.emit(...selectMention($.props, $.model.match, id, false)),
+            OptionSelected: ($, { id }) => $.emit(...selectMention($.props, $.model.match, id)),
             SubmitPressed: ($, { isKeyPress }) => (canSubmit($.props.draft) ? $.emit(Events.Submitted({ draft: $.props.draft })).run(...focusField(isKeyPress)) : $.model),
             StopPressed: ($, { isKeyPress }) => $.emit(Events.StopPressed()).run(...focusField(isKeyPress)),
             FilesAdded: ($, { files }) => $.run(readFiles(files, $.props.accept)),
@@ -239,16 +238,17 @@ const Input = Part(
                     ? $.evolve({ pressId, pressX: null, isHold: false }).emit(Events.RecordingEnded({ cancelled: false }))
                     : $.evolve({ pressId, pressX: x, isHold: false })
                           .emit(Events.RecordingStarted())
-                          .run(Command.map(HoldDelay.make(), () => Message.HoldElapsed({ pressId })));
+                          .run(Command.map(HoldDelay.make({ delay: $.props.holdDelay }), () => Message.HoldElapsed({ pressId })));
             },
             HoldElapsed: ($, { pressId }) => (pressId === $.model.pressId && $.model.pressX !== null ? $.evolve({ isHold: true }) : $.model),
-            PointerMoved: ($, { x }) => ($.model.pressX !== null && Math.abs(x - $.model.pressX) > 64 ? $.evolve({ pressX: null, isHold: false }).emit(Events.RecordingEnded({ cancelled: true })) : $.model),
+            PointerMoved: ($, { x }) => ($.model.pressX !== null && Math.abs(x - $.model.pressX) > $.props.cancelDistance ? $.evolve({ pressX: null, isHold: false }).emit(Events.RecordingEnded({ cancelled: true })) : $.model),
             PointerReleased: ($, { cancelled }) => $.evolve({ pressX: null, isHold: false }).emit(...($.model.isHold || cancelled ? [Events.RecordingEnded({ cancelled })] : [])),
             RecordToggled: ($) => $.emit($.props.isListening ? Events.RecordingEnded({ cancelled: false }) : Events.RecordingStarted()),
         },
         parts: (p, { selection, match, activeId, isTouch, unreadableCount, refusedCount, pressX }) => {
             const { draft, mentions, completion, canAttach } = p.props;
             const value = toTokenText(draft);
+            const accepts = canAttach ? ['Files'] : [];
             const options = filterOptions(match, mentions);
             const activeOption = options[getActiveIndex(options, activeId)];
             const isListOpen = activeOption !== undefined;
@@ -263,7 +263,7 @@ const Input = Part(
                 isPressed: pressX !== null,
                 completion: canComplete ? completion : '',
                 sign: Option.match(match, { onNone: () => '', onSome: ({ sign }) => sign }),
-                optionIds: options.map(({ id }) => id),
+                optionIds: new Set(options.map(({ id }) => id)),
                 field: p.part('div', (b) =>
                     b
                         .ref(FieldRef)
@@ -278,7 +278,7 @@ const Input = Part(
                             'aria-activedescendant': isListOpen ? getOptionId(activeOption.id) : undefined,
                         })
                         .on('keydown', ({ key, composing, shift, ctrl, alt, meta }) => (composing || shift || ctrl || alt || meta ? undefined : completionKeys[key]), { preventDefault: true })
-                        .onMount(TextEditor({ value, triggers: createRules(mentions), hasSuggestions: isListOpen, accept: canAttach ? ['Files'] : [], submitKey: isTouch ? undefined : 'Enter' }).pipe(Mount.map((event) => Message.EditorReported({ event })))),
+                        .onMount(TextEditor({ value, triggers: createRules(mentions), hasSuggestions: isListOpen, accept: accepts, submitKey: isTouch ? undefined : 'Enter' }).pipe(Mount.map((event) => Message.EditorReported({ event })))),
                 ),
                 toolbar: p.part('div', (b) => b.on('mousedown', () => undefined, { preventDefault: 'always' })),
                 list: p.part('ul', (b) => b.attrs({ id: listId, role: 'listbox' })),
@@ -289,7 +289,7 @@ const Input = Part(
                         .on('mousedown', () => undefined, { preventDefault: 'always' })
                         .on('click', Message.OptionSelected({ id })),
                 ),
-                dropTarget: p.part('div', (b) => b.dropTarget({ accepts: canAttach ? ['Files'] : [] }).on('drop', ({ files }) => Message.FilesAdded({ files }))),
+                dropTarget: p.part('div', (b) => b.dropTarget({ accepts }).on('drop', ({ files }) => Message.FilesAdded({ files }))),
                 fileInput: p.part('input', (b) =>
                     b
                         .attrs({ type: 'file', multiple: '' })
@@ -329,7 +329,7 @@ const Composer = <Msg, R = never>(
         readonly attachments?: { readonly accept?: readonly string[] };
         readonly completion?: { readonly text: string; readonly onAccept: (completion: { readonly text: string; readonly isWhole: boolean }) => Msg; readonly onDismiss: Msg };
         readonly interimTranscript?: string;
-        readonly voice?: { readonly isListening: boolean; readonly level: number; readonly onStart: Msg; readonly onEnd: (end: { readonly cancelled: boolean }) => Msg };
+        readonly voice?: { readonly holdDelay?: Duration.Input; readonly cancelDistance?: number; readonly isListening: boolean; readonly level: number; readonly onStart: Msg; readonly onEnd: (end: { readonly cancelled: boolean }) => Msg };
         readonly leading?: View.Input<Msg, R>;
         readonly trailing?: View.Input<Msg, R>;
     },
@@ -343,7 +343,7 @@ const Composer = <Msg, R = never>(
     const drawGhostButton = (name: string, icon: typeof Square) => Part(h.button.attr('aria-label', name), 'button', { ...iconButton, variant: 'ghost' }).children(Icon(h, icon));
     return Input(h, {
         ...(key !== undefined && { key }),
-        props: { draft: value, mentions, completion: completion?.text ?? '', canAttach: attachments !== undefined, accept: attachments?.accept ?? [], isListening },
+        props: { draft: value, mentions, completion: completion?.text ?? '', canAttach: attachments !== undefined, accept: attachments?.accept ?? [], isListening, holdDelay: Duration.fromInputUnsafe(voice?.holdDelay ?? '300 millis'), cancelDistance: voice?.cancelDistance ?? 64 },
         onEmit: {
             DraftChanged: ({ draft }) => onUpdate(draft),
             Submitted: ({ draft }) => onSend(draft),
@@ -362,7 +362,7 @@ const Composer = <Msg, R = never>(
                 .dropTarget(h.div.attrs({ class: 'part-Composer', role: 'group', 'aria-label': label }))
                 .children(
                     queuedDrafts.length === 0 ? undefined : h.ol.attrs({ class: 'part-Composer-queue', 'aria-label': text.queue }).children(queuedDrafts.map((draft, index) => h.li.key(`${index}`).children([toTokenText(draft).label, ...draft.filter(isFile).map(getFileName)].filter(String.isNonEmpty).join(', ')))),
-                    input.isListOpen ? input.list(Part(h.ul.attr('aria-label', text.suggestions), 'popup')).children((mentions[input.sign] ?? []).filter(({ id }) => input.optionIds.includes(id)).map((option) => ListItem(h, option, input.option(Part(h.li.key(option.id), 'item'), option.id)))) : undefined,
+                    input.isListOpen ? input.list(Part(h.ul.attr('aria-label', text.suggestions), 'popup')).children((mentions[input.sign] ?? []).filter(({ id }) => input.optionIds.has(id)).map((option) => ListItem(h, option, input.option(Part(h.li.key(option.id), 'item'), option.id)))) : undefined,
                     Part(h.div, 'inputGroup').children(
                         files.length === 0 ? undefined : h.ul.class('part-Composer-files').children(files.map(({ name, index }) => Part(h.li.key(`${index} ${name}`), 'badge').children(name, input.removeButton(drawGhostButton(text.removeFile(name), X), index)))),
                         input.field(h.div.attrs({ 'aria-label': label, 'aria-placeholder': suggestedText === '' ? placeholder : undefined, 'aria-description': input.completion === '' ? undefined : input.completion, 'data-suggestion': suggestedText === '' ? undefined : suggestedText })),
@@ -370,7 +370,7 @@ const Composer = <Msg, R = never>(
                             .toolbar(h.div)
                             .children(
                                 leading,
-                                attachments === undefined ? undefined : Part(h.label.class('part-Composer-attachButton'), 'button', { size: 's', shape: 'square', variant: 'ghost' }).children(input.fileInput(h.input.attrs({ accept: attachments.accept?.join(','), 'aria-label': text.attachFiles })), Icon(h, Paperclip)),
+                                attachments === undefined ? undefined : Part(h.label.class('part-Composer-attachButton'), 'button', { ...iconButton, variant: 'ghost' }).children(input.fileInput(h.input.attrs({ accept: attachments.accept?.join(','), 'aria-label': text.attachFiles })), Icon(h, Paperclip)),
                                 h.span.class('part-Composer-spacer'),
                                 trailing,
                                 isListening ? h.span.attrs({ class: 'part-Composer-level', 'aria-hidden': 'true' }).style({ '--composer-level': `${voice?.level ?? 0}` }) : undefined,
@@ -381,7 +381,7 @@ const Composer = <Msg, R = never>(
                             ),
                     ),
                     fileErrors === '' ? undefined : Part(h.p.key('errors').attr('role', 'alert'), 'error').children(fileErrors),
-                    h.output.attr('data-visually-hidden', '').children(input.isListOpen ? text.suggestionCount(input.optionIds.length) : ''),
+                    h.output.attr('data-visually-hidden', '').children(input.isListOpen ? text.suggestionCount(input.optionIds.size) : ''),
                 );
         },
     });

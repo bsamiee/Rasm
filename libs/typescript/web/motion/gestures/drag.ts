@@ -1,7 +1,8 @@
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
-import { Duration, Effect, Equal, MutableRef, Number, Record, Schema } from 'effect';
+import { Duration, Effect, Equal, MutableRef, Record, Schema } from 'effect';
 import { Mount } from 'effect/ui';
 import { distance2D, type PanInfo } from 'motion-dom';
+import { velocityPerSecond } from 'motion-utils';
 import { attach } from '#/attach';
 import { Pan } from '#/gestures/pan';
 import { Snap } from '#/gestures/snap';
@@ -13,13 +14,11 @@ import { MotionToken } from '#/token';
 
 const FLIGHT = 'drag';
 
-const GLANCE = 8;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Bounds = Schema.TaggedUnion({ Box: { x: RubberBand.Limits, y: RubberBand.Limits }, Within: { selector: Schema.String } });
+const Bounds = Schema.TaggedUnion({ Box: RubberBand.Bounds.fields, Within: { selector: Schema.String } });
 
-const Args = Schema.Struct({ ...Pan.fields, offset: Schema.optionalKey(Pan.Point), bounds: Schema.optionalKey(Bounds), rubberBand: Schema.optionalKey(RubberBand), momentum: Schema.optionalKey(Momentum.Options), snap: Schema.optionalKey(Snap.Places) });
+const Args = Schema.Struct({ ...Pan.fields, velocityWindow: Schema.optionalKey(Schema.Duration), offset: Schema.optionalKey(Pan.Point), bounds: Schema.optionalKey(Bounds), rubberBand: Schema.optionalKey(RubberBand), momentum: Schema.optionalKey(Momentum.Options), snap: Schema.optionalKey(Snap.Places) });
 
 const Event = Schema.TaggedUnion({ Started: { grip: Pan.Point }, Released: { offset: Pan.Point, velocity: Pan.Point, target: Pan.Point, heading: Schema.Finite }, Settled: { offset: Pan.Point }, Cancelled: {} });
 
@@ -34,11 +33,15 @@ const boxOf = (element: HTMLElement, space: CoordinateSpace): DOMRect => {
 const boundsOf = (elementBox: DOMRect, frame: DOMRect, offset: typeof Pan.Point.Type, bounds: typeof Bounds.Type) => {
     const extent = { x: frame.width, y: frame.height };
     const spare = { x: frame.width - elementBox.width, y: frame.height - elementBox.height };
-    const offsetLimits = Record.map(offset, (value, axis) => {
-        const start = value + frame[axis] - elementBox[axis];
-        return { minimum: Math.min(start, start + spare[axis]), maximum: Math.max(start, start + spare[axis]) };
+    const limits = Bounds.match(bounds, {
+        Box: ({ x, y }): typeof RubberBand.Bounds.Type => ({ x, y }),
+        Within: () =>
+            Record.map(offset, (value, axis) => {
+                const start = value + frame[axis] - elementBox[axis];
+                return { minimum: Math.min(start, start + spare[axis]), maximum: Math.max(start, start + spare[axis]) };
+            }),
     });
-    return { extent, limits: Bounds.match(bounds, { Box: ({ x, y }): Readonly<Record<'x' | 'y', typeof RubberBand.Limits.Type>> => ({ x, y }), Within: () => offsetLimits }) };
+    return { extent, limits };
 };
 
 const stream = attach<typeof Args.Type, typeof Event.Type>(
@@ -50,20 +53,20 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
         };
         const stopAnimation = () => {
             const style = getComputedStyle(node);
-            const readOffset = () => Record.map({ x: '--drag-x', y: '--drag-y' }, (name) => globalThis.Number.parseFloat(style.getPropertyValue(name) || '0'));
+            const readOffset = () => Record.map({ x: '--drag-x', y: '--drag-y' }, (name) => Number.parseFloat(style.getPropertyValue(name) || '0'));
             const flights = node.getAnimations().filter(({ id }) => id === FLIGHT);
-            const rewind = Number.ReducerMin.combineAll([GLANCE, ...flights.map(({ currentTime }) => globalThis.Number(currentTime))]);
+            const rewind = flights.reduce((interval, { currentTime }) => Math.min(interval, Number(currentTime)), Duration.toMillis(latest().velocityWindow ?? 8));
             const offset = readOffset();
             flights.forEach((flight) => {
-                Object.assign(flight, { currentTime: globalThis.Number(flight.currentTime) - rewind });
+                Object.assign(flight, { currentTime: Number(flight.currentTime) - rewind });
             });
             const previousOffset = readOffset();
             flights.forEach((flight) => flight.cancel());
             place(offset);
-            return { offset, velocity: Record.map(offset, (value, axis) => (1000 * (value - previousOffset[axis])) / (rewind || 1)) };
+            return { offset, velocity: Record.map(offset, (value, axis) => velocityPerSecond(value - previousOffset[axis], rewind)) };
         };
-        const animate = ({ x, y }: Readonly<Record<'x' | 'y', readonly number[]>>, timing: KeyframeAnimationOptions) => node.animate({ '--drag-x': x.map((value) => `${value}px`), '--drag-y': y.map((value) => `${value}px`) }, { ...timing, id: FLIGHT });
-        const animateOffset = (path: Readonly<Record<'x' | 'y', readonly number[]>>, timing: KeyframeAnimationOptions) => {
+        const animate = ({ x, y }: Readonly<Record<keyof typeof Pan.Point.Type, readonly number[]>>, timing: KeyframeAnimationOptions) => node.animate({ '--drag-x': x.map((value) => `${value}px`), '--drag-y': y.map((value) => `${value}px`) }, { ...timing, id: FLIGHT });
+        const animateOffset = (path: Readonly<Record<keyof typeof Pan.Point.Type, readonly number[]>>, timing: KeyframeAnimationOptions) => {
             const offset = MutableRef.get(goal);
             animate(path, timing).addEventListener('finish', () => emit(Event.cases.Settled.make({ offset })));
             place(offset);
@@ -101,7 +104,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
                 onMove: ({ offset }: PanInfo) => place(Record.map(resist(offset), ({ value }) => value)),
                 onRelease: (pan: PanInfo) => {
                     const resistedOffset = resist(pan.offset);
-                    const travelFactor = globalThis.Number(MotionToken.hasTravel(node));
+                    const travelFactor = Number(MotionToken.hasTravel(node));
                     const offset = Record.map(resistedOffset, ({ value }) => value);
                     const velocity = Record.map(resistedOffset, ({ derivative }, axis) => travelFactor * derivative * pan.velocity[axis]);
                     const landing = Record.map(offset, (value, axis) => value + Momentum.make({ ...momentum, velocity: velocity[axis] }).distance);

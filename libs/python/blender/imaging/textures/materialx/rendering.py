@@ -55,7 +55,7 @@ from rasm.records.iterables import grouped
 from rasm.textures.errors import TextureReason
 from rasm.textures.materials.maps import CHART
 from rasm.textures.materialx.documents import data_library, read_document, resolved_filename, search_path
-from rasm.textures.materialx.networks import component_count, enclosing, is_connected
+from rasm.textures.materialx.networks import component_count, enclosing, is_connected, Network
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -252,10 +252,11 @@ def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome
         *((output.getName(), scope, output) for scope in scopes for output in scope.getOutputs() if is_shown(output) and output.getNamePath() not in feeding),
     )
     counts, subject = Counter(name for name, _, _ in rows), document.getSourceUri() or "The graph"
-    labels = {(f"{owner.getName()}.{name}" if counts[name] > 1 and owner.getName() else name): ({name, port.getNamePath()}, port) for name, owner, port in rows}
+    labels = {label: ({label, name, port.getNamePath()}, port) for name, owner, port in rows for label in (f"{owner.getName()}.{name}" if counts[name] > 1 and owner.getName() else name,)}
     if not labels:
         return Error(Fault.of(Reason.ABSENT, subject, member="output or linked shader input"))
-    if unknown := [name for name in names if not any(name == label or name in held for label, (held, _) in labels.items())]:
+    available = {name for held, _ in labels.values() for name in held}
+    if unknown := [name for name in names if name not in available]:
         return Error(Fault.of(Reason.OUTSIDE, subject, ", ".join(unknown), member=", ".join(labels)))
 
     def placed(label: str, port: PortElement, /) -> Output:
@@ -266,7 +267,7 @@ def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome
         output.copyContentFrom(port)
         return output
 
-    outputs = {label: placed(label, port) for label, (held, port) in labels.items() if not names or not held.union((label,)).isdisjoint(names)}
+    outputs = {label: placed(label, port) for label, (held, port) in labels.items() if not names or not held.isdisjoint(names)}
     laid = {label: _map_read(label, output) for label, output in outputs.items()}
     left = tuple(fault for answer in laid.values() for fault in answer.swap().default_value(()))
     charts = grouped((name, (_pass(label, outputs[label]), outputs[label].getNamePath())) for label, answer in laid.items() for name in answer.to_option().to_list())
@@ -288,23 +289,19 @@ def _chart(node: Node, /) -> str | None:
     if stated is None or (node.getCategory() != "texcoord" and node.getType() != "vector2"):
         return None
     port = node.getInput(stated)
-    name = "" if port is None else option.of_optional(port.getInterfaceInput()).default_value(port).getValueString()
+    name = "" if port is None else (port.getInterfaceInput() or port).getValueString()
     return "" if name in {"0", "st"} else name
 
 
 def _map_read(label: str, output: Output, /) -> Outcome[str]:
     """Names the one UV map a value lies on, blank for the default one and where it reads none, or says why it lies on no such map."""
     read = dict.fromkeys(_read_of_mesh(output))
-    match [name for name in read if name is not None]:
-        case names if len(names) < len(read):
-            return Error(Fault.of(TextureReason.OMITTED, "A flat chart", "It follows the shape or a property of a mesh", member=label))
-        case []:
-            return Ok("")
-        case [name]:
-            return Ok(name)
-        case names:
-            maps = ", ".join(name or "the default one" for name in names)
-            return Error(Fault.of(TextureReason.OMITTED, "A flat chart", f"It lies on {len(names)} UV maps at once, {maps}", member=label))
+    if None in read:
+        return Error(Fault.of(TextureReason.OMITTED, "A flat chart", "It follows the shape or a property of a mesh", member=label))
+    if len(read) <= 1:
+        return Ok(next(iter(read), None) or "")
+    maps = ", ".join(name or "the default one" for name in read)
+    return Error(Fault.of(TextureReason.OMITTED, "A flat chart", f"It lies on {len(read)} UV maps at once, {maps}", member=label))
 
 
 def _read_of_mesh(output: Output, /) -> Iterator[str | None]:
@@ -447,15 +444,12 @@ def limited_octaves(nodes: Iterable[Node], context: GenContext, /) -> Outcome[No
     """
 
     def counted(node: Node, port: Input, /) -> Outcome[tuple[int, str]]:
-        place, held = f"{node.getActiveSourceUri()}:{node.getNamePath()}", option.of_optional(port.getInterfaceInput()).default_value(port)
+        place, held = f"{node.getActiveSourceUri()}:{node.getNamePath()}", (port.getInterfaceInput() or port)
         if isinstance(count := held.getValue(), int) and not is_connected(held):
             return Ok((max(count, 0) * (2 - context.getTypeDesc(node.getType()).getSize() % 2), place))
         return Error(Fault.of(Reason.OUTSIDE, place, held.getNodeName() or held.getNodeGraphString() or held.getValueString(), member="a constant count of octaves"))
 
-    def stated(node: Node, /) -> Input | None:
-        return next((port for owner in (node, node.getNodeDef()) if owner is not None and (port := owner.getInput("octaves")) is not None), None)
-
-    counts = completed(counted(node, port) for node in nodes if (port := stated(node)) is not None)
+    counts = completed(counted(node, port) for node in nodes if (port := Network.active_input(node, "octaves")) is not None)
     return counts.filter_with(
         lambda held: sum(count for count, _ in held) <= _MOST_OCTAVES,
         lambda held: Fault.of(Reason.OUTSIDE, max(held)[1], sum(count for count, _ in held), member=f"at most {_MOST_OCTAVES} octaves of noise for one pixel"),
@@ -516,7 +510,9 @@ def expand_graph(source: Document, library: Document, context: GenContext, paths
         if not isinstance(implementation, NodeGraph) or definition is None:
             return False
         name = implementation.getNamePath()
-        if not (implementations[name] if name in implementations else implementations.setdefault(name, prepared(implementation))):
+        if name not in implementations:
+            implementations[name] = prepared(implementation)
+        if not implementations[name]:
             return False
         for port in definition.getActiveInputs():
             if port.hasValueString() and not port.hasDefaultGeomPropString() and node.getActiveInput(port.getName()) is None:
@@ -544,7 +540,7 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
         port = node.getActiveInput(port.getName()) or port
         if not port.hasInterfaceName():
             return port
-        return option.of_optional(port.getInterfaceInput()).default_with(lambda: (declaration.getActiveInput(port.getInterfaceName()) if declaration is not None else None) or port)
+        return port.getInterfaceInput() or (declaration.getActiveInput(port.getInterfaceName()) if declaration is not None else None) or port
 
     ports = {port.getName(): authored(port) for port in definition.getActiveInputs()}
     files = {name: port for name, port in ports.items() if port.getType() == FILENAME_TYPE_STRING}
@@ -609,7 +605,7 @@ def linearize_literals(nodes: Iterable[Node], config: PyOpenColorIO.Config, work
 
         return converting(port.getActiveColorSpace()).map(apply)
 
-    inputs = (option.of_optional(port.getInterfaceInput()).default_value(port) for node in nodes for port in node.getInputs())
+    inputs = ((port.getInterfaceInput() or port) for node in nodes for port in node.getInputs())
     literals = {port.getNamePath(): port for port in inputs if port.isColorType() and port.hasValueString() and port.getActiveColorSpace() not in {"", "none", "data", "raw"}}
     return completed(map(linearized, literals.values())).map(lambda _: None)
 

@@ -16,7 +16,7 @@ const Waves = program({
         for (let layer = 0; layer < d.i32(params.layers); layer += 1) {
             const index = d.f32(layer);
             const heading = std.radians(params.angle + index * params.fan);
-            const phase = std.dot(p, d.vec2f(std.cos(heading), std.sin(heading))) * params.frequency * (1 + index * 0.31) + index * 0.37 - ShaderInputs.time() * params.speed;
+            const phase = std.dot(p, d.vec2f(std.cos(heading), std.sin(heading))) * params.frequency * (1 + index * 0.31) + index * 0.37 - ShaderInputs.frame.$.time * params.speed;
             const height = std.pow(0.5 + 0.5 * std.cos(Math.PI * 2 * phase), params.sharpness);
             tint = std.select(tint, std.fract(phase * 0.5), height > crest);
             crest = std.max(crest, height);

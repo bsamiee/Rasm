@@ -5,28 +5,30 @@ __lazy_modules__ = ("portalocker",)
 from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import timedelta
+import errno
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Final
 from weakref import WeakValueDictionary
 
 from expression import Error, Ok
-from expression.extra.result import catch
 import portalocker
 
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+LOCK_WAIT: Final = timedelta(seconds=30)
 _THREAD_LOCKS: Final = WeakValueDictionary[str, threading.Lock]()
 _THREAD_LOCKS_GUARD: Final = threading.Lock()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def with_lock[T](path: Path, operation: Callable[[], Outcome[T]], /, *, timeout: timedelta = timedelta(seconds=30)) -> Outcome[T]:
+def with_lock[T](path: Path, operation: Callable[[], Outcome[T]], /, *, timeout: timedelta = LOCK_WAIT) -> Outcome[T]:
     """Runs an operation while no other process or thread runs one under the same path.
 
     The lock file is created with its folder, open to everyone who can write there, and stays when the operation ends:
@@ -47,9 +49,9 @@ def with_lock[T](path: Path, operation: Callable[[], Outcome[T]], /, *, timeout:
         return hold_lock(scope, path, timeout=timeout).bind(lambda _: operation())
 
 
-def hold_lock(scope: ExitStack, path: Path, /, *, shared: bool = False, timeout: timedelta = timedelta(seconds=30)) -> Outcome[None]:
+def hold_lock(scope: ExitStack, path: Path, /, *, shared: bool = False, timeout: timedelta = LOCK_WAIT) -> Outcome[None]:
     """Holds a file lock for a scope. Shared readers can work together while an exclusive writer waits for all of them to leave."""
-    limit, started = timeout.total_seconds(), time.monotonic()
+    limit, started = max(0.0, timeout.total_seconds()), time.monotonic()
     flags = portalocker.LOCK_SH if shared else portalocker.LOCK_EX
     with ExitStack() as acquired:
         if not shared:
@@ -60,24 +62,29 @@ def hold_lock(scope: ExitStack, path: Path, /, *, shared: bool = False, timeout:
             acquired.callback(thread_lock.release)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            lock = portalocker.Lock(path, "a+b" if shared else "ab", flags=flags | portalocker.LOCK_NB, timeout=max(0.0, limit - (time.monotonic() - started)), check_interval=0.05, opener=_opened)
+            lock = portalocker.Lock(path, "a+b" if shared else "ab", flags=flags | portalocker.LOCK_NB, timeout=max(0.0, limit - (time.monotonic() - started)), opener=_opened)
             acquired.enter_context(lock)
         except portalocker.AlreadyLocked:
             return Error(Fault.of(Reason.LOCKED, path))
-        except portalocker.LockException as error:
+        except (portalocker.LockException, OSError) as error:
             return Error(Fault.of(Reason.UNWRITABLE, path, error.__cause__ or error))
-        except OSError as error:
-            return Error(Fault.of(Reason.UNWRITABLE, path, error))
-        scope.callback(acquired.pop_all().close)
+        scope.enter_context(acquired.pop_all())
         return Ok(None)
 
 
 def _opened(name: str, flags: int, /) -> int:
     """Opens a lock file with the read and write permissions of its folder, as a lock on a network drive needs a file its holder can write."""
     shared = Path(name).parent.stat().st_mode & 0o666
-    descriptor = os.open(name, flags, 0o666)
-    if os.fstat(descriptor).st_mode & 0o777 != shared:
-        catch(Path.chmod, exception=OSError)(Path(name), shared)
+    descriptor = os.open(name, flags, shared)
+    try:
+        entry = os.fstat(descriptor)
+        if sys.platform != "win32" and entry.st_uid == os.geteuid() and entry.st_mode & 0o777 != shared:
+            os.fchmod(descriptor, shared)
+    except OSError as error:
+        if error.errno in {errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.EACCES}:
+            return descriptor
+        os.close(descriptor)
+        raise
     return descriptor
 
 

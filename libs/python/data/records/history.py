@@ -32,7 +32,9 @@ class History[T](msgspec.Struct, frozen=True, kw_only=True):
     def add(self, entry: Dated[T], retention: Retention) -> Self:
         """Adds entry as the nearest past, dropping the future and older entries of its value, or moves a differing nearest past to its moment inside the merge interval."""
         match self.past:
-            case (head, *rest) if not self.future and head.value != entry.value and datetime.timedelta() <= entry.moment - head.moment < retention.interval:
+            case (head, *rest) if (
+                not self.future and head.value != entry.value and datetime.timedelta() <= entry.moment.astimezone(datetime.UTC) - head.moment.astimezone(datetime.UTC) < retention.interval
+            ):
                 past = (msgspec.structs.replace(head, moment=entry.moment), *rest)
             case _:
                 past = (entry, *(held for held in self.past if held.value != entry.value))

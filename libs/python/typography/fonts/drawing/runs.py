@@ -1,6 +1,5 @@
 """Runs of marks over the letters of a line: what each covers, where letters seat it, the places it can move to, and the glyphs it is there."""
 
-from dataclasses import dataclass
 from functools import cache, cached_property, reduce
 lazy from collections.abc import Callable, Collection, Iterable, Mapping
 lazy import copy
@@ -8,6 +7,7 @@ lazy from itertools import accumulate
 lazy import math
 lazy import unicodedata
 
+import msgspec
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_BASE_GLYPHS, LOOKUP_FLAG_IGNORE_LIGATURES
 lazy import numpy
 lazy from numpy.typing import NDArray
@@ -16,19 +16,13 @@ lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PR
 
 lazy from rasm.fonts.corpora import mark_runs
 lazy from rasm.fonts.drawing import dots
-lazy from rasm.fonts.drawing.lines import base, grown, Line, meets, moved, stands_clear
+lazy from rasm.fonts.drawing.lines import grown, Line, meets, moved, stands_clear
 lazy from rasm.fonts.faces import Face
+lazy from rasm.fonts.scripts.languages import Tashkil
 lazy from rasm.fonts.sources.glyphs import Anchor, Component, Glyph, Role, Side, Source
 lazy from rasm.fonts.sources.lookups import Applied, ChainedAdjustment, ChainedSubstitution, Context, Substitution
 lazy from rasm.fonts.sources.outlines import Outline
 lazy from rasm.records.iterables import grouped
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_SHADDA = "\N{ARABIC SHADDA}"
-
-_STEPS = (1, 2, 3, 4, 5, 7, 10, 16, 26, 42)
-"""Steps a run tries to either side."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -41,8 +35,7 @@ type Tail = tuple[Names, ...]
 """Marks that can stand on the first one of a run, by position."""
 
 
-@dataclass(frozen=True, kw_only=True, eq=False)
-class LettersBeside:
+class LettersBeside(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Letters that can stand beside a marked one.
 
     Attributes:
@@ -62,8 +55,7 @@ class LettersBeside:
         return LettersBeside(between=self.between, letters=self.letters[chosen], places=self.places[chosen], areas=self.areas[chosen])
 
 
-@dataclass(frozen=True, kw_only=True, eq=False)
-class MarkRuns:
+class MarkRuns(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Marks of a side over the letters of a line, heights counted away from the letters and lengths in units of the font.
 
     Attributes:
@@ -82,7 +74,7 @@ class MarkRuns:
 
     line: Line
     spelled: tuple[Names, ...]
-    forms: Callable[[int, int, bool], Names]
+    forms: Callable[[tuple[int, int, bool]], Names]
     drawing: Callable[[str], shapely.Geometry]
     side: Side
     marks: Mapping[str, Glyph]
@@ -96,6 +88,7 @@ class MarkRuns:
     def of(cls, source: Source, face: Face, line: Line, side: Side, /) -> MarkRuns:
         """Reads the runs a face's texts hold on a side of the letters of a line."""
         corpus, depth = face.coverage.corpus, face.proportions.mark_depth
+        shaddas = {chr(code) for code, shape in face.script.marks.items() if shape is Tashkil.SHADDA}
         marks = {
             glyph.name.text: glyph
             for glyph in map(source.drawn, (held.name.text for held in source.by_role(Role.MARK)))
@@ -104,13 +97,13 @@ class MarkRuns:
 
         def stacked(run: str, /) -> Names:
             """Names of the marks of the side in a run, in the order HarfBuzz sets them, a shadda first and the others by combining class."""
-            held = sorted(run, key=lambda character: (character != _SHADDA, unicodedata.combining(character)))
+            held = sorted(run, key=lambda character: (character not in shaddas, unicodedata.combining(character)))
             return tuple(source.key(ord(character)) for character in held if Side.of(ord(character)) is side)
 
-        forms = grouped((base(glyph), glyph.name.text) for glyph in source.glyphs)
+        forms = grouped((glyph.name.base, glyph.name.text) for glyph in source.glyphs)
         typed = tuple(run for text in (*corpus.vowels, *corpus.mark_stacks, *corpus.word_runs) for marked, run in mark_runs(text) if marked)
         runs = {(source.key(code),) for code in face.script.marks} | {stacked(run)[:depth] for run in typed}
-        vowels = tuple(ord(vowel) for vowel in corpus.vowels if len(vowel) == 1 and vowel != _SHADDA)
+        vowels = tuple(ord(vowel) for vowel in corpus.vowels if len(vowel) == 1 and vowel not in shaddas)
         return cls(
             line=line,
             spelled=tuple(forms[name] for name in line.names),
@@ -140,9 +133,9 @@ class MarkRuns:
     @cached_property
     def steps(self) -> tuple[int, ...]:
         """Steps a run can take aside, the shortest first."""
-        return tuple(sign * step for step in _STEPS if step * self.step <= self.shift + 1e-6 for sign in (-1, 1))
+        return tuple(sign * step for step in Line.steps(self.shift / self.step) for sign in (-1, 1))
 
-    @property
+    @cached_property
     def upward(self) -> NDArray[numpy.float64]:
         """Factors that turn the marks and letters of the side to stand upright."""
         return numpy.array((1.0, 1.0 if self.side is Side.ABOVE else -1.0))
@@ -231,30 +224,37 @@ class MarkRuns:
         return grown(areas, self.line.clearance + 1)
 
     @cached_property
-    def _obstacle(self) -> Callable[[str], shapely.Geometry]:
-        """Area around a form of a letter that a mark of another keeps out of."""
-        return cache(lambda name: self.around([shapely.transform(self.drawing(name), lambda points: points * self.upward)])[0])
+    def _obstacles(self) -> Mapping[str, shapely.Geometry]:
+        """Area around each distinct letter drawing that a mark of another keeps out of."""
+        names = dict.fromkeys(kind[0] for kind in self._kinds.values())
+        forms = shapely.transform([self.drawing(name) for name in names], lambda points: points * self.upward)
+        return dict(zip(names, self.around(forms), strict=True))
 
     @cached_property
     def _kinds(self) -> Mapping[str, Names]:
         """Forms of a letter that are drawn as each one is, over the baseline or under it, on the side of the marks."""
-        far = 1e6
-        half = shapely.box(-far, 0.0, far, far) if self.side is Side.ABOVE else shapely.box(-far, -far, far, 0.0)
+        variants = {name: self.drawing(name) for names in self.spelled if len(names) > 1 for name in names}
+        left, low, right, high = shapely.total_bounds([shapely.Point(0.0, 0.0), *variants.values()]).tolist()
+        half = shapely.box(left, 0.0, right, high) if self.side is Side.ABOVE else shapely.box(left, low, right, 0.0)
 
         def drawn(name: str, /) -> bytes:
-            return shapely.to_wkb(shapely.normalize(shapely.intersection(self.drawing(name), half)))
+            return shapely.to_wkb(shapely.normalize(shapely.intersection(variants[name], half)))
 
         return {name: kind for names in self.spelled for kind in (grouped((drawn(name), name) for name in names).values() if len(names) > 1 else (names,)) for name in kind}
 
     @cached_property
     def variants(self) -> tuple[tuple[int, Names], ...]:
         """Letters in a drawing they take beside some others where they can take more than one, by its forms, counted on from the letters of the line."""
-        beside = ((letter, owner, after) for owner in range(len(self.line.glyphs)) for after in (False, True) for letter in self.line.beside(owner, after=after)[0].tolist())
-        return tuple(sorted({(letter, kind) for letter, owner, after in beside for kinds in (self.kinds(letter, owner, after),) if len(kinds) > 1 for kind in kinds}))
+        varied = {index for index, forms in enumerate(self.spelled) if self._kinds[forms[0]] != forms}
+        if not varied:
+            return ()
+        beside = ((letter, owner, after) for owner in range(len(self.line.glyphs)) for after in (False, True) for letter in self.line.beside(owner, after=after)[0].tolist() if letter in varied)
+        return tuple(sorted({(letter, kind) for letter, owner, after in beside for kinds in (self.kinds(letter, owner, after=after),) if len(kinds) > 1 for kind in kinds}))
 
-    def kinds(self, letter: int, beside: int, after: bool, /) -> tuple[Names, ...]:  # ruff: ignore[boolean-annotated-positional-parameter]
+    def kinds(self, letter: int, beside: int, /, *, after: bool) -> tuple[Names, ...]:
         """Forms a letter can take beside another, those drawn alike on the side of the marks together."""
-        return tuple(dict.fromkeys(self._kinds[name] for name in self.forms(letter, beside, after)))
+        forms = self.spelled[letter]
+        return (forms,) if self._kinds[forms[0]] == forms else tuple(dict.fromkeys(self._kinds[name] for name in self.forms((letter, beside, after))))
 
     def letter(self, held: int, /) -> int:
         """Letter a number stands for, in any form or in one of the variants."""
@@ -294,9 +294,9 @@ class MarkRuns:
 
         def standing(owner: int, between: Names, letters: NDArray[numpy.intp], places: NDArray[numpy.float64], /) -> LettersBeside:
             held = tuple(
-                (letter if len(kinds) == 1 else numbers[letter, kind], row, self._obstacle(kind[0]))
+                (letter if len(kinds) == 1 else numbers[letter, kind], row, self._obstacles[kind[0]])
                 for row, letter in enumerate(letters.tolist())
-                for kinds in (self.kinds(letter, owner, "after" in between),)
+                for kinds in (self.kinds(letter, owner, after="after" in between),)
                 for kind in kinds
             )
             areas = numpy.empty(len(held), dtype=numpy.object_)
@@ -351,21 +351,16 @@ class MarkRuns:
         return numpy.array([(step * self.step, 0.0) for step in steps], dtype=numpy.float64).reshape(-1, 2)
 
     @cached_property
-    def _free(self) -> Callable[[bool, bool], Mapping[int, frozenset[int]]]:
+    def free(self) -> Mapping[tuple[bool, bool], Mapping[int, frozenset[int]]]:
+        """Steps away from the run before that every mark on a letter can take, grouped by vowel and by first or second run."""
         widest = {name: shapely.union_all([area for run, area in self.drawn.items() if run[0] == name]) for name in self.starting}
-
-        def free(vowels: bool, second: bool, /) -> Mapping[int, frozenset[int]]:  # ruff: ignore[boolean-annotated-positional-parameter]
-            marks = tuple((name, area) for name, area in widest.items() if (not self.tiers[name]) is vowels)
-            held = grouped(
-                (owner, frozenset(self.aside(owner, (name,), area, second=second))) for name, area in marks for owner in range(len(self.spelled)) if (owner, self.tiers[name], second) in self.stands
-            )
-            return {owner: frozenset(step for step in frozenset.intersection(*steps) if step < 0) for owner, steps in held.items()}
-
-        return cache(free)
-
-    def free(self, *, vowels: bool, second: bool) -> Mapping[int, frozenset[int]]:
-        """Steps away from the run before that every vowel, or every other mark, which starts the first or the second run on a letter can take there."""
-        return self._free(vowels, second)
+        held = grouped(
+            ((not tier, second, owner), frozenset(step for step in self.aside(owner, (name,), area, second=second) if step < 0))
+            for owner, tier, second in self.stands
+            for name, area in widest.items()
+            if self.tiers[name] == tier
+        )
+        return {key: dict(rows) for key, rows in grouped(((vowel, second), (owner, frozenset.intersection(*steps))) for (vowel, second, owner), steps in held.items()).items()}
 
     # --- [HEIGHTS]
 
@@ -406,8 +401,7 @@ class MarkRuns:
         return [int(height) + least if height else 0 for height in met]
 
 
-@dataclass(frozen=True, kw_only=True, eq=False)
-class MarkGlyphs:
+class MarkGlyphs(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Glyphs a rule reads: the letters of a line with their `calt` forms, the marks that start a run at every place they can stand, and the ones that stack on them."""
 
     runs: MarkRuns
@@ -421,20 +415,11 @@ class MarkGlyphs:
         return tuple(place for place in self.places if place[1] and not place[0])
 
     @cached_property
-    def nudged(self) -> tuple[Place, ...]:
-        """Places aside of a shared height."""
-        return tuple(place for place in self.places if place[1] and place[0])
-
-    @cached_property
     def level(self) -> tuple[Place, ...]:
         """Places where a run stands at the height its letter seats it."""
         return tuple(place for place in self.places if not place[1])
 
     # --- [NAMES]
-
-    def _numbered(self, name: str, number: int, /) -> str:
-        glyph = self.runs.marks[name].name
-        return copy.replace(glyph, suffixes=(*glyph.suffixes, f"calt{number}")).text
 
     @cached_property
     def numbers(self) -> Mapping[Place, int]:
@@ -444,27 +429,29 @@ class MarkGlyphs:
     @cached_property
     def at(self) -> Mapping[tuple[str, Place], str]:
         """Name of each mark that starts a run at each place."""
-        return {(name, place): self._numbered(name, self.numbers[place]) if place in self.numbers else name for name in self.runs.starting for place in self.places}
+        return {(name, place): self.runs.marks[name].name.contextual(self.numbers[place]).text if place in self.numbers else name for name in self.runs.starting for place in self.places}
 
     @cached_property
     def meeting(self) -> Mapping[tuple[str, Place], str]:
         """Name of each mark at each place while the run it starts stands too near to the one before."""
-        return {(name, place): self._numbered(name, number) for number, place in enumerate((*self.level, *self.rising), len(self.places)) for name in self.runs.starting}
+        return {(name, place): self.runs.marks[name].name.contextual(number).text for number, place in enumerate((*self.level, *self.rising), len(self.places)) for name in self.runs.starting}
 
     @cached_property
     def twins(self) -> Mapping[str, str]:
         """Name of each mark stacked on another."""
-        return {name: self._numbered(name, 0) for name in self.runs.following}
+        return {name: self.runs.marks[name].name.contextual(0).text for name in self.runs.following}
 
     # --- [CLASSES]
 
     @cached_property
     def _forms(self) -> Callable[[frozenset[int]], Names]:
-        return cache(lambda held: tuple(*(self.runs.spelled[number] if number < len(self.runs.spelled) else self.runs.variants[number - len(self.runs.spelled)][1]) for number in sorted(held)))
+        forms = (*self.runs.spelled, *(kind for _, kind in self.runs.variants))
+        return cache(lambda held: tuple(*forms[number] for number in sorted(held)))
 
     @cached_property
     def _standing(self) -> Callable[[frozenset[str], frozenset[Place]], Names]:
-        return cache(lambda names, places: tuple(self.at[name, place] for place in sorted(places) for name in sorted(names)))
+        at = self.at
+        return cache(lambda names, places: tuple(at[name, place] for place in sorted(places) for name in sorted(names)))
 
     def named(self, owners: Iterable[int], /) -> Names:
         """Forms of some letters or variants, one tuple for the same ones."""
@@ -524,13 +511,17 @@ class MarkGlyphs:
     def _first(self) -> frozenset[str]:
         return frozenset((*self.starting, *self.meeting.values()))
 
+    @cached_property
+    def _marks(self) -> frozenset[str]:
+        return self._first.union(self.runs.marks, self.following)
+
     def reading(self, rules: Iterable[Context[Applied]], /, *, letters: bool = True) -> ChainedSubstitution:
         """Lookup of rules that see every mark of the side, and the letters or none."""
-        return _contextual(rules, self._first | frozenset((*self.runs.marks, *self.following)), 0 if letters else LOOKUP_FLAG_IGNORE_BASE_GLYPHS | LOOKUP_FLAG_IGNORE_LIGATURES)
+        return _contextual(rules, self._marks, 0 if letters else LOOKUP_FLAG_IGNORE_BASE_GLYPHS | LOOKUP_FLAG_IGNORE_LIGATURES)
 
     def leading(self, rules: Iterable[Context[Applied]], /, *, passed: Names = ()) -> ChainedSubstitution:
         """Lookup of rules that see the first mark of each run alone, and some marks of the other side."""
-        return _contextual(rules, self._first | frozenset(passed))
+        return _contextual(rules, self._first.union(passed) if passed else self._first)
 
     # --- [SOURCE]
 
@@ -543,7 +534,7 @@ class MarkGlyphs:
             foot, *rest = glyph.anchors
             return copy.replace(
                 glyph,
-                name=copy.replace(glyph.name, suffixes=(*glyph.name.suffixes, f"calt{number}")),
+                name=glyph.name.contextual(number),
                 codes=frozenset(),
                 outline=Outline(),
                 components=(Component(name=name),),

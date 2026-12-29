@@ -19,7 +19,7 @@ from rasm.bindings.library import Handle
 from rasm.bindings.listing import installed
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB, oklab_to_xyz, xyz_to_oklab
 from rasm.rasters.files.buffers import applied, premultiplied, reduced, rgba, srgb_curve, unassociated
-from rasm.rasters.files.images import opened, read_display
+from rasm.rasters.files.images import DisplayPart
 from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.files import RecordFile
@@ -27,7 +27,7 @@ from rasm.records.progress import continued
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Plane, Preset, Role, Stage, stated
-from rasm.textures.materials.maps import COVERAGE, MaterialMaps
+from rasm.textures.materials.maps import beside, COVERAGE, MaterialMaps
 from rasm.textures.materials.programs import Tile
 from rasm.textures.materials.texture_sets import read_plane
 from rasm.textures.photographs import SurfacePart
@@ -72,7 +72,7 @@ class Appearance(msgspec.Struct, frozen=True):
         native = library.native
 
         def measured(weighed: Plane, /) -> Outcome[Self]:
-            pixels, structure, (rows, columns, _) = unassociated(rgba(weighed)), native.records.types.structure, weighed.shape
+            pixels, structure, (rows, columns, _) = unassociated(rgba(weighed)), native.records.structure, weighed.shape
             held, texels = structure("imaging_appearance_measurement")(), pixels.ctypes.data_as(ctypes.POINTER(structure("packed_float4")))
             answer = native.call("material_appearance_measure", "picture", texels, columns, rows, 0.0 if width is None else width, held)
             return answer.map(lambda _: cls(_lanes(held.colors, held.color_count), _lanes(held.octaves, held.octave_count), held.finest, held.width))
@@ -99,7 +99,7 @@ class Appearance(msgspec.Struct, frozen=True):
     @property
     def shares(self) -> Mapping[tuple[float, float, float], float]:
         """Its colors in linear Rec.709, each with how much of the picture it covers, as `of_colors` takes them."""
-        held = numpy.array(self.palette, numpy.float64).reshape(-1, 4)
+        held = numpy.asarray(self.colors, numpy.float64).reshape(-1, 4)
         light = numpy.maximum(oklab_to_xyz(held[:, :3]) @ BT709_XYZ_TO_RGB.T, 0.0)
         return {(red, green, blue): share for (red, green, blue), share in zip(light.tolist(), held[:, 3].tolist(), strict=True)}
 
@@ -167,8 +167,8 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True):
 
     def likeness(self, library: MaterialLibrary, picture: Appearance, /) -> Outcome[ctypes.Structure]:
         """States a picture to look like with what counts, as a search ranks by it."""
-        usual = 0.5 if len(picture.palette) == 1 and not picture.octaves else 0.0
-        counted = {"stops": self.stops, "tint": self.tint, "unmatched": usual if self.unmatched is None else self.unmatched, "turning": 0 if self.upright else 1}
+        usual = 0.5 if len(picture.colors) == 4 and not picture.octaves else 0.0
+        counted = {"stops": self.stops, "tint": self.tint, "unmatched": usual if self.unmatched is None else self.unmatched, "turning": int(not self.upright)}
         record = library.native.records.record
         return _recorded(library, picture).bind(lambda held: record("material_likeness", {"picture": held, "comparison": counted, "color": self.color, "texture": self.texture}))
 
@@ -186,7 +186,11 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True):
             width=size if second.width and not first.width else None,
             contrast=2.0**texture.contrast,
             chroma=2.0**texture.chroma,
-            **{name: getattr(texture, name) for name in ("distance", "turn", "edges", "direction", "regularity")},
+            distance=texture.distance,
+            turn=texture.turn,
+            edges=texture.edges,
+            direction=texture.direction,
+            regularity=texture.regularity,
         )
         return Difference(
             distance=apart / (self.color + weight) if self.color + weight else math.inf,
@@ -200,7 +204,7 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True):
 # --- [MATERIALS]
 
 
-class Look(msgspec.Struct, frozen=True, eq=False):
+class Look[P: Path | Plane = Path | Plane](msgspec.Struct, frozen=True, eq=False):
     """What a material shows once it is formed.
 
     - `appearance`: What a search compares, with its colors
@@ -209,11 +213,11 @@ class Look(msgspec.Struct, frozen=True, eq=False):
     """
 
     appearance: Appearance
-    picture: Path | Plane
+    picture: Final[P]
     extent: tuple[float, float]
 
-    @classmethod
-    def of(cls, design: Design, /, *, texels: int = 256) -> Generator[float, None, Outcome[Self]]:
+    @staticmethod
+    def of(design: Design, /, *, texels: int = _SHORTER) -> "Generator[float, None, Outcome[Look]]":
         """Forms one repeat of a design and measures it, as the looks of a library are.
 
         Returns:
@@ -223,11 +227,10 @@ class Look(msgspec.Struct, frozen=True, eq=False):
             Share done.
         """
 
-        def measured(maps: MaterialMaps, /) -> Outcome[Self]:
+        def measured(maps: MaterialMaps, /) -> Outcome[Look]:
             (rows, columns), pitch = maps.extent, maps.pitch or 0.0
-            lanes = (numpy.broadcast_to(plane, (rows, columns, plane.shape[-1])) for plane in (maps["base_color"], maps[COVERAGE]))
-            picture = numpy.concatenate(tuple(lanes), axis=-1)
-            return Appearance.of(design.library, picture, width=columns * pitch).map(lambda seen: cls(seen, premultiplied(picture), (columns * pitch, rows * pitch)))
+            picture = beside(maps["base_color"][..., :3], maps[COVERAGE], shape=maps.extent)
+            return Appearance.of(design.library, picture, width=columns * pitch).map(lambda seen: Look(seen, premultiplied(picture), (columns * pitch, rows * pitch)))
 
         raster = design.program().bind(lambda program: program.raster(Tile(texels)))
         return (yield from continued(raster, lambda held: held.reading("base_color"))).bind(measured)
@@ -341,10 +344,13 @@ class Match(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def design(self) -> Outcome[Design]:
         """Opens the design it stands for, or tells that it has none."""
-        if self.text is None:
-            return Error(Fault.of(Reason.ABSENT, self.title, member="design"))
-        own = None if self.entry is None else self.entry.design
-        return Design.read(self.library, self.text) if own is None else Design.read(self.library, self.text, folder=own.folder).map(lambda made: msgspec.structs.replace(made, planes=own.planes))
+        match self.text, self.entry:
+            case None, _:
+                return Error(Fault.of(Reason.ABSENT, self.title, member="design"))
+            case text, SearchEntry(design=Design(folder=folder, planes=planes)):
+                return Design.read(self.library, text, folder=folder).map(lambda made: msgspec.structs.replace(made, planes=planes))
+            case text, _:
+                return Design.read(self.library, text)
 
 
 # --- [SEARCH]
@@ -399,7 +405,7 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
             return Error(Fault.of(Reason.ABSENT, "The library", "`rasm-material-pictures` installs them, and a search takes them as `looks`", member="pictures to compare with"))
 
         def ranked(matches: Handle, measured: Mapping[tuple[int, str, str], ctypes.Structure], likeness: ctypes.Structure, /) -> Outcome[Handle]:
-            listed, kind = native.read("material_matches_read", matches), ctypes.POINTER(native.records.types.structure("imaging_appearance_measurement"))
+            listed, kind = native.read("material_matches_read", matches), ctypes.POINTER(native.records.structure("imaging_appearance_measurement"))
             looks = (measured.get(_place(held)) for held in listed.matches[: listed.count])
             seen = (kind * listed.count)(*(None if look is None else ctypes.pointer(look) for look in looks))
             return native.create("material_matches_rank", "search", matches, seen, likeness=likeness, least=least)
@@ -447,39 +453,27 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
 # --- [LOOKS]
 
 
-class _Listed(msgspec.Struct, frozen=True):
-    """A look as the file states it, its picture by the name it has in the folder beside the file."""
-
-    appearance: Appearance
-    picture: str
-    extent: tuple[float, float]
-
-
 class _Looks(msgspec.Struct, frozen=True):
-    stages: Mapping[str, Mapping[str, _Listed]]
-    chains: Mapping[str, _Listed]
+    stages: Mapping[str, Mapping[str, Look[Path]]]
+    chains: Mapping[str, Look[Path]]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _photographed(path: Path, part: SurfacePart | None, /) -> Outcome[Plane]:
-    """Averages the light of an upright picture down, or of a part of it, a file with transparency read over black and over white, as what the two differ by is what a pixel lets through."""
-
-    def lit(ground: float, /) -> Outcome[Plane]:
-        def averaged(codes: NDArray[numpy.uint8], /) -> Outcome[Plane]:
-            return _averaged(codes).map(lambda held: applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.divide(held, 255, dtype=numpy.float32)))
-
-        return read_display(path, background=ground).bind(averaged)
+    """Averages light over the whole picture or its selected part, weighted by the coverage of each pixel."""
 
     def weighed(codes: NDArray[numpy.uint8], /) -> Outcome[Plane]:
         lanes = numpy.divide(codes, 255, dtype=numpy.float32)
-        return _averaged(premultiplied(numpy.dstack((applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), lanes[..., :3]), lanes[..., 3:]))))
+        return _averaged(premultiplied(applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), lanes, straight=True)))
 
-    if part is not None and not part.is_whole:
-        return part.read(path, shorter=2 * _SHORTER).bind(weighed)
-    whole = opened(path, lambda image: Ok(image.spec().alpha_channel < 0))
-    return whole.bind(lambda opaque: lit(0.0) if opaque else combined(lit(0.0), lit(1.0)).map(lambda black, white: numpy.dstack((black, 1.0 - (white - black)[..., :1]))))
+    def lit(picture: DisplayPart, /) -> Outcome[Plane]:
+        if picture.alpha >= 0:
+            return weighed(picture.codes)
+        return _averaged(picture.codes[..., :3]).map(lambda held: applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.divide(held, 255, dtype=numpy.float32)))
+
+    return part.read(path, shorter=2 * _SHORTER).bind(weighed) if part is not None and not part.is_whole else DisplayPart.read(path, background=None).bind(lit)
 
 
 def _averaged[P: (numpy.uint8, numpy.float32)](plane: NDArray[P], /) -> Outcome[NDArray[P]]:
@@ -491,7 +485,7 @@ def _averaged[P: (numpy.uint8, numpy.float32)](plane: NDArray[P], /) -> Outcome[
 
 def _recorded(library: MaterialLibrary, look: Appearance, /) -> Outcome[ctypes.Structure]:
     """Fills the record a comparison reads, or tells that a look holds more than one takes."""
-    held = library.native.records.types.structure("imaging_appearance_measurement")()
+    held = library.native.records.structure("imaging_appearance_measurement")()
     colors, octaves = (numpy.frombuffer(rows, numpy.float32).reshape(len(rows), -1) for rows in (held.colors, held.octaves))
     if len(look.colors) > colors.size or len(look.octaves) > octaves.size:
         return Error(Fault.of(Reason.OUTSIDE, "appearance", len(look.palette), member=f"at most {len(colors)} colors and {len(octaves)} sizes of pattern"))
@@ -508,13 +502,14 @@ def _lanes(rows: "ctypes.Array[ctypes.Structure]", count: int, /) -> tuple[float
 
 def _looks(path: Path, /) -> Outcome[Mapping[tuple[int, str, str], Look]]:
     """Reads the looks of a library by where `MaterialSearch` holds them."""
-    folder, file = path.with_suffix(""), RecordFile(path=path, decoder=msgspec.json.Decoder(_Looks))
+    folder = path.with_suffix("")
+    decoder = msgspec.json.Decoder(_Looks, dec_hook=lambda _, name: folder / msgspec.convert(name, str))
 
     def placed(held: _Looks, /) -> Mapping[tuple[int, str, str], Look]:
         groups = (*held.stages.items(), *((name, {"": look}) for name, look in held.chains.items()))
-        return {(0, stage, name): Look(look.appearance, folder / look.picture, look.extent) for stage, group in groups for name, look in group.items()}
+        return {(0, stage, name): look for stage, group in groups for name, look in group.items()}
 
-    return file.read().map(placed)
+    return RecordFile(path=path, decoder=decoder).read().map(placed)
 
 
 def _place(match: ctypes.Structure, /) -> tuple[int, str, str]:
@@ -523,7 +518,7 @@ def _place(match: ctypes.Structure, /) -> tuple[int, str, str]:
 
 
 def _text(held: bytes | None, /) -> str:
-    return "" if held is None else held.decode()
+    return (held or b"").decode()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

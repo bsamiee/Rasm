@@ -1,5 +1,5 @@
 import { layerLocalStorage } from '@effect/platform-browser/BrowserKeyValueStore';
-import { Array, Effect, Equal, Function, Match, Optic, Option, Result, Schema, SchemaIssue, Stream, String, Struct } from 'effect';
+import { Array, Effect, Equal, Match, Optic, Option, Result, Schema, SchemaIssue, Stream, String, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient, type HttpClientError } from 'effect/http';
 import { type HttpApi, HttpApiClient, type HttpApiEndpoint, type HttpApiGroup } from 'effect/http-api';
@@ -35,19 +35,17 @@ const UploadStatus = Schema.TaggedUnion({
 
 const UploadItem = Schema.Struct({ id: Asset.Id, file: Schema.File, destination: UploadDestination, status: UploadStatus });
 
-const assetCodec: Schema.Codec<typeof Asset.Type> = Schema.toType(Asset);
-const Inspection = Schema.Union([UploadStatus.cases.Converting, UploadStatus.cases.Reading, Schema.TaggedStruct('Inspected', { asset: assetCodec, files: Schema.ReadonlyMap(Schema.String, Schema.instanceOf(Blob)) })]).pipe(Schema.toTaggedUnion('_tag'));
+const Inspection = Schema.Union([UploadStatus.cases.Converting, UploadStatus.cases.Reading, Schema.TaggedStruct('Inspected', { asset: Schema.revealCodec(Schema.toType(Asset)), files: Schema.ReadonlyMap(Schema.String, Schema.instanceOf(Blob)) })]).pipe(Schema.toTaggedUnion('_tag'));
 
-const portfolioCodec: Schema.Codec<Portfolio> = Schema.toType(Portfolio);
-const assetsCodec: Schema.Codec<typeof Asset.Library.schema.Type> = Schema.toType(Asset.Library.schema);
+const portfolioCodec = Schema.revealCodec(Schema.toType(Portfolio));
 
-const Draft = Schema.Struct({ portfolio: portfolioCodec, saved: portfolioCodec, assets: assetsCodec, revision: Schema.Natural });
+const Draft = Schema.Struct({ portfolio: portfolioCodec, saved: portfolioCodec, assets: Schema.revealCodec(Schema.toType(Asset.Library.schema)), revision: Schema.Natural });
 
 const DraftLoad = Remote({ draft: Draft });
 
 const RecoveryLoad = Remote({ uploads: Schema.Array(Api.IncompleteUpload) });
 
-const SaveDraftOutcome = UiSchema.TaggedEnum({ Saved: { portfolio: portfolioCodec, assets: assetsCodec, revision: Schema.Natural, publish: Schema.Boolean }, Failed: { error: RequestError, portfolio: portfolioCodec } });
+const SaveDraftOutcome = UiSchema.TaggedEnum({ Saved: { ...Struct.omit(Draft.fields, ['saved']), publish: Schema.Boolean }, Failed: { error: RequestError, portfolio: portfolioCodec } });
 
 const DeleteAssetOutcome = Schema.TaggedUnion({ Deleted: { id: Asset.Id }, Failed: { error: RequestError } });
 
@@ -100,8 +98,8 @@ const dropEdits = Effect.ignore(
 
 const EditorState = {
     Tab: Schema.Literals(['entries', 'files', 'profile']),
-    EntryField: Schema.Literals(['title', 'year', 'location', 'description', 'role', 'credits']),
-    ProfileField: Schema.Literals(['name', 'introduction', 'email']),
+    EntryField: Schema.Literals(Struct.keys(Struct.omit(Portfolio.Entry.fields, ['id', 'kind', 'cover', 'compositions']))),
+    ProfileField: Schema.Literals(Struct.keys(Struct.omit(Portfolio.fields, ['hero', 'entries']))),
     EntriesPage: Schema.TaggedUnion({ List: { lastOpenedId: Schema.NullOr(Portfolio.Entry.fields.id) }, Entry: { entryId: Portfolio.Entry.fields.id, compositionId: Schema.NullOr(Portfolio.Composition.fields.id) }, Picker: { entryId: Portfolio.Entry.fields.id, assetId: Schema.NullOr(Asset.Id) } }),
     RequestError,
     Draft,
@@ -117,7 +115,7 @@ const EditorState = {
     RestoredEdits,
     LoadDraft: Command.make('Editor.LoadDraft', { args: {} }, () =>
         request(
-            (api) => Effect.map(api.documents.draft({}), ({ body, headers }) => DraftLoad.Loaded({ draft: { portfolio: body.portfolio, saved: body.portfolio, assets: body.assets, revision: headers['draft-etag'] } })),
+            (api) => Effect.map(api.documents.draft({}), ({ body, headers }) => DraftLoad.Loaded({ draft: { ...body, saved: body.portfolio, revision: headers['draft-etag'] } })),
             (error) => DraftLoad.Failed({ error }),
         ),
     ),
@@ -159,14 +157,7 @@ const EditorState = {
         }).pipe(Effect.orElseSucceed(() => null)),
     ),
     DropEdits: Command.make('Editor.DropEdits', { args: {} }, () => Effect.as(dropEdits, Component.noop)),
-    MakeIds: Command.make('Editor.MakeIds', { args: { count: Schema.Int } }, ({ count }) =>
-        SecureRandom.SecureRandom.use((random) =>
-            Effect.forEach(
-                Array.makeBy(count, () => random.uuidV7()),
-                Function.identity,
-            ),
-        ).pipe(Effect.provide(SecureRandom.layerWebCrypto)),
-    ),
+    MakeIds: Command.make('Editor.MakeIds', { args: { count: Schema.Int } }, ({ count }) => SecureRandom.SecureRandom.use((random) => Effect.all(Array.makeBy(count, () => random.uuidV7()))).pipe(Effect.provide(SecureRandom.layerWebCrypto))),
     DeleteAsset: Command.make('Editor.DeleteAsset', { args: { id: Asset.Id } }, ({ id }) =>
         request(
             (api) => Effect.as(api.assets.delete({ params: { id } }), DeleteAssetOutcome.cases.Deleted.make({ id })),

@@ -1,6 +1,6 @@
 import { type _Object, AbortMultipartUploadCommand, CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, type GetObjectCommandOutput, HeadObjectCommand, type HeadObjectOutput, paginateListObjectsV2, S3Client, type S3ClientConfig, S3ServiceException } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
-import { Array, Effect, Function, Predicate, Redacted, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, Predicate, Record, Redacted, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { isSha256Base64, resolveServedRange } from 'partial-content';
 import { ObjectStorageError } from '#/errors';
 import { ObjectInfo } from '#/object-info';
@@ -13,7 +13,7 @@ const MAX_KEYS = 1000;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Parameters = ObjectInfo.Attributes.pipe(Schema.encodeKeys({ contentType: 'ContentType', contentEncoding: 'ContentEncoding', contentLanguage: 'ContentLanguage', contentDisposition: 'ContentDisposition', cacheControl: 'CacheControl', metadata: 'Metadata' }));
+const Parameters = ObjectInfo.Attributes.pipe(Schema.encodeKeys({ ...Record.map(Struct.omit(ObjectInfo.Attributes.fields, ['metadata']), (_, name) => String.capitalize(name)), metadata: 'Metadata' }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -4,21 +4,20 @@ import { Portfolio } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Entry = (typeof Portfolio.Entry)['Type'];
+const slots = ['first', 'second'] as const;
+const project = Portfolio.Entry.fields.id;
+const composition = Portfolio.Composition.fields.id;
+const flag = Schema.optional(Schema.Literal('true'));
 
-const routes = Route.union({
-    Work: Route.make('/', {
-        search: { project: Schema.optional(Portfolio.Entry.fields.id), composition: Schema.optional(Portfolio.Composition.fields.id), overview: Schema.optional(Schema.Literal('true')), picture: Schema.optional(Schema.Literals(['hero', 'first', 'second'])), edit: Schema.optional(Schema.Literal('true')) },
-    }),
-    NotFound: Route.make('/*'),
-});
+const routes = Route.union({ Work: Route.make('/', { search: { project: Schema.optional(project), composition: Schema.optional(composition), overview: flag, picture: Schema.optional(Schema.Literals(['hero', ...slots])), edit: flag } }), NotFound: Route.make('/*') });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SiteRoute = Object.assign(routes, {
-    anchor: ({ id }: Pick<Entry, 'id'>) => `entry-${id}`,
-    entry: ({ id }: Pick<Entry, 'id'>, composition: (typeof Portfolio.Composition)['Type']['id'] | undefined) => `${routes.Work.href({ search: { project: id, composition } })}#${SiteRoute.anchor({ id })}`,
-    heading: ({ id }: Pick<Entry, 'id'>) => `chapter-${id}`,
+    slots,
+    anchor: (id: typeof project.Type) => `entry-${id}`,
+    entry: (id: typeof project.Type, selected: typeof composition.Type | undefined) => `${routes.Work.href({ search: { project: id, composition: selected } })}#${SiteRoute.anchor(id)}`,
+    heading: (id: typeof project.Type) => `chapter-${id}`,
     fromFragment: (hash: string) => routes.parse(`${routes.Work.href()}?${hash.replace('#entry-', '#project=').slice(1)}`),
 });
 

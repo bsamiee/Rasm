@@ -3,9 +3,8 @@ import { assert, expect, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MotionScheme } from '@rasm/web-motion/scheme';
-import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
-import { Duration, Effect, Record } from 'effect';
+import { Duration, Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -23,7 +22,7 @@ const shown = (node: Element) => {
 };
 
 const open = Effect.fnUntraced(function* (state: (typeof PresenceCases)[keyof typeof PresenceCases], policy: string = 'system', transition: Transition = slow) {
-    yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => transition), stagger: Duration.millis(70) }).toCss() });
+    yield* attachElement('style', { textContent: MotionScheme.of({ transition, stagger: Duration.millis(70) }).toCss() });
     const container = yield* attachElement('main');
     container.dataset['motion'] = policy;
     yield* BrowserCase.mount(state, container);

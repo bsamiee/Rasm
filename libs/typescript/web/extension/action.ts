@@ -6,16 +6,16 @@ import { listen } from '#/listen';
 
 class ExtensionAction extends Data.Class<{
     readonly badge?: string | { readonly count: number; readonly limit?: number };
-    readonly colors?: { readonly background: string; readonly text: string };
+    readonly colors?: Readonly<Record<'background' | 'text', chrome.action.BadgeColorDetails['color']>>;
     readonly title?: string;
-    readonly icon?: { readonly path: Record<string, string> } | { readonly imageData: Record<number, ImageData> };
+    readonly icon?: chrome.action.TabIconDetails & { readonly tabId?: never };
     readonly opens?: Data.TaggedEnum<{ readonly Click: object; readonly Popup: { readonly path: string }; readonly SidePanel: { readonly path: string } }>;
     readonly enabled?: boolean;
 }> {
     static readonly isPinned = Stream.callback<boolean, ExtensionError>((queue) => {
         const read = ExtensionError.call('toolbar settings', () => browser.action.getUserSettings(), { _tag: 'Unreadable' }).pipe(Effect.flatMap(({ isOnToolbar }) => Queue.offer(queue, isOnToolbar)));
         return Effect.andThen(
-            listen(browser.action.onUserSettingsChanged, () => read),
+            listen(browser.action.onUserSettingsChanged, ({ isOnToolbar }) => (isOnToolbar === undefined ? read : Queue.offer(queue, isOnToolbar))),
             read,
         );
     }).pipe(Stream.changes);

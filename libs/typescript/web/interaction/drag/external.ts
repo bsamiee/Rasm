@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Equal, Option, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Option, type Record, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { ClipboardItems } from '#/clipboard-items';
 import { track } from '#/track';
@@ -16,9 +16,9 @@ const untyped: ReadonlySet<string> = new Set(['', 'application/x-moz-file']);
 
 const Operation = Schema.Literals(['copy', 'move', 'link']);
 
-const Received = Schema.Struct({ items: Schema.Array(ClipboardItems.Item), files: Schema.Array(Schema.Struct({ file: Schema.instanceOf(File), path: Schema.String })), ...Struct.Record(['rejected', 'surplus', 'unreadable'], Schema.Array(Schema.String)) });
+const Received = Schema.Struct({ items: ClipboardItems.Items, files: Schema.Array(Schema.Struct({ file: Schema.instanceOf(File), path: Schema.String })), ...Struct.Record(['rejected', 'surplus', 'unreadable'], Schema.Array(Schema.String)) });
 
-const Args = Schema.Struct({ accept: Schema.String.pipe(Schema.Array, Schema.optional), directories: Schema.optional(Schema.Boolean), multiple: Schema.optional(Schema.Boolean), operation: Schema.optional(Operation), disabled: Schema.optional(Schema.Boolean) });
+const Args = Schema.Struct({ accept: ClipboardItems.Accept, directories: Schema.optional(Schema.Boolean), multiple: Schema.optional(Schema.Boolean), operation: Schema.optional(Operation), disabled: Schema.optional(Schema.Boolean) });
 
 const Event = UiSchema.TaggedEnum({ Targeted: { count: Schema.Option(Schema.Natural) }, Exited: {}, Received: Received.fields });
 
@@ -35,7 +35,7 @@ interface Hover<Over> {
 
 const Entry = Data.taggedEnum<Entry>();
 
-const matches = (accept: readonly string[], { name, type }: { readonly name: string; readonly type: string }): boolean =>
+const matches = (accept: readonly string[], { name, type }: Pick<File, 'name' | 'type'>): boolean =>
     accept.length === 0 ||
     accept
         .map((token) => token.trim().toLowerCase())
@@ -150,7 +150,7 @@ const follow = <Context, Over, Dropped>(
                 ],
                 [
                     node.ownerDocument.defaultView ?? globalThis.window,
-                    Record.map({ dragenter: 0, dragover: 0, drop: 0 }, () => (state: Hover<Over>, event: DragEvent) => {
+                    Struct.Record(['dragenter', 'dragover', 'drop'], (state: Hover<Over>, event: DragEvent) => {
                         const isStray = !event.defaultPrevented && event.dataTransfer?.types.includes('Files') === true;
                         Object.assign((isStray ? event.dataTransfer : null) ?? {}, { dropEffect: 'none' });
                         return isStray ? { state, consume: true } : undefined;

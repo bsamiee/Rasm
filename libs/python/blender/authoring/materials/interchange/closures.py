@@ -239,11 +239,13 @@ def _light(term: Input, /) -> Light | None:
 def _merged(term: Input, cover: Input, lights: tuple[Light, ...], /) -> tuple[Input, Input, tuple[Light, ...]]:
     """Finds the shader behind transparency mixed with it and emission added to it, with the share it covers and that light."""
     match term:
-        case Expr(kind=bpy.types.ShaderNodeMixShader, inputs=((_, factor), (_, below), (_, above))) if not lights and (_is_clear(below) or _is_clear(above)):
-            held, share = (above, _share(factor)) if _is_clear(below) else (below, arithmetic("SUBTRACT", 1.0, _share(factor)))
+        case Expr(kind=bpy.types.ShaderNodeMixShader, inputs=((_, factor), (_, below), (_, above))) if not lights and ((clear := _is_clear(below)) or _is_clear(above)):
+            held, share = (above, _share(factor)) if clear else (below, arithmetic("SUBTRACT", 1.0, _share(factor)))
             return _merged(held, product(cover, share), lights)
-        case Expr(kind=bpy.types.ShaderNodeAddShader, inputs=((_, first), (_, second))) if (light := _light(second) or _light(first)) is not None:
-            return _merged(second if _light(second) is None else first, cover, (*lights, light))
+        case Expr(kind=bpy.types.ShaderNodeAddShader, inputs=((_, first), (_, second))) if (light := _light(second)) is not None:
+            return _merged(first, cover, (*lights, light))
+        case Expr(kind=bpy.types.ShaderNodeAddShader, inputs=((_, first), (_, second))) if (light := _light(first)) is not None:
+            return _merged(second, cover, (*lights, light))
         case _:
             return term, cover, lights
 
@@ -406,7 +408,7 @@ def _returned(origin: Expr, read: Input, changed: frozenset[str], cover: Input =
             case Expr(kind=bpy.types.ShaderNodeMixShader):
                 held = _returned(was, now, within, covered, lit, grown)
             case Expr(kind=bpy.types.ShaderNodeBsdfOpenPBR):
-                held = _amended(was, lambda shader: _stated(shader, covered, lit, grown), {openpbr_term(str(term)): value for term, value in now.inputs}, within)
+                held = _amended(was, lambda shader: _stated(shader, covered, lit, grown), _terms(now), within)
             case _:
                 held = None
         return _dimmed(now, 1.0 / grown) if held is None and covered == 1.0 and not lit else held
@@ -479,9 +481,14 @@ def _variants(shader: Expr, wanted: Input, held: Input, /) -> Iterator[Expr]:
         yield from (replace(shader, inputs=(*shader.inputs[:index], (name, value), *shader.inputs[index + 1 :])) for value in given)
 
 
+def _terms(shader: Expr, /) -> dict[str, Input]:
+    return {openpbr_term(str(name)): term for name, term in shader.inputs}
+
+
 def _term(terms: Mapping[str, Input], name: str, /) -> Input:
     """Reads a term of a surface, or what OpenPBR takes for a number or color left out."""
-    return usual_value(bpy.types.ShaderNodeBsdfOpenPBR, name) if terms.get(name) is None and not name.endswith(("normal", "tangent")) else terms.get(name)
+    value = terms.get(name)
+    return usual_value(bpy.types.ShaderNodeBsdfOpenPBR, name) if value is None and not name.endswith(("normal", "tangent")) else value
 
 
 def _is_alike(first: Input, second: Input, /) -> bool:
@@ -545,7 +552,7 @@ def _changed(shader: Input, change: Callable[[dict[str, Input]], Mapping[str, In
     """Restates every OpenPBR surface a shader mixes, and leaves its other shaders."""
     match shader:
         case Expr(kind=bpy.types.ShaderNodeBsdfOpenPBR):
-            return _surface(change({openpbr_term(str(name)): term for name, term in shader.inputs}))
+            return _surface(change(_terms(shader)))
         case Expr(kind=bpy.types.ShaderNodeAddShader | bpy.types.ShaderNodeMixShader):
             return replace(shader, inputs=tuple((name, _changed(term, change) if _is_shader(term) else term) for name, term in shader.inputs))
         case _:
@@ -567,16 +574,17 @@ def _dimmed(shader: Input, gain: Input, /) -> Input:
 def _tinted(tint: Input, terms: dict[str, Input], /) -> dict[str, Input]:
     """Multiplies every color a surface returns light in."""
     names = ("base_color", "transmission_color", "subsurface_color", "fuzz_color", *(("specular_color",) if terms.get("base_metalness", 0.0) != 1.0 else ()))
-    usual = partial(usual_value, bpy.types.ShaderNodeBsdfOpenPBR)
-    return terms | {name: broadcast(simplified(vector_math("MULTIPLY", terms.get(name, usual(name)), tint)), bpy.types.NodeSocketColor) for name in names}
+    return terms | {
+        name: broadcast(simplified(vector_math("MULTIPLY", terms[name] if name in terms else usual_value(bpy.types.ShaderNodeBsdfOpenPBR, name), tint)), bpy.types.NodeSocketColor) for name in names
+    }
 
 
 def _layered(node: ReadNode, top: Input, base: Input, /) -> Input:
     """Lays a fiber or a clear highlight over a surface as its fuzz, its own highlight or its coat."""
     weight, lobe = (top.inputs[0][1], top.inputs[-1][1]) if isinstance(top, Expr) and top.kind is bpy.types.ShaderNodeMixShader and len(top.inputs) == 2 else (1.0, top)
-    held = {openpbr_term(str(name)): term for name, term in lobe.inputs} if isinstance(lobe, Expr) and lobe.kind is bpy.types.ShaderNodeBsdfOpenPBR else {}
+    held = _terms(lobe) if isinstance(lobe, Expr) and lobe.kind is bpy.types.ShaderNodeBsdfOpenPBR else {}
     if top is None or base is None:
-        return base if top is None else top
+        return value_or(top, base)
     if held.get("base_metalness") == 1.0 and not isinstance(facing := held["base_color"], Expr):
         if (green := float_values(facing)[1]) > _MIRROR:
             return top
@@ -592,8 +600,8 @@ def _layered(node: ReadNode, top: Input, base: Input, /) -> Input:
         shine = {name: term for name, term in held.items() if name.startswith(("specular_", "thin_film_", "geometry_"))} | {"specular_weight": weight}
         if terms.get("specular_weight") == 0.0 and terms.get("transmission_weight", 0.0) == 0.0:
             return terms | shine
-        names = {"specular_weight": "coat_weight", "specular_color": "coat_color", "geometry_normal": "geometry_coat_normal", "geometry_tangent": "geometry_coat_tangent"}
-        coat = {names.get(name, name.replace("specular_", "coat_")): term for name, term in shine.items() if not name.startswith("thin_film_")}
+        geometry = {"geometry_normal": "geometry_coat_normal", "geometry_tangent": "geometry_coat_tangent"}
+        coat = {geometry.get(name, name.replace("specular_", "coat_")): term for name, term in shine.items() if not name.startswith("thin_film_")}
         return terms | coat | {"coat_darkening": 0.0}
 
     return _changed(base, laid)

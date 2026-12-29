@@ -7,7 +7,7 @@ from itertools import batched, chain
 from pathlib import Path
 
 from anyio import to_thread
-from expression import Error, Ok
+from expression import Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -19,8 +19,7 @@ from rasm.mahak.options import Selection
 from rasm.mahak.rendering.drawings import Drawing, MapSetDrawing
 from rasm.mahak.rendering.workers import render_code_digest, Renderer
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import visit_frames
-from rasm.mahak.subjects.catalog import Catalog, scope_faults
+from rasm.mahak.subjects.catalog import Catalog
 from rasm.mahak.subjects.designs import MaterialDesign
 from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.views.frames import Conditions, Factor, Frame, Side
@@ -28,7 +27,7 @@ from rasm.mahak.views.lights import Light
 from rasm.mahak.views.regions import plan_regions, SurfaceRegion
 from rasm.mahak.views.shots import View
 from rasm.rasters.analysis.registration import Registration
-from rasm.records.faults import combined, completed, Fault, keyed, Outcome, Reason
+from rasm.records.faults import combined, completed, keyed, Outcome
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
 
@@ -47,30 +46,12 @@ class ComparisonPlan(msgspec.Struct, frozen=True, kw_only=True):
     def for_subject(cls, catalog: Catalog, subject: Subject, selection: Selection, /, *, study: str, home: Path, reference: str | None = None) -> "Outcome[ComparisonPlan]":
         """An explicit reference takes precedence over the one beside the candidate."""
 
-        def with_reference(beside: Mapping[Side, Subject], /) -> "Outcome[ComparisonPlan]":
-            def load(medium: Medium, candidate: Subject, /) -> "Outcome[ComparisonPlan]":
-                subjects = {Side.CANDIDATE: candidate, **beside}
-                sources = keyed((side, item.source.load(item.name)) for side, item in subjects.items())
-                return combined(selection.resolve_lights(catalog.cache), sources).bind(partial(cls._plan, study, home, selection, medium, subjects))
+        def load(pair: tuple[Medium, Mapping[Side, Subject]], /) -> "Outcome[ComparisonPlan]":
+            medium, subjects = pair
+            sources = keyed((side, item.source.load(item.name)) for side, item in subjects.items())
+            return combined(selection.resolve_lights(catalog.cache), sources).bind(partial(cls._plan, study, home, selection, medium, subjects))
 
-            match tuple(dict.fromkeys(item.medium for item in (subject, *beside.values()) if item.medium is not None)):
-                case (medium,):
-                    own = Ok(subject) if subject.medium is medium else copy.replace(catalog, medium=medium).resolve(subject.word)
-                    return own.bind(partial(load, medium))
-                case ():
-                    asked = "; ".join(f"`{medium}` for {medium.lead.removeprefix('Judge ').partition(',')[0].rstrip('.')}" for medium in Medium)
-                    return Error(Fault.of(Reason.UNMET, subject.name, f"Name what both are graded as: {asked}", member="--medium"))
-                case mediums:
-                    return Error(Fault.of(Reason.INVALID, subject.name, f"It is a {mediums[0]} and its reference a {mediums[1]}"))
-
-        near = copy.replace(catalog, medium=subject.medium, width=subject.width or catalog.width)
-        match reference, subject.reference:
-            case str(word), _:
-                return near.resolve(word).bind(lambda held: with_reference({Side.REFERENCE: held}))
-            case _, "":
-                return with_reference({})
-            case _, own:
-                return copy.replace(near, folder=subject.folder).resolve(own).map_error(partial(scope_faults, subject.name)).bind(lambda held: with_reference({Side.REFERENCE: held}))
+        return catalog.sides(subject, reference).bind(load)
 
     @classmethod
     def _plan(
@@ -82,8 +63,8 @@ class ComparisonPlan(msgspec.Struct, frozen=True, kw_only=True):
             lacks = thickness is not None and frame.light == Light.TRANSMITTED and Factor.THICKNESS in frame.unknown
             return copy.replace(frame, thickness=thickness, unknown=frame.unknown - {Factor.THICKNESS}) if lacks else frame
 
-        captured = {side: copy.replace(own, frames=tuple((fill_thickness(frame), path) for frame, path in own.frames)) for side, own in sources.items() if isinstance(own, Evidence)}
-        surfaces = {side: own for side, own in sources.items() if not isinstance(own, Evidence)}
+        captured = {side: piece.map_frames(fill_thickness) for side, piece in sources.items() if isinstance(piece, Evidence)}
+        surfaces = {side: source for side, source in sources.items() if not isinstance(source, Evidence)}
         absent = frozenset(channel for held in surfaces.values() for drawing in held.values() if isinstance(drawing, MapSetDrawing) for channel in drawing.missing_channels)
         views, opposite = tuple(view for view in medium.views if view in (selection.view or View)), tuple(frame for evidence in captured.values() for frame, _ in evidence.frames)
 
@@ -151,14 +132,14 @@ class ComparisonPlan(msgspec.Struct, frozen=True, kw_only=True):
     async def render(self, open_renderer: Callable[[], Awaitable[Outcome[Renderer]]], /) -> Outcome[Comparison]:
         """Renders pending regions, assembles both sides, matches exposure, measures textures, and saves."""
 
-        async def render_drawing(drawing: Drawing, regions: tuple[SurfaceRegion, ...], /) -> Outcome[Evidence]:
-            return await (await open_renderer()).abind(lambda renderer: renderer.render(drawing, regions))
-
         def finish(rendered: tuple[Evidence, ...], /) -> Outcome[Comparison]:
             made = zip((side for side, _, _ in self.drawings), rendered, strict=True)
             return self.comparison.assemble(self.captured, made).bind(Comparison.match_exposure).map(Comparison.measure_textures).bind(Comparison.save)
 
-        evidence = completed(await gathered(*(render_drawing(drawing, regions) for _, drawing, regions in self.drawings)))
+        async def render_all(renderer: Renderer, /) -> Outcome[tuple[Evidence, ...]]:
+            return completed(await gathered(*(renderer.render(drawing, regions) for _, drawing, regions in self.drawings)))
+
+        evidence: Outcome[tuple[Evidence, ...]] = await (await open_renderer()).abind(render_all) if self.drawings else Ok(())
         return await to_thread.run_sync(evidence.bind, finish)
 
     def resume_from(self, stored: Comparison, /) -> Comparison:
@@ -204,6 +185,6 @@ def _align_recordings(comparison: Comparison, recorded: Mapping[Side, Evidence],
             x, y, across, down = kept.get((side, frame.source_key), (0, 0, *frame.size))
             return frame if (across, down) == frame.size else frame.cropped((x, y, across, down), (across, down))
 
-        return {side: copy.replace(own, frames=tuple((crop_frame(side, frame), path) for frame, path in own.frames)) for side, own in recorded.items()}
+        return {side: own.map_frames(partial(crop_frame, side)) for side, own in recorded.items()}
 
-    return visit_frames(((frame.reduced(512.0 / min(frame.size)), comparison.source_path(frame)) for pair in chosen for frame in pair), lambda _, codes: Ok(codes.mean(-1))).map(apply_alignment)
+    return comparison.visit_frames((frame.reduced(512.0 / min(frame.size)) for pair in chosen for frame in pair), lambda _, codes: Ok(codes.mean(-1))).map(apply_alignment)

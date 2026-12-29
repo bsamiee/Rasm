@@ -1,5 +1,6 @@
-import { Array, Order, Result, Schema } from 'effect';
+import { Array, Function, Order, Result, Schema } from 'effect';
 import type { Html } from 'effect/ui/html';
+import { lowerBound } from '#/lower-bound';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,12 +42,6 @@ const fromText = (code: string, text: string | RegExp, kind: typeof Kind.Type = 
         .map(({ index, 0: marksByLine }) => ({ start: index, end: index + marksByLine.length, kind }))
         .toArray();
 
-const lowerBound = (count: number, valueAt: (index: number) => number | undefined, offset: number, from = 0): number => {
-    const middle = Math.floor((from + count) / 2);
-    const isBefore = (valueAt(middle) ?? offset) < offset;
-    return from >= count ? from : lowerBound(isBefore ? count : middle, valueAt, offset, isBefore ? middle + 1 : from);
-};
-
 const clip = (marks: Marks, start: number, end: number): Marks =>
     marks.flatMap((mark) => {
         const [from, to] = mark.start < mark.end || start === end ? [mark.start, mark.end] : [Math.min(mark.start, end - 1), Math.min(mark.start, end - 1) + 1];
@@ -61,7 +56,7 @@ const segment = (line: Line, marks: Marks) => {
     const edges = Array.sort(new Set([...marksByStart.keys(), ...markEnds]), Order.Number);
     const [, segments] = Array.mapAccum(line, { start: 0, edge: 0, active: noMarks }, (state, [text, style]) => {
         const end = state.start + text.length;
-        const next = lowerBound(edges.length, (index) => edges[index], end, state.edge);
+        const next = lowerBound(edges.length, (index) => (edges[index] ?? end) < end, state.edge);
         const cuts = [state.start, ...edges.slice(state.edge, next).filter((edge) => edge > state.start)];
         const [last, parts] = Array.mapAccum(cuts, state.active, (current, from, index) => {
             const active = marksByStart.has(from) || markEnds.has(from) ? [...current.filter((mark) => mark.end > from), ...(marksByStart.get(from) ?? [])] : current;
@@ -80,8 +75,7 @@ const renderSegment = <Msg>(h: Html.H<Msg>, { text, style, markKinds }: ReturnTy
         'data-decoration': decorations,
         style: color === undefined && background === undefined ? undefined : `${color === undefined ? '' : `color:${color};`}${background === undefined ? '' : `background:${background}`}`,
     };
-    const anchors = Array.fromNullishOr(href).map((url) => h.a.attrs({ ...attributes, href: url, rel: 'noreferrer', target: '_blank' }).children(text));
-    return style === undefined && markKinds.length === 0 ? text : (anchors[0] ?? h.span.attrs(attributes).children(text));
+    return style === undefined && markKinds.length === 0 ? text : (href === undefined ? h.span.attrs(attributes) : h.a.attrs({ ...attributes, href, rel: 'noreferrer', target: '_blank' })).children(text);
 };
 
 const CodeLine = Object.assign(Schema.Array(Token), {
@@ -90,29 +84,29 @@ const CodeLine = Object.assign(Schema.Array(Token), {
     Token,
     Mark: Object.assign(Mark, { Kind, fromLines, fromText, clip }),
     splitLines: (code: string): readonly string[] => code.split(/\r?\n/v),
+    toText: Function.memoize((line: Line): string => line.map(([text]) => text).join('')),
     fromText: (text: string): Line => (text === '' ? emptyLine : [[text]]),
     groupMarks: (code: string, marks: Marks): readonly Marks[] => {
         const breaks = code
             .matchAll(/\r?\n/gv)
             .map(({ 0: { length }, index }) => ({ end: index, next: index + length }))
             .toArray();
-        const spans = Array.zip([0, ...breaks.map(({ next }) => next)], [...breaks.map(({ end }) => end), code.length]).map(([start, end]) => ({ start, end }));
-        const lineAt = (offset: number) => Math.max(0, lowerBound(spans.length, (index) => spans[index]?.start, offset + 1) - 1);
+        const spans = [...breaks, { end: code.length }].map(({ end }, index) => ({ start: breaks[index - 1]?.next ?? 0, end }));
+        const lineAt = (offset: number) => Math.max(0, lowerBound(spans.length, (index) => (spans[index]?.start ?? offset + 1) <= offset) - 1);
         const marksByLine = Map.groupBy(
             marks.flatMap((mark) => Array.range(lineAt(mark.start), lineAt(mark.end)).map((line) => ({ line, mark }))),
             ({ line }) => line,
         );
-        return spans.map(({ start, end }, line) =>
-            Array.match(marksByLine.get(line) ?? [], {
-                onEmpty: () => noMarks,
-                onNonEmpty: (entries) =>
-                    clip(
-                        entries.map(({ mark }) => mark),
-                        start,
-                        end,
-                    ),
-            }),
-        );
+        return spans.map(({ start, end }, line) => {
+            const entries = marksByLine.get(line);
+            return entries === undefined
+                ? noMarks
+                : clip(
+                      entries.map(({ mark }) => mark),
+                      start,
+                      end,
+                  );
+        });
     },
     segment,
     render: <Msg>(h: Html.H<Msg>, line: Line, marks: Marks) => {

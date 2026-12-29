@@ -18,7 +18,7 @@ const openServerState = Effect.fnUntraced(function* ({
     name,
     retention,
     endedBefore,
-    notices: limit,
+    notices,
     answerWithin,
     reportWithin,
     metrics = {},
@@ -66,16 +66,16 @@ const openServerState = Effect.fnUntraced(function* ({
     const opened = yield* Clock.currentTimeMillis;
     const lasting = Duration.toMillis(retention);
     const since = Number.max(opened - lasting, UndefinedOr.match(endedBefore, { onUndefined: () => -Infinity, onDefined: DateTime.toEpochMillis }));
-    const [stored, ended] = Record.partition(Record.getSomes(Record.fromEntries(yield* Effect.forEach(yield* records.keys, (id) => Effect.map(readable(records.get(id), id), (body) => [id, body] as const)))), (body) => (body.used > since ? Result.succeed(body) : Result.fail(body)));
+    const loaded = yield* Effect.all(Record.fromIterableWith(yield* records.keys, (id) => [id, readable(records.get(id), id)]));
+    const [stored, ended] = Record.partition(Record.getSomes(loaded), (body) => (body.used > since ? Result.succeed(body) : Result.fail(body)));
     yield* Effect.forEach(Record.keys(ended), records.remove, { discard: true });
-    const last = Record.values(stored)
-        .flatMap(({ notices }) => notices.map(Struct.get('sequence')))
-        .reduce(Number.max, 0);
+    const last = Record.values(stored).reduce((latest, record) => record.notices.reduce((maximum, notice) => Number.max(maximum, notice.sequence), latest), 0);
+    const storedFields = Struct.keys(Struct.omit(HandleState.Stored.fields, ['state', 'running']));
     const isNewest = (id: string, { used }: HandleState) => Effect.map(readable(records.get(id), id), (record) => !Option.exists(record, (latest) => latest.used > used));
     const write = Effect.fnUntraced(
         function* (id: string, state: HandleState) {
             const values = yield* Effect.all(Record.map(yield* Ref.get(persisted), Function.apply(state.values)));
-            yield* records.set(id, { ...Struct.pick(state, ['dropped', 'notices', 'calls', 'used']), state: { ...state.undecoded, ...values }, running: state.running.map(Struct.pick(['call', 'tool'])) });
+            yield* records.set(id, { ...Struct.pick(state, storedFields), state: { ...state.undecoded, ...values }, running: state.running.map(Struct.pick(['call', 'tool'])) });
         },
         (writing, id, state) =>
             writing.pipe(
@@ -107,16 +107,16 @@ const openServerState = Effect.fnUntraced(function* ({
     yield* Effect.addFinalizer(() => Ref.set(closing, true));
     yield* Effect.forEach(
         Record.toEntries(stored),
-        ([id, { state: undecoded, running, ...counts }]) =>
+        ([id, storedHandle]) =>
             Effect.gen(function* () {
                 const { state } = yield* RcMap.get(handles, id);
                 yield* TxSubscriptionRef.set(
                     state,
-                    running.reduce<HandleState>((current, each, index) => current.finish(each, Exit.interrupt(), { sequence: last + index + 1, limit }), HandleState.empty.with({ ...counts, undecoded })),
+                    storedHandle.running.reduce<HandleState>((current, each, index) => current.finish(each, Exit.interrupt(), { sequence: last + index + 1, limit: notices }), HandleState.empty.with({ ...Struct.pick(storedHandle, storedFields), undecoded: storedHandle.state })),
                 );
                 yield* TxSubscriptionRef.get(state).pipe(
-                    Effect.delay(counts.used + lasting - opened),
-                    Effect.flatMap(({ used }) => (used === counts.used ? RcMap.invalidate(handles, id) : Effect.void)),
+                    Effect.delay(storedHandle.used + lasting - opened),
+                    Effect.flatMap(({ used }) => (used === storedHandle.used ? RcMap.invalidate(handles, id) : Effect.void)),
                     Effect.forkIn(scope),
                 );
             }).pipe(Effect.scoped),
@@ -138,7 +138,7 @@ const openServerState = Effect.fnUntraced(function* ({
     const argument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle from a prior result; omit to start one (resets after ${Duration.format(Duration.fromInputUnsafe(retention))} idle)` })) });
     return {
         scheme,
-        limit,
+        limit: notices,
         answerWithin,
         reportWithin,
         server,

@@ -32,10 +32,11 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
         const [handle, random] = yield* Effect.all([Handle, SecureRandom.SecureRandom]);
         const isWholeWindow = source._tag === 'windows';
         const last = images.findLastIndex(Result.isSuccess);
+        const boundsBefore = boundsOf(before);
+        const boundsAfter = boundsOf(state);
         const keep = Effect.fnUntraced(function* ({ frame, width, height }: Pick<Image, 'frame' | 'width' | 'height'>, windows: Image['windows']) {
             const image = yield* random.uuidV4();
-            const captured = HashSet.filter(boundsOf(before), ([number]) => windows.includes(number));
-            const boundsAfter = boundsOf(state);
+            const captured = HashSet.filter(boundsBefore, ([number]) => windows.includes(number));
             const bounds = Option.liftPredicate(captured, (windowBounds) => HashSet.isSubset(windowBounds, boundsAfter) && windows.every((number) => HashSet.some(windowBounds, ([each]) => number === each)));
             yield* handle.update(ShownImages.Current, (current) => current.with({ image, instance, windows, bounds, isWholeWindow, frame, width, height }));
             return { image };
@@ -60,11 +61,7 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
     }
 
     screenPointOf({ instance, state }: Pick<Instance, 'instance' | 'state'>, { window, space }: { readonly window: Option.Option<number>; readonly space?: string | undefined }) {
-        const visible = new Set(
-            Instance.windows(state)
-                .filter(({ onScreen }) => onScreen)
-                .map(Struct.get('number')),
-        );
+        const visible = new Set(Instance.windows(state).filter(Struct.get('onScreen')).map(Struct.get('number')));
         const preferMatching = (images: readonly Image[], test: (image: Image) => boolean) => Array.match(images.filter(test), { onEmpty: () => images, onNonEmpty: (preferred) => preferred });
         const candidates = this.images.filter((each) => each.instance === instance && Option.match(window, { onNone: () => true, onSome: (number) => each.windows.includes(number) }));
         const newest = Record.values(Array.groupBy(candidates, ({ windows }) => `${Array.headNonEmpty(windows)}`)).map((group) => Option.getOrElse(Array.findLast(group, Struct.get('isWholeWindow')), () => Array.lastNonEmpty(group)));

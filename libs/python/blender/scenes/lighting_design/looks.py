@@ -30,9 +30,9 @@ _PARTS: Final[Mapping[str, str]] = MappingProxyType(
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def named_looks[T](kind: str, made: Callable[[dict[str, object]], T], /) -> dict[str, T]:
+def named_looks[T](kind: str, make: Callable[[dict[str, object]], T], /, *, defaults: Mapping[str, object] = MappingProxyType({})) -> Mapping[str, T]:
     """Returns the stock looks of a native record by title, each made from what it states in full."""
-    return {str(look.get("title", label(name))): made(laid(kind, look)) for name, look in LOOKS[kind].items()}
+    return MappingProxyType({str(look.get("title", label(name))): make({**defaults, **laid(kind, look)}) for name, look in LOOKS[kind].items()})
 
 
 def laid(kind: str, stated: object, under: Mapping[str, object] = MappingProxyType({}), /) -> dict[str, object]:

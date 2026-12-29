@@ -1,5 +1,5 @@
 import { globSync, statSync } from 'node:fs';
-import { extname, join, posix, resolve } from 'node:path';
+import { extname, join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { Includes } from '@rasm/compilation/includes';
@@ -17,7 +17,7 @@ const INPUTS = '*.{metal,h,hh,hpp,hxx,h++,hp,H,def,inc,inl,ipp,tpp}';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({
-    ...Struct.Record(['includes', 'headers'] as const, NxWorkspace.listOf(Schema.NonEmptyString)),
+    ...Struct.Record(['includes', 'headers'], NxWorkspace.listOf(Schema.NonEmptyString)),
     manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(['**/Package.swift']))),
     checks: Schema.Array(Schema.NonEmptyString),
     cmakePreset: Schema.optionalKey(Schema.NonEmptyString),
@@ -38,19 +38,18 @@ const plugin = Plugin({
         const manifests = manifestGlobs.flat();
         const reader = yield* SwiftPackage.open(context, manifests);
         const packages = yield* Effect.forEach(reader.manifests, reader.read, { concurrency: 'unbounded' });
-        const byRoot = new Map(
-            packages.map(({ folder, localDependencies, ...manifest }) => {
-                const targets = new Map(manifest.targets.map((target) => [target.name, { ...target, manifest: manifest.inputs, metal: posix.join(target.path, 'Metal') }] as const));
-                const targetsNamed = (names: readonly string[]) => names.flatMap((name) => Array.fromNullishOr(targets.get(name)));
-                const products = new Map(manifest.products.map((product) => [product.name, targetsNamed(product.targets)] as const));
-                return [resolve(workspaceRoot, folder), { targets, targetsNamed, products, locals: localDependencies }] as const;
-            }),
-        );
+        const modules = packages.map((manifest) => {
+            const targets = new Map(manifest.targets.map((target) => [target.name, { ...target, manifest: manifest.inputs, metal: posix.join(target.path, 'Metal') }] as const));
+            const targetsNamed = (names: readonly string[]) => names.flatMap((name) => Array.fromNullishOr(targets.get(name)));
+            const products = new Map(manifest.products.map((product) => [product.name, targetsNamed(product.targets)] as const));
+            return { ...Struct.pick(manifest, ['folder', 'localDependencies']), targets, targetsNamed, products };
+        });
+        const { providers } = SwiftPackage.link(workspaceRoot, modules);
         const dependencies = new Map(
-            byRoot.values().flatMap(({ targets, targetsNamed, locals }) => {
-                const imports = locals.flatMap(({ key, path }) => Array.fromNullishOr(byRoot.get(path)).map(({ products }) => ({ key, products })));
+            modules.values().flatMap((local) => {
+                const { targets, targetsNamed } = local;
                 return targets.values().map((target) => {
-                    const linkedTargets = target.productDependencies.flatMap(({ used, owner }) => imports.flatMap(({ key, products }) => (owner === null || owner.toLowerCase() === key ? (products.get(used) ?? []) : [])));
+                    const linkedTargets = target.productDependencies.flatMap(({ used, owner }) => providers(local, owner).flatMap(({ products }) => products.get(used) ?? []));
                     return [target, [...targetsNamed(target.targetDependencies), ...linkedTargets]] as const;
                 });
             }),
@@ -68,8 +67,8 @@ const plugin = Plugin({
                 const nativeTargets = [entry, ...Traversal.from([...directNative, ...inherited], direct)].filter(isNative);
                 const declaredShaders = entry.sources.filter((file) => extname(file) === '.metal').map((file) => posix.join(entry.path, file));
                 const foundShaders = [entry.metal, ...directNative.map(Struct.get('path'))].flatMap((folder) => globSync('**/*.metal', { cwd: join(workspaceRoot, folder) }).map((unit) => posix.join(folder, unit)));
-                const headerRoots = nativeTargets.filter(({ path }) => statSync(join(workspaceRoot, path, 'CMakeLists.txt'), { throwIfNoEntry: false }) === undefined).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot));
-                const ownFolders = new Set([entry.metal, ...declaredShaders.map((file) => posix.dirname(file)), ...headerRoots, ...imported.map(Struct.get('metal'))]);
+                const headerRoots = nativeTargets.filter(({ hasCMakeLists }) => !hasCMakeLists).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot));
+                const ownFolders = [entry.metal, ...declaredShaders.map(posix.dirname), ...headerRoots, ...imported.map(Struct.get('metal'))];
                 const searchFolders = Array.dedupe([...ownFolders, ...nativeTargets.flatMap(Struct.get('searchPaths')), ...(nativeTargets.length > 0 ? includes : [])]);
                 return {
                     name: entry.name,

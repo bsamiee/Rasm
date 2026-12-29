@@ -8,7 +8,7 @@ import pytest
 
 from rasm.testing.outcomes import settled
 from rasm.textures.materials.listing import Channel, Listing, Plane
-from rasm.textures.materials.maps import MaterialFile, MaterialMaps
+from rasm.textures.materials.maps import COVERAGE, MaterialFile, MaterialMaps
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ def registered(listing: Listing, height: int, width: int, *, seed: int) -> Mater
 
     coverage = numpy.zeros((height, width, 1), numpy.float32)
     coverage[(0, 2), (0, 3)] = ((0.375,), (0.875,))
-    return MaterialMaps(listing, {name: drawn(index, channel) for index, (name, channel) in enumerate(listing.channels.items())} | {"coverage": coverage})
+    return MaterialMaps(listing, {name: drawn(index, channel) for index, (name, channel) in enumerate(listing.channels.items())} | {COVERAGE: coverage})
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -34,20 +34,20 @@ def registered(listing: Listing, height: int, width: int, *, seed: int) -> Mater
 def test_extension_copies_the_nearest_covered_texel_over_the_requested_edges(listing: Listing, periodic: tuple[bool, bool], radius: float) -> None:
     """Wrap the nearest covered texel only across the selected edges, in every property alike."""
     maps = registered(listing, 6, 8, seed=5)
-    coverage = maps["coverage"][..., 0]
+    coverage = maps[COVERAGE][..., 0]
     painted = numpy.argwhere(coverage)
 
     delta = numpy.abs(numpy.indices(coverage.shape)[..., None] - painted.T[:, None, None, :])
     cycles = numpy.array(coverage.shape)[:, None, None, None]
     wrapped = numpy.where(numpy.array(periodic)[:, None, None, None], numpy.minimum(delta, cycles - delta), delta)
-    distances = numpy.hypot(wrapped[0], wrapped[1])
+    distances = numpy.linalg.vector_norm(wrapped, axis=0)
     nearest = painted[distances.argmin(axis=-1)]
     available = distances.min(axis=-1) <= radius
     rows, columns = numpy.where(available[..., None], nearest, numpy.moveaxis(numpy.indices(coverage.shape), 0, -1)).transpose(2, 0, 1)
 
     extended = maps.extended(radius, periodic=periodic)
     for name, values in maps.values.items():
-        expected = values if name == "coverage" or name not in maps.varying else values[rows, columns]
+        expected = values if name == COVERAGE or name not in maps.varying else values[rows, columns]
         numpy.testing.assert_array_equal(extended[name], expected, err_msg=name)
 
 

@@ -57,8 +57,7 @@ def panel(origin: Vector, along: Vector, away: Vector, across: int = 1, up: int 
 def lit_wall(camera_scene: bpy.types.Scene) -> bpy.types.Object:
     """Fill the picture with an upright wall 1.2 m wide, under an even sky and a sun that rakes it from the upper left."""
     width, height = 1.2, 0.75
-    mesh = bpy.data.meshes.new("Wall")
-    mesh.from_pydata(((0.0, 0.0, 0.0), (width, 0.0, 0.0), (width, 0.0, height), (0.0, 0.0, height)), (), ((0, 1, 2, 3),))
+    mesh = panel(Vector(), Vector((width, 0.0, 0.0)), Vector((0.0, 0.0, height)))
     wall = bpy.data.objects.new("Wall", mesh)
 
     camera = camera_scene.camera

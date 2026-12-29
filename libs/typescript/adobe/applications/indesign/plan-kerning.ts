@@ -1,7 +1,7 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
 import type { Text } from 'adobe:indesign';
-import { Array, Effect, Match, Option, Predicate, Result, Struct } from 'effect';
+import { Array, Effect, Iterable, Match, Option, Predicate, Result, Struct } from 'effect';
 import { InDesign } from '#/application';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -27,16 +27,23 @@ const glyphsOf = ({ characters }: Pick<Text, 'characters'>) => {
     const measured: Partial<Record<number, ReturnType<typeof measureGlyph>>> = {};
     return (index: number) => (measured[index] ??= index >= 0 && index < characters.length ? measureGlyph(index) : Option.none());
 };
-const findRunStart = (glyphs: Glyphs, end: number, matches: Predicate.Predicate<Option.Option.Value<ReturnType<Glyphs>>>) => end - Array.unfold(end - 1, (index) => glyphs(index).pipe(Option.filter(matches), Option.as([index, index - 1] as const))).length;
+const findRunStart = (glyphs: Glyphs, end: number, matches: Predicate.Predicate<Option.Option.Value<ReturnType<Glyphs>>>) =>
+    end -
+    Iterable.size(
+        Iterable.takeWhile(
+            Iterable.makeBy((offset) => glyphs(end - 1 - offset)),
+            Option.exists(matches),
+        ),
+    );
 const findGap = (glyphs: Glyphs, boundary: number) =>
     Option.flatMap(glyphs(boundary - 1), (last) => {
         const marksStart = findRunStart(glyphs, boundary, Struct.get('mark'));
         const start = findRunStart(glyphs, marksStart - 1, ({ advance, separator }) => advance === 0 && !separator);
-        const marks = Array.filter(Array.range(start, boundary - 1), (index) => Option.exists(glyphs(index), Struct.get('mark'))).length;
+        const marks = Iterable.some(Iterable.range(start, boundary - 1), (index) => Option.exists(glyphs(index), Struct.get('mark')));
         return Match.value({ last, hasBase: marksStart > 0, ltr: last.advance > 0, marks }).pipe(
             Match.when({ last: { separator: true } }, () => Option.some({ point: boundary, start: boundary - 1 })),
             Match.whenOr({ last: { advance: 0 } }, { hasBase: false }, () => Option.none()),
-            Match.whenOr({ ltr: true }, { marks: 0 }, () => Option.some({ point: start + 1, start })),
+            Match.whenOr({ ltr: true }, { marks: false }, () => Option.some({ point: start + 1, start })),
             Match.orElse(() => Option.none()),
         );
     });

@@ -6,9 +6,9 @@ const attribute = 'data-clipboard-items';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Item = Schema.Record(Schema.String, Schema.String);
+const Items = Schema.Array(Schema.Record(Schema.String, Schema.String));
 
-const ItemsJson = Item.pipe(Schema.Array, Schema.fromJsonString);
+const ItemsJson = Schema.fromJsonString(Items);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,22 +16,31 @@ const encode = Schema.encodeSync(ItemsJson);
 
 const decode = Schema.decodeOption(ItemsJson);
 
+const read = (data: DataTransfer): typeof Items.Type => {
+    const types = data.types.filter((type) => type !== 'Files');
+    const carrier = new DOMParser().parseFromString(data.getData('text/html'), 'text/html').querySelector(`[${attribute}]`);
+    return Option.getOrElse(decode(carrier?.getAttribute(attribute) ?? ''), () => (types.length === 0 ? [] : [Record.fromIterableWith(types, (type) => [type, data.getData(type)])]));
+};
+
 const ClipboardItems = {
-    Item,
-    write: (data: DataTransfer, items: readonly (typeof Item.Type)[]): void => {
+    Items,
+    Accept: Schema.String.pipe(Schema.Array, Schema.optional),
+    Paste: { items: Items, files: Schema.Array(Schema.instanceOf(File)) },
+    write: (data: DataTransfer, items: typeof Items.Type): void => {
         const carrier = document.createElement('span');
-        const contents = Record.fromIterableWith(Array.dedupe(items.flatMap(Record.keys)), (type) => [type, items.flatMap((item) => Array.fromNullishOr(item[type])).join('\n')]);
-        const { 'text/plain': text = '', 'text/html': html } = contents;
+        const grouped = Array.groupBy(
+            items.flatMap((item) => Record.toEntries(item)),
+            ([type]) => type,
+        );
+        const contents = Record.map(grouped, (entries) => entries.map(([, value]) => value).join('\n'));
+        const html = contents['text/html'];
         carrier.setAttribute(attribute, encode(items));
         carrier.style.whiteSpace = 'pre-wrap';
-        carrier.textContent = html === undefined ? text : '';
+        carrier.textContent = html === undefined ? (contents['text/plain'] ?? '') : '';
         Record.toEntries({ ...contents, 'text/html': `${carrier.outerHTML}${html ?? ''}` }).forEach(([type, content]) => data.setData(type, content));
     },
-    read: (data: DataTransfer): readonly (typeof Item.Type)[] => {
-        const types = data.types.filter((type) => type !== 'Files');
-        const carrier = new DOMParser().parseFromString(data.getData('text/html'), 'text/html').querySelector(`[${attribute}]`);
-        return decode(carrier?.getAttribute(attribute) ?? '').pipe(Option.getOrElse(() => (types.length === 0 ? [] : [Record.fromIterableWith(types, (type) => [type, data.getData(type)])])));
-    },
+    read,
+    paste: (data: DataTransfer) => ({ items: read(data), files: Array.fromIterable(data.files) }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

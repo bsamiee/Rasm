@@ -56,6 +56,11 @@ class Wiring[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False, d
         """Whether controls follow it, where any other forms the surface."""
         return self.roles[key] is Role.FIELD
 
+    @property
+    def role(self) -> Role:
+        """A chain of wear stages can itself be laid as wear."""
+        return Role.WEAR if all(self.roles[step] is Role.WEAR for step in self.steps) else Role.SUBSTANCE
+
     @cached_property
     def steps(self) -> tuple[K, ...]:
         """Steps of the surface, each after those it stands on, and what one joins just before it."""
@@ -97,9 +102,9 @@ class Wiring[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False, d
         named = {(live.is_field(key), live.names[key]): key for key in used}
         found = {key: named[self.is_field(key), name] for key, name in self.names.items() if name and (self.is_field(key), name) in named}
 
-        def reading(key: K, /) -> H | None:
+        def reading(key: K, seen: frozenset[K] = frozenset(), /) -> H | None:
             for reader, path in self.readers[key]:
-                if (held := found.get(reader) or reading(reader)) is not None and path in live.sources[held]:
+                if reader not in seen and (held := found[reader] if reader in found else reading(reader, seen | {key})) is not None and path in live.sources[held]:
                     return live.sources[held][path]
             return None
 
@@ -204,8 +209,7 @@ class _Reader:
             else:
                 values[self.called[socket]] = plain(held)
         times, counter = msgspec.convert(repeat.get("times", 1), int, strict=False), str(repeat.get("field", ""))
-        wears = all(laid.wiring.roles[step] is Role.WEAR for step in laid.wiring.steps)
-        return self.put(place, str(row.get("name", "")), Laying(chain=name, role=Role.WEAR if wears else Role.SUBSTANCE, values=values, times=times, counter=self.called.get(counter, counter)), taken)
+        return self.put(place, str(row.get("name", "")), Laying(chain=name, role=laid.wiring.role, values=values, times=times, counter=self.called.get(counter, counter)), taken)
 
     def field(self, held: object, place: str, /) -> str:
         """Place of a field, one stated in line or by its name."""

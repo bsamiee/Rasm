@@ -22,6 +22,7 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     leases: Schema.Array(InstanceLease).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]), { encodingStrategy: 'omit' })),
     opened: Schema.HashSet(Id),
 }) {
+    static readonly decodeInstance = Schema.decodeUnknownOption(Id);
     static readonly Current = Context.Reference<TargetState>('@rasm/automation-tools/target-state/Current', {
         defaultValue: () => new TargetState({ target: Option.none(), opening: { revision: 0 }, lastBundle: Option.none(), attached: HashSet.empty(), bundleByInstance: HashMap.empty(), departed: HashMap.empty(), leases: [], opened: HashSet.empty() }),
     });
@@ -54,7 +55,7 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     }
 
     bundleOf(query: string) {
-        return Option.flatMap(decodeInstance(query), (instance) => Option.firstSomeOf([HashMap.get(this.bundleByKnownInstance, instance), HashMap.get(this.departed, instance)]));
+        return Option.flatMap(TargetState.decodeInstance(query), (instance) => Option.firstSomeOf([HashMap.get(this.bundleByKnownInstance, instance), HashMap.get(this.departed, instance)]));
     }
 
     matching(instances: Instances, application: Pick<Instance, 'url' | 'identifier'>) {
@@ -66,8 +67,8 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     // --- [TRANSITIONS]
 
     with(change: Partial<Pick<TargetState, 'target' | 'opening' | 'lastBundle' | 'attached' | 'bundleByInstance' | 'leases' | 'opened'>>) {
-        const next = new TargetState({ ...this, ...change });
-        return change.bundleByInstance === undefined ? next : new TargetState({ ...next, departed: HashMap.removeMany(HashMap.union(this.departed, this.bundleByKnownInstance), HashMap.keys(next.bundleByInstance)) });
+        const departed = change.bundleByInstance === undefined ? this.departed : HashMap.removeMany(HashMap.union(this.departed, this.bundleByKnownInstance), HashMap.keys(change.bundleByInstance));
+        return new TargetState({ ...this, ...change, departed });
     }
 
     select({ instance, bundle }: typeof Selection.Type) {
@@ -106,7 +107,6 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeInstance = Schema.decodeOption(Id);
 const bundlesOf = (rows: readonly Instance[]) => HashMap.fromIterable(rows.map(({ instance, url }) => [instance, url.href] as const));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

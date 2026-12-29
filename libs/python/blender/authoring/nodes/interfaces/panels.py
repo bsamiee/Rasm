@@ -10,8 +10,8 @@ import msgspec.structs
 
 from rasm.nodes.interfaces.controls import item_key, Part, parts
 from rasm.nodes.interfaces.items import MenuItem, MenuItems
-from rasm.nodes.interfaces.sockets import meaning, NodeInput, Socket, value_types
-from rasm.records.faults import accumulated, combined, Outcome
+from rasm.nodes.interfaces.sockets import meaning, Socket, value_types
+from rasm.records.faults import accumulated, combined, keyed, Outcome
 from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -71,7 +71,7 @@ class Interface(msgspec.Struct, frozen=True, kw_only=True):
     def resolved(self) -> Outcome[Self]:
         """Completes the sockets another node's inputs declare with what Blender states for those inputs."""
         sources = dict.fromkeys(source for socket in self.socket_items() for source in socket.source.to_list())
-        found = accumulated(source.declared().map(lambda socket: (source, socket)) for source in sources).map(dict[NodeInput, Socket])
+        found = keyed((source, source.declared()) for source in sources)
         return found.map(lambda declared: self.mapped(lambda socket: socket.resolved(declared))) if sources else Ok(self)
 
     def mapped(self, socket: Callable[[Socket], Socket], panel: Callable[["InterfacePanel"], "InterfacePanel"] = identity) -> Self:

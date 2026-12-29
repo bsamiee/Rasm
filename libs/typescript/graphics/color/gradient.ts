@@ -58,11 +58,12 @@ class Gradient extends Data.Class<{ readonly colorAt: (position: number) => Colo
         const stopColors = Array.makeBy(pieces + 1, (index) => colorAt(index / pieces));
         const alphas = stopColors.map(({ alpha }) => alpha ?? 1);
         const opacity = spline(alphas);
+        const { hueIndex, isPolar } = space;
         const axes = Record.values(space.coords).map((_coord, axis) => {
             const values = stopColors.map(({ coords }) => coords[axis] ?? 0);
-            const hueSpline = spline(ARCS[hue](values));
-            const coordinateSpline = spline(premultiplied ? Array.zipWith(values, alphas, Number.multiply) : values);
-            return axis === space.hueIndex ? (t: number) => constrain(hueSpline(t)) : (t: number, cover: number) => Number.max(space.isPolar ? 0 : Number.Number.NEGATIVE_INFINITY, coordinateSpline(t) / cover);
+            const channel = premultiplied && axis !== hueIndex ? Array.zipWith(values, alphas, Number.multiply) : values;
+            const sample = spline(axis === hueIndex ? ARCS[hue](channel) : channel);
+            return axis === hueIndex ? (t: number) => constrain(sample(t)) : (t: number, cover: number) => Number.max(isPolar ? 0 : Number.Number.NEGATIVE_INFINITY, sample(t) / cover);
         });
         return new Gradient({
             pieces,
@@ -88,15 +89,12 @@ class Gradient extends Data.Class<{ readonly colorAt: (position: number) => Colo
     }
 
     #sampleEvenly(count: (length: number) => number, { gamut = 'sRGB', method = 'OK' }: Spacing = {}): Array.NonEmptyArray<Color> {
-        const differenceOver = (from: Color, into: Color) =>
-            Array.max(
-                Array.map(Array.make(Color.black, Color.white), (backdrop) => from.compositeOver(backdrop).deltaE(into.compositeOver(backdrop), method)),
-                Number.Order,
-            );
+        const differenceOver = (from: Color, into: Color) => (from.alpha === 1 && into.alpha === 1 ? from.deltaE(into, method) : Number.ReducerMax.combineAll([Color.black, Color.white].map((backdrop) => from.compositeOver(backdrop).deltaE(into.compositeOver(backdrop), method))));
         const knot = (position: number) => ({ position, color: this.colorAt(position) });
         const stretch = (from: ReturnType<typeof knot>, into: ReturnType<typeof knot>) => ({ from, into, length: differenceOver(from.color, into.color) });
+        const subdivisions = 4 * this.pieces;
         const coarse = Array.window(
-            Array.map(Array.range(0, 4 * this.pieces), (step) => knot(step / (4 * this.pieces))),
+            Array.makeBy(subdivisions + 1, (step) => knot(step / subdivisions)),
             2,
         ).map(([from, into]) => stretch(from, into));
         const allowed = differenceOver(Color.black, Color.white) * 10 ** -defaults.precision;

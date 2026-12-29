@@ -85,7 +85,7 @@ it.effect(
         const root = host.attachShadow({ mode: 'open' });
         const inside = document.createElement('div');
         const sheet = new CSSStyleSheet();
-        const slow = MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('900 millis', [0.2, 0, 0, 1])) });
+        const slow = MotionScheme.of({ transition: Transition.bezier('900 millis', [0.2, 0, 0, 1]) });
         sheet.replaceSync(`${slow.toCss({ selector: ':host', declarations: 'unregistered' })} div { --motion-effects-duration: 250ms; }`);
         root.adoptedStyleSheets = [sheet];
         root.append(inside);

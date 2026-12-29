@@ -10,7 +10,8 @@ import type { AdobeInstallation } from '#/installation';
 
 interface AdobeProduct {
     readonly code: string;
-    readonly declarations?: (application?: Pick<typeof AdobeInstallation.Application.Type, 'url'>) => Effect.Effect<DeclarationCatalog & Partial<Pick<Effect.Success<ReturnType<TypeScriptDeclarations['Service']['load']>>, 'check'>>, unknown, unknown>;
+    readonly typescript?: Effect.Effect<Effect.Success<ReturnType<TypeScriptDeclarations['Service']['load']>>, unknown, unknown>;
+    readonly declarations?: Effect.Effect<DeclarationCatalog, unknown, unknown> | ((application?: Pick<typeof AdobeInstallation.Application.Type, 'url'>) => Effect.Effect<DeclarationCatalog, unknown, unknown>);
     readonly tools?: (application: typeof AdobeInstallation.Application.Type) => Effect.Effect<Parameters<typeof InterfaceDescription.applyTools>[1], unknown, unknown>;
     readonly script?: { readonly compiler: ScriptCompiler; readonly suite?: string; readonly language?: string };
     readonly server?: { readonly hosts: readonly Host.HostPort[]; readonly path: string; readonly headers?: (application: typeof AdobeInstallation.Application.Type) => Effect.Effect<Readonly<Record<string, string>>, unknown, unknown> };

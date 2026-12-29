@@ -18,10 +18,6 @@ from rasm.nodes.expressions.values import broadcast, Expr, Input, mix, vector_ma
 from rasm.textures.materialx.documents import length_units
 from rasm.textures.materialx.surfaces import OPENPBR, OPENPBR_LENGTHS
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Terms = dict[str, Input]
-
 # --- [VALUES] ---------------------------------------------------------------------------
 
 WHITE: Final = (1.0, 1.0, 1.0, 1.0)
@@ -34,14 +30,14 @@ _SHADED: Final = "Blender finds what is hidden from the light"
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _open_pbr(node: ReadNode, /) -> Terms:
+def _open_pbr(node: ReadNode, /) -> dict[str, Input]:
     """Reads OpenPBR itself, its lengths in Blender units, its film in micrometers and its light by the scene's white."""
     scene, units = node.scene, length_units()
     lengths = {name: scene.distance(node.inputs[name], units[unit] if unit == "micron" else scene.meters_per_unit, unit) for name, unit in OPENPBR_LENGTHS.items()}
     return {**node.controls, **lengths, "emission_luminance": product(node.terms["emission_luminance"], 1.0 / scene.white_luminance)}
 
 
-def _standard(node: ReadNode, /) -> Terms:
+def _standard(node: ReadNode, /) -> dict[str, Input]:
     """Reads Autodesk Standard Surface."""
     terms, scene = node.terms, node.scene
     metal, stretch, coat_stretch, edge = (terms[name] for name in ("metalness", "specular_anisotropy", "coat_anisotropy", "specular_color"))
@@ -62,11 +58,11 @@ def _standard(node: ReadNode, /) -> Terms:
     elif metal != 0.0 and edge != WHITE:
         node.told("the edge color of its metal", "One color tints the highlight of the metal and of what is beside it")
     return {
-        **node.named(base_weight="base", base_color="base_color", base_diffuse_roughness="diffuse_roughness", base_metalness="metalness", specular_ior="specular_IOR"),
-        **node.named(transmission_weight="transmission", transmission_color="transmission_color", transmission_scatter="transmission_scatter"),
-        **node.named(transmission_scatter_anisotropy="transmission_scatter_anisotropy", subsurface_weight="subsurface", subsurface_color="subsurface_color"),
+        **node.named("base_color", base_weight="base", base_diffuse_roughness="diffuse_roughness", base_metalness="metalness", specular_ior="specular_IOR"),
+        **node.named("transmission_color", "transmission_scatter", "transmission_scatter_anisotropy", transmission_weight="transmission"),
+        **node.named("subsurface_color", subsurface_weight="subsurface"),
         **node.named(subsurface_radius_scale="subsurface_radius", subsurface_scatter_anisotropy="subsurface_anisotropy", fuzz_weight="sheen", fuzz_color="sheen_color"),
-        **node.named(coat_weight="coat", coat_color="coat_color", coat_ior="coat_IOR", emission_luminance="emission", emission_color="emission_color"),
+        **node.named("coat_color", "emission_color", coat_weight="coat", coat_ior="coat_IOR", emission_luminance="emission"),
         **node.named(geometry_thin_walled="thin_walled", geometry_normal="normal", geometry_coat_normal="coat_normal"),
         "specular_weight": terms["specular"] if metal != 1.0 else 1.0,
         "specular_color": edge,
@@ -86,7 +82,7 @@ def _standard(node: ReadNode, /) -> Terms:
     }
 
 
-def _gltf(node: ReadNode, /) -> Terms:
+def _gltf(node: ReadNode, /) -> dict[str, Input]:
     """Reads the glTF metallic-roughness material with its extensions."""
     terms, metal, solid = node.terms, node.terms["metallic"] == 1.0, node.terms["thickness"] != 0.0
     reach, sheen, dark = node.inputs.get("attenuation_distance") if solid else None, node.inputs["sheen_color"].numbers, terms["emissive"] == _BLACK
@@ -101,7 +97,7 @@ def _gltf(node: ReadNode, /) -> Terms:
     width = arithmetic("POWER", product(arithmetic("ADD", product(along, along), product(square, square)), 0.5), 0.25)
     fuzz = 1.0 if sheen is None else float(sheen[:3].max())
     return {
-        **node.named(base_color="base_color", base_metalness="metallic", specular_ior="ior", transmission_weight="transmission"),
+        **node.named("base_color", base_metalness="metallic", specular_ior="ior", transmission_weight="transmission"),
         **node.named(transmission_color="base_color" if reach is None else "attenuation_color", coat_weight="clearcoat", coat_roughness="clearcoat_roughness"),
         **node.named(thin_film_weight="iridescence", thin_film_ior="iridescence_ior", geometry_normal="normal", geometry_coat_normal="clearcoat_normal"),
         **_COAT,
@@ -123,7 +119,7 @@ def _gltf(node: ReadNode, /) -> Terms:
     }
 
 
-def _preview(node: ReadNode, /) -> Terms:
+def _preview(node: ReadNode, /) -> dict[str, Input]:
     """Reads the USD Preview Surface."""
     terms, threshold, opacity, normal = node.terms, *(node.terms[name] for name in ("opacityThreshold", "opacity", "normal"))
     if terms["occlusion"] != 1.0:
@@ -142,7 +138,7 @@ def _preview(node: ReadNode, /) -> Terms:
     }
 
 
-def _disney(node: ReadNode, /) -> Terms:
+def _disney(node: ReadNode, /) -> dict[str, Input]:
     """Reads Disney's Principled model."""
     terms, stretch = node.terms, node.terms["anisotropic"]
     if terms["sheen"] != 0.0:
@@ -164,7 +160,7 @@ def _disney(node: ReadNode, /) -> Terms:
 # --- [LOBES]
 
 
-def _subsurface(node: ReadNode, /) -> Terms:
+def _subsurface(node: ReadNode, /) -> dict[str, Input]:
     """Reads light that enters and leaves elsewhere."""
     return {
         **node.named(subsurface_color="color", subsurface_scatter_anisotropy="anisotropy", geometry_normal="normal"),
@@ -175,20 +171,20 @@ def _subsurface(node: ReadNode, /) -> Terms:
     }
 
 
-def _sheen(node: ReadNode, /) -> Terms:
+def _sheen(node: ReadNode, /) -> dict[str, Input]:
     """Reads the fibers over a surface, with nothing below them."""
     if node.terms["mode"] != "zeltner":
         node.told("its look", _FIBERS)
     return {**node.named(fuzz_color="color", fuzz_roughness="roughness", geometry_normal="normal"), "base_weight": 0.0, "specular_weight": 0.0, "fuzz_weight": 1.0}
 
 
-def _conductor(node: ReadNode, /) -> Terms:
+def _conductor(node: ReadNode, /) -> dict[str, Input]:
     """Reads a metal of a measured index."""
     facing, edge = conductor_colors(node.terms["ior"], node.terms["extinction"])
     return {"base_metalness": 1.0, "base_color": facing, "specular_color": edge, **_highlight(node)}
 
 
-def _schlick(node: ReadNode, /) -> Terms:
+def _schlick(node: ReadNode, /) -> dict[str, Input]:
     """Reads a metal by its color facing you and near its edge, or a clear body of that reflectance."""
     if node.terms["scatter_mode"] != "R":
         node.told("its reflectance", "Blender's glass takes an index of refraction")
@@ -198,13 +194,13 @@ def _schlick(node: ReadNode, /) -> Terms:
     return {"base_metalness": 1.0, **node.named(base_color="color0", specular_color="color82"), **_highlight(node)}
 
 
-def _clear(node: ReadNode, tint: Input, index: Input, /) -> Terms:
+def _clear(node: ReadNode, tint: Input, index: Input, /) -> dict[str, Input]:
     mode = str(node.terms["scatter_mode"])
     body = {"transmission_weight": 1.0, "transmission_color": tint} if "T" in mode else {"base_weight": 0.0}
     return {**body, "specular_weight": float("R" in mode), "specular_color": tint, "specular_ior": index, **_highlight(node)}
 
 
-def _highlight(node: ReadNode, /) -> Terms:
+def _highlight(node: ReadNode, /) -> dict[str, Input]:
     """Reads the widths, the direction and the film of a highlight."""
     x, y = map(node.inputs["roughness"].channel, range(2))
     even = x is y or x == y
@@ -234,20 +230,20 @@ def _cut(opacity: Input, threshold: Input, /) -> Input:
     return arithmetic("SUBTRACT", 1.0, arithmetic("LESS_THAN", opacity, threshold))
 
 
-def _filmed(node: ReadNode, thickness: str, ior: str, /) -> Terms:
+def _filmed(node: ReadNode, thickness: str, ior: str, /) -> dict[str, Input]:
     """Reads a film that is there wherever its thickness is above zero."""
     held = node.scene.distance(node.inputs[thickness], length_units()["micron"], "nanometer")
     return {"thin_film_weight": float(held > 0.0) if isinstance(held, int | float) else 1.0, "thin_film_thickness": held, "thin_film_ior": node.terms[ior]}
 
 
-def _dispersed(amount: Input, scale: float, /) -> Terms:
+def _dispersed(amount: Input, scale: float, /) -> dict[str, Input]:
     """Reads dispersion, an Abbe number or 20 over one, zero for none."""
     if amount == 0.0:
         return {}
     return {"transmission_dispersion_scale": 1.0, "transmission_dispersion_abbe_number": amount if scale == 1.0 else arithmetic("DIVIDE", scale, amount)}
 
 
-def _by_reflectance(node: ReadNode, /) -> Terms:
+def _by_reflectance(node: ReadNode, /) -> dict[str, Input]:
     """Tells a metal from a dielectric by how much it reflects, or keeps a linked reflectance as a tint."""
     diffuse, reflectance = node.terms["diffuseColor"], node.terms["specularColor"]
     kd, ks = (node.inputs[name].numbers for name in ("diffuseColor", "specularColor"))
@@ -290,7 +286,7 @@ def _toward(node: ReadNode, share: str, /) -> Input:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-MODELS: Final[Mapping[str, Callable[[ReadNode], Terms]]] = MappingProxyType({
+MODELS: Final[Mapping[str, Callable[[ReadNode], dict[str, Input]]]] = MappingProxyType({
     OPENPBR: _open_pbr,
     "UsdPreviewSurface": _preview,
     **dict.fromkeys(

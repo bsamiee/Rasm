@@ -124,16 +124,13 @@ const LogRecord = {
                       );
             return Layer.merge(
                 Layer.succeed(References.MinimumLogLevel, Array.min([floor, ...Record.values(filter)], LogLevel.Order)),
-                Layer.succeed(
-                    Logger.CurrentLoggers,
-                    new Set([
-                        Logger.make((entry: Logger.Options<unknown>) => {
-                            Iterable.forEach(LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold(entry.fiber)) ? currentLoggers : Iterable.empty(), (logger) => {
-                                logger.log(entry);
-                            });
-                        }),
-                    ]),
-                ),
+                Logger.layer([
+                    Logger.make((entry: Logger.Options<unknown>) => {
+                        Iterable.forEach(LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold(entry.fiber)) ? currentLoggers : Iterable.empty(), (logger) => {
+                            logger.log(entry);
+                        });
+                    }),
+                ]),
             );
         }).pipe(
             Layer.unwrap,

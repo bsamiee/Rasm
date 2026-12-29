@@ -1,4 +1,4 @@
-import { Array, Equal, Option, Order, Predicate, Record, Result, Schema, String } from 'effect';
+import { Array, Equal, Iterable, Option, Order, Predicate, Record, Result, Schema, String } from 'effect';
 import { UiError } from '#/errors';
 import { Theme } from '#/theme';
 
@@ -38,23 +38,27 @@ class ThemeDocument extends Schema.Class<ThemeDocument, { readonly brand: unique
             return putDocument(library, isUnchanged ? next : copyUnderFreeId(library, next));
         };
 
-    static readonly resolveAll = (documents: readonly ThemeDocument[], site: Schema.JsonObject = {}): ReadonlyMap<string, Result.Result<Theme, UiError>> => {
+    static readonly resolveAll = (documents: readonly ThemeDocument[], site: Schema.JsonObject = {}, ids: Iterable<string> = documents.map(({ id }) => id)): ReadonlyMap<string, Result.Result<Theme, UiError>> => {
         const library = Record.fromIterableBy(documents, ({ id }) => id);
         return new Map(
-            documents.map(({ id }) => [
-                id,
-                collectRules(library, id).pipe(
-                    Result.map(Array.reduce(site, merge)),
-                    Result.flatMap((rules) => Result.mapError(Theme.read(rules), UiError.from({ _tag: 'Unreadable' }, id))),
-                ),
-            ]),
+            Iterable.map(
+                ids,
+                (id) =>
+                    [
+                        id,
+                        collectRules(library, id).pipe(
+                            Result.map(Array.reduce(site, merge)),
+                            Result.flatMap((rules) => Result.mapError(Theme.read(rules), UiError.from({ _tag: 'Unreadable' }, id))),
+                        ),
+                    ] as const,
+            ),
         );
     };
 
     static readonly parentsFor = (documents: readonly ThemeDocument[], document: ThemeDocument): readonly ThemeDocument[] => {
         const library = Record.fromIterableBy(documents, ({ id }) => id);
         return Array.sortWith(
-            documents.filter(({ id }) => id !== document.id && Result.isSuccess(collectRules(library, id, [document.id]))),
+            documents.filter(({ id }) => Result.isSuccess(collectRules(library, id, [document.id]))),
             ({ name }) => name,
             Order.String,
         );
@@ -92,11 +96,11 @@ const encodeStored = Schema.encodeSync(ThemeDocument);
 const putDocument = (library: typeof Library.Type, document: ThemeDocument) => ({ ...library, [document.id]: encodeStored(document) });
 
 const copyUnderFreeId = (library: typeof Library.Type, document: ThemeDocument) => {
-    const suffix = Array.makeBy(Record.size(library) + 1, (index) => index + 2).find((count) => !Record.has(library, `${document.id}-${count}`));
+    const suffix = Iterator.from(Iterable.range(2)).find((count) => !Record.has(library, `${document.id}-${count}`));
     return ThemeDocument.make({ ...document, id: `${document.id}-${suffix}`, name: `${document.name} ${suffix}` });
 };
 
-const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject => Predicate.isObject(value) && !Array.isArray(value);
+const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject => Predicate.isObject(value);
 
 const merge = (base: Schema.JsonObject, overrides: Schema.JsonObject): Schema.JsonObject => ({
     ...base,

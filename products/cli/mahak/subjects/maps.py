@@ -14,6 +14,7 @@ from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture, parse_specifiers, STILL_SUFFIXES
 from rasm.mahak.subjects.sources import Lookup, Place, Provenance, Route, Subject
 from rasm.mahak.views.frames import Conditions, Factor
+from rasm.mahak.views.shots import Channel
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
@@ -87,6 +88,6 @@ def recognize_maps(lookup: Lookup, place: Place, media: tuple[Path, ...], /) -> 
             return (refused,)
         case Ok(found):
             maps = tuple(filter(None, found.values()))
-            relief = any(file.holds("slope") or file.holds("height") for file in maps)
-            color = len(maps) > 1 and any(file.holds("base_color") for file in maps)
+            relief = any(file.holds("slope") or file.holds(Channel.HEIGHT.texture) for file in maps)
+            color = len(maps) > 1 and any(file.holds(Channel.COLOR.texture) for file in maps)
             return (load_set(known.ok),) if relief or color else ()

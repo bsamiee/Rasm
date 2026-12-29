@@ -68,7 +68,7 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
                   .getTypeOfSymbol(symbol)
                   .getProperties()
                   .filter(({ name }) => !inheritedNames.has(name));
-    const format = (type: Type) => Option.some(checker.typeToString(type, undefined, TypeFormatFlags.NoTruncation));
+    const format = (type: Type) => checker.typeToString(type, undefined, TypeFormatFlags.NoTruncation);
     const isPromise = (type: Type) => (checker.getAwaitedType(type)?.id ?? type.id) !== type.id;
     const describe = (symbol: Symbol) => ({ name: symbol.name, description: Option.liftPredicate(symbol.getDocumentationComment(checker), String.isNonEmpty) });
     const annotate = (symbol: Symbol) => {
@@ -114,17 +114,19 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
             return Declaration.cases.Class.make({
                 ...describe(symbol),
                 version: versionOf(symbol),
-                parents: (instance.getBaseTypes() ?? []).flatMap((parent) => Option.toArray(format(parent))),
+                parents: (instance.getBaseTypes() ?? []).map(format),
                 constructible: Array.isReadonlyArrayNonEmpty(constructor?.getConstructSignatures() ?? []),
-                fields: members.filter(({ signatures }) => Array.isReadonlyArrayEmpty(signatures)).map(({ member, type, memberFields }) => Declaration.Field.make({ ...memberFields, type: format(type), async: isPromise(type), readonly: checker.isReadonlySymbol(member), optional: has(member, SymbolFlags.Optional) })),
+                fields: members
+                    .filter(({ signatures }) => Array.isReadonlyArrayEmpty(signatures))
+                    .map(({ member, type, memberFields }) => Declaration.Field.make({ ...memberFields, type: Option.some(format(type)), async: isPromise(type), readonly: checker.isReadonlySymbol(member), optional: has(member, SymbolFlags.Optional) })),
                 methods: members.flatMap(({ signatures, memberFields }) =>
                     signatures.map((signature) => {
                         const returnType = signature.getReturnType();
                         const parameters = memberTypes(signature.getParameters()).map(([parameter, type]) => {
                             const node = parameter.valueDeclaration?.resolve();
-                            return Declaration.Parameter.make({ ...annotate(parameter), type: format(type), optional: node !== undefined && isParameterDeclaration(node) && (node.questionToken ?? node.initializer ?? node.dotDotDotToken) !== undefined });
+                            return Declaration.Parameter.make({ ...annotate(parameter), type: Option.some(format(type)), optional: node !== undefined && isParameterDeclaration(node) && (node.questionToken ?? node.initializer ?? node.dotDotDotToken) !== undefined });
                         });
-                        return Declaration.Method.make({ ...memberFields, type: format(returnType), async: isPromise(returnType), parameters });
+                        return Declaration.Method.make({ ...memberFields, type: Option.some(format(returnType)), async: isPromise(returnType), parameters });
                     }),
                 ),
             });
@@ -137,15 +139,17 @@ const readDeclarations = ({ checker, program }: Project, root: string, enumerati
             return Declaration.cases.Enumeration.make({ ...describe(symbol), version: versionOf(symbol), members: values });
         }),
         model: (): typeof ObjectModel.Type => {
-            const members = Record.map(classes, (symbol) => memberTypes(checker.getDeclaredTypeOfSymbol(symbol).getProperties()));
-            const pick = <A>(method: boolean, read: (member: Symbol, type: Type) => A) =>
-                Record.map(members, (typedMembers) =>
-                    Record.fromIterableWith(
-                        typedMembers.filter(([member]) => has(member, SymbolFlags.Method) === method),
-                        ([member, type]) => [member.name, read(member, type)],
-                    ),
-                );
-            return { fields: pick(false, modelField), methods: pick(true, (_, type) => modelMethod(type)), enumerations: Record.map(enumerations, (symbol) => enumerators(symbol).map(Struct.get('name'))) };
+            const members = Record.map(classes, (symbol) =>
+                Array.partition(
+                    memberTypes(checker.getDeclaredTypeOfSymbol(symbol).getProperties()),
+                    Filter.fromPredicate(([member]) => has(member, SymbolFlags.Method)),
+                ),
+            );
+            return {
+                fields: Record.map(members, ([, fields]) => Record.fromIterableWith(fields, ([member, type]) => [member.name, modelField(member, type)])),
+                methods: Record.map(members, ([methods]) => Record.fromIterableWith(methods, ([member, type]) => [member.name, modelMethod(type)])),
+                enumerations: Record.map(enumerations, (symbol) => enumerators(symbol).map(Struct.get('name'))),
+            };
         },
     };
 };
@@ -175,6 +179,7 @@ class TypeScriptDeclarations extends Context.Service<TypeScriptDeclarations>()('
                         createPrograms: [{ rootFiles: [SCRIPT], compilerOptions: { module: ModuleKind.ESNext, moduleResolution: ModuleResolutionKind.Bundler, strict: false, skipLibCheck: true, noEmit: true, lib: [...lib], types: [...types] } }],
                     });
                     const project = snapshot.operation.createdPrograms[0].getProject();
+                    const lineOffset = preamble.split('\n').length - 1;
                     const declarationsOf = Function.memoize((typings: Project) => readDeclarations(typings, resolve(folder, root), enumeration));
                     const check = (code: string) =>
                         Effect.sync(() => {
@@ -189,7 +194,7 @@ class TypeScriptDeclarations extends Context.Service<TypeScriptDeclarations>()('
                                 return {
                                     code: number,
                                     text: [text, ...Option.toArray(advice)].join(' '),
-                                    line: Option.map(Option.fromUndefinedOr(startPosition), ({ line }) => line - preamble.split('\n').length + 1),
+                                    line: Option.map(Option.fromUndefinedOr(startPosition), ({ line }) => line - lineOffset),
                                     typeName: Option.fromUndefinedOr(receiver && declarationsOf(project).ownerOf(receiver, receiver.getAliasSymbol() ?? receiver.getSymbol())),
                                 };
                             };

@@ -1,6 +1,5 @@
 import { ActionButton } from '@rasm/web-ui/actions/button';
 import { ActionMenu } from '@rasm/web-ui/actions/menu';
-import { RadialMenu } from '@rasm/web-ui/actions/radial-menu';
 import { ActionToolbar } from '@rasm/web-ui/actions/toolbar';
 import { Announcer } from '@rasm/web-ui/announcer';
 import { Localized } from '@rasm/web-ui/localized';
@@ -62,7 +61,7 @@ const Menus = Html.component({ name: 'Menus', props: Schema.Struct({ language: S
                         trailing: (field) => field.attr('aria-label', 'Size'),
                     }),
                     ActionMenu(h, { label: 'Canvas', openOn: 'context-menu', contextMenuArea: h.div.style({ blockSize: '80px' }).children('Canvas'), actions: [act('Paste')] }),
-                    RadialMenu(h, { label: 'Ring', openOn: 'context-menu', contextMenuArea: h.div.style({ blockSize: '320px' }).children('Ring'), actions: [act('North'), act('East'), null, act('West')] }),
+                    ActionMenu(h, { radius: 96, label: 'Ring', openOn: 'context-menu', contextMenuArea: h.div.style({ blockSize: '320px' }).children('Ring'), actions: [act('North'), act('East'), null, act('West')] }),
                     h.output.attr('aria-label', 'Done').children(done.join(' ')),
                 ),
         }),

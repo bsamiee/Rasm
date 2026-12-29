@@ -1,4 +1,4 @@
-import { Array, Effect, Function, Option, Result, Schema, SchemaGetter, SchemaIssue, SchemaParser, String, Struct } from 'effect';
+import { Array, Effect, Option, Predicate, Schema, SchemaGetter, SchemaIssue, SchemaParser, String, Struct } from 'effect';
 import isEmail from 'validator/lib/isEmail.js';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
@@ -20,7 +20,9 @@ const entry = Schema.Struct({
 });
 const uniqueIds = Schema.makeFilter(({ entries = [] }: { readonly entries?: readonly { readonly id: string; readonly compositions?: readonly { readonly id: string }[] }[] }) =>
     [{ path: ['entries'], items: entries }, ...entries.map(({ compositions = [] }, index) => ({ path: ['entries', index, 'compositions'], items: compositions }))].flatMap(({ path, items }) => {
-        const repeated = new Set(items.map(Struct.get('id')).filter((id, index, ids) => ids.indexOf(id) < index));
+        const ids = items.map(({ id }) => id);
+        const first = new Map(ids.map((id, index) => [id, index] as const).toReversed());
+        const repeated = new Set(ids.filter((id, index) => first.get(id) !== index));
         return repeated.size === 0 ? [] : [{ path, issue: `IDs repeat: ${[...repeated].join(', ')}` }];
     }),
 );
@@ -30,7 +32,7 @@ class Portfolio extends Schema.Opaque<Portfolio>()(
     static readonly Composition = Object.assign(composition, {
         Scale,
         Alignment,
-        caption: ({ items }: typeof composition.Type) => Option.liftPredicate(Labels.format.list(Array.filterMap(items, ({ caption }) => Result.fromNullishOr(caption, Function.constVoid))), String.isNonEmpty),
+        caption: ({ items }: typeof composition.Type) => Option.liftPredicate(Labels.format.list(items.map(({ caption }) => caption).filter(Predicate.isNotUndefined)), String.isNonEmpty),
         label: ({ items }: typeof composition.Type) => Labels.format.list(items.map(Placement.title)),
     });
     static readonly Entry = Object.assign(entry, { label: ({ title }: typeof entry.Type) => title ?? 'Untitled entry' });
@@ -39,9 +41,9 @@ class Portfolio extends Schema.Opaque<Portfolio>()(
         Schema.Struct({ portfolio: Schema.Unknown, assets: Asset.Library.schema }).pipe(
             Schema.decodeTo(Schema.Struct({ portfolio: Schema.toType(Portfolio), assets: Schema.toType(Asset.Library.schema) }), {
                 decode: SchemaGetter.transformEffect(({ portfolio, assets }, options) =>
-                    SchemaParser.decodeUnknownEffect(Portfolio)(portfolio, options).pipe(Effect.provideService(Asset.Library, assets), Effect.mapBoth({ onFailure: (issue) => new SchemaIssue.Pointer(['portfolio'], issue), onSuccess: (decoded) => ({ portfolio: decoded, assets }) })),
+                    decodePortfolio(portfolio, options).pipe(Effect.provideService(Asset.Library, assets), Effect.mapBoth({ onFailure: (issue) => new SchemaIssue.Pointer(['portfolio'], issue), onSuccess: (decoded) => ({ portfolio: decoded, assets }) })),
                 ),
-                encode: SchemaGetter.transformEffect(({ portfolio, assets }, options) => Effect.map(SchemaParser.encodeEffect(Portfolio)(portfolio, options), (encoded) => ({ portfolio: encoded, assets }))),
+                encode: SchemaGetter.transformEffect(({ portfolio, assets }, options) => Effect.map(encodePortfolio(portfolio, options), (encoded) => ({ portfolio: encoded, assets }))),
             }),
         ),
     );
@@ -50,6 +52,9 @@ class Portfolio extends Schema.Opaque<Portfolio>()(
             [...Array.fromNullishOr(hero), ...entries.flatMap(({ cover, compositions }) => [...Array.fromNullishOr(cover), ...compositions.flatMap(Struct.get('items'))])].flatMap((placement) => [placement.asset.id, ...(placement.kind === 'video' ? Array.fromNullishOr(placement.poster) : []).map(Struct.get('id'))]),
         );
 }
+
+const decodePortfolio = SchemaParser.decodeUnknownEffect(Portfolio);
+const encodePortfolio = SchemaParser.encodeEffect(Portfolio);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

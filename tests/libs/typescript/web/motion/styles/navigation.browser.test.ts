@@ -3,9 +3,8 @@ import '@rasm/web-motion/styles/navigation.css';
 import { expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MotionScheme } from '@rasm/web-motion/scheme';
-import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
-import { Array, Effect, Record } from 'effect';
+import { Array, Effect } from 'effect';
 import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -14,7 +13,7 @@ const address = (text: string) =>
     Effect.acquireRelease(
         Effect.sync(() => {
             const rules = Array.fromIterable(document.styleSheets).flatMap((sheet) => Array.fromIterable(sheet.cssRules).map(({ cssText }) => cssText));
-            const slow = MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('10 minutes', [0.4, 0, 0.6, 1])) }).toCss();
+            const slow = MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss();
             return URL.createObjectURL(new Blob([`<!doctype html><style>${[...rules, slow].join('\n')}</style><main>${text}</main>`], { type: 'text/html' }));
         }),
         (url) => Effect.sync(() => URL.revokeObjectURL(url)),

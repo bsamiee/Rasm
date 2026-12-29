@@ -1,7 +1,7 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Move } from '@rasm/web-interaction/pointer/move';
-import { Effect, Schema, Stream } from 'effect';
+import { Effect, Predicate, Schema, Stream, UndefinedOr } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { PanZoomArea } from '#/pan-zoom/area';
@@ -16,11 +16,9 @@ const Message = UiSchema.TaggedEnum({ PressedMap: { center: Point } });
 
 const Pointer = Mount.makeStream('PanZoomOverview', {}, (node: HTMLElement) =>
     Move.stream(node, { threshold: 0 }).pipe(
-        Stream.flatMap((event) => Stream.fromIterable(Move.Event.isAnyOf(['Started', 'Moved'])(event) ? [event] : [])),
-        Stream.flatMap(({ x, y }) => {
-            const screenToDrawing = node.querySelector('svg')?.getScreenCTM()?.inverse();
-            return Stream.fromIterable(screenToDrawing === undefined ? [] : [new DOMPoint(x, y).matrixTransform(screenToDrawing)]);
-        }),
+        Stream.filter(Move.Event.isAnyOf(['Started', 'Moved'])),
+        Stream.map(({ x, y }) => UndefinedOr.map(node.querySelector('svg')?.getScreenCTM()?.inverse(), (matrix) => new DOMPoint(x, y).matrixTransform(matrix))),
+        Stream.filter(Predicate.isNotUndefined),
         Stream.map(({ x, y }) => Message.PressedMap({ center: Point.of(x, y) })),
     ),
 );

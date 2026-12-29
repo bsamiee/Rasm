@@ -1,6 +1,7 @@
 """Output of another program written to a log file, which a render waits for once the pipe between them is full."""
 
 from contextlib import closing
+from functools import partial
 from itertools import cycle, islice
 from pathlib import Path
 
@@ -20,15 +21,6 @@ _PRINTED = (
     (b"Saved: '/tmp/render/\xff.exr'\n", repr(b"Saved: '/tmp/render/\xff.exr'")),
 )
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Line(msgspec.Struct, frozen=True):
-    """Text of one log line."""
-
-    body: str
-
-
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
@@ -41,9 +33,7 @@ def test_output_relayed(benchmark: BenchmarkFixture, tmp_path: Path) -> None:
         with closing(LogSettings().handler(file, service="bench")) as handler:
             return tuple(relay_output(printed, handler, "blender"))
 
-    def run() -> tuple[str, ...]:
-        return relayed(tmp_path / "render.jsonl")
-
-    assert benchmark(run) == relayed(tmp_path / "once.jsonl") == expected
-    assert tuple(line.body for line in msgspec.json.Decoder(_Line).decode_lines((tmp_path / "once.jsonl").read_bytes())) == expected
+    run, once = partial(relayed, tmp_path / "render.jsonl"), tmp_path / "once.jsonl"
+    assert benchmark(run) == relayed(once) == expected
+    assert tuple(line["body"] for line in msgspec.json.Decoder(dict[str, object]).decode_lines(once.read_bytes())) == expected
     benchmark.extra_info |= {"digest": digest_bytes("\n".join(expected).encode()), **counted(run, calls=4), **traced(run)}

@@ -12,7 +12,7 @@ const Noise = program({
     quality: 0.6,
     field: (p, params) => {
         'use gpu';
-        const point = d.vec3f(p.add(params.drift.mul(ShaderInputs.time())), ShaderInputs.time() * params.evolution);
+        const point = d.vec3f(p.add(params.drift.mul(ShaderInputs.frame.$.time)), ShaderInputs.frame.$.time * params.evolution);
         const height = Random.fractalNoise(point, params.octaves, params.gain, params.lacunarity, params.ridge);
         return d.vec2f((height - 0.5) * params.contrast + 0.5 + params.bias, 0.5 + 0.5 * Random.gradientNoise(point.mul(0.5).add(19.2)));
     },

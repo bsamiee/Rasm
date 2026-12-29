@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
-from expression import Error, Ok, option, Some
+from expression import Error, Ok
 from MaterialX.PyMaterialXCore import (
     Document,
     FILENAME_TYPE_STRING,
@@ -83,12 +83,12 @@ class Network(msgspec.Struct, frozen=True):
         Raises:
             MaterialXError: No overload does.
         """
-        offered = (definition for definition in self.graph.getDocument().getMatchingNodeDefs(category) if definition.getType() == kind)
-        match sorted((definition for definition in offered if _accepts(definition, inputs)), key=lambda definition: not definition.getDefaultVersion()):
-            case [definition, *_]:
-                return definition
-            case _:
-                raise MaterialXError(category, kind, "no overload reads", {name: _shape(value) for name, value in inputs.items()})
+        shapes = {name: _shape(value) for name, value in inputs.items()}
+        offered = (definition for definition in self.graph.getDocument().getMatchingNodeDefs(category) if definition.getType() == kind and _accepts(definition, shapes))
+        selected = max(offered, key=lambda definition: definition.getDefaultVersion(), default=None)
+        if selected is None:
+            raise MaterialXError(category, kind, "no overload reads", shapes)
+        return selected
 
     @staticmethod
     def connect(node: InterfaceElement, port: Input, operand: Operand, /) -> None:
@@ -115,10 +115,14 @@ class Network(msgspec.Struct, frozen=True):
         Raises:
             MaterialXError: The node has none of that name.
         """
-        found = (port for owner in (node, node.getNodeDef()) if owner is not None and (port := owner.getActiveInput(name)) is not None)
-        if (held := next(found, None)) is None:
+        if (held := Network.active_input(node, name)) is None:
             raise MaterialXError(node.getNamePath(), "has no input", name)
         return held
+
+    @staticmethod
+    def active_input(node: Node, name: str, /) -> Input | None:
+        """Finds the authored or inherited input, if available."""
+        return next((port for owner in (node, node.getNodeDef()) if owner is not None and (port := owner.getActiveInput(name)) is not None), None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -136,9 +140,9 @@ def _text(value: float | str | tuple[float, ...], /) -> str:
             return ", ".join(_text(lane) for lane in value)
 
 
-def _accepts(definition: NodeDef, inputs: Mapping[str, Operand], /) -> bool:
+def _accepts(definition: NodeDef, inputs: Mapping[str, str | int], /) -> bool:
     ports = {port.getName(): port.getType() for port in definition.getActiveInputs()}
-    shapes = ((ports.get(name, ""), _shape(value)) for name, value in inputs.items())
+    shapes = ((ports.get(name, ""), shape) for name, shape in inputs.items())
     return all(kind == shape or (kind in {FILENAME_TYPE_STRING, STRING_TYPE_STRING} if shape == 0 else component_count(kind) == shape) for kind, shape in shapes)
 
 
@@ -236,20 +240,19 @@ def graph_values[T](
             case Input() if name := port.getInterfaceName():
                 if interface is not None and enclosing(port) == scope:
                     return interface(name)
-                if isinstance(binding := option.of_optional(port.getInterfaceInput()), Some):
-                    return resolve(binding.value, lineage)
+                if (binding := port.getInterfaceInput()) is not None:
+                    return resolve(binding, lineage)
                 raise MaterialXError(port.getNamePath(), "unbound MaterialX interface", name)
             case _ if port.getNodeName() and (node := port.getConnectedNode()):
                 return evaluated(node, port.getOutputString(), lineage)
-            case _ if port.hasNodeGraphString() or port.hasOutputString():
-                if connected := port.getConnectedOutput():
-                    graph = connected.getParent()
-                    selected = selected_output(graph, "") if port.hasNodeGraphString() and not port.hasOutputString() and isinstance(graph, InterfaceElement) else connected
-                    return resolve(selected, lineage)
+            case _ if (port.hasNodeGraphString() or port.hasOutputString()) and (connected := port.getConnectedOutput()):
+                graph = connected.getParent()
+                selected = selected_output(graph, "") if port.hasNodeGraphString() and not port.hasOutputString() and isinstance(graph, InterfaceElement) else connected
+                return resolve(selected, lineage)
+            case _ if not is_connected(port):
+                return literal(port)
             case _:
-                if not port.getNodeName():
-                    return literal(port)
-        raise MaterialXError(port.getNamePath(), "unresolved MaterialX connection")
+                raise MaterialXError(port.getNamePath(), "unresolved MaterialX connection")
 
     def resolve(port: PortElement | Node, ancestors: frozenset[str] = frozenset(), /) -> T:
         if isinstance(port, Node):

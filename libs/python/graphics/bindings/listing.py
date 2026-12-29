@@ -213,14 +213,14 @@ def installed(path: Path, /) -> Path:
     """Finds a file of a package, which an editable install puts into its environment and not beside the modules it links to."""
     roots = tuple(map(Path, sys.path))
     places = (root / path.relative_to(base) for base in roots if path.is_relative_to(base) for root in roots)
-    return next(filter(Path.is_file, (path, *places)), path)
+    return next(filter(Path.is_file, chain((path,), places)), path)
 
 
 def _nested(rows: Iterable[tuple[tuple[str, ...], object]], /) -> dict[str, object]:
     """Builds the record that holds a value at each path, a vector lane by lane where one of its lanes stands apart."""
 
     def joined(parts: tuple[tuple[tuple[str, ...], object], ...], /) -> object:
-        *_, whole = (None, *(value for steps, value in parts if not steps))
+        whole = next((value for steps, value in reversed(parts) if not steps), None)
         within = tuple(part for part in parts if part[0])
         lanes = (((str(index),), lane) for index, lane in enumerate(whole if isinstance(whole, tuple) else ()))
         return _nested((*lanes, *within)) if within else whole

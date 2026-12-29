@@ -21,7 +21,7 @@ from rasm.datablocks.rna.structs import definition_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.interfaces.socket_types import base_socket, carriers, DATA_TYPES, StructureType
-from rasm.nodes.settings.contents import ItemSettings, SocketMap
+from rasm.nodes.settings.contents import NodeSettings, SocketMap
 from rasm.nodes.trees.declarations import matched_items, read_declaration, writable_members, write_declaration
 from rasm.nodes.trees.links import socket_at
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, typed
@@ -91,17 +91,6 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
     items: NativeItems
     definition: bpy.types.Struct
     identifiers: Callable[[], tuple[str, ...]]
-
-    @classmethod
-    def of(cls, node: bpy.types.Node, member: str, namespace: str, identifiers: Callable[[], tuple[str, ...]], /) -> Outcome[Self]:
-        """Finds a node's collection by member name, `identifiers` reading the socket of each item in order."""
-        return present(
-            node,
-            member,
-            definition_at(node, f"{member}[0]").map(
-                lambda definition: cls(node=node, namespace=namespace, slot=f"bound_{member}", items=getattr(node, member), definition=definition, identifiers=identifiers)
-            ),
-        )
 
     @property
     def live(self) -> dict[str, NativeItem]:
@@ -212,6 +201,12 @@ class ItemCollection(Enum):
         member._value_, member.pattern = collection, re.compile(pattern)
         return member
 
+    def collection(self, node: bpy.types.Node, namespace: str, /) -> Outcome[NodeItems]:
+        """Binds the collection to a live node and the namespace of its declarations."""
+        return present(node, self.value, definition_at(node, f"{self.value}[0]")).map(
+            lambda definition: NodeItems(node=node, namespace=namespace, slot=f"bound_{self.value}", items=getattr(node, self.value), definition=definition, identifiers=partial(self.owned, node))
+        )
+
     def address(self, item: Item, /) -> str:
         """Names a declared address within this native item collection."""
         return f"{self.value}:{item.address}"
@@ -281,7 +276,7 @@ class SocketItem(Item, frozen=True):
         return {name: value for name, value in stated.items() if value is not None} | dict(self.settings)
 
 
-class DeclaredItems(ItemSettings, frozen=True, kw_only=True):
+class DeclaredItems(NodeSettings, frozen=True, kw_only=True):
     """Items a node holds in its native collections, each reached by its declared address."""
 
     @property
@@ -291,7 +286,7 @@ class DeclaredItems(ItemSettings, frozen=True, kw_only=True):
 
     def collections(self, live: bpy.types.Node, namespace: str, /) -> Outcome[tuple[tuple[NodeItems, tuple[Item, ...]], ...]]:
         """Finds the live collection beside the items of each section."""
-        return accumulated(NodeItems.of(live, section.value, namespace, partial(section.owned, live)).map(lambda native: (native, items)) for section, items in self.declared)
+        return accumulated(section.collection(live, namespace).map(lambda native: (native, items)) for section, items in self.declared)
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -301,8 +296,9 @@ class DeclaredItems(ItemSettings, frozen=True, kw_only=True):
     def apply(self, live: bpy.types.Node, namespace: str, _scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         return self.collections(live, namespace).bind(lambda rows: accumulated(native.write(items, rollback) for native, items in rows)).map(lambda _: None)
 
-    @override
-    def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:
+    def sockets(self, live: bpy.types.Node, /) -> SocketMap:
+        """Native socket identifiers by declared item address."""
+
         def side(*, output: bool) -> Mapping[str, str]:
             fixed = frozenset(socket.identifier for socket in (live.outputs if output else live.inputs))
             rows = tuple((native, item, section.address(item)) for section, items in self.declared for native, item in zip(section.identifiers(live, output=output), items))
@@ -416,10 +412,13 @@ class MenuItems(DeclaredItems, frozen=True, kw_only=True):
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
-        def chosen(choice: tuple[bpy.types.NodeSocketMenu, Value], /) -> Outcome[bool]:
-            return socket_at(live.inputs, "Menu").bind(lambda menu: write(menu, {"default_value": choice[1]}, scope=rollback)).map(bool)
-
-        return super().apply(live, namespace, scope, rollback).bind(lambda _: self._choice(live, namespace)).bind(chosen).map(lambda _: None)
+        return (
+            super()
+            .apply(live, namespace, scope, rollback)
+            .bind(lambda _: self._choice(live, namespace))
+            .bind(lambda choice: write(choice[0], {"default_value": choice[1]}, scope=rollback))
+            .map(lambda _: None)
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

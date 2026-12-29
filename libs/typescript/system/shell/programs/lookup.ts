@@ -1,4 +1,4 @@
-import { Cache, Context, type Duration, Effect, type Exit, FileSystem, Option, Record, Schema } from 'effect';
+import { Array, Cache, Context, type Duration, Effect, type Exit, FileSystem, Option, Record, Schema, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import type { ShellError } from '#/errors';
 import { catalog } from '#/generated/catalog';
@@ -77,18 +77,25 @@ const dockerCommands = (parent: typeof Usage.Encoded | undefined) => ['exec', 'r
 const decode = Schema.decodeEffect(Usage);
 const lookupContext = Context.omit(FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner);
 
+const byProgram = <A extends Pick<typeof Usage.Encoded, 'name' | 'aliases'>>(rows: readonly A[]) => {
+    const index = Map.groupBy(
+        rows.flatMap((row) => Array.cartesian(Array.dedupe([row.name, ...(row.aliases ?? [])]), [row])),
+        ([name]) => name,
+    );
+    return (program: string) => index.get(program)?.map(([, row]) => row) ?? [];
+};
+
 const lookup = Effect.fnUntraced(function* (rows: readonly (typeof Usage.Encoded)[], timeToLive: (exit: Exit.Exit<unknown, ShellError>) => Duration.Duration) {
-    const overrides = yield* Effect.forEach(rows, (row) => decode(row));
+    const overrides = byProgram(yield* Effect.forEach(rows, (row) => decode(row)));
     const installed = yield* Effect.cachedWithTTL(Carapace.installed, timeToLive);
     const bundled = yield* Effect.cached(load);
     const usages = yield* Cache.makeWith(
         Effect.fnUntraced(function* (program: string) {
-            const matches = ({ name, aliases = [] }: Pick<typeof Usage.Encoded, 'name' | 'aliases'>) => name === program || aliases.includes(program);
             const { programs, descriptions } = yield* bundled;
             const source = yield* Option.match(yield* installed, { onNone: () => Effect.succeed({ host: Option.none<Usage>(), specs: [] }), onSome: (release) => release.describe(program, catalog) });
             const builtin = yield* Option.match(source.host, { onSome: Effect.succeedSome, onNone: () => Record.get(programs, program).pipe(Option.map(decode), Effect.transposeOption, Effect.orDie) });
-            const declared = yield* Effect.forEach(descriptions.filter(matches), (row) => decode(row)).pipe(Effect.orDie);
-            const layers = [...Option.toArray(builtin), ...source.specs, ...declared, ...overrides.filter(matches)];
+            const declared = yield* Effect.forEach(descriptions(program), (row) => decode(row)).pipe(Effect.orDie);
+            const layers = [...Option.toArray(builtin), ...source.specs, ...declared, ...overrides(program)];
             return layers.length === 0 ? Option.none<Usage>() : Option.some(layers.reduce((base, row) => base.merge(row)));
         }),
         { capacity: Infinity, timeToLive },
@@ -150,7 +157,7 @@ const load = Effect.map(
             { name: 'ls', operands: toggle(files, trees, '-R'), output: stdout, abbreviates: true },
             { name: 'du', aliases: ['diff'], operands: [trees], output: stdout, abbreviates: true },
             { name: 'stat', aliases: ['file', 'realpath', 'readlink', 'wait4path', 'cmp', 'comm', 'join'], operands: [files], output: stdout, abbreviates: true },
-            { name: 'head', aliases: 'tail wc cut nl shasum sha256sum md5sum md5 cksum sum strings od xxd hexdump rev fold paste expand unexpand tac more less'.split(' '), operands: [files], input: file, output: stdout, abbreviates: true },
+            { name: 'head', aliases: ['tail', 'wc', 'cut', 'nl', 'shasum', 'sha256sum', 'md5sum', 'md5', 'cksum', 'sum', 'strings', 'od', 'xxd', 'hexdump', 'rev', 'fold', 'paste', 'expand', 'unexpand', 'tac', 'more', 'less'], operands: [files], input: file, output: stdout, abbreviates: true },
             { name: 'sort', values: { '-o': target }, operands: [files], input: file, output: unless(stdout, '-o'), abbreviates: true },
             { name: 'uniq', operands: [optional(file), optional(target)], input: file, output: stdout, abbreviates: true },
             { name: 'tr', operands: [word, optional(word)], input: file, output: stdout, abbreviates: true },
@@ -158,7 +165,7 @@ const load = Effect.map(
             { name: 'shred', operands: [{ ...role('write', 'delete'), ...words }], abbreviates: true },
             { name: 'trash', aliases: ['rimraf'], operands: [removals] },
             { name: 'mktemp', operands: [optional(word)], output: stdout, abbreviates: true },
-            { name: 'date', aliases: 'basename dirname df expr free getconf groups hostname id locale logname nproc numfmt pgrep printenv ps pwd seq tty uname uptime users which who whoami'.split(' '), operands: [words], output: stdout },
+            { name: 'date', aliases: ['basename', 'dirname', 'df', 'expr', 'free', 'getconf', 'groups', 'hostname', 'id', 'locale', 'logname', 'nproc', 'numfmt', 'pgrep', 'printenv', 'ps', 'pwd', 'seq', 'tty', 'uname', 'uptime', 'users', 'which', 'who', 'whoami'], operands: [words], output: stdout },
             { name: 'screencapture', operands: [targets] },
             { name: 'base64', ...options({ '-i|--input': file, '-o|--output': target }), operands: [optional(file)], input: unless(file, '-i'), output: unless(stdout, '-o'), abbreviates: true },
             { name: 'shuf', ...options({ '-o|--output': target }, '-e|--echo -i|--input-range= -n|--head-count='), operands: [unless(optional(file), '-e', '-i'), when(words, '-e')], input: unless(file, '-e', '-i'), output: unless(stdout, '-o'), abbreviates: true },
@@ -167,17 +174,17 @@ const load = Effect.map(
             { name: 'awk', values: { '-f': executable }, operands: [unless(code, '-f'), files], input: file, output: stdout },
             { name: 'grep', values: { '-f': file }, operands: [unless(word, '-e', '-f'), ...toggle(files, trees, '-R', '-r')], input: file, output: stdout, abbreviates: true },
             { name: 'rg', values: { '-f': file }, operands: [unless(word, '-e', '-f', '--files'), trees], input: file, output: stdout },
-            { name: 'fd', flags: '-x|--exec=... -X|--exec-batch=...', values: { '-x': fdExec, '-X': fdExec }, operands: [optional(word), trees], output: stdout },
+            { name: 'fd', flags: '-x|--exec=... -X|--exec-batch=...', values: Struct.Record(['-x', '-X'], fdExec), operands: [optional(word), trees], output: stdout },
             {
                 name: 'find',
                 flags: '-exec=... -execdir=... -ok=... -okdir=... -not -a|-and -o|-or -fprint= -fprint0= -fls=',
-                values: { '-exec': findExec, '-execdir': findExec, '-ok': findOk, '-okdir': findOk, '-newer': file, '-f': { ...file, isRecursive: true }, '-fprint': target, '-fprint0': target, '-fls': target },
+                values: { ...Struct.Record(['-exec', '-execdir'], findExec), ...Struct.Record(['-ok', '-okdir'], findOk), '-newer': file, '-f': { ...file, isRecursive: true }, ...Struct.Record(['-fprint', '-fprint0', '-fls'], target) },
                 operands: [{ ...moves, when: ['-delete'], only: ['-delete', '-depth'], terminators: findOperators }, ...toggle({ ...trees, implicit: true, terminators: findOperators }, { ...moves, isKept: true }, '-delete'), words],
                 output: stdout,
             },
             {
                 name: 'tar',
-                values: { '-C': directory, '-f': [when({ ...target, initial: true, remotes: true }, '-c', '-r', '-u', '-A', '--delete'), { ...file, initial: true, remotes: true }], '-T': { ...file, initial: true }, '-X': { ...file, initial: true } },
+                values: { '-C': directory, '-f': [when({ ...target, initial: true, remotes: true }, '-c', '-r', '-u', '-A', '--delete'), { ...file, initial: true, remotes: true }], ...Struct.Record(['-T', '-X'], { ...file, initial: true }) },
                 operands: [when(moves, '--remove-files'), when(trees, '-c', '-r', '-u', '-d'), when(words, '-x', '-t', '--delete'), { ...inFolder, when: ['-x'], unless: ['-O'] }],
                 undashed: true,
                 abbreviates: true,
@@ -185,7 +192,7 @@ const load = Effect.map(
             { name: 'patch', values: { '-i': file, '-d': directory, '-o': target, '-r': target }, operands: [unless(optional(edits), '-o'), when(optional(file), '-o'), optional(file), { ...inFolder, unless: ['-o', '--dry-run'] }], input: unless(file, '-i'), abbreviates: true },
             {
                 name: 'curl',
-                values: { '-o': target, '--output-dir': directory, '-T': { ...file, initial: true }, '-K': { ...file, initial: true }, '-D': { ...target, initial: true }, '-c': { ...target, initial: true } },
+                values: { '-o': target, '--output-dir': directory, ...Struct.Record(['-T', '-K'], { ...file, initial: true }), ...Struct.Record(['-D', '-c'], { ...target, initial: true }) },
                 operands: [{ ...host, ...words }, when(inFolder, '-O', '--remote-name-all')],
                 output: unless(stdout, '-o', '-O', '--remote-name-all'),
             },
@@ -323,7 +330,7 @@ const load = Effect.map(
             { name: 'pulumi', values: { '-C': directory, '--cwd': directory } },
             { name: 'nx', flags: '-c|--configuration= -p|--projects= -t|--targets|--target= --skip-sync|--skipSync --only-cache|--onlyCache --only-daemon|--onlyDaemon --only-workspace-data|--onlyWorkspaceData' },
         ];
-        return { programs, descriptions };
+        return { programs, descriptions: byProgram(descriptions) };
     },
 );
 

@@ -1,5 +1,5 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { Deferred, Effect, FiberMap, FileSystem, Function, HashMap, Latch, type LogLevel, Number, Option, Path, Predicate, type Record, Ref, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
+import { Deferred, type Duration, Effect, FiberMap, FileSystem, Function, HashMap, Latch, type LogLevel, Number, Option, Path, Predicate, type Record, Ref, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
 import { UxpManifest } from '#/manifest';
@@ -33,21 +33,13 @@ const Frame = Schema.fromJsonString(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
-const decodePreferences = Schema.decodeEffect(
-    Schema.fromJsonString(
-        Schema.Struct({
-            port: Schema.Union([Schema.Int, Schema.FiniteFromString])
-                .check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 65_535 }))
-                .pipe(Schema.withDecodingDefaultKey(Effect.succeed(SERVICE.port))),
-        }),
-    ),
-);
+const decodePreferences = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ port: Schema.Union([Schema.Port, Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Port))]).pipe(Schema.withDecodingDefaultKey(Effect.succeed(SERVICE.port))) })));
 const decodeLoadReply = Schema.decodeUnknownEffect(Schema.Struct({ pluginSessionId: Schema.NonEmptyString }));
 const decodeDebugReply = Schema.decodeUnknownEffect(Schema.Struct({ wsdebugUrl: Schema.TemplateLiteralParser(['ws=', Schema.String]) }));
 const decodePackage = Schema.decodeEffect(UxpManifest.Package);
 const decodeFrame = Schema.decodeEffect(Frame);
 
-const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
+const serveUxp = Effect.fn('serveUxp')(function* (folder: string, debounce: Duration.Input = '100 millis') {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const readPrefs = UxpPackage.adobeFolder.pipe(
         Effect.flatMap((adobe) => fs.readFileString(path.join(adobe, ...SERVICE.prefs))),
@@ -115,7 +107,7 @@ const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
     );
     const reloadOnManifest = fs.watch(folder).pipe(
         Stream.filter((event) => event._tag !== 'Remove' && path.basename(event.path) === UxpManifest.file),
-        Stream.debounce('100 millis'),
+        Stream.debounce(debounce),
         Stream.mapEffect(() => current),
         Stream.runForEach(
             Effect.forEach(([client, { app, id }]) => request(client, { action: 'reload', pluginSessionId: id }).pipe(Effect.andThen(Effect.logInfo(`${manifest.id} reloaded in ${app.appName}`)), Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to reload in ${app.appName}` })), {

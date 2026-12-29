@@ -143,7 +143,7 @@ const loop =
             const tested = yield* condition(round)(testing.with(head.state));
             const entered = tested.reach('zero');
             const stopped = continuesTest ? tested.reach('nonzero', breaks) : tested.reach('nonzero', breaks, continues);
-            const isKnown = Option.exists(round, (index) => index < context.services.maxLoopedCommands) && Option.isSome(entered) && Option.isNone(stopped) && !(yield* inside.loopLimitReached);
+            const isKnown = Option.exists(round, (index) => index < scope.limits.maxLoopedCommands) && Option.isSome(entered) && Option.isNone(stopped) && !(yield* inside.loopLimitReached);
             const stop = (ended: AnalysisContext) => (Option.contains(round, 0) ? ControlFlow.succeed(ended) : ControlFlow.fromStatus(ended.with({ scope: ended.scope.withStatus(head.scope.status) })));
             const isCovered = !(counts && Option.isSome(round)) && Option.exists(Option.all([last, entered]), ([before, met]) => before.join(met) === before);
             const bodyFlow = isCovered || Option.isNone(entered) ? ControlFlow.none : yield* body(inside.with(entered.value.state));

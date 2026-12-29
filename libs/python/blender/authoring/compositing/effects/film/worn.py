@@ -14,7 +14,6 @@ from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, 
 from rasm.compositing.effects.drawn import Drawing, DrawnEffect, from_display, open_library, own_folder, to_display
 from rasm.compositing.operations.motion import rate
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.values import Input
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import Seed
@@ -175,10 +174,6 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
     leak_light: Annotated[Share, msgspec.Meta(description="That light against the one of the leak chosen", extra={"usual": (0.0, 4.0)})] = 1.0
     leak_frame: Annotated[int, msgspec.Meta(ge=0, description="Frame of the scene at which it begins")] = 1
     seed: Seed = 0
-
-    @override
-    def started(self, frame: Input[float], /) -> Input[float]:
-        return 1.0
 
     @override
     def drawing(self, stage: Stage, picture: NDArray[numpy.float32], before: NDArray[numpy.float32] | None, queue: Queue, /) -> Outcome[Drawing]:

@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
 from itertools import chain, takewhile
+from operator import add
 from types import MappingProxyType
 
 import bpy
@@ -19,7 +20,7 @@ from rasm.datablocks.rna.structs import BpyStruct, is_collection, RnaOwner
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, completed, Outcome, present
+from rasm.records.faults import accumulated, combined, completed, keyed, Outcome, present
 from rasm.records.iterables import reachable
 from rasm.records.transactions import commit
 
@@ -69,25 +70,25 @@ def change_members(
     def changed(places: tuple[Snapshot, ...]) -> Outcome[tuple[CollectionMember, ...]]:
         with ExitStack() as rollback:
 
-            def leave(item: CollectionMember, entry: Snapshot) -> None:
-                def restore() -> None:
+            def change(item: CollectionMember, entry: Snapshot | None = None) -> None:
+                link, unlink = linking(item)
+                if entry is None:
                     link()
-                    entry.apply(collection_entries(collection)[item])
+                    rollback.callback(unlink)
+                else:
 
-                link, unlink = linking(item)
-                unlink()
-                rollback.callback(restore)
+                    def restore() -> None:
+                        link()
+                        entry.apply(collection_entries(collection)[item])
 
-            def join(item: CollectionMember) -> None:
-                link, unlink = linking(item)
-                link()
-                rollback.callback(unlink)
+                    unlink()
+                    rollback.callback(restore)
 
             def state(_: object) -> Outcome[object]:
                 held = collection_entries(collection) if entries else {}
                 return completed(present(collection, item.name, held.get(item)).bind(lambda entry, values=values: write(entry, values, scope=rollback)) for item, values in entries.items())
 
-            steps = chain((bpy_call(collection, leave, *row) for row in zip(leaving, places, strict=True)), (bpy_call(collection, join, item) for item in joining))
+            steps = chain((bpy_call(collection, change, *row) for row in zip(leaving, places, strict=True)), (bpy_call(collection, change, item) for item in joining))
             return commit(completed(steps).bind(state).map(lambda _: (*leaving, *joining)), rollback, scope)
 
     return accumulated(Snapshot.capture(members[item]) for item in leaving).bind(changed)
@@ -160,11 +161,11 @@ def copy_collection(
         rollback.callback(lambda: remove_ids(tuple(pending)))
 
         def copied[T: bpy.types.ID](originals: Iterable[T]) -> Outcome[dict[T, T]]:
-            def recorded(original: T, made: T) -> tuple[T, T]:
+            def recorded(made: T) -> T:
                 pending.append(made)
-                return original, made
+                return made
 
-            return accumulated(copy_id(block).map(partial(recorded, block)) for block in originals).map(dict[T, T])
+            return keyed((block, copy_id(block).map(recorded)) for block in originals)
 
         def finished(
             collections: dict[bpy.types.Collection, bpy.types.Collection], objects: dict[bpy.types.Object, bpy.types.Object], data: dict[bpy.types.ID, bpy.types.ID]
@@ -172,11 +173,8 @@ def copy_collection(
             def rebuilt(original: bpy.types.Collection) -> Outcome[object]:
                 entries = collection_entries(original)
                 swaps = {member: target for member in entries if (target := objects.get(member, member) if isinstance(member, bpy.types.Object) else collections.get(member, member)) != member}
-                return accumulated(Snapshot.capture(entries[member]) for member in swaps).bind(
-                    lambda places: change_members(
-                        collections[original], link=swaps.values(), unlink=swaps, entries={target: entry.values for target, entry in zip(swaps.values(), places, strict=True)}
-                    )
-                )
+                places = keyed((target, Snapshot.capture(entries[member]).map(lambda entry: entry.values)) for member, target in swaps.items())
+                return places.bind(lambda values: change_members(collections[original], link=swaps.values(), unlink=swaps, entries=values))
 
             def parented(_: None) -> None:
                 for original, made in objects.items():
@@ -257,14 +255,14 @@ def remove_collection(collection: bpy.types.Collection, /, *, keep_members: bool
     shared = tuple(child for child in tree - {collection} if child.library is not None or child.use_fake_user or users.get(child, set()) - tree)
     included = tree - frozenset(reachable(shared, lambda child: child.children))
     overrides = frozenset(hierarchy_members(tuple(included), bpy.data))
-    items = tuple(dict.fromkeys(item for owner in included for item in owner.objects if item not in overrides))
-
-    def dropped(held: tuple[bpy.types.Object, ...]) -> Outcome[int]:
-        """Removes the objects without users, then those only they used."""
-        unused, rest = tuple(item for item in held if not item.users), tuple(item for item in held if item.users)
-        return remove_ids(unused).bind(lambda count: dropped(rest).map(lambda more: count + more)) if unused else Ok(0)
-
-    return remove_ids(tuple(included)).bind(lambda count: dropped(items).map(lambda more: count + more))
+    items = Block(dict.fromkeys(item for owner in included for item in owner.objects if item not in overrides))
+    answer = remove_ids(tuple(included))
+    while items and isinstance(answer, Ok):
+        unused, items = items.partition(lambda item: not item.users)
+        if not unused:
+            break
+        answer = remove_ids(tuple(unused)).map(partial(add, answer.ok))
+    return answer
 
 
 def _dissolved(collection: bpy.types.Collection, /) -> Outcome[int]:

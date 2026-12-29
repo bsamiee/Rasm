@@ -7,7 +7,7 @@ import { getCallSites } from 'node:util';
 import { escapeGlob } from '@nx/devkit';
 import { ExecutorCommand } from '@rasm/nx/executor-command';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Effect, Function, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Function, Number, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -68,8 +68,8 @@ const task = (words: Array.NonEmptyReadonlyArray<string>) => {
 
 const resolvePlaywrightConfig = Effect.fnUntraced(function* ({ entry, workspaceRoot, variables }: { readonly entry: string; readonly workspaceRoot: string; readonly variables: Record.ReadonlyRecord<string, string> }) {
     const pwEntry = yield* Effect.try({ try: () => createRequire(entry).resolve('@playwright/test'), catch: (cause) => new Cause.UnknownError(cause, 'resolves no @playwright/test package') });
-    const pwRequire: (specifier: string) => unknown = createRequire(pwEntry);
-    const modules = yield* Effect.try({ try: (): readonly unknown[] => ['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'].map((specifier) => pwRequire(specifier)), catch: (cause) => new Cause.UnknownError(cause, 'could not load Playwright internal modules') });
+    const pwRequire = createRequire(pwEntry);
+    const modules = yield* Effect.try({ try: (): readonly unknown[] => ['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'].map((specifier): unknown => pwRequire(specifier)), catch: (cause) => new Cause.UnknownError(cause, 'could not load Playwright internal modules') });
     const {
         config: { defaultReporter },
         cc: { addToCompilationCache, serializeCompilationCache },
@@ -79,21 +79,20 @@ const resolvePlaywrightConfig = Effect.fnUntraced(function* ({ entry, workspaceR
     } = yield* decodeLoader(Object.assign({}, ...modules));
     addToCompilationCache({ sourceMaps: [], fileDependencies: [], memoryCache: serializeCompilationCache().memoryCache.map(([file]) => [file, {}]) });
     const root = realpathSync(workspaceRoot);
-    const loader = dirname(createRequire(pwEntry).resolve('playwright/package.json'));
+    const loader = dirname(pwRequire.resolve('playwright/package.json'));
     const isConfigured = (path: string) => isAbsolute(path) && !OWN_MODULES.has(path) && NxWorkspace.isWorkspacePath(relative(root, path));
     const environment = new Set<string>();
     const track = (key: string | symbol) => {
-        Array.fromNullishOr(
-            Predicate.isString(key) &&
-                !environment.has(key) &&
-                !Record.has(variables, key) &&
-                Array.findFirst(
-                    getCallSites(200).map(({ scriptName }) => (scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName)),
-                    (path) => isConfigured(path) || NxWorkspace.isContained(relative(loader, path)),
-                ).pipe(Option.exists(isConfigured))
-                ? key
-                : undefined,
-        ).forEach((name) => {
+        const tracked = Predicate.isString(key) && !environment.has(key) && !Record.has(variables, key);
+        const source =
+            tracked &&
+            Array.findFirst(
+                getCallSites(200)
+                    .values()
+                    .map(({ scriptName }) => (scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName)),
+                (path) => isConfigured(path) || NxWorkspace.isContained(relative(loader, path)),
+            ).pipe(Option.exists(isConfigured));
+        Array.fromNullishOr(source ? key : undefined).forEach((name) => {
             environment.add(name);
         });
         return key;
@@ -127,14 +126,15 @@ const resolvePlaywrightConfig = Effect.fnUntraced(function* ({ entry, workspaceR
     const reporters = config.reporter.map(([name, options]) => {
         const decoded = Option.getOrUndefined(decodeReporter(options));
         const outputDir = decoded?.outputDir ?? decoded?.outputFolder;
-        const preset = Record.get(REPORT_FOLDERS, name);
-        const routed = output !== undefined && Option.isSome(preset);
-        const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
-        return { name, routed, reportPaths: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(decoded?.outputFile), (outputFile) => resolve(configDir, outputFile)), routed ? Option.none() : folder])) };
+        const preset = Option.getOrUndefined(Record.get(REPORT_FOLDERS, name));
+        const routed = output !== undefined && preset !== undefined;
+        const fallback = preset ?? outputDir;
+        const report = UndefinedOr.map(decoded?.outputFile, (file) => resolve(configDir, file)) ?? (routed ? undefined : UndefinedOr.map(fallback, (folder) => resolveReporterOutputPath(folder, configDir, outputDir)));
+        return { name, routed, report };
     });
-    const silent = Array.dedupe(reporters.flatMap(({ name, routed, reportPaths }) => (routed || reportPaths.length > 0 ? [] : [name])));
+    const silent = Array.dedupe(reporters.flatMap(({ name, routed, report }) => (routed || report !== undefined ? [] : [name])));
     const routes = reporters.flatMap(({ name, routed }) => (routed ? [name] : []));
-    const reports = reporters.flatMap(Struct.get('reportPaths'));
+    const reports = reporters.flatMap(({ report }) => Array.fromNullishOr(report));
     const folders = output === undefined ? [] : ['test-results', ...routes].map((leaf) => resolve(output, leaf));
     const isOutsideOutput = (path: string) => folders.every((folder) => !NxWorkspace.isContained(relative(folder, path)));
     const select = (names?: readonly string[]) => projectUtils.buildProjectsClosure(names?.length === 0 ? [] : projectUtils.filterProjects(projects, names));
@@ -178,14 +178,14 @@ const resolvePlaywrightConfig = Effect.fnUntraced(function* ({ entry, workspaceR
         suites: yield* Effect.forEach(
             suites,
             Effect.fnUntraced(function* ({ project, files }) {
-                const matchers = project.project.testMatch === undefined ? [] : Array.ensure(project.project.testMatch);
-                const { workers = config.workers, outputDir, testDir, webServer } = project.project;
+                const { workers = config.workers, outputDir, testDir, webServer, testMatch = [] } = project.project;
+                const matchers = Array.ensure(testMatch);
+                const active = { test: test.has(project), pack: pack.has(project) };
                 return {
                     outputDir: relativize(outputDir),
                     testDir: relativize(testDir),
-                    test: test.has(project),
-                    pack: pack.has(project),
-                    servers: yield* servers(test.has(project) || pack.has(project) ? webServer : []),
+                    ...active,
+                    servers: yield* servers(active.test || active.pack ? webServer : []),
                     files,
                     workers: project.fullyParallel === true ? workers : Number.min(workers, files.length),
                     patterns: matchers.length > 0 && matchers.every(Predicate.isString) ? matchers.map((pattern) => (pattern.startsWith('**/') ? pattern : posix.join('**', pattern))) : ['**/*'],

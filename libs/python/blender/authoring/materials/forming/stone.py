@@ -105,7 +105,7 @@ class Banded(Process, frozen=True, kw_only=True):
         solid, soft = self.solid, marks["Green"] + film * (1.0 - marks["Green"])
         body = Substance.of(partings.color, 0.85, ior=solid.ior).over(Substance.of(mix(shade, self.dark, self.pale), solid.roughness, ior=solid.ior), film)
         weathered = msgspec.structs.replace(solid, hardness=clamp(solid.hardness - (soft - 0.5) * self.softening, 0.02, 1.0), pores=clamp(solid.pores * (0.6 + marks["Green"] * 0.8)))
-        stone = held.replaced(body, weathered)
+        stone = held.made(body, weathered)
         shelf = profile(math("MINIMUM", depth - low, high - depth), (0.0, beds.thickness * 0.15))
         return stone.raised(soft * (0.4 + shelf * 0.6) * self.recession * -1.0, beds.thickness * 0.3, deviation=self.recession * 0.1)
 
@@ -244,7 +244,7 @@ class Veined(Process, frozen=True, kw_only=True):
         body = reduce(lambda below, section: section.through(below), sections, rock)
         filled = reduce(lambda total, section: math("MAXIMUM", total, section.fill * section.vein.opacity), sections, number(0.0))
         rise = reduce(lambda total, section: total + section.fill * section.vein.relief, sections, number(0.0))
-        stone = held.replaced(body, self.solid).raised(rise, 0.002)
+        stone = held.made(body, self.solid).raised(rise, 0.002)
         return msgspec.structs.replace(stone, scattering=(1.0 - clouded) * (1.0 - filled * 0.5) * self.scattering, free_path=combine_xyz(1.0, 0.84, 0.73) * self.free_path)
 
 

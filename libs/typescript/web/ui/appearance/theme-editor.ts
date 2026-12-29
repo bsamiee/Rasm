@@ -2,7 +2,7 @@ import { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
 import { UndoHistory } from '@rasm/web-interaction/undo-history';
-import { Array, Cause, Effect, Equal, Function, Option, Record, Result, Schema, Stream } from 'effect';
+import { Array, Cause, Effect, Equal, Function, Option, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Command, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { RotateCcw } from 'lucide';
@@ -109,11 +109,7 @@ const texts = translate(
 
 const colors = { accent: ['color', 'tones', 'accent'], light: ['color', 'canvas', 'light'], dark: ['color', 'canvas', 'dark'] } as const;
 
-const corners = { control: ['radius', 'control'], popup: ['radius', 'popup'], surface: ['radius', 'surface'] } as const;
-
 const cornerScale = NumericScale.make({ minimum: 0, maximum: 2, step: 0.0625 });
-
-const fonts = { body: ['fonts', 'body', 'families'], heading: ['fonts', 'heading', 'families'], code: ['fonts', 'code', 'families'] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -144,20 +140,12 @@ const Events = UiSchema.TaggedEnum({ Submitted: { document: ThemeDocument } });
 
 const isObject = Schema.is(Schema.JsonObject);
 
-const getRule = (rules: Schema.JsonObject, [key = '', ...rest]: readonly string[]): Option.Option<Schema.Json> => {
-    const value = Option.fromUndefinedOr(rules[key]);
-    return rest.length === 0
-        ? value
-        : value.pipe(
-              Option.filter(isObject),
-              Option.flatMap((nestedRules) => getRule(nestedRules, rest)),
-          );
-};
+const getRule = (rules: Schema.JsonObject, path: readonly string[]) => path.reduce<Option.Option<Schema.Json>>((value, key) => Option.flatMap(Option.filter(value, isObject), (nested) => Option.fromUndefinedOr(nested[key])), Option.some(rules));
 
 const setRule = (rules: Schema.JsonObject, [key = '', ...rest]: readonly string[], value: Schema.Json | undefined): Schema.JsonObject => {
     const current = rules[key];
     const next = rest.length === 0 ? value : setRule(isObject(current) ? current : {}, rest, value);
-    return next === undefined || (isObject(next) && Object.keys(next).length === 0) ? Object.fromEntries(Object.entries(rules).filter(([name]) => name !== key)) : { ...rules, [key]: next };
+    return next === undefined || (isObject(next) && Record.isEmptyReadonlyRecord(next)) ? Struct.omit(rules, [key]) : { ...rules, [key]: next };
 };
 
 const ListFonts = Command.make('ThemeEditor.ListFonts', {}, () =>
@@ -166,7 +154,7 @@ const ListFonts = Command.make('ThemeEditor.ListFonts', {}, () =>
 
 const measureFonts = Effect.fnUntraced(function* ({ ownerDocument }: HTMLElement, theme: Option.Option<Theme>) {
     const families = theme.pipe(
-        Option.map(({ fonts: roles }) => Array.dedupe(Record.values(roles).flatMap((stack) => stack.families)).filter((family) => !Theme.genericFamilies.has(family))),
+        Option.map(({ fonts }) => Array.dedupe(Record.values(fonts).flatMap((stack) => stack.families)).filter((family) => !Theme.genericFamilies.has(family))),
         Option.getOrElse((): readonly string[] => []),
     );
     yield* Effect.forEach(families, (family) => Effect.ignore(Effect.tryPromise({ try: () => ownerDocument.fonts.load(`1em ${CSS.escape(family)}`), catch: (cause) => new Cause.UnknownError(cause) })), { concurrency: 'unbounded', discard: true });
@@ -208,13 +196,13 @@ const Preview = Mount.makeStream('ThemeEditor.Preview', { args: { documents: Sch
     ),
 );
 
-const resolveTheme = (documents: readonly ThemeDocument[], id: string, site: Schema.JsonObject) => Option.flatMap(Option.fromUndefinedOr(ThemeDocument.resolveAll(documents, site).get(id)), Result.getSuccess);
+const resolveTheme = (documents: readonly ThemeDocument[], id: string, site: Schema.JsonObject) => Option.flatMap(Option.fromUndefinedOr(ThemeDocument.resolveAll(documents, site, [id]).get(id)), Result.getSuccess);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ThemeEditor = Html.component({
     name: 'ThemeEditor',
-    props: Schema.Struct({ value: ThemeDocument, documents: Schema.Array(ThemeDocument), site: Schema.optionalKey(Schema.JsonObject), fonts: Schema.optionalKey(Schema.Array(Schema.String)) }),
+    props: Schema.Struct({ value: ThemeDocument, documents: Schema.Array(ThemeDocument), site: Schema.optionalKey(Schema.JsonObject), fonts: Schema.optionalKey(Families) }),
     model: Schema.Struct({ history: UndoHistory.of(ThemeDocument), missing: Families, suggestedFonts: Families, listing: Schema.Literals(['unavailable', 'offered', 'listed', 'refused']) }),
     message: Message,
     events: Events,
@@ -240,7 +228,7 @@ const ThemeEditor = Html.component({
         FontsRefused: ($) => $.evolve({ listing: 'refused' }),
     },
     view: (h, { history: { past, present, future }, missing, suggestedFonts, listing }) => {
-        const { value, site = {}, fonts: offered = [] } = h.props;
+        const { value, site = {}, fonts = [] } = h.props;
         const text = texts(h.reads.locale);
         const documents = [...h.props.documents.filter(({ id }) => id !== present.id), present];
         const theme = resolveTheme(documents, present.id, site);
@@ -285,19 +273,21 @@ const ThemeEditor = Html.component({
                 ),
                 group(
                     text.corners,
-                    Record.collect(corners, (key, path) =>
-                        InputSlider(h, {
+                    Struct.keys(Struct.omit(Theme.fields.radius.to.fields, ['controlRatio'])).map((key) => {
+                        const path = ['radius', key];
+                        return InputSlider(h, {
                             ...describeField(path, text[key]),
                             scale: cornerScale,
                             format: (length) => `${format.number(length, { maximumFractionDigits: 4 })} rem`,
                             value: resolved?.radius[key] ?? null,
                             onUpdate: (length) => Message.Edited({ path, value: length }),
                             onCommit: () => Message.EditCommitted(),
-                        }),
-                    ),
+                        });
+                    }),
                 ),
                 group(text.fonts, [
-                    ...Record.collect(fonts, (key, path) => {
+                    ...Struct.keys(Theme.fields.fonts.to.fields).map((key) => {
+                        const path = ['fonts', key, 'families'];
                         const families = resolved?.fonts[key].families ?? [];
                         const missingFamilies = families.filter((family) => missing.includes(family));
                         const editFamilies = (next: readonly string[]) => Message.Edited({ path, ...(next.length > 0 && { value: next }) });
@@ -305,7 +295,7 @@ const ThemeEditor = Html.component({
                             ...describeField(path, text[key]),
                             multiple: true,
                             value: families,
-                            options: Array.dedupe([...offered, ...suggestedFonts, ...families, ...Theme.genericFamilies]).map((family) => ({ value: family, label: family })),
+                            options: Array.dedupe([...fonts, ...suggestedFonts, ...families, ...Theme.genericFamilies]).map((family) => ({ value: family, label: family })),
                             warnings: missingFamilies.length === 0 ? [] : [text.missing(missingFamilies)],
                             creatable: (family) => editFamilies([...families, family.trim()]),
                             onCommit: editFamilies,

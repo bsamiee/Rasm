@@ -1,6 +1,6 @@
 """Feature code of a source's lookups, written through ufo2ft's feature writer protocol beside the attachments it compiles from anchors."""
 
-from functools import cached_property, partial, reduce
+from functools import reduce
 from itertools import accumulate, groupby, islice, product, starmap
 import math
 from typing import ClassVar, override
@@ -9,14 +9,12 @@ lazy from collections.abc import Collection, Container, Iterable, Iterator, Mapp
 lazy import copy
 lazy from io import StringIO
 
-from fontTools.feaLib.builder import Builder
-from fontTools.otlLib.builder import ChainContextualRuleset
+from fontTools.feaLib import ast
 import msgspec
 from ufo2ft.featureCompiler import FeatureCompiler
-lazy from fontTools.feaLib import ast
+lazy from fontTools.feaLib.builder import addOpenTypeFeatures, Builder
 lazy from fontTools.feaLib.parser import Parser
-lazy from fontTools.otlLib.builder import ChainContextPosBuilder, ChainContextSubstBuilder, ChainContextualRule, ClassDefBuilder
-lazy from fontTools.ttLib.tables.otBase import BaseTable
+lazy from fontTools.otlLib.builder import ChainContextualBuilder, ChainContextualRule
 lazy from fontTools.unicodedata import ot_tags_from_script, OTTags
 lazy from ufo2ft.featureWriters import CursFeatureWriter, GdefFeatureWriter, MarkFeatureWriter
 lazy from ufo2ft.util import compileGSUB
@@ -46,11 +44,7 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def _reach(self) -> ast.FeatureFile:
         """Every glyph a substitution can turn each into, without the contexts, which is all ufo2ft's writers read from a compiled table."""
-        rules = tuple(
-            *held.rules.items()
-            for lookup in self.source.lookups
-            for held in ((lookup,) if isinstance(lookup, Substitution) else lookup.substitutions if isinstance(lookup, ChainedSubstitution) else ())
-        )
+        rules = tuple(*lookup.rules.items() for lookup in self.source.substitutions)
         single = grouped((parts, target) for parts, targets in rules if len(parts) == 1 for target in targets)
         reached = tuple(
             Substitution(features=frozendict(ccmp=frozendict()), rules=frozendict(held), alternates=alternates)
@@ -107,80 +101,54 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
         placed = frozenset(feaFile.statements)
         classified = GdefFeatureWriter().write(font, feaFile, compiler=compiler)
         feaFile.statements = _read_back(font, feaFile.statements, placed)
-        font.features.text = feaFile.asFea()
+        if isinstance(compiler, LayoutCompiler):
+            compiler.stated = feaFile
+        else:
+            font.features.text = feaFile.asFea()
         return classified or len(feaFile.statements) > given
 
 
 class LayoutCompiler(FeatureCompiler):
-    """ufo2ft's feature compiler over a builder that keeps every contextual rule of a crowded table in reach. The builder takes the statements of a source's writer as they are, as reading them back from text costs more than building them."""
+    """Compiles the writer's statements directly, parsing only features read from a UFO."""
 
-    _stated: ast.FeatureFile | None = None
-
-    @override
-    def setupFeatures(self) -> None:
-        match self.featureWriters:
-            case [FeatureWriter() as writer]:
-                self._stated = ast.FeatureFile()
-                writer.write(self.ufo, self._stated, compiler=self)
-                self.features = self.ufo.features.text
-            case _:
-                super().setupFeatures()
+    stated: ast.FeatureFile | None = None
 
     @override
     def buildTables(self) -> None:
-        text = StringIO(self.features)
-        if not self.featureWriters:
-            vars(text)["name"] = self.ufo.path
-        builder = _LayoutBuilder(self.ttFont, text)
-        builder.parseTree = self._stated
-        builder.build()
+        if self.stated is None:
+            text = StringIO(self.features)
+            if not self.featureWriters:
+                vars(text)["name"] = self.ufo.path
+            self.stated = Parser(text, self.ttFont.getReverseGlyphMap()).parse()
+        else:
+            self.ufo.features.text = self.features
+        addOpenTypeFeatures(self.ttFont, _Layout(self.stated))
 
 
-class _Ruleset(ChainContextualRuleset):
-    """Rules of one subtable, whose classes are each read once however many rules name them."""
+class _Layout(ast.FeatureFile):
+    """Shares classes between contextual rules of crowded tables before fontTools chooses formats and splits overflowing subtables."""
 
-    @override
-    def _classBuilderForContext(self, context: Iterable[Iterable[Iterable[str]]]) -> object:
-        classes = dict.fromkeys(tuple(held) for classes in context for held in classes)
-        return super()._classBuilderForContext([classes])
-
-    @property
-    def classes(self) -> tuple[ClassDefBuilder, ...]:
-        """Classes before, at and after the glyphs the rules match, none where some of them overlap."""
-        held = self.format2ClassDefs()
-        return () if held is None else tuple(held)
-
-
-class _LayoutBuilder(Builder):
-    """fontTools' feature builder, whose contextual rules take the class table their glyphs allow, and share one where a table for each would lie past the 16 bits a layout table reaches."""
-
-    @cached_property
-    def _classes(self) -> dict[tuple[str, ...], tuple[str, ...]]:
-        return {}
+    def __init__(self, features: ast.FeatureFile, /) -> None:
+        ast.FeatureFile.__init__(self)
+        self.statements, self.markClasses = features.statements, features.markClasses
 
     @override
-    def _add_contextual_rule(self, chain: object, prefix: Iterable[Iterable[str]], glyphs: Iterable[Iterable[str]], suffix: Iterable[Iterable[str]], lookups: object) -> None:
-        """Holds one copy of each class of glyphs, which every rule spells out anew."""
-        columns = ([self._classes.setdefault(held, held) for held in map(tuple, classes)] for classes in (prefix, glyphs, suffix))
-        super()._add_contextual_rule(chain, *columns, lookups)
-
-    @override
-    def buildLookups_(self, tag: str) -> list[BaseTable]:
-        """Counts ten bytes for each lookup and subtable and leaves 4 KB to the lookups without rules in context. Rules past that share subtables by the parts of their classes, as rules whose own classes overlap take one each."""
-        lookups = [lookup for lookup in self.lookups_ if lookup.table == tag]
-        contextual = {lookup: tuple(tuple(ruleset.rules) for ruleset in lookup.rulesets()) for lookup in lookups if isinstance(lookup, ChainContextSubstBuilder | ChainContextPosBuilder)}
-        classed = {lookup: tuple(bool(_ruleset(rules).classes) for rules in held) for lookup, held in contextual.items()}
-        subtables = sum(1 if whole else len(rules) for lookup, held in contextual.items() for rules, whole in zip(held, classed[lookup], strict=True))
-        crowded = 10 * (2 * len(lookups) - len(contextual) + subtables) > 0xF000
-        for lookup, held in contextual.items():
-            parts = groupby(zip(held, classed[lookup], strict=True), lambda entry: entry[1] and len(entry[0]) > 32)
-            groups = (
-                (*(rules if whole else _shared(tuple(*one for one in rules), 32) for whole, rules in ((whole, tuple(rules for rules, _ in entries)) for whole, entries in parts)),)
-                if crowded
-                else (held,)
-            )
-            vars(lookup)["build"] = partial(_built, lookup, tuple(*group for group in groups))
-        return list(super().buildLookups_(tag))
+    def build(self, builder: Builder) -> None:
+        """Leaves four KiB of the 16-bit offset range for non-contextual data, counting ten bytes per lookup and subtable."""
+        ast.FeatureFile.build(self, builder)
+        for lookups in grouped((lookup.table, lookup) for lookup in builder.lookups_).values():
+            contexts = {lookup: tuple((tuple(group.rules), bool(group.format2ClassDefs())) for group in lookup.rulesets()) for lookup in lookups if isinstance(lookup, ChainContextualBuilder)}
+            subtables = sum(1 if whole else len(rules) for groups in contexts.values() for rules, whole in groups)
+            if 10 * (2 * len(lookups) - len(contexts) + subtables) <= 0xF000:
+                continue
+            for lookup, groups in contexts.items():
+                parts = groupby(groups, lambda entry: entry[1] and len(entry[0]) > 32)
+                merged = (*(rules if whole else _shared(tuple(*one for one in rules), 32)) for whole, entries in parts for rules in (tuple(row for row, _ in entries),))
+                lookup.rules.clear()
+                for group in merged:
+                    if lookup.rules:
+                        lookup.add_subtable_break(lookup.location)
+                    lookup.rules.extend(group)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -194,31 +162,6 @@ def _read_back(font: Font, statements: Iterable[ast.Statement], own: Container[a
     return [*(statement for statement in held if statement in own), *Parser(StringIO(added.asFea()), font.keys()).parse().statements]
 
 
-def _ruleset(rules: Iterable[ChainContextualRule], /) -> _Ruleset:
-    held = _Ruleset()
-    held.rules.extend(rules)
-    return held
-
-
-def _built(lookup: ChainContextSubstBuilder | ChainContextPosBuilder, groups: tuple[tuple[ChainContextualRule, ...], ...], /) -> object:
-    """Lookup of groups of rules, each group matched by class in tables of 40 KB at most, or a rule at a time where its classes overlap."""
-    chaining = lookup.subtable_type == "Pos" or any(rule.prefix or rule.suffix for rules in groups for rule in rules)
-
-    def tables(rules: tuple[ChainContextualRule, ...], /) -> Iterator[object]:
-        if len(rules) == 1 or not _ruleset(rules).classes:
-            yield from (lookup.buildFormat3Subtable(rule, chaining) for rule in rules)
-            return
-        ends = accumulate(
-            10 + 2 * (len(rule.prefix) + len(rule.glyphs) + len(rule.suffix)) + 4 * sum(len(held or ()) if isinstance(held, list | tuple) else held is not None for held in rule.lookups)
-            for rule in rules
-        )
-        for part in grouped((end // 40000, rule) for end, rule in zip(ends, rules, strict=True)).values():
-            held = _ruleset(part)
-            yield lookup.buildFormat2Subtable(held, held.classes, chaining)
-
-    return lookup.buildLookup_([table for rules in groups for table in tables(rules)])
-
-
 def _shared(rules: tuple[ChainContextualRule, ...], most: int, /) -> Iterator[tuple[ChainContextualRule, ...]]:
     """Parts consecutive rules into groups one subtable matches by class, each class spelled by the parts it shares with the others of its group, as long as that makes no more rules of a group than asked. A rule alone keeps its classes."""
     if len(rules) == 1:
@@ -228,7 +171,9 @@ def _shared(rules: tuple[ChainContextualRule, ...], most: int, /) -> Iterator[tu
         parts = tuple(_parts(frozenset(held) for rule in rules for held in rule[column]) for column in range(3))
         spelled = tuple(tuple(tuple(tuple(part for part in shares if part <= frozenset(held)) for held in classes) for shares, classes in zip(parts, rule[:3], strict=True)) for rule in rules)
         if sum(math.prod(len(choices) for classes in rule for choices in classes) for rule in spelled) <= most:
-            yield tuple(rule._replace(prefix=prefix, glyphs=glyphs, suffix=suffix) for rule, held in zip(rules, spelled, strict=True) for prefix, glyphs, suffix in product(*starmap(product, held)))
+            yield tuple(
+                copy.replace(rule, prefix=prefix, glyphs=glyphs, suffix=suffix) for rule, held in zip(rules, spelled, strict=True) for prefix, glyphs, suffix in product(*starmap(product, held))
+            )
             return
     half = len(rules) // 2
     yield from (*_shared(rules[:half], most), *_shared(rules[half:], most))

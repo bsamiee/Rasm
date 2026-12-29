@@ -271,7 +271,13 @@ def material_stubs(destination: Path, package: ModuleType, /) -> None:
         ),
     )
     stubs = destination / f"{package.__name__}-stubs"
-    given, paths = ((stubs / f"PyMaterialX{part}.pyi").read_text(encoding="utf-8") for part in ("Core", "Format"))
+    modules = {part: (stubs / f"PyMaterialX{part}.pyi").read_text(encoding="utf-8") for part in ("Core", "Format")}
+    exports = {
+        part: tuple(map(str, ast.literal_eval(node.value)))
+        for part, source in modules.items()
+        for node in ast.parse(source).body
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__" and node.value is not None
+    }
     children = " | ".join(name.removeprefix("_addChild") for name in vars(core.Element) if name.startswith("_addChild"))
     values = " | ".join((*(kind.__name__ for kind in vars(import_module(f"{package.__name__}.datatype"))["_typeToName"]), "list[typing.Any]", "tuple[typing.Any, ...]"))
     signatures = dedent(f"""\
@@ -299,28 +305,28 @@ def material_stubs(destination: Path, package: ModuleType, /) -> None:
         class GeomInfo:
             def setGeomPropValue(self, name: str, value: {values}, typeString: str = "") -> GeomProp: ...
     """)
+    wrappers = dedent("""\
+        __version__: str
+        readFromXmlFile = readFromXmlFileBase
+
+        def createValueFromStrings(valueString: str, typeString: str) -> object: ...
+        def getDefaultDataLibraryFolders() -> list[str]: ...
+        def getDefaultDataSearchPath() -> FileSearchPath: ...
+        def getTypeString(value: object) -> str | None: ...
+        def getValueString(value: object) -> str | None: ...
+        def isColorType(t: object) -> bool: ...
+        def isColorValue(value: object) -> bool: ...
+        def stringToBoolean(value: bool | str) -> bool: ...
+    """)
+    imports = (f"from {package.__name__}.PyMaterialX{part} import {', '.join(names)}" for part, names in exports.items())
+    names = [*chain.from_iterable(exports.values()), "readFromXmlFile", *(node.name for node in ast.parse(wrappers).body if isinstance(node, ast.FunctionDef))]
     write_partial(
         destination,
         package.__name__,
         {
-            "__init__.pyi": dedent("""\
-                from .PyMaterialXCore import *
-                from .PyMaterialXFormat import *
-
-                __version__: str
-                readFromXmlFile = readFromXmlFileBase
-
-                def createValueFromStrings(valueString: str, typeString: str) -> object: ...
-                def getDefaultDataLibraryFolders() -> list[str]: ...
-                def getDefaultDataSearchPath() -> FileSearchPath: ...
-                def getTypeString(value: object) -> str | None: ...
-                def getValueString(value: object) -> str | None: ...
-                def isColorType(t: object) -> bool: ...
-                def isColorValue(value: object) -> bool: ...
-                def stringToBoolean(value: bool | str) -> bool: ...
-            """),
-            "PyMaterialXCore.pyi": restated(given, signatures),
-            "PyMaterialXFormat.pyi": _PATH_PARAMETER.sub(r"\1 | str", paths),
+            "__init__.pyi": "\n".join((*imports, wrappers, f"__all__ = {names!r}\n")),
+            "PyMaterialXCore.pyi": restated(modules["Core"], signatures),
+            "PyMaterialXFormat.pyi": _PATH_PARAMETER.sub(r"\1 | str", modules["Format"]),
         },
     )
 

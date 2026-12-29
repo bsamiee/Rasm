@@ -6,12 +6,11 @@ import json
 from pathlib import Path
 import re
 import sys
-lazy from collections.abc import Callable, Iterable, Mapping
+lazy from collections.abc import Callable, Mapping
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _ALLOW = frozendict(decision="allow")
-_UNSAFE = re.compile(r"[^\w.-]", re.ASCII)
 _COMPACT = json.JSONEncoder(separators=(",", ":"), ensure_ascii=False)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -34,10 +33,10 @@ def _teamwork(name: str, /) -> bool:
 def _reply(hook: str, event: object, /) -> Mapping[str, object]:
     match hook, event:
         case "pre-orchestrate", {"toolCall": {"name": "invoke_subagent", "args": {"Subagents": tuple(entries)}}}:
-            rewritten = tuple(entry | _unpinned(entry.items()) if isinstance(entry, frozendict) else entry for entry in entries)
+            rewritten = tuple(entry | _unpinned(entry) if isinstance(entry, frozendict) else entry for entry in entries)
             return _ALLOW | {"overwrite": {"Subagents": rewritten}} if rewritten != entries else _ALLOW
         case "pre-orchestrate", {"toolCall": {"name": "invoke_subagent", "args": frozendict() as args}}:
-            return _ALLOW | {"overwrite": overwrite} if (overwrite := _unpinned(args.items())) else _ALLOW
+            return _ALLOW | {"overwrite": overwrite} if (overwrite := _unpinned(args)) else _ALLOW
         case "pre-orchestrate", {"artifactDirectoryPath": str(root), "toolCall": {"name": "swarm", "args": {"action": "add", "fork": "coordinator"}}} if root:
             path = _state(root, f"swarm_{_text(event.get, 'rootConversationId', 'conversationId')}")
             match _decoded(path.read_bytes):
@@ -64,24 +63,22 @@ def _reply(hook: str, event: object, /) -> Mapping[str, object]:
                 case _:
                     _recorded(path, {"initial": model, "warned": False})
                     return frozendict()
-        case "pre-orchestrate", _:
+        case _, {"toolCall": {"name": str(name)}} if name and hook != "pre-invocation":
             return _ALLOW
-        case "pre-invocation", _:
-            return frozendict()
-        case _, {"toolCall": {"name": str(name)}} if name:
-            return _ALLOW
+        case _:
+            return _ALLOW if hook == "pre-orchestrate" else frozendict()
+
+
+def _unpinned(fields: object, /) -> frozendict[str, str]:
+    match fields:
+        case {} if (model := _text(fields.get, "Model", "model")).casefold() == "pro" and not _teamwork(_text(fields.get, "TypeName", "typeName")):
+            return frozendict({"Model" if fields.get("Model") == model else "model": "inherit"})
         case _:
             return frozendict()
 
 
-def _unpinned(fields: Iterable[tuple[object, object]], /) -> frozendict[str, str]:
-    read = dict(fields).get
-    model = _text(read, "Model", "model")
-    return frozendict({"Model" if read("Model") == model else "model": "inherit"}) if model.casefold() == "pro" and not _teamwork(_text(read, "TypeName", "typeName")) else frozendict()
-
-
 def _state(root: str, name: str, /) -> Path:
-    return Path(root, "scratch", ".orchestrate_guard", f"{_UNSAFE.sub('_', name)}.json")
+    return Path(root, "scratch", f".{Path(__file__).stem}", f"{re.sub(r'[^\w.-]', '_', name, flags=re.ASCII)}.json")
 
 
 def _recorded(path: Path, record: Mapping[str, object], /) -> None:

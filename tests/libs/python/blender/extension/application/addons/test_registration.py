@@ -124,7 +124,7 @@ def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(ex
     assert ("bl_rna" in vars(Sampling), Sampling.__name__) == (False, "Sampling")
 
     with Registration(extension.package, (RefusingGroup,), log=Telemetry).opened() as outcome:
-        refused(outcome, BlenderReason.UNREGISTERED, subject="RefusingGroup")
+        refused(outcome, BlenderReason.UNREGISTERED, subject=RefusingGroup.__name__)
     assert ("bl_rna" in vars(RefusingGroup), RefusingGroup.__name__) == (False, "RefusingGroup")
 
     with Registration(extension.package, (attachment,), log=Telemetry).opened() as enabled:
@@ -213,11 +213,12 @@ def test_cli_command_decodes_base64_json_and_refuses_missing_or_corrupt_args(reg
     registered((command,))
     batch = Batch(count=7, label="ok")
     encoded = b64encode(msgspec.json.encode(batch)).decode("ascii")
-    assert settled(command.executed("probe_cli", [encoded, "--extra", "x"])) == 7
-    assert received == [(batch, ("--extra", "x"))]
+    trailing = ("--extra", "x")
+    assert settled(command.executed(command.key, [encoded, *trailing])) == batch.count
+    assert received == [(batch, trailing)]
 
-    refused(command.executed("probe_cli", []), Reason.ABSENT)
-    refused(command.executed("probe_cli", ["!!!not-base64!!!"]), Reason.UNREADABLE)
+    refused(command.executed(command.key, []), Reason.ABSENT)
+    refused(command.executed(command.key, ["!!!not-base64!!!"]), Reason.UNREADABLE)
 
 
 # --- [CLASSES]
@@ -236,11 +237,11 @@ def test_registration_acquires_both_nested_native_property_group_types(registere
         settings = getattr(scene, name)
         first, second = settings.entries.add(), settings.entries.add()
         assert (first.weight, second.weight, settings.active.weight) == (2.5, 2.5, 2.5)
-        first.weight, second.weight, settings.active.weight = 1.25, 4.5, 7.75
+        weights = (1.25, 4.5, 7.75)
+        first.weight, second.weight, settings.active.weight = weights
 
         restored = getattr(blend_file.reload(), name)
-        assert tuple(entry.weight for entry in restored.entries) == (1.25, 4.5)
-        assert restored.active.weight == 7.75
+        assert (*(entry.weight for entry in restored.entries), restored.active.weight) == weights
 
 
 @pytest.mark.parametrize("key", ["tools", "placement_options_of_scattered_and_painted_objects_in_an_editor"], ids=["short", "long"])

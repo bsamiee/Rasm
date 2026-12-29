@@ -58,7 +58,7 @@ const variants = defineRules(import.meta.url, {
                     node: ternary,
                     messageId: isDirect ? 'direct' : 'unwrapped',
                     captures: { $subject: subject, ...Object.fromEntries(arms.map(({ piece }) => piece)) },
-                    data: { guard: program.text(guard), field: read.field, module, method },
+                    data: { guard: program.source.getText(guard), field: read.field, module, method },
                     to: isDirect ? `${module}.${method}($subject)` : match,
                 }
             );

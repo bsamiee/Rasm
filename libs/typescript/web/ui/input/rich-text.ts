@@ -195,6 +195,7 @@ const Editor = Mount.makeStream('InputRichText.Editor', { args: Args }, (node: H
                 const value = RichTextDocument.toMarkdown(doc);
                 MutableRef.update(reportedValues, Array.append(value));
                 offer(Event.Updated({ value }));
+                Queue.flushUnsafe(queue);
             };
             const view: EditorView = yield* Effect.acquireRelease(
                 Effect.sync(

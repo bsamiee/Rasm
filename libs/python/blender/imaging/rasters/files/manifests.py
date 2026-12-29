@@ -1,6 +1,6 @@
 """OpenEXR IDManifest decoding from OpenImageIO header attributes."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from enum import IntEnum
 from functools import partial
 import io
@@ -58,8 +58,9 @@ class IdManifest(msgspec.Struct, frozen=True, kw_only=True):
         """
         corrupt = partial(Fault.of, RasterReason.CORRUPT_IMAGE, subject)
         try:
-            (uncompressed_size,) = struct.unpack_from("<Q", data)
-            compressed = data[struct.calcsize("<Q") :]
+            header = struct.Struct("<Q")
+            (uncompressed_size,) = header.unpack_from(data)
+            compressed = memoryview(data)[header.size :]
             if not 0 < uncompressed_size <= len(compressed) * 1032:
                 return Error(corrupt(f"implausible uncompressed IDManifest size {uncompressed_size}"))
             stream = zlib.decompressobj()
@@ -67,7 +68,7 @@ class IdManifest(msgspec.Struct, frozen=True, kw_only=True):
             if not stream.eof or len(payload) != uncompressed_size:
                 return Error(corrupt(f"decompressed IDManifest length {len(payload)} != declared {uncompressed_size}"))
             return Ok(cls(groups=parse_id_manifest(payload)))
-        except (IndexError, ValueError, struct.error, zlib.error) as error:
+        except (IndexError, OverflowError, ValueError, struct.error, zlib.error) as error:
             return Error(corrupt(error))
 
     @classmethod
@@ -100,33 +101,23 @@ def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
         if len(raw) < prefix_bytes:
             message = "IDManifest prefix-compressed string too short"
             raise ValueError(message)
-        common = (raw[0] << 8) + raw[1] if prefix_bytes == 2 else raw[0]
+        common = int.from_bytes(raw[:prefix_bytes])
         if common > len(previous):
             message = "IDManifest common prefix length exceeds previous string"
             raise ValueError(message)
         return previous[:common] + raw[prefix_bytes:]
 
-    def read_group(stream: io.BytesIO, mapping: tuple[int, ...], strings: tuple[str, ...]) -> ChannelGroupManifest:
-        channels = frozenset(item.decode("utf-8") for item in read_string_list(stream))
-        components = tuple(item.decode("utf-8") for item in read_string_list(stream))
+    def read_group(stream: io.BytesIO, names: tuple[str, ...]) -> ChannelGroupManifest:
+        channels = frozenset(map(bytes.decode, read_string_list(stream)))
+        components = tuple(map(bytes.decode, read_string_list(stream)))
         lifetime = IdLifetime(read_exact(stream, 1, "lifetime byte")[0])
-        hash_scheme = read_pascal_string(stream)
-        encoding_scheme = read_pascal_string(stream)
+        hash_scheme, encoding_scheme = (read_exact(stream, int.from_bytes(read_exact(stream, 4, "string length"), "little"), "string").decode() for _ in range(2))
         storage_scheme = read_exact(stream, 1, "storage scheme")[0]
         table_size = read_count(stream, "table size")
-        codec = {0: struct.Struct("<Q"), 1: struct.Struct("<I")}.get(storage_scheme)
-        read_delta: Callable[[], int] = partial(read_varint, stream) if codec is None else lambda: int(codec.unpack(read_exact(stream, codec.size, "ID"))[0])
-
-        def lookup_string(index: int) -> str:
-            if index >= len(mapping):
-                message = f"out-of-range IDManifest string index {index}"
-                raise ValueError(message)
-            return strings[mapping[index]]
-
-        raw_rows = tuple((read_delta(), tuple(lookup_string(read_varint(stream)) for _ in range(len(components)))) for _ in range(table_size))
-        ids = tuple(itertools.accumulate(delta for delta, _ in raw_rows))
-        entries = dict(zip(ids, (values for _, values in raw_rows), strict=True))
-        if len(entries) != len(ids):
+        width = {0: 8, 1: 4}.get(storage_scheme)
+        deltas = (read_varint(stream) if width is None else int.from_bytes(read_exact(stream, width, "ID"), "little") for _ in range(table_size))
+        entries = {key: tuple(names[read_varint(stream)] for _ in components) for key in itertools.accumulate(deltas)}
+        if len(entries) != table_size:
             message = "duplicate ID in IDManifest"
             raise ValueError(message)
         return ChannelGroupManifest(channels=channels, components=components, lifetime=lifetime, hash_scheme=hash_scheme, encoding_scheme=encoding_scheme, entries=MappingProxyType(entries))
@@ -136,16 +127,16 @@ def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
         if version != 0:
             message = f"unsupported IDManifest version {version}"
             raise ValueError(message)
-        strings = tuple(item.decode("utf-8") for item in itertools.accumulate(read_string_list(stream), expand_string))
-        rle_length = read_count(stream, "mapping table count", struct.calcsize("<ii"))
-        ranges = tuple(struct.unpack("<ii", read_exact(stream, 8, "mapping table")) for _ in range(rle_length))
+        strings = tuple(map(bytes.decode, itertools.accumulate(read_string_list(stream), expand_string)))
+        pair = struct.Struct("<ii")
+        rle_length = read_count(stream, "mapping table count", pair.size)
+        ranges = tuple(pair.iter_unpack(read_exact(stream, rle_length * pair.size, "mapping table")))
         invalid = next((pair for pair in ranges if pair[0] < 0 or pair[1] < pair[0] or pair[1] >= len(strings)), None)
         if invalid is not None:
             message = f"invalid IDManifest mapping range {invalid}"
             raise ValueError(message)
-        mapping = tuple(dict.fromkeys(entry for first, last in ranges for entry in range(first, last + 1)))
-        group_count = read_count(stream, "group count")
-        return tuple(read_group(stream, mapping, strings) for _ in range(group_count))
+        names = tuple(map(strings.__getitem__, dict.fromkeys(entry for first, last in ranges for entry in range(first, last + 1))))
+        return tuple(read_group(stream, names) for _ in range(read_count(stream, "group count")))
 
 
 def read_string_list(stream: io.BytesIO) -> tuple[bytes, ...]:
@@ -153,12 +144,6 @@ def read_string_list(stream: io.BytesIO) -> tuple[bytes, ...]:
     count = read_count(stream, "string list count")
     lengths = tuple(read_varint(stream) for _ in range(count))
     return tuple(read_exact(stream, length, "string table") for length in lengths)
-
-
-def read_pascal_string(stream: io.BytesIO) -> str:
-    """Reads a 32-bit length-prefixed UTF-8 string from `stream`."""
-    (length,) = struct.unpack("<I", read_exact(stream, 4, "string length"))
-    return read_exact(stream, length, "string").decode("utf-8")
 
 
 def read_count(stream: io.BytesIO, label: str, width: int = 1) -> int:

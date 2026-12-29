@@ -14,8 +14,8 @@ import { XcodeProject } from '#/xcode-project';
 const PROJECT_MARKERS = '**/{Package.swift,*.xcodeproj/project.xcproj,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata}';
 const XCODE_VERSION = { runtime: 'xcodebuild -version' };
 const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
-const SANITIZED_ALLOWANCE = ['-default-test-execution-time-allowance', '600'] as const;
 const RUN_LIMIT = 600;
+const SANITIZED_ALLOWANCE = ['-default-test-execution-time-allowance', String(RUN_LIMIT)] as const;
 const CXX_HEADERS = ['.H', '.hh', '.hpp', '.hxx', '.h++'];
 const UNCACHED_TIDY_FLAGS = ['@', '-M', '-save-temps', '-fmodule', '-fcxx-modules', '-fimplicit-modules', '-fprebuilt-module-path', '--precompile'] as const;
 
@@ -39,7 +39,7 @@ interface ProjectPart {
     readonly dependencies?: readonly string[];
 }
 
-const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString), exportOptions: Schema.optionalKey(Schema.NonEmptyString), swiftlint: Schema.optionalKey(Schema.NonEmptyString) });
+const Options = Schema.Struct(Struct.Record(['outputPath', 'exportOptions', 'swiftlint'], Schema.optionalKey(Schema.NonEmptyString)));
 const decodeBuildFiles = Schema.decodeUnknownOption(Schema.Struct({ buildFiles: Schema.NonEmptyArray(Schema.String) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -47,7 +47,7 @@ const decodeBuildFiles = Schema.decodeUnknownOption(Schema.Struct({ buildFiles: 
 const isPackagePath = (path: string) => extname(path) !== '.xcodeproj';
 const rowName = ({ verb, merge, technology }: Plugin['TargetRow']) => [verb, ...(merge === true ? [technology] : [])].join('--');
 const productTargets = ({ products, targets }: LocalPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
-const sanitizerOf = (variant: string | undefined) => (variant !== undefined && variant in SANITIZERS ? variant : undefined);
+const sanitizerOf = (variant: string | undefined) => (variant !== undefined && Object.hasOwn(SANITIZERS, variant) ? variant : undefined);
 const joinDefined = (...words: readonly (string | undefined)[]) => words.filter(Predicate.isNotUndefined).join('-');
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -128,19 +128,16 @@ const plugin = Plugin({
         const nativeOwners = new Map([...direct, ...aliases].toReversed().flatMap((target) => (target.headerRoot === undefined ? [] : [[target.path, target] as const])));
         const ownsCheck = (target: PackageTarget) => target.headerRoot === undefined || (!target.hasCMakeLists && nativeOwners.get(target.path) === target);
         const rootOf = (node: PackageNode) => ('path' in node ? (nativeOwners.get(node.path)?.root ?? node.root) : node.root);
-        const byFolder = new Map(locals.map((local) => [resolve(workspaceRoot, local.folder), local] as const));
-        const packageAt = (folder: string) => Array.fromNullishOr(byFolder.get(resolve(workspaceRoot, folder)));
+        const { packageFolders, packageAt, providers } = SwiftPackage.link(workspaceRoot, locals);
         const links = locals.flatMap((local) => {
-            const dependencies = local.localDependencies.flatMap(({ key, path }) => Array.fromNullishOr(byFolder.get(path)).map((owner) => ({ key, owner })));
-            const productLinks = Array.cartesian(
-                local.targets.flatMap((from) => from.productDependencies.map((use) => ({ from, ...use }))),
-                dependencies,
-            ).filter(([{ owner }, { key }]) => owner === null || owner.toLowerCase() === key);
-            const linkedOwners = new Set(productLinks.map(([, { owner }]) => owner));
+            const productLinks = local.targets.flatMap((from) => from.productDependencies.flatMap(({ owner, used }) => providers(local, owner).map((provider) => ({ from, used, provider }))));
+            const linkedOwners = new Set(productLinks.map(Struct.get('provider')));
             return [
-                ...dependencies.filter(({ owner }) => !linkedOwners.has(owner)).map(({ owner }) => ({ from: local, to: owner })),
+                ...providers(local)
+                    .filter((owner) => !linkedOwners.has(owner))
+                    .map((to) => ({ from: local, to })),
                 ...local.targets.flatMap((from) => local.targets.filter(({ name }) => from.targetDependencies.includes(name)).map((to) => ({ from, to }))),
-                ...productLinks.flatMap(([{ from, used }, { owner }]) => productTargets(owner, [used]).map((to) => ({ from, to }))),
+                ...productLinks.flatMap(({ from, used, provider }) => productTargets(provider, [used]).map((to) => ({ from, to }))),
             ];
         });
         const { reachable } = Traversal<PackageNode>(
@@ -169,7 +166,7 @@ const plugin = Plugin({
             const technology = 'swift' as const;
             const scratch = SwiftPackage.scratchPath(cacheRoot, folder);
             const releaseProducts = SwiftPackage.binPath(scratch, 'Release');
-            const closure = Traversal.from([local], ({ localDependencies }) => localDependencies.flatMap(({ path }) => Array.fromNullishOr(byFolder.get(path))));
+            const closure = Traversal.from([local], providers);
             const remote = closure.some(Struct.get('hasRemoteDependencies'));
             const dynamicManifest = closure.some(Struct.get('dynamicManifest'));
             const localOwners = Array.dedupe(closure.map(Struct.get('name'))).filter((owner) => owner !== name);
@@ -372,7 +369,7 @@ const plugin = Plugin({
         // --- [CONTAINERS]
 
         const containerParts = containers
-            .filter((container) => container.packages.isSubsetOf(new Set(byFolder.keys())))
+            .filter((container) => container.packages.isSubsetOf(packageFolders))
             .flatMap((container): readonly ProjectPart[] => {
                 const { path, file, schemes, root, name, buildContainer, codegen, released } = container;
                 const containerCache = posix.join(xcodeCache, name);
@@ -486,21 +483,15 @@ const plugin = Plugin({
                 const plans = byPlan(secondary);
                 const productsOf = (product: string, variant?: string) => posix.join(containerCache, 'Products', `${joinDefined(product, variant)}.xctestproducts`);
                 const planArguments = (plan: string | undefined) => (plan === undefined ? [] : ['-testPlan', plan]);
-                const runTests = (rows: readonly Row[], variant?: string) => ({
-                    commands: [],
-                    checks: rows.map(({ product, plan, selection }): Array.NonEmptyReadonlyArray<string> => [
-                        'xcodebuild',
-                        'test-without-building',
-                        ...destination,
-                        '-testProductsPath',
-                        productsOf(product, variant),
-                        ...planArguments(plan),
-                        ...selection,
-                        ...(sanitizerOf(variant) === undefined ? [] : SANITIZED_ALLOWANCE),
-                    ]),
-                    ...(sanitizerOf(variant) === undefined && { timeLimit: RUN_LIMIT }),
-                    ...(output !== undefined && { results: rows.map(({ bundle }) => posix.join(output, 'results', joinDefined(bundle, variant))), stage: posix.join(containerCache, 'Results') }),
-                });
+                const runTests = (rows: readonly Row[], variant?: string) => {
+                    const sanitized = sanitizerOf(variant) !== undefined;
+                    return {
+                        commands: [],
+                        checks: rows.map(({ product, plan, selection }): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', 'test-without-building', ...destination, '-testProductsPath', productsOf(product, variant), ...planArguments(plan), ...selection, ...(sanitized ? SANITIZED_ALLOWANCE : [])]),
+                        ...(!sanitized && { timeLimit: RUN_LIMIT }),
+                        ...(output !== undefined && { results: rows.map(({ bundle }) => posix.join(output, 'results', joinDefined(bundle, variant))), stage: posix.join(containerCache, 'Results') }),
+                    };
+                };
                 const buildTests = (rows: readonly Row[], extraFlags: readonly string[] = [], variant?: string) => {
                     const distinctRows = Array.dedupeWith(rows, (left, right) => left.product === right.product);
                     const sanitizer = sanitizerOf(variant);

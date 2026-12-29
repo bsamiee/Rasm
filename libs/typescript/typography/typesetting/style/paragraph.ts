@@ -1,7 +1,8 @@
-import { Array, Effect, Function, Number, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
 import { defaultBreakOptions, defaultBuildOptions } from 'justif/core';
 import { Tag } from '#/font/tag';
 import { CharacterStyle } from '#/style/character';
+import { withoutDefaults } from '#/style/without-defaults';
 import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 
@@ -91,7 +92,6 @@ const Breaking = Schema.TaggedUnion({
         emergencyStretch: Schema.Union([NonNegative, Schema.Literal('auto')]).pipe(CharacterStyle.withDefault(TEX.emergencyStretch)),
     },
 });
-const Hyphens = Schema.Literals(['none', 'manual', 'auto']);
 const HyphenateLimitChars = Schema.Struct(Struct.Record(['word', 'before', 'after'], Schema.OptionFromOptionalKey(Schema.Natural).pipe(Schema.withConstructorDefault(Effect.succeedNone))));
 const WhiteSpace = Schema.Struct({
     collapse: Schema.Literals(['collapse', 'discard', 'preserve', 'preserve-breaks', 'preserve-spaces', 'break-spaces']).pipe(Schema.withConstructorDefault(Effect.succeed('collapse'))),
@@ -113,17 +113,16 @@ const Keep = Schema.Struct({
     lines: KeepLines.pipe(Schema.withConstructorDefault(Effect.succeed(KeepLines.cases.Ends.make({})))),
     start: Schema.Literals(['anywhere', 'column', 'frame']).pipe(Schema.withConstructorDefault(Effect.succeed('anywhere'))),
 });
-const Grid = Schema.Literals(['none', 'all', 'first']);
-const WritingMode = Schema.Literals(['horizontal-tb', 'vertical-rl', 'vertical-lr', 'sideways-rl', 'sideways-lr']);
-const Ligatures = Schema.Array(Tag).check(Schema.isUnique());
 
 class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: unique symbol }>('ParagraphStyle')({
     direction: Schema.OptionFromOptionalKey(TextDirection).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    writingMode: WritingMode.pipe(Schema.withConstructorDefault(Effect.succeed('horizontal-tb'))),
+    writingMode: Schema.Literals(['horizontal-tb', 'vertical-rl', 'vertical-lr', 'sideways-rl', 'sideways-lr']).pipe(Schema.withConstructorDefault(Effect.succeed('horizontal-tb'))),
     alignment: Alignment.pipe(Schema.withConstructorDefault(Effect.succeed(Alignment.cases.Aligned.make({ side: 'start' })))),
     spacing: Spacing.pipe(Schema.withConstructorDefault(Effect.succeed(Spacing.make({})))),
     priority: Priority.pipe(Schema.withConstructorDefault(Effect.succeed(Priority.make({})))),
-    ligatures: Ligatures.pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+    ligatures: Schema.Array(Tag)
+        .check(Schema.isUnique())
+        .pipe(Schema.withConstructorDefault(Effect.succeed([]))),
     kashida: Kashida.pipe(Schema.withConstructorDefault(Effect.succeed(Kashida.cases.None.make({})))),
     space: Space.pipe(Schema.withConstructorDefault(Effect.succeed(Space.make({})))),
     indent: Indent.pipe(Schema.withConstructorDefault(Effect.succeed(Indent.make({})))),
@@ -132,11 +131,11 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
     whiteSpace: WhiteSpace.pipe(Schema.withConstructorDefault(Effect.succeed(WhiteSpace.make({})))),
     breaking: Breaking.pipe(Schema.withConstructorDefault(Effect.succeed(Breaking.cases.TotalFit.make({})))),
     lineBreak: LineBreak.pipe(Schema.withConstructorDefault(Effect.succeed(LineBreak.make({})))),
-    hyphens: Hyphens.pipe(Schema.withConstructorDefault(Effect.succeed('manual'))),
+    hyphens: Schema.Literals(['none', 'manual', 'auto']).pipe(Schema.withConstructorDefault(Effect.succeed('manual'))),
     hyphenateLimitChars: HyphenateLimitChars.pipe(Schema.withConstructorDefault(Effect.succeed(HyphenateLimitChars.make({})))),
     marginAlignment: MarginAlignment.pipe(Schema.withConstructorDefault(Effect.succeed(MarginAlignment.cases.Flush.make({})))),
     keep: Keep.pipe(Schema.withConstructorDefault(Effect.succeed(Keep.make({})))),
-    grid: Grid.pipe(Schema.withConstructorDefault(Effect.succeed('none'))),
+    grid: Schema.Literals(['none', 'all', 'first']).pipe(Schema.withConstructorDefault(Effect.succeed('none'))),
 }) {
     static readonly Alignment = Alignment;
     static readonly Breaking = Breaking;
@@ -145,32 +144,22 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
     static readonly MarginAlignment = MarginAlignment;
     static readonly Space = Space;
     static readonly Partial = Schema.Struct({
+        ...withoutDefaults(ParagraphStyle.fields),
         direction: Schema.OptionFromNullOr(TextDirection),
-        writingMode: WritingMode,
-        alignment: Alignment,
         spacing: Schema.Struct(Record.map(Spacing.fields, (range) => Schema.optionalKey(range.schema.mapFields(Struct.map(Schema.optionalKey))))),
         priority: Priority.mapFields(Struct.map(Schema.optionalKey)),
-        ligatures: Ligatures,
-        kashida: Kashida,
         space: Space.mapFields(Struct.map(Schema.optionalKey)),
         indent: Indent.mapFields(Struct.map(Schema.optionalKey)),
         initialLetter: Schema.OptionFromNullOr(InitialLetter),
         tabs: Tabs.mapFields(Struct.map(Schema.optionalKey)),
         whiteSpace: WhiteSpace.mapFields(Struct.map(Schema.optionalKey)),
-        breaking: Breaking,
         lineBreak: LineBreak.mapFields(Struct.map(Schema.optionalKey)),
-        hyphens: Hyphens,
         hyphenateLimitChars: Schema.Struct(Record.map(HyphenateLimitChars.fields, () => Schema.Natural.pipe(Schema.OptionFromNullOr, Schema.optionalKey))),
-        marginAlignment: MarginAlignment,
         keep: Keep.mapFields(Struct.map(Schema.optionalKey)),
-        grid: Grid,
     }).mapFields(Struct.map(Schema.optionalKey));
-    static readonly of = (settings?: ParagraphStyle | (typeof ParagraphStyle.Partial)['Encoded']): ParagraphStyle => {
-        const style = settings === undefined || isStyle(settings) ? settings : ParagraphStyle.make(PLAIN().#overlay(decodePartial(settings)));
-        return style ?? PLAIN();
-    };
+    static readonly of = (settings?: ParagraphStyle | (typeof ParagraphStyle.Partial)['Encoded']): ParagraphStyle => (settings === undefined || isStyle(settings) ? (settings ?? PLAIN) : ParagraphStyle.make(PLAIN.#overlay(decodePartial(settings))));
 
-    static readonly decode = (settings?: Parameters<typeof ParagraphStyle.of>[0], base: ParagraphStyle = ParagraphStyle.of()): Effect.Effect<ParagraphStyle, Schema.SchemaError> =>
+    static readonly decode = (settings?: Parameters<typeof ParagraphStyle.of>[0], base: ParagraphStyle = PLAIN): Effect.Effect<ParagraphStyle, Schema.SchemaError> =>
         settings === undefined || isStyle(settings) ? Effect.succeed(settings ?? base) : Effect.flatMap(Schema.decodeEffect(ParagraphStyle.Partial)(settings), (change) => base.merge(change));
 
     merge(change: (typeof ParagraphStyle.Partial)['Type']) {
@@ -214,7 +203,7 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
 
 const isStyle = Schema.is(ParagraphStyle);
 const decodePartial = Schema.decodeSync(ParagraphStyle.Partial);
-const PLAIN = Function.constant(ParagraphStyle.make({}));
+const PLAIN = ParagraphStyle.make({});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

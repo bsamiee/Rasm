@@ -1,4 +1,4 @@
-import { Array, Number, Option, Order, Struct } from 'effect';
+import { Array, Number, Option, Order, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -6,12 +6,7 @@ const sides = { inline: ['left', 'right'], block: ['top', 'bottom'] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Box {
-    readonly left: number;
-    readonly top: number;
-    readonly right: number;
-    readonly bottom: number;
-}
+type Box = Pick<DOMRectReadOnly, (typeof sides)[keyof typeof sides][number]>;
 
 interface Search {
     readonly boxes: readonly Box[];
@@ -75,6 +70,7 @@ const findToward =
     };
 
 const Box = {
+    Axis: Schema.Literals(Struct.keys(sides)),
     isSameRow,
     intersects: (one: Box, other: Box): boolean => Math.round(one.left) < other.right && Math.round(one.right) > other.left && Math.round(one.top) < other.bottom && Math.round(one.bottom) > other.top,
     intersect: Struct.makeReducer<Box>({ left: Number.ReducerMax, top: Number.ReducerMax, right: Number.ReducerMin, bottom: Number.ReducerMin }).combineAll,

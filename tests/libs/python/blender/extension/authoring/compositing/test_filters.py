@@ -15,7 +15,7 @@ import pytest
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
-from rasm.blender_host.compositing import PreviewSampler
+from rasm.blender_host.compositing import EffectPreview
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
 from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
@@ -54,7 +54,7 @@ def eval_graph(extension: Extension, scene: bpy.types.Scene) -> EvaluateGraph:
             addon = settled(opened)
             catalog = EffectCatalog(phases=(Phase(key="sample", members=(effect,)),))
             settled(SceneEffects(scene, catalog, addon.manifest.id).place(Entry(GraphSample()), scope=scope))
-            return PreviewSampler(addon, scene, preview)(tuple(scene.compositor_effects), plane)
+            return EffectPreview(addon, scene, preview).sample(tuple(scene.compositor_effects), plane)
 
     return evaluate
 

@@ -50,10 +50,10 @@ const Intersection = Object.assign(IntersectionUnion, {
         const lefts = a.curves();
         const rights = b.curves();
         const index = SpatialIndex.of(rights, Struct.get('box'));
-        const distancesBetween = ([left, right]: readonly [Curve, Curve]) =>
+        const distancesBetween = (left: Curve, right: Curve) =>
             closestPointsBetweenBeziers(left.points, right.points).map(({ pA, pB, d }) => ({ distance: d, first: { point: Point.fromTuple(pA.p), ...locationOf({ curve: left, t: pA.t }) }, second: { point: Point.fromTuple(pB.p), ...locationOf({ curve: right, t: pB.t }) } }));
-        const seed = Array.head(Array.zip(lefts, rights).slice(0, 1).flatMap(distancesBetween));
-        return Option.map(seed, (start) => Array.reduce(lefts, start, (nearest, left) => Array.min([nearest, ...index.search(left.box.pad(nearest.distance)).flatMap((right) => distancesBetween([left, right]))], BY_DISTANCE)));
+        const seed = Option.zipWith(Array.head(lefts), Array.head(rights), distancesBetween).pipe(Option.flatMap(Array.head));
+        return Option.map(seed, (start) => Array.reduce(lefts, start, (nearest, left) => Array.min([nearest, ...index.search(left.box.pad(nearest.distance)).flatMap((right) => distancesBetween(left, right))], BY_DISTANCE)));
     },
 } as const);
 

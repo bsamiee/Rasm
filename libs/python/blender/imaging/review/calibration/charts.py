@@ -15,9 +15,8 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.forms import Form
+from rasm.addons.layout.forms import Form, properties
 from rasm.addons.layout.items import Layout
-from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult, Report
@@ -139,17 +138,6 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def samples(image: bpy.types.Image, chart: PlacedChart) -> Outcome[Colors]:
             return chart.sampled(config).bind(lambda found: found.to_result_with(partial(Fault.of, Reason.UNMET, image.name, member="samples of its chart")))
 
-        def aimed(chart: PublishedChart) -> Outcome[Colors]:
-            match target:
-                case Aim.REFERENCE:
-                    return chart.values(config, target_space)
-                case Aim.IMAGE:
-                    return (
-                        held(chosen.image, "target")
-                        .filter_with(lambda pair: pair[1].placement.chart is chart, lambda pair: Fault.of(Reason.OUTSIDE, "Calibration target", pair[1].placement.chart.name, member=chart.name))
-                        .bind(lambda pair: samples(*pair))
-                    )
-
         def selected(image: bpy.types.Image, chart: PublishedChart, source: Colors, goal: Colors, fit: Calibration) -> Outcome[Calibrated]:
             neutral = chart.neutral
             calibration = fit if forward else fit.inverted
@@ -170,17 +158,22 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def fit(source: Colors, goal: Colors) -> Outcome[Calibrated]:
                 return Calibration.fit(tuple(zip(source, goal, strict=True))).bind(partial(selected, image, chart, source, goal))
 
-            return combined(samples(image, record), aimed(chart)).bind(fit)
+            goal = (
+                chart.values(config, target_space)
+                if target is Aim.REFERENCE
+                else (
+                    held(chosen.image, "target")
+                    .filter_with(lambda pair: pair[1].placement.chart is chart, lambda pair: Fault.of(Reason.OUTSIDE, "Calibration target", pair[1].placement.chart.name, member=chart.name))
+                    .bind(lambda pair: samples(*pair))
+                )
+            )
+            return combined(samples(image, record), goal).bind(fit)
 
         return held(chosen.source, "source").bind(fitted)
 
     def fitting[T: bpy.types.PropertyGroup](self, call: Call[T], *, exported: bool = False) -> Outcome[Calibrated]:
         """Returns the calling scene's calibration choices with the calibration they fit and its fit, to scene-linear colors or those of the export space."""
-
-        def fit(chosen: Calibrating) -> Outcome[Calibrated]:
-            return self.calibrated(call.addon, chosen, reference_space=chosen.space if exported else PyOpenColorIO.ROLE_SCENE_LINEAR)
-
-        return self.calibrations.read(call.addon, call.context).bind(fit)
+        return self.calibrations.read(call.addon, call.context).bind(lambda chosen: self.calibrated(call.addon, chosen, reference_space=chosen.space if exported else PyOpenColorIO.ROLE_SCENE_LINEAR))
 
     # --- [COMMANDS]
 
@@ -265,13 +258,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def node_panel(self) -> Panel:
         """Node editor matrix splice panel, inactive outside an editable shader tree."""
-        return Panel(
-            key=f"{KEY}_node",
-            title=label(KEY),
-            items=(*(Property(DataPath(self.calibrations, name)) for name in ("source", "direction")), Button(self.inserting)),
-            active=self.shader,
-            default_closed=True,
-        )
+        return Panel(key=f"{KEY}_node", title=label(KEY), items=(*properties(self.calibrations, "source", "direction"), Button(self.inserting)), active=self.shader, default_closed=True)
 
     # --- [REGISTRATION]
 

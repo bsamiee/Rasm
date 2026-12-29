@@ -54,18 +54,18 @@ const Lattice = program({
             const spread = 1 + index * params.depth;
             const site = nearest(
                 p
-                    .sub(params.velocity.mul(ShaderInputs.time() / spread))
+                    .sub(params.velocity.mul(ShaderInputs.frame.$.time / spread))
                     .mul(spread)
                     .add(index * 17.3),
                 params.sides,
             );
             const chance = Random.hash(d.vec3f(site.zw, index));
-            const beat = ShaderInputs.time() * params.rate + chance.z * 7;
+            const beat = ShaderInputs.frame.$.time * params.rate + chance.z * 7;
             const currentLevel = Random.hash(d.vec3f(site.zw, std.floor(beat) + 31)).x;
             const next = Random.hash(d.vec3f(site.zw, std.floor(beat) + 32)).x;
             const level = std.mix(1, std.mix(currentLevel, next, std.smoothstep(0, 1, std.fract(beat))), params.flicker);
             const edge = std.max(params.softness * params.size, footprint * spread);
-            const wave = std.mix(1, 0.5 + 0.5 * std.cos(std.length(site.zw) * 0.6 - ShaderInputs.time() * 4), params.pulse);
+            const wave = std.mix(1, 0.5 + 0.5 * std.cos(std.length(site.zw) * 0.6 - ShaderInputs.frame.$.time * 4), params.pulse);
             const off = std.length(site.xy.sub(chance.xy.sub(0.5).mul(params.jitter * (1 - params.size))));
             const border = inset(site.xy, params.sides);
             const dot = params.dots * (1 - std.smoothstep(params.size * 0.5 - edge, params.size * 0.5 + edge, off));

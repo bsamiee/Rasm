@@ -23,7 +23,7 @@ MATERIALIZED = ("list(source)", "tuple(source)", "[*source]", "(*source,)")
 
 
 @cache
-def pattern(form: str, /, version: tuple[int, int] = (3, 15)) -> Expression:
+def pattern(form: str, /, version: tuple[int, int] = sys.version_info[:2]) -> Expression:
     """Parses a form with mypy at its target grammar version."""
     options = Options()
     options.python_version = version
@@ -58,8 +58,8 @@ def matched(form: Expression, found: Expression, /) -> Mapping[str, Expression] 
 def _aligned(form: object, found: object, /) -> Iterator[tuple[str, Expression] | None]:
     """Each capture or declaration with the expression it meets, and `None` where the trees differ."""
     match form, found:
-        case RefExpr(), RefExpr() if name := symbol(form):
-            return iter(((name, found) if resolved(found) == name else None,))
+        case RefExpr(), _ if name := symbol(form):
+            return iter(((name, found) if isinstance(found, RefExpr) and resolved(found) == name else None,))
         case NameExpr(name=name), Expression():
             return iter(((name, found),))
         case MemberExpr(expr=owner, name=name), MemberExpr(expr=held, name=other) if name == other:

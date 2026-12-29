@@ -11,7 +11,7 @@ import { Rendition } from '#/rendition';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const count = Schema.Int.check(Schema.isGreaterThan(0));
-const file = Schema.File.pipe(Transferable.schema(Array.empty));
+const { file } = MediaConversion.Event.cases.Written.fields;
 const blob = Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty));
 
 const IngestRpcs = RpcGroup.make(
@@ -22,7 +22,7 @@ const IngestRpcs = RpcGroup.make(
             concurrency: Schema.optional(Schema.Union([count, Schema.Literal('unbounded')])),
             peakCount: Schema.optional(count),
             poster: Schema.optional(Schema.Union([blob, Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))])),
-            metadata: Schema.optional(Schema.Literals(['strip', 'keep', 'skip'])),
+            metadata: Schema.optional(Schema.Literals([...MediaConversion.fields.metadata.schema.literals, 'skip'])),
         },
         success: Schema.Struct({ asset: MediaAsset, file, encoded: Schema.Array(Schema.Struct({ rendition: Rendition, blob })) }),
         error: WebMediaError,

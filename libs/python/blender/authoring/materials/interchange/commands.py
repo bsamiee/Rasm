@@ -103,8 +103,8 @@ def _documents(_form: ChartOutputs, context: bpy.types.Context, _text: str, /) -
 )
 def render_materialx(call: Call[ChartOutputs]) -> Outcome[OperatorResult]:
     """Renders outputs of a MaterialX graph over a flat UV tile into one EXR file, a layer for each on the UV map it reads. What follows the shape of the object, or lies on two UV maps at once, needs Texture Set, which bakes it."""
-    form, path, receiver = call.properties, call.paths[0], call.context.active_object
-    size, names = (form.size[0], form.size[1]), tuple(name for part in form.outputs.split(",") if (name := part.strip()))
+    form, path = call.properties, call.paths[0]
+    size, names = form.size, tuple(name for part in form.outputs.split(",") if (name := part.strip()))
 
     def rendered(files: Delivery, /) -> Outcome[OperatorResult]:
         def baked(document: Document, /) -> Outcome[OperatorResult]:
@@ -123,7 +123,8 @@ def render_materialx(call: Call[ChartOutputs]) -> Outcome[OperatorResult]:
         return bpy_call(files.paths[0], read_document, files.paths[0]).bind(baked)
 
     if form.document:
-        return rendered(Delivery((path.parent / bpy.path.abspath(form.document),), ()))
+        return rendered(Delivery((path.parent / bpy.path.abspath(form.document),)))
+    receiver = call.context.active_object
     material = present(receiver or call.context, "active material, and no document is named", None if receiver is None else receiver.active_material)
     with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         return material.bind(lambda held: materials.write_materialx(call.context, held, Path(folder) / f"material{DOCUMENT}", receiver, texels=max(size))).bind(rendered)

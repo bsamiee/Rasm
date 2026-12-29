@@ -3,9 +3,10 @@
 from collections.abc import Iterable
 from contextlib import AsyncExitStack, ExitStack
 from functools import partial, partialmethod
-from itertools import groupby
 from typing import override, Self
 
+from expression import fst, snd
+from more_itertools import map_reduce
 from mypy.nodes import CallExpr, DictExpr, DictionaryComprehension, Expression, ExpressionStmt, LambdaExpr, ListComprehension, ListExpr, MemberExpr, SetComprehension, SetExpr
 
 from refurb_taraz.modules import Module
@@ -66,9 +67,7 @@ class ErrorUnreleasedListener(Rule):
                     return None
 
         calls = file.nodes(CallExpr)
-        released = {
-            registry: tuple(callback for _, callback in entries) for registry, entries in groupby(sorted(filter(None, map(release, calls)), key=lambda entry: entry[0]), key=lambda entry: entry[0])
-        }
+        released = map_reduce(filter(None, map(release, calls)), fst, snd, tuple)
         return (
             *(
                 cls.at(call, f"`{file.line(call)}` attaches a callable the module cannot release by identity, pass the same callable to the registry's `remove`")

@@ -18,7 +18,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, Socket, Toggle, value_types
 from rasm.nodes.settings.contents import NodeContent
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import Fault, keyed, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import words
 
@@ -143,7 +143,7 @@ def replace_controls[T](held: T, values: Mapping[Identifier, object], /, *path: 
 def decode_controls[T: msgspec.Struct](record: T, values: Mapping[Identifier, Value], /, *path: object) -> Outcome[T]:
     """Decodes a record from socket values by item key, every control without a value keeping the record's."""
 
-    def read(key: Identifier, part: Part, socket: Socket) -> Outcome[tuple[Identifier, object]]:
+    def read(key: Identifier, part: Part, socket: Socket) -> Outcome[object]:
         held = values[key]
         choices = (choice for kind, _ in value_types(part.annotation) if isinstance(kind, type) and issubclass(kind, Enum) for choice in kind)
 
@@ -157,15 +157,15 @@ def decode_controls[T: msgspec.Struct](record: T, values: Mapping[Identifier, Va
             value = tuple(map(exact, held[:lanes])) if isinstance(held, tuple) else exact(held)
             return catch(msgspec.convert, exception=msgspec.ValidationError)(value, value_form(part.annotation)).map_error(partial(Fault.of, Reason.INVALID, type(record), member=key))
 
-        return MenuItem.member(choices, str(held)).map(Ok[object]).default_with(converted).map(lambda value: (key, value))
+        return MenuItem.member(choices, str(held)).map(Ok[object]).default_with(converted)
 
-    def rebuilt(rows: tuple[tuple[Identifier, object], ...]) -> Outcome[T]:
+    def rebuilt(rows: Mapping[Identifier, object]) -> Outcome[T]:
         try:
-            return Ok(replace_controls(record, dict(rows), *path))
+            return Ok(replace_controls(record, rows, *path))
         except (TypeError, ValueError) as error:
             return Error(Fault.of(Reason.INVALID, type(record), error))
 
-    return accumulated(read(key, part, part.socket) for key, part in controls(record, *path) if key in values and part.socket is not None).bind(rebuilt) if values else Ok(record)
+    return keyed((key, read(key, part, part.socket)) for key, part in controls(record, *path) if key in values and part.socket is not None).bind(rebuilt) if values else Ok(record)
 
 
 def value_form(annotation: object, /) -> object:

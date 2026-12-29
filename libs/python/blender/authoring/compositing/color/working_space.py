@@ -30,7 +30,7 @@ from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import interface_sockets
 from rasm.rasters.color.processors import ocio_call, space_processor
-from rasm.records.faults import accumulated, combined, completed, converted_value, Outcome, typed
+from rasm.records.faults import accumulated, combined, completed, converted_value, keyed, Outcome, typed
 from rasm.records.fields import Identifier
 from rasm.records.iterables import reachable
 from rasm.records.transactions import commit
@@ -116,9 +116,9 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     ramps = given(name for name, kind in keys.closures.items() if kind in ColorRamp.closures and name not in stays)
                     moving, staying = tuple(name for name in colors if name not in stays), tuple(name for name in colors if name in stays)
                     turns = dict.fromkeys(ramps, forward) | (dict.fromkeys(staying, back) if isinstance(user, bpy.types.Node) else dict.fromkeys(moving, forward))
-                    found = accumulated(keys.value(user, name).bind(partial(recolor, cpu)).map(lambda value, name=name: (name, value)) for name, cpu in turns.items())
+                    found = keyed((name, keys.value(user, name).bind(partial(recolor, cpu))) for name, cpu in turns.items())
                     curves = accumulated(keys.bound(user, name).bind(keyframes) for name in moving)
-                    return combined(found, curves).bind(lambda values, rows: keys.write(user, dict(values), scope=rollback).map(lambda wrote: (wrote, tuple(chain.from_iterable(rows)))))
+                    return combined(found, curves).bind(lambda values, rows: keys.write(user, values, scope=rollback).map(lambda wrote: (wrote, tuple(chain.from_iterable(rows)))))
 
                 if isinstance(user, bpy.types.Node) and group_tree(user).is_none():
                     sockets = (socket for socket in (*user.inputs, *user.outputs) if isinstance(socket, bpy.types.NodeSocketColor))
@@ -171,15 +171,14 @@ def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config
     """
 
     def walked(cpu: PyOpenColorIO.CPUProcessor, value: object, annotation: object = None) -> Outcome[object]:
-        def member(part: Part) -> Outcome[tuple[str, object]]:
+        def member(part: Part) -> Outcome[object]:
             colored = isinstance(part.value, ColorRamp) or (part.socket is not None and part.socket.base is bpy.types.NodeSocketColor)
-            found: Outcome[object] = Ok(part.value) if keeps_numbers(part) else recolor(cpu, part.value) if colored else walked(cpu, part.value, part.annotation)
-            return found.map(lambda turned: (part.name, turned))
+            return Ok(part.value) if keeps_numbers(part) else recolor(cpu, part.value) if colored else walked(cpu, part.value, part.annotation)
 
-        rows = accumulated(map(member, parts(value, annotation))).map(dict[str, object])
+        rows = keyed((part.name, member(part)) for part in parts(value, annotation))
         match value:
             case Mapping() as held:
-                return accumulated(walked(cpu, inner).map(lambda turned, key=key: (key, turned)) for key, inner in held.items()).map(dict[object, object])
+                return keyed((key, walked(cpu, inner)) for key, inner in held.items())
             case msgspec.Struct() as record:
                 return rows.map(lambda changes: msgspec.structs.replace(record, **changes))
             case tuple(members):

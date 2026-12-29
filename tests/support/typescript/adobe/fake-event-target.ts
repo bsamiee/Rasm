@@ -1,5 +1,5 @@
 import { getEventListeners } from 'node:events';
-import { Effect, Number, Option } from 'effect';
+import { Effect, Number, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ class FakeEventTarget extends EventTarget {
     }
 
     override addEventListener(...registration: Parameters<EventTarget['addEventListener']>) {
-        const subscription = Option.getOrThrowWith(Option.fromNullishOr(this.#events.get(registration[0])), () => new Error(`${registration[0]} is not stated on this event target`));
+        const subscription = UndefinedOr.getOrThrowWith(this.#events.get(registration[0]), () => new Error(`${registration[0]} is not stated on this event target`));
         super.addEventListener(...registration);
         subscription.resolve();
     }

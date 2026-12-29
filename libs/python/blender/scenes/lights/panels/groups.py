@@ -32,7 +32,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
-from rasm.lights.emitters import effective_worlds, emitting, light_group, Lobe, objects_in
+from rasm.lights.emitters import effective_worlds, emitters, light_group, Lobe
 from rasm.lights.panels.lists import active_item, select_only
 from rasm.records.faults import accumulated, combined, completed, converted_value, Outcome, present
 from rasm.records.fields import Name
@@ -116,15 +116,10 @@ class LightGroups(msgspec.Struct, frozen=True, kw_only=True):
 # --- [LOOKUPS]
 
 
-def selected_lights(view_layer: bpy.types.ViewLayer, addon: Addon) -> dict[bpy.types.Object, dict[bpy.types.Object, int | None]]:
-    """Returns the selected lights, each with its split children by the slot of their lobe."""
+def selected_lights(view_layer: bpy.types.ViewLayer, addon: Addon, /, *, split: bool = False) -> dict[bpy.types.Object, dict[bpy.types.Object, int | None]]:
+    """Returns selected lights with their children and lobe slots, optionally restricting selection to split lights."""
     children = grouped((tag.source, (item, tag.slot)) for item, tag in LightGroups.children.blocks(addon.manifest.id))
-    return {item: dict(children.get(item, ())) for item in view_layer.objects.selected if isinstance(item.data, bpy.types.Light)}
-
-
-def selected_splits(view_layer: bpy.types.ViewLayer, addon: Addon) -> dict[bpy.types.Object, tuple[bpy.types.Object, ...]]:
-    """Returns the selected lights that are split, each with its children."""
-    return {master: tuple(children) for master, children in selected_lights(view_layer, addon).items() if children}
+    return {item: dict(children.get(item, ())) for item in view_layer.objects.selected if isinstance(item.data, bpy.types.Light) and (not split or item in children)}
 
 
 # --- [COMMANDS]
@@ -139,7 +134,7 @@ def light_groups_assign(call: Call[Assignment]) -> Outcome[OperatorResult]:
 
     def assign(name: Name, scope: tuple[bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object, ...]) -> Outcome[OperatorResult]:
         worlds = dict.fromkeys(item for owner in scope if isinstance(owner, bpy.types.Scene | bpy.types.ViewLayer) for item in effective_worlds(owner))
-        rules = chain(((lights if isinstance(item.data, bpy.types.Light) else emissive, item) for item in objects_in(scope) if emitting(item)), ((world, item) for item in worlds))
+        rules = chain(((lights if isinstance(item.data, bpy.types.Light) else emissive, item) for item in emitters(*scope)), ((world, item) for item in worlds))
         changes = accumulated(
             write(holder, {"lightgroup": group}).map(lambda prior, group=group: (group,) if prior else ()) for rule, holder in rules for group in rule.name_for(holder, name).to_list()
         )
@@ -219,7 +214,7 @@ def light_split_toggle(call: Call) -> Outcome[OperatorResult]:
     return context_member(call.context, bpy.types.ViewLayer).bind(
         lambda layer: (
             accumulated(ObjectState(hidden=not item.hide_get(view_layer=layer)).apply(item, (layer,)) for master, children in held.items() for item in (master, *children)).map(lambda _: Finished())
-            if (held := selected_splits(layer, call.addon))
+            if (held := selected_lights(layer, call.addon, split=True))
             else Ok(Cancelled(reason="No split light selected"))
         )
     )
@@ -230,7 +225,7 @@ def light_unsplit(call: Call) -> Outcome[OperatorResult]:
     """Removes split children and renders selected lights again."""
 
     def removed(view_layer: bpy.types.ViewLayer) -> Outcome[OperatorResult]:
-        addon, held = call.addon, selected_splits(view_layer, call.addon)
+        addon, held = call.addon, selected_lights(view_layer, call.addon, split=True)
         recovery = RevertibleEdit.of(addon.manifest.id, LightGroups.children.key)
         with ExitStack() as rollback:
             changes = completed(recovery.revert(item, scope=rollback, report=addon.log.faults) for item in held).bind(lambda _: remove_ids(tuple(chain.from_iterable(held.values()))))

@@ -1,6 +1,5 @@
 """Declare menus, pie menus and editor headers, and add items to Blender's own."""
 
-from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, ExitStack
 from functools import partial
@@ -25,6 +24,7 @@ from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, rna_definition
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
+from rasm.records.iterables import grouped
 from rasm.records.names import label
 
 if TYPE_CHECKING:
@@ -78,11 +78,16 @@ class Menu(PopupClass, frozen=True, kw_only=True):
         cls, entries: Iterable[tuple[Identifier, Content]], /, *, key: Identifier, description: str, title: str | None = None, condition: Condition | None = None, search: bool = False
     ) -> Self:
         """Returns a menu with a submenu per group in the order groups appear, or the items themselves where one group holds all."""
-        groups: defaultdict[Identifier, list[Content]] = defaultdict(list)
-        for group, item in entries:
-            groups[group].append(item)
-        submenus = tuple(cls(key=f"{key}_{group}", title=label(group), description=f"{label(group)}: {description}", items=tuple(items), condition=condition) for group, items in groups.items())
-        flat = submenus[0].items if len(submenus) == 1 else tuple(map(Button, submenus))
+        groups = grouped(entries)
+        flat = (
+            next(iter(groups.values()))
+            if len(groups) == 1
+            else tuple(
+                Button(cls(key=f"{key}_{group}", title=caption, description=f"{caption}: {description}", items=items, condition=condition))
+                for group, items in groups.items()
+                for caption in (label(group),)
+            )
+        )
         return cls(key=key, title=title, description=description, items=flat, condition=condition, search=search)
 
     @property
@@ -91,18 +96,15 @@ class Menu(PopupClass, frozen=True, kw_only=True):
         """Opens as a pie where the items stand around the pointer."""
         return PopupTarget(bpy.types.Menu, self.key, pie=isinstance(self.items, Pie))
 
-    @property
-    def _content(self) -> tuple[Content, ...]:
-        return (Layout(*self.items.slots, sublayout=lambda layout: layout.menu_pie()),) if isinstance(self.items, Pie) else self.items
-
     @override
     def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires what the items reach, then the menu class."""
-        return (*declared_by(self._content), Interface(lambda: Ok((self._class(addon),))))
+        items = (Layout(*self.items.slots, sublayout=lambda layout: layout.menu_pie()),) if isinstance(self.items, Pie) else self.items
+        return (*declared_by(items), Interface(lambda: Ok((self._class(addon, items),))))
 
-    def _class(self, addon: Addon, /) -> type[bpy.types.Menu]:
+    def _class(self, addon: Addon, items: tuple[Content, ...], /) -> type[bpy.types.Menu]:
         name, title = self.target.idname(addon), label(self.key) if self.title is None else self.title
-        draw = drawing(addon, self._content, order=self.order)
+        draw = drawing(addon, items, order=self.order)
         find = Button(OperatorCall(bpy.ops.wm.search_single_menu, {"menu_idname": name}), text="Search...", icon="VIEWZOOM")
 
         def searched(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:

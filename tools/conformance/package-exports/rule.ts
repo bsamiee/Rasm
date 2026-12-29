@@ -1,10 +1,11 @@
 import { createConformanceRule } from '@nx/conformance';
-import { getOutputsForTargetAndConfiguration, joinPathFragments, parseJson } from '@nx/devkit';
-import { Array, Match, Option, Predicate, Record, Result } from 'effect';
+import { getOutputsForTargetAndConfiguration, joinPathFragments, readJson } from '@nx/devkit';
+import { Array, Match, Option, Predicate, Record } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const readManifest = Option.liftThrowable(readJson<object>);
 const collectTargets = (value: unknown): readonly string[] =>
     Match.value(value).pipe(
         Match.when(Predicate.isObjectOrArray, (entries) => Object.values(entries).flatMap(collectTargets)),
@@ -28,12 +29,8 @@ const rule = createConformanceRule({
                         data: { root, targets = {} },
                     } = node;
                     const file = joinPathFragments(root, 'package.json');
-                    const exports = Option.fromNullishOr(tree.isFile(file) ? tree.read(file, 'utf-8') : null).pipe(
-                        Option.flatMap((text) => Result.getSuccess(Result.try((): unknown => parseJson(text)))),
-                        Option.filter(Predicate.hasProperty('exports')),
-                        Option.map((manifest) => collectTargets(manifest.exports)),
-                        Option.getOrElse(Array.empty<string>),
-                    );
+                    const manifest = tree.isFile(file) ? readManifest(tree, file) : Option.none();
+                    const exports = Option.toArray(Option.filter(manifest, Predicate.hasProperty('exports'))).flatMap((entry) => collectTargets(entry.exports));
                     const missing = Array.dedupe(exports.map((target) => joinPathFragments(root, target))).filter((target) => {
                         const [prefix = '', suffix] = target.split('*');
                         const hasMatch = (path: string): boolean => (tree.isFile(path) ? path.startsWith(prefix) && path.endsWith(suffix ?? '') : tree.children(path).some((child) => child !== 'node_modules' && hasMatch(joinPathFragments(path, child))));

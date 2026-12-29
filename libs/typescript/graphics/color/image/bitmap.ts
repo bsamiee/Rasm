@@ -55,13 +55,16 @@ class Bitmap extends Schema.Class<Bitmap, { readonly brand: unique symbol }>('Bi
 ) {
     static readonly Channels = Channels;
 
+    static readonly is = Schema.is(Bitmap);
+
     static readonly fromImageData = ({ width, height, data, colorSpace = spaces.sRGB.cssId }: { readonly width: number; readonly height: number; readonly data: Uint8ClampedArray | Float16Array; readonly colorSpace?: string }): Result.Result<Bitmap, ColorError> =>
         Result.fromNullishOr(ColorSpace.findFormat({ id: colorSpace, type: 'function' })?.space, ColorError.from({ _tag: 'Parse' }, colorSpace)).pipe(Result.flatMap((space) => Result.try({ try: () => Bitmap.make({ width, height, space, data }), catch: ColorError.from({ _tag: 'Codec' }, 'ImageData') })));
 
     static readonly maxSample = (data: Bitmap['data']): number => SAMPLES[data[Symbol.toStringTag]].scale;
 
-    toPlain(): readonly PlainColorObject[] {
-        return Array.makeBy(this.width * this.height, pixelReader(this));
+    toPlain(pixels?: readonly number[]): readonly PlainColorObject[] {
+        const read = pixelReader(this);
+        return pixels === undefined ? Array.makeBy(this.width * this.height, read) : pixels.map(read);
     }
 
     toImageData(colorSpace: keyof typeof CANVAS = PRIMARIES.every(([red, green, blue]) => CANVAS.srgb.inGamut(this.space.to(CANVAS.srgb, [red, green, blue]))) ? 'srgb' : 'display-p3') {
@@ -82,14 +85,16 @@ class Bitmap extends Schema.Class<Bitmap, { readonly brand: unique symbol }>('Bi
         const read = pixelReader(this);
         const store = storeAt(scale);
         const alphaFactor = alphaFactorBetween(STRAIGHT, channels);
-        new Uint8Array(width * height).forEach((_, pixel) => {
-            const { coords, alpha } = change(read(pixel));
-            const opacity = alpha ?? 0;
-            const factor = alphaFactor(opacity);
-            slots.forEach((slot, offset) => {
-                data[pixel * slots.length + offset] = store(slot === Rgb.literals.length ? opacity : (coords[slot] ?? 0) * factor);
+        data.keys()
+            .take(width * height)
+            .forEach((pixel) => {
+                const { coords, alpha } = change(read(pixel));
+                const opacity = alpha ?? 0;
+                const factor = alphaFactor(opacity);
+                slots.forEach((slot, offset) => {
+                    data[pixel * slots.length + offset] = store(slot === Rgb.literals.length ? opacity : (coords[slot] ?? 0) * factor);
+                });
             });
-        });
         return Bitmap.make({ ...this, space, data });
     }
 
@@ -98,13 +103,13 @@ class Bitmap extends Schema.Class<Bitmap, { readonly brand: unique symbol }>('Bi
         const target = mapping.gamut === undefined ? (mapping.space ?? space) : Color.gamuts[mapping.gamut].space;
         const toTarget = converter(this.space, target);
         const toOutput = converter(target, space);
-        const isWithin = gamutTest(target, step / 2);
+        const tolerance = { epsilon: step / 2 };
         const mapGamut = Color.gamutMapping(mapping, target);
         return this.space === space && target === space && scale > 1
             ? this
             : this.map(space, (plain) => {
                   const coords = toTarget(plain.coords);
-                  return { space, coords: toOutput(isWithin(coords) ? coords : mapGamut(plain).coords), alpha: plain.alpha };
+                  return { space, coords: toOutput(target.inGamut(coords, tolerance) ? coords : mapGamut(plain).coords), alpha: plain.alpha };
               });
     }
 
@@ -183,11 +188,6 @@ const converter = (from: ColorSpace, into: ColorSpace) =>
             };
         },
     });
-
-const gamutTest = (space: ColorSpace, epsilon: number) => {
-    const bounds = Record.values(space.coords).map(({ range = [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY] }) => range);
-    return (coords: Coords) => (space.gamutSpace === space ? bounds.every(([low, high], axis) => (coords[axis] ?? low) >= low - epsilon && (coords[axis] ?? high) <= high + epsilon) : space.inGamut(coords, { epsilon }));
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

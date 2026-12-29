@@ -34,7 +34,7 @@ from rasm.nodes.settings.curves import ColorRamp, ColorStop, CurvePoints
 from rasm.nodes.settings.images import GeneratedImageSettings
 from rasm.nodes.trees.editing import new_group, new_node
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import endpoints
+from rasm.nodes.trees.links import endpoints, interface_sockets
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.hashes import content_hash
 from rasm.testing.outcomes import settled
@@ -55,7 +55,7 @@ class _Blend(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _inputs_of(tree: bpy.types.NodeTree) -> dict[str, str]:
-    return {item.name: item.identifier for item in tree.interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket) and item.in_out == "INPUT"}
+    return {item.name: item.identifier for item in interface_sockets(tree)}
 
 
 def _joined(tree: bpy.types.NodeTree, source: bpy.types.Node, outlet: str | int, target: bpy.types.Node, inlet: str | int) -> None:
@@ -88,27 +88,11 @@ def _vertices(item: bpy.types.Object) -> set[tuple[float, ...]]:
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
-def _translate_group(inputs: tuple[Socket, ...], offset: str) -> NodeGroup:
-    source = Socket(key="source", name="Geometry", kind=bpy.types.NodeSocketGeometry)
-    result = Socket(key="result", name="Geometry", kind=bpy.types.NodeSocketGeometry)
-    return NodeGroup(
-        key="translate_mesh",
-        name="Translate mesh",
-        interface=Interface(inputs=(source, *inputs), outputs=(result,)),
-        graph=Graph(
-            kind=bpy.types.GeometryNodeTree,
-            nodes={
-                INPUTS: Node(kind=bpy.types.NodeGroupInput),
-                "offset": Node(kind=bpy.types.GeometryNodeTransform),
-                "output": Node(kind=bpy.types.NodeGroupOutput, members={"is_active_output": True}),
-            },
-            links=(
-                Link(source=End(node=INPUTS, socket=source.key), target=End(node="offset", socket="Geometry")),
-                Link(source=End(node=INPUTS, socket=offset), target=End(node="offset", socket="Translation")),
-                Link(source=End(node="offset", socket="Geometry"), target=End(node="output", socket=result.key)),
-            ),
-        ),
-    )
+def _translate_group(offset: Socket, *others: Socket) -> NodeGroup:
+    source, result = (Socket(key=side, name="Geometry", kind=bpy.types.NodeSocketGeometry) for side in ("source", "result"))
+    interface = Interface(inputs=(source, offset, *others), outputs=(result,))
+    moved = Expr.of(bpy.types.GeometryNodeTransform, inputs={"Geometry": group_input(source), "Translation": group_input(offset)}, socket="Geometry").keyed("offset")
+    return settled(NodeGroup.of("translate_mesh", interface, {result.key: moved}, bpy.types.GeometryNodeTree))
 
 
 def _moving(key: str, offset: Input) -> NodeGroup:
@@ -141,7 +125,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(a
     """Preserve modifier bindings and artist nodes while changing evaluated vertices."""
     original = Socket(key="first", kind=bpy.types.NodeSocketVector, default_value=(1.0, 2.0, 3.0))
     alternate = Socket(key="second", kind=bpy.types.NodeSocketVector, default_value=(9.0, 8.0, 7.0))
-    tree = settled(_translate_group((original, alternate), original.key).install(addon.manifest.id))
+    tree = settled(_translate_group(original, alternate).install(addon.manifest.id))
 
     bystander = tree.nodes.new(bpy.types.NodeFrame.__name__)
     bystander.label = "User's node"
@@ -153,7 +137,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(a
 
     assert _vertices(moving) == {(4, -2, 8), (6, -2, 8), (4, 2, 8)}
 
-    assert settled(_translate_group((alternate, original), alternate.key).install(addon.manifest.id)) == tree
+    assert settled(_translate_group(alternate, original).install(addon.manifest.id)) == tree
     reconciled_inputs = _inputs_of(tree)
     assert list(reconciled_inputs) == ["Geometry", "Second", "First"]
     assert reconciled_inputs == initial_inputs

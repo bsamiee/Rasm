@@ -55,13 +55,11 @@ def smoke_volume(look: SmokeLook, fuel: FluidFuel | None, /, *, dyed: bool, dens
         smoke = shader_attribute(GRIDS["smoke"]) * (density * scale)
         tint = shader_attribute(GRIDS["color"], bpy.types.NodeSocketVector) if dyed else combine_xyz(*_lanes(medium, "tint").tolist())
         extinction = vector_math("SCALE", _vector(taken), smoke)
-        if read("dyeing") > 0.0:
-            stained = vector_math("MULTIPLY", extinction, _absorbing(tint))
-            scattering = vector_math("MULTIPLY", stained, _vector(albedo))
-            absorption = vector_math("SUBTRACT", stained, scattering)
-        else:
-            scattering = vector_math("MULTIPLY", extinction, vector_math("MULTIPLY", tint, _vector(albedo)))
-            absorption = vector_math("SUBTRACT", extinction, scattering)
+        dye = read("dyeing") > 0.0
+        total = vector_math("MULTIPLY", extinction, _absorbing(tint)) if dye else extinction
+        reflected = _vector(albedo) if dye else vector_math("MULTIPLY", tint, _vector(albedo))
+        scattering = vector_math("MULTIPLY", total, reflected)
+        absorption = vector_math("SUBTRACT", total, scattering)
         inputs = (("Absorption Coefficients", absorption), ("Scatter Coefficients", scattering), ("Anisotropy", asymmetry))
         shown = (
             Ok(())

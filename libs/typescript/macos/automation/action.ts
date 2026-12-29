@@ -62,8 +62,9 @@ const pointerInput = <Position extends Schema.Top>(position: Position) =>
 
 // --- [STEPS]
 
-const RouteKind = Schema.Literals(['source', 'accessibility', 'window', 'focused']);
-const from = Schema.optionalKey(RouteKind.pick(['accessibility', 'window', 'focused']));
+const Route = Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, accessibility: {}, ...Struct.Record(['window', 'focused'], { number: InterfaceElement.WindowNumber }) });
+const RouteKind = Schema.Literals(Struct.keys(Route.cases));
+const from = Schema.optionalKey(Schema.Literals(Struct.keys(Struct.omit(Route.cases, ['source']))));
 const copiedFields = { text: { value: Schema.String }, styled: { value: Schema.String, html: Schema.String }, files: { urls: Schema.NonEmptyArray(Schema.URL) }, image: { data: Schema.Uint8Array } };
 const Copied = Schema.TaggedUnion(copiedFields);
 const keyFields = { key: Schema.optionalKey(Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(InterfaceQuery.Target), ...pacing, from };
@@ -84,19 +85,17 @@ const Step = Schema.Union([
 
 // --- [OUTCOMES]
 
-const Route = Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, accessibility: {}, ...Struct.Record(['window', 'focused'], { number: InterfaceElement.WindowNumber }) });
 const StepOutcome = Schema.Struct({
     proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged', 'skipped']).annotate({
         description: 'Accepted records action acknowledgement. Delivered records process receipt. Posted records the send. Change and value report observed results. Unanswered means the expected result could not be established.',
     }),
     frame: Schema.optionalKey(InterfaceElement.Frame),
     route: Schema.optionalKey(Route),
-    inputDelivery: Schema.optionalKey(Schema.Struct({
-        posted: Schema.Natural,
-        processReceipt: Schema.Boolean,
-        receivedEvent: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))).annotate({ description: 'Highest observed event number in the input sequence, starting at one.' }),
-        uncertain: Schema.Boolean,
-    }).annotate({ description: 'Posted event count, receipt of the final event and remaining uncertainty, independent of the observed result.' })),
+    inputDelivery: Schema.optionalKey(
+        Schema.Struct({ posted: Schema.Natural, processReceipt: Schema.Boolean, receivedEvent: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))).annotate({ description: 'Highest observed event number in the input sequence, starting at one.' }), uncertain: Schema.Boolean }).annotate({
+            description: 'Posted event count, receipt of the final event and remaining uncertainty, independent of the observed result.',
+        }),
+    ),
     tried: omitDefault(Schema.Array(Schema.Struct({ route: RouteKind, failure: AutomationError.Json })), []),
     observationFailure: Schema.optionalKey(AutomationError.Json),
     activation: Schema.optionalKey(Instance.ActivationState),

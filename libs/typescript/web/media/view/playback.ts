@@ -1,4 +1,4 @@
-import { Cause, Effect, MutableRef, Option, Queue, Schema, Stream, Struct } from 'effect';
+import { Cause, Effect, MutableRef, Queue, Schema, Stream, Struct } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { WebMediaError } from '#/errors';
 
@@ -8,13 +8,9 @@ const Event = UiSchema.TaggedEnum({ Played: {}, Paused: { time: Schema.Finite },
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const reports: Readonly<Record<'ended' | 'pause' | 'play' | 'timeupdate' | 'volumechange', (player: HTMLMediaElement) => typeof Event.Type>> = {
-    ended: () => Event.Ended(),
-    pause: ({ currentTime }) => Event.Paused({ time: currentTime }),
-    play: () => Event.Played(),
-    timeupdate: ({ currentTime }) => Event.Progressed({ time: currentTime }),
-    volumechange: ({ volume, muted }) => Event.ChangedVolume({ volume, muted }),
-};
+const reports = { ended: () => Event.Ended(), pause: ({ currentTime }) => Event.Paused({ time: currentTime }), play: () => Event.Played(), timeupdate: ({ currentTime }) => Event.Progressed({ time: currentTime }), volumechange: ({ volume, muted }) => Event.ChangedVolume({ volume, muted }) } satisfies Partial<
+    Record<keyof HTMLMediaElementEventMap, (player: HTMLMediaElement) => typeof Event.Type>
+>;
 
 const restedBy = new WeakMap<EventTarget, HTMLMediaElement>();
 
@@ -24,20 +20,13 @@ const stream = (node: HTMLMediaElement) =>
     Stream.callback<typeof Event.Type>((queue) =>
         Effect.map(Effect.abortSignal, (signal) => {
             const isStartHeard = MutableRef.make(!node.paused);
-            (['play', 'pause'] as const).forEach((type) => {
-                node.addEventListener(
-                    type,
-                    () => {
-                        MutableRef.set(isStartHeard, type === 'play');
-                    },
-                    { signal },
-                );
-            });
             Struct.keys(reports).forEach((type) => {
                 node.addEventListener(
                     type,
                     () => {
-                        Queue.offerUnsafe(queue, reports[type](node));
+                        const event = reports[type](node);
+                        Event.matchOrElse(event, { Played: () => MutableRef.set(isStartHeard, true), Paused: () => MutableRef.set(isStartHeard, false) }, () => undefined);
+                        Queue.offerUnsafe(queue, event);
                     },
                     { signal },
                 );
@@ -61,8 +50,11 @@ const stream = (node: HTMLMediaElement) =>
     );
 
 const controlPlayer = (player: string, run: (node: HTMLMediaElement) => Effect.Effect<unknown, WebMediaError>) =>
-    Effect.suspend(() => Effect.fromOption(Option.liftPredicate(document.getElementById(player), (node) => node instanceof HTMLMediaElement))).pipe(
-        Effect.mapError(WebMediaError.from({ _tag: 'Unavailable' }, player)),
+    Effect.sync(() => document.getElementById(player)).pipe(
+        Effect.filterOrFail(
+            (node) => node instanceof HTMLMediaElement,
+            () => WebMediaError.of({ _tag: 'Unavailable' }, player),
+        ),
         Effect.flatMap(run),
         Effect.as(true),
         Effect.catch((error) => error.pipe(Cause.fail, Effect.logInfo, Effect.as(false))),

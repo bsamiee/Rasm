@@ -162,7 +162,7 @@ class TextLayout extends Schema.Class<TextLayout, { readonly brand: unique symbo
     }
 
     get hasText(): boolean {
-        return String.isNonEmpty(this.text.trim());
+        return String.hasNonWhitespace(this.text);
     }
 
     get words(): readonly (typeof Word.Type)[] {

@@ -4,9 +4,8 @@ import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { countLayouts } from '@rasm/testing/web/count-layouts';
 import { MotionScheme } from '@rasm/web-motion/scheme';
-import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
-import { Array, Effect, Record } from 'effect';
+import { Array, Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import type { Case } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
@@ -41,7 +40,7 @@ const cases: readonly { readonly move: string; readonly state: Case.Case<Case.An
 it.effect.each(cases)(
     'lays out no frame of $move',
     Effect.fnUntraced(function* ({ state, press }) {
-        yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('10 minutes', [0.4, 0, 0.6, 1])) }).toCss() });
+        yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
         const container = yield* attachElement('main');
         yield* BrowserCase.mount(state, container);
         const moves = animationsOf(container);

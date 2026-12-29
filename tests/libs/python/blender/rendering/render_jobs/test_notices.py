@@ -17,7 +17,7 @@ import pytest
 
 from rasm.records.faults import Outcome, Reason
 from rasm.render_jobs.queues.jobs import RenderQueue
-from rasm.render_jobs.queues.notices import Cancelled, Completed, due_notice, Estimated, Failed, Listener, Notice, publish, Started, Test
+from rasm.render_jobs.queues.notices import Listener, Notice
 from rasm.render_jobs.queues.progress import Progress, Rendered
 from rasm.testing.hosting import Answer, Hosted, Received
 from rasm.testing.outcomes import refused, settled
@@ -72,24 +72,24 @@ def test_listener_refuses_nonpositive_durations(timeout: timedelta, deadline: ti
 @pytest.mark.parametrize(
     "notice, title, message, priority, tags",
     [
-        (Started(jobs=3, frames=48), "Render Started", "48 frames in 3 jobs", 3, ["racehorse"]),
+        (Notice.started(jobs=3, frames=48), "Render Started", "48 frames in 3 jobs", 3, ["racehorse"]),
         (
-            Estimated(left=timedelta(minutes=5, seconds=12, microseconds=900_000), finish=datetime(2026, 6, 15, 14, 37, 45, tzinfo=UTC)),
+            Notice.estimated(left=timedelta(minutes=5, seconds=12, microseconds=900_000), finish=datetime(2026, 6, 15, 14, 37, 45, tzinfo=UTC)),
             "Render Estimated",
             "0:05:12 left, done at 14:37",
             3,
             ["hourglass"],
         ),
-        (Completed(frames=48, elapsed=timedelta(minutes=2, seconds=3, microseconds=400_000)), "Render Completed", "48 frames, 0:02:03 of rendering", 3, ["white_check_mark"]),
-        (Cancelled(frames=19), "Render Cancelled", "Stopped after 19 frames", 4, ["warning"]),
-        (Failed(job="Scene 7-31", reason="exit 139"), "Render Failed", "Scene 7-31 · exit 139", 5, ["x"]),
-        (Test(), "Render Test", "Render queue notifications configured", 3, []),
+        (Notice.completed(frames=48, elapsed=timedelta(minutes=2, seconds=3, microseconds=400_000)), "Render Completed", "48 frames, 0:02:03 of rendering", 3, ["white_check_mark"]),
+        (Notice.cancelled(frames=19), "Render Cancelled", "Stopped after 19 frames", 4, ["warning"]),
+        (Notice.failed(job="Scene 7-31", reason="exit 139"), "Render Failed", "Scene 7-31 · exit 139", 5, ["x"]),
+        (Notice.test(), "Render Test", "Render queue notifications configured", 3, []),
     ],
 )
 def test_every_notice_variant_posts_its_ntfy_json_publish(hosted: Hosted, notice: Notice, title: str, message: str, priority: int, tags: list[str]) -> None:
     """Every notice variant posts one JSON object to `/` with its expected title, message, priority, and tags."""
     url, received = hosted(lambda _: Answer(headers={"content-type": "application/json"}, body=b'{"id":"a1","event":"message"}'))
-    assert publish(Listener(url=url, topic="studio"), notice) == Ok(None)
+    assert Listener(url=url, topic="studio").publish(notice) == Ok(None)
     (request,) = received
     assert (request.method, request.path, request.headers["content-type"]) == ("POST", "/", "application/json")
     assert msgspec.json.decode(request.body, type=dict[str, str | int | list[str]]) == {"topic": "studio", "title": title, "message": message, "priority": priority, "tags": tags}
@@ -99,23 +99,23 @@ def test_estimated_notice_formats_local_finish_clock_time(make_queue: Callable[[
     """The first forecast over every job appends its local HH:MM clock time."""
     queue, waiting, now = make_queue(), Progress(), datetime(2026, 6, 15, 14, 36, 15, tzinfo=UTC)
     measured = Progress(finished={queue.keys[0]: (Rendered(frame=1, tile=None, elapsed=timedelta(seconds=45, microseconds=250_000), machine="A"),)})
-    (notice,) = due_notice(queue, waiting, measured, now).to_list()
+    (notice,) = Notice.due(queue, waiting, measured, now).to_list()
     finish = now + timedelta(minutes=1, seconds=30, microseconds=500_000)
     assert notice.message == f"0:01:30 left, done at {finish.astimezone():%H:%M}"
 
 
-@pytest.mark.parametrize("kind", [Completed, Estimated])
+@pytest.mark.parametrize("finish", [None, datetime(2026, 6, 15, tzinfo=UTC)])
 @given(elapsed=strategies.timedeltas(min_value=timedelta(), max_value=timedelta(days=3)))
 @example(elapsed=timedelta(seconds=59, microseconds=999_999))
 @example(elapsed=timedelta(days=1, microseconds=1))
-def test_a_duration_is_stated_in_the_whole_seconds_already_passed(kind: type[Completed] | type[Estimated], elapsed: timedelta) -> None:
+def test_a_duration_is_stated_in_the_whole_seconds_already_passed(finish: datetime | None, elapsed: timedelta) -> None:
     """Elapsed and remaining time read as a whole-second duration at most the one held and less than a second under it."""
-    message = Completed(frames=48, elapsed=elapsed).message if kind is Completed else Estimated(left=elapsed, finish=datetime(2026, 6, 15, tzinfo=UTC)).message
-    stated = re.search(r"(?:(\d+) days?, )?(\d+):(\d{2}):(\d{2})(\.\d+)?", message)
-    assert stated is not None, message
+    text = (Notice.completed(frames=48, elapsed=elapsed) if finish is None else Notice.estimated(left=elapsed, finish=finish)).message
+    stated = re.search(r"(?:(\d+) days?, )?(\d+):(\d{2}):(\d{2})(\.\d+)?", text)
+    assert stated is not None, text
     days, hours, minutes, seconds, fraction = stated.groups()
     rendered = timedelta(days=int(days or 0), hours=int(hours), minutes=int(minutes), seconds=int(seconds))
-    assert (fraction, rendered <= elapsed < rendered + timedelta(seconds=1)) == (None, True), message
+    assert (fraction, rendered <= elapsed < rendered + timedelta(seconds=1)) == (None, True), text
 
 
 # --- [DELIVERY]
@@ -124,7 +124,7 @@ def test_a_duration_is_stated_in_the_whole_seconds_already_passed(kind: type[Com
 def test_a_listener_without_a_topic_sends_no_request(hosted: Hosted) -> None:
     """A listener holding no topic succeeds and its server receives nothing."""
     url, received = hosted(lambda _: Answer())
-    assert publish(Listener(url=url), Test()) == Ok(None)
+    assert Listener(url=url).publish(Notice.test()) == Ok(None)
     assert received == []
 
 
@@ -140,7 +140,7 @@ def test_a_listener_without_a_topic_sends_no_request(hosted: Hosted) -> None:
 def test_refusals_without_a_permitted_retry_return_the_first_response(server: Server, status: int, header: dict[str, str], deadline: float) -> None:
     """Non-retryable status, a delay exceeding deadline, or invalid/missing Retry-After with too little time sends once."""
     url, received = server(iter([Answer(status=status, headers=header)]))
-    assert _status_fault(publish(Listener(url=url, topic="studio", deadline=timedelta(seconds=deadline)), Test())) == status
+    assert _status_fault(Listener(url=url, topic="studio", deadline=timedelta(seconds=deadline)).publish(Notice.test())) == status
     assert len(received) == 1
 
 
@@ -148,7 +148,7 @@ def test_refusals_without_a_permitted_retry_return_the_first_response(server: Se
 def test_busy_server_retries_immediately_with_identical_payload(server: Server, status: int, retry_after: str) -> None:
     """Zero Retry-After and a past date in each RFC 9110 format on a busy server retry the same request immediately."""
     url, received = server(iter([Answer(status=status, headers={"retry-after": retry_after})]))
-    assert publish(Listener(url=url, topic="studio", deadline=timedelta(milliseconds=500)), Test()) == Ok(None)
+    assert Listener(url=url, topic="studio", deadline=timedelta(milliseconds=500)).publish(Notice.test()) == Ok(None)
     first, second = received
     assert (first.method, first.path, first.body) == (second.method, second.path, second.body)
 
@@ -157,7 +157,7 @@ def test_a_server_that_stays_busy_receives_six_attempts(server: Server) -> None:
     """Persistent 503 responses exhaust all six attempts and return the final response as a fault."""
     headers = {"retry-after": "0"}
     url, received = server(iter([Answer(status=503, headers=headers)] * 5 + [Answer(status=429, headers=headers)]))
-    assert _status_fault(publish(Listener(url=url, topic="studio"), Test())) == 429
+    assert _status_fault(Listener(url=url, topic="studio").publish(Notice.test())) == 429
     assert len(received) == 6
 
 
@@ -165,7 +165,7 @@ def test_a_notice_carries_the_current_trace(hosted: Hosted) -> None:
     """A notice posted inside a sampled span sends its trace ID and sampled flag in traceparent."""
     url, received = hosted(lambda _: Answer())
     with TracerProvider(shutdown_on_exit=False).get_tracer("suite").start_as_current_span("render") as span:
-        settled(publish(Listener(url=url, topic="studio"), Test()))
+        settled(Listener(url=url, topic="studio").publish(Notice.test()))
     (request,) = received
     stated = re.fullmatch(rf"00-{span.get_span_context().trace_id:032x}-[0-9a-f]{{16}}-([0-9a-f]{{2}})", request.headers["traceparent"])
     assert stated
@@ -192,7 +192,7 @@ def test_a_gated_stalled_server_produces_a_read_timeout_fault() -> None:
         with ExitStack() as cleanup:
             cleanup.callback(peer.join, timeout=5)
             cleanup.callback(release.set)
-            outcome = publish(Listener(url=f"http://127.0.0.1:{port}", topic="studio", timeout=timedelta(milliseconds=50)), Test())
+            outcome = Listener(url=f"http://127.0.0.1:{port}", topic="studio", timeout=timedelta(milliseconds=50)).publish(Notice.test())
             assert len(refused(outcome, Reason.FAILED, cause=httpx2.ReadTimeout)) == 1
             assert accepted.is_set()
 
@@ -206,7 +206,7 @@ def test_a_notice_publishes_via_an_injected_client_without_sockets() -> None:
         return httpx2.Response(200, json={"id": "mock1", "event": "message"})
 
     with httpx2.Client(transport=httpx2.MockTransport(handler)) as client:
-        assert publish(Listener(url="https://ntfy.example", topic="studio"), Test(), client=client) == Ok(None)
+        assert Listener(url="https://ntfy.example", topic="studio").publish(Notice.test(), client=client) == Ok(None)
     (request,) = seen
     assert (request.method, request.url.path) == ("POST", "/")
     assert msgspec.json.decode(request.content, type=dict[str, str | int | list[str]])["topic"] == "studio"
@@ -218,5 +218,5 @@ def test_a_notice_to_a_closed_port_is_a_connect_fault() -> None:
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         port = unused.getsockname()[1]
-    outcome = publish(Listener(url=f"http://127.0.0.1:{port}", topic="studio", timeout=timedelta(seconds=1)), Test())
+    outcome = Listener(url=f"http://127.0.0.1:{port}", topic="studio", timeout=timedelta(seconds=1)).publish(Notice.test())
     assert len(refused(outcome, Reason.FAILED, cause=httpx2.ConnectError)) == 1

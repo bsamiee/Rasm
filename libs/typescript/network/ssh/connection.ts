@@ -132,7 +132,8 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
             );
         });
 
-    readonly #requireGrant = (channel: Channel, detail: string, ...request: Parameters<Channel['ask']>[0][number]) => Effect.flatMap(channel.ask([request]), ([granted = false]) => (granted ? Effect.void : SshError.of({ _tag: 'Refused', detail }, this.name)));
+    readonly #requireGrant = (channel: Channel, ...request: readonly ['subsystem' | 'exec', string] | readonly ['shell'] | readonly ['pty-req', string, ...Fields]) =>
+        Effect.flatMap(channel.ask([request]), ([granted = false]) => (granted ? Effect.void : SshError.of({ _tag: 'Refused', detail: request[0] === 'subsystem' ? `${request[0]} ${request[1]}` : request[0] }, this.name)));
 
     get #proxy() {
         return this.#withTimeout(this.#connect(MUX.proxy, [], { [REPLY.proxy]: () => Effect.void }));
@@ -215,13 +216,13 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
                 const granted = new Set(names.filter((_, index) => answers[index]));
                 const withheldVariable = Array.findFirst(Record.toEntries(definedVariables), ([name, value]) => !granted.has(name) && !traceVariables.has(name) && (!ChildProcess.isCommand(target) || this.#isKeptOffLine(value)));
                 yield* Option.isSome(withheldVariable) ? SshError.of({ _tag: 'Refused', detail: `env ${withheldVariable.value[0]}` }, this.name) : Effect.void;
-                yield* pty === undefined ? Effect.void : toUnreachable(this.#requireGrant(openedChannel, 'pty-req', 'pty-req', pty.term ?? 'xterm-256color', ...dimensions(pty), pty.modes ?? Uint8Array.of(0)));
+                yield* pty === undefined ? Effect.void : toUnreachable(this.#requireGrant(openedChannel, 'pty-req', pty.term ?? 'xterm-256color', ...dimensions(pty), pty.modes ?? Uint8Array.of(0)));
                 const commandLine = granted.size === names.length ? line : yield* formatLine(granted);
                 yield* dispatch?.open ?? Effect.void;
                 yield* Match.value(target).pipe(
-                    Match.when(Predicate.isUndefined, () => this.#requireGrant(openedChannel, 'shell', 'shell')),
-                    Match.when(ChildProcess.isCommand, () => this.#requireGrant(openedChannel, 'exec', 'exec', commandLine)),
-                    Match.orElse(({ subsystem }) => this.#requireGrant(openedChannel, `subsystem ${subsystem}`, 'subsystem', subsystem)),
+                    Match.when(Predicate.isUndefined, () => this.#requireGrant(openedChannel, 'shell')),
+                    Match.when(ChildProcess.isCommand, () => this.#requireGrant(openedChannel, 'exec', commandLine)),
+                    Match.orElse(({ subsystem }) => this.#requireGrant(openedChannel, 'subsystem', subsystem)),
                 );
                 return openedChannel;
             }),
@@ -298,25 +299,13 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
             );
         });
 
-    readonly sftp = this.#channel('session', [], (channel) => Effect.andThen(this.#requireGrant(channel, 'subsystem sftp', 'subsystem', 'sftp'), Sftp.make(channel, this))).pipe(Effect.withSpan('SshConnection.sftp'));
+    readonly sftp = this.#channel('session', [], (channel) => Effect.andThen(this.#requireGrant(channel, 'subsystem', 'sftp'), Sftp.make(channel, this))).pipe(Effect.withSpan('SshConnection.sftp'));
 
-    readonly upload = Effect.fn('SshConnection.upload')(
-        { self: this },
-        function* (this: SshConnection, localPath: string, remotePath: string, options?: Parameters<typeof transfer>[2]) {
-            const [fs, sftp] = yield* Effect.all([FileSystem.FileSystem, this.sftp]);
-            yield* transfer({ fs, path: localPath, paths: localPaths }, { fs: sftp, path: remotePath }, options);
-        },
-        Effect.scoped,
-    );
+    readonly #locations = Effect.all([FileSystem.FileSystem, this.sftp]).pipe(Effect.map(([fs, sftp]) => ({ local: { fs, paths: localPaths }, remote: { fs: sftp } })));
 
-    readonly download = Effect.fn('SshConnection.download')(
-        { self: this },
-        function* (this: SshConnection, remotePath: string, localPath: string, options?: Parameters<typeof transfer>[2]) {
-            const [fs, sftp] = yield* Effect.all([FileSystem.FileSystem, this.sftp]);
-            yield* transfer({ fs: sftp, path: remotePath }, { fs, path: localPath, paths: localPaths }, options);
-        },
-        Effect.scoped,
-    );
+    readonly upload = Effect.fn('SshConnection.upload')((localPath: string, remotePath: string, options?: Parameters<typeof transfer>[2]) => Effect.flatMap(this.#locations, ({ local, remote }) => transfer({ ...local, path: localPath }, { ...remote, path: remotePath }, options)), Effect.scoped);
+
+    readonly download = Effect.fn('SshConnection.download')((remotePath: string, localPath: string, options?: Parameters<typeof transfer>[2]) => Effect.flatMap(this.#locations, ({ local, remote }) => transfer({ ...remote, path: remotePath }, { ...local, path: localPath }, options)), Effect.scoped);
 
     get layer() {
         return Layer.merge(

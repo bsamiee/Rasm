@@ -46,7 +46,6 @@ from rasm.materials.baking.surfaces import pack_session_images
 from rasm.materials.designs.definitions import LIBRARY, Offered
 from rasm.materials.designs.live import LIVE
 from rasm.materials.designs.materials import active_item, MaterialDesign
-from rasm.materials.designs.trees import DesignTree
 from rasm.materials.slots import assign_material
 from rasm.materials.texture_maps.marks import draw_marks, mark_photograph, MarkChoice, MarkedPhotograph, MARKS, read_photograph_colors
 from rasm.materials.texture_maps.photographs import Photographs
@@ -155,7 +154,7 @@ class OwnMaterial(SearchEntry, frozen=True, eq=False, kw_only=True):
     @classmethod
     def of(cls, library: MaterialLibrary, material: bpy.types.Material, file: LibraryFile | None = None, place: str = "This File", /) -> Self:
         """Reads the words, the design and the preview of a material, the one `keep_material` gave it as wide as its design is shown and any other of unknown size."""
-        data, preview, design = material.asset_data, material.preview, _tree(material).bind(lambda tree: tree.design(library)).to_option().to_optional()
+        data, preview, design = material.asset_data, material.preview, MaterialDesign.tree_of(material).bind(lambda tree: tree.design(library)).to_option().to_optional()
         terms = () if data is None else (*(tag.name for tag in data.tags), data.description, data.catalog_simple_name)
         width = design.width if file is not None and design is not None and preview is not None and preview.is_image_custom else 0.0
         look = None if preview is None else _seen(library, preview, width)
@@ -220,6 +219,14 @@ class MaterialGallery:
         """Matches of a page by their place among all, the page counted from 1 and the last one past the end."""
         first = max(0, min(number - 1, (len(self.found) - 1) // PAGE)) * PAGE
         return tuple(islice(enumerate(self.found), first, first + PAGE))
+
+    def visible(self, context: bpy.types.Context, /) -> Outcome[tuple[tuple[int, Match], ...]]:
+        """The page shown by both the panel and the viewport."""
+        return QUERY.read(self.addon, context).map(lambda query: self.page(query.page))
+
+    def at(self, context: bpy.types.Context, index: int, /) -> Outcome[Match]:
+        """Match under the pointer on the current page."""
+        return self.visible(context).bind(lambda page: present("Library", f"material {index + 1}", page[index][1] if 0 <= index < len(page) else None))
 
     # --- [SEARCH]
 
@@ -313,10 +320,6 @@ def _searched(addon: Addon, library: MaterialLibrary, own: tuple[OwnMaterial, ..
     return addon.log.to_option(MaterialSearch.of(library, own, looks=looks)).map(Ok).default_with(lambda: MaterialSearch.of(library, own))
 
 
-def _tree(material: bpy.types.Material, /) -> Outcome[DesignTree]:
-    return MaterialDesign.of(material).bind(lambda held: held.required)
-
-
 def _surfaces() -> tuple[bpy.types.Material, ...]:
     return tuple(held for held in bpy.data.materials if not held.is_grease_pencil)
 
@@ -388,7 +391,7 @@ def place_material(item: bpy.types.Object, source: Design | bpy.types.Material, 
     match source:
         case Design():
             return MaterialDesign.place(item, source, name=name).map(lambda held: held.material)
-        case material if material != item.active_material and material.users > material.use_fake_user and (tree := _tree(material)).is_ok():
+        case material if material != item.active_material and material.users > material.use_fake_user and (tree := MaterialDesign.tree_of(material)).is_ok():
             return tree.bind(lambda shared: MaterialDesign.place(item, shared, like=material)).map(lambda held: held.material)
         case material:
             with ExitStack() as scope:
@@ -408,7 +411,7 @@ def keep_material(material: bpy.types.Material, folder: Path, metadata: AssetMet
         Share done.
     """
     held, name = IdReference.of(material), bpy.path.clean_name(material.name)
-    design = present(name, "library that forms its design", library).bind(lambda forming: _tree(material).bind(lambda tree: tree.design(forming)))
+    design = present(name, "library that forms its design", library).bind(lambda forming: MaterialDesign.tree_of(material).bind(lambda tree: tree.design(forming)))
     look = yield from portion(continued(design, Look.of), start=0.0, share=0.5)
     picture = combined(design, look).bind(lambda formed, seen: seen.square(formed.width, bpy.app.render_preview_size)).map(_displayed)
 
@@ -431,39 +434,40 @@ def keep_material(material: bpy.types.Material, folder: Path, metadata: AssetMet
 # --- [COMMANDS]
 
 
-def _pressed(call: Call[PictureChoice], /) -> Outcome[Match]:
-    """Finds the match a picture shows."""
-    index, page = call.properties.index, QUERY.read(call.addon, call.context).map(lambda query: GALLERY[call.addon].page(query.page))
-    return page.bind(lambda shown: present("Library", f"material {index + 1}", next((match for _, match in shown[index : index + 1]), None)))
+def recipients(context: bpy.types.Context, match: Match | None, /) -> tuple[bpy.types.Object, ...]:
+    """Give a layer to the active object alone and a full material to the entire selection."""
+    active = context.active_object
+    others = () if match is not None and match.layer is not None else (item for item in context.selected_objects if item != active and hasattr(item.data, "materials"))
+    return () if active is None else (active, *others)
 
 
-@Operator.of(PictureChoice, condition=ACTIVE_OBJECT & Offered(), describe=lambda call: _pressed(call).map(_reason).default_value(""))
+@Operator.of(PictureChoice, condition=ACTIVE_OBJECT & Offered(), describe=lambda call: GALLERY[call.addon].at(call.context, call.properties.index).map(_reason).default_value(""))
 def place_found_material(call: Call[PictureChoice]) -> Outcome[OperatorResult]:
     """Gives the selected objects the material of a picture, or lays a finish or wear over the design the active one wears."""
     context = call.context
 
     def laid(match: Match, place: str, /) -> Outcome[OperatorResult]:
-        tree = MaterialDesign.active(context).bind(lambda design: design.required)
+        tree = MaterialDesign.tree_of(context)
         return combined(tree, match.design()).bind(lambda held, layer: held.edit(match.library, {place: layer})).map(lambda _: Finished())
 
     def given(match: Match, item: bpy.types.Object, /) -> Outcome[OperatorResult]:
-        items = item, *(other for other in context.selected_objects if other != item and hasattr(other.data, "materials"))
+        items = recipients(context, match)
         source = match.entry.load() if isinstance(match.entry, OwnMaterial) else match.design()
         first = source.bind(lambda held: place_material(item, held, name=material_title(match)))
-        LIVE[call.addon].form(items if first.bind(_tree).is_ok() else ())
+        LIVE[call.addon].form(items if first.bind(MaterialDesign.tree_of).is_ok() else ())
         return first.bind(lambda material: Finished.of((first, *(place_material(other, material) for other in items[1:]))))
 
     def pressed(match: Match, /) -> Outcome[OperatorResult]:
         GALLERY[call.addon].given = match
         return active_item(context).bind(partial(given, match)) if match.layer is None else laid(match, match.layer)
 
-    return _pressed(call).bind(pressed)
+    return GALLERY[call.addon].at(context, call.properties.index).bind(pressed)
 
 
 def _chosen(call: Call[KeptMaterial], /) -> Outcome[tuple[bpy.types.Material, Path, AssetMetadata]]:
     """Reads what a person keeps, the library it goes to and what it is found by there."""
     words = frozenset(filter(None, map(str.strip, call.properties.words.split(","))))
-    chosen = combined(MaterialDesign.active(call.context), AssetDestination.chosen(call.properties))
+    chosen = combined(MaterialDesign.of(call.context), AssetDestination.chosen(call.properties))
     return chosen.map(lambda held, place: (held.material, place[0], AssetMetadata(catalog=place[1], tags=words, preferred_import_method="APPEND_REUSE")))
 
 
@@ -489,16 +493,6 @@ def find_by_photograph(call: Call) -> Outcome[OperatorResult]:
     """Finds materials that look like a photograph."""
     asked = QUERY.read(call.addon, call.context).bind(lambda query: write(query, {"photograph": str(call.paths[0]), "show": True}))
     return asked.bind(lambda _: _redrawn()).map(lambda _: Finished())
-
-
-def mark_sought_photograph(photographs: Photographs, call: Call[MarkChoice], /) -> Outcome[OperatorResult]:
-    """Shows the photograph in an Image Editor, to drag four corners onto a rectangle of the surface and a line onto something known. What lies outside does not count, and a picture taken at an angle is seen straight on."""
-    return mark_photograph(call.addon, call.context, *_sought(photographs, call), whole=call.properties.use_whole)
-
-
-def read_sought_colors(photographs: Photographs, call: Call[MarkChoice], /) -> Generator[float, None, Outcome[OperatorResult]]:
-    """Lists the colors of the surface, to turn off those of anything else, as mortar, a car or the sky."""
-    return (yield from read_photograph_colors(call.addon, *_sought(photographs, call)))
 
 
 def _sought(photographs: Photographs, call: Call[MarkChoice], /) -> tuple[Outcome[Path], Callable[[], Outcome[MaterialQuery]]]:
@@ -534,8 +528,9 @@ def material_finder(looks: Path | None, photographs: Photographs, /) -> Layout:
     extensions = photographs.extensions
     finding = Operator.of(invoke=OpenFiles(extensions=extensions), icon="IMAGE_DATA", options=frozenset())(find_by_photograph)
     dropped = FileHandler(key="material_photograph", label="Find a Material", extensions=extensions, importing=finding, drop=frozenset({"PROPERTIES"}))
-    mark = Operator.of(MarkChoice, icon="MESH_PLANE", options=frozenset())(partial(mark_sought_photograph, photographs))
-    colors = Operator.of(MarkChoice, icon="COLOR", options=frozenset())(partial(read_sought_colors, photographs))
+    source = partial(_sought, photographs)
+    mark = Operator.of(MarkChoice, key="mark_sought_photograph", icon="MESH_PLANE", options=frozenset())(partial(mark_photograph, source))
+    colors = Operator.of(MarkChoice, key="read_sought_colors", icon="COLOR", options=frozenset())(partial(read_photograph_colors, source))
     reached = (PREVIEWS, LIBRARY, LIVE, GALLERY, QUERY, place_found_material, dropped, *MARKS, mark, colors)
     return Layout(partial(_drawn, looks, photographs, OperatorCall(mark), OperatorCall(colors)), prerequisites=reached)
 

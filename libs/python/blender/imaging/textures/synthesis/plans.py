@@ -20,13 +20,13 @@ from rasm.rasters.frames import unit_vectors
 from rasm.records.faults import Outcome
 from rasm.records.progress import portion
 from rasm.textures.materials.listing import Channel, Plane, Transform
-from rasm.textures.materials.maps import COVERAGE, Window
+from rasm.textures.materials.maps import averaged, COVERAGE, SLOPES, Window
 from rasm.textures.materials.programs import Raster, stepped
 from rasm.textures.synthesis.exemplars import all_hold, Exemplar, Placement, Scan, stretched, summed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_RELIEF: Final[Mapping[str, str]] = MappingProxyType({"slope": "height", "geometry_normal": "height", "coat_slope": "coat_height", "geometry_coat_normal": "coat_height"})
+_RELIEF: Final[Mapping[str, str]] = MappingProxyType({name: slope.removesuffix("slope") + "height" for normal, slope in SLOPES.items() for name in (normal, slope)})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -146,10 +146,8 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         shown, laid = reading.shown(area)
                         whole: Plane = laid[..., None].astype(numpy.float32)
                         held = {**{name: shown[name] for name in names}, COVERAGE: shown[COVERAGE] * whole if COVERAGE in shown else whole}
-                        labels = {name for name in held if listing.channels[name].transform is Transform.IDENTITY}
-                        middles = numpy.s_[reduction // 2 :: reduction, reduction // 2 :: reduction]
-                        blocks = area.height // reduction, reduction, area.width // reduction, reduction, -1
-                        return Ok({name: plane[middles] if reduction == 1 or name in labels else plane.reshape(blocks).mean(axis=(1, 3)) for name, plane in held.items()})
+                        middle = slice(reduction // 2, None, reduction)
+                        return Ok({name: plane[middle, middle] if listing.channels[name].transform is Transform.IDENTITY else averaged(plane, reduction) for name, plane in held.items()})
 
                     return (yield from portion(stepped(formed, window, reduction, rows=2**21 // (window.width * reduction)), start=begun, share=1.0 - begun))
                 case Error(faults):
@@ -216,6 +214,7 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
         both, count = first & second, len(cells.keys)
         begins, ends = (cells.part(rows[side], columns[side], patches[side], cells.extent) for side in (0, 1))
         joints, member, meetings = numpy.unique(begins * count + ends, return_inverse=True, return_counts=True)
+        joint_indices = numpy.arange(len(joints))
         within, onward, diagonal = numpy.tile(member, 2)[both], [cells.beside(1, 0), cells.beside(0, 1)], numpy.arange(count)
         tails = numpy.concatenate((joints // count, *(numpy.flatnonzero(part >= 0) for part in onward)))
         heads = numpy.concatenate((joints % count, *(part[part >= 0] for part in onward)))
@@ -240,7 +239,7 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
             apart = _dense(one[both, lane], channel) - _dense(other[both, lane], channel)
             if not apart.any() and name not in kept:
                 return numpy.zeros((count, 3 if channel.transform is Transform.HEIGHT else channel.lanes), numpy.float32)
-            steps = numpy.nan_to_num(numpy.stack([median(values, within, numpy.arange(len(joints))) for values in apart.T], axis=1)) * meetings[:, None]
+            steps = numpy.nan_to_num(numpy.stack([median(values, within, joint_indices) for values in apart.T], axis=1)) * meetings[:, None]
             if channel.color:
                 steps[(numpy.abs(steps[:, :3]) > 0.5 * meetings[:, None]).any(axis=1)] = 0.0
             aims = numpy.zeros((count, channel.lanes))
@@ -286,7 +285,8 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
                         values[:, lane] = _shifted(values[:, lane], channels[name], taken(self.shifts[source]))
             return values, usable
 
-        plane = numpy.concatenate([numpy.broadcast_to(numpy.asarray(channel.unformed, numpy.float32), (*shape, channel.lanes)) for channel in channels.values()], axis=2)
+        unformed = numpy.asarray([lane for channel in channels.values() for lane in channel.unformed], numpy.float32)
+        plane = numpy.broadcast_to(unformed, (*shape, unformed.size)).copy()
         texels = numpy.stack(laid.nonzero())
         plane[laid] = leveled(owners[inner][laid], texels, texels)[0]
         if margin:
@@ -300,8 +300,10 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
         before, mask = self.earlier
         rows = numpy.s_[window.top : window.top + window.height]
         kept = stretched(mask, (plan.owners.shape[0], plan.owners.shape[1]), rows)[:, window.left : window.left + window.width, None]
-        held = before.shown(window)[0] if kept.any() else planes
-        return {name: numpy.where(kept, held[name], own) for name, own in planes.items()}, laid
+        if not kept.any():
+            return planes, laid
+        held, covered = before.shown(window)
+        return {name: numpy.where(kept, held[name], own) for name, own in planes.items()}, numpy.where(kept[..., 0], covered, laid)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -312,14 +314,16 @@ def read_patches(
 ) -> tuple[Plane, NDArray[numpy.bool]]:
     """Every property side by side as one patch of a plan holds it at each texel of the target, with whether it may show it."""
     lanes = sum(channel.lanes for channel in scans[0].channels.values())
-    values, usable, numbers = numpy.empty((len(rows), lanes), numpy.float32), numpy.empty(len(rows), numpy.bool), numpy.unique(patches).tolist()
+    values, usable = numpy.empty((len(rows), lanes), numpy.float32), numpy.empty(len(rows), numpy.bool)
+    order_by_patch = numpy.argsort(patches, stable=True)
+    groups = numpy.split(order_by_patch, numpy.flatnonzero(numpy.diff(patches[order_by_patch])) + 1) if patches.size else []
 
     def show(part: "slice[int, int, None]", /) -> None:
-        for patch in numbers[part]:
-            here, placement = numpy.flatnonzero(patches == patch), plan.placements[patch]
+        for here in groups[part]:
+            placement = plan.placements[patches[here[0]]]
             values[here], usable[here] = scans[placement.source].read(placement, rows[here], columns[here], plan.pitch, plan.period, order=order)
 
-    map_row_bands(show, len(numbers), values.size // max(1, len(numbers)))
+    map_row_bands(show, len(groups), values.size // max(1, len(groups)))
     return values, usable
 
 

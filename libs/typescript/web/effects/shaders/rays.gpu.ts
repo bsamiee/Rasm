@@ -18,8 +18,8 @@ const Rays = program({
         const aim = std.radians(params.angle);
         const offAxisAngle = std.degrees(std.acos(std.clamp(std.dot(bearing, d.vec2f(std.cos(aim), std.sin(aim))), -1, 1)));
         const cone = 1 - std.smoothstep(params.spread * (1 - params.softness), params.spread, offAxisAngle);
-        const slow = Random.gradientNoise(d.vec3f(bearing.mul(params.density), ShaderInputs.time() * params.speed));
-        const quick = Random.gradientNoise(d.vec3f(bearing.mul(params.density * 2.3).add(9.1), -ShaderInputs.time() * params.speed * 1.7));
+        const slow = Random.gradientNoise(d.vec3f(bearing.mul(params.density), ShaderInputs.frame.$.time * params.speed));
+        const quick = Random.gradientNoise(d.vec3f(bearing.mul(params.density * 2.3).add(9.1), -ShaderInputs.frame.$.time * params.speed * 1.7));
         const beam = std.pow(std.saturate(0.5 + 0.7 * slow + 0.4 * quick), params.sharpness);
         return d.vec2f(cone * std.exp(-distance * params.falloff) * std.mix(beam, 1, params.haze), 0.5 + 0.5 * slow);
     },

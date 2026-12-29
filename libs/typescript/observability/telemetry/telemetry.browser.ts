@@ -9,7 +9,7 @@ import { LoggerProvider } from '@opentelemetry/sdk-logs';
 import type { SpanProcessor } from '@opentelemetry/sdk-trace';
 import { ATTR_ERROR_TYPE, ATTR_URL_FULL, ATTR_URL_PATH, ATTR_URL_QUERY } from '@opentelemetry/semantic-conventions';
 import { ATTR_SESSION_ID, ATTR_SESSION_PREVIOUS_ID, EVENT_SESSION_END, EVENT_SESSION_START } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, Cause, Context, Deferred, Duration, Effect, Fiber, FiberHandle, Function, Latch, Layer, Logger, Metric, MutableRef, Option, Predicate, Record, Result, String, Struct, Tracer, UndefinedOr, flow } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, Fiber, FiberHandle, Function, Latch, Layer, Logger, Metric, Option, Predicate, Record, Result, String, Struct, Tracer, UndefinedOr, flow } from 'effect';
 import { FetchHttpClient, Headers, HttpClient, HttpClientResponse, Url } from 'effect/http';
 import { OtlpExporter, OtlpLogger, OtlpMetrics, OtlpSerialization, OtlpTracer } from 'effect/observability';
 import { LogRecord } from '#/logs/record';
@@ -19,6 +19,7 @@ import { Telemetry } from '#/telemetry';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ExportConfig = NonNullable<LogsConfig['exportConfig']>;
+type SignalOptions<Config> = false | (ExportConfig & Omit<Config, Exclude<keyof RootConfig, 'batchProcessorConfig'> | 'resource'>);
 
 interface BrowserOptions extends Pick<RootConfig, 'setGlobals' | 'logLevel' | 'batchProcessorConfig' | 'resourceDetectors'>, NonNullable<Parameters<typeof LogRecord.layer>[1]> {
     readonly resource: Parameters<typeof Resource.configToAttributes>[0];
@@ -26,8 +27,8 @@ interface BrowserOptions extends Pick<RootConfig, 'setGlobals' | 'logLevel' | 'b
     readonly headers?: Record.ReadonlyRecord<string, string> | undefined;
     readonly consent?: boolean | undefined;
     readonly sanitizeUrl?: ((url: string) => string) | undefined;
-    readonly logs?: false | (ExportConfig & Pick<LogsConfig, 'batchProcessorConfig' | 'logRecordLimits' | 'processors'>) | undefined;
-    readonly traces?: false | (ExportConfig & Pick<TracesConfig, 'batchProcessorConfig' | 'spanLimits' | 'processors' | 'sampler' | 'propagators' | 'contextManager'>) | undefined;
+    readonly logs?: SignalOptions<LogsConfig> | undefined;
+    readonly traces?: SignalOptions<TracesConfig> | undefined;
     readonly metrics?: false | (ExportConfig & Omit<Parameters<typeof OtlpMetrics.layer>[0], 'resource' | 'url' | 'headers' | 'shutdownTimeout'> & { readonly timeout?: Duration.Input | undefined; readonly fiberMetrics?: boolean | undefined }) | undefined;
     readonly session?: false | { readonly maxDuration?: Duration.Input | undefined; readonly inactivityTimeout?: Duration.Input | undefined; readonly store?: SessionStore | undefined; readonly idGenerator?: SessionIdGenerator | undefined } | undefined;
     readonly document?: false | LocationDocumentProviderConfig | undefined;
@@ -152,8 +153,8 @@ const exportMetrics = Effect.fnUntraced(function* ({ signals, urls, mergeHeaders
 
 const startWorker = Effect.fnUntraced(function* (options: BrowserOptions) {
     const { resource, consent = true, shutdownTimeout = '3 seconds' } = options;
-    const consentRef = MutableRef.make(consent);
-    const isAllowed = () => MutableRef.get(consentRef);
+    const gate = yield* Latch.make(consent);
+    const isAllowed = () => gate.isOpen();
     const [exports, { flush }, onDrop] = yield* Effect.all([resolveExports(options, UndefinedOr.map(globalThis.location, Struct.get('href'))), OtlpExporter.Flusher, Effect.all({ logs: Telemetry.countDropped('logs'), traces: Telemetry.countDropped('traces') })]);
     const { signals, urls, mergeHeaders } = exports;
     const settings = (signal: 'logs' | 'traces') => {
@@ -162,17 +163,7 @@ const startWorker = Effect.fnUntraced(function* (options: BrowserOptions) {
         return Option.toArray(urls[signal]).map((url) => ({ url, resource, shutdownTimeout, maxQueueSize, maxBatchSize: maxExportBatchSize, exportInterval: scheduledDelayMillis, onDrop: onDrop[signal], headers: mergeHeaders(headers) }));
     };
     return Layer.mergeAll(
-        Layer.succeed(BrowserTelemetry, {
-            enable: Effect.andThen(
-                Effect.when(
-                    flush,
-                    Effect.sync(() => !isAllowed()),
-                ),
-                Effect.sync(() => MutableRef.set(consentRef, true)),
-            ),
-            disable: Effect.sync(() => MutableRef.set(consentRef, false)),
-            sessionId: Effect.succeedNone,
-        }),
+        Layer.succeed(BrowserTelemetry, { enable: Effect.suspend(() => (isAllowed() ? Effect.void : Effect.andThen(flush, Effect.asVoid(gate.open)))), disable: Effect.asVoid(gate.close), sessionId: Effect.succeedNone }),
         exportMetrics(exports, isAllowed, Effect.succeed({ resource, shutdownTimeout })),
         ...[...settings('logs').map((config) => Logger.layer([OtlpLogger.make(config)], { mergeWithExisting: true })), ...settings('traces').map(flow(OtlpTracer.make, Layer.effect(Tracer.Tracer)))].map(Layer.provide(exportClient(isAllowed))),
     );
@@ -189,9 +180,10 @@ const startPage = Effect.fnUntraced(function* (page: Document, options: BrowserO
     } = options;
     const exports = yield* resolveExports(options, page.baseURI);
     const { signals, urls, mergeHeaders } = exports;
-    const isActive = Record.map({ logs: signals.logs, traces: signals.traces }, (config: false | { readonly processors?: readonly unknown[] }, signal) => config !== false && (Option.isSome(urls[signal]) || (config.processors ?? []).length > 0));
+    const isActive = Record.map(Struct.pick(signals, ['logs', 'traces']), (config: false | { readonly processors?: readonly unknown[] }, signal) => config !== false && (Option.isSome(urls[signal]) || (config.processors ?? []).length > 0));
     const isTraced = isActive.logs || isActive.traces;
     const startLatch = yield* Latch.make();
+    const exportUrls = Array.getSomes(Record.values(urls));
     const [detector, session, documents, loadedInstrumentations] = yield* Effect.all(
         [
             attempt('browser detector', () => import('@opentelemetry/browser-sdk/browser-detector').then(Struct.get('browserDetector'))),
@@ -214,8 +206,7 @@ const startPage = Effect.fnUntraced(function* (page: Document, options: BrowserO
                 instrumentations === false ? [] : Record.toEntries(INSTRUMENTATIONS).filter(([key, { signal, enabled }]) => isActive[signal] && (instrumentations[key] ?? enabled) !== false),
                 ([key, { signal, load }]) => {
                     const config = instrumentations === false ? undefined : instrumentations[key];
-                    const shared = { sanitizeUrl, exportUrls: Array.getSomes(Record.values(urls)) };
-                    return attempt(`browser ${key} instrumentation`, () => loadInstrumentation(load, Predicate.isObject(config) ? config : {}, shared).then((instance) => ({ signal, instance })));
+                    return attempt(`browser ${key} instrumentation`, () => loadInstrumentation(load, Predicate.isObject(config) ? config : {}, { sanitizeUrl, exportUrls }).then((instance) => ({ signal, instance })));
                 },
                 { concurrency: 'unbounded' },
             ).pipe(Effect.map(Array.getSomes)),
@@ -288,7 +279,7 @@ const startPage = Effect.fnUntraced(function* (page: Document, options: BrowserO
         }),
     );
     const providers = { logs: Option.toArray(loggerProvider), traces: tracing.pipe(Option.map(Struct.get('tracerProvider')), Option.toArray) };
-    const deps: InstrumentationDeps = { ...Option.getOrUndefined(tracing), ...loggerProvider.pipe(Option.bindTo('loggerProvider'), Option.getOrUndefined) };
+    const deps: InstrumentationDeps = { ...Option.getOrUndefined(tracing), ...Record.getSomes({ loggerProvider }) };
     const enabledInstrumentations = [...loadedInstrumentations.filter(({ signal }) => providers[signal].length > 0).map(Struct.get('instance')), ...(providers.logs.length + providers.traces.length > 0 ? (options.extraInstrumentations ?? []) : [])];
     Option.toArray(Option.all([session, loggerProvider])).forEach(([{ manager }, provider]) => {
         const logger = provider.getLogger(BrowserTelemetry.key);

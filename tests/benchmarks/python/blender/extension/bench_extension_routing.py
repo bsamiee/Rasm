@@ -48,8 +48,10 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
             if labels is not None
         }
 
+    target = Ok(path)
+
     def reconcile() -> bool:
-        return settled(FileOutputs.reconcile(addon, scene, Ok(path)))
+        return settled(FileOutputs.reconcile(addon, scene, target))
 
     def split_delivery() -> None:
         edited.split = FileSplit.CLASSES.name

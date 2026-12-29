@@ -41,7 +41,7 @@ const TIME_LIMIT = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), '
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Inferring extends Pick<Plugin['Context'], 'workspaceRoot' | 'cacheRoot'> {
+interface InferenceContext extends Pick<Plugin['Context'], 'workspaceRoot' | 'cacheRoot'> {
     readonly answers: Plugin['Context']['answers'];
 }
 
@@ -121,7 +121,18 @@ const compilerFlags = (language: 'c' | 'cxx', flags: readonly string[], fallback
 const binPath = (scratch: string, configuration: 'Debug' | 'Release') => posix.join(scratch, 'out', 'Products', configuration);
 const manifestCache = (dynamic: boolean) => (dynamic ? ['--manifest-cache', 'none'] : []);
 const scratchPath = (cacheRoot: string, folder: string) => posix.join(cacheRoot, 'swiftpm', folder, '.build');
+const packageLocation = (folder: string, dump: typeof Dumped.Type) => ({ folder, localDependencies: dump.dependencies.flatMap(({ fileSystem = [] }) => fileSystem.map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }))) });
 const SwiftPackage = {
+    link: <P extends ReturnType<typeof packageLocation>>(workspaceRoot: string, packages: readonly P[]) => {
+        const folders = new Map(packages.map((local) => [resolve(workspaceRoot, local.folder), local] as const));
+        const packageAt = (folder: string) => Array.fromNullishOr(folders.get(resolve(workspaceRoot, folder)));
+        const dependencies = new Map(packages.map((local) => [local, local.localDependencies.flatMap(({ key, path }) => packageAt(path).map((owner) => ({ key, owner })))] as const));
+        const providers = (local: P, name: string | null = null) => {
+            const requested = name?.toLowerCase();
+            return (dependencies.get(local) ?? []).filter(({ key }) => requested === undefined || requested === key).map(Struct.get('owner'));
+        };
+        return { packageFolders: new Set(folders.keys()), packageAt, providers };
+    },
     platforms: PLATFORMS,
     isSupported: IS_SUPPORTED,
     sdk: SDK,
@@ -147,7 +158,7 @@ const SwiftPackage = {
             Effect.map(({ dependencies }) => dependencies.flatMap(Struct.get('sourceControl'))),
         ),
     binPath,
-    open: Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot, answers }: Inferring, manifests: readonly string[]) {
+    open: Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot, answers }: InferenceContext, manifests: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
         const { installed, executables, compiler, hostTriple } = yield* inspectToolchain.pipe(withTimeLimit(workspaceRoot));
         const parseManifest = (file: string, text = '') => {
@@ -320,6 +331,7 @@ const SwiftPackage = {
                         const excludedPaths = (usages.length === 0 ? target.exclude : []).map((row) => posix.join(targetPath, row)).filter((path) => headerRoot === undefined || !NxWorkspace.isContained(posix.relative(headerRoot, path)));
                         const pkgConfig = target.pkgConfig?.match(/\S+/gv) ?? [];
                         const suite = hasBenchmarks && target.type === 'executable';
+                        const hasShaders = files.some((entry) => extname(entry) === '.metal');
                         return {
                             name: target.name,
                             type: target.type,
@@ -336,7 +348,7 @@ const SwiftPackage = {
                             hasCMakeLists: headerRoot !== undefined && files.includes(posix.join(targetPath, 'CMakeLists.txt')),
                             hasOwnProject: suite || (!hasBenchmarks && target.type !== 'test' && target.name !== dump.name),
                             suite: suite ? { gated: usages.some(([used]) => used === BENCHMARK_PLUGIN) } : undefined,
-                            hasShaders: files.some((entry) => extname(entry) === '.metal'),
+                            hasShaders,
                             host: Record.toEntries(FRAMEWORK_HOSTS).find(([framework]) => frameworks.has(framework))?.[1],
                             product: hasBenchmarks || target.type !== 'executable' ? undefined : products.findLast(({ targets: members, executable }) => executable && members.includes(target.name))?.name,
                             plist: files.find((entry) => entry === posix.join(targetPath, 'Info.plist')),
@@ -351,7 +363,7 @@ const SwiftPackage = {
                                 ...excludedPaths.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]),
                                 ...headerInputs(searchPaths),
                                 ...[...reads, ...links.map(Struct.get('real'))].map((path) => NxWorkspace.fileset(path)),
-                                ...(files.some((entry) => extname(entry) === '.metal') ? [{ runtime: `xcrun --sdk ${SDK} metal --version | head -n 1` }] : []),
+                                ...(hasShaders ? [{ runtime: `xcrun --sdk ${SDK} metal --version | head -n 1` }] : []),
                                 ...pkgConfig.map(quoteShellArg).map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags --libs ${library}` })),
                             ],
                         };
@@ -361,7 +373,6 @@ const SwiftPackage = {
                 const remotes = dump.dependencies.flatMap(({ sourceControl }) => sourceControl.flatMap(({ location: { remote }, requirement: { range } }) => remote.map(({ urlString }) => ({ url: urlString, ranges: range })))).filter(({ url }) => !isAbsolute(url));
                 return {
                     file,
-                    folder,
                     name: dump.name,
                     dynamicManifest,
                     hasBenchmarks,
@@ -370,7 +381,7 @@ const SwiftPackage = {
                     products: products.map((product) => ({ ...product, isPublished: publishedGlobs.some((glob) => Glob.match(glob, posix.join(binPath(scratchPath(cacheRoot, folder), 'Release'), product.name))) })),
                     targets,
                     requirements: remotes.flatMap(({ url, ranges }) => ranges.filter(({ lowerBound, upperBound }) => [SemVer.bumpMajor, SemVer.bumpMinor].some((bump) => SemVer.equals(upperBound, bump(SemVer.release(lowerBound))))).map(({ lowerBound }) => ({ package: folder, url, from: SemVer.format(lowerBound) }))),
-                    localDependencies: dump.dependencies.flatMap(({ fileSystem = [] }) => fileSystem.map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }))),
+                    ...packageLocation(folder, dump),
                     inputs,
                     listings: [...maps, ...listings],
                     sources: [...manifest.map(escapeGlob), ...targets.filter(({ type }) => type === 'plugin').map(({ path }) => posix.join(escapeGlob(path), '**/*.swift'))],

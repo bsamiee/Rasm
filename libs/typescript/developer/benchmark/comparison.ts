@@ -2,7 +2,7 @@ import { availableParallelism, cpus } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { arch, platform } from 'node:process';
 import padjust from '@stdlib/stats-padjust';
-import { Array, Console, DateTime, Effect, FileSystem, Iterable, Match, Number, Option, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Console, DateTime, Effect, FileSystem, Match, Number, Option, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { BenchmarkError } from '#/errors';
 import { Sample } from '#/sample';
 import { Suite } from '#/suite';
@@ -90,11 +90,7 @@ class Comparison extends Schema.Class<Comparison, { readonly brand: unique symbo
             const tests = Comparison.between(...first, thresholds).rows.filter(({ pValue }) => pValue !== undefined);
             const sampled = tests.filter(({ regime }) => regime === 'sampled').map(Struct.get('rounds'));
             const pairs = isBroken(first) ? 1 : thresholds.pairs({ timing: tests.length - sampled.length, sampled: sampled.length, observations: Number.ReducerMin.combineAll(sampled) });
-            const rest = yield* Stream.fromIterable(Iterable.take(Iterable.range(1), pairs - 1)).pipe(
-                Stream.mapEffect((pair) => measurePair(pair)),
-                Stream.takeUntil(isBroken),
-                Stream.runCollect,
-            );
+            const rest = yield* Stream.range(1, pairs - 1).pipe(Stream.mapEffect(measurePair), Stream.takeUntil(isBroken), Stream.runCollect);
             const [before, after] = Array.unzip(Array.make(first, ...rest));
             return { prior: mergeRounds('base', before), latest: mergeRounds('head', after) };
         });

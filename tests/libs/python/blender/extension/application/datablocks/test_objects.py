@@ -37,17 +37,15 @@ def test_mesh_updates_mixed_faces_and_preserves_attributes_for_vertex_edits(scen
     assert tuple(tuple(face.vertices) for face in mesh.polygons) == rewound
     assert {tuple(sorted(edge.vertices)) for edge in mesh.edges if edge.is_loose} == {(3, 5)}
 
-    refused(write_mesh(mesh, vertices, ((0, 1, 6),)), Reason.OUTSIDE)
+    refused(write_mesh(mesh, vertices, ((0, 1, len(vertices)),)), Reason.OUTSIDE)
     assert tuple(tuple(face.vertices) for face in mesh.polygons) == rewound
 
 
 def test_a_removed_collection_takes_an_object_only_a_removed_one_points_at(scene: bpy.types.Scene) -> None:
     """A custom property counts as a user, so the hat is free once the body is gone. What another collection shows stays."""
-    crowd = settled(create_collection("Crowd", parent=scene.collection))
     body, hat, sun = (bpy.data.objects.new(name, None) for name in ("Body", "Hat", "Sun"))
     body["hat"], body["light"] = hat, sun
-    for item in (body, hat, sun):
-        crowd.objects.link(item)
+    crowd = settled(create_collection("Crowd", parent=scene.collection, members=(body, hat, sun)))
     scene.collection.objects.link(sun)
 
     settled(remove_collection(crowd))

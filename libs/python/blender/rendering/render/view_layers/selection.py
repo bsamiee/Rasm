@@ -35,6 +35,10 @@ class Role(Enum):
     DATA = auto()
 
 
+SATURATION: Final = 0.7
+VALUE: Final = 0.36
+
+
 class Palette(Enum):
     """Evenly spaced hues or published color palettes in sRGB."""
 
@@ -43,8 +47,14 @@ class Palette(Enum):
     WONG = "000000 E69F00 56B4E9 009E73 F0E442 0072B2 D55E00 CC79A7"
     TOL = "332288 117733 44AA99 88CCEE DDCC77 CC6677 AA4499 882255"
 
-
-VALUE: Final = 0.36
+    def colors(self, count: int, /, *, saturation: float = SATURATION, value: float = VALUE) -> tuple[tuple[float, float, float], ...]:
+        """Returns scene-linear palette colors in list order, a published palette cycled and the spectrum spacing hues evenly on the color wheel."""
+        encoded = (
+            (colorsys.hsv_to_rgb(index / count, saturation, value) for index in range(count))
+            if self is Palette.SPECTRUM
+            else (tuple(channel / 255 for channel in rgb) for rgb in islice(cycle(batched(bytes.fromhex(self.value), 3, strict=True)), count))
+        )
+        return tuple((red, green, blue) for red, green, blue in (mathutils.Color(rgb).from_srgb_to_scene_linear()[:] for rgb in encoded))
 
 
 class Extent(Enum):
@@ -80,7 +90,6 @@ class RenderedLayers(msgspec.Struct, frozen=True):
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SATURATION: Final = 0.7
 RESTRICTIONS: Final[Mapping[str, Descriptor[bpy.types.BoolProperty]]] = MappingProxyType({
     prop.identifier: Descriptor(root=bpy.types.LayerCollection, prop=prop) for prop in bpy.types.LayerCollection.bl_rna.properties if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly
 })
@@ -196,19 +205,6 @@ def split_layers(scene: bpy.types.Scene, others: str = "indirect_only", /, *, sc
             return commit(accumulated(made(collection) for collection in scene.collection.children if collection not in isolated), rollback, scope)
 
     return present(bpy.types.LayerCollection, others, RESTRICTIONS.get(others)).bind(split)
-
-
-# --- [SETTINGS]
-
-
-def colors(count: int, palette: Palette = Palette.SPECTRUM, *, saturation: float = SATURATION, value: float = VALUE) -> tuple[tuple[float, float, float], ...]:
-    """Returns scene-linear palette colors in list order, a published palette cycled and the spectrum spacing hues evenly on the color wheel."""
-    encoded = (
-        (colorsys.hsv_to_rgb(index / count, saturation, value) for index in range(count))
-        if palette is Palette.SPECTRUM
-        else (tuple(channel / 255 for channel in rgb) for rgb in islice(cycle(batched(bytes.fromhex(palette.value), 3, strict=True)), count))
-    )
-    return tuple((red, green, blue) for red, green, blue in (mathutils.Color(rgb).from_srgb_to_scene_linear()[:] for rgb in encoded))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

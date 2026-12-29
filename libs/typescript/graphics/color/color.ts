@@ -1,4 +1,4 @@
-import { A98RGBGamut, type ColorGamut, DisplayP3Gamut, type GamutMapMethod, OKHSLToOKLab, OKHSVToOKLab, OKLabToOKHSL, OKLabToOKHSV, Rec2020Gamut, XYZ, degToRad, findCuspOKLCH, gamutMapOKLCH, sRGBGamut } from '@texel/color';
+import { A98RGBGamut, type ColorGamut, DisplayP3Gamut, type GamutMapMethod, OKHSLToOKLab, OKHSVToOKLab, OKLabToOKHSL, OKLabToOKHSV, Rec2020Gamut, XYZ, degToRad, deltaEOK, findCuspOKLCH, gamutMapOKLCH, sRGBGamut } from '@texel/color';
 import {
     type Algorithms,
     ColorSpace,
@@ -8,9 +8,11 @@ import {
     RGBColorSpace,
     type RangeOptions,
     type SerializeOptions,
+    contrastAPCA,
     contrastDeltaPhi,
     contrastLstar,
     contrastMichelson,
+    contrastWCAG21,
     contrastWeber,
     defaults,
     deltaE,
@@ -26,9 +28,9 @@ import adapt from 'colorjs.io/src/adapt.js';
 import { adjust, constrain } from 'colorjs.io/src/angles.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
 import type { ToGamutOptions } from 'colorjs.io/src/toGamut.js';
-import { interpolate, spow, toPrecision, zdiv } from 'colorjs.io/src/util.js';
+import { interpolate, toPrecision, zdiv } from 'colorjs.io/src/util.js';
 import { blend, modeRgb, useMode } from 'culori/fn';
-import { Array, Boolean, Effect, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
+import { Array, Boolean, Effect, Function, Iterable, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { ColorError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -37,18 +39,13 @@ const POWERLESS = 1e-5;
 const HSL_SPACES: ReadonlySet<ColorSpace> = new Set([spaces.HSL, spaces.HSL_P3, spaces.HSL_REC2020]);
 const XYZ_SPACES: ReadonlySet<ColorSpace> = new Set([spaces.XYZ_D65, spaces.XYZ_D50, spaces.XYZ_ABS_D65]);
 const HUES = ['shorter', 'longer', 'increasing', 'decreasing', 'raw'] as const satisfies readonly NonNullable<RangeOptions['hue']>[];
+const inSpace = (space: ColorSpace) => Function.memoize((color: Color) => ({ space, coords: color.components(space), alpha: color.alpha }));
+const xyz = inSpace(spaces.XYZ_D65);
+const srgb = inSpace(spaces.sRGB);
+const oklab = inSpace(spaces.OKLab);
 const CONTRAST_ALGORITHMS = {
-    WCAG21: (bg: Color, fg: Color) => {
-        const { luminance } = readings(bg);
-        const { luminance: front } = readings(fg);
-        return (Number.max(luminance, front) + 0.05) / (Number.min(luminance, front) + 0.05);
-    },
-    APCA: (bg: Color, fg: Color) => {
-        const { screen } = readings(bg);
-        const { screen: front } = readings(fg);
-        const raw = (screen > front ? screen ** 0.56 - front ** 0.57 : screen ** 0.65 - front ** 0.62) * 1.14;
-        return Number.min(screen, front) < 0 || Math.abs(screen - front) < 0.0005 || Math.abs(raw) < 0.1 ? 0 : (raw - Number.sign(raw) * 0.027) * 100;
-    },
+    WCAG21: (bg: Color, fg: Color) => contrastWCAG21(xyz(bg), xyz(fg)),
+    APCA: (bg: Color, fg: Color) => finite(contrastAPCA(srgb(bg), srgb(fg))) ?? 0,
     ...Record.map({ Michelson: contrastMichelson, Weber: contrastWeber, Lstar: contrastLstar, DeltaPhi: contrastDeltaPhi }, (measure) => (bg: Color, fg: Color) => measure(bg.toPlain(), fg.toPlain())),
 } as const satisfies Record<Algorithms, (bg: Color, fg: Color) => number>;
 
@@ -269,31 +266,33 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     deltaE(other: Color, method: Methods = '2000'): number {
-        return method === 'OK' ? Math.hypot(...Array.zipWith(oklab(this), oklab(other), Number.subtract)) : deltaE(this.toPlain(), other.toPlain(), method);
+        return method === 'OK' ? deltaEOK(oklab(this).coords, oklab(other).coords) : deltaE(this.toPlain(), other.toPlain(), method);
     }
 
     luminance(): number {
-        return readings(this).light;
+        return xyz(this).coords[1];
     }
 
     contrast(background: Color, { algorithm = 'WCAG21', view = Function.identity }: Pick<ContrastOptions, 'view'> & { readonly algorithm?: Algorithms | undefined } = {}): number {
         return CONTRAST_ALGORITHMS[algorithm](view(background.withAlpha(1)), view(this.compositeOver(background)));
     }
 
-    margin(backdrops: readonly Color[], { requirement = Color.contrastRequirements.text, view = Function.identity }: ContrastOptions = {}): number {
+    #readings<A>(backdrops: readonly Color[], { requirement = Color.contrastRequirements.text, view = Function.identity }: ContrastOptions, read: (index: number, measure: Algorithms, required: number, reached: number) => A): A[] {
         const required = readMinimums(requirement);
         const opaque = this.alpha === 1 ? view(this) : undefined;
-        return Number.ReducerMin.combineAll(
-            backdrops.flatMap((backdrop) => {
-                const back = view(backdrop.withAlpha(1));
-                const front = opaque ?? view(this.compositeOver(backdrop));
-                return required.map(({ measure, minimum }) => Math.abs(measure(back, front)) / minimum);
-            }),
-        );
+        return backdrops.flatMap((backdrop, index) => {
+            const back = view(backdrop.withAlpha(1));
+            const front = opaque ?? view(this.compositeOver(backdrop));
+            return required.map(({ algorithm, measure, minimum }) => read(index, algorithm, minimum, Math.abs(measure(back, front))));
+        });
     }
 
-    weakest(backdrops: readonly Color[], { requirement = Color.contrastRequirements.text, view }: ContrastOptions = {}): Option.Option<{ readonly index: number; readonly measure: Algorithms; readonly required: number; readonly reached: number }> {
-        const measurements = backdrops.flatMap((backdrop, index) => readMinimums(requirement).map(({ algorithm, minimum }) => ({ index, measure: algorithm, required: minimum, reached: Math.abs(this.contrast(backdrop, { algorithm, view })) })));
+    margin(backdrops: readonly Color[], reading: ContrastOptions = {}): number {
+        return Number.ReducerMin.combineAll(this.#readings(backdrops, reading, (_index, _measure, required, reached) => reached / required));
+    }
+
+    weakest(backdrops: readonly Color[], reading: ContrastOptions = {}): Option.Option<{ readonly index: number; readonly measure: Algorithms; readonly required: number; readonly reached: number }> {
+        const measurements = this.#readings(backdrops, reading, (index, measure, required, reached) => ({ index, measure, required, reached }));
         return Array.match(measurements, { onEmpty: Option.none, onNonEmpty: (candidates) => Option.some(Array.min(candidates, BY_SHARE)) });
     }
 
@@ -347,8 +346,9 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         const targetC = Number.max(0, toChroma(chroma ?? 0));
         const targetH = hue === null ? null : constrain(toHue(hue));
         const fits = (candidate: number) => gamut.inGamut(spaces.OKLCH.to(gamut, [targetL, candidate, targetH]), { epsilon: 0 });
-        const maxChroma = targetH === null ? 0 : Option.getOrElse(Color.solve(Function.identity<number>, fits, { start: targetC, end: 0 }), () => 0);
-        const [mappedL, mappedC, mappedH] = fits(targetC) ? [targetL, targetC, targetH] : toGamut({ space: spaces.OKLCH, coords: [targetL, maxChroma, targetH], alpha: this.alpha }, { method: 'clip', space: gamut }).coords;
+        const [mappedL, mappedC, mappedH] = fits(targetC)
+            ? [targetL, targetC, targetH]
+            : toGamut({ space: spaces.OKLCH, coords: [targetL, targetH === null ? 0 : Option.getOrElse(Color.solve(Function.identity<number>, fits, { start: targetC, end: 0 }), () => 0), targetH], alpha: this.alpha }, { method: 'clip', space: gamut }).coords;
         return markPowerless(Color.fromPlain({ space: spaces.OKLCH, coords: [mappedL ?? targetL, mappedC ?? 0, targetH === null ? null : (mappedH ?? targetH)], alpha: this.alpha }));
     }
 
@@ -366,20 +366,13 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly solve = <A>(curve: (position: number) => A, accepts: (value: A) => boolean, { start, end, samples = 1, resolution = 10 ** -defaults.precision }: { readonly start: number; readonly end: number; readonly samples?: number | undefined; readonly resolution?: number | undefined }): Option.Option<A> => {
         const positionOf = (sample: number) => start + ((end - start) * sample) / samples;
-        const halvings = Array.range(1, Math.ceil(Math.log2(1 / (samples * resolution))));
-        return Option.orElse(Option.liftPredicate(curve(start), accepts), () =>
-            Array.findFirst(Array.range(1, samples), (sample) =>
-                Option.map(
-                    Option.liftPredicate(curve(positionOf(sample)), accepts),
-                    (reached) =>
-                        Array.reduce(halvings, { pass: positionOf(sample), fail: positionOf(sample - 1), best: reached }, ({ pass, fail, best }) => {
-                            const middle = (pass + fail) / 2;
-                            const probe = curve(middle);
-                            return accepts(probe) ? { pass: middle, fail, best: probe } : { pass, fail: middle, best };
-                        }).best,
-                ),
-            ),
-        );
+        const refine = (fail: number, pass: number, best: A, width: number): A => {
+            const middle = (pass + fail) / 2;
+            const probe = curve(middle);
+            const [low, high, closest] = accepts(probe) ? ([fail, middle, probe] as const) : ([middle, pass, best] as const);
+            return width / 2 <= resolution || middle === fail || middle === pass ? closest : refine(low, high, closest, width / 2);
+        };
+        return Option.orElse(Option.liftPredicate(curve(start), accepts), () => Iterable.findFirst(Iterable.range(1, samples), (sample) => Option.map(Option.liftPredicate(curve(positionOf(sample)), accepts), (reached) => refine(positionOf(sample - 1), positionOf(sample), reached, 1 / samples))));
     };
 
     static readonly mostReadable = (backdrops: Array.NonEmptyReadonlyArray<Color>, { candidates = [Color.black, Color.white], ...reading }: ContrastOptions & { readonly candidates?: Array.NonEmptyReadonlyArray<Color> | undefined } = {}): Color =>
@@ -434,16 +427,7 @@ const readMinimums = Function.memoize((requirement: ContrastRequirement) => Stru
 
 const hardLight = (backdrop: number, source: number) => (source <= 0.5 ? 2 * backdrop * source : 1 - 2 * (1 - backdrop) * (1 - source));
 
-const readings = Function.memoize((color: Color) => {
-    const [, light] = color.components(spaces.XYZ_D65);
-    const [r, g, b] = color.components(spaces.sRGB);
-    const screen = spow(r, 2.4) * 0.2126729 + spow(g, 2.4) * 0.7151522 + spow(b, 2.4) * 0.072175;
-    return { light, luminance: Number.max(light, 0), screen: screen >= 0.022 ? screen : screen + (0.022 - screen) ** (1414 / 1000) };
-});
-
 const missingToZero = ([first, second, third]: readonly (number | null | undefined)[]): [number, number, number] => [first ?? 0, second ?? 0, third ?? 0];
-
-const oklab = Function.memoize((color: Color) => color.components(spaces.OKLab));
 
 const finite = (value: number | null | undefined): number | null => (Predicate.isNumber(value) && Number.Number.isFinite(value) ? value : null);
 

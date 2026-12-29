@@ -145,7 +145,7 @@ const declarations = defineRules(import.meta.url, {
             TSImportEqualsDeclaration: (node, program) => {
                 const { id, moduleReference } = node;
                 const target = moduleReference.type === 'TSExternalModuleReference' ? undefined : rootName(moduleReference);
-                const name = program.text(moduleReference);
+                const name = program.source.getText(moduleReference);
                 return target !== undefined && program.variable(id)?.defs.length === 1 && canReplace(program, id, target) && reportAlias(node, name, id.name, replaceName(program, node, id, name));
             },
             TSTypeAliasDeclaration: (node, program) => {
@@ -155,9 +155,9 @@ const declarations = defineRules(import.meta.url, {
                 const target = reference?.type === 'TSTypeReference' ? rootName(reference.typeName) : undefined;
                 const parameters = typeParameters?.params ?? [];
                 const isNamed = target !== undefined || PRIMITIVES.has(type.type) || (reference?.type === 'TSImportType' && reference.qualifier !== null);
-                const passes = parameters.map((parameter) => program.text(parameter)).join() === (reference?.typeArguments?.params ?? []).map((argument) => program.text(unwrapParentheses(argument))).join() && parameters.every(({ name }) => name.name !== target?.name);
+                const passes = parameters.map((parameter) => program.source.getText(parameter)).join() === (reference?.typeArguments?.params ?? []).map((argument) => program.source.getText(unwrapParentheses(argument))).join() && parameters.every(({ name }) => name.name !== target?.name);
                 const variable = isNamed && passes ? program.lookup(node, id.name) : undefined;
-                const name = program.text(type);
+                const name = program.source.getText(type);
                 return variable?.defs.length === 1 && (target === undefined || canReplace(program, id, target)) && reportAlias(node, name, id.name, typeParameters === null ? replaceName(program, node, id, name) : undefined);
             },
             ExportSpecifier: (node, program) => {
@@ -172,7 +172,7 @@ const declarations = defineRules(import.meta.url, {
                 const local = Node.as(assignment?.left ?? node.value, 'Identifier');
                 const variable = local !== undefined && local.name !== name && (!CAMEL.test(local.name) || CAMEL.test(name)) ? program.variable(local) : undefined;
                 const isOmitted = variable?.references.every((reference) => !reference.isRead()) === true && node.parent.properties.at(-1)?.type === 'RestElement';
-                const text = assignment === undefined ? name : `${name} = ${program.text(assignment.right)}`;
+                const text = assignment === undefined ? name : `${name} = ${program.source.getText(assignment.right)}`;
                 return local !== undefined && !isOmitted && canRename(program, variable, name) && reportAlias(node, name, local.name, replaceName(program, node, local, name, { range: node.range, text }));
             },
             'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="Identifier"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.IdentifierReference }, program) => {
@@ -197,7 +197,7 @@ const declarations = defineRules(import.meta.url, {
                     reads.length > 0 &&
                     canReplace(program, id, init) &&
                     reads.every((read) => read.parent?.type !== 'ExportSpecifier' && Node.as(read.parent, 'Property')?.shorthand !== true) &&
-                    reportAlias(node, program.text(init), id.name, inlineName(program, node, program.text(init)))
+                    reportAlias(node, program.source.getText(init), id.name, inlineName(program, node, program.source.getText(init)))
                 );
             },
         },
@@ -223,7 +223,7 @@ const declarations = defineRules(import.meta.url, {
                 const bound = pairs.filter(([target]) => target !== null && target !== undefined).length;
                 const isStatement = parent.type === 'VariableDeclaration' && parent.kind === 'const' && parent.declarations.length === 1 && isBody(parent.parent);
                 const isLast = program.source.getDeclaredVariables(node).every((binding) => program.reads(binding).every(({ range }) => range[0] >= parent.range[1]));
-                const steps = pairs.map(([target, value]) => `const ${target === null || target === undefined ? '' : program.text(target)} = ${program.text(value)};`);
+                const steps = pairs.map(([target, value]) => `const ${target === null || target === undefined ? '' : program.source.getText(target)} = ${program.source.getText(value)};`);
                 const canUnpack = isStatement && isLast && (id.type !== 'ObjectPattern' || id.properties.length === bound);
                 return bound > 0 && isUntyped(id) && { node, messageId: bound < pairs.length ? 'dropped' : 'packed', data: { bound, count: pairs.length }, to: canUnpack ? [{ range: parent.range, text: steps.join('\n') }] : undefined };
             },

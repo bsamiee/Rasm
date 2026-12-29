@@ -15,18 +15,14 @@ const DialogPopup = Part(popup(Dialog, DialogProps.mapFields(Struct.assign(popup
 
 type DialogParts = Component.Headless.Parts<typeof DialogPopup>;
 
-interface OverlayDialog<Msg, R = never, Reason = DialogDismissReason, Parts = DialogParts> extends Part<'popup'> {
+interface OverlayDialog<Msg, R = never, Reason = DialogDismissReason, Parts = DialogParts> extends Part<'popup'>, Pick<Component.Props<typeof DialogPopup>, 'id' | 'open' | 'blockedReason' | 'confirmBeforeClose'> {
     readonly key?: string | undefined;
-    readonly id?: string | undefined;
     readonly title: string;
     readonly titleHidden?: boolean | undefined;
     readonly description?: string | undefined;
     readonly trigger?: Html.Element<Msg, R, Html.EventsOf<'button'>, HTMLButtonElement, 'button'> | undefined;
     readonly alert?: boolean | undefined;
-    readonly blockedReason?: string | undefined;
-    readonly confirmBeforeClose?: boolean | undefined;
     readonly initialFocus?: 'content' | 'close' | undefined;
-    readonly open?: boolean | undefined;
     readonly onOpen?: ((open: boolean, reason: Reason | 'trigger-press') => Msg | undefined) | undefined;
     readonly onSettled?: ((open: boolean) => Msg | undefined) | undefined;
     readonly children: (parts: Parts) => View.Input<Msg, R>;
@@ -43,19 +39,12 @@ const KeyboardScroll = Mount.makeStream('OverlayKeyboardScroll', { args: { label
                 const observer = new ResizeObserver((entries) => {
                     const isDrawn = entries.every(({ target, contentRect }) => target !== node || contentRect.width > 0);
                     const needsFocus = isDrawn && node.scrollHeight > node.clientHeight && node.querySelector('a[href], button, input, select, textarea, [tabindex]') === null;
-                    attributes.forEach(([name, value]) => {
-                        (needsFocus ? node.setAttribute.bind(node, name, value) : node.removeAttribute.bind(node, name))();
-                    });
+                    attributes.forEach(([name, value]) => (needsFocus ? node.setAttribute(name, value) : node.removeAttribute(name)));
                 });
-                [node, ...node.children].forEach((element) => {
-                    observer.observe(element);
-                });
+                [node, ...node.children].forEach((element) => observer.observe(element));
                 return observer;
             }),
-            (observer) =>
-                Effect.sync(() => {
-                    observer.disconnect();
-                }),
+            (observer) => Effect.sync(() => observer.disconnect()),
         ),
     ),
 );

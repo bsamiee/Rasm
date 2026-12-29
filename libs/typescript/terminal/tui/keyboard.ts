@@ -1,7 +1,7 @@
 import type { OpenTui } from '@effect/ui-opentui';
 import type { Keymap, KeymapEvent, KeySequencePart } from '@opentui/keymap';
 import { registerBackspacePopsPendingSequence, registerEmacsBindings, registerEscapeClearsPendingSequence, registerModBindings, registerNeovimDisambiguation, registerTimedLeader, type TimedLeaderOptions } from '@opentui/keymap/addons';
-import { type BindingConfig, type BindingValue, createBindingLookup, type FormatKeySequenceOptions, formatKeySequence } from '@opentui/keymap/extras';
+import { type BindingValue, createBindingLookup, type FormatKeySequenceOptions, formatKeySequence } from '@opentui/keymap/extras';
 import { getGraphSnapshot } from '@opentui/keymap/extras/graph';
 import { Array, Context, Effect, Formatter, Function, Number, Option, Order, pipe, Predicate, Queue, Record, Schema, Stream, Struct } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
@@ -10,27 +10,25 @@ import { Subscription } from 'effect/ui';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ACTIONS = {
-    dismiss: 'escape',
-    accept: ['return', 'kpenter'],
-    next: 'tab',
-    previous: 'shift+tab',
-    up: ['up', 'k'],
-    down: ['down', 'j'],
-    left: ['left', 'h'],
-    right: ['right', 'l'],
-    first: ['home', 'gg', 'ctrl+home'],
-    last: ['end', 'shift+g', 'ctrl+end'],
-    pageUp: 'pageup',
-    pageDown: 'pagedown',
-    toggle: ['space', 'ctrl+t'],
-    copy: ['y', 'ctrl+y'],
-} as const satisfies BindingConfig;
-
-const TITLES: { readonly [Name in keyof typeof ACTIONS]?: string | undefined } = { dismiss: 'Close', accept: 'Accept', next: 'Next', previous: 'Previous', up: 'Up', down: 'Down', left: 'Left', right: 'Right', first: 'First', last: 'Last', pageUp: 'Page up', pageDown: 'Page down', toggle: 'Mark', copy: 'Copy' };
+    dismiss: { keys: 'escape', title: 'Close' },
+    accept: { keys: ['return', 'kpenter'], title: 'Accept' },
+    next: { keys: 'tab', title: 'Next' },
+    previous: { keys: 'shift+tab', title: 'Previous' },
+    up: { keys: ['up', 'k'], title: 'Up' },
+    down: { keys: ['down', 'j'], title: 'Down' },
+    left: { keys: ['left', 'h'], title: 'Left' },
+    right: { keys: ['right', 'l'], title: 'Right' },
+    first: { keys: ['home', 'gg', 'ctrl+home'], title: 'First' },
+    last: { keys: ['end', 'shift+g', 'ctrl+end'], title: 'Last' },
+    pageUp: { keys: 'pageup', title: 'Page up' },
+    pageDown: { keys: 'pagedown', title: 'Page down' },
+    toggle: { keys: ['space', 'ctrl+t'], title: 'Mark' },
+    copy: { keys: ['y', 'ctrl+y'], title: 'Copy' },
+};
 
 const EDITOR_KEYS = new Set(['backspace', 'delete', 'end', 'home', 'left', 'right', 'space']);
 
-const ORDER = Struct.keys(ACTIONS);
+const RANKS = new Map(Struct.keys(ACTIONS).map((action, index) => [action, index + 1]));
 
 const PRIORITIES = ['fallback', 'default', 'override'] as const;
 
@@ -74,13 +72,13 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
 }: {
     readonly keymap: Keymap<T, E>;
     readonly bindings?: (Partial<Record.ReadonlyRecord<keyof typeof ACTIONS, BindingValue>> & Record.ReadonlyRecord<`${string}/${string}`, BindingValue>) | undefined;
-    readonly titles?: typeof TITLES | undefined;
+    readonly titles?: Partial<Record.ReadonlyRecord<keyof typeof ACTIONS, string | undefined>> | undefined;
     readonly keyNames?: Pick<FormatKeySequenceOptions, 'keyNameAliases' | 'modifierAliases' | 'separator'> | undefined;
     readonly leader?: TimedLeaderOptions | undefined;
 }) {
     const registry = yield* AtomRegistry.AtomRegistry;
-    const lookup = createBindingLookup<T, E>({ ...ACTIONS, ...bindings });
-    const actionTitles: typeof TITLES = { ...TITLES, ...titles };
+    const lookup = createBindingLookup<T, E>({ ...Record.map(ACTIONS, ({ keys }) => keys), ...bindings });
+    const actionTitles = { ...Record.map(ACTIONS, ({ title }) => title), ...titles };
     const format = (sequence: readonly KeySequencePart[]) => formatKeySequence(sequence, { ...keyNames, tokenDisplay: (_, { stroke, display }) => formatKeySequence([{ stroke, display }], keyNames) });
     const strokeOrder = new Map<string, number>();
     const keysOf = (on: Shortcut['on']) => (Predicate.isString(on) ? lookup.get(on) : [on]);
@@ -116,7 +114,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     const readCommands = () =>
         pipe(
             keymap.getCommandEntries({ visibility: 'registered' }),
-            Array.flatMap(({ command, bindings: commandBindings }) => Option.toArray(decodeCommand({ ...command, id: command.name, reachable: reachable(command['scope']) && isDrawnPredicate(command['isDrawn']) && command['isDrawn'](), keys: Array.dedupe(commandBindings.map(({ sequence }) => format(sequence))) }))),
+            Array.filterMap(({ command, bindings: commandBindings }) => decodeCommand({ ...command, id: command.name, reachable: reachable(command['scope']) && isDrawnPredicate(command['isDrawn']) && command['isDrawn'](), keys: Array.dedupe(commandBindings.map(({ sequence }) => format(sequence))) })),
             Array.sortWith((command) => !command.reachable, Order.Boolean),
             Array.dedupeWith((left, right) => left.id === right.id),
         );
@@ -187,7 +185,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
                         .filter(({ enabled }) => enabled !== false)
                         .flatMap(({ on, title, run }) => {
                             const text = title ?? (Predicate.isString(on) ? actionTitles[on] : undefined);
-                            const rank = title === undefined && Predicate.isString(on) ? 1 + ORDER.indexOf(on) : 0;
+                            const rank = title === undefined && Predicate.isString(on) ? (RANKS.get(on) ?? 0) : 0;
                             return keysOf(on).map((binding) => ({ ...binding, title: { text, rank, isDrawn }, cmd: run }));
                         }),
                     ...commandRows.flatMap(({ id, title, enabled, shortcuts: keys }) =>
@@ -207,13 +205,13 @@ const isTyping = Atom.make(false).pipe(Atom.keepAlive);
 const Scope = Context.Reference<number>('@rasm/tui/keyboard/Scope', { defaultValue: () => 0 });
 
 const commands = Atom.make((get) => {
-    const order = get(recent);
-    return Array.sortWith(get(keymapState).commands(), ({ id }) => (order.includes(id) ? order.indexOf(id) : order.length), Order.Number);
+    const order = new Map(get(recent).map((id, index) => [id, index]));
+    return Array.sortWith(get(keymapState).commands(), ({ id }) => order.get(id) ?? order.size, Order.Number);
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeCommand = Schema.decodeUnknownOption(Command);
+const decodeCommand = Schema.decodeUnknownResult(Command);
 
 const decodeTitle = Schema.decodeUnknownOption(Title);
 

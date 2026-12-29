@@ -73,8 +73,9 @@ const TrackHint = Mount.makeStream('TooltipTrackHint', { args: { delay: Schema.F
         return { state: { element, phase: hint === null ? 'waiting' : phase }, emit: [hint] } as const;
     };
     const close = ({ phase }: Target, delay: number, next?: Target) => (phase === 'open' || phase === 'long-press' ? { state: next ?? { element: undefined, phase: 'cooldown' as const }, emit: [null], after: delay } : { state: next ?? { element: undefined, phase: 'waiting' as const } });
+    const release = (current: Target, _: PointerEvent, { delay }: typeof args) => (current.phase === 'pressing' ? close(current, delay) : undefined);
     const isInsideTooltip = (event: Event) => event.composedPath().includes(node);
-    return track<{ readonly delay: number }, Target, (typeof Hint)['Type'] | null>(
+    return track<typeof args, Target, typeof Hint.Type | null>(
         {
             initial: { element: undefined, phase: 'waiting' },
             listeners: [
@@ -91,8 +92,8 @@ const TrackHint = Mount.makeStream('TooltipTrackHint', { args: { delay: Schema.F
                             const press = (next: Element) => (next.getAttribute('aria-disabled') === 'true' ? open(next) : { ...close(current, delay, { element: next, phase: 'pressing' }), after: delay });
                             return isInsideTooltip(event) ? undefined : UndefinedOr.match(element, { onUndefined: () => close(current, delay, { element: current.element, phase: 'dismissed' }), onDefined: press });
                         },
-                        pointerup: (current, _, { delay }) => (current.phase === 'pressing' ? close(current, delay) : undefined),
-                        pointercancel: (current, _, { delay }) => (current.phase === 'pressing' ? close(current, delay) : undefined),
+                        pointerup: release,
+                        pointercancel: release,
                         click: (current) => (current.phase === 'long-press' ? { state: { ...current, phase: 'open' }, consume: true } : undefined),
                         focusin: (current, event) => {
                             const element = findDescribedElement(event);

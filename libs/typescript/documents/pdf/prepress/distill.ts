@@ -1,5 +1,5 @@
 import { Array, Effect, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
-import type { Standard } from '#/conformance/standard';
+import { Standard } from '#/conformance/standard';
 import { PdfDocument } from '#/document';
 import { Ghostscript } from '#/engines/ghostscript';
 import { PdfError } from '#/errors';
@@ -7,19 +7,12 @@ import { Metadata } from '#/interchange/metadata';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const TARGETS = {
-    '1b': { definition: { PDFA: 1 }, subtype: 'GTS_PDFA1', info: {} },
-    '2b': { definition: { PDFA: 2 }, subtype: 'GTS_PDFA1', info: {} },
-    '3b': { definition: { PDFA: 3 }, subtype: 'GTS_PDFA1', info: {} },
-    x1a: { definition: { PDFX: 1 }, subtype: 'GTS_PDFX', info: { Trapped: 'False' } },
-    x3: { definition: { PDFX: 3 }, subtype: 'GTS_PDFX', info: { Trapped: 'False' } },
-    x4: { definition: { PDFX: 4 }, subtype: 'GTS_PDFX', info: { Trapped: 'False' } },
-} as const satisfies Partial<Record<Standard, { readonly definition: Readonly<Record<string, number>>; readonly subtype: string; readonly info: typeof Metadata.Info.Type }>>;
+const TARGETS = { A: { parameter: 'PDFA', subtype: 'GTS_PDFA1', info: {} }, X: { parameter: 'PDFX', subtype: 'GTS_PDFX', info: { Trapped: 'False' } } } as const;
 const POLICIES = { Keep: 0, Omit: 1, Abort: 2 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const OutputIntent = Schema.Struct({ standard: Schema.Literals(Struct.keys(TARGETS)), profile: Schema.Uint8Array, identifier: Schema.String, condition: Schema.optionalKey(Schema.String), registry: Schema.optionalKey(Schema.String), info: Schema.optionalKey(Schema.String) });
+const OutputIntent = Schema.Struct({ standard: Standard.pick(['1b', '2b', '3b', 'x1a', 'x3', 'x4']), profile: Schema.Uint8Array, identifier: Schema.String, condition: Schema.optionalKey(Schema.String), registry: Schema.optionalKey(Schema.String), info: Schema.optionalKey(Schema.String) });
 
 const Images = <const Filters extends readonly [string, ...string[]]>(filters: Filters) =>
     Schema.Struct({
@@ -39,14 +32,12 @@ const Options = Schema.Struct({
     violations: Schema.optionalKey(Schema.Literals(Struct.keys(POLICIES))),
     embedFonts: Schema.optionalKey(Schema.Boolean),
     subsetFonts: Schema.optionalKey(Schema.Boolean),
-    images: Schema.optionalKey(Schema.Struct({ color: Schema.optionalKey(Images(['DCTEncode', 'FlateEncode'])), gray: Schema.optionalKey(Images(['DCTEncode', 'FlateEncode'])), mono: Schema.optionalKey(Images(['CCITTFaxEncode', 'FlateEncode', 'RunLengthEncode'])) })),
+    images: Schema.optionalKey(Schema.Struct({ ...Struct.Record(['color', 'gray'], Schema.optionalKey(Images(['DCTEncode', 'FlateEncode']))), mono: Schema.optionalKey(Images(['CCITTFaxEncode', 'FlateEncode', 'RunLengthEncode'])) })),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeOptions = Schema.decodeEffect(Schema.toType(Options));
-
-const isOutputIntent = Schema.is(OutputIntent);
 
 const pdfName = (name?: string) => UndefinedOr.map(name, (value) => ({ name: value }));
 
@@ -78,16 +69,19 @@ const distill = Object.assign(
             ? source.use('structure tags', (pdf) => !pdf.getTrailer().get('Root', 'StructTreeRoot').isNull() || pdf.getTrailer().get('Root', 'MarkInfo', 'Marked').asBoolean()).pipe(Effect.flatMap((tagged) => (tagged ? PdfError.of({ _tag: 'Unsupported', engine: 'ghostscript' }, 'tagged document') : source.decrypted)))
             : Effect.succeed(source.postScript);
         const { output } = decoded;
-        const intent = Option.liftPredicate(output, isOutputIntent);
-        const definition = Option.match(intent, { onNone: () => ({}), onSome: ({ standard }) => TARGETS[standard].definition });
+        const intent = output instanceof Uint8Array ? undefined : output;
+        const definition = UndefinedOr.map(intent, ({ standard }) => {
+            const { family, part } = Standard.attributes[standard];
+            return { [TARGETS[family].parameter]: part };
+        });
         const profile = output instanceof Uint8Array ? output : output?.profile;
         const { files } = yield* Ghostscript.run({ device: 'pdfwrite', input, output: 'distilled.pdf', parameters: { ...parameters(decoded), ...definition, ...(profile !== undefined && { OutputICCProfile: { file: profile } }) } });
         const fileBytes = yield* Effect.fromOption(Array.head(Record.values(files)), () => PdfError.of({ _tag: 'Failed', engine: 'ghostscript' }, 'distilled document'));
         const document = yield* PdfDocument.open(fileBytes);
         yield* Effect.forEach(
-            Option.toArray(intent),
+            Array.fromNullishOr(intent),
             Effect.fnUntraced(function* ({ standard, profile: bytes, identifier, condition, registry, info }) {
-                const target = TARGETS[standard];
+                const target = TARGETS[Standard.attributes[standard].family];
                 yield* document.use(
                     'output intent',
                     (pdf, { ColorSpace }, own) => {

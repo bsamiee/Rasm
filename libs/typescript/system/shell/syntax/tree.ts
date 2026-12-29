@@ -14,8 +14,8 @@ type Link = { readonly node: Node; readonly parent: Node | null; readonly prop: 
 
 class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: ReturnType<typeof createSourceIndex> }> {
     readonly #links = indexLinks(this.syntax);
-    readonly #children = Function.memoize((links: ReadonlyMap<Node, Link>) => Map.groupBy(links.values(), ({ parent }) => parent));
-    readonly #nodeTypes = Function.memoize((links: ReadonlyMap<Node, Link>) => Map.groupBy(links.keys(), ({ type }) => type));
+    static readonly #children = Function.memoize((links: ReadonlyMap<Node, Link>) => Map.groupBy(links.values(), ({ parent }) => parent));
+    static readonly #nodeTypes = Function.memoize((links: ReadonlyMap<Node, Link>) => Map.groupBy(links.keys(), ({ type }) => type));
 
     static index(source: string, syntax: File): Tree {
         return new Tree({ syntax, sourceIndex: createSourceIndex(source) });
@@ -40,7 +40,7 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: Ret
     nodes(): readonly Node[];
     nodes<T extends Node['type']>(...types: readonly [T, ...T[]]): readonly Extract<Node, { readonly type: T }>[];
     nodes(...types: readonly Node['type'][]): readonly Node[] {
-        return types.length === 0 ? Array.fromIterable(this.#links.keys()) : types.flatMap((type) => this.#nodeTypes(this.#links).get(type) ?? []);
+        return types.length === 0 ? Array.fromIterable(this.#links.keys()) : types.flatMap((type) => Tree.#nodeTypes(this.#links).get(type) ?? []);
     }
 
     link(node: Node): Link | undefined {
@@ -70,7 +70,7 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: Ret
     }
 
     #childrenOf(node: Node | null): readonly Link[] {
-        return this.#children(this.#links).get(node) ?? [];
+        return Tree.#children(this.#links).get(node) ?? [];
     }
 
     // --- [WORDS]

@@ -11,8 +11,8 @@
         "./model/portfolio": "./model/portfolio.ts",
         "./site/page": "./site/page.ts",
         "./site/page.cases": "./site/page.cases.ts",
-        "./site/route": "./site/route.ts",
         "./site/page.css": "./site/page.css",
+        "./site/route": "./site/route.ts",
         "./theme.config": "./theme.config.ts",
         "./package.json": "./package.json"
     },

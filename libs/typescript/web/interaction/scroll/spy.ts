@@ -1,10 +1,11 @@
 import { Array, Effect, Equal, MutableRef, Number, Option, Queue, Schema, Stream } from 'effect';
 import { Mount } from 'effect/ui';
+import { Box } from '#/box';
 import { scrollContainers } from '#/scroll/containers';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Args = Schema.Struct({ item: Schema.String, ids: Schema.String.pipe(Schema.Array, Schema.optional), axis: Schema.optional(Schema.Literals(['inline', 'block'])), requestedSection: Schema.optional(Schema.String) });
+const Args = Schema.Struct({ item: Schema.String, ids: Schema.String.pipe(Schema.Array, Schema.optional), axis: Schema.optional(Box.Axis), requestedSection: Schema.optional(Schema.String) });
 
 const Event = Schema.Struct({ id: Schema.Option(Schema.String), scrolled: Schema.Boolean });
 

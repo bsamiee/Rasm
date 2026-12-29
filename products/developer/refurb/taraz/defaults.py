@@ -46,23 +46,26 @@ _FIELD = fullname(msgspec.field)
 
 def _declared(written: Counter[SymbolNode | None], callee: Expression, /) -> SymbolNode | None:
     """Declaration a call reaches: its referenced symbol, the member of its receiver's type, or the function a callable variable holds where it is final or bound once, since Refurb types a rebound variable by its first binding."""
-    unresolved = isinstance(callee, MemberExpr) and callee.node is None
-    member = owner.get(callee.name) if unresolved and (owner := classed(callee.expr)) is not None else None
-    symbol = callee.node if isinstance(callee, RefExpr) and not unresolved else None if member is None else member.node
-    match callee, symbol:
-        case IndexExpr(analyzed=TypeApplication(expr=constructor)), _:
+    match callee:
+        case IndexExpr(analyzed=TypeApplication(expr=constructor)):
             return _declared(written, constructor)
-        case _, Decorator(func=function) | OverloadedFuncDef(impl=Decorator(func=function) | (FuncDef() as function)):
+        case MemberExpr(node=None, expr=receiver, name=name) if (owner := classed(receiver)) is not None and (member := owner.get(name)) is not None:
+            symbol = member.node
+        case RefExpr():
+            symbol = callee.node
+        case _:
+            return None
+    match symbol:
+        case Decorator(func=function) | OverloadedFuncDef(impl=Decorator(func=function) | (FuncDef() as function)):
             return function
-        case _, Var() as variable if (variable.is_final or written[variable] == 1) and isinstance(signature := typed(callee), CallableType):
+        case Var() as variable if (variable.is_final or written[variable] == 1) and isinstance(signature := typed(callee), CallableType):
             return signature.type_object() if signature.is_type_obj() else get_func_def(signature)
-        case _, TypeAlias(python_3_12_type_alias=False) as alias if (info := named(alias)) is not None:
+        case TypeAlias(python_3_12_type_alias=False) as alias if (info := named(alias)) is not None:
             return info
         case _:
             return symbol
 
 
-@cache
 def _defaults(declared: FuncDef | TypeInfo, /) -> Mapping[str, Expression]:
     """Default of each keyword a function no subclass overrides takes, or of each field a `msgspec.Struct` holds, from the `msgspec.field` default or value the first class in resolution order assigning it states."""
     match declared:
@@ -118,6 +121,7 @@ class ErrorRestatedDefault(Rule):
     @classmethod
     def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each keyword argument restating the literal default a final or same-module function or a `msgspec.Struct` field declares."""
+        defaults = cache(_defaults)
         functions = frozenset((*(found for found in file.nodes(FuncDef) if not found.is_decorated), *(found.func for found in file.nodes(Decorator) if not found.decorators)))
         return (
             cls.at(value, f"`{name}={stringify(value)}` restates the default `{declared.name}` declares, omit `{name}`", (Edit.of(value),))
@@ -137,5 +141,5 @@ class ErrorRestatedDefault(Rule):
             )
             if stated and (isinstance(declared := _declared(file.written, call.callee), TypeInfo) or (isinstance(declared, FuncDef) and declared in functions))
             for name, value in stated
-            if is_equivalent(value, _defaults(declared).get(name))
+            if is_equivalent(value, defaults(declared).get(name))
         )

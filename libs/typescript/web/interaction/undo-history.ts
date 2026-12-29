@@ -1,4 +1,4 @@
-import { Array, Duration, Option, Schema } from 'effect';
+import { Array, Duration, Function, Option, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,8 +13,6 @@ interface UndoHistory<A> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const keepRestored = <A>(restored: A): A => restored;
-
 const UndoHistory = {
     of: <Value extends Schema.Top>(value: Value) => Schema.Struct({ past: Schema.Array(value), present: value, future: Schema.Array(value), step: Schema.Option(Step) }),
     start: <A>(present: A): UndoHistory<A> => ({ past: [], present, future: [], step: Option.none() }),
@@ -23,9 +21,9 @@ const UndoHistory = {
         return { past: isJoined ? history.past : Array.takeRight(Array.append(history.past, history.present), depth), present, future: [], step: Option.fromUndefinedOr(step) };
     },
     replace: <A>(history: UndoHistory<A>, present: A): UndoHistory<A> => ({ ...history, present, step: Option.none() }),
-    undo: <A>(history: UndoHistory<A>, restore: (restored: A, present: A) => A = keepRestored): UndoHistory<A> =>
+    undo: <A>(history: UndoHistory<A>, restore: (restored: A, present: A) => A = Function.identity): UndoHistory<A> =>
         Array.matchRight(history.past, { onEmpty: () => history, onNonEmpty: (past, last) => ({ past, present: restore(last, history.present), future: [history.present, ...history.future], step: Option.none() }) }),
-    redo: <A>(history: UndoHistory<A>, restore: (restored: A, present: A) => A = keepRestored): UndoHistory<A> =>
+    redo: <A>(history: UndoHistory<A>, restore: (restored: A, present: A) => A = Function.identity): UndoHistory<A> =>
         Array.matchLeft(history.future, { onEmpty: () => history, onNonEmpty: (next, future) => ({ past: [...history.past, history.present], present: restore(next, history.present), future, step: Option.none() }) }),
     map: <A, B>(history: UndoHistory<A>, change: (value: A) => B): UndoHistory<B> => ({ ...history, past: history.past.map(change), present: change(history.present), future: history.future.map(change) }),
 } as const;

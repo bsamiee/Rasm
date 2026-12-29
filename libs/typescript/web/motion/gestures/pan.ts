@@ -1,5 +1,5 @@
 import type { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
-import { Array, Effect, Function, MutableRef, Record, Result, Schema } from 'effect';
+import { Array, Chunk, Effect, Function, MutableRef, Record, Result, Schema } from 'effect';
 import { Renderer } from 'effect/ui';
 import { distance2D, type PanInfo, PanSession } from 'motion-dom';
 
@@ -88,14 +88,22 @@ const Pan = Object.assign(Args, {
             const box = space();
             const { onStart, onMove, onRelease, onCancel } = press(down, box);
             const lockedAxis = MutableRef.make(axis);
-            const projectToAxis = (point: typeof Point.Type) => Record.map(toLocal(box, { ...point, w: 0 }), (value, key) => ((MutableRef.get(lockedAxis) ?? key) === key ? value : 0));
-            const moves = MutableRef.make<Readonly<PanSession['history']>>([]);
+            const project = ({ x, y }: typeof Point.Type) => {
+                const lock = MutableRef.get(lockedAxis);
+                return { x: lock === 'y' ? 0 : x, y: lock === 'x' ? 0 : y };
+            };
+            const localPan = (pan: PanInfo) => {
+                const transform = box.fromClient();
+                const vector = (point: typeof Point.Type) => project(transform.transformPoint({ ...point, w: 0 }));
+                return { ...pan, offset: vector(pan.offset), velocity: vector(pan.velocity) };
+            };
+            const moves = MutableRef.make(Chunk.empty<PanSession['history'][number]>());
             const releasedLength = MutableRef.make(Infinity);
             const recordMove = ({ clientX, clientY, timeStamp }: PointerEvent) => {
-                MutableRef.update(moves, Array.append({ x: clientX, y: clientY, timestamp: timeStamp }));
+                MutableRef.update(moves, Chunk.append({ x: clientX, y: clientY, timestamp: timeStamp }));
             };
             const restampHistory = ({ pageX, pageY, clientX, clientY, timeStamp }: PointerEvent) => {
-                const pagePoints = MutableRef.get(moves).map(({ x, y, timestamp }) => ({ x: x + pageX - clientX, y: y + pageY - clientY, timestamp }));
+                const pagePoints = Chunk.toReadonlyArray(MutableRef.get(moves)).map(({ x, y, timestamp }) => ({ x: x + pageX - clientX, y: y + pageY - clientY, timestamp }));
                 session.history = session.history.slice(0, 1).flatMap((origin) => [{ ...origin, timestamp: down.timeStamp }, ...Array.dropWhile(pagePoints, (point) => distance2D(point, origin) < threshold), { x: pageX, y: pageY, timestamp: timeStamp }]);
                 MutableRef.set(releasedLength, session.history.length);
             };
@@ -110,14 +118,14 @@ const Pan = Object.assign(Args, {
                         MutableRef.set(draggedPointerId, down.pointerId);
                         node.toggleAttribute('data-dragging', true);
                         Result.try(() => node.setPointerCapture(down.pointerId));
-                        onStart?.(Record.map(projectToAxis(offset), (value) => value * share));
+                        onStart?.(Record.map(project({ x, y }), (value) => value * share));
                     },
                     onMove: (_, pan) => {
                         session.history.splice(MutableRef.get(releasedLength));
-                        onMove({ ...pan, offset: projectToAxis(pan.offset), velocity: projectToAxis(pan.velocity) });
+                        onMove(localPan(pan));
                     },
                     onEnd: ({ type }, pan) => {
-                        const lastPan = { ...pan, offset: projectToAxis(pan.offset), velocity: projectToAxis(pan.velocity) };
+                        const lastPan = localPan(pan);
                         const cancelPress = end();
                         const finish = type === 'pointercancel' ? cancelPress : () => onRelease(lastPan);
                         finish();

@@ -72,7 +72,7 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
         Result.gen(function* () {
             const wavelengths = grid(Array.headNonEmpty(palette).absorption);
             const bands = Array.map(palette, (pigment) => Record.map(Pigment.fields, (_schema, side) => pigment[side].resample(wavelengths).values));
-            const { measured, objective } = isSpectrum(target) ? { measured: target, objective: target.color(viewing) } : { measured: Spectrum.fromColor(target), objective: target };
+            const { measured, objective } = Schema.is(Spectrum)(target) ? { measured: target, objective: target.color(viewing) } : { measured: Spectrum.fromColor(target), objective: target };
             const ratios = Array.map(measured.resample(wavelengths).values, ratio);
             const mixtureOf = (concentrations: readonly number[]) => Pigment.Mixture.makeOption(Array.map(palette, (pigment, index) => [pigment, Array.getUnsafe(concentrations, index)] as const));
             const shares = (concentrations: readonly number[]) => {
@@ -100,7 +100,7 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
     reflectance({ surface }: { readonly surface?: { readonly refractiveIndex: number } | undefined } = {}): Spectrum {
         const body = Array.zipWith(this.absorption.values, this.scattering.values, (absorption, scattering) => {
             const quotient = absorption / scattering;
-            return 1 + quotient - Math.sqrt(quotient ** 2 + 2 * quotient);
+            return 1 / (1 + quotient + Math.sqrt(quotient * (quotient + 2)));
         });
         return Spectrum.make({
             ...this.absorption,
@@ -162,8 +162,6 @@ const ratio = (reflectance: number) => {
     const floored = Math.max(Number.Number.EPSILON, reflectance);
     return (1 - floored) ** 2 / (2 * floored);
 };
-
-const isSpectrum = Schema.is(Spectrum);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

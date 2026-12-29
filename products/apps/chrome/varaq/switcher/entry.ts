@@ -30,7 +30,7 @@ class SwitcherEntry extends Schema.Opaque<SwitcherEntry>()(Schema.Struct({ ...St
 
     // --- [READING]
 
-    static readonly query = Effect.suspend(() => ExtensionError.call('open and closed tabs', () => Promise.all([browser.tabs.query({ windowType: 'normal' }), browser.tabGroups.query({}), ...getSessionApis().map((api) => api.getRecentlyClosed())])));
+    static readonly query = ExtensionError.call('open and closed tabs', () => Promise.all([browser.tabs.query({ windowType: 'normal' }), browser.tabGroups.query({}), ...getSessionApis().map((api) => api.getRecentlyClosed())]));
 
     static readonly changes = Stream.callback<void>(
         (queue) => {
@@ -58,7 +58,10 @@ class SwitcherEntry extends Schema.Opaque<SwitcherEntry>()(Schema.Struct({ ...St
         };
     };
 
-    static readonly search = ({ open, closed }: typeof SwitcherEntry.List.Type, query: string) => rank(grammar.parse(query).scopes.includes('closed') ? closed : open, query);
+    static readonly search = ({ open, closed }: typeof SwitcherEntry.List.Type, query: string) => {
+        const parsed = grammar.parse(query);
+        return rank(parsed.scopes.includes('closed') ? closed : open, parsed);
+    };
 
     // --- [ACTIONS]
 

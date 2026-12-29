@@ -1,6 +1,6 @@
 import { type OpenTui, OpenTuiSubscription } from '@effect/ui-opentui';
 import { type BaseRenderable, type BoxRenderable, ScrollBoxRenderable } from '@opentui/core';
-import { Array, Effect, Layer, Number, Option, Queue, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Layer, Number, Option, Queue, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Component, Mount, UiAtom } from 'effect/ui';
 
@@ -24,8 +24,9 @@ const reservations = Atom.make<readonly Reservation[]>([]).pipe(Atom.keepAlive);
 
 const safeArea = Atom.make((get): OpenTui.Rect => {
     const { width, height } = get(viewport);
-    const reservedExtent = (side: Reservation['side']) => Number.sumAll(get(reservations).flatMap((reservation) => (reservation.side === side ? [reservation.extent] : [])));
-    return { x: reservedExtent('left'), y: reservedExtent('top'), width: Math.max(0, width - reservedExtent('left') - reservedExtent('right')), height: Math.max(0, height - reservedExtent('top') - reservedExtent('bottom')) };
+    const bySide = Object.groupBy(get(reservations), ({ side }) => side);
+    const { left, right, top, bottom } = Record.map(EXTENTS, (_, side) => Number.sumAll((bySide[side] ?? []).values().map(Struct.get('extent'))));
+    return { x: left, y: top, width: Math.max(0, width - left - right), height: Math.max(0, height - top - bottom) };
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

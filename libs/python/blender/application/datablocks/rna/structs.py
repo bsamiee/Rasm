@@ -208,16 +208,18 @@ def rna_definition(struct: object) -> bpy.types.Struct:
 
 def definition_at(struct: object, path: str) -> Option[bpy.types.Struct]:
     """Returns the definition a data path reaches from a struct or struct type through pointers, collection items, and a collection's own definition, Nothing past a value."""
-    held_steps = steps(path).default_value((-1,))
+    held_steps = steps(path).to_option().to_optional()
+    if held_steps is None:
+        return NOTHING
 
     def reached(held: bpy.types.Struct, at: int, /) -> Option[bpy.types.Struct]:
         if at == len(held_steps):
             return Some(held)
-        name, *following = held_steps[at : at + 2]
+        (_, name), *following = held_steps[at : at + 2]
         if not isinstance(name, str):
             return NOTHING
         match catch(held.properties.__getitem__, exception=KeyError)(name).to_option(), following:
-            case Some(bpy.types.CollectionProperty(fixed_type=target)), [int() | tuple()]:
+            case Some(bpy.types.CollectionProperty(fixed_type=target)), [(_, int() | tuple())]:
                 stride = 2
             case Some(bpy.types.CollectionProperty(srna=target) | bpy.types.PointerProperty(fixed_type=target)), _:
                 stride = 1

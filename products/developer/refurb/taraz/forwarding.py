@@ -1,10 +1,8 @@
 """Properties forwarding a member another object already holds."""
 
-from collections.abc import Container, Iterable, Iterator
+from collections.abc import Container, Iterable
 import enum
 import functools
-from itertools import chain
-import operator
 import types
 from typing import override, Self
 
@@ -28,9 +26,8 @@ from mypy.nodes import (
     Statement,
     StrExpr,
     SuperExpr,
-    TypeInfo,
 )
-from mypy.types import CallableType, get_proper_type, Instance, OVERRIDE_DECORATOR_NAMES, TupleType, Type, TypeAliasType, UnionType
+from mypy.types import Instance, OVERRIDE_DECORATOR_NAMES
 from refurb.checks.common import is_equivalent
 
 from refurb_taraz.modules import Module
@@ -42,7 +39,6 @@ from refurb_taraz.traversal import steps
 
 _CACHED = fullname(functools.cached_property)
 _PROPERTIES = frozenset((fullname(property), fullname(enum.property), fullname(types.DynamicClassAttribute), _CACHED))
-_GETTER = f"{operator.__name__}.attrgetter"
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -69,21 +65,6 @@ def _named(value: Expression, owner: str, name: str, modules: Container[str], /)
             return (info := classed(held)) is not None and info.module_name not in modules
         case _:
             return False
-
-
-def _unions(part: Type | None, /) -> Iterator[frozenset[TypeInfo]]:
-    """Classes each union within a type holds side by side, a recursive alias left closed."""
-    match part:
-        case UnionType(items=items):
-            return chain((frozenset(member.type for member in map(get_proper_type, items) if isinstance(member, Instance)),), chain.from_iterable(map(_unions, items)))
-        case TypeAliasType(is_recursive=False):
-            return _unions(get_proper_type(part))
-        case Instance(args=parts) | TupleType(items=parts):
-            return chain.from_iterable(map(_unions, parts))
-        case CallableType(arg_types=arguments, ret_type=answer):
-            return chain.from_iterable(map(_unions, (*arguments, answer)))
-        case _:
-            return iter(())
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
@@ -134,12 +115,12 @@ class ErrorForwardingProperty(Rule):
             match value:
                 case LambdaExpr(arguments=[parameter], body=Block(body=[ReturnStmt(expr=Expression() as returned)])) if _forwarded(returned, parameter.variable.name, cached=cached):
                     return returned
-                case CallExpr(callee=RefExpr(fullname=name), args=[StrExpr(value=path) as read], arg_kinds=[ArgKind.ARG_POS]) if name == _GETTER and "." in path:
+                case CallExpr(callee=RefExpr(fullname="operator.attrgetter"), args=[StrExpr(value=path) as read], arg_kinds=[ArgKind.ARG_POS]) if "." in path:
                     return read
                 case _:
                     return None
 
-        unions = tuple(chain.from_iterable(_unions(function.type) for function in file.nodes(FuncDef)))
+        unions = tuple(frozenset(item.type for item in members if isinstance(item, Instance)) for members in file.unions(FuncDef))
 
         def forwarding(statement: Statement) -> tuple[tuple[Context, str, Expression], ...]:
             """The property a class body statement declares forwarding a member: a decorated getter alone or with plain accessors, or a property call of a forwarding getter and its docstring."""

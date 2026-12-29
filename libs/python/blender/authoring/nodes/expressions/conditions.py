@@ -13,23 +13,19 @@ from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type CompareMode = Literal["ELEMENT", "LENGTH", "AVERAGE", "DOT_PRODUCT", "DIRECTION"]
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def switch(gate: Input[float], off: Input, on: Input, /, *, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
     """Builds a native Switch with lazy evaluation for a single-value gate."""
-    shape = socket_type_of(off, on) if socket_type is None else base_socket(socket_type)
+    shape = base_socket(socket_type or socket_type_of(off, on))
     given = {"Switch": gate, "False": broadcast(off, shape), "True": broadcast(on, shape)}
     return Expr.of(bpy.types.GeometryNodeSwitch, inputs=given, socket="Output", socket_type=shape, input_type=DATA_TYPES[shape])
 
 
 def menu_switch[C: MenuItem | Choice](selector: Input | C, cases: Mapping[C, Input], /, *, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
     """Builds Menu Switch over items, enum members or case classes in case order, a selector given as one of them fixing the choice."""
-    kind = socket_type_of(*cases.values()) if socket_type is None else base_socket(socket_type)
+    kind = base_socket(socket_type or socket_type_of(*cases.values()))
     chosen, given = (MenuItem.of(selector), ()) if is_choice(selector) else (None, () if selector is None else (("Menu", selector),))
     cased = enumerate((broadcast(value, kind) for value in cases.values()), 1)
     return Expr(
@@ -76,13 +72,13 @@ def compare(
     /,
     *,
     data_type: type[bpy.types.NodeSocket] | None = None,
-    mode: CompareMode = "ELEMENT",
+    mode: Literal["ELEMENT", "LENGTH", "AVERAGE", "DOT_PRODUCT", "DIRECTION"] = "ELEMENT",
     epsilon: Input[float] | None = None,
     angle: Input[float] | None = None,
     dot: Input[float] | None = None,
 ) -> Expr:
     """Compares native operands with optional tolerance, angle, or dot-product threshold."""
-    carrier = socket_type_of(a, b) if data_type is None else base_socket(data_type)
+    carrier = base_socket(data_type or socket_type_of(a, b))
     shape: type[bpy.types.NodeSocket]
     match carrier, operation:
         case _, "BRIGHTER" | "DARKER":

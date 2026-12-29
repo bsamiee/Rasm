@@ -3,6 +3,7 @@
 from collections.abc import Callable, Generator, Iterable
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import accumulate
 import time
 from typing import Final
@@ -59,8 +60,7 @@ class LiveDesigns:
     _quiet: float = 0.0
     _rests: float | None = None
     _follows: bool | None = None
-    _bakes: dict[int, ObjectBake] = field(default_factory=dict)
-    _read_from: dict[int, frozenset[int]] = field(default_factory=dict)
+    _bakes: dict[int, tuple[ObjectBake, frozenset[int]]] = field(default_factory=dict)
     _course: Generator[float] | None = None
     _written: dict[int, str] = field(default_factory=dict)
 
@@ -111,32 +111,28 @@ class LiveDesigns:
 
     def _forget(self, moved: frozenset[bpy.types.ID], /, *, around: bool) -> None:
         """Has objects read again at their next bake that moved or changed their shape, and those that follow their surroundings where anything `around` them may have changed, come or gone."""
-        gone = {block.session_uid for block in moved} if self._read_from else set[int]()
-        self._read_from = {uid: read for uid, read in self._read_from.items() if read.isdisjoint(gone) and not (around and self._bakes[uid].settings.surroundings is not None)}
+        gone = {block.session_uid for block in moved}
+        self._bakes = {uid: (bake, read if read.isdisjoint(gone) and not (around and bake.settings.surroundings is not None) else frozenset()) for uid, (bake, read) in self._bakes.items()}
 
     def read(self, item: bpy.types.Object, /) -> ObjectBake | None:
-        """What was last read of an object, for a bake somebody presses for to go on from."""
-        return self._bakes.get(item.session_uid)
+        """Return the most recent bake, including one whose geometry must be read again."""
+        return held[0] if (held := self._bakes.get(item.session_uid)) is not None else None
 
     def keep(self, bake: ObjectBake, /) -> None:
-        """Keeps what was read of the active object and those that follow their surroundings for their next bake."""
-        item = bake.unwrapped.receiver
-        if item != bpy.context.active_object and bake.settings.surroundings is None:
+        """Keep the newest readings that fit for the active object and those that follow their surroundings."""
+        item, active = bake.unwrapped.receiver, bpy.context.active_object
+        if item != active and bake.settings.surroundings is None:
             return
-        self._bakes.pop(item.session_uid, None)
-        self._bakes[item.session_uid] = bake
-        read = frozenset(block.session_uid for block in (item, item.data) if block is not None)
-        self._read_from[item.session_uid] = read
+        uid = item.session_uid
+        self._bakes.pop(uid, None)
+        self._bakes[uid] = bake, frozenset(block.session_uid for block in (item, item.data) if block is not None)
         self._trim()
 
     def _trim(self) -> None:
-        """Keeps the newest readings that fit, counting every tile measured, drafts included."""
-        item = bpy.context.active_object
-        active = None if item is None else item.session_uid
-        total = accumulate(bake.unwrapped.kept_texels for bake in reversed(self._bakes.values()))
-        small = {uid for uid, count in zip(reversed(self._bakes), total, strict=True) if count <= KEPT_TEXELS}
-        self._bakes = {uid: bake for uid, bake in self._bakes.items() if uid in small and (uid == active or bake.settings.surroundings is not None)}
-        self._read_from = {uid: read for uid, read in self._read_from.items() if uid in self._bakes}
+        active = bpy.context.active_object
+        total = accumulate(held.unwrapped.kept_texels for held, _ in reversed(self._bakes.values()))
+        small = {key for key, count in zip(reversed(self._bakes), total, strict=True) if count <= KEPT_TEXELS}
+        self._bakes = {key: row for key, row in self._bakes.items() if key in small and ((active is not None and key == active.session_uid) or row[0].settings.surroundings is not None)}
 
     def form(self, items: Iterable[bpy.types.Object], /) -> None:
         """Has objects show their designs whether or not they show a bake yet, the active one first and those that wait for a press of Bake left out."""
@@ -249,7 +245,8 @@ class LiveDesigns:
         materials, uid = {design.material for design in _live_designs(item)}, item.session_uid
 
         def read(library: MaterialLibrary, /) -> Outcome[tuple[ObjectBake, str]]:
-            bake = ObjectBake.of(bpy.context, item, library, slots=materials.__contains__, earlier=self._bakes.get(uid), unchanged=uid in self._read_from)
+            earlier, sources = self._bakes.get(uid, (None, frozenset()))
+            bake = ObjectBake.of(bpy.context, item, library, slots=materials.__contains__, earlier=earlier, unchanged=bool(sources))
             return bake.bind(lambda held: held.identity().map(lambda full: (held, full)))
 
         match LIBRARY[self.addon]().bind(read):
@@ -320,7 +317,6 @@ class LiveDesigns:
         if self._course is not None:
             self._course.close()
         self._bakes.clear()
-        self._read_from.clear()
         self._follows = None
         self._course, self._rests, self._met = None, None, self._heard
 
@@ -341,11 +337,8 @@ def live_updates(addon: Addon, /) -> Declarations:
     """Listens for edits, undo, saves, designs from other files and new scene units while the extension is enabled."""
     events = bpy.app.handlers
 
-    def edited(_scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /) -> Outcome[None]:
-        return LIVE[addon].notice(depsgraph)
-
-    def played(_scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /) -> Outcome[None]:
-        return LIVE[addon].notice(depsgraph, frame=True)
+    def edited(_scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /, *, frame: bool = False) -> Outcome[None]:
+        return LIVE[addon].notice(depsgraph, frame=frame)
 
     def imported(found: bpy.types.BlendImportContext, /) -> Outcome[None]:
         brought = {item.id for item in found.import_items}
@@ -357,15 +350,14 @@ def live_updates(addon: Addon, /) -> Declarations:
     return (
         LIVE,
         Handler(events.depsgraph_update_post, edited),
-        Handler(events.frame_change_post, played),
+        Handler(events.frame_change_post, partial(edited, frame=True)),
         *(Handler(event, heard(lambda live: Ok(live.stop()))) for event in (events.undo_pre, events.redo_pre, events.load_pre)),
         *(Handler(event, heard(LiveDesigns.revert)) for event in (events.undo_post, events.redo_post)),
         Handler(events.save_pre, pack_session_images),
         Handler(events.load_post, fit_designs),
         Handler(events.blend_import_post, imported),
         Subscription(bpy.types.UnitSettings, ("scale_length", "system"), fit_designs),
-        Subscription(bpy.types.Object, ("hide_render",), heard(LiveDesigns.visibility)),
-        Subscription(bpy.types.Collection, ("hide_render",), heard(LiveDesigns.visibility)),
+        *(Subscription(kind, ("hide_render",), heard(LiveDesigns.visibility)) for kind in (bpy.types.Object, bpy.types.Collection)),
         Subscription(bpy.types.LayerCollection, ("exclude",), heard(LiveDesigns.visibility)),
     )
 

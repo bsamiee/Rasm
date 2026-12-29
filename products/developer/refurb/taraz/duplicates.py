@@ -5,6 +5,7 @@ import inspect
 from itertools import chain, count, repeat, starmap
 from typing import override, Self
 
+from more_itertools import map_reduce
 from mypy.checker import flatten
 from mypy.nodes import (
     AssignmentStmt,
@@ -43,7 +44,6 @@ from mypy.nodes import (
 )
 from mypy.types import AnyType, CallableType, get_proper_type
 
-from refurb_taraz.edits import Edit
 from refurb_taraz.modules import Module
 from refurb_taraz.patterns import captured
 from refurb_taraz.rules import Rule
@@ -68,8 +68,8 @@ def _branched(held: object, scope: Mapping[SymbolNode, int], /) -> tuple[Hashabl
             return (RefExpr, definition), ()
         case MemberExpr(expr=owner, name=member):
             return (MemberExpr, member), ((owner, scope),)
-        case GeneratorExpr() | DictionaryComprehension() if not any(held.is_async) and all(isinstance(target, NameExpr) for target in flatten(TupleExpr(held.indices))):
-            inner = {**scope, **{target.node: len(scope) + index for index, target in enumerate(flatten(TupleExpr(held.indices))) if isinstance(target, NameExpr) and target.node is not None}}
+        case GeneratorExpr() | DictionaryComprehension() if not any(held.is_async) and (targets := tuple(flatten(TupleExpr(held.indices)))) and all(isinstance(target, NameExpr) for target in targets):
+            inner = {**scope, **{target.node: len(scope) + index for index, target in enumerate(targets) if isinstance(target, NameExpr) and target.node is not None}}
             output = (held.left_expr,) if isinstance(held, GeneratorExpr) else (held.key, held.value)
             return (type(held), len(held.indices)), (*zip(held.sequences, chain((scope,), repeat(inner))), *zip((*held.indices, held.condlists, *output), repeat(inner)))
         case (
@@ -154,21 +154,20 @@ class ErrorDuplicateDefinition(Rule):
                 case _:
                     return None
 
-        def merged(function: FuncDef, owner: FuncDef) -> tuple[Edit, ...]:
-            """The repeated function's calls through the first, none where one passes a parameter by name or reads the function as a value."""
-            return file.inlined(function, function, owner) if positional.issuperset(file.references.get(function, ())) else ()
-
         def repeated(siblings: Iterable[object], inherited: frozenset[str]) -> Iterable[Self]:
             functions = tuple(found for found in siblings if isinstance(found, FuncDef) and not found.name.startswith("__") and found.name not in inherited)
-            rows = tuple((*found, function) for function in functions for found in filter(None, (computed(function),))) if len(functions) > 1 else ()
-            original = {key: function for key, _, function in reversed(rows)}
+            rows = ((*found, function) for function in functions if (found := computed(function)) is not None)
+            groups = map_reduce(rows, lambda row: row[0], lambda row: (row[1], row[2])) if len(functions) > 1 else {}
             return (
                 cls.at(function, f"`{function.name}` repeats the traversal of `{owner.name}`. Share an iterator and let callers decide how much to consume")
                 if traversal
-                else cls.at(function, f"`{function.name}` repeats the computation of `{owner.name}`. Keep one definition", merged(function, owner))
-                for key, traversal, function in rows
-                for owner in (original[key],)
-                if owner is not function
+                else cls.at(
+                    function,
+                    f"`{function.name}` repeats the computation of `{owner.name}`. Keep one definition",
+                    file.inlined(function, function, owner) if positional.issuperset(file.references.get(function, ())) else (),
+                )
+                for (_, owner), *others in groups.values()
+                for traversal, function in others
             )
 
         return chain(

@@ -65,8 +65,8 @@ const models = defineRules(import.meta.url, {
             const [members, options] = Node.call(member)?.arguments ?? [];
             const schemas = program.isOption(options, 'mode', [undefined, 'anyOf']) ? alternatives(program, members) : [];
             const last = schemas.findLastIndex((node) => !program.is(program.origin(node), UNREACHABLE));
-            const reorder = (position: number) => schemas.slice(position, last + 1).map((schema, index, run) => ({ range: schema.range, text: program.text(run[index + 1] ?? run[0] ?? schema) }));
-            return schemas.slice(0, Math.max(last, 0)).map((node, position) => program.is(program.origin(node), CATCH_ALLS) && { node, messageId: 'shadowed', data: { name: program.text(node) }, to: reorder(position) });
+            const reorder = (position: number) => schemas.slice(position, last + 1).map((schema, index, run) => ({ range: schema.range, text: program.source.getText(run[index + 1] ?? run[0] ?? schema) }));
+            return schemas.slice(0, Math.max(last, 0)).map((node, position) => program.is(program.origin(node), CATCH_ALLS) && { node, messageId: 'shadowed', data: { name: program.source.getText(node) }, to: reorder(position) });
         },
     },
     'no-hidden-schema-class': {
@@ -77,7 +77,7 @@ const models = defineRules(import.meta.url, {
         member: (member, program) => {
             const model = Node.owner(Node.call(Node.call(member)), 'ClassDeclaration', 'superClass');
             const holders = model === undefined || Exports.of(program).has(model) ? [] : Exports.of(program).members;
-            return holders.map(({ key = '', node, value }) => node.type === 'PropertyDefinition' && node.static && program.definition(value)?.node === model && { node: value, messageId: 'hidden', data: { key, name: program.text(value) } });
+            return holders.map(({ key = '', node, value }) => node.type === 'PropertyDefinition' && node.static && program.definition(value)?.node === model && { node: value, messageId: 'hidden', data: { key, name: program.source.getText(value) } });
         },
     },
     'no-redundant-schema-type': {
@@ -105,7 +105,7 @@ const models = defineRules(import.meta.url, {
                 const [site, ...sites] = reads.filter((read) => !Node.contains(node, read) && Node.is('TSTypeReference', 'TSInterfaceHeritage', 'TSClassImplements')(read.parent));
                 const isReplaceable = site?.parent?.type === 'TSTypeReference' && sites.length === 0 && root !== undefined && program.lookup(site, root.name) === binding;
                 const isLocal = isPrivate && !reads.some((read) => read.parent?.type === 'ExportSpecifier') && (site === undefined ? root?.name === id.name : isReplaceable);
-                const name = query === undefined ? '' : `${program.text(query)}${objectType === undefined ? '' : '.Type'}`;
+                const name = query === undefined ? '' : `${program.source.getText(query)}${objectType === undefined ? '' : '.Type'}`;
                 const canReplace = site !== undefined && program.source.getCommentsBefore(node).length === 0;
                 return isLocal && isNamed && schema !== undefined && { node: typeAnnotation, messageId: 'paired', data: { name }, to: canReplace ? [Edits.remove(program, node), { range: (site.parent ?? site).range, text: `typeof ${name}` }] : undefined };
             },

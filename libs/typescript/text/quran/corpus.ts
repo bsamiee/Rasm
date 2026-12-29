@@ -1,10 +1,10 @@
-import type { Label, Corpus as RuleCorpus, Scheme, SchemeSpan, Span, Tajweed, TajweedOptions } from '@quran.ws/tajweed';
+import type { Label, Scheme, SchemeSpan, Span, Tajweed, TajweedOptions } from '@quran.ws/tajweed';
 import { AYAH_MARK, ayahMark, type MarkKind, Mushaf } from '@quran.ws/text';
 import { Digits } from '@rasm/intl/digits';
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
 import { SearchMatcher } from '@rasm/search/matcher';
-import { Array, Effect, Function, MutableHashMap, Option, Order, Predicate, Record, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, HashMap, MutableHashMap, Option, Order, Predicate, Record, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
 import { Csv } from 'effect/encoding';
 import { type AyahMeta, convertAyahSpan, getListsOfRiwaya, partNames, QuranRiwaya, type RiwayaName, type SurahAyahSegment } from 'quran-meta';
 import { getSurahNamesAsync, languages } from 'quran-meta/i18n/async';
@@ -110,7 +110,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
     // --- [LOOKUPS]
 
     static readonly #rank = SearchMatcher.default.rank({ fields: { modern: { value: ({ modern }: Corpus['ayahs'][number]) => Option.toArray(Option.map(modern, Array.join('\n'))), initials: false }, text: { value: Struct.get('text'), initials: false } } });
-    readonly #ayahs = new Map(this.ayahs.map((ayah) => [ayah.reference.join(':'), ayah]));
+    readonly #ayahs = HashMap.fromIterable(this.ayahs.map((ayah) => [ayah.reference, ayah] as const));
     readonly #counting = Option.map(this.riwayah, countingOf);
 
     surah(name: string) {
@@ -118,8 +118,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
     }
 
     ayah(reference: typeof Reference.Type): Effect.Effect<Corpus['ayahs'][number], SearchError> {
-        const query = reference.join(':');
-        return Effect.fromOption(Option.fromUndefinedOr(this.#ayahs.get(query)), SearchError.from({ _tag: 'Missing' }, 'ayah text', { query }));
+        return Effect.fromOption(HashMap.get(this.#ayahs, reference), () => SearchError.of({ _tag: 'Missing' }, 'ayah text', undefined, { query: reference.join(':') }));
     }
 
     page(number: number) {
@@ -228,6 +227,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
     }
 
     static readonly #engines = MutableHashMap.empty<TajweedOptions, Tajweed>();
+    static readonly #labels = Function.memoize((rules: ConstructorParameters<typeof Tajweed>[0]) => new Map(rules.hukums.map(({ id, label }) => [id, label])));
 
     tajweed(reference: typeof Reference.Type, { scheme, ...options }: TajweedOptions & { readonly scheme?: Scheme | undefined } = {}): Effect.Effect<readonly (Span & Partial<Pick<SchemeSpan, 'classId' | 'color' | 'priority'>> & { readonly label: Label | undefined })[], SearchError | QuranError> {
         return Effect.gen({ self: this }, function* () {
@@ -237,9 +237,12 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
                 Effect.tryPromise({ try: () => import('@quran.ws/tajweed'), catch: rulesUnreadable }),
                 Effect.tryPromise({ try: (): Promise<{ readonly default: unknown }> => import('@quran.ws/tajweed-rules', { with: { type: 'json' } }), catch: rulesUnreadable }).pipe(Effect.map(Struct.get('default')), Effect.filterOrFail(isRuleCorpus, rulesUnreadable)),
             ]);
-            const engine = Option.getOrElse(MutableHashMap.get(Corpus.#engines, options), () => new tajweed.Tajweed(rules, options));
-            MutableHashMap.set(Corpus.#engines, options, engine);
-            const labels = new Map(rules.hukums.map(({ id, label }) => [id, label]));
+            const engine = Option.getOrElse(MutableHashMap.get(Corpus.#engines, options), () => {
+                const created = new tajweed.Tajweed(rules, options);
+                MutableHashMap.set(Corpus.#engines, options, created);
+                return created;
+            });
+            const labels = Corpus.#labels(rules);
             const spans = engine.analyze(text);
             return (scheme === undefined ? spans : tajweed.applyScheme(text, spans, scheme)).map((span) => ({ ...span, label: labels.get(span.hukumId) }));
         });
@@ -252,7 +255,7 @@ const REFERENCE_ORDER: Order.Order<typeof Reference.Type> = Order.Tuple([Order.N
 
 const rulesUnreadable = QuranError.from({ _tag: 'Unreadable' }, 'tajweed rules');
 
-const isRuleCorpus = (value: unknown): value is RuleCorpus => Predicate.hasProperty(value, 'rules');
+const isRuleCorpus = (value: unknown): value is ConstructorParameters<typeof Tajweed>[0] => Predicate.hasProperty(value, 'rules');
 
 const refuseUncounted = (subject: string) => SearchError.from({ _tag: 'Missing' }, `riwayah counting ${subject}`, { candidates: Riwayah.literals });
 

@@ -14,7 +14,6 @@ import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { UserDirectories } from 'effect/persistence';
 import { BlenderManifest } from '#/manifest';
-import { Pyproject } from '#/pyproject';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -44,9 +43,9 @@ const packExecutor = executor(
         const output = path.resolve(root, outputPath);
         const store = yield* UndefinedOr.match(wheelStore, { onUndefined: () => Effect.map(UserDirectories.make().cache('blender'), (cache) => path.join(cache, 'wheels')), onDefined: (folder) => Effect.succeed(path.resolve(root, folder)) });
         const manifest = path.join(project.data.root, BlenderManifest.file);
-        const pyprojectFile = path.join(project.data.root, Pyproject.file);
+        const pyprojectFile = path.join(project.data.root, UvWorkspace.manifest);
         const [text, lock, python, projectFiles] = yield* Effect.all(
-            [fs.readFileString(path.join(root, manifest)), BlenderManifest.readLock(root, workspace), NxWorkspace.decodeOptionalFile(Pyproject, pyprojectFile, { root, parse: Toml.parse }), Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph))],
+            [fs.readFileString(path.join(root, manifest)), BlenderManifest.readLock(root, workspace), NxWorkspace.decodeOptionalFile(UvWorkspace.Project, pyprojectFile, { root, parse: Toml.parse }), Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph))],
             { concurrency: 'unbounded' },
         );
         const declared = yield* NxWorkspace.decode(BlenderManifest, manifest, BlenderManifest.decoding)(text);
@@ -61,7 +60,7 @@ const packExecutor = executor(
         const [buildFolder, delivery, stage] = yield* Effect.all([
             fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' }),
             fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' }),
-            install.stage((projectFiles[project.name] ?? []).map(({ file }) => [path.relative(project.data.root, file), path.join(root, file)] as const).filter(([staged]) => staged !== Pyproject.file && staged !== BlenderManifest.lockFile)),
+            install.stage((projectFiles[project.name] ?? []).map(({ file }) => [path.relative(project.data.root, file), path.join(root, file)] as const).filter(([staged]) => staged !== UvWorkspace.manifest && staged !== UvWorkspace.lockFile)),
         ]);
         const bundled = yield* Option.match(python, {
             onNone: () => Effect.succeed({ wheels: Array.empty<string>(), divided: false }),

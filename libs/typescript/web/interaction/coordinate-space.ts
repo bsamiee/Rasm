@@ -1,5 +1,6 @@
-import { Array, Effect, MutableRef, Number, Option, Queue, Record, Stream } from 'effect';
+import { Effect, MutableRef, Number, Queue, Record, Stream } from 'effect';
 import { HtmlSubscription } from 'effect/ui/html';
+import { ancestors } from '#/ancestors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -19,15 +20,6 @@ interface Reading {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const stylesAround = (node: Element): readonly CSSStyleDeclaration[] =>
-    Array.unfold(
-        Option.some(node),
-        Option.map((element) => {
-            const root = element.getRootNode();
-            return [getComputedStyle(element), Option.fromNullOr(element.assignedSlot ?? element.parentElement ?? (root instanceof ShadowRoot ? root.host : null))] as const;
-        }),
-    );
 
 const transformsOf = ({ transform, rotate, scale, zoom, offset }: CSSStyleDeclaration): string => {
     const { a, b, c, d } = new DOMMatrixReadOnly(transform);
@@ -66,7 +58,7 @@ const middleOf = (node: HTMLElement): DOMPointReadOnly => {
 
 const read = (node: HTMLElement, last?: Reading): Reading => {
     const rect = node.getBoundingClientRect();
-    const styles = stylesAround(node);
+    const styles = ancestors(node).map((element) => getComputedStyle(element));
     const transforms = styles.map(transformsOf).join();
     const isSameShape = last?.transforms === transforms && Math.hypot(rect.width - last.measuredRect.width, rect.height - last.measuredRect.height) < layoutStep;
     const { measuredRect, linear } = isSameShape ? last : { measuredRect: rect, linear: linearOf(node, Number.multiplyAll(styles.map(({ zoom }) => globalThis.Number.parseFloat(zoom)))) };
@@ -103,12 +95,11 @@ class CoordinateSpace {
     constructor(node: HTMLElement) {
         this.#node = node;
         this.#reading = MutableRef.make(read(node));
-        this.changes = Stream.suspend(() =>
-            Stream.prepend(
-                Stream.map(frames, () => this.fromClient()),
-                [this.fromClient()],
-            ),
-        ).pipe(Stream.changesWith((one, other) => one === other));
+        this.changes = frames.pipe(
+            Stream.prepend([undefined]),
+            Stream.map(() => this.fromClient()),
+            Stream.changesWith((one, other) => one === other),
+        );
     }
 
     fromClient(): DOMMatrixReadOnly {

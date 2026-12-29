@@ -1,12 +1,12 @@
 """Letters of a face set beside each other at their joints or their kerned distance, and which places of a shape beside them are clear."""
 
-from dataclasses import dataclass
 from functools import cached_property, reduce
 lazy from collections.abc import Container, Iterable, Iterator, Mapping
-lazy import copy
 lazy from itertools import permutations, product
+lazy import math
 lazy import unicodedata
 
+import msgspec
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 lazy import numpy
 lazy from numpy.typing import NDArray
@@ -15,21 +15,26 @@ lazy import shapely
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.sources.glyphs import Glyph, Role, Source
-lazy from rasm.fonts.sources.lookups import Adjustment, ChainedSubstitution, members, Substitution
+lazy from rasm.fonts.sources.lookups import Adjustment, members
 lazy from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, kw_only=True)
-class Line:
+class Line(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Letters of a face that take marks, set beside each other at their joints or their kerned distance, and the height they join at."""
 
     glyphs: tuple[Glyph, ...]
     kerns: Mapping[bool, Mapping[tuple[str, ...], int]]
-    upem: int
     clearance: float
     level: float
+
+    @staticmethod
+    def steps(reach: float, /) -> tuple[int, ...]:
+        """Whole steps through a reach, one by one near the seat and at quarter intervals of each doubling farther away."""
+        limit = math.floor(math.nextafter(reach, math.inf))
+        intervals = (range(1 << power, min(limit, 2 << power), 1 << max(0, power - 2)) for power in range(limit.bit_length()))
+        return (*(*interval for interval in intervals), limit) if limit else ()
 
     @cached_property
     def names(self) -> tuple[str, ...]:
@@ -65,9 +70,9 @@ def lined(source: Source, face: Face, level: float, /) -> Line:
     """Letters, the ligatures a lookup forms from them, and the spaces a pause mark stands on, without the `calt` forms that take the moves of the letter they stand for."""
     letters = (glyph for glyph in source.by_role(Role.LETTER) if source.bounds(glyph.name.text))
     spaces = (source.named[name] for code in face.script.spaces if (name := source.key(code)) in source.named and source.named[name].anchors)
-    glyphs = tuple(source.drawn(glyph.name.text) for glyph in (*letters, *ligatures(source), *spaces) if not alternate(glyph))
+    glyphs = tuple(source.drawn(glyph.name.text) for glyph in (*letters, *ligatures(source), *spaces) if glyph.name.base == glyph.name.text)
     names = frozenset(glyph.name.text for glyph in glyphs)
-    return Line(glyphs=glyphs, kerns={marked: _kerns(source, names, marked=marked) for marked in (False, True)}, upem=source.upem, clearance=face.proportions.clearance * source.upem, level=level)
+    return Line(glyphs=glyphs, kerns={marked: _kerns(source, names, marked=marked) for marked in (False, True)}, clearance=face.proportions.clearance * source.upem, level=level)
 
 
 def _kerns(source: Source, names: Container[str], /, *, marked: bool) -> dict[tuple[str, ...], int]:
@@ -77,25 +82,10 @@ def _kerns(source: Source, names: Container[str], /, *, marked: bool) -> dict[tu
     return {pair: sum(values) for pair, values in grouped(rows).items()}
 
 
-def base(glyph: Glyph, /) -> str:
-    """Name of the letter a glyph is a `calt` form of, its own where it is none."""
-    return copy.replace(glyph.name, suffixes=tuple(suffix for suffix in glyph.name.suffixes if not suffix.startswith("calt"))).text
-
-
 def ligatures(source: Source, /) -> tuple[Glyph, ...]:
     """Ligatures of letters a lookup of the source forms."""
-    formed = {
-        target
-        for lookup in source.lookups
-        for applied in ((lookup,) if isinstance(lookup, Substitution) else lookup.substitutions if isinstance(lookup, ChainedSubstitution) else ())
-        for targets in applied.rules.values()
-        for target in targets
-    }
+    formed = {target for lookup in source.substitutions for targets in lookup.rules.values() for target in targets}
     return tuple(glyph for glyph in source.by_role(Role.LIGATURE) if glyph.name.text in formed and all(unicodedata.category(chr(code)) == "Lo" for code in glyph.name.codes))
-
-
-def alternate(glyph: Glyph, /) -> bool:
-    return any(suffix.startswith("calt") for suffix in glyph.name.suffixes)
 
 
 def products(rows: Iterable[tuple[int, ...]], /) -> tuple[tuple[frozenset[int], ...], ...]:

@@ -4,7 +4,7 @@ import { HostingError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const drainQueue = <A, R, E, S>(queue: PersistedQueue.PersistedQueue<A, R>, work: (value: A, delivery: { readonly id: string; readonly attempts: number }) => Effect.Effect<unknown, E, S>, { idle }: { readonly idle: Duration.Input }) =>
+const drainQueue = <A, R, E, S>(queue: PersistedQueue.PersistedQueue<A, R>, work: Parameters<typeof queue.take<unknown, E, S>>[0], { idle }: { readonly idle: Duration.Input }) =>
     Latch.make().pipe(
         Effect.flatMap((startLatch) => {
             const idleTimeout = startLatch.await.pipe(Effect.timeoutOption(idle), Effect.flatMap(Option.match({ onNone: () => Effect.succeedNone, onSome: () => Effect.never })));

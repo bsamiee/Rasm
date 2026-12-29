@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack
 import copy
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import auto
 from functools import cached_property, partial
 from itertools import chain
 import os
@@ -18,7 +19,7 @@ from typing import Annotated, ClassVar, Final, get_args, override, Self
 
 import anyio
 from anyio import to_thread
-from expression import Error, Ok, Option, option, Some
+from expression import Error, Nothing, Ok, Option, option, Some
 from expression.extra.result import catch
 import httpx2
 import msgspec
@@ -45,7 +46,7 @@ from rasm.mahak.rubric.attributes import Attribute, Discrimination, GRADE_STEPS,
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.matching import CLIP_RUN
 from rasm.records.faults import accumulated, completed, Fault, Faults, Outcome, Reason
-from rasm.records.files import atomic_write, read_bytes, RecordFile, remove_folder
+from rasm.records.files import atomic_write, read_with, RecordFile, remove_folder
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
 from rasm.records.structs import FieldEnum
@@ -111,14 +112,6 @@ class Judge(ABC):
     async def fetch_reply(self, session: Session, /) -> Outcome[Option[_Reply]]:
         """Fetches or reads a reply to `session`, returning `Nothing` while pending external input."""
 
-    def write_pending(self, _waiting: Iterable[tuple[Session, str]], /) -> Outcome[object]:
-        """Publishes pending questions and prior refusal messages for judges answering asynchronously."""
-        return Ok(self.folder)
-
-    def prune_pending(self) -> Outcome[object]:
-        """Removes stale unanswered question folders once all comparisons have published current prompts."""
-        return Ok(self.folder)
-
 
 # --- [PROVIDERS]
 
@@ -148,15 +141,15 @@ class Provider(FieldEnum):
     version: Mapping[str, str]
 
     CLAUDE = (
-        "claude",
+        auto(),
         "claude-opus-5-6",
         {"ANTHROPIC_API_KEY": ("x-api-key", ""), "ANTHROPIC_AUTH_TOKEN": ("authorization", "Bearer ")},
         ("ANTHROPIC_BASE_URL", "https://api.anthropic.com", "/v1/messages"),
         {"anthropic-version": "2023-06-01"},
     )
-    GPT = "gpt", "gpt-6.3-astra", {"OPENAI_API_KEY": ("authorization", "Bearer ")}, ("OPENAI_BASE_URL", "https://api.openai.com/v1", "/responses"), {}
+    GPT = auto(), "gpt-6.3-astra", {"OPENAI_API_KEY": ("authorization", "Bearer ")}, ("OPENAI_BASE_URL", "https://api.openai.com/v1", "/responses"), {}
     GEMINI = (
-        "gemini",
+        auto(),
         "gemini-4-carbon",
         {"GEMINI_API_KEY": ("x-goog-api-key", ""), "GOOGLE_API_KEY": ("x-goog-api-key", "")},
         ("GOOGLE_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com", "/v1beta/interactions"),
@@ -248,10 +241,13 @@ class _ApiJudge(Judge):
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)
-class _FolderJudge(Judge):
+class FolderJudge(Judge):
+    """A judge who answers in the study folder or the generated HTML page."""
+
     waiting: dict[str, tuple[Session, str]] = field(default_factory=dict)
 
     def room(self, session: Session, /) -> str:
+        """The question type determines the order in which rooms appear."""
         return f"{get_args(Answer.__value__).index(session.form) + 1}-{self.record(session).path.stem[:12]}"
 
     @cached_property
@@ -277,8 +273,8 @@ class _FolderJudge(Judge):
         given = await to_thread.run_sync(read_answer)
         return given.map(lambda held: held.map(lambda row: _Reply(source=str(row[0]), model=self.model, answer=row[1], usage=Usage(1, len(session.pictures)))))
 
-    @override
     def write_pending(self, waiting: Iterable[tuple[Session, str]], /) -> Outcome[object]:
+        """Publish pending questions with any prior refusal messages."""
         folder, page = Path(self.folder), Path(__file__).with_name("questions.html")
         ready = ((session, refused) for session, refused in waiting if all(path.is_file() for path in session.files(self.study).values()))
         self.waiting.update({self.room(session): (session, refused.partition(f"{folder}/")[2]) for session, refused in ready})
@@ -289,7 +285,7 @@ class _FolderJudge(Judge):
 
         def write_room(session: Session, room: Path, /) -> Outcome[object]:
             texts = {"question.txt": f"{lead}\n\n{session.question}\n".encode(), "schema.json": msgspec.json.format(msgspec.json.encode(answer_schema(session.form)))}
-            files = (*((name, read_bytes(path)) for name, path in session.files(self.study).items()), *((name, Ok(text)) for name, text in texts.items()))
+            files = (*((name, read_with(Path.read_bytes, path)) for name, path in session.files(self.study).items()), *((name, Ok(text)) for name, text in texts.items()))
             return completed(held.bind(partial(atomic_write, room / name)) for name, held in files)
 
         visible = self._visible_sessions
@@ -311,10 +307,10 @@ class _FolderJudge(Judge):
             "grades": tuple((step, SCALE.get(step, "")) for step in reversed(GRADE_STEPS)),
         }).replace(b"<", b"\\u003c")
         rooms = completed(atomic_write(folder / room, partial(write_room, session)) for room, session in visible.items() if not (folder / room).is_dir())
-        return rooms.bind(lambda _: read_bytes(page)).bind(lambda html: atomic_write(folder / page.name, html.replace(b"{{study}}", data)))
+        return rooms.bind(lambda _: read_with(Path.read_bytes, page)).bind(lambda html: atomic_write(folder / page.name, html.replace(b"{{study}}", data)))
 
-    @override
     def prune_pending(self) -> Outcome[object]:
+        """Remove obsolete rooms after every comparison has published its questions."""
         visible = self._visible_sessions
         return completed(remove_folder(room) for room in Path(self.folder).glob("[0-9]-*") if room.name not in visible and not (room / "answer.json").exists())
 
@@ -334,29 +330,35 @@ class _QuestionOutcome(msgspec.Struct, frozen=True, kw_only=True):
         record = judge.record(session)
 
         def decode_reply(reply: _Reply, /) -> Outcome[_QuestionOutcome]:
+            invalid = partial(Fault.of, Reason.INVALID, reply.source if fresh else record.path)
             decoded = catch(msgspec.json.Decoder(session.form).decode, exception=msgspec.DecodeError)(reply.answer)
-
-            def accept(answer: Answer, /) -> Outcome[_QuestionOutcome]:
-                errors = active_messages(session.contradictions(answer))
-                if errors:
-                    return Error(Fault.of(Reason.INVALID, reply.source, "; ".join(errors)))
-                return Ok(cls(session=session, answer=answer, model=reply.model, usage=reply.usage))
-
-            return decoded.map_error(partial(Fault.of, Reason.INVALID, reply.source)).bind(accept)
-
-        def persist_reply(reply: _Reply, /) -> Outcome[_QuestionOutcome]:
-            pictures = {name: (frame.file, frame.source_bounds) for name, frame in session.pictures.items()}
-            return decode_reply(reply).bind(lambda held: record.write(copy.replace(reply, question=session.question, pictures=pictures)).map(lambda _: held))
+            match decoded:
+                case Error(error):
+                    return Error(invalid(error))
+                case Ok(answer) if errors := active_messages(session.contradictions(answer)):
+                    return Error(invalid("; ".join(errors)))
+                case Ok(answer):
+                    held = cls(session=session, answer=answer, model=reply.model, usage=reply.usage)
+                    if not fresh:
+                        return Ok(held)
+                    pictures = {name: (frame.file, frame.source_bounds) for name, frame in session.pictures.items()}
+                    return record.write(copy.replace(reply, question=session.question, pictures=pictures)).map(lambda _: held)
 
         async with judge.turns[record.path.name]:
-            match await to_thread.run_sync(record.found):
-                case Ok(Some(reply)):
-                    outcome = decode_reply(copy.replace(reply, source=str(record.path)))
-                case Ok(_):
-                    ready = await to_thread.run_sync(write_session_images, comparison, (session,))
-                    outcome = (await ready.abind(lambda _: judge.fetch_reply(session))).bind(lambda found: found.map(persist_reply).default_value(Ok(cls(session=session))))
+            cached = await to_thread.run_sync(record.found)
+            fresh = isinstance(cached, Ok) and isinstance(cached.ok, Nothing)
+            if fresh:
+                ready = await to_thread.run_sync(write_session_images, comparison, (session,))
+                found = await ready.abind(lambda _: judge.fetch_reply(session))
+            else:
+                found = cached
+            match found:
                 case Error() as refused:
                     outcome = refused
+                case Ok(Some(reply)):
+                    outcome = await to_thread.run_sync(decode_reply, reply)
+                case Ok(_):
+                    return cls(session=session)
         return outcome.default_with(lambda faults: cls(session=session, refused="; ".join(fault.message for fault in faults)))
 
 
@@ -410,8 +412,11 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         lacking = sum(held.answer is None for held in blind)
         reveal = () if lacking or comparison.anchor else diagnosis_sessions(comparison, apart)
         outcomes = (*blind, *await ask_all(reveal))
-        waiting = tuple((held.session, held.refused) for held in outcomes if held.answer is None)
-        pending = await to_thread.run_sync(judge.write_pending, waiting, limiter=judge.limiter)
+        refusals = tuple(dict.fromkeys(held.refused for held in outcomes if held.refused))
+        if isinstance(judge, FolderJudge):
+            waiting = ((held.session, held.refused) for held in outcomes if held.answer is None)
+            pending = await to_thread.run_sync(judge.write_pending, waiting, limiter=judge.limiter)
+            refusals = (*refusals, *(fault.message for fault in pending.swap().default_value(())))
         given, said = tuple((held.session, held.answer) for held in outcomes), tuple(dict.fromkeys(held.model for held in outcomes if held.model))
         choices = {session.about: (session.sides.get(held.wanted), session.sides.get(held.real), held.told) for session, held in given if isinstance(held, Preference)}
         trials = grouped((pair.role, (pair, *choices[pair.file])) for pair in comparison.pairs if pair.file in choices)
@@ -442,7 +447,7 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             ),
             usage=Usage(*map(sum, zip(*(msgspec.structs.astuple(held.usage) for held in outcomes), strict=True))),
             lacking=lacking,
-            refusals=(*dict.fromkeys(held.refused for held in outcomes if held.refused), *(fault.message for fault in pending.swap().default_value(()))),
+            refusals=refusals,
             folder=judge.folder,
         )
 
@@ -456,7 +461,7 @@ def panel(names: Iterable[str], study: Path, scope: AsyncExitStack, /) -> Outcom
     def judge_for(text: str, /) -> Judge:
         name, _, model = (part.strip() for part in text.partition(":"))
         if name not in Provider:
-            return _FolderJudge(name=name, model=model or name, study=study, folder=str(study / "judges" / name))
+            return FolderJudge(name=name, model=model or name, study=study, folder=str(study / "judges" / name))
         provider = Provider(name)
         closed = () if provider.auth_header else (Fault.of(Reason.ABSENT, "environment", member=f"{' or '.join(provider.credentials)} for {provider}"),)
         selected = model or provider.model

@@ -101,14 +101,11 @@ def strengths(material: bpy.types.Material, /, *, target: Literal["ALL", "EEVEE"
     return tuple(dict.fromkeys(pair for occurrence in reachable(roots, expanded) if followed(occurrence) is None for pair in emitted(occurrence)))
 
 
-def emitting(item: bpy.types.Object) -> bool:
-    """Returns whether object is a light or has an emitting material."""
-    return isinstance(item.data, bpy.types.Light) or any(strengths(slot.material) for slot in item.material_slots if slot.material is not None)
-
-
-def emitters(owner: bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object) -> tuple[bpy.types.Object, ...]:
-    """Returns emitting objects of scene, view layer, or one object in owner order."""
-    return tuple(filter(emitting, objects_in((owner,))))
+def emitters(*owners: bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object, target: Literal["ALL", "EEVEE", "CYCLES"] = "CYCLES") -> tuple[bpy.types.Object, ...]:
+    """Returns lamps and objects with emissive shaders in first occurrence order across overlapping scopes."""
+    return tuple(
+        item for item in objects_in(owners) if isinstance(item.data, bpy.types.Light) or any(strengths(slot.material, target=target) for slot in item.material_slots if slot.material is not None)
+    )
 
 
 def objects_in(owners: Iterable[bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object], /) -> tuple[bpy.types.Object, ...]:
@@ -132,7 +129,8 @@ def light_group(name: str, /) -> str:
 
 def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Makes a Blender light the placed lamp, whatever kind it was, its stops as the light's exposure. Its power is that of the bare lamp, as EEVEE reads neither a grid nor nodes, and nodes make up the difference in Cycles. The namespace holds them, and the scope takes them back when it closes."""
-    lamp, (kind, values) = placement.light, _light_values(placement.light, placement.light.width(placement.distance))
+    lamp = placement.light
+    kind, values = _light_values(lamp, lamp.width(placement.distance))
     bare = msgspec.structs.replace(placement, light=lamp.bare)
 
     def set_power(power: float) -> Outcome[None]:

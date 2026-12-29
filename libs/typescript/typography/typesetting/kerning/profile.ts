@@ -6,7 +6,6 @@ import type { ShapedText } from '#/text/shaped-text';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SIDES = { left: { extreme: Number.ReducerMin, inward: 1 }, right: { extreme: Number.ReducerMax, inward: -1 } } as const satisfies Record<Side, { readonly extreme: typeof Number.ReducerMin; readonly inward: number }>;
-const FOLLOWING_RISE = { left: { leftRise: 1, rightRise: 0 }, right: { leftRise: 0, rightRise: 1 } } as const satisfies Record<Side, { readonly leftRise: number; readonly rightRise: number }>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,7 +38,7 @@ class KerningProfile extends Data.Class<{ readonly left: ReadonlyMap<number, num
         return new KerningProfile({ ...Record.map(SIDES, ({ extreme }, side) => new Map(inked.entries().map(([band, crossings]) => [band, extreme.combineAll(crossings.values().map(Struct.get(side)))] as const))), advance: (shaped.advance() / shaped.size) * scale, bandsPerEm });
     };
     static readonly measureGaps = (left: KerningProfile, right: KerningProfile, { following, rise }: { readonly following: Side; readonly rise: number }): ReadonlyMap<number, number> => {
-        const { leftRise, rightRise } = Record.map(FOLLOWING_RISE[following], Number.multiply(rise));
+        const [leftRise, rightRise] = following === 'left' ? ([rise, 0] as const) : ([0, rise] as const);
         return new Map(Array.filterMap(left.right, ([band, edge]) => Result.map(Result.fromNullishOr(right.left.get(band + leftRise - rightRise), Function.constVoid), (facing) => [band + leftRise, left.advance + facing - edge] as const)));
     };
 

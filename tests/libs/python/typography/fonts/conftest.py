@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import pytest
 
-from rasm.fonts.builds import drawn, Step
+from rasm.fonts.builds import Step
 from rasm.fonts.faces import Face
 from rasm.fonts.opentype import OpenTypeFont
 from rasm.fonts.sources.glyphs import Source
@@ -17,4 +17,4 @@ from rasm.testing.outcomes import settled
 @pytest.fixture(scope="session")
 def stepped() -> Callable[[Face, bytes, Step], Source]:
     """Returns the drawing of one step over a freshly imported probe font."""
-    return lambda face, data, step: settled(imported(OpenTypeFont(data=data), face).bind(lambda source: drawn(source, steps=(step,))))
+    return lambda face, data, step: settled(imported(OpenTypeFont(data=data), face).bind(step))

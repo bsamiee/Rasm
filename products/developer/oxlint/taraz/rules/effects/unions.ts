@@ -23,7 +23,7 @@ const readCase = (program: Program, element: ESTree.Node | null) => {
     const call = Node.as(element, 'CallExpression');
     const [tag, field, ...others] = program.is(call?.callee, { Schema: ['TaggedStruct'] }) ? (call?.arguments ?? []) : [];
     const name = tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value !== '__proto__' && !/^\d+$/v.test(tag.value) ? tag.value : undefined;
-    return tag === undefined || field === undefined || name === undefined || others.length > 0 ? undefined : { name, text: `${isIdentifierName(name) ? name : program.text(tag)}: ${program.text(field)}` };
+    return tag === undefined || field === undefined || name === undefined || others.length > 0 ? undefined : { name, text: `${isIdentifierName(name) ? name : program.source.getText(tag)}: ${program.source.getText(field)}` };
 };
 
 const tagOf = (type: ESTree.TSType): string | undefined => {
@@ -80,7 +80,7 @@ const unions = defineRules(import.meta.url, {
                 !program.uses(node).some(isRead) && { node, messageId: 'schema', captures: { $cases: { type: 'ObjectExpression', range: input.range, text: `{ ${cases.map((row) => row?.text).join(', ')} }` } }, to: 'Schema.TaggedUnion($cases)' }
             );
         },
-        check: { TSUnionType: (node, program) => node.parent.type === 'TSTypeAliasDeclaration' && program.runsEffect && isDistinct(node.types.map(tagOf)) && { node, messageId: 'data' } },
+        check: { TSUnionType: (node, program) => node.parent.type === 'TSTypeAliasDeclaration' && program.effects.used && isDistinct(node.types.map(tagOf)) && { node, messageId: 'data' } },
     },
 });
 

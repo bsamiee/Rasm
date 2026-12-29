@@ -62,8 +62,9 @@ const isMoving = (nodes: readonly ComponentValue[], test: (token: CSSToken) => b
 
 const readFamilies = (rule: Rule): readonly string[] => {
     const isDirection = Selector.isPseudo(':dir');
-    const isRefined = Selector.of(rule).ast?.every((parts) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some(isDirection));
-    const variants = Selector.of(rule).families((node) => (isDirection(node) && selectorParser.isRoot(node.parent?.parent) ? { wildcard: '', variant: node.value } : undefined));
+    const selector = Selector.of(rule);
+    const isRefined = selector.ast?.every((parts) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some(isDirection));
+    const variants = selector.families((node) => (isDirection(node) && selectorParser.isRoot(node.parent?.parent) ? { wildcard: '', variant: node.value } : undefined));
     const parents = isRefined === true ? Nodes.rules(rule).slice(0, 1) : [];
     return parents.length > 0 ? parents.map((parent) => Selector.of(parent).canonical) : variants.map(({ family }) => family);
 };
@@ -72,9 +73,9 @@ const hasPrecedence = (later: Declaration, own: Declaration | undefined): boolea
 
 // --- [NO_OVERFLOWING_GRID_TRACKS]
 
-const flexTemplates = Template.table<'rejectedAutoRepeat' | 'rejectedFlex'>([{ message: 'rejectedFlex', find: '@flex', replace: 'minmax(0, @flex)' }]);
+const flexTemplates = Template.table<keyof typeof REPORTED_SIZES>([{ message: 'rejectedFlex', find: '@flex', replace: 'minmax(0, @flex)' }]);
 
-const autoRepeatTemplates: typeof flexTemplates = Template.table<'rejectedAutoRepeat' | 'rejectedFlex'>([
+const autoRepeatTemplates = Template.table<keyof typeof REPORTED_SIZES>([
     { message: 'rejectedAutoRepeat', find: 'minmax(@length, @declaration-value)', replace: 'minmax(min(100%, @length), @declaration-value)' },
     { message: 'rejectedAutoRepeat', find: '@length', replace: 'min(100%, @length)' },
 ]);

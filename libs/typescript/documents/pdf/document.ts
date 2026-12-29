@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, Exit, Filter, Function, HashSet, Number, Option, Order, Predicate, Record, Schema, type Scope, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Exit, Filter, Function, HashSet, Iterable, Number, Option, Order, Predicate, Record, Schema, type Scope, Stream, String, Struct, UndefinedOr } from 'effect';
 import type { Document, DocumentPermission, PageBox, PDFDocument, PDFGraftMap, PDFObject, PDFPage } from 'mupdf';
 import { Mupdf } from '#/engines/mupdf';
 import { Qpdf } from '#/engines/qpdf';
@@ -30,7 +30,7 @@ const BASE_STATES = { ON: Option.some(false), OFF: Option.some(true), Unchanged:
 
 interface RandomAccess {
     readonly size: number;
-    readonly read: (memory: Uint8Array, offset: number, length: number, position: number) => number;
+    readonly read: ConstructorParameters<Mupdf['library']['Stream']>[0]['read'];
 }
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
@@ -51,21 +51,10 @@ const Protection = Schema.Struct({ ownerPassword: Schema.NonEmptyString, userPas
 
 const SaveOptions = Schema.Struct({
     streams: Schema.optionalKey(Schema.Literals(Struct.keys(WRITING.streams))),
-    compressFonts: Schema.optionalKey(Schema.Boolean),
-    compressImages: Schema.optionalKey(Schema.Boolean),
-    clean: Schema.optionalKey(Schema.Boolean),
-    sanitize: Schema.optionalKey(Schema.Boolean),
-    objectStreams: Schema.optionalKey(Schema.Boolean),
-    ascii: Schema.optionalKey(Schema.Boolean),
-    pretty: Schema.optionalKey(Schema.Boolean),
-    labels: Schema.optionalKey(Schema.Boolean),
+    ...Struct.Record(['compressFonts', 'compressImages', 'clean', 'sanitize', 'objectStreams', 'ascii', 'pretty', 'labels', 'regenerateId', 'subsetFonts', 'linearize', 'ignorePermissions'], Schema.optionalKey(Schema.Boolean)),
     appearance: Schema.optionalKey(Schema.Literals(Struct.keys(WRITING.appearance))),
     garbage: Schema.optionalKey(Schema.Literals(Struct.keys(WRITING.garbage))),
-    regenerateId: Schema.optionalKey(Schema.Boolean),
-    subsetFonts: Schema.optionalKey(Schema.Boolean),
-    linearize: Schema.optionalKey(Schema.Boolean),
     protection: Schema.optionalKey(Schema.Union([Schema.Literal('None'), Protection])),
-    ignorePermissions: Schema.optionalKey(Schema.Boolean),
 });
 
 const Label = Schema.Struct({ startPage: Schema.Natural, style: Schema.optionalKey(Schema.Literals(Struct.keys(STYLES))), prefix: Schema.optionalKey(Schema.String), startValue: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.optionalKey) });
@@ -83,7 +72,7 @@ class PdfDocument {
     static readonly open: (source: Uint8Array | RandomAccess, options?: typeof OpenOptions.Type) => Effect.Effect<PdfDocument, PdfError, Scope.Scope> = Effect.fn('PdfDocument.open')(function* (source: Uint8Array | RandomAccess, options: typeof OpenOptions.Type = {}) {
         const { password, mime, ...conversion } = yield* decodeOpenOptions(options).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'open options')));
         const engine = yield* Mupdf.load;
-        const from = Predicate.isUint8Array(source) ? source : yield* engine.acquire('document source', ({ Stream: Reader }) => new Reader({ fileSize: () => source.size, read: source.read, close: Function.constVoid }));
+        const from = Predicate.isUint8Array(source) ? source : yield* engine.acquire('document source', (library) => new library.Stream({ fileSize: () => source.size, read: source.read, close: Function.constVoid }));
         const loaded: Document = yield* engine.acquire(
             mime ?? 'document',
             (library) => library.Document.openDocument(from, mime),
@@ -99,7 +88,7 @@ class PdfDocument {
 
     static readonly create: Effect.Effect<PdfDocument, PdfError, Scope.Scope> = Effect.gen(function* () {
         const engine = yield* Mupdf.load;
-        const pdf = yield* engine.acquire('document', ({ PDFDocument: Created }) => new Created());
+        const pdf = yield* engine.acquire('document', (library) => new library.PDFDocument());
         return yield* PdfDocument.#scoped(new PdfDocument(engine, pdf));
     });
 
@@ -131,7 +120,6 @@ class PdfDocument {
     static readonly #draw = Effect.fnUntraced(function* (engine: Mupdf, source: Document, { layout, style, page }: Pick<typeof OpenOptions.Type, 'layout' | 'style' | 'page'>) {
         const output = yield* engine.acquire('converted document', (library) => new library.Buffer());
         const writer = yield* engine.acquire('converted document', (library) => new library.DocumentWriter(output, 'pdf', ''));
-        yield* Effect.addFinalizer(() => Effect.sync(() => writer.close()));
         const count = yield* engine.attempt(
             'source layout',
             () => {
@@ -174,7 +162,7 @@ class PdfDocument {
 
     readonly #engine: Mupdf;
     #pdf: PDFDocument;
-    readonly #loaded = new Map<{ readonly index: number; readonly object: number }, PDFPage>();
+    readonly #loaded = new Map<{ readonly object: number }, PDFPage>();
     #transactions = 0;
     #source: Uint8Array | RandomAccess | undefined;
     readonly password: string | undefined;
@@ -204,9 +192,9 @@ class PdfDocument {
         return Effect.suspend(() =>
             this.#transactions > 0
                 ? PdfError.of({ _tag: 'Invalid' }, 'write inside a transaction')
-                : this.use('document', (pdf, { PDFDocument: Reopened }, own) => {
+                : this.use('document', (pdf, library, own) => {
                       const bytes = write(pdf, own);
-                      const reopened = new Reopened(bytes);
+                      const reopened = new library.PDFDocument(bytes);
                       UndefinedOr.map(this.password, (password) => reopened.authenticatePassword(password));
                       this.#release();
                       this.#pdf = reopened;
@@ -234,10 +222,11 @@ class PdfDocument {
         const subject = `page ${index + 1}`;
         return Effect.gen({ self: this }, function* () {
             yield* this.#present([index]);
-            const place = { index, object: this.#pdf.findPage(index).asIndirect() };
+            const place = { object: this.#pdf.findPage(index).asIndirect() };
+            const matches = (candidate: number) => this.#pdf.findPage(candidate).asIndirect() === place.object;
             const locate = () => {
                 const count = this.#pdf.countPages();
-                return Iterator.concat([index], Array.allocate(count).keys()).find((candidate) => candidate < count && this.#pdf.findPage(candidate).asIndirect() === place.object) ?? -1;
+                return index < count && matches(index) ? index : (Array.allocate(count).keys().find(matches) ?? -1);
             };
             const load = () => this.#loaded.getOrInsertComputed(place, () => this.#pdf.loadPage(locate()));
             yield* Effect.acquireRelease(this.#engine.attempt(subject, load), () =>
@@ -340,7 +329,8 @@ class PdfDocument {
                     clearEntries(object);
                 });
             });
-            yield* this.#writeTags(StructureElement.relocate(tags, { page: (index) => Option.liftPredicate(order.indexOf(index), (position) => position >= 0), object: Function.identity }));
+            const positions = new Map(order.map((page, index) => [page, index] as const).toReversed());
+            yield* this.#writeTags(StructureElement.relocate(tags, { page: (index) => Option.fromUndefinedOr(positions.get(index)), object: Function.identity }));
             yield* ranges.length === 0 ? Effect.void : this.setPageLabels(rangesOf(order.map((page) => labelOf(ranges, page))));
         });
     }
@@ -368,9 +358,9 @@ class PdfDocument {
             Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'page labels')),
             Effect.tap((labels) => this.#present(labels.map(Struct.get('startPage')))),
             Effect.flatMap((labels) =>
-                this.use('page labels', (pdf, { PDFDocument: statics }) => {
+                this.use('page labels', (pdf, library) => {
                     pdf.getTrailer().get('Root').delete('PageLabels');
-                    labels.forEach(({ startPage, style, prefix, startValue }) => pdf.setPageLabels(startPage, style === undefined ? statics.PAGE_LABEL_NONE : STYLES[style], prefix, startValue));
+                    labels.forEach(({ startPage, style, prefix, startValue }) => pdf.setPageLabels(startPage, style === undefined ? library.PDFDocument.PAGE_LABEL_NONE : STYLES[style], prefix, startValue));
                 }),
             ),
         );
@@ -549,15 +539,17 @@ const graftSource = (graft: PDFGraftMap, source: PDFDocument) => {
     return { pages: pages.map(Struct.get('copy')), items: items.map(Struct.get('copy')), entries: Record.getSomes(Record.fromIterableWith(CARRIED, (key) => [key, Option.map(PdfObject.present(catalog.get(key)), (value) => graft.graftObject(value))])) };
 };
 
-const nextName = (used: HashSet.HashSet<string>, name: string, suffix = 2): string => {
-    const candidate = name.replace(LAST_EXTENSION, ` ${suffix}`);
-    return HashSet.has(used, candidate) ? nextName(used, name, suffix + 1) : candidate;
-};
-
 const numberDuplicates = <A>(groups: readonly (readonly (readonly [name: string, value: A])[])[]): readonly (readonly { readonly name: string; readonly from: string; readonly value: A }[])[] =>
     Array.mapAccum(groups, HashSet.empty<string>(), (reserved, group) =>
         Array.mapAccum(group, HashSet.union(reserved, HashSet.fromIterable(group.map(([name]) => name))), (used, [from, value]) => {
-            const name = HashSet.has(reserved, from) ? nextName(used, from) : from;
+            const name = HashSet.has(reserved, from)
+                ? Option.getOrThrow(
+                      Iterable.findFirst(
+                          Iterable.makeBy((offset) => from.replace(LAST_EXTENSION, ` ${offset + 2}`)),
+                          (candidate) => !HashSet.has(used, candidate),
+                      ),
+                  )
+                : from;
             return [HashSet.add(used, name), { name, from, value }] as const;
         }),
     )[1];
@@ -664,9 +656,7 @@ const joinNames = (target: PDFDocument, sources: readonly ReturnType<typeof graf
         Record.fromIterableWith(categories, (category) => [
             category,
             Array.sortWith(
-                collectNames(category)
-                    .flat()
-                    .map(({ name, from, value: { key, value } }) => ({ key: Option.getOrElse(name === from ? key : Option.none(), () => target.newString(name)), value })),
+                (category === 'Dests' ? destinations : collectNames(category)).flat().map(({ name, from, value: { key, value } }) => ({ key: Option.getOrElse(name === from ? key : Option.none(), () => target.newString(name)), value })),
                 ({ key }) => key.asByteString().toHex(),
                 Order.String,
             ),

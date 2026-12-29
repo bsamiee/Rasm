@@ -119,7 +119,7 @@ type Row = typeof Row.Type;
 
 type Hunk = typeof Hunk.Type;
 
-type Count = { readonly before: number; readonly after: number };
+type Count = Omit<Hunk, 'rows'>;
 
 type Change = Array.NonEmptyReadonlyArray<Row>;
 
@@ -255,8 +255,9 @@ const diffWords = (before: string, after: string) => {
     const ranges = (side: Tag) => {
         const sideEdits = edits.filter(({ _tag }) => _tag === 'Equal' || _tag === side);
         return Array.mapAccum(sideEdits, 0, (start, { _tag, items }) => {
-            const end = start + items.join('').length;
-            return [end, _tag === side && items.join('').trim() !== '' ? Option.some({ start, end }) : Option.none()];
+            const text = items.join('');
+            const end = start + text.length;
+            return [end, _tag === side && text.trim() !== '' ? Option.some({ start, end }) : Option.none()];
         })[1];
     };
     return { before: isRelated ? Array.getSomes(ranges('Delete')) : [], after: isRelated ? Array.getSomes(ranges('Insert')) : [] };
@@ -378,7 +379,7 @@ const Diff = Html.component({
             getHighlightedLine: ({ side, line }: typeof Address.Type, rowText: string): Line => {
                 const sideText = getSideTexts(source).findLast((candidate) => candidate.side === side && candidate.first <= line);
                 const highlightedLine = sideText === undefined ? undefined : linesByCode.get(sideText.code)?.[line - sideText.first];
-                return highlightedLine?.map(([segment]) => segment).join('') === rowText ? highlightedLine : CodeLine.fromText(rowText);
+                return highlightedLine !== undefined && CodeLine.toText(highlightedLine) === rowText ? highlightedLine : CodeLine.fromText(rowText);
             },
             root: p.part('section', (b) => {
                 const section = b.ref(RootRef).attrs({ class: 'part-CodeDiff', role: hasLineButtons || hasDecisions ? 'group' : 'region', tabindex: '0', translate: 'no', dir: 'ltr', 'aria-label': label, 'data-layout': layout, 'data-line-wrapping': lineWrapping ? '' : undefined, style: `--digits:${digits}` });

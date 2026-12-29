@@ -11,10 +11,8 @@ import type { Html, HtmlKeyboard } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Modules = {
+type Modules = Record<'BrowserRuntime' | 'BunRuntime' | 'NodeRuntime', { readonly runMain: typeof runMain }> & {
     readonly Array: typeof Array;
-    readonly BrowserRuntime: { readonly runMain: typeof runMain };
-    readonly BunRuntime: { readonly runMain: typeof runMain };
     readonly Cache: typeof Cache;
     readonly ChildProcessSpawner: typeof ChildProcessSpawner;
     readonly Component: typeof Component;
@@ -38,7 +36,6 @@ type Modules = {
     readonly Mount: typeof Mount;
     readonly MutableHashMap: typeof MutableHashMap;
     readonly MutableHashSet: typeof MutableHashSet;
-    readonly NodeRuntime: { readonly runMain: typeof runMain };
     readonly OpenTui: typeof OpenTui;
     readonly Option: typeof Option;
     readonly OtelTracer: typeof OtelTracer;

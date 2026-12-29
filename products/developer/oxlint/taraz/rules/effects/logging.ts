@@ -72,7 +72,7 @@ const logging = defineRules(import.meta.url, {
         },
         methods: [...REDUCE.Array, 'map', 'forEach', 'flatMap', 'filter', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every'],
         call: ({ callee, arguments: inputs }, program) => {
-            const name = Node.key(callee);
+            const name = program.key(callee);
             const finding = checkCallback(
                 program,
                 inputs.slice(0, 1),

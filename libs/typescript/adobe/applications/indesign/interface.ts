@@ -73,8 +73,7 @@ const InDesignInterface = InterfaceSource.toolbar({
                                         locator: panelRoot,
                                         kind: 'panel',
                                         controls: pipe(
-                                            Array.makeBy(panels.length, (index) => Option.fromUndefinedOr(panels.item(index))),
-                                            Array.getSomes,
+                                            globalThis.Array.from({ length: panels.length }, (_, index) => panels.item(index)),
                                             Array.filter(({ name }) => name.length > 0),
                                             Array.map(({ constructorName, name, visible }): InterfaceDescription['containers'][number]['controls'][number] => ({ locator: Array.append(panelRoot, [constructorName, name] as const), kind: 'toggle', label: { text: name }, value: { _tag: 'bool', value: visible } })),
                                         ),

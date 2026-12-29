@@ -13,8 +13,8 @@ const layout = tgpu.bindGroupLayout({ domainValues: { uniform: Stage.uniforms(PA
 
 const seat = (share: d.v2f) => {
     'use gpu';
-    const extent = ShaderInputs.extent();
-    const bleed = ShaderInputs.bleed() * (extent.x / ShaderInputs.cssSize().x);
+    const extent = ShaderInputs.frame.$.extent;
+    const bleed = ShaderInputs.frame.$.bleed * (extent.x / ShaderInputs.frame.$.box.x);
     return d
         .vec2f(share.x, 1 - share.y)
         .mul(extent.sub(2 * bleed))
@@ -23,15 +23,15 @@ const seat = (share: d.v2f) => {
 
 const shorter = () => {
     'use gpu';
-    const extent = ShaderInputs.extent();
-    return std.min(extent.x, extent.y) - 2 * ShaderInputs.bleed() * (extent.x / ShaderInputs.cssSize().x);
+    const extent = ShaderInputs.frame.$.extent;
+    return std.min(extent.x, extent.y) - 2 * ShaderInputs.frame.$.bleed * (extent.x / ShaderInputs.frame.$.box.x);
 };
 
 const units = () => {
     'use gpu';
     const space = layout.$.domainValues;
-    const box = ShaderInputs.cssSize();
-    return space.scale * std.select(1, (std.min(box.x, box.y) - 2 * ShaderInputs.bleed()) / std.max(space.pitch, 1e-4), space.pitch > 0);
+    const box = ShaderInputs.frame.$.box;
+    return space.scale * std.select(1, (std.min(box.x, box.y) - 2 * ShaderInputs.frame.$.bleed) / std.max(space.pitch, 1e-4), space.pitch > 0);
 };
 
 const flat = (pixel: d.v2f, moved: d.v2f) => {
@@ -71,7 +71,7 @@ const Domain = {
         let bent = d.vec2f(place.xy);
         if (space.warp > 0) {
             for (let round = 0; round < d.i32(std.ceil(space.warpRounds)); round += 1) {
-                const warpPoint = d.vec3f(bent.mul(space.warpScale), ShaderInputs.time() * space.warpSpeed + d.f32(round) * 7.3);
+                const warpPoint = d.vec3f(bent.mul(space.warpScale), ShaderInputs.frame.$.time * space.warpSpeed + d.f32(round) * 7.3);
                 bent = place.xy.add(d.vec2f(Random.gradientNoise(warpPoint.add(d.vec3f(4.1, 1.7, 0))), Random.gradientNoise(warpPoint.add(d.vec3f(8.3, 2.8, 0)))).mul(space.warp * std.saturate(space.warpRounds - d.f32(round))));
             }
         }
@@ -79,7 +79,7 @@ const Domain = {
     },
     share: (p: d.v2f) => {
         'use gpu';
-        return p.mul(shorter()).add(seat(layout.$.domainValues.center)).div(ShaderInputs.extent());
+        return p.mul(shorter()).add(seat(layout.$.domainValues.center)).div(ShaderInputs.frame.$.extent);
     },
 } as const;
 

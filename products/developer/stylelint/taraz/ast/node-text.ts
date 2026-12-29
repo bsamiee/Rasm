@@ -32,13 +32,7 @@ abstract class NodeText<N extends AtRule | Declaration | Rule> extends Data.Clas
     at(span?: Span, edits: readonly Edit[] = []): { readonly node: N; readonly index: number; readonly endIndex: number; readonly fix: FixObject | undefined } {
         const { node, offset, text } = this;
         const { start, end } = span ?? { start: 0, end: text.length };
-        const fix = {
-            node,
-            apply: () => {
-                this.edit(edits);
-            },
-        };
-        return { node, index: offset + start, endIndex: offset + end, fix: edits.length > 0 ? fix : undefined };
+        return { node, index: offset + start, endIndex: offset + end, fix: edits.length > 0 ? { node, apply: () => this.edit(edits) } : undefined };
     }
 
     // --- [FIXES]

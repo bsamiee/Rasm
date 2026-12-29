@@ -9,6 +9,7 @@ lazy from collections.abc import Iterable
 lazy import copy
 lazy from functools import partial
 lazy from importlib import metadata, resources
+lazy from inspect import getfile
 lazy from itertools import starmap
 lazy import shutil
 lazy import time
@@ -27,16 +28,16 @@ from rasm.fonts.checks import Finding
 from rasm.fonts.opentype import VerticalMetrics
 from rasm.foundry.declaration import Faces
 from rasm.records.hashes import ContentHash
-lazy from rasm.fonts.builds import Build, built
+lazy from rasm.fonts.builds import Build
 lazy from rasm.fonts.checks import checked, ShapingTests
 lazy from rasm.fonts.corpora import Corpus
 lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.opentype import OpenTypeFont
 lazy from rasm.foundry.declaration import FontSet
 lazy from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
-lazy from rasm.records.files import atomic_write, read_bytes, RecordFile
+lazy from rasm.records.files import atomic_write, read_with, RecordFile
 lazy from rasm.records.hashes import content_hash, file_hash
-lazy from rasm.records.iterables import reachable
+lazy from rasm.records.iterables import grouped, reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -107,21 +108,22 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Ok(project), or the faults of the declaration, the texts, the names and the installed files together.
         """
-        program, library = (name.rpartition(".")[0] for name in (__name__, built.__module__))
+        program, library = (name.rpartition(".")[0] for name in (__name__, Build.__module__))
+        checks = Path(getfile(checked)).name
         fontspector = shutil.which("fontspector")
         inspecting: Outcome[ContentHash] = Ok(b"") if fontspector is None else file_hash(Path(fontspector))
 
         def held(fonts: FontSet, /) -> Outcome[Self]:
             texts: Outcome[Corpus | None] = Ok(None) if fonts.corpus is None else RecordFile(path=declaration.parent / fonts.corpus, decoder=msgspec.json.Decoder(Corpus)).read()
             return combined(texts, fonts.selected(*names), _sources(library), _sources(program), inspecting).map(
-                lambda corpus, faces, drawing, running, inspector: cls(
+                lambda corpus, selected, drawing, running, inspector: cls(
                     faces=tuple(msgspec.structs.replace(face, coverage=copy.replace(face.coverage, texts=corpus)) for face in fonts.faces),
-                    selected=frozenset(face.postscript for face in faces),
+                    selected=selected,
                     root=declaration.parent,
                     approvals=declaration.parent / fonts.approvals,
                     output=output,
-                    making=content_hash(_Stamp, _versions(program), sys.version_info, running, {name: digest for name, digest in drawing.items() if name != "checks.py"}),
-                    judging=content_hash(_Verdict, drawing["checks.py"], inspector),
+                    making=content_hash(_Stamp, _versions(program), sys.version_info, running, {name: digest for name, digest in drawing.items() if name != checks}),
+                    judging=content_hash(_Verdict, drawing[checks], inspector),
                 )
             )
 
@@ -131,7 +133,8 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
     def families(self) -> tuple[tuple[Faces, ...], ...]:
         """Every family holding a selected face, whole, as its fonts share one line height."""
         names = dict.fromkeys(face.typographic for face in self.faces if face.postscript in self.selected)
-        return tuple(tuple(face for face in self.faces if face.typographic == name) for name in names)
+        families = grouped((face.typographic, face) for face in self.faces)
+        return tuple(map(families.__getitem__, names))
 
     # --- [FILES]
 
@@ -159,11 +162,11 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
 
         def current(original: OpenTypeFont, /) -> Outcome[Built]:
             inputs = content_hash(_Stamp, self.making, original.data, face)
-            match combined(self._stamp(face).read(), read_bytes(self._font(face))).outcome:
+            match combined(self._stamp(face).read(), read_with(Path.read_bytes, self._font(face))).outcome:
                 case Ok((stamp, data)) if (stamp.inputs, stamp.font) == (inputs, content_hash(Built, data)):
                     return Ok(Built(face=face, stamp=stamp))
                 case _:
-                    return built(original, face).bind(lambda done: self._written(face, done, inputs, done.font.metrics))
+                    return Build.from_font(original, face).bind(lambda done: self._written(face, done, inputs, done.font.metrics))
 
         return OpenTypeFont.read(self.root / face.original).bind(current).map(lambda done: copy.replace(done, duration=timedelta(seconds=time.monotonic() - started)))
 

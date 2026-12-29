@@ -1,6 +1,6 @@
-import { type AppHotkey, areHotkeysEqual, getHotkeyManager, getKeyStateTracker, type HotkeyChord, isHotkeySequence, type KeyStateTrackerState, parseHotkey, type ResolvableModifier, resolveAppHotkey, resolveHotkeys, resolveModifier, validateHotkey } from '@tanstack/hotkeys';
+import { type AppHotkey, areHotkeysEqual, getHotkeyManager, getKeyStateTracker, type HotkeyChord, isHotkeySequence, isModifierKey, type KeyStateTrackerState, parseHotkey, type ResolvableModifier, resolveAppHotkey, resolveHotkeys, resolveModifier } from '@tanstack/hotkeys';
 import { createHotkeyBindings, prepareHotkeyDefinitions, subscribePublishedAppHotkeys } from '@tanstack/hotkeys/adapter';
-import { Array, Effect, Formatter, MutableRef, Record, Result, type Scope, Stream, Struct } from 'effect';
+import { Array, Effect, Formatter, HashSet, MutableRef, Record, Result, type Scope, Stream } from 'effect';
 import { Subscription } from 'effect/ui';
 import { isForeground } from '#/focus/is-foreground';
 import { SynchronousStream } from '#/synchronous-stream';
@@ -30,11 +30,10 @@ const bindKeys = (initialKeys: Keys, options: Options, run: (id: string, event: 
     const { appHotkeys, scopes } = getHotkeyManager();
     const { target, whileModal = false, accepts = () => whileModal || target instanceof HTMLElement || scopes.state.exclusive !== null || isForeground(document.body) } = options;
     const latestKeys = MutableRef.make(initialKeys);
-    const acceptedIds = MutableRef.make<ReadonlySet<string>>(new Set());
+    const acceptedIds = MutableRef.make(HashSet.empty<string>());
     const accept = (id: string) => {
         const isAccepted = accepts(id);
-        const otherIds = [...MutableRef.get(acceptedIds)].filter((acceptedId) => acceptedId !== id);
-        MutableRef.set(acceptedIds, new Set(isAccepted ? [...otherIds, id] : otherIds));
+        MutableRef.update(acceptedIds, isAccepted ? HashSet.add(id) : HashSet.remove(id));
         return isAccepted;
     };
     const { update, destroy } = createHotkeyBindings();
@@ -45,7 +44,7 @@ const bindKeys = (initialKeys: Keys, options: Options, run: (id: string, event: 
                 const { requireReset = true, preventDefault = true, stopPropagation = true, eventType } = app.options ?? {};
                 const isChord = eventType !== 'keyup' && !resolveHotkeys(app.hotkey ?? []).some(isHotkeySequence);
                 const callback = (event: KeyboardEvent) => {
-                    const isTaken = event.repeat ? MutableRef.get(acceptedIds).has(id) : accept(id);
+                    const isTaken = event.repeat ? HashSet.has(MutableRef.get(acceptedIds), id) : accept(id);
                     const cancels = isTaken ? preventDefault !== false : preventDefault === 'always';
                     (cancels ? event : undefined)?.preventDefault();
                     (isTaken && stopPropagation ? event : undefined)?.stopPropagation();
@@ -70,11 +69,10 @@ const bindKeys = (initialKeys: Keys, options: Options, run: (id: string, event: 
     };
 };
 
-const isModifier = (hotkey: HotkeyChord | ResolvableModifier): hotkey is ResolvableModifier => validateHotkey(hotkey).errors.some(({ reason }) => reason === 'modifier-only');
+const isModifier = (hotkey: HotkeyChord | ResolvableModifier): hotkey is ResolvableModifier => isModifierKey(hotkey);
 
 const holds = ({ heldKeys, heldCodes }: KeyStateTrackerState, chord: HotkeyChord) => {
-    const { ctrl, alt, shift, meta, key, code } = parseHotkey(chord);
-    const modifiers = Struct.keys({ ...(ctrl && { Control: ctrl }), ...(alt && { Alt: alt }), ...(shift && { Shift: shift }), ...(meta && { Meta: meta }) });
+    const { modifiers, key, code } = parseHotkey(chord);
     return modifiers.every((name) => heldKeys.includes(name)) && (code === undefined ? heldKeys.includes(key) : Record.values(heldCodes).includes(code));
 };
 

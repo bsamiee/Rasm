@@ -80,13 +80,8 @@ class _Framing(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     @property
     def shot(self) -> Shot:
         """Shot specification from channel or view, or an unconstrained default."""
-        match self.channel, self.view:
-            case Channel(), _:
-                return View.MAPS.shot
-            case None, View(shot=shot):
-                return shot
-            case _:
-                return _UNNAMED_SHOT
+        selected = View.MAPS if self.channel is not None else self.view
+        return _UNNAMED_SHOT if selected is None else selected.shot
 
 
 class Conditions(_Framing, frozen=True, kw_only=True, omit_defaults=True):
@@ -327,11 +322,8 @@ class Frame(_Framing, frozen=True, kw_only=True, omit_defaults=True):
 
     def position(self, x: float, y: float, /) -> tuple[float, float] | None:
         """Material coordinates in meters for a pixel point `(x, y)` from the top-left corner."""
-        match self.pitch, self.origin:
-            case float(pitch), (left, top):
-                return left + x * pitch, top + y * pitch
-            case _:
-                return None
+        pitch, origin = self.pitch, self.origin
+        return None if pitch is None or origin is None else (origin[0] + x * pitch, origin[1] + y * pitch)
 
     @property
     def resolution(self) -> int:

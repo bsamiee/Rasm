@@ -1,6 +1,5 @@
 """Cryptomatte coverage and OpenEXR ID manifests."""
 
-from contextlib import closing
 import pathlib
 import struct
 import zlib
@@ -12,6 +11,7 @@ import OpenImageIO
 import pytest
 
 from rasm.rasters.files.cryptomatte import Matte
+from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.manifests import IdLifetime
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Reason
@@ -32,21 +32,17 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
         plane[1, 2, 3] = 0.625
         return plane
 
-    def part(view: str) -> OpenImageIO.ImageSpec:
-        spec = OpenImageIO.ImageSpec(3, 2, 8, OpenImageIO.FLOAT)
+    def part(view: str, primary: int, secondary: int) -> Subimage:
+        held = Subimage.of(ranks(primary, secondary))
+        spec = held.spec
         spec.channelnames = tuple(f"CryptoObject{rank:02}.{component}" for rank in range(2) for component in "RGBA")
         spec.attribute("name", view)
         spec.attribute("view", view)
         spec.attribute("cryptomatte/abc1234/name", "CryptoObject")
         spec.attribute("cryptomatte/abc1234/manifest", '{"floor": "00123456", "hero": "ffe54321"}')
-        return spec
+        return held
 
-    path, parts = tmp_path / "crypto.exr", [part("left"), part("right")]
-    with closing(OpenImageIO.ImageOutput.create(str(path))) as output:
-        assert output.open(str(path), parts)
-        assert output.write_image(ranks(floor, hero))
-        assert output.open(str(path), parts[1], "AppendSubimage")
-        assert output.write_image(ranks(hero, floor))
+    path = settled(emitted(tmp_path / "crypto.exr", (part("left", floor, hero), part("right", hero, floor))))
 
     file = settled(Multilayer.read(path))
     mattes = {matte.view: matte for matte in settled(Matte.found(file, header=file.parts[0]))}

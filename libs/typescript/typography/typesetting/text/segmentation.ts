@@ -1,5 +1,5 @@
 import { CodePointMapData8, type DataProvider, LineBreak, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, LocaleFallbacker, LocaleFallbackPriority, WordSegmenter } from '@rasm/icu/icu4x';
-import { Array, Data, Effect, Equal, Function, Option, Order, Predicate, Record, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Function, Iterable, Option, Order, Predicate, Record, Struct } from 'effect';
 import { createHyphenator } from 'justif/hyphenate/liang';
 import { languages } from '#/generated/languages';
 import { ParagraphStyle } from '#/style/paragraph';
@@ -32,7 +32,8 @@ class Segmentation extends Data.Class<{ readonly text: string; readonly words: r
             return [WordSegmenter.createDictionaryWithContentLocale(locale), ...Option.toArray(dictionaries).map((provider) => WordSegmenter.createDictionaryWithContentLocaleAndProvider(provider, locale))].flatMap((segmenter) => Array.fromIterable(segmenter.segment(text)));
         });
         return Array.window(Array.dedupeAdjacent(ends.toSorted(Order.Number)), 2).flatMap(([start, end]) => {
-            const kind = Struct.keys(KINDS).find((name) => KINDS[name].test(text.slice(start, end)));
+            const word = text.slice(start, end);
+            const kind = Struct.keys(KINDS).find((name) => KINDS[name].test(word));
             return kind === undefined ? [] : [{ span: Span.between(start, end), kind }];
         });
     };
@@ -57,7 +58,7 @@ class Segmentation extends Data.Class<{ readonly text: string; readonly words: r
         });
         const loading = hyphens === 'auto' && divides ? tagged.flatMap(({ span, language: own }) => own.pipe(Option.flatMap(patternsOf), Option.toArray).map((load) => ({ span, load }))) : [];
         const hyphenators = yield* Effect.forEach(loading, ({ span, load }) => Effect.map(Effect.promise(load), ({ default: patterns }) => ({ span, hyphenate: HYPHENATOR(patterns) })), { concurrency: 'unbounded' });
-        const located = Span.locate(words);
+        const located = LOCATED(words);
         const divisible = (hyphenators.length === 0 ? [] : ScriptRun.of(text)).filter(({ spacing }) => spacing === 'other').flatMap(({ span }) => located.overlapping(span).flatMap((word) => (word.kind === 'letter' && !word.span.slice(text).includes(SOFT_HYPHEN) ? [word.span.clip(span)] : [])));
         const points = hyphenators.flatMap(({ span, hyphenate }) =>
             divisible
@@ -73,7 +74,7 @@ class Segmentation extends Data.Class<{ readonly text: string; readonly words: r
                 }),
         );
         const whole = new Segmentation({ text, words, breaks: Array.sortWith([...opportunities, ...points], Struct.get('offset'), Order.Number) });
-        const counted = (span: Span) => Array.fromIterable(span.slice(text)).filter((character) => !UNCOUNTED.test(character)).length;
+        const counted = (span: Span) => Iterable.countBy(span.slice(text), (character) => !UNCOUNTED.test(character));
         const allowed = (offset: number) => {
             const word = whole.expandToWords(Span.between(offset, offset));
             const sides = { word, before: Span.between(word.start, offset), after: Span.between(offset, word.end) };
@@ -96,13 +97,14 @@ class Segmentation extends Data.Class<{ readonly text: string; readonly words: r
     }
     expandToWords(span: Span): Span {
         const located = LOCATED(this.words);
-        return Span.hull([span, ...[...Option.toArray(located.at(span.start)), ...located.overlapping(span)].map(Struct.get('span'))]);
+        const words = span.length === 0 ? Option.toArray(located.at(span.start)) : located.overlapping(span);
+        return Span.hull([span, ...words.map(Struct.get('span'))]);
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const LOCATED = Function.memoize((words: readonly Word[]) => Span.locate(words));
+const LOCATED = Function.memoize(Span.locate<Word>);
 const HYPHENATOR = Function.memoize(createHyphenator);
 const owned = (tagged: readonly Tagged[], segment: (language: Option.Option<string>) => readonly number[]): readonly number[] => {
     const owners = Span.locate(tagged);

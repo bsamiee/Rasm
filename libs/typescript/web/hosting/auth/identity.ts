@@ -19,7 +19,7 @@ import { ReservedNames } from '#/reserved-names';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CLOUDFLARE = { header: 'cf-access-jwt-assertion', cookie: 'CF_Authorization', algorithm: 'RS256', certs: '/cdn-cgi/access/certs', logout: '/cdn-cgi/access/logout', maxTokenLength: 16_384, clockTolerance: Duration.seconds(30) } as const;
-const developmentCookie = 'development-user';
+const DEVELOPMENT_COOKIE = 'development-user';
 const LOCAL_ORIGIN = 'https://local.invalid';
 const SCHEME_PREFIX = /^[a-z][\d+\-.a-z]*:/iv;
 const UNSAFE_PATH_CHAR = /[\p{Cc}\\]/v;
@@ -40,7 +40,7 @@ const Origin = Schema.NonEmptyString.pipe(
 );
 const Logout = Schema.NonEmptyString.check(Schema.makeFilter((value) => !UNSAFE_PATH_CHAR.test(value) && (value.startsWith('/') ? !value.startsWith('//') && URL.parse(value, LOCAL_ORIGIN)?.origin === LOCAL_ORIGIN : URL.parse(value)?.protocol === 'https:'), { expected: 'relative path or HTTPS URL' }));
 const Emails = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
-const CloudflareClaims = Schema.Struct({ sub: Schema.optionalKey(Schema.String), common_name: Schema.optionalKey(Schema.String), email: Schema.optionalKey(Schema.String), name: Schema.optionalKey(Schema.String) });
+const CloudflareClaims = Schema.Struct(Struct.Record(['sub', 'common_name', 'email', 'name'], Schema.optionalKey(Schema.String)));
 const UserJson = Schema.fromJsonString(CurrentUser.User);
 const SignInForm = Schema.Struct({ email: Schema.Trim.check(Schema.isNonEmpty()) });
 const Provider = Schema.TaggedUnion({ CloudflareAccess: { teamDomain: Origin, audience: Schema.NonEmptyString }, ForwardAuth: { id: Header, email: Header, logout: Logout, name: Schema.optionalKey(Header) } }).check(
@@ -62,7 +62,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             yield* origins.checkCrossOrigin();
             const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
             const encodedUser = yield* Effect.orDie(encodeUser({ id: email, email: Option.some(email), name: Option.none() }));
-            return HttpServerResponse.setCookieUnsafe(yield* redirectBack, developmentCookie, encodedUser, { path: '/', httpOnly: true, sameSite: 'lax' });
+            return HttpServerResponse.setCookieUnsafe(yield* redirectBack, DEVELOPMENT_COOKIE, encodedUser, { path: '/', httpOnly: true, sameSite: 'lax' });
         }).pipe(Effect.catchTag('SchemaError', () => htmlResponse(HttpStatus.fromLiteral('BadRequest'))));
         yield* Option.isNone(identityProvider) && options?.development !== true && allowlist.size > 0 ? HostingError.of({ _tag: 'Unconfigured' }, 'Identity') : Effect.void;
         const { user, routes } = yield* Option.match(identityProvider, {
@@ -70,8 +70,8 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 Effect.succeed(
                     options?.development === true
                         ? {
-                              user: resolveUser(HttpServerRequest.HttpServerRequest.use(({ cookies }) => Record.get(cookies, developmentCookie).pipe(Effect.fromOption, Effect.flatMap(decodeUser), Effect.asSome))),
-                              routes: HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, htmlResponse()), HttpRouter.route('POST', Session.paths.signIn, signInPost), ...redirectBack.pipe(Effect.map(HttpServerResponse.expireCookieUnsafe(developmentCookie, { path: '/' })), signOut)]),
+                              user: resolveUser(HttpServerRequest.HttpServerRequest.use(({ cookies }) => Record.get(cookies, DEVELOPMENT_COOKIE).pipe(Effect.fromOption, Effect.flatMap(decodeUser), Effect.asSome))),
+                              routes: HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, htmlResponse()), HttpRouter.route('POST', Session.paths.signIn, signInPost), ...redirectBack.pipe(Effect.map(HttpServerResponse.expireCookieUnsafe(DEVELOPMENT_COOKIE, { path: '/' })), signOut)]),
                           }
                         : { user: noUser(), routes: Layer.empty },
                 ),
@@ -84,12 +84,11 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                             const { headers, cookies } = yield* HttpServerRequest.HttpServerRequest;
                             const token = yield* Option.firstSomeOf([Headers.get(headers, CLOUDFLARE.header), Record.get(cookies, CLOUDFLARE.cookie)]).pipe(Option.filter(Function.flow(String.length, Number.isLessThanOrEqualTo(CLOUDFLARE.maxTokenLength))), Effect.fromOption);
                             const { claims } = yield* Jwt.verifyWithKeySet(CloudflareClaims, token, { issuer: teamDomain.origin, audience, algorithms: [CLOUDFLARE.algorithm], requiredClaims: ['exp'], clockTolerance: CLOUDFLARE.clockTolerance });
-                            return normalizeUser(claims);
+                            return normalizeUser([claims.sub, claims.common_name], claims.email, claims.name);
                         }).pipe(Effect.provideService(Jwks.Jwks, jwks), Effect.provideService(Signature.Signature, signature));
                         return { user: verifyUser, logout: CLOUDFLARE.logout, redactedHeaders: [CLOUDFLARE.header] };
                     }),
-                    ForwardAuth: ({ id, email, name, logout }) =>
-                        Effect.succeed({ user: Effect.map(HttpServerRequest.HttpServerRequest, ({ headers }) => normalizeUser({ id: headers[id], email: headers[email], name: name === undefined ? undefined : headers[name] })), logout, redactedHeaders: [id, email, ...(name === undefined ? [] : [name])] }),
+                    ForwardAuth: ({ id, email, name, logout }) => Effect.succeed({ user: Effect.map(HttpServerRequest.HttpServerRequest, ({ headers }) => normalizeUser([headers[id]], headers[email], name === undefined ? undefined : headers[name])), logout, redactedHeaders: [id, email, ...Array.fromNullishOr(name)] }),
                 }).pipe(
                     Effect.map(({ user: readUser, logout, redactedHeaders }) => ({
                         user: resolveUser(readUser),
@@ -169,8 +168,7 @@ const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe
         ),
     ),
 );
-const normalizeUser = (claims: { readonly id?: string | undefined; readonly sub?: string | undefined; readonly common_name?: string | undefined; readonly email?: string | undefined; readonly name?: string | undefined }): Option.Option<typeof CurrentUser.Service> =>
-    Array.findFirst([claims.id, claims.sub, claims.common_name], isNonEmpty).pipe(Option.map((id) => ({ id, email: nonEmpty(claims.email), name: nonEmpty(claims.name) })));
+const normalizeUser = (ids: readonly (string | undefined)[], email?: string, name?: string): Option.Option<typeof CurrentUser.Service> => Array.findFirst(ids, isNonEmpty).pipe(Option.map((id) => ({ id, email: nonEmpty(email), name: nonEmpty(name) })));
 const SignInPage = Html.component({ name: 'SignInPage', props: Schema.Struct({ emails: Schema.Array(Schema.String) }), model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
     update: ($) => $.model,

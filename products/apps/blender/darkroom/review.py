@@ -6,7 +6,6 @@ from typing import Final
 from bl_ui.space_image import IMAGE_HT_header, IMAGE_PT_image_properties
 from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
-from expression import Option
 
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
@@ -18,7 +17,6 @@ from rasm.compositing.effects.color.exposure import Exposure, exposure, gain
 from rasm.datablocks.rna.structs import context_member
 from rasm.nodes.interfaces.controls import item_key
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import combined, Outcome
 from rasm.review.browser import HistoryBrowser
 from rasm.review.calibration.charts import ChartCalibration
@@ -31,7 +29,7 @@ from rasm.review.scopes import Scopes
 from rasm.review.slices import EffectComparison
 
 from .catalog import effect_chain
-from .export import delivery
+from .export import delivery, destination
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -41,16 +39,11 @@ def exposed(addon: Addon, scene: bpy.types.Scene) -> Outcome[DisplayView]:
     return combined(current_view(addon, scene), gain(addon, scene)).map(DisplayView.exposed)
 
 
-def delivered(addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[tuple[str, Depth]]]:
-    """Reads the display and depth of the file chosen in the list of deliverables."""
-    return delivery.proofed(addon, scene).map(lambda held: held.map(lambda file: (file.display, file.storage.depth)))
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 frames: Final = Frames()
 scopes: Final = Scopes(frames=frames)
-proof: Final = SoftProof(frames=frames, destination=delivered, follows=(delivery.attachment,))
+proof: Final = SoftProof(frames=frames, destination=destination, follows=(delivery.attachment,))
 history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", frames=frames, view=exposed, follow_scene=True)
 meter: Final = AutoExposure(catalog=effect_chain.catalog, exposure=exposure, stops=item_key(Exposure.stops), gain=gain)
 calibration: Final = ChartCalibration(charts=ChartEditing(frames=frames, horizontal=Path("flip.svg"), vertical=Path("flip-vertical.svg")), effects=effect_chain.commands)
@@ -76,10 +69,15 @@ declarations: Final = (
         "Image",
         (
             (Chord(type="BACK_SLASH", value="PRESS"), hold_original),
-            (Chord(type="Y"), OperatorCall(history.compare.showing, {"mode": ComparisonLayout.SIDE_BY_SIDE.name})),
-            (Chord(type="Y", shift=1), OperatorCall(history.compare.showing, {"mode": ComparisonLayout.VERTICAL_WIPE.name})),
-            (Chord(type="W"), OperatorCall(history.compare.showing, {"mode": ComparisonLayout.HORIZONTAL_WIPE.name})),
-            (Chord(type="Y", alt=1), OperatorCall(history.compare.showing, {"mode": ComparisonLayout.OFF.name})),
+            *(
+                (chord, OperatorCall(history.compare.showing, {"mode": mode.name}))
+                for chord, mode in (
+                    (Chord(type="Y"), ComparisonLayout.SIDE_BY_SIDE),
+                    (Chord(type="Y", shift=1), ComparisonLayout.VERTICAL_WIPE),
+                    (Chord(type="W"), ComparisonLayout.HORIZONTAL_WIPE),
+                    (Chord(type="Y", alt=1), ComparisonLayout.OFF),
+                )
+            ),
             (Chord(type="W", alt=1), history.compare.mirroring),
             (Chord(type="RET"), history.compare.swapping),
             (Chord(type="L", alt=1, shift=1), comparison.by_look.opening),

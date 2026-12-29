@@ -1,4 +1,5 @@
 import type { ChartMark, ChartPoint, ChartValue, MarkRenderContext, SceneNode, SceneRect } from '@tanstack/charts/types';
+import { pairs } from 'd3-array';
 import { Array, Number } from 'effect';
 import { redraw } from '#/scene/redraw';
 
@@ -38,7 +39,7 @@ const lengthen = (siblings: readonly SceneNode[], { least, zero }: { readonly le
     const bars = siblings.flatMap((node) => (node.kind === 'rect' && node.interaction?.point !== undefined && (node.insetAxis === 'x' || node.insetAxis === 'y') ? [measure(node, node.interaction.point, surface)] : []));
     const lengthenedBars = Object.values(Array.groupBy(bars, ({ column }) => column)).flatMap((column) => {
         const visibleBars = Array.sortWith(column, ({ foot, direction }) => foot * direction, Number.Order).filter(({ size }) => size > 0);
-        const isStack = visibleBars.length > 1 && Array.zip(visibleBars, visibleBars.slice(1)).every(([below, above]) => Math.abs(below.foot + below.size * below.direction - above.foot) < TOUCHING);
+        const isStack = visibleBars.length > 1 && pairs(visibleBars).every(([below, above]) => Math.abs(below.foot + below.size * below.direction - above.foot) < TOUCHING);
         const sizes = isStack
             ? share(
                   visibleBars.map(({ size }) => size),

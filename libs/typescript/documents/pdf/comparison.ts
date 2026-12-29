@@ -124,8 +124,9 @@ const regions = (data: Uint8ClampedArray<ArrayBuffer>, width: number): readonly 
     const mark = maskPixels[firstPixel] ?? 0;
     const runs = Array.unfold(firstPixel, (position) => {
         const y = Math.floor(position / width);
-        const stop = maskPixels.indexOf(0, position);
-        const end = Math.min(stop === -1 ? maskPixels.length : stop, (y + 1) * width);
+        const limit = (y + 1) * width;
+        const length = maskPixels.subarray(position, limit).indexOf(0);
+        const end = length === -1 ? limit : position + length;
         return position === -1 ? Option.none() : Option.some([{ y, start: position - y * width, end: end - y * width }, maskPixels.indexOf(mark, end)] as const);
     });
     const rows = Map.groupBy(

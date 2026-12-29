@@ -1,6 +1,6 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Data, Effect, Formatter, identity, Match, Option, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Data, Effect, Formatter, identity, Iterable, Match, Option, Record, Result, Schema, Struct } from 'effect';
 import type { SelectionType } from 'photoshop/dom/Constants';
 import type { Document } from 'photoshop/dom/Document';
 import type { Bounds } from 'photoshop/dom/objects/Bounds';
@@ -51,7 +51,7 @@ class PhotoshopTool extends Data.Class<Effect.Success<typeof Photoshop.activeToo
             const methods = drawingMethods(host);
             const { member, takes, draw } = yield* Effect.fromOption(Record.get(methods, classId), SearchError.from({ _tag: 'Missing' }, 'tool Photoshop draws through a member', { query: classId, candidates: Record.keys(methods) }));
             const { SelectionType: modes } = host.constants;
-            const simulatePressure = new Set(Array.map(points, (point) => point[2])).size > 1;
+            const simulatePressure = points.some((point) => point[2] !== points[0][2]);
             const mode = Match.value({ shift: modifiers.includes('shift'), option: modifiers.includes('option') }).pipe(
                 Match.when({ shift: true, option: true }, () => modes.INTERSECT),
                 Match.when({ shift: true }, () => modes.EXTEND),
@@ -92,7 +92,7 @@ const readOption = Match.type<unknown>().pipe(
     Match.when(Schema.is(Schema.Struct({ _enum: Schema.String, _value: Schema.String })), ({ _enum, _value: value }) => ({ kind: 'choice', value, encode: (_value) => ({ _enum, _value }) })),
     Match.option,
 );
-const listOptions = (descriptor: typeof Descriptor.Type, parentPath: readonly string[]): readonly { readonly path: Path; readonly kind: 'choice' | 'measure' | 'number' | 'text' | 'toggle'; readonly value: Value }[] =>
+const listOptions = (descriptor: typeof Descriptor.Type, parentPath: readonly string[]): readonly ({ readonly path: Path } & Omit<Option.Option.Value<ReturnType<typeof readOption>>, 'encode'>)[] =>
     Record.toEntries(Struct.omit(descriptor, ['_obj'])).flatMap(([key, value]) => {
         const path = Array.append(parentPath, key);
         return Option.match(readOption(value), { onSome: ({ kind, value: option }) => [{ path, kind, value: option }], onNone: () => (isDescriptor(value) ? listOptions(value, path) : []) });
@@ -133,13 +133,11 @@ const drawingMethods = ({ app, constants }: Pick<Photoshop['Service'], 'app' | '
         member: `PathItem.strokePath ${tool}`,
         takes: { modifiers: false, soft: false },
         draw: Effect.fnUntraced(function* ({ document, points, simulatePressure }) {
-            const names = new Set(Array.makeBy(document.pathItems.length, (index) => document.pathItems[index]?.name));
-            const name = yield* pipe(
-                Array.makeBy(names.size + 1, (index) => `${tool} ${index}`),
-                Array.findFirst((each) => !names.has(each)),
-                Effect.fromOption,
-                Effect.orDie,
-            );
+            const names = new Set(globalThis.Array.from(document.pathItems, (path) => path.name));
+            const name = yield* Iterable.findFirst(
+                Iterable.makeBy((index) => `${tool} ${index}`),
+                (candidate) => !names.has(candidate),
+            ).pipe(Effect.fromOption, Effect.orDie);
             const refusal = ObjectModelError.refused(`path ${name}`);
             const path = yield* Effect.acquireRelease(
                 Effect.try({

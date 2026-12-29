@@ -183,12 +183,12 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
         results = self._results[addon]
 
         def asked(wanted: Mapping[K, R]) -> Outcome[Mapping[Hashable, PreviewJob]]:
-            different, results.requests = dict(wanted) != results.requests, dict(wanted)
+            prior, results.requests = results.requests, dict(wanted)
             results.finished.update({request: results.finished.pop(request) for request in dict.fromkeys(wanted.values()) if request in results.finished})
             self._forget(results)
             places = {wanted[place]: place for place in sorted(wanted, key=self.rank, reverse=True) if wanted[place] not in results.finished}
             jobs: dict[Hashable, PreviewJob] = {place: PreviewJob(rank=self.rank(place), run=partial(self._make, addon, place, request), playback=self.playback) for request, place in places.items()}
-            return results.changed.fired(changed=different).map(lambda _: jobs)
+            return results.changed.fired(changed=prior != results.requests).map(lambda _: jobs)
 
         match self.wanted(addon, context):
             case Ok(wanted):

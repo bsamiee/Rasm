@@ -16,7 +16,7 @@ import type { Portfolio } from '#/model/portfolio';
 
 const profileFields = { name: { label: 'Display name', placeholder: 'Name or studio' }, introduction: { label: 'Introduction', placeholder: 'Optional', rows: 3 }, email: { label: 'Public contact email', placeholder: 'Optional', type: 'email' } } as const satisfies Record.ReadonlyRecord<
     typeof EditorState.ProfileField.Type,
-    { readonly label: string; readonly placeholder: string; readonly type?: 'email'; readonly rows?: number }
+    Pick<Extract<InputText<never>, { readonly value: string | null }>, 'label' | 'type' | 'placeholder' | 'rows'>
 >;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,7 +52,7 @@ const ProfileFields = <Msg>(
                       prefix: 'hero',
                       assets,
                       value: portfolio.hero,
-                      onChange: (placement) => onHero(placement),
+                      onChange: onHero,
                       children: Button(h, { onPress: onHero(undefined) })
                           .class('button', 'button-outline')
                           .children('Clear hero'),

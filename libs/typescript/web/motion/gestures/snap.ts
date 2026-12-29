@@ -1,7 +1,7 @@
 import { Array, Number, Order, Record, Schema } from 'effect';
 import { distance, distance2D } from 'motion-dom';
 import { Pan } from '#/gestures/pan';
-import type { RubberBand } from '#/rubber-band';
+import { RubberBand } from '#/rubber-band';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,19 +15,27 @@ const Places = Schema.Union([Schema.Struct({ points: Schema.NonEmptyArray(Pan.Po
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const nearest = <A>(places: readonly A[], landing: A, { clamp, distanceBetween, maximumDistance = Infinity }: { readonly clamp: (place: A) => A; readonly distanceBetween: (place: A, landing: A) => number; readonly maximumDistance?: number | undefined }): A => {
-    const clampedLanding = clamp(landing);
-    const candidates = places.map(clamp).filter((place) => distanceBetween(place, clampedLanding) <= maximumDistance);
-    return Array.match(candidates, { onEmpty: () => clampedLanding, onNonEmpty: Array.min(Order.mapInput(Number.Order, (place: A) => distanceBetween(place, clampedLanding))) });
+const nearest = <A>(places: readonly A[], landing: A, clamp: (place: A) => A, measure: (place: A, landing: A) => number, radius = Infinity): A => {
+    const origin = clamp(landing);
+    const candidates = places.map(clamp).filter((place) => measure(place, origin) <= radius);
+    return Array.match(candidates, { onEmpty: () => origin, onNonEmpty: Array.min(Order.mapInput(Number.Order, (place: A) => measure(place, origin))) });
 };
 
 const resolve = (rule: typeof Rule.Type | undefined, landing: number, limits: typeof RubberBand.Limits.Type = {}): number => {
     const candidates = rule === undefined ? [] : Rule.match(rule, { Detents: ({ positions }) => positions, Stride: ({ step, offset = 0 }) => [offset + Math.round((landing - offset) / step) * step], Edges: () => Object.values(limits) });
-    return nearest(candidates, landing, { clamp: Number.clamp({ minimum: -Infinity, maximum: Infinity, ...limits }), distanceBetween: distance, maximumDistance: rule?.tolerance });
+    return nearest(candidates, landing, (value) => RubberBand.constrain(value, limits), distance, rule?.tolerance);
 };
 
-const resolvePoint = (places: typeof Places.Type, landing: typeof Pan.Point.Type, limits: Readonly<Record<'x' | 'y', typeof RubberBand.Limits.Type>>): typeof Pan.Point.Type =>
-    'points' in places ? nearest<typeof Pan.Point.Type>(places.points, landing, { clamp: Record.map((value, axis) => resolve(undefined, value, limits[axis])), distanceBetween: distance2D, maximumDistance: places.tolerance }) : Record.map(landing, (value, axis) => resolve(places[axis], value, limits[axis]));
+const resolvePoint = (places: typeof Places.Type, landing: typeof Pan.Point.Type, limits: typeof RubberBand.Bounds.Type): typeof Pan.Point.Type =>
+    'points' in places
+        ? nearest<typeof Pan.Point.Type>(
+              places.points,
+              landing,
+              Record.map((value, axis) => RubberBand.constrain(value, limits[axis])),
+              distance2D,
+              places.tolerance,
+          )
+        : Record.map(landing, (value, axis) => resolve(places[axis], value, limits[axis]));
 
 const Snap = Object.assign(Rule, { Places, resolve, resolvePoint });
 

@@ -1,10 +1,10 @@
-import { path } from 'd3-path';
-import { arc, type CurveFactory, type CurveFactoryLineOnly, type CurveGeneratorLineOnly, curveLinear } from 'd3-shape';
+import { maxIndex } from 'd3-array';
+import { arc, area, type CurveFactory, type CurveFactoryLineOnly, curveLinear, line } from 'd3-shape';
 import { Array, Data, Effect, Equal, Function, Match, Number, Option, Order, Predicate, Result, Schema, SchemaIssue, SchemaTransformation, String, Struct } from 'effect';
-import { closestPointOnBezier, evalDeCasteljau, fitQuadsToCubicHausdorff, furthestPointOnBezier, getBoundingHull, hausdorffDistanceOneSidedBounds, isReallyPoint, maxAbsCoordinate, toCubic } from 'flo-bezier3';
+import { closestPointOnBezier, evalDeCasteljau, fitQuadsToCubicHausdorff, furthestPointOnBezier, getBoundingHull, getBounds, hausdorffDistanceOneSidedBounds, isReallyPoint, maxAbsCoordinate, toCubic } from 'flo-bezier3';
 import { type PathValues, simplify, smooth } from 'paper/smoothing';
 import type { EqualizeOptions, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
-import { arcTools, bezierTools, equalize, getPathArea, normalizePath, optimizePath, parsePathString, pathToString, resamplePath, roundPath, shapeToPathArray } from 'svg-path-commander/util';
+import { arcTools, equalize, getPathArea, normalizePath, optimizePath, parsePathString, pathToString, resamplePath, roundPath, shapeToPathArray } from 'svg-path-commander/util';
 import { VectorError } from '#/errors';
 import { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
@@ -22,7 +22,6 @@ type Segment = typeof Segment.Type;
 type Contour = typeof Contour.Type;
 type Command = Segment | Data.TaggedEnum<{ Move: { readonly to: Point }; Arc: { readonly rx: number; readonly ry: number; readonly rotation: number; readonly largeArc: boolean; readonly sweep: boolean; readonly to: Point }; Close: object }>;
 type Curve = { readonly points: number[][]; readonly box: Box; readonly contour: number; readonly segment: number; readonly index: number; readonly next: () => Curve | undefined };
-type Range = readonly [minimum: number, maximum: number];
 type Vertex = { readonly point: Point; readonly joint: number | undefined };
 type Pen = { readonly subpath: { readonly start: Point }; readonly segments: readonly Segment[]; readonly cursor: Point; readonly closed: boolean };
 
@@ -35,7 +34,7 @@ const Command = Data.taggedEnum<Command>();
 const Join = Schema.TaggedUnion({ Miter: { limit: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)) }, Round: {}, Bevel: {} });
 
 const Shape = Schema.TaggedUnion({
-    Rect: { x: Schema.Finite, y: Schema.Finite, width: Box.Extent, height: Box.Extent, rx: Schema.optionalKey(Box.Extent), ry: Schema.optionalKey(Box.Extent) },
+    Rect: { ...Box.fields, rx: Schema.optionalKey(Box.Extent), ry: Schema.optionalKey(Box.Extent) },
     Circle: { cx: Schema.Finite, cy: Schema.Finite, r: Box.Extent },
     Ellipse: { cx: Schema.Finite, cy: Schema.Finite, rx: Box.Extent, ry: Box.Extent },
     Line: { x1: Schema.Finite, y1: Schema.Finite, x2: Schema.Finite, y2: Schema.Finite },
@@ -102,19 +101,17 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         Sector: (figure) => read(sector(figure) ?? '').map(({ x, y }) => Point.of(x + figure.cx, y + figure.cy)),
     });
     static readonly fromBox = ({ x, y, width, height }: Box, { radius = 0 }: { readonly radius?: typeof Box.Extent.Type } = {}): Path => Path.fromShape({ _tag: 'Rect', x, y, width, height, rx: radius, ry: radius });
-    static readonly fromPoints = (points: Iterable<Point>, curve: CurveFactory | CurveFactoryLineOnly = curveLinear): Path =>
-        trace((context) => {
-            plot(curve(context), points);
-        });
+    static readonly fromPoints = (points: Iterable<Point>, curve: CurveFactory | CurveFactoryLineOnly = curveLinear): Path => read(line<Point>(Struct.get('x'), Struct.get('y')).curve(curve).digits(null)(points) ?? '');
     static readonly band = (edges: Iterable<readonly [Point, Point]>, curve: CurveFactory = curveLinear): Path =>
-        trace((context) => {
-            const generator = curve(context);
-            const [first, second] = Array.unzip(edges);
-            generator.areaStart();
-            plot(generator, first);
-            plot(generator, second.toReversed());
-            generator.areaEnd();
-        });
+        read(
+            area<readonly [Point, Point]>()
+                .x1(([top]) => top.x)
+                .y1(([top]) => top.y)
+                .x0(([, base]) => base.x)
+                .y0(([, base]) => base.y)
+                .curve(curve)
+                .digits(null)(edges) ?? '',
+        );
     static readonly convexHull = (points: Iterable<Point>): Path => Path.fromPolygons([(getBoundingHull(Array.fromIterable(points).map(Point.toTuple), false) ?? []).map(Point.fromTuple)]);
     static readonly concat = (...paths: readonly Path[]): Path => Path.make({ contours: paths.flatMap(Struct.get('contours')) });
     static readonly join = (...paths: readonly Path[]): Path => {
@@ -125,13 +122,13 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     static readonly morph = (from: Path, to: Path, options?: EqualizeOptions): Result.Result<(factor: number) => Path, VectorError> => {
         const start = collapseTo(from, to);
         const end = collapseTo(to, from);
-        const closed = [start, end].every(({ contours }) => contours.every(Struct.get('closed')));
-        const digits = Math.ceil(-Math.log10(globalThis.Number.EPSILON * (Path.concat(start, end).magnitude || 1)));
         const pair =
             options === undefined && Equal.equals(structure(start), structure(end))
                 ? Result.succeed([start, end] as const)
                 : Result.try({
                       try: () => {
+                          const closed = [start, end].every(({ contours }) => contours.every(Struct.get('closed')));
+                          const digits = Math.ceil(-Math.log10(globalThis.Number.EPSILON * (Path.concat(start, end).magnitude || 1)));
                           const strategy = Predicate.isNumber(options?.points) ? 'arcLength' : 'segment';
                           const [first, last] = equalize(toPathArray(start.contours), toPathArray(end.contours), { align: closed, close: closed, reverse: closed && 'auto', roundValues: digits, strategy, ...options });
                           return [fromPathArray(first), fromPathArray(last)] as const;
@@ -178,8 +175,8 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     curves(): readonly Curve[] {
         return Array.mapAccum(this.contours, 0, (first, subpath, contour) => {
             const segments = edges(subpath).flatMap(({ curve }, position) => (isReallyPoint(curve) ? [] : [{ points: curve, box: Box.fromBounds(extents(curve)), segment: position }]));
-            const dot = { points: Array.replicate(Point.toTuple(subpath.start), 2), box: Box.around(subpath.start, 0), segment: 0 };
-            const curves: readonly Curve[] = (segments.length === 0 ? [dot] : segments).map(({ points: controls, box, segment }, position) => ({ points: controls, box, contour, segment, index: first + position, next: () => curves[position + 1] ?? (subpath.closed ? curves[0] : undefined) }));
+            const pieces = segments.length === 0 ? [{ points: Array.replicate(Point.toTuple(subpath.start), 2), box: Box.around(subpath.start, 0), segment: 0 }] : segments;
+            const curves: readonly Curve[] = pieces.map((piece, position) => ({ ...piece, contour, index: first + position, next: () => curves[position + 1] ?? (subpath.closed ? curves[0] : undefined) }));
             return [first + curves.length, curves];
         })[1].flat();
     }
@@ -306,20 +303,6 @@ const fromPathArray = (pathArray: PathArray): Path => Path.fromCommands(normaliz
 
 const read = (data: string): Path => fromPathArray(parsePathString(data));
 
-const trace = (draw: (context: ReturnType<typeof path>) => void): Path => {
-    const context = path();
-    draw(context);
-    return read(context.toString());
-};
-
-const plot = (generator: CurveGeneratorLineOnly, through: Iterable<Point>): void => {
-    generator.lineStart();
-    Array.fromIterable(through).forEach(({ x, y }) => {
-        generator.point(x, y);
-    });
-    generator.lineEnd();
-};
-
 const outline = (array: false | PathArray): Path => (array === false ? Path.empty : fromPathArray([...array, ['Z']]));
 
 const sector = arc<typeof Shape.cases.Sector.Type>()
@@ -361,25 +344,9 @@ const edges = (contour: Contour, closing = contour.closed): readonly { readonly 
 
 const mapEdges = ({ contours }: Path, f: (edge: ReturnType<typeof edges>[number]) => readonly Segment[]): Path => Path.make({ contours: contours.map((contour) => ({ ...contour, segments: edges(contour, false).flatMap(f) })) });
 
-const extremes = (values: readonly number[]): Range => {
-    const [from = 0] = values;
-    const to = values.at(-1) ?? from;
-    const ends: Range = [Math.min(from, to), Math.max(from, to)];
-    return values.every((value) => Number.between(value, { minimum: ends[0], maximum: ends[1] })) ? ends : curveExtremes(values, ends);
-};
-
-const curveExtremes = (values: readonly number[], [low, high]: Range): Range => {
-    const [from = 0] = values;
-    const size = Number.ReducerMax.combineAll(values.map((value) => Math.abs(value - from)));
-    const [start = 0, first = 0, second = 0, third] = values.map((value) => (value - from) / size);
-    const [minimum, maximum] = third === undefined ? bezierTools.minmaxQ([start, first, second]) : bezierTools.minmaxC([start, first, second, third]);
-    const end = third ?? second;
-    return [minimum === Math.min(start, end) ? low : from + minimum * size, maximum === Math.max(start, end) ? high : from + maximum * size];
-};
-
 const extents = (curve: number[][]): Parameters<typeof Box.fromBounds>[0] => {
-    const [[minX, maxX], [minY, maxY]] = [extremes(curve.map(([x = 0]) => x)), extremes(curve.map(([, y = 0]) => y))];
-    return { minX, minY, maxX, maxY };
+    const [[x = 0, y = 0] = [], [u = x, v = y] = []] = curve.length <= 2 ? curve : getBounds(curve).box;
+    return { minX: Math.min(x, u), minY: Math.min(y, v), maxX: Math.max(x, u), maxY: Math.max(y, v) };
 };
 
 const attainable = (tolerance: number, controls: number[][]): number => Math.max(tolerance, Tolerance.binary32(maxAbsCoordinate(controls)), globalThis.Number.MIN_VALUE);
@@ -428,8 +395,6 @@ const lines = (run: readonly Point[]): number[][][] => Array.window(run.map(Poin
 
 const isWithin = (from: number[][], to: number[][][], half: number) => hausdorffDistanceOneSidedBounds(from, to, { lowerStop: half - Tolerance.binary32(half), upperStop: half, maxIterations: Infinity }).upper <= half;
 
-const indexOfLargest = (values: readonly number[]): number => values.indexOf(Number.ReducerMax.combineAll(values));
-
 const turning = ([before, vertex, after]: readonly [Vertex, Vertex, Vertex], half: number) => {
     const angle = Point.angle(Point.subtract(vertex.point, before.point), Point.subtract(after.point, vertex.point));
     return { angle: vertex.joint === undefined ? 0 : angle, sharp: angle > 4 * half * (1 / Point.distance(before.point, vertex.point) + 1 / Point.distance(vertex.point, after.point)) };
@@ -440,8 +405,10 @@ const simplifyContour = (contour: Contour, half: number): Contour => {
     const samples = contourEdges.flatMap(({ curve }, index) => flattenCurve(curve, half).map((point, step, { length }): Vertex => ({ point, joint: step + 1 === length ? index + 1 : undefined })));
     const vertices = Array.dedupeAdjacentWith([{ point: contour.start, joint: 0 }, ...samples], (a, b) => Point.distance(a.point, b.point) === 0);
     const ring = vertices.slice(1);
-    const turns = Array.window([...ring.slice(-1), ...ring, ...ring.slice(0, 1)], 3).map((triple) => turning(triple, half));
-    const seam = turns.some(Struct.get('sharp')) ? turns.findIndex(Struct.get('sharp')) : indexOfLargest(turns.map(Struct.get('angle')));
+    const seam = maxIndex(Array.window([...ring.slice(-1), ...ring, ...ring.slice(0, 1)], 3), (triple) => {
+        const { sharp, angle } = turning(triple, half);
+        return sharp ? Infinity : angle;
+    });
     const run = contour.closed ? [...ring.slice(seam), ...ring.slice(0, seam + 1)] : vertices;
     const corners = [0, ...Array.window(run, 3).flatMap((triple, index) => (turning(triple, half).sharp ? [index + 1] : [])), run.length - 1];
     const segments = Array.window(corners, 2).flatMap(([first, last]) => {
@@ -480,7 +447,7 @@ const fitCurves = ({ run, straight, curves }: ReturnType<typeof fit>, half: numb
         const to = run.findIndex((point, index) => index > from && Point.distance(point, end) === 0);
         const span = run.slice(from, to + 1);
         const halves = () => {
-            const split = 1 + indexOfLargest(span.slice(1, -1).map((point) => closestPointOnBezier(curve, Point.toTuple(point)).d));
+            const split = 1 + maxIndex(span.slice(1, -1), (point) => closestPointOnBezier(curve, Point.toTuple(point)).d);
             return [span.slice(0, split + 1), span.slice(split)];
         };
         const isAccurate = straight || (isWithin(curve, lines(span), half) && lines(span).every((side) => isWithin(side, [curve], half)));

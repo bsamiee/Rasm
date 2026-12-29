@@ -1,5 +1,6 @@
 import { Array, Equal, Function, HashMap, HashSet, MutableHashMap, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { Box } from '#/box';
+import { Point } from '#/point';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -11,7 +12,7 @@ const Side = Schema.Literals(['center', 'top', 'bottom', 'inline-start', 'inline
 
 const Operation = Schema.Literals(['move', 'copy', 'link']);
 
-const Place = Schema.TaggedUnion({ Between: { list: Schema.String, before: Schema.NullOr(Schema.String) }, On: { id: Schema.String, side: Side }, At: { id: Schema.String, x: Schema.Finite, y: Schema.Finite } });
+const Place = Schema.TaggedUnion({ Between: { list: Schema.String, before: Schema.NullOr(Schema.String) }, On: { id: Schema.String, side: Side }, At: { id: Schema.String, ...Point.fields } });
 
 const Payload = Schema.Struct({ ids: Schema.Array(Schema.String), activeId: Schema.NullOr(Schema.String), types: Schema.Array(Schema.String), from: Schema.NullOr(Schema.String) });
 
@@ -23,7 +24,7 @@ const Zone = Schema.Struct({
     accept: Schema.optional(Schema.Array(Schema.String)),
     capacity: Schema.optional(Schema.Natural),
     operations: Schema.optional(Schema.Array(Operation)),
-    axis: Schema.optional(Schema.Literals(['inline', 'block'])),
+    axis: Schema.optional(Box.Axis),
     indent: Schema.optional(Length),
     onto: Schema.optional(Schema.Array(Schema.String)),
     sides: Schema.optional(Schema.Array(Side)),
@@ -39,18 +40,13 @@ const Board = Schema.Struct({
     refused: Schema.optional(Schema.Array(Schema.Struct({ place: Place, refusal: Refusal }))),
 });
 
-interface Point {
-    readonly x: number;
-    readonly y: number;
-}
-
 interface Area {
     readonly zone: string;
     readonly rows: readonly { readonly id: string; readonly rect: () => Box }[];
     readonly hoveredId: Option.Option<string>;
     readonly box: Box;
     readonly rtl: boolean;
-    readonly line: { readonly axis: 'inline' | 'block'; readonly isReversed: boolean };
+    readonly line: { readonly axis: typeof Box.Axis.Type; readonly isReversed: boolean };
     readonly point: Point;
     readonly isUnderPointer: boolean;
     readonly dragged: { readonly id: string; readonly rect: Box };
@@ -78,7 +74,7 @@ const isSame = (one: typeof Place.Type, other: typeof Place.Type): boolean => (P
 const getContainer = Place.match({ Between: ({ list }) => list, On: ({ id }) => id, At: ({ id }) => id });
 
 const memoizeByOperation = <A extends object>(create: (payload: typeof Payload.Type, operation: typeof Operation.Type) => A) => {
-    const byOperation = Record.map({ move: 'move', copy: 'copy', link: 'link' } as const, (operation) => Function.memoize((payload: typeof Payload.Type) => create(payload, operation)));
+    const byOperation = Record.map(Struct.Record(Operation.literals, create), (build, operation) => Function.memoize((payload: typeof Payload.Type) => build(payload, operation)));
     return (payload: typeof Payload.Type, operation: typeof Operation.Type = 'move'): A => byOperation[operation](payload);
 };
 

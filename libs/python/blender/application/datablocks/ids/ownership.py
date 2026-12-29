@@ -10,7 +10,7 @@ from typing import Protocol, runtime_checkable, Self, TypedDict, Unpack
 from uuid import uuid4
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from idprop.types import IDPropertyGroup
 import msgspec
 
@@ -58,9 +58,9 @@ class OwnershipTag(msgspec.Struct, frozen=True, kw_only=True):
     slot: int | None = None
 
     @classmethod
-    def read(cls, namespace: str, holder: bpy.types.ID | bpy.types.Node, /) -> Option[Self]:
+    def read(cls, namespace: str, holder: bpy.types.ID | bpy.types.Node, /, *, data: bpy.types.BlendData | None = None) -> Option[Self]:
         """Reads the namespace's tag, the one this file keeps before one the holder's library saved. A tag without a key yields Nothing, and a field of another type stays empty."""
-        kept = _LibraryTags(bpy.data, namespace).find(holder) if isinstance(holder, bpy.types.ID) else None
+        kept = _LibraryTags(bpy.data if data is None else data, namespace).find(holder) if isinstance(holder, bpy.types.ID) else None
         return cls._decoded(bpy_call(holder, lambda: holder.get(namespace)).default_value(None) if kept is None else kept[1])
 
     def write(self, namespace: str, holder: bpy.types.ID | bpy.types.Node, /, *, data: bpy.types.BlendData | None = None) -> Outcome[None]:
@@ -87,14 +87,9 @@ class OwnershipTag(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def _decoded(cls, held: object, /) -> Option[Self]:
-        match held:
-            case IDPropertyGroup() if isinstance(key := held.get("key"), str):
-                source, content, slot = map(held.get, ("source", "content", "slot"))
-                return Some(
-                    cls(key=key, source=source if isinstance(source, bpy.types.ID) else None, content=content if isinstance(content, bytes) else None, slot=slot if isinstance(slot, int) else None)
-                )
-            case _:
-                return NOTHING
+        if not isinstance(held, IDPropertyGroup) or not isinstance(key := held.get("key"), str):
+            return NOTHING
+        return Some(cls(key=key, source=try_downcast(bpy.types.ID, held.get("source")), content=try_downcast(bytes, held.get("content")), slot=try_downcast(int, held.get("slot"))))
 
 
 class _LibraryTags(msgspec.Struct, frozen=True):
@@ -143,12 +138,9 @@ class _LibraryTags(msgspec.Struct, frozen=True):
         there = store.get(name := self.address(holder))
         store[uuid4().hex if isinstance(there, IDPropertyGroup) and there.get("block") is not None else name] = {**fields, "block": holder}
 
-    def drop(self, holder: bpy.types.ID, /) -> bool:
-        """Answers whether there was a tag to drop."""
-        if (store := self.store) is None or (kept := self.find(holder)) is None:
-            return False
-        del store[kept[0]]
-        return True
+    def drop(self, holder: bpy.types.ID, /) -> None:
+        if (store := self.store) is not None and (kept := self.find(holder)) is not None:
+            del store[kept[0]]
 
     def prune(self) -> None:
         """Drops the tags of data-blocks that are gone, and the collection with the last one."""
@@ -213,14 +205,16 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         held = OwnershipTag.local(bpy.data if data is None else data, namespace, self.kind)
         return tuple((block, tag) for block, tag in held if tag.key == self.key and (source is None or tag.source == source))
 
-    def tag(self, namespace: str, holder: bpy.types.ID | bpy.types.Node, /) -> Option[OwnershipTag]:
+    def tag(self, namespace: str, holder: bpy.types.ID | bpy.types.Node, /, *, data: bpy.types.BlendData | None = None) -> Option[OwnershipTag]:
         """Returns the holder's tag for this purpose, a linked data-block's included."""
-        return OwnershipTag.read(namespace, holder).filter(lambda tag: tag.key == self.key)
+        return OwnershipTag.read(namespace, holder, data=data).filter(lambda tag: tag.key == self.key)
 
     def find(self, namespace: str, /, *, data: bpy.types.BlendData | None = None, **origin: Unpack[_Origin]) -> Option[T]:
         """Returns the data-block `acquire` would reuse, the first one made when copies share its tag."""
+        if not self.single:
+            return NOTHING
         wanted = OwnershipTag(key=self.key, **origin)
-        held = (block for block, tag in self.blocks(namespace, data=data) if tag == wanted) if self.single else iter(())
+        held = (block for block, tag in OwnershipTag.local(bpy.data if data is None else data, namespace, self.kind) if tag == wanted)
         return option.of_optional(min(held, key=lambda block: block.session_uid, default=None))
 
     def acquire(
@@ -295,14 +289,15 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
             return remove_ids((*successors, *leaving), data=data).map(lambda _: blocks)
 
         with ExitStack() as rollback:
-            tags = accumulated(present(held, namespace, self.tag(namespace, held)) for held in successors)
+            tags = accumulated(present(held, namespace, self.tag(namespace, held, data=database)) for held in successors)
             made = tags.bind(lambda found: completed(succeeded(held, build, tag) for (held, build), tag in zip(successors.items(), found, strict=True)))
             return commit(made, rollback).bind(replaced)
 
     def remove(self, namespace: str, /, *, source: bpy.types.ID | None = None, unused: bool = False, data: bpy.types.BlendData | None = None) -> Outcome[int]:
         """Removes the data-blocks `blocks` lists, an override with its hierarchy, only those without users when `unused` is set, and returns how many went."""
         kept = _LibraryTags(bpy.data if data is None else data, namespace)
-        pointers = Counter(pointer for _, entry in kept.entries().values() for pointer in (entry.get("block"), entry.get("source")))
+        entries = kept.entries().values() if unused else ()
+        pointers = Counter(pointer for _, entry in entries for pointer in (entry.get("block"), entry.get("source")))
         owned = tuple(block for block, _ in self.blocks(namespace, source=source, data=data) if not unused or block.users == pointers[block])
         return remove_ids(owned, data=data).bind(lambda count: bpy_call(namespace, kept.prune).map(lambda _: count))
 

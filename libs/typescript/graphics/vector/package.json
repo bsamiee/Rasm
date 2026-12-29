@@ -37,7 +37,6 @@
         "@types/d3-shape": "catalog:",
         "clipper2-ts": "catalog:",
         "d3-array": "catalog:",
-        "d3-path": "catalog:",
         "d3-shape": "catalog:",
         "earcut": "catalog:",
         "flatbush": "catalog:",
@@ -51,7 +50,6 @@
     },
     "devDependencies": {
         "@types/d3-array": "catalog:",
-        "@types/d3-path": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

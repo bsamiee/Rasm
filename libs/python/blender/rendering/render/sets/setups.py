@@ -5,7 +5,6 @@ from functools import cached_property, partial
 from typing import ClassVar, Protocol
 
 import bpy
-from expression import Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -15,7 +14,7 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.faults import accumulated, combined, keyed, Outcome
 from rasm.records.fields import Identifier
 from rasm.render.sets.locks import Locks, SETTING_LOCKS
 from rasm.render.sets.members import KEY, Members
@@ -70,10 +69,9 @@ class SettingSetups(msgspec.Struct, frozen=True, dict=True):
     def captured(members: Members, scene: bpy.types.Scene, /) -> Outcome[CategorySettings]:
         """Reads the settings of a scene and its view layers."""
         layers = members.selected(bpy.types.ViewLayer)
-        return combined(
-            Snapshot.capture(scene, members.selected(bpy.types.Scene)),
-            accumulated(Snapshot.capture(layer, layers).map(lambda snapshot: (layer.name, snapshot)) for layer in scene.view_layers) if layers else Ok(()),
-        ).map(lambda held, found: CategorySettings(scene=held, layers=dict(found)))
+        return combined(Snapshot.capture(scene, members.selected(bpy.types.Scene)), keyed((layer.name, Snapshot.capture(layer, layers)) for layer in (scene.view_layers if layers else ()))).map(
+            lambda held, found: CategorySettings(scene=held, layers=found)
+        )
 
     @staticmethod
     def projected(members: Members, scene: bpy.types.Scene, recipe: CategorySettings, current: CategorySettings, /) -> Outcome[tuple[CategorySettings, CategorySettings]]:
@@ -83,11 +81,11 @@ class SettingSetups(msgspec.Struct, frozen=True, dict=True):
             layers = tuple(layer for layer in members.unlocked(scene.view_layers) if layer.name in recipe.layers and layer.name in current.layers)
             return combined(
                 recipe.scene.projected(scene, current.scene, locks.of()),
-                accumulated(recipe.layers[layer.name].projected(layer, current.layers[layer.name], locks.of(layer.name)).map(lambda pair: (layer.name, pair)) for layer in layers),
+                keyed((layer.name, recipe.layers[layer.name].projected(layer, current.layers[layer.name], locks.of(layer.name))) for layer in layers),
             ).map(
                 lambda scene_pair, layer_pairs: (
-                    CategorySettings(scene=scene_pair[0], layers={name: pair[0] for name, pair in layer_pairs}),
-                    CategorySettings(scene=scene_pair[1], layers={**current.layers, **{name: pair[1] for name, pair in layer_pairs}}),
+                    CategorySettings(scene=scene_pair[0], layers={name: pair[0] for name, pair in layer_pairs.items()}),
+                    CategorySettings(scene=scene_pair[1], layers={**current.layers, **{name: pair[1] for name, pair in layer_pairs.items()}}),
                 )
             )
 
@@ -129,7 +127,7 @@ def setup_presets[C: msgspec.Struct](members: Members, capture: Capture[C], /) -
         def edited(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
             return accumulated(map(partial(planned, (recipe,)), scenes)).bind(partial(wrote, scenes))
 
-        return members.member_scenes(context).bind(lambda scenes: edited(members.unlocked(scenes)))
+        return members.scenes_for(context).bind(lambda held: edited(members.unlocked(held[1])))
 
     return PresetList(preset=capture.preset, current=current, apply=applied, matches=matched)
 

@@ -178,7 +178,7 @@ class InterfaceOutline extends Data.Class<{
     }
 
     unreadOpener(segments: readonly string[]) {
-        const matched = firstOf(naming(this.nodes.filter(InterfaceOutline.isMenuOpener), segments));
+        const matched = firstOf(naming(this.nodes.filter(InterfaceOutline.isMenuOpener), parsePath(segments)));
         const outermost = segments.length === 1 ? matched.filter(({ above }) => Array.isReadonlyArrayEmpty(above)) : [];
         return Option.filter(only(Array.isReadonlyArrayNonEmpty(outermost) ? outermost : matched), ({ element: { opens } }) => {
             const opened = Option.flatMap(Option.fromUndefinedOr(opens), (ref) => this.get(ref));
@@ -187,17 +187,18 @@ class InterfaceOutline extends Data.Class<{
     }
 
     #resolveRef(ref: Ref): Result.Result<Node, Refusal> {
-        const closedNode = Option.map(
-            Option.filter(HashMap.get(this.staleNodes, ref), ({ closeFacts }) => Option.isSome(closeFacts)),
-            Struct.get('node'),
-        );
-        const interned = Option.map(
-            HashMap.findFirst(this.interned, (each) => each === ref),
-            ([locator]) => locator,
-        );
-        const locator = Option.match(closedNode, { onNone: () => interned, onSome: ({ element }) => locatorOf(element) });
+        const closedNode = Option.filter(HashMap.get(this.staleNodes, ref), ({ closeFacts }) => Option.isSome(closeFacts)).pipe(Option.map(Struct.get('node')));
+        const locator = () =>
+            Option.match(closedNode, {
+                onNone: () =>
+                    Option.map(
+                        HashMap.findFirst(this.interned, (each) => each === ref),
+                        ([key]) => key,
+                    ),
+                onSome: ({ element }) => locatorOf(element),
+            });
         return Result.fromOption(
-            Option.orElse(this.get(ref), () => Option.flatMap(locator, (storedLocator): Option.Option<Node> => Array.head(this.locate(storedLocator)))),
+            Option.orElse(this.get(ref), () => Option.flatMap(locator(), (storedLocator): Option.Option<Node> => Array.head(this.locate(storedLocator)))),
             () => Option.match(closedNode, { onNone: () => AutomationError.of({ _tag: 'absent' }, `reference ${ref}`, { values: ['in no read of this handle'] }), onSome: (node) => this.#refuse(`${ref}`, [node]) }),
         );
     }
@@ -205,8 +206,8 @@ class InterfaceOutline extends Data.Class<{
     #resolvePath(address: string): Result.Result<Node, Refusal> {
         const { nodes } = this;
         const { nodes: recalled, paths } = InterfaceOutline.#rememberedIndex(this);
-        const segments = InterfaceOutline.segments(address);
-        const { last, descendsFrom } = parsePath(segments);
+        const pathQuery = parsePath(InterfaceOutline.segments(address));
+        const { last, descendsFrom } = pathQuery;
         const stored = () => {
             const exact = Array.fromNullishOr(paths.get(address));
             const ambiguous = Array.isReadonlyArrayEmpty(exact) ? [] : recalled.filter(({ above, name }) => [...above, ...Option.toArray(name)].join(' > ') === address);
@@ -217,7 +218,7 @@ class InterfaceOutline extends Data.Class<{
             const owners = nodes.filter(({ element, above }) => element._tag === 'control' && element.section !== undefined && SearchMatcher.default.equivalence(element.section, last) && descendsFrom(Array.dropRight(above, 1)));
             return Array.dedupe(owners.map((each) => ownerOf(each).ref)).flatMap((ref) => Option.toArray(this.get(ref)));
         };
-        const matched = withoutOpenedMenus(firstOf<Node>([() => nodes.filter(({ path }) => Option.exists(path, (text) => SearchMatcher.default.equivalence(text, address))), stored, ...naming(nodes, segments), sectioned, ...naming(recalled, segments)]));
+        const matched = withoutOpenedMenus(firstOf<Node>([() => nodes.filter(({ path }) => Option.exists(path, (text) => SearchMatcher.default.equivalence(text, address))), stored, ...naming(nodes, pathQuery), sectioned, ...naming(recalled, pathQuery)]));
         return Result.fromOption(only(matched), () => {
             const near = Array.isReadonlyArrayEmpty(matched) ? rankNames([...nodes, ...recalled], last).map(Struct.get('item')) : matched;
             const candidates = near.map((node) => [...(node.live ? [node.element.ref] : []), ...Option.toArray(node.path)].join(' '));
@@ -309,7 +310,7 @@ class InterfaceOutline extends Data.Class<{
             ...this,
             rowsReadAt: HashMap.setMany(
                 this.rowsReadAt,
-                Array.map(refs, (ref) => [ref, this.sequence] as const),
+                refs.map((ref) => [ref, this.sequence] as const),
             ),
         });
     }
@@ -379,6 +380,7 @@ class InterfaceOutline extends Data.Class<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isContainer = InterfaceElement.isAnyOf(['container']);
+const isControl = InterfaceElement.isAnyOf(['control']);
 const isAbsent = AutomationError.hasReason('absent');
 const isCopied = Schema.is(Action.Copied);
 const locatorOf = (element: Node['element']): Option.Option<Locator> => ('locator' in element ? Option.some(element.locator) : Option.none());
@@ -410,12 +412,10 @@ const labelPath = (above: readonly string[], name: Option.Option<string>) => ({ 
 const endsWithTitle = (trail: readonly string[], title: Option.Option<string>) => Option.exists(Option.all([title, Array.last(trail)]), ([text, previous]) => SearchMatcher.default.equivalence(previous, text));
 const parsePath = (segments: readonly string[]) => {
     const tests = Array.dropRight(segments, 1).map((segment) => SearchMatcher.default.containsWords(segment));
-    return { last: segments.at(-1) ?? '', descendsFrom: (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, segment) => (left[0]?.(segment) === true ? Array.drop(left, 1) : left), tests)) };
+    return { last: segments.at(-1) ?? '', descendsFrom: (above: readonly string[]) => above.reduce((index, segment) => (tests[index]?.(segment) === true ? index + 1 : index), 0) === tests.length };
 };
-const naming = <A extends Node>(nodes: readonly A[], segments: readonly string[]) => {
-    const { last, descendsFrom } = parsePath(segments);
-    return [(name: string) => SearchMatcher.default.equivalence(name, last), SearchMatcher.default.containsWords(last)].map((test) => () => nodes.filter(({ above, name }) => Option.exists(name, test) && descendsFrom(above)));
-};
+const naming = <A extends Node>(nodes: readonly A[], { last, descendsFrom }: ReturnType<typeof parsePath>) =>
+    [(name: string) => SearchMatcher.default.equivalence(name, last), SearchMatcher.default.containsWords(last)].map((test) => () => nodes.filter(({ above, name }) => Option.exists(name, test) && descendsFrom(above)));
 const lineage = (controls: Entry['controls'], control: Option.Option<string>, visited: HashSet.HashSet<string>): readonly string[] =>
     Option.match(
         Option.flatMap(
@@ -429,7 +429,7 @@ const lineage = (controls: Entry['controls'], control: Option.Option<string>, vi
 
 const descend = (elements: readonly InterfaceElement[]): readonly InterfaceElement[] => elements.flatMap((element) => [element, ...descend(element.children)]);
 const isShort = ({ truncated, children }: Pick<Container, 'truncated' | 'children'>) => {
-    const controls = descend(children).filter(InterfaceElement.isAnyOf(['control']));
+    const controls = descend(children).filter(isControl);
     return truncated || Number.sumAll(controls.map(({ total = 0 }) => total)) > Array.countBy(controls, ({ kind }) => kind === 'row');
 };
 const textOf = InterfaceElement.match({ container: ({ title }) => title, control: ({ kind, value, label: controlLabel }): string | undefined => Option.getOrElse(kind === 'label' ? InterfaceElement.textOf(value) : Option.none(), () => controlLabel?.text), option: ({ label: optionLabel }) => optionLabel });

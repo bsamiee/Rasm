@@ -5,10 +5,6 @@ import { InputField } from '#/input/field';
 import { Handles } from '#/input/handles';
 import { Localized } from '#/localized';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const TICK_SPACING = 10;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface SliderOptions {
@@ -24,7 +20,7 @@ interface TrackOptions extends SliderOptions {
 
 type InputSlider<Msg, R = never> =
     | (InputField<number, Msg, R> & TrackOptions & { readonly fillOrigin?: number | undefined; readonly range?: undefined })
-    | (InputField<number, Msg, R> & SliderOptions & { readonly presentation: 'ruler'; readonly majorTickEvery?: number | undefined; readonly range?: undefined })
+    | (InputField<number, Msg, R> & SliderOptions & { readonly presentation: 'ruler'; readonly majorTickEvery?: number | undefined; readonly tickSpacing?: number | undefined; readonly range?: undefined })
     | (InputField<number, Msg, R> & Omit<SliderOptions, 'axis'> & { readonly presentation: 'stars'; readonly axis?: undefined; readonly range?: undefined })
     | (InputField<readonly [start: number, end: number], Msg, R> & TrackOptions & { readonly range: true; readonly thumbs: readonly [start: string, end: string]; readonly minStepsBetweenValues?: number | undefined });
 
@@ -35,12 +31,13 @@ const createReport = <Msg, R>(options: InputSlider<Msg, R>, event: 'onUpdate' | 
 const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg, R>): View.Content<Msg, R> => {
     const { scale, axis = 'inline', presentation = 'track', value, key, disabled = false } = options;
     const thumbs = options.range === undefined ? undefined : options.thumbs;
+    const { tickSpacing = 10, majorTickEvery = 5 } = options.presentation === 'ruler' ? options : {};
     const { position } = Localized.text(h.reads.locale);
     const origin = ('fillOrigin' in options ? options.fillOrigin : undefined) ?? scale.minimum ?? 0;
     const emptyValues = thumbs === undefined ? [origin] : [scale.lowest, scale.highest];
     const values = value === null ? emptyValues : Array.ensure(value);
     const format = options.format ?? (presentation === 'stars' ? (stars: number) => position({ position: stars, count: scale.highest }) : undefined);
-    const minimumDistance = UndefinedOr.map(thumbs, () => ('minStepsBetweenValues' in options ? (options.minStepsBetweenValues ?? 0) : 0) * scale.increment);
+    const minimumDistance = options.range === true ? (options.minStepsBetweenValues ?? 0) * scale.increment : undefined;
     const getFraction = (number: number) => Option.getOrElse(scale.fraction(number), () => 0);
     const marks = 'marks' in options ? options.marks : undefined;
     const drawMarks = () =>
@@ -62,15 +59,8 @@ const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg
     return InputField<Msg, R>(h, { ...options, labelElement: thumbs === undefined ? 'label' : 'legend', filled: value !== null }, (field) =>
         Handles(h, {
             ...(key !== undefined && { key }),
-            props: { tracks: { [axis]: { scale, values, ...(minimumDistance !== undefined && { minimumDistance }) } }, disabled: disabled !== false, trackPress: presentation === 'stars' ? 'round-up' : 'nearest', ...(presentation === 'ruler' && { tickSpacing: TICK_SPACING }) },
-            onEmit: {
-                Updated: (event) => createReport(options, 'onUpdate')(event.values[axis]),
-                Committed: (event) => createReport(options, 'onCommit')(event.values[axis]),
-                Reverted: (event) => createReport(options, 'onUpdate')(event.values[axis]),
-                Focused: () => undefined,
-                Inserted: () => undefined,
-                RemoveRequested: () => undefined,
-            },
+            props: { tracks: { [axis]: { scale, values, ...(minimumDistance !== undefined && { minimumDistance }) } }, disabled: disabled !== false, trackPress: presentation === 'stars' ? 'round-up' : 'nearest', ...(presentation === 'ruler' && { tickSpacing }) },
+            onEmit: (event) => ('values' in event ? createReport(options, event._tag === 'Committed' ? 'onCommit' : 'onUpdate')(event.values[axis]) : undefined),
             view: ({ root, input, handle, fractions, values: currentValues }) => {
                 const numbers = currentValues[axis];
                 const [first = 0, second = 1] = fractions[axis];
@@ -86,15 +76,7 @@ const InputSlider = <Msg, R = never>(h: Localized<Msg>, options: InputSlider<Msg
                 ];
                 const control = root(h.div.key('control').class('part-InputSlider-control'))
                     .attrs({ 'data-presentation': presentation, 'data-empty': value === null ? '' : undefined, 'data-bounded': scale.minimum !== undefined && scale.maximum !== undefined ? '' : undefined })
-                    .style({
-                        '--range-start': `${Math.min(start, end)}`,
-                        '--range-end': `${Math.max(start, end)}`,
-                        '--ruler-value': toTicks(numbers[0]),
-                        '--ruler-minimum': toTicks(scale.minimum),
-                        '--ruler-maximum': toTicks(scale.maximum),
-                        '--ruler-spacing': `${TICK_SPACING}px`,
-                        '--ruler-major': `${('majorTickEvery' in options ? options.majorTickEvery : undefined) ?? 5}`,
-                    })
+                    .style({ '--range-start': `${Math.min(start, end)}`, '--range-end': `${Math.max(start, end)}`, '--ruler-value': toTicks(numbers[0]), '--ruler-minimum': toTicks(scale.minimum), '--ruler-maximum': toTicks(scale.maximum), '--ruler-spacing': `${tickSpacing}px`, '--ruler-major': `${majorTickEvery}` })
                     .children(...{ track: drawTrack, ruler: () => ['ticks', 'needle'].map((part) => h.span.key(part).attrs({ class: `part-InputSlider-${part}`, 'aria-hidden': 'true' })), stars: () => drawStars(value === null ? 0 : (numbers[0] ?? 0)) }[presentation](), ...inputs);
                 return thumbs === undefined ? control : field.group(h.div.key('group')).children(control);
             },

@@ -87,6 +87,8 @@ def entered(addon: Addon, stack: ExitStack, items: tuple[type | Interface | Abst
     Returns:
         The faults of what Blender refused, with everything before it left on the stack.
     """
+    if not items:
+        return Ok(None)
     classes = dict.fromkeys(item for item in items if isinstance(item, type))
     panels = {class_name(panel): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
     annotations = cache(property_definitions)
