@@ -18,6 +18,8 @@ extern "C" {
 #endif
 #endif
 
+enum { imaging_codec_constant_previous };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_limit : uint32_t {

@@ -16,6 +16,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constant bool previous_blocks [[function_constant(imaging_codec_constant_previous)]];
+
 uint2 tile_place [[thread_position_in_threadgroup]];
 uint tile_thread [[thread_index_in_threadgroup]];
 uint tile_lane [[thread_index_in_simdgroup]];
@@ -260,7 +262,7 @@ template <typename Read>
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void imaging_codec_blocks(device imaging_codec_block* blocks [[buffer(0)]],
-    const device imaging_codec_block* before [[buffer(1)]],
+    const device imaging_codec_block* before [[buffer(1), function_constant(previous_blocks)]],
     constant imaging_codec_stream& parameters [[buffer(2)]],
     const device uchar* fields [[buffer(3)]],
     constant shading_color_pixel& pixels [[buffer(4)]],
@@ -296,7 +298,7 @@ template <typename Read>
     const uint side = block.side;
     const uint2 corner = cell * cell_side / side * side / cell_side;
     const auto stood = [&]() -> imaging_codec_block { return before[corner.y * columns + corner.x]; };
-    const imaging_codec_block last = before != nullptr ? stood() : imaging_codec_block{};
+    const imaging_codec_block last = previous_blocks ? stood() : imaging_codec_block{};
     const auto guessed = [&] {
         switch (leading.unknown) {
         case imaging_codec_unknown_motion_still:

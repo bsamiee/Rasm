@@ -28,6 +28,7 @@ using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::chain_of;
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::forgetting;
@@ -79,9 +80,13 @@ auto converted(Plan& plan, Resource picture, const shading_color_pixel& from, co
 
 // --- [FIELDS]
 
-auto followed(Plan& plan, const imaging_codec& clip) -> Reads {
+auto followed(Plan& plan, const imaging_codec& clip, Resource previous) -> Reads {
     const auto chain = chain_of(clip.fields);
-    return {.records = {Record{clip.stream}, Record{chain.bytes}, Record{clip.pixels}}, .constants = {chain.kinds}, .handles = chain.handles(plan, imaging_codec_role_followed, 1U)};
+    return {
+        .records = {Record{clip.stream}, Record{chain.bytes}, Record{clip.pixels}},
+        .constants = {chain.kinds, constant(imaging_codec_constant_previous, previous != Resource::none)},
+        .handles = chain.handles(plan, imaging_codec_role_followed, 1U)
+    };
 }
 
 // --- [REFUSALS]
@@ -133,7 +138,7 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
     std::vector<scheduling_argument> arguments{storage(0U, blocks.next, scheduling_access_written), storage(1U, blocks.previous)};
     std::ranges::for_each(std::array{picture, moved(imaging_codec_role_motion), moved(imaging_codec_role_drag), shown.previous, clean.previous, older},
         [&](Resource read) { arguments.push_back(plan.bound(arguments, read, scheduling_access_read)); });
-    plan.add({.function = "imaging_codec_blocks", .grid = {columns, rows, 1U}, .cut = scheduling_axis_flags_all}, std::move(arguments), followed(plan, clip));
+    plan.add({.function = "imaging_codec_blocks", .grid = {columns, rows, 1U}, .cut = scheduling_axis_flags_all}, std::move(arguments), followed(plan, clip, blocks.previous));
 
     std::vector<std::array<Resource, 2>> stages(stream.smoothing > 0.0F ? 2U : 0U);
     std::ranges::generate(stages, [&] { return std::array{plan.scratch(image), plan.scratch(image)}; });
