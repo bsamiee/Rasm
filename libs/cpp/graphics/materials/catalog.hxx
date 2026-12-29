@@ -12,6 +12,7 @@
 #include <deque>
 #include <expected>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -173,6 +174,11 @@ struct Listed {
     std::vector<const Definition*> stages;
 };
 
+struct Json_member {
+    std::string_view name;
+    mutable std::optional<glz::generic> value;
+};
+
 struct Catalog {
     std::deque<Definition> records{};
     std::vector<material_stage> stages{};
@@ -255,12 +261,8 @@ inline auto rows_in(const glz::generic& of [[clang::lifetimebound]], std::string
 
 inline auto text_json(std::string_view held) -> std::optional<glz::generic> { return held.empty() ? std::nullopt : std::optional{glz::generic(held)}; }
 
-template <std::size_t Count>
-auto json_object(std::pair<std::string_view, std::optional<glz::generic>> (&&members)[Count], glz::generic made = glz::generic::object_t{}) -> glz::generic {
-    std::ranges::for_each(members, [&](auto& row) {
-        auto& [name, value] = row;
-        std::ranges::for_each(value, [&](glz::generic& held) { made.get_object()[std::string{name}] = std::move(held); });
-    });
+inline auto json_object(std::initializer_list<Json_member> members, glz::generic made = glz::generic::object_t{}) -> glz::generic {
+    std::ranges::for_each(members, [&](const Json_member& row) { std::ranges::for_each(row.value, [&](glz::generic& held) { made.get_object()[std::string{row.name}] = std::move(held); }); });
     return made;
 }
 

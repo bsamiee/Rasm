@@ -25,24 +25,26 @@ enum { imaging_warp_most_maps = 32, imaging_warp_most_rows = 1024, imaging_warp_
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #define WARP_MAPS(STATED, PICTURED, LISTED) \
-    STATED(homography, imaging_warp_homography) \
-    STATED(lens, imaging_warp_lens) \
-    PICTURED(picture, imaging_warp_picture) \
-    PICTURED(motion, imaging_warp_motion) \
-    STATED(polar, imaging_warp_polar) \
-    STATED(waves, imaging_warp_waves) \
-    STATED(turbulence, imaging_warp_turbulence) \
-    STATED(edges, imaging_warp_edges) \
-    LISTED(ripples, imaging_warp_ripple) \
-    LISTED(poles, imaging_warp_pole) \
-    LISTED(strokes, imaging_warp_stroke) \
-    LISTED(faces, imaging_warp_face)
+    STATED(homography) \
+    STATED(lens) \
+    PICTURED(picture) \
+    PICTURED(motion) \
+    STATED(polar) \
+    STATED(waves) \
+    STATED(turbulence) \
+    STATED(edges) \
+    LISTED(ripple) \
+    LISTED(pole) \
+    LISTED(stroke) \
+    LISTED(face)
 
-#define WARP_CODE(name, record) imaging_warp_map_kind_##name,
+#define WARP_CODE(name) imaging_warp_map_kind_##name,
+#define WARP_CODES(name) imaging_warp_map_kind_##name##s,
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_warp_map_kind : uint32_t { WARP_MAPS(WARP_CODE, WARP_CODE, WARP_CODE) } imaging_warp_map_kind;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_warp_map_kind : uint32_t { WARP_MAPS(WARP_CODE, WARP_CODE, WARP_CODES) } imaging_warp_map_kind;
 
 #undef WARP_CODE
+#undef WARP_CODES
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_warp_edge : uint32_t {
     imaging_warp_edge_open MEANING("The map goes on past the edge, so a later one can bring the picture back"),
@@ -577,9 +579,10 @@ struct Warp_chain {
             const auto placed = [&]() { return warp_moved(answers.stated(plain), given..., Warp_site{at, extent, period}); };
             return (kinds >> uint(kind) & 1U) != 0U ? placed() : Warp_point{at, 1.0F, 0.0F};
         };
-#define WARP_STATED(name, type) kind == imaging_warp_map_kind_##name ? by(parameters_of<type>(record)):
-#define WARP_PICTURED(name, type) kind == imaging_warp_map_kind_##name ? by(parameters_of<type>(record), host.plane(parameters_of<type>(record), record)):
-#define WARP_LISTED(name, type) kind == imaging_warp_map_kind_##name ? by(parameters_of<imaging_warp_rows>(record), reinterpret_cast<const device type*>(payload_after<imaging_warp_rows>(record))):
+#define WARP_STATED(name) kind == imaging_warp_map_kind_##name ? by(parameters_of<imaging_warp_##name>(record)):
+#define WARP_PICTURED(name) kind == imaging_warp_map_kind_##name ? by(parameters_of<imaging_warp_##name>(record), host.plane(parameters_of<imaging_warp_##name>(record), record)):
+#define WARP_LISTED(name) \
+    kind == imaging_warp_map_kind_##name##s ? by(parameters_of<imaging_warp_rows>(record), reinterpret_cast<const device imaging_warp_##name*>(payload_after<imaging_warp_rows>(record))):
         return WARP_MAPS(WARP_STATED, WARP_PICTURED, WARP_LISTED) Warp_point{at, 1.0F, 0.0F};
 #undef WARP_STATED
 #undef WARP_PICTURED

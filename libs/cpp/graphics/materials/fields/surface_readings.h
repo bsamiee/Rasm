@@ -1,5 +1,9 @@
 #pragma once
 
+#include "graphics/materials/cement/formwork.h"     // IWYU pragma: export
+#include "graphics/materials/structure/roughness.h" // IWYU pragma: export
+#include "graphics/materials/tooling/lanes.h"       // IWYU pragma: export
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 #define SURFACE_FIELDS(APPLY) \

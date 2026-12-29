@@ -8,6 +8,7 @@
 
 #include "fields.h"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/pictures.h"
 #include "world.h"
 #endif

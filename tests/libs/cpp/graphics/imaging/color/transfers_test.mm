@@ -142,7 +142,6 @@ TEST_CASE("HLG follows the luminance of the scene by the gamma BT.2100 gives the
     const auto step = [&](std::uint32_t inverted) {
         return imaging_transfer{.curve = {.law = shading_transfer_law_hlg, .range = {.white = white, .peak = peak}, .black = black, .luminance = luma}, .inverted = inverted};
     };
-    constexpr test::Tolerance within{2e-6, 2e-5};
     CHECK_THAT(transform_row("imaging_transfer", step(0U), display) | std::views::join, Catch::Matchers::RangeEquals(signals | std::views::join, hlg_tolerance));
     CHECK_THAT(transform_row("imaging_transfer", step(1U), signals) | std::views::join, Catch::Matchers::RangeEquals(display | std::views::join, hlg_tolerance));
 }

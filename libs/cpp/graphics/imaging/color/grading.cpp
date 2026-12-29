@@ -187,8 +187,7 @@ extern "C" auto imaging_tone_zones_table(const imaging_tone_zones zones, const i
     const auto stated = zones_of(zones, span_of(style));
     const auto acts = [](const Zone& zone) { return std::ranges::any_of(zone.lanes, [](const Curve& curve) { return !curve.knots().empty(); }); };
     auto rows = stated | std::views::filter(acts) | std::views::transform(&Zone::lanes) | std::views::join | std::views::transform(&Curve::texels) | std::views::join;
-    const auto end = std::ranges::copy(rows, texels).out;
-    const auto written = static_cast<std::size_t>(std::ranges::distance(texels, end));
+    const auto written = static_cast<std::size_t>(std::ranges::distance(texels, std::ranges::copy(rows, texels).out));
     return static_cast<std::uint32_t>(written / (stated.front().lanes.size() * imaging_tone_table_width));
 }
 

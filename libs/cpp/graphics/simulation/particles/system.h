@@ -7,7 +7,6 @@
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/world.h"
 #include "solver.h"
-#include "state.h"
 
 #ifdef __cplusplus
 extern "C" {

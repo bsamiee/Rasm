@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "appearance.hxx"
 
@@ -15,6 +16,11 @@ namespace test::appearance {
 struct Pairing {
     std::string look;
     std::optional<std::string> shine;
+};
+
+struct Reference_file {
+    std::map<std::string, std::vector<std::string>> pairings;
+    std::map<std::string, std::vector<std::optional<float>>> surfaces;
 };
 
 struct Reference_library {

@@ -52,7 +52,7 @@ TEST_CASE("The color of a piece is the mean of the pixels it covers, at the edge
             const float share = x % 3U == 0U ? 0.5F : 1.0F;
             return {share * static_cast<float>(x) / 32.0F, share * static_cast<float>(y) * 100.0F, share * -0.25F, share};
         };
-        const auto picture = stage.plane(light);
+        const Supplied picture{.role = imaging_mosaic_role_picture, .object = stage.plane(light)};
         const imaging_mosaic work{
             .arrangement = imaging_mosaic_arrangement_lattice,
             .size = 1.0F / rows,
@@ -61,7 +61,7 @@ TEST_CASE("The color of a piece is the mean of the pixels it covers, at the edge
             .setting = flat
         };
         std::map<std::uint32_t, std::array<double, 4>> sums;
-        std::ranges::for_each(std::views::enumerate(pieces_of(stage, work, {{imaging_mosaic_role_picture, picture}})), [&](const auto& row) {
+        std::ranges::for_each(std::views::enumerate(pieces_of(stage, work, {picture})), [&](const auto& row) {
             const auto& [at, number] = row;
             auto& sum = sums[number];
             std::ranges::transform(
@@ -69,7 +69,7 @@ TEST_CASE("The color of a piece is the mean of the pixels it covers, at the edge
         });
         CHECK_FALSE(sums.contains(0U));
         constexpr Picture_size table{.width = columns + (2U * imaging_mosaic_margin), .height = rows + (2U * imaging_mosaic_margin)};
-        const auto colors = stage.picture(imaging_mosaic_plan, work, imaging_mosaic_role_colors, {{imaging_mosaic_role_picture, picture}}, table);
+        const auto colors = stage.picture(imaging_mosaic_plan, work, imaging_mosaic_role_colors, {picture}, table);
         std::ranges::for_each(sums, [&](const auto& held) {
             const auto& [number, sum] = held;
             CAPTURE(number);
@@ -86,11 +86,11 @@ TEST_CASE("Under light from all sides a face keeps its color, gold included, and
     CAPTURE(metal);
     @autoreleasepool {
         const Operation_stage stage{side, side};
-        const auto picture = stage.plane([&](std::uint32_t, std::uint32_t) { return color; });
+        const Supplied picture{.role = imaging_mosaic_role_picture, .object = stage.plane([&](std::uint32_t, std::uint32_t) { return color; })};
         imaging_mosaic work{.arrangement = imaging_mosaic_arrangement_lattice, .size = 1.0F, .proportion = 0.5F, .setting = flat};
         work.setting.joint = 4.0F / side;
         work.setting.metal = metal;
-        const auto shown = stage.picture(imaging_mosaic_plan, work, imaging_mosaic_role_shown, {{imaging_mosaic_role_picture, picture}});
+        const auto shown = stage.picture(imaging_mosaic_plan, work, imaging_mosaic_role_shown, {picture});
         std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
             const auto [x, y] = std::pair{at % side, at / side};
             const bool jointed = (x + 2U) % (side / 2U) < 4U || (y + 2U) % side < 4U;

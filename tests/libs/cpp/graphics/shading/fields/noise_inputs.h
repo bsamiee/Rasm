@@ -1,7 +1,6 @@
 #pragma once
 
 #include "data/parameters/vectors.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

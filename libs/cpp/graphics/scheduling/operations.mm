@@ -499,7 +499,7 @@ public:
     }
 
     auto retire(bool ended, bool proven) -> void {
-        ended&& scratch_ ? cache_->keep(*std::exchange(scratch_, std::nullopt)) : scratch_.reset();
+        (ended && scratch_) ? cache_->keep(*std::exchange(scratch_, std::nullopt)) : scratch_.reset();
         std::ranges::for_each(std::exchange(fresh_, {}) | std::views::filter([proven](const Prepared& made) { return proven && made.key; }),
             [&](const Prepared& made) { cache_->keep({.key = *made.key, .kept = {.resources = {made.resource}, .bytes = made.resource.allocatedSize}}); });
     }

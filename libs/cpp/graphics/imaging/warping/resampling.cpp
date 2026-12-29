@@ -325,17 +325,18 @@ auto moved(const Box& from, const imaging_warp_lens& lens, const Frame& frame) -
 
 // --- [KINDS]
 
-#define WARP_STATED(name, type) \
-    Kind{.size = sizeof(type), .row = 0UZ, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { return moved(from, loaded<type>(record), frame); }},
-#define WARP_LISTED(name, type) \
-    Kind{.size = sizeof(imaging_warp_rows), .row = sizeof(type), .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { \
-             return moved(from, rows_of<type>(record), frame); \
-         }},
+template <typename Header, auto Read = loaded<Header>>
+constexpr auto warp_kind(std::size_t row = 0UZ) -> Kind {
+    return {.size = sizeof(Header), .row = row, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { return moved(from, Read(record), frame); }};
+}
 
-constexpr std::array known_kinds{WARP_MAPS(WARP_STATED, WARP_STATED, WARP_LISTED)};
-
+constexpr std::array known_kinds{
+#define WARP_STATED(name) warp_kind<imaging_warp_##name>(),
+#define WARP_LISTED(name) warp_kind<imaging_warp_rows, rows_of<imaging_warp_##name>>(sizeof(imaging_warp_##name)),
+    WARP_MAPS(WARP_STATED, WARP_STATED, WARP_LISTED)
 #undef WARP_STATED
 #undef WARP_LISTED
+};
 
 auto kind_of(imaging_warp_map_kind code) -> std::optional<const Kind&> {
     const auto index = std::to_underlying(code);

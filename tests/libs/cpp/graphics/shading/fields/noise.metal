@@ -1,6 +1,7 @@
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "noise_inputs.h"
 

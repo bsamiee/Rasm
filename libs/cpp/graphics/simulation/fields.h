@@ -11,6 +11,7 @@
 #include "graphics/shading/surfaces/location.h"
 #else
 #include <stddef.h>
+#include <stdint.h>
 
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"

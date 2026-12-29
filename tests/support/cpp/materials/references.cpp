@@ -33,12 +33,7 @@ namespace test::appearance {
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Reference_file {
-    std::map<std::string, std::vector<std::string>> pairings;
-    std::map<std::string, std::vector<std::optional<float>>> surfaces;
-};
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::size_t statistic_count = sizeof(Appearance) / sizeof(float);
 

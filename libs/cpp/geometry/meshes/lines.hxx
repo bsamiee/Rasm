@@ -13,7 +13,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "lines.h" // IWYU pragma: export

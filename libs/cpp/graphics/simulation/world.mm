@@ -105,11 +105,10 @@ auto plan_size(const scheduling::Operation& operation, std::span<std::byte> stor
 
 auto memory_of(const scheduling::Operation& operation) -> std::expected<std::optional<std::int64_t>, Failure> {
     return plan_size(operation).and_then([&](std::size_t needed) {
-        const auto storage = std::make_unique_for_overwrite<std::byte[]>(needed);
-        const auto bytes = borrowed(storage.get(), needed);
+        std::vector<std::byte> bytes(needed);
         return plan_size(operation, bytes).transform([&](std::size_t) {
             scheduling_plan plan{};
-            std::ranges::copy(bytes.first(sizeof(plan)), std::as_writable_bytes(std::span{&plan, 1UZ}).begin());
+            std::ranges::copy(std::span{bytes}.first(sizeof(plan)), std::as_writable_bytes(std::span{&plan, 1UZ}).begin());
             return plan.earlier != 0U ? std::optional{std::int64_t{plan.earlier} - 1} : std::nullopt;
         });
     });

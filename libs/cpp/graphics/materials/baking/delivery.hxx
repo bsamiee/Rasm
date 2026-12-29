@@ -68,13 +68,9 @@ struct Padded_output {
 
 struct Delivery {
     explicit Delivery(Stages& formed)
-        : stages{formed} {}
+        : stages_{formed} {}
 
     Delivery(const Delivery&) = delete;
-
-    Stages& stages;
-    id<MTLBuffer> _Nullable range{};
-    id<MTLTexture> held_rows MEANING("Rows of one tile on their way into planes, as many as any output has read"){};
 
     auto fit(double budget, std::uint32_t reduction, std::uint64_t rows = 0U) -> void;
 
@@ -90,14 +86,17 @@ struct Delivery {
 
     auto pad(const Output& output, const Padded_output& padded) -> void;
 
-    auto forget() -> void { held_rows = nil; }
+    auto forget() -> void { held_rows_ = nil; }
 
 private:
+    Stages& stages_;
+    id<MTLBuffer> _Nullable range_{};
+    id<MTLTexture> _Nullable held_rows_ MEANING("Rows of one tile on their way into planes, as many as any output has read"){};
     std::uint64_t read_{};
 
     auto pads(const Output& output) const -> bool;
     auto widened(const Output& output) const -> Window;
-    auto row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture>;
+    auto row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture> _Nullable;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
