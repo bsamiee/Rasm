@@ -152,7 +152,7 @@ struct Work {
     simd_ulong3 extent{1U, 1U, 1U};
     simd_ulong3 grain{extent};
     simd_ulong3 finest{grain};
-    simd_ulong3 least{finest};
+    simd_ulong3 least{grain};
     std::function<double(simd_ulong3)> amount{[](simd_ulong3) static { return 0.0; }};
     std::function<std::expected<void, Failure>(Command_slot&, std::span<const Storage>, simd_ulong3, simd_ulong3)> encode{};
     std::function<void(id<MTL4CommandQueue>)> enqueue{};

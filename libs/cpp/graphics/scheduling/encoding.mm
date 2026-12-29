@@ -1023,7 +1023,7 @@ auto Work::seconds(simd_ulong3 part) const -> double {
 
 auto Work::halves(simd_ulong3 part, double limit, double timeout) const -> std::optional<Halves> {
     const auto cost = this->cost();
-    const auto unit = simd_any(part > grain) ? grain : finest;
+    const auto unit = simd_any(part > grain) || !known(cost) ? grain : finest;
     const simd_ulong3 cuts = (part - 1U) / unit;
     const auto axis = std::ranges::max(std::views::indices(3UZ), {}, [&](std::size_t side) { return cuts[side]; });
     simd_ulong3 step{};
