@@ -5,7 +5,6 @@ using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Filters;
 using BenchmarkDotNet.Validators;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.Traversals;
 using Rhino;
 

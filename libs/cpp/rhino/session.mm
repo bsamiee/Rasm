@@ -172,7 +172,9 @@ constexpr Overloaded session_member{
 
 template <auto... Path, typename Work>
 auto with_session(const rhino_session* _Nullable session, Work&& work [[clang::lifetimebound]]) noexcept {
-    return [session, &work](auto&... inputs) {
+    return [session, &work](auto&... inputs)
+        requires std::invocable<Work, decltype(session_member(std::declval<Session&>(), Path...)), decltype(inputs)...>
+    {
         return Sessions::pin(std::bit_cast<std::uintptr_t>(session)).and_then([&](const std::shared_ptr<Session>& live) {
             return std::invoke(std::forward<Work>(work), session_member(*live, Path...), inputs...);
         });

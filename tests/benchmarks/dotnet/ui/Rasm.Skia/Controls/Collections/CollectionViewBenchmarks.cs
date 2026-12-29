@@ -47,8 +47,7 @@ public class CollectionViewBenchmarks : IDisposable {
             _panel = panel;
             _materials = toSeq(Enumerable.Range(0, Materials)).Map(static Key (index) => new Key.Ordinal((uint)index)).Strict();
             _names = [.. Enumerable.Range(0, Materials).Select(static index => MountedPanel.Prose(TextScript.Latin, words: 2, index))];
-            Mount start = panel.Mount.Show(Library(), NodaTime.Duration.Zero).ThrowIfFail().Next;
-            _start = start;
+            _start = panel.Mount.Show(Library(), NodaTime.Duration.Zero).ThrowIfFail().Next;
             (Mount next, Dispatch output) = Shown();
             DigestValidator.Require(nameof(Redrawn), next.Accessibility[MountedPanel.Pane].Flattened.Count is > 8 and < 400);
             _expected = MountedPanel.LayoutDigest((next, output));
@@ -77,7 +76,7 @@ public class CollectionViewBenchmarks : IDisposable {
     private Seq<PaneContent> Library() {
         CollectionView<Key> gallery = new(new Bound<Seq<Key>>(new Key.Named("materials"), "Materials", Some(_materials), static _ => unitIO), Faced, identity) {
             Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(96f)), FillOdd = false },
-            Indexed = Some<Func<Key, IndexEntry>>(static key => new IndexEntry([key.Identifier]) { Section = string.Create(CultureInfo.InvariantCulture, $"Shelf {IndexOf(key) / Shelf}") }),
+            Indexed = Some<Func<Key, IndexEntry>>(static key => new IndexEntry([key.Identifier]) { Section = $"Shelf {IndexOf(key) / Shelf}" }),
             Matched = Regime switch {
                 CollectionViewRegime.Hovered => None,
                 CollectionViewRegime.Ranked => Some<Func<Key, Option<SearchMatch>>>(static key => new SearchMatch(Fraction.Clamped(IndexOf(key) % 97u / 97f)) { Facts = [new SearchFact("moss")] }),

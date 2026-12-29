@@ -183,7 +183,7 @@ private:
     static auto function_of(id<MTLLibrary> library, NSString* name, MTLFunctionConstantValues* constants) -> std::expected<id<MTLFunction>, values::Rhino_error> {
         NSError* error = nil;
         const id<MTLFunction> made = [library newFunctionWithName:name constantValues:constants error:&error];
-        return graphics::scheduling::required<id<MTLFunction>>(made, error, name.UTF8String).transform_error(viewport::refusal_of);
+        return graphics::scheduling::required<id<MTLFunction>>(made, error, graphics::scheduling::text(name)).transform_error(viewport::refusal_of);
     }
 
     std::shared_ptr<graphics::scheduling::Queue> queue_;
@@ -568,7 +568,8 @@ auto Shading::hide(const CRhinoDisplayPipeline& pipeline) const -> std::expected
         },
         present(m_pDisplayAttrs, values::Rhino_error::missing),
         present(m_pChannelAttrs, values::Rhino_error::missing).and_then([](const CChannelAttributes& held) static { return present(held.m_pObject, values::Rhino_error::missing); }),
-        present(viewport::output_pass(pipeline) ? borrowed<const Shown_viewport>(awaited ? &*awaited : nullptr) : find(viewports, viewport::drawn_viewport_of(pipeline)), values::Rhino_error::missing));
+        present(
+            viewport::output_pass(pipeline) ? borrowed<const Shown_viewport>(awaited ? &*awaited : nullptr) : find(viewports, viewport::drawn_viewport_of(pipeline)), values::Rhino_error::missing));
 }
 
 auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::expected<void, values::Rhino_error> {

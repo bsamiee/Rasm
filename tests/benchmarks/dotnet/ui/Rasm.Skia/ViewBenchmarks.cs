@@ -92,7 +92,7 @@ public class ViewBenchmarks : IDisposable {
 
     private static string Heading(int first, int count) => string.Create(CultureInfo.InvariantCulture, $"Rows {first} to {first + count - 1}");
 
-    private static string Value(int index, uint revision) => string.Create(CultureInfo.InvariantCulture, $"{((uint)index * 17u + (index is 0 ? revision : 0u)) % 100u}%");
+    private static string Value(int index, uint revision) => $"{((uint)index * 17u + (index is 0 ? revision : 0u)) % 100u}%";
 
     // --- [OBSERVATION]
 
