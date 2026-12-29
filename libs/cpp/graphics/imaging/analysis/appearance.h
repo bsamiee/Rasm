@@ -428,7 +428,7 @@ static inline void imaging_appearance_centered(float* _Nonnull const planes, con
 
 static inline imaging_appearance_measurement imaging_appearance_measured(
     const packed_float4* _Nonnull const pixels, const uint32_t columns, const uint32_t rows, const float width, float* _Nonnull const workspace) {
-    const ptrdiff_t count = STATIC_CAST(ptrdiff_t, columns) * rows;
+    const ptrdiff_t count = STATIC_CAST(ptrdiff_t, columns) * STATIC_CAST(ptrdiff_t, rows);
     float* const planes = workspace;
     float* const across = planes + 4 * count;
     float* const shared = across + 3 * count;
