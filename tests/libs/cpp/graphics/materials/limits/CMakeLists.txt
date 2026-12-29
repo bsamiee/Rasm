@@ -9,7 +9,7 @@ find_program(jq jq REQUIRED)
 add_executable(${PROJECT_NAME} functions_test.cpp)
 target_sources(${PROJECT_NAME} PRIVATE FILE_SET HEADERS FILES functions.hxx)
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-parameters rasm-shading)
-target_metal_sources(${PROJECT_NAME} SOURCES functions.cpp INCLUDES "${native_include_root}" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_metal_sources(${PROJECT_NAME} SOURCES functions.cpp "${native_include_root}/graphics/materials/fields/stages.metal" INCLUDES "${native_include_root}" "${CMAKE_CURRENT_SOURCE_DIR}")
 discover_cases(${PROJECT_NAME})
 
 # --- [STAGES] ---------------------------------------------------------------------------
