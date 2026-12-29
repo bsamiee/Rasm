@@ -310,7 +310,7 @@ struct Substance {
         const auto shining = [&] {
             const float alpha = facets.broad.alpha();
             const float strayed = metal::exp(-straying.x * bends() * metal::length_squared(layers[2].xy) / metal::fma(straying.y, alpha, 1.0F));
-            return flashed(strayed * (1.0F - facets.broad.visible().lost) * (1.0F - bends() * Lacquer::trapped_energy(index, alpha)));
+            return flashed(strayed * (1.0F - facets.broad.visible().lost.x) * (1.0F - bends() * Lacquer::trapped_energy(index, alpha)));
         };
         return metal::any(flash > 0.0F) ? shining() : Flashing{};
     }
@@ -326,7 +326,7 @@ struct Substance {
             const float beyond = metal::fdim(index * metal::length(turned.xy), 1.0F);
             const float reached = (1.0F - beyond * metal::rsqrt(metal::fma(width, width, beyond * beyond))) * metal::min(safe_div(rising, seen.z, 1.0F), 1.0F);
             const float leaned = Microfacets::leaned(refraction_cosine(rising, 1.0F / index), facets.core.alpha(view));
-            return flashed(reached * (1.0F - facets.broad.visible(local).lost) * (1.0F - bends() * Lacquer::trapped_energy(index, alpha, leaned)), ior * ior * (1.0F - local.z * local.z));
+            return flashed(reached * (1.0F - facets.broad.visible(local).lost.x) * (1.0F - bends() * Lacquer::trapped_energy(index, alpha, leaned)), ior * ior * (1.0F - local.z * local.z));
         };
         const Flashing seen = metal::any(flash > 0.0F) ? shining() : Flashing{};
         return metal::any(deepening > 0.0F) ? with<&Flashing::spared>(seen, seen.spared * piled(view)) : seen;
@@ -348,7 +348,7 @@ struct Substance {
 
     auto repeated() const -> float3 {
         const float3 mean = conductance * conductor.mean();
-        const float lost = facets.visible().lost;
+        const float3 lost = facets.visible().lost;
         return conducting * mean * mean * (1.0F - lost) / (1.0F - mean * lost);
     }
 
@@ -379,7 +379,7 @@ struct Substance {
     }
 
     auto energy(const Visible_facets at, const float3 buried_seen, const thread Energy& glass, const thread Flashing& seen) const -> Energy {
-        const float met = 1.0F - at.lost;
+        const float3 met = 1.0F - at.lost;
         const float3 mirrored = met * reflectance(at.cosine);
         const float3 entered = (1.0F - conducting) * interface.entered(at);
         const float3 shone = seen.share * entered * seen.color;

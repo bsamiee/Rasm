@@ -204,17 +204,21 @@ private:
 };
 
 struct Visible_facets {
-    float lost;
+    float3 lost;
     float cosine;
+
+    friend auto operator+(const Visible_facets a, const Visible_facets b) -> Visible_facets { return {a.lost + b.lost, a.cosine + b.cosine}; }
+
+    friend auto operator*(const Visible_facets a, const float3 weight) -> Visible_facets { return {a.lost * weight, a.cosine * luminance(weight)}; }
 
     static auto at(const float cosine, const float alpha) -> Visible_facets {
         const float3 place(metal::saturate(cosine), alpha, 0.0F);
-        return {rational(shadowed_share, place), rational(facet_cosine, place)};
+        return {float3(rational(shadowed_share, place)), rational(facet_cosine, place)};
     }
 
     static auto at(const float alpha) -> Visible_facets {
         const float3 place(0.0F, alpha, 0.0F);
-        return {rational(mean_shadowed_share, place), rational(mean_facet_cosine, place)};
+        return {float3(rational(mean_shadowed_share, place)), rational(mean_facet_cosine, place)};
     }
 
 private:
@@ -587,11 +591,7 @@ struct Hazy_facets {
 
     template <typename... At>
     auto visible(const At... at) const -> Visible_facets {
-        const float2 seen = mean([&](const Microfacets lobe) {
-            const auto [lost, cosine] = lobe.visible(at...);
-            return float2(lost, cosine);
-        });
-        return {seen.x, seen.y};
+        return over([&](const Microfacets lobe) { return lobe.visible(at...); });
     }
 
     static auto strayed_energy(const float index, const float alpha, const float cosine) -> float {
