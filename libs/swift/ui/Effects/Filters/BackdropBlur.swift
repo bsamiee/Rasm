@@ -7,7 +7,6 @@ internal import ImagingLayout
 public import Interface
 internal import MemberwiseInit
 public import Rendering
-internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

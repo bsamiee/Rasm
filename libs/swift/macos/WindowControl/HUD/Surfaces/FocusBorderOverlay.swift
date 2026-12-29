@@ -10,7 +10,6 @@ internal import MemberwiseInit
 internal import ParametersLayout
 internal import Processes
 internal import QuartzCore
-internal import Rendering
 internal import SwiftUI
 internal import Tagged
 internal import WindowServer

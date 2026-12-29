@@ -5,7 +5,6 @@ internal import Foundation
 internal import Imaging
 internal import MaterialsLayout
 internal import Meshes
-@unsafe @preconcurrency internal import Metal
 internal import OrderedCollections
 internal import ParametersLayout
 public import Rendering

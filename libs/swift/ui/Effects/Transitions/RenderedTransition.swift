@@ -7,7 +7,6 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

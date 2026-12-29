@@ -19,7 +19,7 @@ struct EffectBudgetTests {
     }
 
     private static func field<Record: BitwiseCopyable>(_ field: KeyPath<Record, UInt32>, of effect: some DrawnEffect) -> UInt32 {
-        Self.field(field, in: effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100))).record)
+        Self.field(field, in: effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100))).authored.bytes)
     }
 
     @Test func aCountOfACallerStaysWithinWhatEachPixelHasTimeToRead() {
@@ -39,7 +39,7 @@ struct EffectBudgetTests {
         func expectKept<Record: BitwiseCopyable>(_ effect: some DrawnEffect, _: Record.Type, _ location: SourceLocation = #Testing::sourceLocation) {
             let records = [1, 0.5].map { share in
                 let drawn = effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100), budget: EffectBudget(sampleScale: share)))
-                return String(customDumping: unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) })
+                return String(customDumping: unsafe drawn.authored.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) })
             }
             #expect(records[0] == records[1], sourceLocation: location)
         }

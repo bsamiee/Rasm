@@ -2,7 +2,6 @@ internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
-internal import Foundation
 internal import MemberwiseInit
 public import Rendering
 internal import SwiftUI

@@ -11,7 +11,6 @@ internal import ParametersLayout
 public import Rendering
 internal import ShadingLayout
 public import SimulationLayout
-internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

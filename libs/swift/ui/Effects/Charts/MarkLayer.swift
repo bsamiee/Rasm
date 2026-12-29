@@ -183,8 +183,6 @@ extension chart_shape {
 }
 
 extension chart_frame {
-    func distance(from place: CGPoint, to values: SIMD2<Float>) -> Double { Double(simd_distance(SIMD2(Float(place.x), Float(place.y)), self.place(across: values.x, up: values.y))) }
-
     func distance(from place: CGPoint, to low: SIMD2<Float>, _ high: SIMD2<Float>) -> Double {
         let shares = shares(right: Float(place.x), down: Float(place.y))
         let (one, other) = (SIMD2(across.share(of: low.x), up.share(of: low.y)), SIMD2(across.share(of: high.x), up.share(of: high.y)))

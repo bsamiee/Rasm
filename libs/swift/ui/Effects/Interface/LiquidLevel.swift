@@ -1,7 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
-internal import Foundation
 public import Interface
 internal import MemberwiseInit
 internal import Rendering

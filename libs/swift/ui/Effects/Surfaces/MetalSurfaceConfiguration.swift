@@ -3,7 +3,6 @@ public import Foundation
 public import Imaging
 internal import Interface
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency public import QuartzCore
 internal import ReconstructionLayout
 public import Rendering

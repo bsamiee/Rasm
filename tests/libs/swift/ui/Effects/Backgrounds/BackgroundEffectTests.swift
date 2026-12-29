@@ -12,7 +12,7 @@ internal import Testing
 struct BackgroundEffectTests {
     private static func record<Record: BitwiseCopyable>(of effect: some DrawnEffect, at time: Double, as _: Record.Type) -> Record {
         let drawn = effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100), context: EffectContext(time: time)))
-        return unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) }
+        return unsafe drawn.authored.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) }
     }
 
     @Test func aPatternThatRanForDaysMovesAsInItsFirstMinute() {

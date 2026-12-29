@@ -136,13 +136,6 @@ extension effect_placement {
 extension FieldPicture {
     public static func image(_ image: Image) -> Self { .made(DrawnPicture.image(image)) }
 
-    var held: (any MTLTexture)? {
-        switch source {
-        case .texture(let texture): texture
-        case .content, .file, .image, .made: nil
-        }
-    }
-
     var drivers: EffectDriver {
         switch source {
         case .made(let reading as FieldReading): reading.drivers

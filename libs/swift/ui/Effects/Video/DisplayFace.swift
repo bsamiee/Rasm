@@ -1,7 +1,6 @@
 internal import Containers
 internal import EffectsLayout
 internal import Encoding
-internal import Foundation
 public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit

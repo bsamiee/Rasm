@@ -9,7 +9,6 @@ internal import Foundation
 public import Interface
 internal import Pointer
 internal import QuartzCore
-internal import Rendering
 internal import ShadingLayout
 public import SwiftUI
 

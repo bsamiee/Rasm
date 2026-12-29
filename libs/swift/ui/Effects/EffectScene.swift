@@ -6,7 +6,6 @@ internal import MemberwiseInit
 public import ParametersLayout
 public import Rendering
 internal import ShadingLayout
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

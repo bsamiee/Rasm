@@ -5,7 +5,6 @@ public import Foundation
 internal import ImagingLayout
 internal import MemberwiseInit
 public import Rendering
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,6 +1,5 @@
 public import EffectsLayout
 internal import Encoding
-internal import Foundation
 internal import Imaging
 internal import Interface
 internal import MemberwiseInit

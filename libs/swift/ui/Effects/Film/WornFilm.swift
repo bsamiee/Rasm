@@ -10,7 +10,6 @@ internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

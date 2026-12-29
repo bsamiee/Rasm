@@ -4,7 +4,6 @@ internal import Imaging
 public import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 public import SwiftUI

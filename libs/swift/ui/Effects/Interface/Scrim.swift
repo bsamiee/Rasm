@@ -3,11 +3,9 @@ internal import ColorUI
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
-internal import Foundation
 internal import MemberwiseInit
 internal import ParametersLayout
 public import Rendering
-internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

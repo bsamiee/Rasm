@@ -3,7 +3,6 @@ public import Containers
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
-internal import Foundation
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal

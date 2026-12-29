@@ -1,7 +1,6 @@
 internal import Containers
 internal import CoreGraphics
 public import EffectsLayout
-internal import Foundation
 internal import Interface
 public import Rendering
 internal import ShadingLayout

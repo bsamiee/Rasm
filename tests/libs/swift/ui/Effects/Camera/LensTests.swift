@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import ImagingLayout
+internal import Rendering
 internal import SwiftUI
 internal import Testing
 
@@ -16,7 +17,7 @@ struct LensTests {
     ]) func aStarSpreadsItsWholeShareOverTheSpikesOfItsBlades(pupil: imaging_lens_pupil, spikes: Int) {
         var star = Diffraction(share: 0.4)
         star.look.iris = pupil.iris
-        let record = star.draw(in: EffectFrame(size: CGSize(width: 240, height: 160))).record
+        let record = star.draw(in: EffectFrame(size: CGSize(width: 240, height: 160))).authored.bytes
         let rays = unsafe record.withUnsafeBytes { bytes in
             let head = unsafe bytes.loadUnaligned(as: imaging_diffraction_view.self)
             return (0..<Int(head.rays)).map { ray in unsafe bytes.loadUnaligned(fromByteOffset: 16 * (1 + Int(head.profiles * head.taps) + ray), as: SIMD4<Float>.self) }

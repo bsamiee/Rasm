@@ -1,6 +1,5 @@
 public import ChartsLayout
 internal import Containers
-internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering

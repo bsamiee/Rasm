@@ -1,7 +1,6 @@
 internal import Algorithms
 public import ChartsLayout
 internal import CoreGraphics
-internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI

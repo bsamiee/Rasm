@@ -2,7 +2,6 @@ internal import Algorithms
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
-internal import Foundation
 public import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit

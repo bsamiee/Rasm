@@ -1,6 +1,5 @@
 internal import ChartsLayout
 public import CoreGraphics
-internal import Foundation
 internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout

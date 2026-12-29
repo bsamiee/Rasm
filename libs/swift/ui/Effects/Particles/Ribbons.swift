@@ -1,5 +1,4 @@
 internal import Color
-internal import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
 internal import Imaging

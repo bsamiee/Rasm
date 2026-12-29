@@ -79,7 +79,7 @@ public struct EffectDraw: Sendable {
     static let destinationColorProbes = [Color(.sRGBLinear, white: 0.25), Color(.sRGBLinear, red: 1, green: 0, blue: 0)]
 
     let function: Function
-    private var authored: AuthoredRecord
+    private(set) var authored: AuthoredRecord
     private let colors: [SIMD4<Float>]
     private let picture: FieldPicture?
     private let reach: CGSize
@@ -91,8 +91,6 @@ public struct EffectDraw: Sendable {
     private var refusal: RenderingError?
     private var stated: [RenderingError.Refusal] = []
     var edges: (across: shading_texture_wrap, down: shading_texture_wrap) = (.clamp, .clamp)
-
-    var record: Data { authored.bytes }
 }
 
 extension EffectDraw {
