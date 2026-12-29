@@ -74,9 +74,8 @@
     "sync": { "applyChanges": true },
     "release": {
         "groups": {
-            "Rasm.RhinoCommon": { "projects": ["tag:rasm-rhino"], "projectsRelationship": "fixed", "version": { "updateDependents": "auto" }, "releaseTag": { "pattern": "{releaseGroupName}@{version}" }, "changelog": false },
             "rasm-shading": { "projects": ["tag:rasm-outcomes", "tag:rasm-parameters"], "projectsRelationship": "fixed", "releaseTag": { "pattern": "{releaseGroupName}@{version}" }, "changelog": false },
-            "independent": { "projects": ["tag:release", "!tag:rasm-rhino", "!tag:rasm-outcomes", "!tag:rasm-parameters"], "projectsRelationship": "independent" }
+            "independent": { "projects": ["tag:release", "!tag:rasm-outcomes", "!tag:rasm-parameters"], "projectsRelationship": "independent" }
         },
         "releaseTag": { "strictPreid": false },
         "conventionalCommits": { "useCommitScope": false },
