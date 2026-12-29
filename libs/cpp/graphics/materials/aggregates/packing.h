@@ -1218,7 +1218,10 @@ template <bool Clear, typename Rich, typename... Around>
         const float projected_area = (M_PI_F / 5.0F) * safe_div(revealed.section, revealed.area.x);
         const float diameter = metal::sqrt(projected_area);
         const Dual<2> scatter = grain_deviation(cut, diameter, 0.0F, 0.0F, branch(seed, material_packing_grades));
-        const auto porosity = [&] { return min(max(1.0F + metal::sqrt(safe_div(1.0F - bed.volume, bed.volume)) * scatter, 0.0F), differenced(available / metal::max(revealed.area, FLT_MIN))); };
+        const auto porosity = [&] {
+            const float3 filled = metal::max(1.0F + metal::sqrt(safe_div(1.0F - bed.volume, bed.volume)) * neighboring(scatter), 0.0F);
+            return differenced(metal::min(filled, available / metal::max(revealed.area, FLT_MIN)));
+        };
         const Dual<2> density = veiled ? porosity() : Dual<2>(1.0F);
         const float power = revealed.power * density.value;
         const Dual<2> granular = scatter * (diameter * metal::sqrt(metal::max(power, 0.0F) / 12.0F));

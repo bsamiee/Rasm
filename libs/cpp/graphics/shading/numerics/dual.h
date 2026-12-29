@@ -464,7 +464,7 @@ template <int Rank, int L, int N>
         return unrolled<0, Rank>(base, [&](const int axis, const Dual<N>& held) __attribute__((always_inline)) {
             const auto& coordinate = inner[axis];
             const float rate = outer.slope[axis];
-            const float power = rate * rate + outer.slope_covariance[axis][axis] + metal::dot(variance, outer.curvature[axis] * outer.curvature[axis]);
+            const float power = rate * rate + outer.slope_covariance[axis][axis] + metal::dot(variance * outer.curvature[axis], outer.curvature[axis]);
             const auto varying = outer.curvature[axis] * jacobian;
             return Dual<N>{
                 held.value,

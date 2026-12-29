@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -317,7 +318,7 @@ auto limits::expect_bounded_behind_fields(std::string_view stage) -> void {
     SUCCEED();
 }
 
-auto limits::expect_controls_shown(std::string_view stage) -> void {
+auto limits::expect_controls_shown(std::string_view stage, std::initializer_list<std::string_view> chains) -> void {
     constexpr std::uint32_t side = 32U;
     const auto& record = stage_named(stage);
     const std::array views{Site{.at = {}, .texel = record.width / float{side}}, sites[1], sites[0]};
@@ -348,9 +349,11 @@ auto limits::expect_controls_shown(std::string_view stage) -> void {
         });
     };
     std::ranges::for_each(looks(record), look);
-    std::ranges::for_each(listed<material_library_chains_read, material_chain>(), [&](const material_chain& chain) {
-        const auto laid = std::ranges::all_of(shown | std::views::values, std::identity{}) ? std::nullopt : laid_in(record, chain);
-        std::ranges::for_each(laid, look);
+    const auto shipped = listed<material_library_chains_read, material_chain>();
+    const auto needed = [&](std::string_view) { return !std::ranges::all_of(shown | std::views::values, std::identity{}); };
+    std::ranges::for_each(chains | std::views::take_while(needed), [&](std::string_view name) {
+        const auto chain = std::ranges::find(shipped, name, [](const material_chain& held) static { return std::string_view{held.name}; });
+        std::ranges::for_each(laid_in(record, *chain), look);
     });
     std::ranges::for_each(shown, [](const auto& control) static {
         CAPTURE(control.first);
