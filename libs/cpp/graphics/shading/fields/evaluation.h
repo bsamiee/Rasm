@@ -64,6 +64,7 @@ static_assert(sizeof(field_follower) == 32U && alignof(field_follower) == 4U && 
 
 constant uint fields_form [[function_constant(field_form_constant)]];
 constant uint fields_kinds [[function_constant(field_kinds_constant)]];
+constant uint active_field_kinds = is_function_constant_defined(fields_kinds) ? fields_kinds : ~0U;
 
 template <typename... Type>
 struct Field_types {
@@ -208,7 +209,7 @@ struct Field_reading {
 
     template <uint Number, typename First, typename... Rest>
     [[gnu::always_inline]] auto chosen_from(const Field_site& at) const -> Field_sample {
-        const bool used = !is_function_constant_defined(fields_kinds) || (fields_kinds & field_kind_bit(Number)) != 0U;
+        const bool used = (active_field_kinds & field_kind_bit(Number)) != 0U;
         if constexpr (sizeof...(Rest) == 0U) {
             return used ? sampled<First>(at) : Field_sample();
         } else {
