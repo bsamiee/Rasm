@@ -18,6 +18,7 @@ const PACKAGE = {
     'libs/swift/graphics/ShaderLayout/include/layout.h': 'struct layout { int x; };\n',
     'libs/swift/graphics/ShaderLayout/layout.c': '#include "layout.h"\n',
     'libs/swift/developer/MetalShaderPlugin/plugin.swift': 'import PackagePlugin\n@main struct MetalShaderPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
+    'libs/swift/graphics/Vector/Vector.swift': 'public let digest = shaderInterfaceDigest\n',
     'libs/swift/ui/Effects/Effects.swift': 'public let effects = 1\n',
     'libs/swift/ui/Effects/Metal/demo.metal': '#include <metal_stdlib>\n',
     'libs/swift/ui/Effects/Metal/surface.h': 'struct surface { int x; };\n',
@@ -33,7 +34,8 @@ let package = Package(
         .target(name: "ShaderLayout", path: "libs/swift/graphics/ShaderLayout", cSettings: [.headerSearchPath("../../../cpp/graphics/shading")]),
         .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector"),
         .plugin(name: "MetalShaderPlugin", capability: .buildTool(), path: "libs/swift/developer/MetalShaderPlugin"),
-        .target(name: "Effects", dependencies: ["ShaderLayout", "VectorLayout"], path: "libs/swift/ui/Effects", exclude: ["Metal"], plugins: [.plugin(name: "MetalShaderPlugin")]),
+        .target(name: "Vector", dependencies: ["VectorLayout"], path: "libs/swift/graphics/Vector", plugins: [.plugin(name: "MetalShaderPlugin")]),
+        .target(name: "Effects", dependencies: ["ShaderLayout", "Vector", "VectorLayout"], path: "libs/swift/ui/Effects", exclude: ["Metal"], plugins: [.plugin(name: "MetalShaderPlugin")]),
     ]
 )
 `,
@@ -49,15 +51,16 @@ const test = Workspace.it.extend('graphed', ({ workspace }) => {
 test('infers a project for each Swift target that uses MetalShaderPlugin, and gives the shaders no target owns to the project owning .config', async ({ graphed }) => {
     const { nodes } = await graphed();
 
-    expect(Record.map(nodes, ({ data }) => data.root)).toStrictEqual({ Effects: 'libs/swift/ui/Effects', 'workspace-root': '.' });
+    expect(Record.map(nodes, ({ data }) => data.root)).toStrictEqual({ Effects: 'libs/swift/ui/Effects', Vector: 'libs/swift/graphics/Vector', 'workspace-root': '.' });
 });
 
 test('assigns linked shaders and their include paths to one analysis group, with loose shaders grouped at the workspace root', async ({ workspace, graphed }) => {
     const graph = await graphed();
-    const targets = await Promise.all(['Effects', 'workspace-root'].map((project) => workspace.targetOptions(analyzeExecutor.options, { graph, project, target: 'check--metal' })));
+    const targets = await Promise.all(['Effects', 'Vector', 'workspace-root'].map((project) => workspace.targetOptions(analyzeExecutor.options, { graph, project, target: 'check--metal' })));
 
     expect(targets.map(({ groups }) => groups.map(({ units, includes }) => ({ units, includes: includes?.toSorted() })))).toStrictEqual([
-        [{ units: ['libs/cpp/graphics/vector/winding.metal', 'libs/swift/ui/Effects/Metal/demo.metal'], includes: ['libs/cpp', 'libs/cpp/graphics/shading', 'libs/cpp/graphics/vector', 'libs/swift/graphics/ShaderLayout/include', 'libs/swift/ui/Effects/Metal'] }],
+        [{ units: ['libs/swift/ui/Effects/Metal/demo.metal'], includes: ['libs/cpp', 'libs/cpp/graphics/shading', 'libs/cpp/graphics/vector', 'libs/swift/graphics/ShaderLayout/include', 'libs/swift/ui/Effects/Metal'] }],
+        [{ units: ['libs/cpp/graphics/vector/winding.metal'], includes: ['libs/cpp', 'libs/cpp/graphics/vector'] }],
         [{ units: ['tests/shader.metal'], includes: ['libs/cpp'] }],
     ]);
 });

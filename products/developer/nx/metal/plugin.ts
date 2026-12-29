@@ -1,5 +1,4 @@
-import { globSync, statSync } from 'node:fs';
-import { extname, join, posix } from 'node:path';
+import { extname, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { Includes } from '@rasm/compilation/includes';
@@ -34,12 +33,18 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options, workspaceRoot, glob, executor, targetName } = context;
         const { includes, textures } = options;
-        const [manifestGlobs, shaderGlobs] = yield* Effect.all([glob(options.manifests), glob(options.checks)], { concurrency: 'unbounded' });
+        const [manifestGlobs, shaderGlobs, [metalFiles = []]] = yield* Effect.all([glob(options.manifests), glob(options.checks), glob(['**/Metal/**/*'])], { concurrency: 'unbounded' });
         const manifests = manifestGlobs.flat();
         const reader = yield* SwiftPackage.open(context, manifests);
         const packages = yield* Effect.forEach(reader.manifests, reader.read, { concurrency: 'unbounded' });
         const modules = packages.map((manifest) => {
-            const targets = new Map(manifest.targets.map((target) => [target.name, { ...target, manifest: manifest.inputs, metal: posix.join(target.path, 'Metal') }] as const));
+            const targets = new Map(
+                manifest.targets.map((target) => {
+                    const folder = posix.join(target.path, 'Metal');
+                    const local = metalFiles.filter((file) => file.startsWith(`${folder}/`));
+                    return [target.name, { ...target, manifest: manifest.inputs, metal: local.length > 0 ? [folder] : [], local }] as const;
+                }),
+            );
             const targetsNamed = (names: readonly string[]) => names.flatMap((name) => Array.fromNullishOr(targets.get(name)));
             const products = new Map(manifest.products.map((product) => [product.name, targetsNamed(product.targets)] as const));
             return { ...Struct.pick(manifest, ['folder', 'localDependencies']), targets, targetsNamed, products };
@@ -57,30 +62,31 @@ const plugin = Plugin({
         const targets = [...dependencies.keys()];
         const direct = (target: (typeof targets)[number]) => dependencies.get(target) ?? [];
         const isNative = ({ headerRoot }: (typeof targets)[number]) => headerRoot !== undefined;
-        const libraries = targets
-            .filter(({ targetDependencies, productDependencies }) => [...targetDependencies, ...productDependencies.map(Struct.get('used'))].includes('MetalShaderPlugin'))
-            .map((entry) => {
-                const reachable = Traversal.from([entry], direct);
-                const imported = reachable.filter((dep) => dep !== entry && dep.moduleType === 'SwiftTarget' && statSync(join(workspaceRoot, dep.metal), { throwIfNoEntry: false })?.isDirectory() === true);
-                const inherited = new Set(imported.flatMap(direct).filter(isNative));
-                const directNative = direct(entry).filter((dep) => isNative(dep) && !inherited.has(dep));
-                const nativeTargets = [entry, ...Traversal.from([...directNative, ...inherited], direct)].filter(isNative);
-                const declaredShaders = entry.sources.filter((file) => extname(file) === '.metal').map((file) => posix.join(entry.path, file));
-                const foundShaders = [entry.metal, ...directNative.map(Struct.get('path'))].flatMap((folder) => globSync('**/*.metal', { cwd: join(workspaceRoot, folder) }).map((unit) => posix.join(folder, unit)));
-                const headerRoots = nativeTargets.filter(({ hasCMakeLists }) => !hasCMakeLists).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot));
-                const ownFolders = [entry.metal, ...declaredShaders.map(posix.dirname), ...headerRoots, ...imported.map(Struct.get('metal'))];
-                const searchFolders = Array.dedupe([...ownFolders, ...nativeTargets.flatMap(Struct.get('searchPaths')), ...(nativeTargets.length > 0 ? includes : [])]);
-                return {
-                    name: entry.name,
-                    root: entry.path,
-                    units: Array.dedupe([...foundShaders, ...declaredShaders]).toSorted(),
-                    includes: searchFolders,
-                    pkgConfig: Array.dedupe(reachable.flatMap(Struct.get('pkgConfig'))),
-                    options: Array.dedupe(nativeTargets.flatMap(({ compilerFlags }) => compilerFlags.cxx.filter((flag) => flag.startsWith('-D')))),
-                    manifests: Array.dedupe(reachable.flatMap(Struct.get('manifest'))),
-                    headers: searchFolders.map((folder) => posix.join(escapeGlob(folder), '**', INPUTS)),
-                };
-            });
+        const nativeModules = targets.filter((target) => isNative(target) && target.hasShaders);
+        const kernels = new Map(Array.zip(nativeModules, yield* glob(nativeModules.map(({ path }) => posix.join(escapeGlob(path), '**/*.metal')))));
+        const entries = targets.filter(({ targetDependencies, productDependencies }) => [...targetDependencies, ...productDependencies.map(Struct.get('used'))].includes('MetalShaderPlugin'));
+        const libraries = entries.map((entry) => {
+            const reachable = Traversal.from([entry], direct);
+            const imported = reachable.filter((dep) => dep !== entry && dep.moduleType === 'SwiftTarget' && (dep.metal.length > 0 || (entries.includes(dep) && direct(dep).some((module) => kernels.has(module)))));
+            const inherited = new Set(imported.flatMap(direct).filter(isNative));
+            const directNative = direct(entry).filter((dep) => isNative(dep) && !inherited.has(dep));
+            const nativeTargets = [entry, ...Traversal.from([...directNative, ...inherited], direct)].filter(isNative);
+            const declaredShaders = entry.sources.filter((file) => extname(file) === '.metal').map((file) => posix.join(entry.path, file));
+            const foundShaders = [...entry.local.filter((file) => extname(file) === '.metal'), ...directNative.flatMap((module) => kernels.get(module) ?? [])];
+            const headerRoots = nativeTargets.filter(({ hasCMakeLists }) => !hasCMakeLists).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot));
+            const ownFolders = [...entry.metal, ...declaredShaders.map(posix.dirname), ...headerRoots, ...imported.flatMap(Struct.get('metal'))];
+            const searchFolders = Array.dedupe([...ownFolders, ...nativeTargets.flatMap(Struct.get('searchPaths')), ...(nativeTargets.length > 0 ? includes : [])]);
+            return {
+                name: entry.name,
+                root: entry.path,
+                units: Array.dedupe([...foundShaders, ...declaredShaders]).toSorted(),
+                includes: searchFolders,
+                pkgConfig: Array.dedupe(reachable.flatMap(Struct.get('pkgConfig'))),
+                options: Array.dedupe(nativeTargets.flatMap(({ compilerFlags }) => compilerFlags.cxx.filter((flag) => flag.startsWith('-D')))),
+                manifests: Array.dedupe(reachable.flatMap(Struct.get('manifest'))),
+                headers: searchFolders.map((folder) => posix.join(escapeGlob(folder), '**', INPUTS)),
+            };
+        });
         const empty = libraries.filter(({ units }) => units.length === 0).map(({ name }) => `${name}: applies MetalShaderPlugin and holds no shader to check`);
         const listed = Array.dedupe(shaderGlobs.flat()).toSorted();
         const unowned = Array.difference(listed, libraries.flatMap(Struct.get('units')));
