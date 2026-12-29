@@ -91,7 +91,7 @@ auto edge_width(const effect_layer_drawing& drawing) -> double {
 
 // --- [OUTLINES]
 
-TEST_CASE("A segment of a ring one point wide keeps its area under rounder ends than it is wide", "[gpu][layers]") {
+TEST_CASE("A segment of a ring one point wide keeps its area under rounder ends than it is wide", "[native][gpu][layers]") {
     constexpr effect_layer_region arc{.rectangle = {8, 8, 80, 80}, .radii = {40, 40, 40, 40}, .arc = {0, 0.2F}, .hole = 0.975F, .rounding = 6};
     auto drawing = body_of(shading_surface_properties_dielectric);
     drawing.layer.regions = &arc;
@@ -101,7 +101,7 @@ TEST_CASE("A segment of a ring one point wide keeps its area under rounder ends 
     CHECK_THAT(covered, WithinRel(0.2 * std::numbers::pi * (40 * 40 - 39 * 39), 0.05));
 }
 
-TEST_CASE("An outline or a layer that covers half a pixel holds half the color of the body and none of the layer's, in linear light and encoded", "[gpu][layers]") {
+TEST_CASE("An outline or a layer that covers half a pixel holds half the color of the body and none of the layer's, in linear light and encoded", "[native][gpu][layers]") {
     const auto transfer = GENERATE(shading_color_transfer_linear, shading_color_transfer_srgb);
     const auto source = GENERATE(effect_layer_outline_source_regions, effect_layer_outline_source_alpha);
     CAPTURE(transfer, source);
@@ -128,7 +128,7 @@ TEST_CASE("An outline or a layer that covers half a pixel holds half the color o
 
 // --- [GLASS]
 
-TEST_CASE("Smoked glass dims a white page alike in its layer and behind a clear one", "[gpu][layers]") {
+TEST_CASE("Smoked glass dims a white page alike in its layer and behind a clear one", "[native][gpu][layers]") {
     const auto smoked = pane(simd_float4{0.5F, 0.5F, 0.5F, 1});
     const auto within = at(drawn(smoked, even({1, 1, 1, 1})), side / 2U, side / 2U);
     const auto over = at(drawn(smoked, even({})), side / 2U, side / 2U);
@@ -136,7 +136,7 @@ TEST_CASE("Smoked glass dims a white page alike in its layer and behind a clear 
     CHECK_THAT(over[0] + 1.0 - over[3], WithinAbs(within[0], 0.01));
 }
 
-TEST_CASE("A pane with a rough back is clear on the page and clouds as far as it is lifted", "[gpu][layers]") {
+TEST_CASE("A pane with a rough back is clear on the page and clouds as far as it is lifted", "[native][gpu][layers]") {
     constexpr float radius = 10;
     constexpr float lift = 40;
     auto drawing = pane();
@@ -151,7 +151,7 @@ TEST_CASE("A pane with a rough back is clear on the page and clouds as far as it
     CHECK_THAT(lifted(2 * lift), WithinRel(2.0 * across, 0.2));
 }
 
-TEST_CASE("An edge of a letter stays sharp behind glass frosted on both faces where legibility is full", "[gpu][layers]") {
+TEST_CASE("An edge of a letter stays sharp behind glass frosted on both faces where legibility is full", "[native][gpu][layers]") {
     auto drawing = pane();
     drawing.layer.body.material.roughness = 0.6F;
     drawing.layer.body.backing.roughness = 0.6F;
@@ -170,7 +170,7 @@ TEST_CASE("An edge of a letter stays sharp behind glass frosted on both faces wh
 
 // --- [LIGHT]
 
-TEST_CASE("The highlight on foil lies under its lamp and falls with the square of the distance", "[gpu][layers]") {
+TEST_CASE("The highlight on foil lies under its lamp and falls with the square of the distance", "[native][gpu][layers]") {
     const auto [across, down] = GENERATE(table<float, float>({{24.5F, 30.5F}, {70.5F, 60.5F}}));
     CAPTURE(across, down);
     auto foil = shading_surface_properties_dielectric;

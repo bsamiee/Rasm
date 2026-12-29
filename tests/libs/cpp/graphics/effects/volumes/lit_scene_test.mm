@@ -63,7 +63,7 @@ auto lit_bank(const shading_light& sun, std::uint32_t samples) -> effect_volume_
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A lit bank of fog attenuates and scatters by its closed form up to the surface behind it", "[gpu][volumes]") {
+TEST_CASE("A lit bank of fog attenuates and scatters by its closed form up to the surface behind it", "[native][gpu][volumes]") {
     const auto surface = GENERATE(4.0F, 6.5F, 40.0F);
     const auto samples = GENERATE(1U, 24U);
     CAPTURE(surface, samples);

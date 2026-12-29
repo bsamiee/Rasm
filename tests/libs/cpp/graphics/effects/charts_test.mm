@@ -103,7 +103,7 @@ TEST_CASE("A missing value shows its own color and leaves its neighbors as they 
     const auto pixels = stage.picture(
         chart_scaled_plan, chart_scaled_drawing{.scaled = scaled, .knots = gray.data(), .knot_count = gray.size()}, chart_scaled_role_picture, {{.role = chart_scaled_role_values, .object = cells}});
     constexpr std::array opaque_white{1.0F, 1.0F, 1.0F, 1.0F};
-    const auto white = Catch::Matchers::RangeEquals(opaque_white, test::Tolerance{.relative = std::numeric_limits<float>::epsilon()});
+    const auto white = Catch::Matchers::RangeEquals(opaque_white, test::Tolerance{.relative = double{std::numeric_limits<float>::epsilon()}});
     CHECK_THAT(pixels[10], white);
     CHECK(pixels[13] == std::array{0.0F, 0.0F, 1.0F, 1.0F});
     CHECK_THAT(pixels[16], white);

@@ -76,7 +76,7 @@ struct Pond : test::metal::Operation_stage {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(Pond, "Rough water mirrors as wide a part of the whole picture without smaller levels as with them", "[gpu][water]") {
+TEST_CASE_METHOD(Pond, "Rough water mirrors as wide a part of the whole picture without smaller levels as with them", "[native][gpu][water]") {
     @autoreleasepool {
         auto scene = black_water();
         scene.look.roughness = 0.3F;
@@ -89,7 +89,7 @@ TEST_CASE_METHOD(Pond, "Rough water mirrors as wide a part of the whole picture 
     }
 }
 
-TEST_CASE_METHOD(Pond, "Ripples too small to draw spread the sun as Cox and Munk measured", "[gpu][water]") {
+TEST_CASE_METHOD(Pond, "Ripples too small to draw spread the sun as Cox and Munk measured", "[native][gpu][water]") {
     constexpr auto variance = 0.02;
     constexpr auto radius = 0.00465F;
     @autoreleasepool {
