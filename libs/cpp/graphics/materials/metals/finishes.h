@@ -50,6 +50,9 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
     return tool.share > 0.0F ? cut() : Dual<2>();
 }
 
+template <>
+inline constexpr constant bool separate_formation<material_metal_finish> = false;
+
 [[gnu::always_inline]] inline auto material_metal_finish::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
     struct Striking {
         float depth = 0.0F;

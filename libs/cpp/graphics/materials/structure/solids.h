@@ -400,6 +400,9 @@ template <uint Count, typename Body>
     }
 }
 
+template <>
+inline constexpr constant bool separate_formation<material_solid> = false;
+
 [[gnu::always_inline]] inline auto material_solid::operator()(const Surface_state held) const -> Surface_state {
     const float left = thickness > 0.0F ? metal::max(thickness - held.surroundings.worn.value, FLT_EPSILON) : 0.0F;
     return cleaved(held, [&, body = with<&material_solid::thickness>(*this, left)](const Surface_state& stock) __attribute__((always_inline)) { return body.formed(stock); });

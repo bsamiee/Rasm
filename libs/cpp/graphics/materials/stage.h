@@ -41,6 +41,9 @@ typedef enum __attribute__((enum_extensibility(closed))) material_role : uint32_
 #define ROLE(role, width) ANNOTATED("role", material_role_##role, width)
 
 #ifdef __METAL_VERSION__
+template <typename Stage>
+inline constexpr constant bool separate_formation MEANING("Construct the surface by reference in its own call, unless the stage already separates its work") = true;
+
 struct Local_loss;
 struct Surface_loss;
 struct Surface_state;

@@ -756,6 +756,9 @@ template <typename Read>
 
 // --- [STEMS]
 
+template <>
+inline constexpr constant bool separate_formation<material_vines> = false;
+
 [[gnu::always_inline]] inline auto material_vines::operator()(const Surface_state ground, const Local_loss taken) const -> Surface_state {
     const auto scarred = [&]() __attribute__((always_inline)) {
         const Remains marks = pulled(ground.raised(taken.depth.without_unresolved_variance()));

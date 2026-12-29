@@ -1727,6 +1727,9 @@ MEANING("Reads every crack at a place. The last argument gives the share left th
     return sealed(held, found, taken.whole_texel() ? whole : whole.seen(taken)).with<&Surface_state::pieces>(parted_by(*this, held.pieces, crack));
 }
 
+template <>
+inline constexpr constant bool separate_formation<material_fractures> = false;
+
 [[gnu::always_inline]] inline auto material_fractures::operator()(const Surface_state held, const Surface_state found, const Local_loss taken) const -> Surface_state {
     return finished(held, found, fractures<true>(*this, Fracture_ground::on(found, found.unit, held.surroundings.worn.value)), 1.0F, taken);
 }
@@ -1877,6 +1880,9 @@ struct Dried_layer {
     };
     return share.value > 0.0F && active(depth) ? opened() : Surface_loss{Dual<2>(), 1.0F, held.site};
 }
+
+template <>
+inline constexpr constant bool separate_formation<material_shrinkage> = false;
 
 [[gnu::always_inline]] inline auto material_shrinkage::operator()(const Surface_state held, const Surface_state found, const Local_loss taken) const -> Surface_state {
     const Dual<2> share = reached(found);

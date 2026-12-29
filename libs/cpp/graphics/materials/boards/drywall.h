@@ -68,6 +68,9 @@ static_assert(sizeof(material_joint_coat) == 16U && alignof(material_joint_coat)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <>
+inline constexpr constant bool separate_formation<material_drywall> = false;
+
 [[gnu::always_inline]] inline auto material_drywall::operator()(const Surface_state substrate) const -> Surface_state {
     enum Stream : uint { straying = 1U, loosening = 2U, lifting = 3U };
 

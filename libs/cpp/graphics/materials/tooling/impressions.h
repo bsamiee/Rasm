@@ -644,6 +644,9 @@ template <typename Press>
 
 // --- [TRACKS]
 
+template <>
+inline constexpr constant bool separate_formation<material_tracks> = false;
+
 [[gnu::always_inline]] inline auto material_tracks::operator()(const Surface_state held) const -> Surface_state {
     constexpr float heaviest = 2.5F;
     constexpr float repeated = 1.0F / 3.0F;
@@ -710,6 +713,9 @@ template <typename Press>
 }
 
 // --- [IMPRINTS]
+
+template <>
+inline constexpr constant bool separate_formation<material_imprints> = false;
 
 [[gnu::always_inline]] inline auto material_imprints::operator()(const Surface_state held) const -> Surface_state {
     const float2 period = held.period.length;

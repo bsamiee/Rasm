@@ -303,7 +303,7 @@ MEANING("Forms a stage into its texel, and tells whether it states itself what l
 static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> bool {
     const auto formed = [&](thread Stage& own, const uint round, const Dual<2> level, const float step, const Followed_relief& held) -> Followed_relief {
         clear_absent_parts<Part...>(own);
-        const Surface_state found = by_reference<true>([&]() __attribute__((always_inline)) { return form(own); });
+        const Surface_state found = by_reference<separate_formation<Stage>>([&]() __attribute__((always_inline)) { return form(own); });
         const auto settled = [&]() -> Followed_relief {
             const Dual<2> height = after.height;
             const Dual<2> coat = after.coat;

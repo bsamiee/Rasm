@@ -230,6 +230,9 @@ constexpr constant float3 charring_temperatures(293.0F, 573.0F, 873.0F);
     return (Wood_sample::met(held).softness() * depth + fallen) * degree;
 }
 
+template <>
+inline constexpr constant bool separate_formation<material_charring> = false;
+
 [[gnu::always_inline]] inline auto material_charring::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
     constexpr float lightest = 0.2F;
     constexpr float slowing = 0.6F;
