@@ -53,7 +53,8 @@ typedef struct imaging_anchor {
 } imaging_anchor;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_constant : uint32_t {
-    imaging_flare_constant_cylindrical MEANING("1 for glass with a cylinder, which bends light by another measure along the width than along the height")
+    imaging_flare_constant_cylindrical MEANING("1 for glass with a cylinder, which bends light by another measure along the width than along the height"),
+    imaging_flare_constant_reflections MEANING("True when the lens contributes reflected light")
 } imaging_flare_constant;
 
 // --- [LAMP]

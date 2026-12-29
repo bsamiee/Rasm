@@ -18,7 +18,7 @@ using test::metal::Operation_stage;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("An element reads its own colors at the place its ramp states", "[gpu][camera]") {
+TEST_CASE("An element reads its own colors at the place its ramp states", "[native][gpu][camera]") {
     const auto [offset, green, blue] = GENERATE(table<float, float, float>({{0.0F, 0.75F, 0.25F}, {0.5F, 1.0F, 0.0F}}));
     CAPTURE(offset);
     @autoreleasepool {

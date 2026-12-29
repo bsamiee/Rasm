@@ -8,6 +8,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constant bool reflections_stated [[function_constant(imaging_flare_constant_reflections)]];
 constant bool cylindrical_stated [[function_constant(imaging_flare_constant_cylindrical)]];
 
 static inline auto cylindrical() -> bool { return is_function_constant_defined(cylindrical_stated) && cylindrical_stated; }
@@ -624,7 +625,8 @@ struct Lens_reflections {
         const Flare_view view = Flare_view::of(flare, lamp.radius, middle, shown.a, at, extent);
         return flare_elements(view, flare.elements, glass, elements);
     };
-    const float3 traced = lit && flare.reflected > 0.0F && lamp.radius > 0.0F && !metal::is_null_texture(table) ? reflected() : float3(0.0F);
+    const float3 traced =
+        (!is_function_constant_defined(reflections_stated) || reflections_stated) && lit && flare.reflected > 0.0F && lamp.radius > 0.0F && !metal::is_null_texture(table) ? reflected() : float3(0.0F);
     output.write(read_or(before, position, float4(0.0F)) + float4(lit ? shown.rgb * (traced + drawn()) : float3(0.0F), 0.0F), position);
 }
 

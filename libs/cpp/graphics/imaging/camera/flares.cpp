@@ -193,7 +193,9 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
                 output,
                 {.resources = {before, measured, reflections, opening},
                     .records = {Record{flare}, rows, Record{lamp}, elements, part},
-                    .constants = {constant(imaging_flare_constant_cylindrical, is_cylindrical(scene.glass))},
+                    .constants =
+                        {constant(imaging_flare_constant_cylindrical, is_cylindrical(scene.glass)),
+                            constant(imaging_flare_constant_reflections, reflections != Resource::none && flare.reflected > 0.0F)},
                     .reach = {Reach{}}});
         };
         const auto barred = [&](Resource before, std::uint32_t lamp, const scheduling_resource& output) {

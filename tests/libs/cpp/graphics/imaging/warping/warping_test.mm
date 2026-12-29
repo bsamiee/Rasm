@@ -134,7 +134,7 @@ TEST_CASE("A picture one map pushes past its edge comes back whole, unless that 
     }
 }
 
-TEST_CASE("An exchanged map holds the place each pixel shows in shares from the lower left, as other programs read one", "[gpu][warp]") {
+TEST_CASE("An exchanged map holds the place each pixel shows in shares from the lower left, as other programs read one", "[native][gpu][warp]") {
     constexpr float width = 24;
     constexpr float height = 16;
     @autoreleasepool {
@@ -151,7 +151,7 @@ TEST_CASE("An exchanged map holds the place each pixel shows in shares from the 
     }
 }
 
-TEST_CASE("Moves read at nearest sampling take each pixel whole", "[gpu][warp]") {
+TEST_CASE("Moves read at nearest sampling take each pixel whole", "[native][gpu][warp]") {
     constexpr std::uint32_t width = 8;
     @autoreleasepool {
         const Operation_stage stage{width, 1U};
@@ -174,7 +174,7 @@ TEST_CASE("Moves read at nearest sampling take each pixel whole", "[gpu][warp]")
 
 // --- [BOUNDS]
 
-TEST_CASE("The bound of a tile holds what its pixels read through each kind of map, and little more", "[gpu][warp]") {
+TEST_CASE("The bound of a tile holds what its pixels read through each kind of map, and little more", "[native][gpu][warp]") {
     constexpr std::uint32_t side = 64;
     constexpr std::uint32_t tile = 32;
     const auto leaning = homography({{{0.8F, 0.1F, 0.02F, 0.001F}, {-0.1F, 0.7F, 0, 0}, {0, 0, 1, 0}, {3, 5, 0, 1}}});

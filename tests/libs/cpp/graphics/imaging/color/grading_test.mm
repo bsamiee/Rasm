@@ -48,7 +48,7 @@ auto worked(const Image& image, std::string function, std::span<const std::byte>
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A selective grade turns the hues it picks at constant luminance, and shows its selection alone or beside a gray rest", "[gpu][color]") {
+TEST_CASE("A selective grade turns the hues it picks at constant luminance, and shows its selection alone or beside a gray rest", "[native][gpu][color]") {
     constexpr std::array weights{1.0F, 0.896484375F, 0.103515625F, 0.0F, 0.103515625F, 0.896484375F};
     auto grade = untouched;
     grade.turn = 1.0F / 3;
