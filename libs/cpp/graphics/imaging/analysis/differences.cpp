@@ -10,6 +10,7 @@
 #include <ranges>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "pyramids.hxx"
@@ -38,20 +39,23 @@ using scheduling::within_limits;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto sensitivity(float density) -> std::vector<Response> {
-    constexpr auto pi = std::numbers::pi_v<float>;
     constexpr auto broad = 0.04F;
     constexpr auto narrow = 0.025F;
-    const auto radius = static_cast<int>(std::ceil(3.0F * std::sqrt(broad / 2.0F) * density / pi));
+    const auto radius = static_cast<int>(std::ceil(3.0F * std::sqrt(broad / 2.0F) * density / std::numbers::pi_v<float>));
     const auto deviation = 0.041F * density;
     const auto response = [&](int index) {
         const auto at = static_cast<float>(index);
-        const auto angle = pi * at / std::max(density, 0.001F);
+        const auto angle = std::numbers::pi_v<float> * at / std::max(density, 0.001F);
         const auto weight = [angle](float scale) { return std::exp(-angle * angle / scale); };
         const auto x = at / std::max(deviation, 0.001F);
         const auto bell = std::abs(at) <= std::ceil(3.0F * deviation) ? std::exp(-0.5F * x * x) : 0.0F;
         const auto point = (x * x - 1.0F) * bell;
         return Response{
-            .color = {weight(0.0047F), weight(0.0053F), std::sqrt(34.1F * std::sqrt(pi / broad)) * weight(broad), std::sqrt(13.5F * std::sqrt(pi / narrow)) * weight(narrow)},
+            .color =
+                {weight(0.0047F),
+                    weight(0.0053F),
+                    std::sqrt(34.1F * std::sqrt(std::numbers::pi_v<float> / broad)) * weight(broad),
+                    std::sqrt(13.5F * std::sqrt(std::numbers::pi_v<float> / narrow)) * weight(narrow)},
             .features = {bell, -at * bell, std::max(point, 0.0F), std::min(point, 0.0F)}
         };
     };

@@ -11,7 +11,6 @@
 #include <iterator>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -192,9 +191,11 @@ auto clustered(Plan& plan, const Sampled_source& sampled, const imaging_palette&
 
 auto scope_bins(const imaging_scope& scope) -> std::uint64_t { return std::uint64_t{scope.columns} * scope.rows * scope.planes; }
 
+auto end_of(const Placed_scope& placed) -> std::uint32_t { return placed.first + static_cast<std::uint32_t>(scope_bins(placed.scope)); }
+
 auto tallied(Plan& plan, const Measured_pictures& pictures, const std::vector<Placed_scope>& scopes, Resource tallies) -> Resource {
     const auto regions = scopes | std::views::transform([](const Placed_scope& placed) static { return placed.scope.pixels.region; });
-    const Scope_batch batch{.count = static_cast<std::uint32_t>(scopes.size()), .bins = scopes.back().first + static_cast<std::uint32_t>(scope_bins(scopes.back().scope))};
+    const Scope_batch batch{.count = static_cast<std::uint32_t>(scopes.size()), .bins = end_of(scopes.back())};
     plan.add(over_region({.function = "imaging_scope_tally", .weight = static_cast<float>(scopes.size())}, std::ranges::fold_left(regions, regions.front(), around)),
         {texture(0U, pictures.picture), texture(1U, pictures.other), texture(2U, pictures.ranks), texture(3U, pictures.selection), storage(2U, tallies, scheduling_access_updated)},
         {.records = {Record{scopes}, Record{batch}}});
@@ -378,15 +379,14 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
 
     const auto views = borrowed(measurement.scopes, measurement.scope_count);
     std::ranges::for_each(views | std::views::take(1), [&](const imaging_scope_view&) {
-        std::vector<Placed_scope> scopes{};
-        const auto bins = std::ranges::fold_left(views, 0U, [&](std::uint32_t before, const imaging_scope_view& view) {
+        const auto scopes = std::ranges::fold_left(views, std::vector<Placed_scope>{}, [&](std::vector<Placed_scope> held, const imaging_scope_view& view) {
             const auto [settings, place] = placed_here(view.drawing.scope.pixels);
             auto scope = view.drawing.scope;
             scope.pixels = settings;
-            scopes.push_back({.scope = scope, .place = place, .first = before});
-            return before + static_cast<std::uint32_t>(scope_bins(scope));
+            held.push_back({.scope = scope, .place = place, .first = held.empty() ? 0U : end_of(held.back())});
+            return held;
         });
-        const auto counts = as_role(imaging_measurement_role_tallies, words(bins));
+        const auto counts = as_role(imaging_measurement_role_tallies, words(end_of(scopes.back())));
         const auto tallies = plan.holds(imaging_measurement_role_tallies) ? plan.supplied(imaging_measurement_role_tallies, counts)
                                                                           : added_to(Going_on::tallies, counts, [&](Resource own) { return tallied(plan, pictures, scopes, own); });
         std::ranges::for_each(std::views::enumerate(std::views::zip(views, scopes)), [&](const auto& row) {

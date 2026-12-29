@@ -4,8 +4,10 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <expected>
 #include <functional>
 #include <iterator>
@@ -142,8 +144,8 @@ struct Line {
 };
 
 struct Fitted {
-    float half_angle;
     simd_float3 way;
+    float half_angle;
     float error;
 };
 
@@ -170,7 +172,7 @@ auto unit(auto way) -> decltype(way) {
     return length > 0.0F ? way / length : decltype(way){};
 }
 
-auto packed(simd_float3 held) -> packed_float3 { return {held.x, held.y, held.z}; }
+auto packed(simd_float3 held) -> packed_float3 { return {.x = held.x, .y = held.y, .z = held.z}; }
 
 auto unpacked(packed_float3 held) -> simd_float3 { return simd_make_float3(held.x, held.y, held.z); }
 
@@ -223,8 +225,10 @@ auto light_gradient(const Reading& present, const Reading& place) -> Light_gradi
 }
 
 auto picture_direction(const imaging_lighting& settings, const Light_gradient& layout, const Reading& slopes) -> Light_direction {
-    constexpr std::array turns{Knot{0.0F, 180.0F}, Knot{0.05F, 38.0F}, Knot{0.1F, 23.0F}, Knot{0.14F, 13.0F}, Knot{0.21F, 10.0F}};
-    constexpr std::array ways{Knot{0.0F, 85.0F}, Knot{0.05F, 31.0F}, Knot{0.1F, 22.0F}, Knot{0.37F, 19.0F}};
+    constexpr std::array turns{
+        Knot{.at = 0.0F, .degrees = 180.0F}, Knot{.at = 0.05F, .degrees = 38.0F}, Knot{.at = 0.1F, .degrees = 23.0F}, Knot{.at = 0.14F, .degrees = 13.0F}, Knot{.at = 0.21F, .degrees = 10.0F}
+    };
+    constexpr std::array ways{Knot{.at = 0.0F, .degrees = 85.0F}, Knot{.at = 0.05F, .degrees = 31.0F}, Knot{.at = 0.1F, .degrees = 22.0F}, Knot{.at = 0.37F, .degrees = 19.0F}};
     constexpr auto height_spread = 0.35F;
     constexpr auto layout_share = 0.8F;
     constexpr auto telling = 8.0F;
@@ -316,11 +320,19 @@ auto fitted(std::span<const Facing> faces, simd_float3 start, float half_angle) 
         const auto apart = face.light - found.slope * toward(face) - found.base;
         return apart * apart;
     };
-    return {.half_angle = half_angle, .way = way, .error = weighed(faces, missed)};
+    return {.way = way, .half_angle = half_angle, .error = weighed(faces, missed)};
 }
 
 auto shaded_by(std::span<const Facing> faces) -> Shaded {
-    constexpr std::array spreads{Knot{0.0F, 180.0F}, Knot{0.66F, 24.0F}, Knot{0.81F, 17.0F}, Knot{0.88F, 15.0F}, Knot{0.94F, 12.0F}, Knot{0.98F, 7.0F}, Knot{0.995F, 5.0F}};
+    constexpr std::array spreads{
+        Knot{.at = 0.0F, .degrees = 180.0F},
+        Knot{.at = 0.66F, .degrees = 24.0F},
+        Knot{.at = 0.81F, .degrees = 17.0F},
+        Knot{.at = 0.88F, .degrees = 15.0F},
+        Knot{.at = 0.94F, .degrees = 12.0F},
+        Knot{.at = 0.98F, .degrees = 7.0F},
+        Knot{.at = 0.995F, .degrees = 5.0F}
+    };
     constexpr auto sharpness = 3.0F;
     constexpr auto rounding = 1e-6F;
     const auto level = weighed(faces, &Facing::light);
@@ -478,23 +490,27 @@ auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig
         return lamp;
     };
     const auto way = unpacked(light.direction);
-    const auto standing = own | std::views::transform([&](shading_light_rig_lamp lamp) -> std::optional<shading_light_rig_lamp> {
-        lamp.stops -= level;
-        switch (lamp.role) {
-        case shading_light_rig_role_key:
-            return stood(lamp, way, 0.0F, light.key);
-        case shading_light_rig_role_fill:
-            return stood(lamp, simd_float3{-way.x, 0.0F, way.z}, std::lerp(-light.ratio, lamp.stops, rig.keeps_fill), light.fill);
-        case shading_light_rig_role_rim:
-            return brightest(light.rim) > 0.0F && light.backlight >= backlit ? std::optional{stood(lamp, simd_float3{-way.x, way.y, -way.z}, lamp.stops + light.backlight, light.rim)} : std::nullopt;
-        case shading_light_rig_role_top:
-            return lamp;
-        case shading_light_rig_role_accent:
-            return std::nullopt;
-        }
-        __builtin_verbose_trap("imaging", "a lamp in no role");
-    }) | std::views::join | std::ranges::to<std::vector>();
-    auto colored =
+    auto standing = own
+                    | std::views::transform([&](shading_light_rig_lamp lamp) -> std::optional<shading_light_rig_lamp> {
+                          lamp.stops -= level;
+                          switch (lamp.role) {
+                          case shading_light_rig_role_key:
+                              return stood(lamp, way, 0.0F, light.key);
+                          case shading_light_rig_role_fill:
+                              return stood(lamp, simd_float3{-way.x, 0.0F, way.z}, std::lerp(-light.ratio, lamp.stops, rig.keeps_fill), light.fill);
+                          case shading_light_rig_role_rim:
+                              return brightest(light.rim) > 0.0F && light.backlight >= backlit ? std::optional{stood(lamp, simd_float3{-way.x, way.y, -way.z}, lamp.stops + light.backlight, light.rim)}
+                                                                                               : std::nullopt;
+                          case shading_light_rig_role_top:
+                              return lamp;
+                          case shading_light_rig_role_accent:
+                              return std::nullopt;
+                          }
+                          __builtin_verbose_trap("imaging", "a lamp in no role");
+                      })
+                    | std::views::join
+                    | std::ranges::to<std::vector>();
+    standing.append_range(
         accents | std::views::filter([](const imaging_light_accent& accent) static { return brightest(accent.color) > 0.0F; }) | std::views::transform([&](const imaging_light_accent& accent) {
             constexpr auto narrow = 0.296706F;
             const auto form = in_role(shading_light_rig_role_accent).or_else([&] { return in_role(shading_light_rig_role_rim); });
@@ -509,8 +525,8 @@ auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig
                 simd_float3{std::cos(up) * std::sin(across), std::sin(up), std::cos(up) * std::cos(across)},
                 raised + stops_between(shading_luminance(accent.color), shading_luminance(light.key)),
                 accent.color);
-        });
-    return std::views::concat(standing, colored) | std::ranges::to<std::vector>();
+        }));
+    return standing;
 }
 
 // --- [PASSES]
@@ -659,7 +675,7 @@ extern "C" auto imaging_light_read(const imaging_lighting* lighting, const float
     const auto faces = data::outcomes::borrowed(facings, lanes * imaging_light_facing_side * imaging_light_facing_side);
     *light = read(table, imaging_light_row_whole).weight > 0.0F
                  ? answered(*lighting, table, faces)
-                 : imaging_light{.direction = {0.0F, 0.0F, 1.0F}, .turn_spread = half_turn, .height_spread = 0.5F * half_turn, .size_spread = 0.5F * half_turn};
+                 : imaging_light{.direction = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .turn_spread = half_turn, .height_spread = 0.5F * half_turn, .size_spread = 0.5F * half_turn};
 }
 
 extern "C" auto imaging_rig_follow(const shading_light_rig* rig,
@@ -669,7 +685,7 @@ extern "C" auto imaging_rig_follow(const shading_light_rig* rig,
     std::size_t accent_count,
     std::uint32_t most,
     shading_light_rig_lamp* lamps,
-    shading_light_rig_card* cards) noexcept -> shading_light_rig {
+    shading_light_rig_card* cards) noexcept -> shading_light_rig try {
     const auto own = lamps_of(*rig, *daylight);
     const bool turned = light->steepest > 0.0F;
     const auto standing = turned ? followed_by(*rig, own, *light, data::outcomes::borrowed(accents, accent_count)) : std::vector<shading_light_rig_lamp>{};
@@ -697,6 +713,8 @@ extern "C" auto imaging_rig_follow(const shading_light_rig* rig,
     followed.gradient = {};
     followed.rim.amount = 0.0F;
     return followed;
+} catch (const std::exception&) {
+    return *rig;
 }
 
 }
