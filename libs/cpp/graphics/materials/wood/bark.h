@@ -245,7 +245,7 @@ struct Bark_furrow {
                 const auto slipped = [&]() __attribute__((always_inline)) {
                     return fractures(cracks, grown, parting.opening / parting.opening.value, bark.reach > 0.0F ? -metal::log(least_share) * bark.reach : 0.0F);
                 };
-                return fixed && bark.furrows.divides() ? separated() : slipped();
+                return fixed && bark.furrows.divides() && bark.furrows.division == 0.0F ? separated() : slipped();
             };
             const Fractured crack = parting.opening.value > 0.0F ? parted() : Fractured{.edge = INFINITY, .stock = grown};
             const bool split = crack.edge.value < INFINITY;

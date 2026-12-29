@@ -350,7 +350,7 @@ inline auto material_pigmentation::dissolved(const float reduction) const -> Pig
     const auto cover = bare.surface.transmission.a + bare.surface.thin_wall > 0.0F ? lit_behind() : veil;
     const auto seen_through = [&]() __attribute__((always_inline)) {
         const auto absorbed = layer.pigment.absorption + layer.upper.absorption;
-        const float3 passed = metal::max(absorbed.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); }).color(), 0.0F);
+        const float3 passed = metal::saturate(absorbed.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); }).color());
         return with<&shading_surface_properties::coat_darkening>(overlaid(bare.surface, cover, passed, clear, film.ior, face.roughness, thickness), bound * (1.0F - closed));
     };
     return clear > 0.0F ? seen_through() : cover;
@@ -438,7 +438,8 @@ template <typename Body, typename Top>
         const Dual<2> fill = hollow * laid * film.leveled();
         const Dual<2> poured = drained(film, bare, laying, branch(seed, 6U)) * share;
         const auto level = with<&material_fractures::filling>(cracks.pattern, with<&material_fracture_filling::open>(cracks.pattern.filling, 0.0F));
-        const Dried_layer dry = Dried_layer::of(with<&material_shrinkage::pattern>(cracks, level), bare, laying.place, total, laying.worn, max(fill * (1.0F / total) + poured, thinnest));
+        const Dried_layer dry =
+            Dried_layer::of(with<&material_shrinkage::pattern>(cracks, level), bare, laying.place, total, laying.worn, max((fill * (1.0F / total) + poured).without_unresolved_variance(), thinnest));
         const Fractured& crack = dry.crack;
 
         const Application_sample hand = worked(crack.stock, bare.period, Application_ground::under(bare));
@@ -488,7 +489,7 @@ template <typename Body, typename Top>
         const auto seamed = [&]() __attribute__((always_inline)) {
             const Filled seen = dry.shown(crazed * attached);
             const Dual<2> packed = gap * attached * uncut.thickness * (seen.opacity * (1.0F - cracks.pattern.filling.open));
-            const auto stained = with<&shading_surface_properties::coat>(painted.surface, painted.surface.coat * float4(seen.kept, 1.0F));
+            const auto stained = with<&shading_surface_properties::coat>(painted.surface, metal::saturate(painted.surface.coat * float4(seen.kept, 1.0F)));
             return mineralized(painted.with<&Surface_state::surface, &Surface_state::pieces>(stained, dry.plates), seen, painted.constituent + uint2(1U, 2U)).raised(packed);
         };
 

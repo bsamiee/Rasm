@@ -324,7 +324,7 @@ auto limits::expect_bounded_behind_fields(std::string_view stage) -> void {
 auto limits::expect_controls_shown(std::string_view stage, std::initializer_list<std::string_view> chains, std::initializer_list<std::string_view> varying) -> void {
     constexpr std::uint32_t side = 8U;
     const auto& record = stage_named(stage);
-    const std::array views{Site{.at = {}, .texel = record.width / float{side}}, sites[1], sites[0]};
+    const std::array views{Site{.at = {}, .texel = record.width / float{side}}, sites[1], sites[0], Site{.at = {}, .texel = sites[1].texel}};
 
     struct Observation {
         bool varies{};
