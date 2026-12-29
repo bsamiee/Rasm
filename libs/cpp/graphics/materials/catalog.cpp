@@ -1,8 +1,11 @@
 #include "catalog.hxx"
 
+#include <glaze/core/context.hpp>
+#include <glaze/core/opts.hpp>
+#include <glaze/core/read.hpp>
+#include <glaze/core/reflect.hpp>
 #include <glaze/file/file_ops.hpp>
 #include <glaze/json/generic_fwd.hpp>
-#include <glaze/json/read.hpp>
 #include <glaze/json/write.hpp>
 
 #include <algorithm>
@@ -134,17 +137,18 @@ auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure
         .stated = &row,
     };
     const auto keep = [&](const glz::generic& parameter) { return parameter_of(made, parameter).transform([&](const material_parameter& held) { made.parameters.push_back(held); }); };
-    auto read = rows_in(row, "parameters") | std::views::filter([](const glz::generic& parameter) static {
+    const auto listed = [](const glz::generic& parameter) static {
         return text_in(parameter, "kind") != name_of(material_parameter_kind_picture) || text_in(parameter, "type") == "field_picture_slot";
-    });
+    };
     return made.name.empty() ? failure(Cause::invalid, "a listed record needs a name")
            : !role           ? failure(Cause::unsupported, std::format("{} is listed as {}, a role this library does not know", made.name, stated_role))
-                             : each(read, keep).transform([&] { return std::move(made); });
+                             : each(rows_in(row, "parameters") | std::views::filter(listed), keep).transform([&] { return std::move(made); });
 }
 
 auto channel_of(std::deque<std::string>& texts, const glz::generic& row) -> material_channel {
     const auto text = [&](std::string_view key) -> const std::string& { return texts.emplace_back(text_in(row, key)); };
     const auto whole = [&](std::string_view key) { return static_cast<std::uint32_t>(number_in(row, key)); };
+    const auto color = member(row, "color");
     std::array<float, 4U> unformed{};
     std::ranges::transform(rows_in(row, "unformed") | std::views::take(unformed.size()), unformed.begin(), [](const glz::generic& lane) static {
         const auto held = as<double>(std::optional<const glz::generic&>{lane});
@@ -158,7 +162,7 @@ auto channel_of(std::deque<std::string>& texts, const glz::generic& row) -> mate
         .property = static_cast<material_property>(whole("property")),
         .unit = static_cast<parameter_unit>(whole("unit")),
         .lanes = whole("lanes"),
-        .color = member(row, "color") && !(as<bool>(member(row, "color")) && !*as<bool>(member(row, "color"))) ? 1U : 0U,
+        .color = color && as<bool>(color).value_or(true) ? 1U : 0U,
         .least = static_cast<float>(number_in(row, "least")),
         .most = static_cast<float>(number_in(row, "most")),
         .unformed = {unformed[0], unformed[1], unformed[2], unformed[3]},
@@ -227,7 +231,7 @@ auto Record_bytes::lay(std::span<std::byte> contents, std::uint64_t address) con
 }
 
 Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t relieved, std::uint32_t seed)
-    : nodes{std::move(stages)}, fields{std::move(drivers)} {
+    : nodes{std::move(stages)}, fields{std::move(drivers)}, graph{} {
     const auto every = std::views::concat(nodes, fields);
     entries.assign_range(every | std::views::transform([](const Node& node) static {
         return node.entries | std::views::transform([](const Entry& row) static {
@@ -268,8 +272,9 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
     images.assign_range(every | std::views::transform([](const Node& node) static {
         return node.made.pictures | std::views::transform([&node](const Picture_slot& held) {
             const auto slot = got<field_picture_slot>(node.made.at(held.at));
+            const auto path = data::outcomes::borrowed(slot.path);
             return material_image{
-                .place = held.place.c_str(), .path = text_of(slot.path).data(), .color = slot.content == field_picture_content_color ? 1U : 0U, .page = held.page, .layer = held.layer.c_str()
+                .place = held.place.c_str(), .path = path ? &*path : "", .color = slot.content == field_picture_content_color ? 1U : 0U, .page = held.page, .layer = held.layer.c_str()
             };
         });
     }) | std::views::join);
@@ -379,7 +384,7 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
                     return same.value_or(own) == own ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("two listings give the look {} of {} different values", name, held.name));
                 };
                 return each(rows_in(row, "presets"), add).transform([&] {
-                    whole.get_object()["presets"] = std::move(looks);
+                    whole.get_object()["presets"] = glz::generic(std::move(looks));
                     held.stated = &documents.emplace_back(std::move(whole));
                 });
             };
@@ -390,12 +395,12 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
     };
     const auto describe_channels = [&] -> std::expected<void, Failure> {
         const auto rows = member(document, "channels").transform(written).value_or(std::string{});
-        const auto keep = [&](const std::string& stated) {
-            channel_rows = stated;
+        const auto keep = [&] {
+            channel_rows = rows;
             channels.assign_range(rows_in(document, "channels") | std::views::transform([&](const glz::generic& row) { return channel_of(texts, row); }));
+            return std::expected<void, Failure>{};
         };
-        std::ranges::for_each(data::outcomes::borrowed(rows.empty() || channel_rows ? nullptr : &rows), keep);
-        return rows.empty() || rows == *channel_rows ? std::expected<void, Failure>{} : failure(Cause::unsupported, "two listings describe different surface properties");
+        return rows.empty() || channel_rows == rows ? std::expected<void, Failure>{} : channel_rows ? failure(Cause::unsupported, "two listings describe different surface properties") : keep();
     };
     const auto shipped = as<glz::generic::object_t>(member(document, "chains"));
     const auto ship = [&] {
@@ -453,7 +458,8 @@ auto Catalog::describe() -> std::expected<void, Failure> {
         });
     };
     const auto shape = [&](Definition& held) {
-        return each(rows_in(*held.stated, "presets"), [&](const glz::generic& row) {
+        const auto presets = held.stated != nullptr ? rows_in(*held.stated, "presets") : std::span<const glz::generic>{};
+        return each(presets, [&](const glz::generic& row) {
             return preset_graph(*this, held, row).transform([&](Listed_preset made) {
                 held.looks.emplace_back(std::string{text_in(row, "name")}, std::string{text_in(row, "source")}, std::vector<Node>{std::move(made.record)}, std::move(made.fields));
             });
@@ -474,44 +480,48 @@ auto Catalog::describe() -> std::expected<void, Failure> {
             std::ranges::for_each(rows_in(row, "synonyms"), [&](const glz::generic& word) { words.push_back(keep(as<std::string>(word).value_or(std::string{})).c_str()); });
             return std::span<const char* const>{words};
         };
-        stages.assign_range(records | std::views::transform([&](Definition& held) {
-            const auto& stated = *std::exchange(held.stated, nullptr);
-            const auto words = words_of(stated);
-            held.presets.assign_range(std::views::zip(held.looks, rows_in(stated, "presets")) | std::views::transform([&](const auto& pair) {
-                const auto& [look, row] = pair;
-                const auto& graph = look.graph.graph;
-                const auto called = words_of(row);
-                return material_preset{
-                    .name = look.name.c_str(),
-                    .title = text(row, "title").c_str(),
-                    .family = text(row, "family").c_str(),
-                    .synonyms = called.data(),
-                    .synonym_count = called.size(),
-                    .source = look.source.empty() ? nullptr : look.source.c_str(),
-                    .node = &look.graph.described.front(),
-                    .fields = graph.fields,
-                    .field_count = graph.field_count,
-                };
-            }));
-            return material_stage{
-                .name = held.name.c_str(),
-                .title = text(stated, "title").c_str(),
-                .meaning = text(stated, "meaning").c_str(),
-                .family = text(stated, "family").c_str(),
-                .subject = text(stated, "subject").c_str(),
-                .synonyms = words.data(),
-                .synonym_count = words.size(),
-                .size = held.size,
-                .parameters = held.parameters.data(),
-                .parameter_count = held.parameters.size(),
-                .presets = held.presets.data(),
-                .preset_count = held.presets.size(),
-                .role = held.role,
-                .surfaces = held.surfaces,
-                .lanes = held.lanes,
-                .width = held.width,
-            };
-        }) | std::ranges::to<std::vector>());
+        stages.assign_range(records
+                            | std::views::transform([&](Definition& held) {
+                                  return data::outcomes::borrowed(std::exchange(held.stated, nullptr)).transform([&](const glz::generic& stated) {
+                                      const auto words = words_of(stated);
+                                      held.presets.assign_range(std::views::zip(held.looks, rows_in(stated, "presets")) | std::views::transform([&](const auto& pair) {
+                                          const auto& [look, row] = pair;
+                                          const auto& graph = look.graph.graph;
+                                          const auto called = words_of(row);
+                                          return material_preset{
+                                              .name = look.name.c_str(),
+                                              .title = text(row, "title").c_str(),
+                                              .family = text(row, "family").c_str(),
+                                              .synonyms = called.data(),
+                                              .synonym_count = called.size(),
+                                              .source = look.source.empty() ? nullptr : look.source.c_str(),
+                                              .node = &look.graph.described.front(),
+                                              .fields = graph.fields,
+                                              .field_count = graph.field_count,
+                                          };
+                                      }));
+                                      return material_stage{
+                                          .name = held.name.c_str(),
+                                          .title = text(stated, "title").c_str(),
+                                          .meaning = text(stated, "meaning").c_str(),
+                                          .family = text(stated, "family").c_str(),
+                                          .subject = text(stated, "subject").c_str(),
+                                          .synonyms = words.data(),
+                                          .synonym_count = words.size(),
+                                          .size = held.size,
+                                          .parameters = held.parameters.data(),
+                                          .parameter_count = held.parameters.size(),
+                                          .presets = held.presets.data(),
+                                          .preset_count = held.presets.size(),
+                                          .role = held.role,
+                                          .surfaces = held.surfaces,
+                                          .lanes = held.lanes,
+                                          .width = held.width,
+                                      };
+                                  });
+                              })
+                            | std::views::join
+                            | std::ranges::to<std::vector>());
         histories.assign_range(chains | std::views::transform([&](const auto& row) {
             const auto words = words_of(row.second);
             const auto& source = text(row.second, "source");

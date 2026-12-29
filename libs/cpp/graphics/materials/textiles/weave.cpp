@@ -248,7 +248,7 @@ auto drawdown_of(const glz::generic& ground) -> Drawdown {
     const auto across = std::max(static_cast<std::size_t>(held_number(ground, "columns")), 1UZ);
     const auto rows = std::max(squares.size() / across, 1UZ);
     const auto lines = [&](std::string_view key, std::string_view one, std::size_t count) {
-        auto held =
+        const auto held =
             rows_in(ground, key) | std::views::transform([&](const glz::generic& row) { return static_cast<std::size_t>(std::max(held_number(row, one), 1.0)) - 1U; }) | std::ranges::to<std::vector>();
         return held.empty() ? std::views::indices(count) | std::ranges::to<std::vector>() : held;
     };

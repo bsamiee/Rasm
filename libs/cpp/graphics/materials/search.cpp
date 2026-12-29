@@ -35,6 +35,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/appearance.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/queue.h"
 #include "library.h"
 #include "records.hxx"
 #include "stage.h"
@@ -49,6 +50,7 @@ using graphics::scheduling::failure;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace graphics::materials {
+namespace {
 
 struct Search_index {
     struct Text {
@@ -128,6 +130,7 @@ struct Search_term {
     double weight;
 };
 
+}
 }
 
 struct material_search {
@@ -226,9 +229,9 @@ class Lexicon {
 public:
     auto numbers(std::string_view text) -> std::vector<std::uint32_t>;
 
-    auto text(material_answer_kind kind, std::string shown, std::string place = {}, const char* _Nullable preset = nullptr) -> Search_index::Text {
+    auto text(material_answer_kind kind, std::string shown, std::string place = {}, std::optional<const material_preset&> preset = {}) -> Search_index::Text {
         auto words = numbers(shown);
-        return {.kind = kind, .shown = std::move(shown), .place = std::move(place), .words = std::move(words), .preset = preset};
+        return {.kind = kind, .shown = std::move(shown), .place = std::move(place), .words = std::move(words), .preset = preset ? preset->name : nullptr};
     }
 
     auto words() const -> std::vector<std::u32string> {
@@ -276,7 +279,7 @@ constexpr std::array spellings{
 // --- [WORDS]
 
 auto letters_of(std::string_view text) -> std::expected<std::vector<utf8proc_int32_t>, scheduling::Failure> {
-    constexpr auto options = UTF8PROC_DECOMPOSE | UTF8PROC_COMPAT | UTF8PROC_CASEFOLD | UTF8PROC_STRIPMARK | UTF8PROC_IGNORE;
+    constexpr auto options = std::uint32_t{UTF8PROC_DECOMPOSE} | std::uint32_t{UTF8PROC_COMPAT} | std::uint32_t{UTF8PROC_CASEFOLD} | std::uint32_t{UTF8PROC_STRIPMARK} | std::uint32_t{UTF8PROC_IGNORE};
     constexpr auto spelled = [](utf8proc_int32_t point, void* _Nullable) static {
         const auto* const found = std::ranges::find(spellings, static_cast<char32_t>(point), [](const auto& row) static { return row.first; });
         return found != spellings.end() ? static_cast<utf8proc_int32_t>(found->second) : point;
@@ -439,7 +442,7 @@ auto look_of(Lexicon& lexicon, const Definition& record, const material_stage& s
     std::ranges::for_each(figures | std::views::take(record.name == "material_log" ? figures.size() : 0UZ), [&](std::string_view place) {
         std::ranges::for_each(part_at(record, place), [&](const Definition& part) {
             texts.append_range(part.presets | std::views::transform([&](const material_preset& figure) {
-                return lexicon.text(material_answer_kind_layer, figure.title, std::format("formed[0].{}", place), figure.name);
+                return lexicon.text(material_answer_kind_layer, figure.title, std::format("formed[0].{}", place), figure);
             }));
         });
     });
@@ -671,11 +674,12 @@ auto own_step(const Search_index::Look& body [[clang::lifetimebound]], const Sea
 
 auto takes_on(const Search_index::Look& body, const Search_index::Look& layer) -> bool {
     const auto own = own_step(body, layer);
-    const auto fits = [&](double proportion) {
-        const auto& pattern = *layer.pattern;
-        return proportion >= pattern.longest * (1.0 - close_proportion) && std::abs(proportion / pattern.proportion.value_or(proportion) - 1.0) <= close_proportion;
+    const auto fits = [&](const auto& pattern) {
+        return pattern.whole || !own
+               || (own->proportion && *own->proportion >= pattern.longest * (1.0 - close_proportion)
+                   && std::abs(*own->proportion / pattern.proportion.value_or(*own->proportion) - 1.0) <= close_proportion);
     };
-    return !own || layer.pattern->whole || own->proportion.transform(fits).value_or(false);
+    return layer.pattern.transform(fits).value_or(true);
 }
 
 auto is_shown(material_role role) -> bool { return role == material_role_substance || role == material_role_finish || role == material_role_wear; }
@@ -842,7 +846,7 @@ private:
         std::ranges::for_each(inner | std::views::filter([](const Search_result::Answer& answer) static { return answer.worth > 0.0F; }), [&](Search_result::Answer& answer) {
             const bool direct = answer.kind == material_answer_kind_control && !answer.place.contains('.');
             answer.worth *= one_level;
-            answer.text = direct ? std::format("{} {}", title.shown, answer.text) : std::move(answer.text);
+            answer.text.insert(0UZ, direct ? title.shown + " " : std::string{});
             answer.place = std::format("{}.{}", meaning.place, answer.place);
         });
         return inner;
@@ -994,12 +998,19 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
             field = split == std::string_view::npos ? glz::generic(std::string{text_of(answer.preset)}) : json_object({{path.substr(split + 1U), std::string{text_of(answer.preset)}}});
         });
         const auto stood = std::format("formed[{}]", made.led);
-        std::ranges::for_each(found.answers, [&](Search_result::Answer& answer) {
+        std::ranges::transform(found.answers | std::views::as_rvalue, found.answers.begin(), [&](Search_result::Answer answer) {
             const bool named = !is_body && names(answer);
             const auto& around = is_body || answer.preset != nullptr ? stood : made.places.front();
-            answer.place = named ? around : answer.place.starts_with(alone) ? around + answer.place.substr(alone.size()) : answer.place;
-            answer.kind = named ? material_answer_kind_layer : answer.kind;
-            answer.text = named ? found.look->title : answer.text;
+            return Search_result::Answer{
+                .worth = answer.worth,
+                .closeness = answer.closeness,
+                .kind = named ? material_answer_kind_layer : answer.kind,
+                .text = named ? found.look->title : std::move(answer.text),
+                .place = named                             ? around
+                         : answer.place.starts_with(alone) ? around + answer.place.substr(alone.size())
+                                                           : std::move(answer.place),
+                .preset = answer.preset
+            };
         });
         std::ranges::for_each(chosen, [&](const Chosen_layer& row) { answered(row, made.places[static_cast<std::size_t>(std::ranges::find(layers, row.layer.get().look) - layers.begin())]); });
         std::ranges::for_each(under, [&](const Chosen_layer& row) { answered(row, stood); });

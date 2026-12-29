@@ -13,7 +13,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/climate.h"
-#include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/field.h"
 
 namespace {
 
@@ -31,7 +31,7 @@ auto places_of(const material_setting& held) -> std::span<const material_place> 
 
 auto standing(const material_place& place) -> material_standing { return {.place = place, .year = shading_climate_year_of(&place.climate)}; }
 
-auto upright(float bearing) -> packed_float3 { return {std::cos(bearing), 0.0F, std::sin(bearing)}; }
+auto upright(float bearing) -> packed_float3 { return {.x = std::cos(bearing), .y = 0.0F, .z = std::sin(bearing)}; }
 
 auto storm_on(const material_standing& stood, float bearing) -> packed_float4 {
     constexpr auto height = 10.0F;

@@ -2,7 +2,9 @@
 #include <cstddef>
 
 #include "bake.h"
+#include "data/parameters/vectors.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/surfaces/properties.h"
 
 #pragma clang assume_nonnull begin
 
@@ -16,7 +18,7 @@ auto material_daylight_read(const shading_surface_properties* surface) noexcept 
     const auto color = surface->fluorescence;
     const auto band = surface->fluorescence_band;
     const std::array body{color.x, color.y, color.z, color.w, band.x, band.y};
-    std::array<float, 3> gain;
+    std::array<float, 3> gain{};
     shading_lamp_response(0.0F, 1UZ, body.data(), gain.data(), nullptr);
     const float absorbed = gain[0] + gain[1] + gain[2];
     return {.x = color.x * absorbed, .y = color.y * absorbed, .z = color.z * absorbed};

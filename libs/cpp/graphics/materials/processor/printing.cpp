@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -15,14 +14,17 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/emulation/image.hxx"
 #include "graphics/emulation/raster.hxx"
 #include "graphics/imaging/presets.h"
+#include "graphics/imaging/print/paper.h"
 #include "graphics/imaging/print/proof.h"
 #include "graphics/materials/records.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/processor/plans.hxx"
+#include "graphics/scheduling/queue.h"
 
 #pragma clang assume_nonnull begin
 
@@ -43,24 +45,24 @@ namespace {
 
 struct Press {
     std::string_view name;
-    const imaging_print_proof* _Nullable proof;
+    std::optional<const imaging_print_proof&> proof;
 };
 
-constexpr auto proof_of(const imaging_print_proof& proof [[clang::lifetimebound]]) -> const imaging_print_proof* { return &proof; }
+constexpr auto proof_of(const imaging_print_proof& proof [[clang::lifetimebound]]) -> std::optional<const imaging_print_proof&> { return proof; }
 
-constexpr auto proof_of(const auto&) -> const imaging_print_proof* _Nullable { return nullptr; }
+constexpr auto proof_of(const auto&) -> std::optional<const imaging_print_proof&> { return std::nullopt; }
 
 auto chosen(std::string_view name) -> std::optional<const imaging_print_proof&> {
 #define PRESS(type, called, title, source, value) Press{.name = #called, .proof = proof_of(value)},
     static constexpr auto presses = [] static {
         constexpr auto all = std::to_array<Press>({GRAPHICS_IMAGING_PRESETS(PRESS)});
-        constexpr auto prints = [](const Press& press) static { return press.proof != nullptr; };
+        constexpr auto prints = [](const Press& press) static { return press.proof.has_value(); };
         std::array<Press, std::ranges::count_if(all, prints)> named{};
         std::ranges::copy_if(all, named.begin(), prints);
         return named;
     }();
 #undef PRESS
-    return data::outcomes::find(presses, name, &Press::name).and_then([](const Press& press) static { return borrowed(press.proof); });
+    return data::outcomes::find(presses, name, &Press::name).and_then([](const Press& press) static { return press.proof; });
 }
 
 // --- [PLANES]
@@ -157,7 +159,7 @@ auto formed(imaging_print_proof proof, const material_print_job& job) -> std::ex
 }
 
 auto material_print_sheet(const material_print_job* job, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return graphics::materials::answered(borrowed(error), graphics::scheduling::contain([&]() -> std::expected<void, Failure> {
+    return graphics::materials::answered(borrowed(error), graphics::scheduling::contain([&] -> std::expected<void, Failure> {
         const auto press = chosen(job->press);
         return press ? formed(*press, *job) : failure(Cause::missing, std::format("No press named {}", job->press));
     }));

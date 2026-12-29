@@ -8,6 +8,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -48,16 +49,16 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr char own_listing[]{
+constexpr std::initializer_list<char> own_listing{
 #embed "rasm-materials-processor.json"
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto native_beside(std::string_view stated) -> std::optional<std::string> {
-#if defined(_WIN32)
+#ifdef _WIN32
     constexpr std::array<std::string_view, 2U> forms{"{}.dll", "lib{}.dll"};
-#elif defined(__APPLE__)
+#elifdef __APPLE__
     constexpr std::array<std::string_view, 4U> forms{"{}.dylib", "lib{}.dylib", "{}.so", "lib{}.so"};
 #else
     constexpr std::array<std::string_view, 2U> forms{"{}.so", "lib{}.so"};
@@ -114,7 +115,7 @@ auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_sourc
         .transform([&](std::shared_ptr<scheduling::Queue> held) { return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(held))); });
 }
 
-auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::size_t {
+auto Library::stride(const std::string& kernel, NSUInteger slot) -> std::size_t {
     struct Layout {
         std::string_view kernel;
         std::size_t slot;
@@ -139,7 +140,7 @@ auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::s
 
 // --- [TEXTURES]
 
-auto Library::longest_side() const -> std::uint32_t { return imaging_pixel_maximum_texture_side; }
+auto Library::longest_side() -> std::uint32_t { return imaging_pixel_maximum_texture_side; }
 
 auto pixel_type(MTLPixelFormat format) -> MTLDataType {
     const auto read = [](const emulation::Texel_layout& layout) static {
@@ -156,7 +157,7 @@ auto texel_bytes(MTLPixelFormat format) -> std::size_t {
         .value_or(0U);
 }
 
-auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage, MTLDataType value, MTLTextureType type) const -> bool {
+auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage, MTLDataType value, MTLTextureType type) -> bool {
     const auto placed = [&] {
         const auto& memory = texture.object()->memory();
         const auto width = texture.object()->occupied().width;
@@ -171,16 +172,16 @@ auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t 
 }
 
 auto fill(id<MTLTexture> texture, std::span<const std::byte> texels, std::size_t from) -> void {
-    const auto length = texture.width * texel_bytes(texture.pixelFormat);
-    std::ranges::for_each(std::views::enumerate(level_rows(texture, length) | std::views::drop(from) | std::views::take(texels.size() / length)), [&](const auto& entry) {
+    const auto length = texture.object()->occupied().width;
+    std::ranges::for_each(std::views::enumerate(level_rows(texture, length) | std::views::drop(from) | std::views::take(length > 0UZ ? texels.size() / length : 0UZ)), [&](const auto& entry) {
         const auto& [row, into] = entry;
         std::ranges::copy(texels.subspan(static_cast<std::size_t>(row) * length, length), into.begin());
     });
 }
 
 auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void {
-    const auto length = texels.size() / texture.height;
-    std::ranges::for_each(std::views::enumerate(level_rows(texture, length)), [&](const auto& entry) {
+    const auto length = texture.object()->occupied().width;
+    std::ranges::for_each(std::views::enumerate(level_rows(texture, length) | std::views::take(length > 0UZ ? texels.size() / length : 0UZ)), [&](const auto& entry) {
         const auto& [row, from] = entry;
         std::ranges::copy(from, texels.subspan(static_cast<std::size_t>(row) * length).begin());
     });

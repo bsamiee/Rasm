@@ -52,13 +52,17 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto room() const -> std::uint64_t { return queue->memory().room(0U); }
 
+#ifdef __OBJC__
     auto longest_side() const -> std::uint32_t;
-
     auto accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) const -> bool;
+    auto stride(const std::string& kernel, NSUInteger slot) const -> std::size_t;
+#else
+    static auto longest_side() -> std::uint32_t;
+    static auto accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) -> bool;
+    static auto stride(const std::string& kernel, NSUInteger slot) -> std::size_t;
+#endif
 
     auto rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool;
-
-    auto stride(const std::string& kernel, NSUInteger slot) const -> std::size_t;
 
     auto loss_of(std::string_view stage) const -> material_loss;
 

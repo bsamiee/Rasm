@@ -70,7 +70,7 @@ constexpr std::array surface_field_members<material_vine_reading>{
     field_member{.kind = field_member_kind_made, .offset = __builtin_offsetof(material_vine_reading, paths.path.waypoints), .size = sizeof(field_waypoint)}
 };
 
-auto vine_tree(const void* record, void* _Nullable bytes) -> field_made { return field_kind_type(field_kind_stroke)->made(record, bytes); }
+constexpr decltype(field_type::made) vine_tree = [](const void* record, void* _Nullable bytes) static { return field_kind_type(field_kind_stroke)->made(record, bytes); };
 
 #define SURFACE_FIELD_TYPE(type) \
     field_type{ \
@@ -91,7 +91,7 @@ constexpr std::array surface_field_types{SURFACE_FIELDS(SURFACE_FIELD_TYPE)};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#define SURFACE_FIELD_KIND(type) type,
+#define SURFACE_FIELD_KIND(type) type##_index,
 enum class Surface_field : std::uint8_t { SURFACE_FIELDS(SURFACE_FIELD_KIND) };
 #undef SURFACE_FIELD_KIND
 
@@ -153,28 +153,28 @@ auto varies_inside_a_piece(Surface_field kind, std::span<const std::byte> record
         return material_property_is_identity(property()) || std::ranges::contains(given, property());
     };
     switch (kind) {
-    case Surface_field::material_reading:
+    case Surface_field::material_reading_index:
         return !whole();
-    case Surface_field::material_facing:
-    case Surface_field::material_edge:
+    case Surface_field::material_facing_index:
+    case Surface_field::material_edge_index:
         return true;
-    case Surface_field::material_setting:
+    case Surface_field::material_setting_index:
         return got<material_setting>(record).quantity == material_setting_quantity_light;
-    case Surface_field::material_identity:
-    case Surface_field::material_shelter:
-    case Surface_field::material_curvature:
-    case Surface_field::material_piece_side:
-    case Surface_field::material_patches:
-    case Surface_field::material_vine_reading:
-    case Surface_field::material_wheel_paths:
-    case Surface_field::material_lift_joints:
+    case Surface_field::material_identity_index:
+    case Surface_field::material_shelter_index:
+    case Surface_field::material_curvature_index:
+    case Surface_field::material_piece_side_index:
+    case Surface_field::material_patches_index:
+    case Surface_field::material_vine_reading_index:
+    case Surface_field::material_wheel_paths_index:
+    case Surface_field::material_lift_joints_index:
         return false;
     }
     __builtin_verbose_trap("fields", "a field that reads a surface is of a kind no case names");
 }
 
 auto holds_on_a_bare_surface(Surface_field kind) -> bool {
-    return kind == Surface_field::material_setting || kind == Surface_field::material_lift_joints || kind == Surface_field::material_wheel_paths;
+    return kind == Surface_field::material_setting_index || kind == Surface_field::material_lift_joints_index || kind == Surface_field::material_wheel_paths_index;
 }
 
 auto united(const std::vector<std::uint32_t>& held, const std::vector<std::uint32_t>& more) -> std::vector<std::uint32_t> {
@@ -200,7 +200,7 @@ auto reads_of(std::span<const Surface_reads> earlier, const field_node& node) ->
     const auto record = borrowed(static_cast<const std::byte*>(node.record), type.size);
     const auto number = static_cast<std::uint32_t>(earlier.size()) + 1U;
     const auto kind = node.type >= field_kind_added ? std::optional{static_cast<Surface_field>(node.type - field_kind_added)} : std::nullopt;
-    const bool measures = kind == Surface_field::material_shelter || kind == Surface_field::material_curvature;
+    const bool measures = kind == Surface_field::material_shelter_index || kind == Surface_field::material_curvature_index;
     const auto member = [&](const Surface_reads& held, const field_member& read) -> Surface_reads {
         const auto stated = got<std::uint32_t>(record.subspan(read.offset));
         const bool in_piece = stated == field_basis_stock || stated == field_basis_piece;
@@ -229,9 +229,10 @@ auto reads_of(std::span<const Surface_reads> earlier, const field_node& node) ->
     const auto followed = [&](const Surface_reads& held, const field_control& control) {
         const auto lays = [&](const field_member& laid) { return laid.kind == field_member_kind_laid && control.rows == 0U && control.offset - laid.offset < laid.size; };
         const bool once = control.reach != field_reach_texel || std::ranges::any_of(borrowed(type.members, type.member_count), lays);
-        auto read = earlier[control.field - 1U];
+        const auto& source = earlier[control.field - 1U];
+        auto read = source;
         read.following = read.following || (once && read.reader != 0U);
-        read.once = once ? read.measured : read.once;
+        read.once = once ? source.measured : source.once;
         return merged(held, read);
     };
     return std::ranges::fold_left(controls_of(node), own, followed);
@@ -480,9 +481,9 @@ auto with_made_lists(const Definition& definition, Record_bytes record, const st
     const auto parts = parts_of(definition, record, {}, place);
     return fold(parts | std::views::reverse, std::move(record), [](Record_bytes made, const Part& part) static {
         const auto type = making(part.definition->name);
-        auto members = (type ? borrowed(type->members, type->member_count) : std::span<const field_member>{})
-                       | std::views::filter([](const field_member& member) static { return member.kind == field_member_kind_made; });
-        return fold(members, std::move(made), [&](Record_bytes held, const field_member& member) { return grown(std::move(held), *type, member, part); });
+        const auto members = type ? borrowed(type->members, type->member_count) : std::span<const field_member>{};
+        const auto built = [](const field_member& member) static { return member.kind == field_member_kind_made; };
+        return fold(members | std::views::filter(built), std::move(made), [&](Record_bytes held, const field_member& member) { return grown(std::move(held), *type, member, part); });
     });
 }
 
