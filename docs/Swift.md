@@ -91,7 +91,7 @@ Declaration rules:
 - Annotated records conform to `NativeRecord` unless they contain pointers, in which case they conform to `ListedRecord`. On bitwise-copyable records, `<record>.parameter(\.<member>)` reads the declared range, unit and meaning
 - `record.refusals` reports out-of-range values. Pass `record.held` to a native plan to constrain them to the declared ranges
 - Use `Record.held(number, at: \.member)` before a calculation that depends on the member’s range. For example, `imaging_convolution.held(share, at: \.share)` returns the same floating-point type as `share`. Pass the original number to `Record.refusals(of:at:)` for the diagnostic
-- App library targets exclude what the app project or another tool builds (`icons`, `server`, `Info.plist`, entry files, helpers)
+- App library targets exclude what the app project or another tool builds (`icons`, the TypeScript `plugins` and `server` packages, `Info.plist`, entry files, helpers)
 - Remote requirements take `from:` or `.upToNextMinor(from:)`, the forms `upgrade` moves, and `exact:` and `revision:` pins stay where they are
 - Pins at `revision:` hold an upstream fix no tag carries, and return to `from:` at the first tag holding it
 - `traits:` names `.defaults` and each trait no other trait enables through its own `enabledTraits`

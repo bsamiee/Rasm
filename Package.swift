@@ -200,7 +200,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
 
     // --- [APPLICATIONS]
 
-    (library("products/apps/adobe/atelier", name: "Atelier", ["Applications", "Automation"], exclude: ["Info.plist", "icons", "server"]), nil),
+    (library("products/apps/adobe/atelier", name: "Atelier", ["Applications", "Automation"], exclude: ["Info.plist", "icons", "plugins", "server"]), nil),
     (library("products/macos/rasad", name: "Rasad", ["Automation"], exclude: ["icons", "server"]), nil),
     (
         library(
