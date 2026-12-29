@@ -4,7 +4,7 @@ using Rasm.Benchmarking;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 
-namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
+namespace Rasm.RhinoCommon.Benchmarks.Documents.Files;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

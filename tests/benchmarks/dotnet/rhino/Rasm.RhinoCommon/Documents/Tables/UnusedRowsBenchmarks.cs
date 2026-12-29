@@ -3,7 +3,7 @@ using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 
-namespace Rasm.RhinoCommon.Documents.Benchmarks.Tables;
+namespace Rasm.RhinoCommon.Benchmarks.Documents.Tables;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

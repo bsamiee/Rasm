@@ -2,7 +2,7 @@ using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Modeling.Analysis;
 
-namespace Rasm.RhinoCommon.Modeling.Benchmarks.Analysis;
+namespace Rasm.RhinoCommon.Benchmarks.Modeling.Analysis;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

@@ -7,7 +7,7 @@ using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
 
-namespace Rasm.RhinoCommon.Render.Benchmarks.Queues;
+namespace Rasm.RhinoCommon.Benchmarks.Render.Queues;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

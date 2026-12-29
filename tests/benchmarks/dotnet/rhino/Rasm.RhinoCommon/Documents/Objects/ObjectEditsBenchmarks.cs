@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.DocObjects;
 
-namespace Rasm.RhinoCommon.Documents.Benchmarks.Objects;
+namespace Rasm.RhinoCommon.Benchmarks.Documents.Objects;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

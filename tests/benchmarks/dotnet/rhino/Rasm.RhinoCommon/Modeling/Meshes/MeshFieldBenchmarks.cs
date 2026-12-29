@@ -1,9 +1,10 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Geometry;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Meshes;
 
-namespace Rasm.RhinoCommon.Modeling.Benchmarks.Meshes;
+namespace Rasm.RhinoCommon.Benchmarks.Modeling.Meshes;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

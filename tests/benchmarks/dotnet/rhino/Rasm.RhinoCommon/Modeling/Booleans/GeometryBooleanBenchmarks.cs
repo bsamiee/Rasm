@@ -1,9 +1,10 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Booleans;
 using Rasm.Traversals;
 
-namespace Rasm.RhinoCommon.Modeling.Benchmarks.Booleans;
+namespace Rasm.RhinoCommon.Benchmarks.Modeling.Booleans;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

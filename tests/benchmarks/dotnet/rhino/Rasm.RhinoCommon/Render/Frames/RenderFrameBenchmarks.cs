@@ -10,7 +10,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.Render;
 
-namespace Rasm.RhinoCommon.Render.Benchmarks.Frames;
+namespace Rasm.RhinoCommon.Benchmarks.Render.Frames;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

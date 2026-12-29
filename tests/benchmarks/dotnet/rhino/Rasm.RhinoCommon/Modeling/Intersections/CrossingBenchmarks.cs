@@ -3,7 +3,7 @@ using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.Traversals;
 
-namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
+namespace Rasm.RhinoCommon.Benchmarks.Modeling.Intersections;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

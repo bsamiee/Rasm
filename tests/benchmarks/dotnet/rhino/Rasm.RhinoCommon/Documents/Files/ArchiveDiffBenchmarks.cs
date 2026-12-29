@@ -3,7 +3,7 @@ using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Files;
 using Rhino.FileIO;
 
-namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
+namespace Rasm.RhinoCommon.Benchmarks.Documents.Files;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

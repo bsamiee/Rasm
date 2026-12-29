@@ -1,8 +1,9 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Intersections;
 
-namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
+namespace Rasm.RhinoCommon.Benchmarks.Modeling.Intersections;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

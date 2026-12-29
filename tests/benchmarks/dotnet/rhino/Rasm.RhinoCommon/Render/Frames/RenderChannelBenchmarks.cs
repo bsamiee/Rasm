@@ -5,7 +5,7 @@ using CommunityToolkit.HighPerformance;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Render.Frames;
 
-namespace Rasm.RhinoCommon.Render.Benchmarks.Frames;
+namespace Rasm.RhinoCommon.Benchmarks.Render.Frames;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

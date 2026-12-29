@@ -2,7 +2,7 @@ using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Render.Renderers;
 
-namespace Rasm.RhinoCommon.Render.Benchmarks.Renderers;
+namespace Rasm.RhinoCommon.Benchmarks.Render.Renderers;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

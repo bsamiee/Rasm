@@ -3,7 +3,7 @@ using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
 
-namespace Rasm.RhinoCommon.Modeling.Benchmarks.Deformation;
+namespace Rasm.RhinoCommon.Benchmarks.Modeling.Deformation;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

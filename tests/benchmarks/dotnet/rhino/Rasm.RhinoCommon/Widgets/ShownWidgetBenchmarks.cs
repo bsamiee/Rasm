@@ -6,13 +6,14 @@ using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Views;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 
-namespace Rasm.RhinoCommon.Widgets.Benchmarks;
+namespace Rasm.RhinoCommon.Benchmarks.Widgets;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

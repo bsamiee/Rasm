@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Documents.Views;
 using Rhino;
 using Rhino.Display;
 
-namespace Rasm.RhinoCommon.Display.Benchmarks.Capture;
+namespace Rasm.RhinoCommon.Benchmarks.Display.Capture;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

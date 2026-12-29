@@ -3,7 +3,7 @@ using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Modeling.Placement;
 
-namespace Rasm.RhinoCommon.Modeling.Benchmarks.Drawings;
+namespace Rasm.RhinoCommon.Benchmarks.Modeling.Drawings;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

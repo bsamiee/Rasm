@@ -5,6 +5,7 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interactions;
@@ -12,7 +13,7 @@ using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Typography;
 
-namespace Rasm.RhinoCommon.Widgets.Benchmarks.Hosts;
+namespace Rasm.RhinoCommon.Benchmarks.Widgets.Hosts;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

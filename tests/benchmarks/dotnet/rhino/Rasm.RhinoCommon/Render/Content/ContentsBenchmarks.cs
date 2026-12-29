@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Render.Content;
 using Rasm.Traversals;
 using Rhino.Render;
 
-namespace Rasm.RhinoCommon.Render.Benchmarks.Content;
+namespace Rasm.RhinoCommon.Benchmarks.Render.Content;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

@@ -62,12 +62,12 @@ public abstract record RadialRequest<TShape> : Request<(TShape Shape, Option<(in
     private protected readonly record struct Answer(Result Status, TShape Shape, bool Deformable, int Degree, int PointCount);
 
     private protected interface IGetter : IDisposable {
-        bool AllowDeformable { get; set; }
-        bool Deformable { get; set; }
-        int DeformableDegree { get; set; }
-        int DeformablePointCount { get; set; }
-        bool UseActiveLayerLinetypeForCurves { get; set; }
-        Result Get(out TShape shape);
+        public bool AllowDeformable { get; set; }
+        public bool Deformable { get; set; }
+        public int DeformableDegree { get; set; }
+        public int DeformablePointCount { get; set; }
+        public bool UseActiveLayerLinetypeForCurves { get; set; }
+        public Result Get(out TShape shape);
     }
 
     private protected abstract RadialRequest<TShape> Basic { get; }
