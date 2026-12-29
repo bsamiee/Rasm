@@ -14,5 +14,7 @@ module SchedulingLayout {
     exclude header "processor/host/objc/objc.h"
     exclude header "processor/host/simd/simd.h"
     exclude header "processor/host/simd/vector_types.h"
+    link framework "IOSurface"
+    link framework "Metal"
     export *
 }
