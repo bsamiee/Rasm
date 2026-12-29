@@ -47,8 +47,8 @@ const worker = Atom.make(
 
 const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-fit', 'page-height', 'page-width']), Schema.TemplateLiteral([Schema.Finite])]);
 const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Record.values(EDITORS));
-const MatchesCount = Schema.Struct({ current: Schema.Int, total: Schema.Int });
-const FindOptions = Schema.Struct({ caseSensitive: Schema.Boolean, entireWord: Schema.Boolean, matchDiacritics: Schema.Boolean });
+const MatchesCount = Schema.Struct(Struct.Record(['current', 'total'], Schema.Int));
+const FindOptions = Schema.Struct(Struct.Record(['caseSensitive', 'entireWord', 'matchDiacritics'], Schema.Boolean));
 const FindStatus = Schema.Literals(Record.values(FIND_STATUSES));
 const Snapshot = Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor });
 const Gestures = Schema.Struct({ wheelSpeed: Schema.optionalKey(Schema.Finite), bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
@@ -78,15 +78,8 @@ const decodeSnapshot = Schema.decodeUnknownOption(Snapshot);
 const encodeEditor = Schema.encodeSync(Editor);
 
 const classifyOpenError = Match.type<unknown>().pipe(
-    Match.when(
-        (cause: unknown) => cause instanceof PasswordException && cause.code === PasswordResponses.INCORRECT_PASSWORD,
-        () => ({ _tag: 'PasswordRejected' }) as const,
-    ),
-    Match.when(Match.instanceOf(PasswordException), () => ({ _tag: 'PasswordRequired' }) as const),
-    Match.when(
-        (cause: unknown) => cause instanceof ResponseException && cause.missing === true,
-        () => ({ _tag: 'Missing' }) as const,
-    ),
+    Match.when(Match.instanceOf(PasswordException), ({ code }) => ({ _tag: code === PasswordResponses.INCORRECT_PASSWORD ? 'PasswordRejected' : 'PasswordRequired' }) as const),
+    Match.when(Match.instanceOf(ResponseException), ({ missing }) => ({ _tag: missing === true ? 'Missing' : 'Unavailable' }) as const),
     Match.when(Match.instanceOf(InvalidPDFException), () => ({ _tag: 'Unreadable' }) as const),
     Match.orElse(() => ({ _tag: 'Unavailable' }) as const),
 );
@@ -111,53 +104,56 @@ const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, 
     return yield* Effect.tryPromise({ try: () => task.promise, catch: (cause) => WebMediaError.from(classifyOpenError(cause), subject)(cause) });
 });
 
+const pages = Effect.fnUntraced(function* (file: File, source: DocumentInitParameters) {
+    const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
+    const document = yield* open(source, file.name);
+    const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: unreadable });
+    const pageAt = Effect.fnUntraced(function* (pageNumber: number) {
+        const page = yield* Effect.tryPromise({ try: () => document.getPage(pageNumber), catch: unreadable });
+        const { width, height } = page.getViewport({ scale: 1 });
+        return { page, extent: { width, height, ...Option.getOrUndefined(Option.map(pageLabel(labels, pageNumber - 1), (label) => ({ label }))) } };
+    });
+    return { count: document.numPages, pageAt, unreadable };
+});
+
 const Pdfjs = {
     document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))),
     open,
     readPages: Effect.fn('Pdfjs.readPages')(function* (file: File, { concurrency }: { readonly concurrency: Types.Concurrency }) {
-        const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
         const fetches = yield* FiberSet.make<void, WebMediaError>();
         const fetchRange = yield* FiberSet.runtime(fetches)();
         const range: PDFDataRangeTransport = Object.assign(new PDFDataRangeTransport(file.size, null), {
-            requestDataRange: (begin: number, end: number) => fetchRange(Effect.tryPromise({ try: () => file.slice(begin, end).bytes(), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(Effect.flatMap((chunk) => Effect.sync(() => range.onDataRange(begin, chunk))))),
+            requestDataRange: (begin: number, end: number) => fetchRange(Effect.tryPromise({ try: () => file.slice(begin, end).bytes(), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(Effect.map((chunk) => range.onDataRange(begin, chunk)))),
         });
-        const failed = fetches.pipe(FiberSet.join, Effect.andThen(Effect.interrupt));
-        const document = yield* Effect.raceFirst(open({ range, disableAutoFetch: true, disableStream: true }, file.name), failed);
-        const [labels, proxies] = yield* Effect.raceFirst(
-            Effect.all([Effect.tryPromise({ try: () => document.getPageLabels(), catch: unreadable }), Effect.forEach(Array.range(1, document.numPages), (number) => Effect.tryPromise({ try: () => document.getPage(number), catch: unreadable }), { concurrency })], { concurrency: 'unbounded' }),
-            failed,
+        return yield* pages(file, { range, disableAutoFetch: true, disableStream: true }).pipe(
+            Effect.flatMap(({ count, pageAt }) => Effect.forEach(Array.range(1, count), (number) => Effect.map(pageAt(number), Struct.get('extent')), { concurrency })),
+            Effect.raceFirst(fetches.pipe(FiberSet.join, Effect.andThen(Effect.interrupt))),
         );
-        return Array.map(proxies, (page, index) => ({ ...Struct.pick(page.getViewport({ scale: 1 }), ['width', 'height']), ...Option.getOrUndefined(Option.map(pageLabel(labels, index), (label) => ({ label }))) }));
     }, Effect.scoped),
-    drawPages: (file: File, { size, ladder, concurrency }: { readonly size: number; readonly ladder: Ladder; readonly concurrency?: Types.Concurrency | undefined }) => {
-        const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
-        return Effect.tryPromise({ try: () => file.bytes(), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(
-            Effect.flatMap((data) => open({ data }, file.name)),
-            Effect.map((source) =>
-                Stream.range(1, source.numPages).pipe(
-                    Stream.mapEffect(
-                        Effect.fnUntraced(function* (number: number) {
-                            const page = yield* Effect.tryPromise({ try: () => source.getPage(number), catch: unreadable });
-                            const { width, height } = page.getViewport({ scale: 1 });
-                            const viewport = page.getViewport({ scale: size / Number.max(width, height) });
-                            const canvas = yield* Effect.acquireRelease(
-                                Effect.sync(() => Object.assign(document.createElement('canvas'), { width: Number.max(1, Math.round(viewport.width)), height: Number.max(1, Math.round(viewport.height)) })),
-                                (surface) => Effect.sync(() => Object.assign(surface, { width: 0, height: 0 })),
-                            );
-                            const schedule = yield* FiberSet.makeRuntime();
-                            const task = page.render({ canvas, viewport, intent: 'print' });
-                            Object.assign(task, { onContinue: (proceed: () => void) => schedule(Effect.andThen(Effect.yieldNow, Effect.sync(proceed))) });
-                            yield* Effect.onInterrupt(Effect.tryPromise({ try: () => task.promise, catch: unreadable }), () => Effect.sync(() => task.cancel()));
-                            const image = yield* DecodedImage.decode(canvas, file.name);
-                            return yield* image.renditions(ladder);
-                        }, Effect.scoped),
-                        { concurrency },
-                    ),
-                ),
-            ),
-            Stream.unwrap,
-        );
-    },
+    renderPages: Effect.fnUntraced(function* (file: File, { size, ladder, concurrency }: { readonly size: number; readonly ladder: Ladder; readonly concurrency?: Types.Concurrency | undefined }) {
+        const data = yield* Effect.tryPromise({ try: () => file.bytes(), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) });
+        const { count, pageAt, unreadable } = yield* pages(file, { data });
+        const render = Effect.fnUntraced(function* (pageNumber: number) {
+            const { page, extent } = yield* pageAt(pageNumber);
+            yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                    page.cleanup();
+                }),
+            );
+            const viewport = page.getViewport({ scale: size / Number.max(extent.width, extent.height) });
+            const canvas = yield* Effect.acquireRelease(
+                Effect.sync(() => Object.assign(document.createElement('canvas'), { width: Number.max(1, Math.round(viewport.width)), height: Number.max(1, Math.round(viewport.height)) })),
+                (surface) => Effect.sync(() => Object.assign(surface, { width: 0, height: 0 })),
+            );
+            const schedule = yield* FiberSet.makeRuntime();
+            const task = page.render({ canvas, viewport, intent: 'print' });
+            Object.assign(task, { onContinue: (proceed: () => void) => schedule(Effect.andThen(Effect.yieldNow, Effect.sync(proceed))) });
+            yield* Effect.onInterrupt(Effect.tryPromise({ try: () => task.promise, catch: unreadable }), () => Effect.sync(() => task.cancel()));
+            const image = yield* DecodedImage.decode(canvas, file.name);
+            return { pageNumber, count, ...extent, encoded: yield* image.renditions(ladder) };
+        }, Effect.scoped);
+        return Stream.mapEffect(Stream.range(1, count), render, { concurrency });
+    }, Stream.unwrap),
     mount: Effect.fn('Pdfjs.mount')(function* (
         container: HTMLDivElement,
         options: Pick<PDFViewerOptions, 'removePageBorders' | 'annotationMode' | 'annotationEditorMode'> &
@@ -223,49 +219,43 @@ const Pdfjs = {
             );
         const updateLayout = () => container.checkVisibility() && (Predicate.isNullish(viewer.currentScaleValue) ? showInitialView() : Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update());
         yield* Deferred.await(ready).pipe(Effect.andThen(HtmlMount.size(container).pipe(Stream.runForEach(() => Effect.sync(updateLayout)))), Effect.forkScoped);
-        yield* Option.fromUndefinedOr(gestures).pipe(
-            Option.map(({ bounds = DEFAULTS.bounds, drawingDelay, ...gesture }) => {
-                const delay = UndefinedOr.map(drawingDelay, Duration.toMillis);
-                const scroll = (origin: Option.Option<{ readonly left: number; readonly top: number }>, { x, y }: { readonly x: number; readonly y: number }) => {
-                    const start = Option.getOrElse(origin, () => ({ left: container.scrollLeft, top: container.scrollTop }));
-                    container.scrollTo({ left: start.left - x, top: start.top - y, behavior: 'instant' });
-                    return start;
-                };
-                return Effect.tryPromise({ try: () => import('@rasm/web-motion/gestures/pan-zoom'), catch: unavailable }).pipe(
-                    Effect.flatMap(({ PanZoom }) =>
-                        PanZoom.stream(container, { ...gesture, pan }, Stream.fromQueue(panChanges).pipe(Stream.map((isPanning) => ({ ...gesture, pan: isPanning })))).pipe(
-                            Stream.runFoldEffect(
-                                () => ({ start: Option.none<{ readonly left: number; readonly top: number }>(), zoom: Option.none<{ readonly target: number; readonly applied: number }>() }),
-                                (state, event) =>
-                                    Effect.sync(() =>
-                                        PanZoom.Event.match(event, {
-                                            Tapped: () => state,
-                                            Previewed: ({ change }) => ({ ...state, start: Option.some(scroll(state.start, change.delta)) }),
-                                            Cancelled: () => {
-                                                scroll(state.start, { x: 0, y: 0 });
-                                                return { ...state, start: Option.none() };
-                                            },
-                                            Committed: ({ change: { origin, factor, delta } }) => {
-                                                scroll(state.start, delta);
-                                                const current = viewer.currentScale;
-                                                const baseScale = Option.filter(state.zoom, ({ applied }) => applied === current).pipe(
-                                                    Option.map(({ target }) => target),
-                                                    Option.getOrElse(() => current),
-                                                );
-                                                const target = factor === 1 ? current : Number.clamp(baseScale * factor, bounds);
-                                                viewer.updateScale({ scaleFactor: target / current, origin: Array.zipWith(viewer.containerTopLeft.toReversed(), [origin.x + delta.x, origin.y + delta.y], Number.sum), drawingDelay: delay });
-                                                return { start: Option.none(), zoom: factor === 1 ? state.zoom : Option.some({ target, applied: viewer.currentScale }) };
-                                            },
-                                        }),
-                                    ),
-                            ),
-                            Effect.forkScoped,
+        const enableGestures = Effect.fnUntraced(function* ({ bounds = DEFAULTS.bounds, drawingDelay, ...gesture }: typeof Gestures.Type) {
+            const { PanZoom } = yield* Effect.tryPromise({ try: () => import('@rasm/web-motion/gestures/pan-zoom'), catch: unavailable });
+            const delay = UndefinedOr.map(drawingDelay, Duration.toMillis);
+            const panUpdates = Stream.map(Stream.fromQueue(panChanges), (enabled) => ({ ...gesture, pan: enabled }));
+            const scroll = (origin: Option.Option<{ readonly left: number; readonly top: number }>, { x, y }: { readonly x: number; readonly y: number }) => {
+                const start = Option.getOrElse(origin, () => ({ left: container.scrollLeft, top: container.scrollTop }));
+                container.scrollTo({ left: start.left - x, top: start.top - y, behavior: 'instant' });
+                return start;
+            };
+            return yield* PanZoom.stream(container, { ...gesture, pan }, panUpdates).pipe(
+                Stream.runFoldEffect(
+                    () => ({ start: Option.none<ReturnType<typeof scroll>>(), zoom: Option.none<{ readonly target: number; readonly applied: number }>() }),
+                    (state, event) =>
+                        Effect.sync(() =>
+                            PanZoom.Event.match(event, {
+                                Tapped: () => state,
+                                Previewed: ({ change }) => ({ ...state, start: Option.some(scroll(state.start, change.delta)) }),
+                                Cancelled: () => {
+                                    scroll(state.start, { x: 0, y: 0 });
+                                    return { ...state, start: Option.none() };
+                                },
+                                Committed: ({ change: { origin, factor, delta } }) => {
+                                    scroll(state.start, delta);
+                                    const current = viewer.currentScale;
+                                    const zoom = Option.getOrUndefined(state.zoom);
+                                    const base = zoom?.applied === current ? zoom.target : current;
+                                    const target = factor === 1 ? current : Number.clamp(base * factor, bounds);
+                                    viewer.updateScale({ scaleFactor: target / current, origin: Array.zipWith(viewer.containerTopLeft.toReversed(), [origin.x + delta.x, origin.y + delta.y], Number.sum), drawingDelay: delay });
+                                    return { start: Option.none(), zoom: factor === 1 ? state.zoom : Option.some({ target, applied: viewer.currentScale }) };
+                                },
+                            }),
                         ),
-                    ),
-                );
-            }),
-            Effect.transposeOption,
-        );
+                ),
+                Effect.forkScoped,
+            );
+        });
+        yield* gestures === undefined ? Effect.void : enableGestures(gestures);
         const statuses = new Map(Struct.keys(FIND_STATUSES).map((key) => [components.FindState[key], FIND_STATUSES[key]] as const));
         const offer = (event: Option.Option<typeof Event.Type>) => Queue.offerAllUnsafe(updates, Option.toArray(event));
         const offerView = () => offer(Option.map(decodeSnapshot(viewer), (snapshot) => Event.cases.ViewChanged.make({ snapshot })));

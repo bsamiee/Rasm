@@ -60,8 +60,6 @@ const editor = { content: Editor, props: {}, resolve: Option.none<string>, close
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openOverlay = <A, E, R>(open: Effect.Effect<A, E, R>) => Effect.forkChild(open, { startImmediately: true });
-
 const origins = (frame: string, text: string) => frame.split('\n').flatMap((row, top) => (row.includes(text) ? [{ left: row.indexOf(text), top }] : []));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -70,18 +68,18 @@ describe('Overlay', () => {
     it.live(
         'gives a key to the top overlay, keeps it from everything beneath a dialog, and leaves it to the content beneath a popover',
         Effect.fnUntraced(function* () {
-            const { provide, press, frame } = yield* TestApp.rendered(App, {}, STAGE);
+            const { provide, fork, press, frame } = yield* TestApp.rendered(App, {}, STAGE);
             const { open } = yield* provide(TuiOverlay);
-            const popover = yield* openOverlay(open({ ...panel('Popover'), kind: 'popover' }));
-            const locked = yield* openOverlay(open({ ...editor, close: undefined }));
-            const dialog = yield* openOverlay(open(panel('Dialog')));
+            const popover = yield* fork(open({ ...panel('Popover'), kind: 'popover' }));
+            const locked = yield* fork(open({ ...editor, close: undefined }));
+            const dialog = yield* fork(open(panel('Dialog')));
             yield* frame;
             yield* press('return');
             assert.strictEqual(yield* Fiber.join(dialog), 'Dialog');
             yield* press('return');
             assert.include(yield* frame, 'Popover');
-            const above = yield* openOverlay(open({ ...panel('Above'), kind: 'popover' }));
-            const toast = yield* openOverlay(open({ ...editor, kind: 'toast' }));
+            const above = yield* fork(open({ ...panel('Above'), kind: 'popover' }));
+            const toast = yield* fork(open({ ...editor, kind: 'toast' }));
             yield* frame;
             yield* press('return escape');
             assert.deepStrictEqual([yield* Fiber.join(above), yield* Fiber.join(toast)], ['Above', 'closed']);
@@ -90,7 +88,7 @@ describe('Overlay', () => {
             yield* press('return');
             assert.strictEqual(yield* Fiber.join(popover), 'Popover');
             assert.include(yield* frame, 'count:0');
-            yield* openOverlay(open({ ...editor, kind: 'popover' }));
+            yield* fork(open({ ...editor, kind: 'popover' }));
             yield* frame;
             yield* press('return');
             assert.include(yield* frame, 'count:1');
@@ -100,12 +98,12 @@ describe('Overlay', () => {
     it.live(
         'draws a toast above the page and beneath the dialog that waits, and leaves both clickable',
         Effect.fnUntraced(function* () {
-            const { provide, act, setup, frame, click, press } = yield* TestApp.rendered(App, {}, STAGE);
+            const { provide, fork, act, setup, frame, click, press } = yield* TestApp.rendered(App, {}, STAGE);
             const { open } = yield* provide(TuiOverlay);
-            const notice = yield* openOverlay(open({ ...panel('Notice'), kind: 'toast', placement: Aligned.make({ vertical: 'start' }) }));
+            const notice = yield* fork(open({ ...panel('Notice'), kind: 'toast', placement: Aligned.make({ vertical: 'start' }) }));
             yield* act(() => setup.mockMouse.click(1, 0));
             assert.include(yield* frame, 'count:1');
-            const dialog = yield* openOverlay(open({ ...panel('Dialog'), placement: Aligned.make({ vertical: 'start' }) }));
+            const dialog = yield* fork(open({ ...panel('Dialog'), placement: Aligned.make({ vertical: 'start' }) }));
             const coveredFrame = yield* frame;
             assert.deepStrictEqual([coveredFrame.includes('Notice'), coveredFrame.includes('Dialog')], [false, true]);
             yield* press('return');
@@ -122,14 +120,15 @@ describe('Overlay', () => {
         'closes the top overlay alone on $name, telling it why, and neither one that vetoes nor one with no way to close',
         Effect.fnUntraced(function* ({ reason, leave }) {
             const app = yield* TestApp.rendered(App, {}, STAGE);
-            const { open } = yield* app.provide(TuiOverlay);
-            const locked = yield* openOverlay(open(panel('Locked')));
+            const { provide, fork } = app;
+            const { open } = yield* provide(TuiOverlay);
+            const locked = yield* fork(open(panel('Locked')));
             yield* app.frame;
             yield* leave(app);
             assert.include(yield* app.frame, 'Locked');
             yield* Fiber.interrupt(locked);
-            const vetoing = yield* openOverlay(open({ ...panel('Vetoing'), close: () => Effect.succeedNone }));
-            const closing = yield* openOverlay(open({ ...panel('Closing'), close: Effect.succeedSome<string> }));
+            const vetoing = yield* fork(open({ ...panel('Vetoing'), close: () => Effect.succeedNone }));
+            const closing = yield* fork(open({ ...panel('Closing'), close: Effect.succeedSome<string> }));
             yield* app.frame;
             yield* leave(app);
             assert.strictEqual(yield* Fiber.join(closing), reason);
@@ -145,9 +144,9 @@ describe('Overlay', () => {
     it.live(
         'closes a popover on a click outside it, which the page takes as well, and on no press that starts or ends elsewhere',
         Effect.fnUntraced(function* () {
-            const { provide, act, setup, frame, find, type } = yield* TestApp.rendered(App, {}, STAGE);
+            const { provide, fork, act, setup, frame, find, type } = yield* TestApp.rendered(App, {}, STAGE);
             const { open } = yield* provide(TuiOverlay);
-            const answer = yield* openOverlay(open({ ...editor, kind: 'popover', close: Effect.succeedSome<string> }));
+            const answer = yield* fork(open({ ...editor, kind: 'popover', close: Effect.succeedSome<string> }));
             yield* frame;
             yield* type('draft');
             const [draft] = yield* find('draft');
@@ -165,11 +164,11 @@ describe('Overlay', () => {
     it.live(
         'shows by shape which of two dialogs takes the keys, and fits both on a terminal narrower than their titles',
         Effect.fnUntraced(function* () {
-            const { provide, rows, press } = yield* TestApp.rendered(App, {}, { width: 24, height: 20, theme: {} });
+            const { provide, fork, rows, press } = yield* TestApp.rendered(App, {}, { width: 24, height: 20, theme: {} });
             const { open } = yield* provide(TuiOverlay);
             const titled = (title: string, vertical: 'start' | 'end') => open({ ...panel(title), box: { title: `${title} the production database` }, placement: Aligned.make({ vertical }) });
-            const beneath = yield* openOverlay(titled('Drop', 'end'));
-            const top = yield* openOverlay(titled('Keep', 'start'));
+            const beneath = yield* fork(titled('Drop', 'end'));
+            const top = yield* fork(titled('Keep', 'start'));
             const heavyBorders = Effect.map(rows, (currentRows) => currentRows.filter((row) => row.includes('┏')));
             const currentRows = yield* rows;
             assert.deepStrictEqual(
@@ -202,9 +201,9 @@ describe('Overlay', () => {
     ])(
         'places a popover $name and takes its click there',
         Effect.fnUntraced(function* ({ placement, expected }) {
-            const { provide, act, setup, frame } = yield* TestApp.rendered(App, {}, STAGE);
+            const { provide, fork, act, setup, frame } = yield* TestApp.rendered(App, {}, STAGE);
             const { open } = yield* provide(TuiOverlay);
-            const answer = yield* openOverlay(open({ ...panel('Popover'), placement, kind: 'popover' }));
+            const answer = yield* fork(open({ ...panel('Popover'), placement, kind: 'popover' }));
             yield* frame;
             assert.deepStrictEqual(origins(yield* frame, 'Popover'), [expected]);
             yield* act(() => setup.mockMouse.click(expected.left + 1, expected.top));
@@ -216,9 +215,9 @@ describe('Overlay', () => {
     it.live(
         'keeps an overlay centered in what the sidebars leave free as they and the terminal change size',
         Effect.fnUntraced(function* () {
-            const { root, provide, setup, act } = yield* TestApp.rendered(App, { sidebars: [5, 3] }, STAGE);
+            const { root, provide, fork, setup, act } = yield* TestApp.rendered(App, { sidebars: [5, 3] }, STAGE);
             const { open } = yield* provide(TuiOverlay);
-            yield* openOverlay(open(panel('Panel')));
+            yield* fork(open(panel('Panel')));
             const drawnAt = (left: number) => Effect.promise(() => setup.waitForFrame((frame) => origins(frame, 'Panel')[0]?.left === left));
             yield* drawnAt(18);
             root.setProps({ sidebars: [5, 1] });
@@ -233,17 +232,17 @@ describe('Overlay', () => {
     it.live(
         'leaves focus with the opener of a popover, holds it inside a dialog, and returns it on close',
         Effect.fnUntraced(function* () {
-            const { provide, setup, press, frame } = yield* TestApp.rendered(App, { editing: true }, STAGE);
+            const { provide, fork, setup, press, frame } = yield* TestApp.rendered(App, { editing: true }, STAGE);
             const { open } = yield* provide(TuiOverlay);
             yield* frame;
             const focused = () => setup.renderer.currentFocusedRenderable;
             const opener = focused();
             assertTrue(opener !== null);
-            const popover = yield* openOverlay(open({ ...panel('Popover'), kind: 'popover' }));
+            const popover = yield* fork(open({ ...panel('Popover'), kind: 'popover' }));
             yield* frame;
             assert.strictEqual(focused(), opener);
             yield* Fiber.interrupt(popover);
-            const answer = yield* openOverlay(open(editor));
+            const answer = yield* fork(open(editor));
             yield* frame;
             const dialog = focused();
             assertTrue(dialog !== null && dialog !== opener);
@@ -260,10 +259,10 @@ describe('Overlay', () => {
     it.live(
         'closes a dialog whose opener is gone',
         Effect.fnUntraced(function* () {
-            const { root, provide, press, frame } = yield* TestApp.rendered(App, { editing: true }, STAGE);
+            const { root, provide, fork, press, frame } = yield* TestApp.rendered(App, { editing: true }, STAGE);
             const { open } = yield* provide(TuiOverlay);
             yield* frame;
-            const answer = yield* openOverlay(open(editor));
+            const answer = yield* fork(open(editor));
             yield* frame;
             root.setProps({ editing: false });
             yield* frame;
@@ -288,13 +287,13 @@ describe('Overlay', () => {
     it.live(
         'names the overlays that wait to a page that dims beneath them, without the toasts',
         Effect.fnUntraced(function* () {
-            const { provide, rows } = yield* TestApp.rendered(Waiting, {}, { ...STAGE, toasts: { limit: 2 } });
-            const waiting = Effect.map(rows, ([first]) => first);
+            const { fork, provide, rows } = yield* TestApp.rendered(Waiting, {}, { ...STAGE, toasts: { limit: 2 } });
             const { open } = yield* provide(TuiOverlay);
+            const waiting = Effect.map(rows, ([first]) => first);
             yield* provide(TuiToasts.use(({ add }) => add({ title: 'Saved' })));
             assert.strictEqual(yield* waiting, 'waiting:');
-            const popover = yield* openOverlay(open({ ...panel('Popover'), kind: 'popover' }));
-            const dialog = yield* openOverlay(open(panel('Dialog')));
+            const popover = yield* fork(open({ ...panel('Popover'), kind: 'popover' }));
+            const dialog = yield* fork(open(panel('Dialog')));
             assert.strictEqual(yield* waiting, 'waiting:popover,dialog');
             yield* Fiber.interruptAll([popover, dialog]);
             assert.strictEqual(yield* waiting, 'waiting:');
@@ -304,12 +303,12 @@ describe('Overlay', () => {
     it.live(
         'paints a dialog over a dialog on a ground of its own, toasts or not',
         Effect.fnUntraced(function* () {
-            const { provide, frame } = yield* TestApp.rendered(App, {}, STAGE);
+            const { provide, fork, frame } = yield* TestApp.rendered(App, {}, STAGE);
             const { open } = yield* provide(TuiOverlay);
             const overlayRequest = { ...panel(''), content: GroundName, props: {}, resolve: Option.none<string> };
-            yield* openOverlay(open({ ...overlayRequest, placement: Aligned.make({ vertical: 'start' }) }));
+            yield* fork(open({ ...overlayRequest, placement: Aligned.make({ vertical: 'start' }) }));
             const first = yield* frame;
-            yield* openOverlay(open({ ...overlayRequest, lane: Semaphore.makeUnsafe(1), placement: Aligned.make({ vertical: 'end' }) }));
+            yield* fork(open({ ...overlayRequest, lane: Semaphore.makeUnsafe(1), placement: Aligned.make({ vertical: 'end' }) }));
             const both = yield* frame;
             assert.deepStrictEqual(
                 [first, both].map((currentFrame) => ['overlay', 'elevated'].filter((ground) => currentFrame.includes(ground))),

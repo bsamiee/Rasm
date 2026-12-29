@@ -81,19 +81,18 @@ Effect.gen(function* () {
     const deriveTheme = cache.remove().pipe(Effect.andThen(forgetTheme), Effect.andThen(theme));
     const { recent } = yield* RecentTabs.track;
     const currentSwitcher = yield* Ref.make(Option.none<OpenSwitcher>());
-    const withKey = (key: string) => Option.filter((switcher: OpenSwitcher) => switcher.key === key);
-    const find = (key: string) => Effect.map(Ref.get(currentSwitcher), withKey(key));
-    const attach = (key: string, patch: Partial<OpenSwitcher>) =>
-        Ref.modify(currentSwitcher, (current) => {
-            const attached = current.pipe(
-                withKey(key),
-                Option.map((switcher) => ({ ...switcher, ...patch })),
-            );
-            return [attached, Option.orElse(attached, () => current)] as const;
+    const current = Ref.get(currentSwitcher);
+    const matching = (key: string) => Option.filter((switcher: OpenSwitcher) => switcher.key === key);
+    const find = (key: string) => Effect.map(current, matching(key));
+    const modify = (key: string, update: (switcher: OpenSwitcher) => Option.Option<OpenSwitcher>) =>
+        Ref.modifySome(currentSwitcher, (state) => {
+            const before = matching(key)(state);
+            return [before, Option.map(before, update)] as const;
         });
+    const attach = (key: string, patch: Partial<Pick<OpenSwitcher, 'toPanel' | 'toContentScript' | 'isRevealed'>>) => modify(key, (switcher) => Option.some({ ...switcher, ...patch }));
     const previews = yield* openPreviews((tabId) =>
         Effect.map(
-            Ref.get(currentSwitcher),
+            current,
             Option.exists(({ hostTabId }) => hostTabId === tabId),
         ),
     );
@@ -106,11 +105,7 @@ Effect.gen(function* () {
         );
 
     const end = ({ key, closing, hostTabId }: OpenSwitcher) => Effect.andThen(Deferred.succeed(closing, undefined), Effect.ignore(ExtensionError.call('release observers', () => browser.tabs.sendMessage(hostTabId, Message.ToFrames.make({ closed: key })))));
-    const close = (key: string) =>
-        Ref.modify(currentSwitcher, (current) => {
-            const closed = withKey(key)(current);
-            return [closed, Option.isSome(closed) ? Option.none() : current] as const;
-        }).pipe(Effect.tap(Option.match({ onNone: () => Effect.void, onSome: end })));
+    const close = (key: string) => Effect.tap(modify(key, Option.none), Option.match({ onNone: () => Effect.void, onSome: end }));
     const finish = (key: string) => Effect.flatMap(close(key), Option.match({ onNone: () => Effect.void, onSome: step }));
 
     // --- [OPENING]

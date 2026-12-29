@@ -1,4 +1,4 @@
-import { Array, type Config, Effect, Layer, Option, Record, Result, Schema, String } from 'effect';
+import { type Config, Effect, Layer, Option, Record, Result, Schema, String } from 'effect';
 import { Headers, HttpMethod, HttpMiddleware, HttpRouter, HttpServerRequest, Url } from 'effect/http';
 import { HttpError } from '#/errors';
 import { HostPattern } from '#/policy/host-pattern';
@@ -13,7 +13,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
     trustedOrigins: withDefault(Schema.Array(Schema.NonEmptyString), []),
     allowSameSite: withDefault(Schema.Boolean, false),
     safeMethods: withDefault(Schema.Array(Schema.Literals([...HttpMethod.all])), ['GET', 'HEAD', 'OPTIONS', 'TRACE']),
-    hosts: HostPattern.Text.pipe(Schema.Array, Schema.optionalKey),
+    hosts: HostPattern.Hosts,
 }) {
     static readonly layer = (policy: ConstructorParameters<typeof OriginPolicy>[0]): Layer.Layer<never, never, HttpRouter.HttpRouter | HttpRouter.Request<'GlobalError', HttpError>> => HttpRouter.middleware(OriginPolicy.make(policy).middleware(), { global: true });
 
@@ -25,7 +25,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
 
     readonly #allowedSites: Record<typeof Site.Type, boolean> = { 'same-origin': true, none: true, 'same-site': this.allowSameSite, 'cross-site': false };
 
-    readonly #hosts = this.hosts && Array.filterMap(this.hosts, HostPattern.parse);
+    readonly #matchesHost = this.hosts && HostPattern.compile(this.hosts);
 
     checkCrossOrigin(): Effect.Effect<void, HttpError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(readRequest, (request) => this.#admit(request, request.isUpgrade ? request.isSameOrigin : this.#safeMethods.has(request.method) || Option.match(request.site, { onSome: (site) => this.#allowedSites[site], onNone: () => request.isSameOrigin || Option.isNone(request.origin) })));
@@ -37,8 +37,12 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
 
     checkAuthority(): Effect.Effect<void, HttpError, HttpServerRequest.HttpServerRequest> {
         return HttpServerRequest.HttpServerRequest.use((request) => {
-            const target = Option.flatMap(HttpServerRequest.toURL(request), (url) => Result.getSuccess(HostPattern.locate(url)));
-            const isAdmitted = this.#hosts === undefined || this.#hosts.some((pattern) => Option.exists(target, (authority) => pattern.matches(authority)));
+            const isAdmitted =
+                this.#matchesHost === undefined ||
+                Option.exists(
+                    Option.flatMap(HttpServerRequest.toURL(request), (url) => Result.getSuccess(HostPattern.locate(url))),
+                    this.#matchesHost,
+                );
             return isAdmitted ? Effect.void : HttpError.of({ _tag: 'DisallowedAuthority', ...Record.getSomes({ authority: Headers.get(request.headers, 'host') }) }, request.originalUrl);
         });
     }
@@ -47,8 +51,8 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
         return HttpMiddleware.make((app) => this.checkAuthority().pipe(Effect.andThen(this.checkCrossOrigin()), Effect.andThen(app)));
     }
 
-    #admit({ target, origin, site }: Effect.Success<typeof readRequest>, isTrusted: boolean) {
-        return isTrusted || Option.exists(origin, (value) => this.#canonicalOrigins.has(originOf(value))) ? Effect.void : HttpError.of({ _tag: 'DisallowedOrigin', ...Record.getSomes({ origin, site }) }, target);
+    #admit({ target, origin, site, canonical }: Effect.Success<typeof readRequest>, isTrusted: boolean) {
+        return isTrusted || Option.exists(canonical, (value) => this.#canonicalOrigins.has(value)) ? Effect.void : HttpError.of({ _tag: 'DisallowedOrigin', ...Record.getSomes({ origin, site }) }, target);
     }
 }
 
@@ -61,11 +65,13 @@ const originOf = (value: string): string =>
         Option.getOrElse(() => value),
     );
 
+const readHeaders = HttpServerRequest.schemaHeaders(OriginHeaders);
 const readRequest = Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const target = Option.match(HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), { onNone: () => request.originalUrl, onSome: ({ origin }) => origin });
-    const { origin, upgrade = '', 'sec-fetch-site': site } = yield* HttpServerRequest.schemaHeaders(OriginHeaders).pipe(Effect.mapError((cause) => HttpError.of({ _tag: 'DisallowedOrigin' }, target, cause)));
-    return { method: request.method, target, origin, site, isUpgrade: String.toLowerCase(upgrade) === 'websocket', isSameOrigin: Option.exists(origin, (value) => originOf(value) === target) };
+    const { origin, upgrade = '', 'sec-fetch-site': site } = yield* readHeaders.pipe(Effect.mapError((cause) => HttpError.of({ _tag: 'DisallowedOrigin' }, target, cause)));
+    const canonical = Option.map(origin, originOf);
+    return { method: request.method, target, origin, site, canonical, isUpgrade: String.toLowerCase(upgrade) === 'websocket', isSameOrigin: Option.contains(canonical, target) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

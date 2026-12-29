@@ -2,17 +2,16 @@ import { Format } from '@rasm/intl/format';
 import { Locale } from '@rasm/intl/locale';
 import { translate } from '@rasm/intl/translate';
 import { RecordFields } from '@rasm/records/fields';
-import { RecordQuery } from '@rasm/records/query';
 import { SearchMatcher } from '@rasm/search/matcher';
 import { DragDrop } from '@rasm/web-interaction/drag/drop';
 import { DragPlacement } from '@rasm/web-interaction/drag/placement';
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
 import { FollowEnd } from '@rasm/web-interaction/scroll/follow-end';
 import { ListSelection } from '@rasm/web-interaction/selection/list';
-import { Array, DateTime, Equal, Function, Hash, HashSet, Iterable, MutableRef, Number, type Optic, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, UndefinedOr } from 'effect';
+import { Array, DateTime, Equal, Function, Hash, HashSet, MutableRef, Number, type Optic, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
 import { Command, Mount, type Query, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
-import { CollectionQuery } from '#/collections/query';
+import { CollectionQuery, type RowSchema } from '#/collections/query';
 import { QueryKey } from '#/collections/query-key';
 import { Localized } from '#/localized';
 import { Part } from '#/part';
@@ -31,7 +30,7 @@ const SearchRef = Html.ref('CollectionSearch', 'input');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Values = Record.ReadonlyRecord<string, unknown>;
+type QueryChange = CollectionQuery | ((current: CollectionQuery) => CollectionQuery);
 
 interface Row<Item> {
     readonly id: string;
@@ -46,7 +45,7 @@ interface Row<Item> {
 interface Collection<Item, Msg, R = never> {
     readonly label: string;
     readonly query: CollectionQuery;
-    readonly fields: RecordFields<Values>;
+    readonly fields: RecordFields;
     readonly title: string;
     readonly lists: readonly { readonly id: string; readonly title: string | null; readonly count: number; readonly chunks: readonly { readonly id: string; readonly rows: Array.NonEmptyReadonlyArray<Row<Item>> }[] }[];
     readonly rows: readonly Row<Item>[];
@@ -57,7 +56,7 @@ interface Collection<Item, Msg, R = never> {
     readonly row: View.Part<(typeof rowTags)[number], [id: string]>;
     readonly expandButton: View.Part<'button', [id: string]>;
     readonly rowTrigger: View.Part<(typeof triggerTags)[number], [id: string]>;
-    readonly queryTrigger: View.Part<(typeof triggerTags)[number], [query: CollectionQuery]>;
+    readonly queryTrigger: View.Part<(typeof triggerTags)[number], [query: QueryChange]>;
     readonly queryMount: View.Part<(typeof triggerTags)[number], [changes: Mount.Issued<CollectionQuery, never, HTMLElement, never>]>;
     readonly controls: (id: string) => View.Input<Msg>;
     readonly item: (id: string) => View.Input<Msg, R>;
@@ -96,7 +95,7 @@ interface CollectionOptions<Item, Name extends string, Msg, R, E> extends Part {
     readonly layout?: { readonly labelList?: (id: string, locale: Intl.Locale) => string; readonly draw: (h: Localized<Msg>, collection: Collection<Item, Msg, NoInfer<R>>) => View.Input<Msg, NoInfer<R>> };
     readonly anchor?: 'end';
     readonly search?: string;
-    readonly filters?: (h: Localized<Msg>, options: { readonly schema: { readonly fields: Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>> }; readonly fields: RecordFields<Values>; readonly query: CollectionQuery }) => View.Input<Msg, R>;
+    readonly filters?: (h: Localized<Msg>, options: { readonly schema: RowSchema; readonly fields: RecordFields; readonly query: CollectionQuery }) => View.Input<Msg, R>;
     readonly more?: Query.More<E>;
     readonly onEnd?: Msg;
     readonly actions?: (h: Localized<Msg>, selection: CollectionSelection<Item>) => View.Input<Msg, R>;
@@ -116,7 +115,9 @@ interface CollectionOptions<Item, Name extends string, Msg, R, E> extends Part {
 
 interface Entry<Item> extends Pick<Row<Item>, 'id' | 'item' | 'list' | 'depth'> {
     readonly index: number;
+    readonly disabled: boolean | string;
     readonly isBranch: boolean;
+    readonly values: Record.ReadonlyRecord<string, unknown>;
 }
 
 interface Source<Item> {
@@ -124,23 +125,28 @@ interface Source<Item> {
     readonly total: number | null | undefined;
 }
 
-const Refused = Schema.Array(Schema.Struct({ place: DragPlacement.Place, refusal: DragPlacement.Refusal }));
-
 const Drag = Schema.Struct({ step: Schema.Literals(['lifted', 'moved', 'refused', 'dropped', 'cancelled']), ids: Schema.Array(Schema.String), list: Schema.String, position: Schema.Int, count: Schema.Int, refusal: Schema.UndefinedOr(DragPlacement.Refusal), origin: Schema.UndefinedOr(DragPlacement.Place) });
 
-const State = Schema.Struct({ query: CollectionQuery, selection: ListSelection, isAllMatching: Schema.Boolean, current: Schema.NullOr(Schema.String), focus: Schema.Struct({ id: Schema.UndefinedOr(Schema.String), request: Schema.Int }), drag: Schema.UndefinedOr(Drag), refused: Refused, followsEnd: Schema.Boolean });
+const State = Schema.Struct({
+    query: CollectionQuery,
+    selection: ListSelection,
+    isAllMatching: Schema.Boolean,
+    current: Schema.NullOr(Schema.String),
+    focus: Schema.Struct({ id: Schema.UndefinedOr(Schema.String), request: Schema.Int }),
+    drag: Schema.UndefinedOr(Drag),
+    refused: DragPlacement.Board.fields.refused,
+    followsEnd: Schema.Boolean,
+});
 
 const Message = UiSchema.TaggedEnum({
-    Queried: { query: CollectionQuery },
+    ...QueryKey.fields,
     ClearedFilters: {},
-    Reconciled: { previous: Schema.Array(Schema.String) },
-    Moved: { id: Schema.String, shift: Schema.Boolean, keepSelection: Schema.Boolean },
+    Reconciled: { previous: Schema.Array(Schema.String), current: Schema.UndefinedOr(Schema.String) },
+    Moved: Struct.omit(RovingFocus.Event.cases.Moved.fields, ['_tag']),
     Pressed: { id: Schema.String, shift: Schema.Boolean, ctrl: Schema.Boolean, meta: Schema.Boolean, pointerType: Schema.String },
-    Picked: { id: Schema.String },
+    ...Struct.Record(['Picked', 'RequestedFocus', 'ChangedCurrent'], { id: Schema.String }),
     Selected: { event: ListSelection.Event },
     SelectedResults: { isAllMatching: Schema.Boolean },
-    RequestedFocus: { id: Schema.String },
-    ChangedCurrent: { id: Schema.String },
     ChangedEndVisibility: { isVisible: Schema.Boolean },
     Dragged: { event: DragDrop.Event },
     MovedSelection: { index: Schema.Int },
@@ -257,7 +263,9 @@ const toDateTime = (value: unknown): Option.Option<DateTime.DateTime> =>
 
 const toPresent = (value: unknown): Option.Option<unknown> => Option.filter(Option.isOption(value) ? value : Option.fromNullishOr(value), (text) => text !== '');
 
-const calendarUnits: Record.ReadonlyRecord<'day' | 'week' | 'month' | 'quarter' | 'year', { readonly start: (dateTime: DateTime.DateTime) => DateTime.DateTime; readonly title: (start: DateTime.DateTime, format: Format) => string }> = {
+type Interval = NonNullable<NonNullable<CollectionQuery['group']>['by']>;
+
+const calendarUnits: Record.ReadonlyRecord<Exclude<Interval, number>, { readonly start: (dateTime: DateTime.DateTime) => DateTime.DateTime; readonly title: (start: DateTime.DateTime, format: Format) => string }> = {
     day: { start: DateTime.startOf('day'), title: (start, format) => format.date(start, { dateStyle: 'full' }) },
     week: { start: DateTime.startOf('week'), title: (start, format) => format.dateRange(start, DateTime.add(start, { days: 6 }), { dateStyle: 'medium' }) },
     month: { start: DateTime.startOf('month'), title: (start, format) => format.date(start, { month: 'long', year: 'numeric' }) },
@@ -265,24 +273,26 @@ const calendarUnits: Record.ReadonlyRecord<'day' | 'week' | 'month' | 'quarter' 
     year: { start: DateTime.startOf('year'), title: (start, format) => format.date(start, { year: 'numeric' }) },
 };
 
-const toBucket = (value: unknown, by: NonNullable<NonNullable<CollectionQuery['group']>['by']>, format: Format): Option.Option<{ readonly value: string; readonly title: string }> => {
-    const span = Predicate.isNumber(by) ? undefined : calendarUnits[by];
-    const dateBucket = Option.map(Option.all([toDateTime(value), Option.fromUndefinedOr(span)]), ([dateTime, { start, title }]) => ({ value: DateTime.formatIso(start(dateTime)), title: title(start(dateTime), format) }));
-    const numberBucket = Option.map(Option.all([Option.liftPredicate(value, Predicate.isNumber), Option.liftPredicate(by, Predicate.isNumber)]), ([amount, size]) => {
-        const low = Math.floor(amount / size) * size;
-        return { value: `${low}`, title: format.numberRange(low, low + size) };
-    });
-    return Option.orElse(dateBucket, () => numberBucket);
-};
+const toBucket = (value: unknown, by: Interval, format: Format) =>
+    Predicate.isNumber(by)
+        ? Option.map(Option.liftPredicate(value, Predicate.isNumber), (amount) => {
+              const low = Math.floor(amount / by) * by;
+              return { value: `${low}`, title: format.numberRange(low, low + by) };
+          })
+        : Option.map(toDateTime(value), (date) => {
+              const { start, title } = calendarUnits[by];
+              const first = start(date);
+              return { value: DateTime.formatIso(first), title: title(first, format) };
+          });
 
 const getCollator = Function.memoize((locale: Intl.Locale) => new Intl.Collator(locale, { numeric: true, sensitivity: 'base' }));
 
-const searchable: ReadonlySet<string> = new Set(['Choice', 'Choices', 'Instant', 'Number', 'Text']);
+const searchable = ({ control }: RecordFields[string]) => 'options' in control || control._tag === 'Instant' || control._tag === 'Number' || (control._tag === 'Text' && !control.secret);
 
 const orderAbsentLast = <A>(order: Order.Order<A>, descending: boolean): Order.Order<Option.Option<A>> => Order.flip(Option.makeOrder(descending ? order : Order.flip(order)));
 
 const Collection = {
-    of: <const F extends Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>, Item = Schema.Struct.Type<F>>(
+    of: <const F extends RowSchema['fields'], Item = Schema.Struct.Type<F>>(
         schema: { readonly fields: F },
         {
             key,
@@ -307,39 +317,32 @@ const Collection = {
         const startsChunk = ({ id }: { readonly id: string }): boolean => Hash.string(id) % averageRowsPerChunk === 0;
         const chunkRows = (rows: readonly Row<Item>[]) => Array.match(rows, { onEmpty: () => [], onNonEmpty: (present) => Array.groupWith(present, (row) => !startsChunk(row)).map((chunk) => ({ id: startsChunk(chunk[0]) ? `row:${chunk[0].id}` : `list:${chunk[0].list}`, rows: chunk })) });
         const isTree = children !== undefined;
-        const record = RecordQuery<Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>>(schema);
-        const readRequest = Schema.decodeUnknownSync(Schema.toCodecJson(record));
+        const record = CollectionQuery.records(schema);
         const formats: Record.ReadonlyRecord<string, FieldTexts<unknown> | undefined> = fieldOptions;
-        const fields: RecordFields<Values> = RecordFields<Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>>(schema, fieldOptions);
+        const fields: RecordFields = RecordFields<RowSchema['fields']>(schema, fieldOptions);
         const encoders = Record.map(fields, ({ text }) => Schema.encodeUnknownOption(text));
         const optionsByField = Record.map(fields, ({ control }) => ('options' in control ? new Map(control.options.map((option, rank) => [option.value, { title: option.title, rank }] as const)) : undefined));
-        const readDisabled = (item: Item) => disabled?.(item) ?? false;
-        const readValue = (item: Item, name: string): unknown => {
-            const row: unknown = toRecord?.(item) ?? item;
-            return Predicate.hasProperty(row, name) ? row[name] : undefined;
+        const readValues = (item: Item): Entry<Item>['values'] => {
+            const values: unknown = toRecord?.(item) ?? item;
+            return Predicate.isReadonlyObject(values) ? values : {};
         };
-        const encodeText = (item: Item, name: string) => Option.flatMap(toPresent(readValue(item, name)), (value) => encoders[name]?.(value) ?? Option.none());
-        const readKey = (item: Item): string => (Predicate.isFunction(key) ? key(item) : Option.getOrElse(Option.filter(encodeText(item, key), Predicate.isString), () => ''));
-        const formatField = (item: Item, name: string, messages: ReturnType<typeof texts>): string => {
+        const encodeText = (values: Entry<Item>['values'], name: string) => Option.flatMap(toPresent(values[name]), (value) => encoders[name]?.(value) ?? Option.none());
+        const readKey = (item: Item, values = readValues(item)): string => (Predicate.isFunction(key) ? key(item) : Option.getOrElse(Option.filter(encodeText(values, key), Predicate.isString), () => ''));
+        const formatField = ({ values }: Entry<Item>, name: string, messages: ReturnType<typeof texts>): string => {
             const format = Format.of(messages.locale);
             const options = optionsByField[name];
             const hasTitles = (options?.size ?? 0) > 0;
-            const formatPresent = (value: unknown): string => {
-                const text = Array.ensure(Option.getOrElse(encodeText(item, name), () => '')).filter(Predicate.isString);
-                const plain = hasTitles || text.length > 1 ? format.list(text.map((each) => options?.get(each)?.title ?? each)) : (text[0] ?? '');
-                const formattedDate = Option.match(toDateTime(value), { onNone: () => (Predicate.isBoolean(value) ? messages[value ? 'yes' : 'no'] : plain), onSome: (date) => format.date(date, { dateStyle: 'medium' }) });
-                return Predicate.isNumber(value) && !hasTitles ? format.number(value) : formattedDate;
+            const plain = (value: unknown) => {
+                const text = Array.ensure(encoders[name]?.(value).pipe(Option.getOrUndefined) ?? '').filter(Predicate.isString);
+                return hasTitles || text.length > 1 ? format.list(text.map((each) => options?.get(each)?.title ?? each)) : (text[0] ?? '');
             };
-            return Option.match(toPresent(readValue(item, name)), { onNone: () => '', onSome: (value) => formats[name]?.format?.(Predicate.isNotNullish(value) ? value : '', format) ?? formatPresent(value) });
+            const present = (value: unknown) => (Predicate.isNumber(value) && !hasTitles ? format.number(value) : Option.match(toDateTime(value), { onNone: () => (Predicate.isBoolean(value) ? messages[value ? 'yes' : 'no'] : plain(value)), onSome: (date) => format.date(date, { dateStyle: 'medium' }) }));
+            return Option.match(toPresent(values[name]), { onNone: () => '', onSome: (value) => formats[name]?.format?.(Predicate.isNotNullish(value) ? value : '', format) ?? present(value) });
         };
         const names = Record.keys(fields);
         const titleField = title ?? names.find((name) => fields[name]?.control._tag === 'Text' && name !== key) ?? names[0] ?? '';
         const getSearch = Function.memoize((messages: ReturnType<typeof texts>) =>
-            new SearchMatcher({ locales: messages.locale }).rank<Item, string>({
-                fields: Record.fromEntries(
-                    names.filter((name) => Array.fromNullishOr(fields[name]?.control).some((control) => searchable.has(control._tag) && !('secret' in control && control.secret))).map((name) => [name, { value: (item: Item) => formatField(item, name, messages), weight: name === titleField ? 2 : 1 }] as const),
-                ),
-            }),
+            new SearchMatcher({ locales: messages.locale }).rank<Entry<Item>, string>({ fields: Record.map(Record.filter(fields, searchable), (_, name) => ({ value: (entry: Entry<Item>) => formatField(entry, name, messages), weight: name === titleField ? 2 : 1 })) }),
         );
 
         // --- [ARRANGING]
@@ -348,80 +351,76 @@ const Collection = {
 
         const flatten = (items: readonly Item[], list = '', depth = 0): readonly Entry<Item>[] =>
             items.flatMap((item, index) => {
-                const id = readKey(item);
+                const values = readValues(item);
+                const id = readKey(item, values);
                 const nested = readChildren(item);
-                return [{ id, item, list, depth, index, isBranch: Option.isSome(nested) }, ...flatten(Option.getOrElse(nested, Array.empty<Item>), id, depth + 1)];
+                return [{ id, item, values, list, depth, index, disabled: disabled?.(item) ?? false, isBranch: Option.isSome(nested) }, ...Option.match(nested, { onNone: () => [], onSome: (rows) => flatten(rows, id, depth + 1) })];
             });
 
-        const rankValues = (entries: readonly Entry<Item>[], name: string, messages: ReturnType<typeof texts>): ((entry: Entry<Item>) => Option.Option<number>) => {
+        const indexItems = Function.memoize((items: readonly Item[]) => {
+            const entriesById = new Map(flatten(items).map((entry) => [entry.id, entry] as const));
+            const entries = entriesById.values().toArray();
+            const still = HashSet.fromIterable(entries.filter((entry) => entry.disabled !== false).map(({ id }) => id));
+            const listAncestors = (id: string): readonly string[] => Array.unfold(entriesById.get(id), (entry) => (entry === undefined ? Option.none() : Option.some([entry.id, entry.depth === 0 ? undefined : entriesById.get(entry.list)] as const)));
+            return { entriesById, entries, still, listAncestors };
+        });
+
+        const orderBy = (term: NonNullable<ReturnType<typeof record.decode>['order']>[number], locale: Intl.Locale) => {
+            const descending = !Predicate.isString(term);
+            const name = descending ? term.descending : term;
             const options = fields[name]?.control._tag === 'Choice' ? optionsByField[name] : undefined;
-            const rankByValue = () => {
-                const collator = getCollator(messages.locale);
-                const present = entries.flatMap(({ id, item }) => Option.toArray(toPresent(readValue(item, name))).map((value) => ({ id, value })));
-                const byValue = Order.mapInput(record.order([name]), ({ value }: (typeof present)[number]) => ({ [name]: value }));
-                const byText = Order.make<(typeof present)[number]>((self, that) => (Predicate.isString(self.value) && Predicate.isString(that.value) ? Number.sign(collator.compare(self.value, that.value)) : byValue(self, that)));
-                const groups = Iterable.groupWith(Array.sort(present, byText), (one, other) => byText(one, other) === 0);
-                const ranks = new Map(Iterator.from(groups).flatMap((group, rank) => group.map(({ id }) => [id, rank] as const)));
-                return ({ id }: Entry<Item>) => Option.fromUndefinedOr(ranks.get(id));
-            };
+            const order = <A>(compare: Order.Order<A>, project: (entry: Entry<Item>) => Option.Option<A>) => Order.mapInput(orderAbsentLast(compare, descending), Function.memoize(project));
+            const byValue = record.order([name]);
+            const collator = getCollator(locale);
             return options === undefined || options.size === 0
-                ? rankByValue()
-                : ({ item }) =>
-                      encodeText(item, name).pipe(
+                ? order(
+                      Order.make<{ readonly value: unknown; readonly values: Entry<Item>['values'] }>((a, b) => (Predicate.isString(a.value) && Predicate.isString(b.value) ? Number.sign(collator.compare(a.value, b.value)) : byValue(a.values, b.values))),
+                      ({ values }) => Option.map(toPresent(values[name]), (value) => ({ values, value })),
+                  )
+                : order(Order.Number, ({ values }) =>
+                      encodeText(values, name).pipe(
                           Option.filter(Predicate.isString),
                           Option.flatMap((value) => Option.fromUndefinedOr(options.get(value)?.rank)),
-                      );
+                      ),
+                  );
         };
 
         const arrange = ({ items, total }: Source<Item>, requestedQuery: CollectionQuery, messages: ReturnType<typeof texts>) => {
             const isServed = total !== undefined;
             const query = requestedQuery.reconcile(schema);
             const format = Format.of(messages.locale);
-            const entriesById = new Map(flatten(items).map((entry) => [entry.id, entry] as const));
-            const entries = entriesById.values().toArray();
-            const { where, text } = readRequest(query.request);
-            const passes = record.matches(where);
+            const { entriesById, entries, still, listAncestors } = indexItems(items);
+            const { where, text, order = [], limit, offset = 0 } = record.decode(query.request);
             const isFiltered = where !== undefined || text !== undefined;
-            const searchMatches =
-                isServed || text === undefined
-                    ? undefined
-                    : getSearch(messages)(
-                          entries.map(({ item }) => item),
-                          text,
-                      );
-            const matchesById = searchMatches && new Map(searchMatches.map(({ item, ranges }, rank) => [readKey(item), { rank, ranges }] as const));
-            const matchingEntries = isServed ? entries : entries.filter(({ id, item }) => matchesById?.has(id) !== false && passes(Record.map(fields, (_, name) => readValue(item, name))));
-            const listAncestors = (id: string): readonly string[] => Array.unfold(entriesById.get(id), (entry) => (entry === undefined ? Option.none() : Option.some([entry.id, entriesById.get(entry.list)] as const)));
-            const visibleIds = new Set(matchingEntries.flatMap(({ id, depth }) => (depth === 0 ? [id] : listAncestors(id))));
-            const groupField = query.group?.field;
-            const terms = groupField === undefined ? query.sort : [query.sort.find(({ field }) => field === groupField) ?? { field: groupField, descending: false }, ...query.sort.filter(({ field }) => field !== groupField)];
-            const orders = isServed ? [] : terms.map(({ field, descending }) => Order.mapInput(orderAbsentLast(Order.Number, descending), rankValues(entries, field, messages)));
-            const bySearchRank = Order.mapInput(Order.Number, ({ id, index }: Entry<Item>) => (query.sort.length === 0 ? matchesById?.get(id)?.rank : undefined) ?? index);
-            const siblings = Map.groupBy(
-                Array.sort(
-                    entries.filter(({ id }) => visibleIds.has(id)),
-                    Order.combineAll([...orders, bySearchRank]),
-                ),
-                ({ list }) => list,
-            );
+            const matches = isServed || text === undefined ? undefined : new Map(getSearch(messages)(entries, text).map(({ item, ranges }, rank) => [item.id, { rank, ranges }] as const));
+            const passes = isServed || where === undefined ? undefined : record.matches(where);
+            const matching = matches === undefined && passes === undefined ? entries : entries.filter(({ id, values }) => matches?.has(id) !== false && passes?.(values) !== false);
+            const ancestors = isTree && matching !== entries ? new Set(matching.flatMap(({ id }) => listAncestors(id))) : undefined;
+            const visible = ancestors === undefined ? matching : entries.filter(({ id }) => ancestors.has(id));
+            const bySearch = matches !== undefined && query.sort.length === 0 ? [Order.mapInput(Order.Number, ({ id, index }: Entry<Item>) => matches.get(id)?.rank ?? index)] : [];
+            const orders = isServed ? [] : [...order.map((term) => orderBy(term, messages.locale)), ...bySearch];
+            const siblings = Map.groupBy(orders.length === 0 ? visible : Array.sort(visible, Order.combineAll(orders)), ({ list }) => list);
             const roots = siblings.get('') ?? [];
-            const pageEntries = query.page === null || isServed ? roots : roots.slice((query.page.number - 1) * query.page.size, query.page.number * query.page.size);
+            const pageEntries = limit === undefined || isServed ? roots : roots.slice(offset, offset + limit);
             const listRows = (level: readonly Entry<Item>[], list: string): readonly Row<Item>[] =>
                 level.flatMap(({ id, item, depth, isBranch }, index) => {
                     const isCollapsed = isBranch && !isFiltered && query.isCollapsed(id);
-                    return [{ id, item, list, depth, position: index + 1, count: level.length, expanded: isBranch ? !isCollapsed : null }, ...(isCollapsed ? [] : listRows(siblings.get(id) ?? [], id))];
+                    return [{ id, item, list, depth, position: index + 1, count: level.length, expanded: isBranch ? !isCollapsed : null }, ...(isBranch && !isCollapsed ? listRows(siblings.get(id) ?? [], id) : [])];
                 });
-            const readGroup = ({ item }: Entry<Item>): { readonly value: string; readonly title: string } => {
-                const { field = '', by } = query.group ?? {};
-                const bucket = Option.flatMap(Option.all([toPresent(readValue(item, field)), Option.fromUndefinedOr(by)]), ([value, interval]) => toBucket(value, interval, format));
-                const plain = Option.map(Option.filter(encodeText(item, field), Predicate.isString), (value) => ({ value, title: formatField(item, field, messages) }));
-                return Option.getOrElse(
-                    Option.orElse(bucket, () => Option.filter(plain, ({ value }) => value !== '')),
-                    () => ({ value: '', title: messages.none }),
+            const readGroup = (entry: Entry<Item>, { field, by }: NonNullable<CollectionQuery['group']>) =>
+                (by === undefined ? Option.none() : Option.flatMap(toPresent(entry.values[field]), (value) => toBucket(value, by, format))).pipe(
+                    Option.orElse(() =>
+                        encodeText(entry.values, field).pipe(
+                            Option.filter(Predicate.isString),
+                            Option.filter((value) => value !== ''),
+                            Option.map((value) => ({ value, title: formatField(entry, field, messages) })),
+                        ),
+                    ),
+                    Option.getOrElse(() => ({ value: '', title: messages.none })),
                 );
-            };
-            const control = groupField === undefined ? undefined : fields[groupField]?.control;
-            const groupedEntries = query.group === null ? [] : pageEntries.map((entry) => ({ entry, group: readGroup(entry) }));
+            const grouping = query.group;
+            const control = grouping === null ? undefined : fields[grouping.field]?.control;
+            const groupedEntries = grouping === null ? [] : pageEntries.map((entry) => ({ entry, group: readGroup(entry, grouping) }));
             const entriesByGroup = Map.groupBy(groupedEntries, ({ group }) => group.value);
             const titles = new Map([...(control?._tag === 'Choice' ? control.options : []), ...groupedEntries.map(({ group }) => group)].map((group) => [group.value, group.title] as const));
             const groups = query.group === null ? [{ id: '', label: null, level: pageEntries }] : [...titles].map(([id, label]) => ({ id, label, level: (entriesByGroup.get(id) ?? []).map(({ entry }) => entry) }));
@@ -437,71 +436,104 @@ const Collection = {
                 query,
                 lists,
                 rows,
+                ids: rows.map(({ id }) => id),
+                selectable: rows.filter(({ id }) => !HashSet.has(still, id)).map(({ id }) => id),
+                still,
                 rowsById: new Map(rows.map((row) => [row.id, row] as const)),
                 entriesById,
                 idsByList,
-                total: isServed ? total : matchingEntries.length,
+                total: isServed ? total : matching.length,
                 isFiltered,
-                listAncestors,
-                findPage: (id: string) => {
-                    const root = listAncestors(id).at(-1);
-                    return query.page === null || isServed
-                        ? null
-                        : Math.floor(
-                              Number.max(
-                                  0,
-                                  roots.findIndex((entry) => entry.id === root),
-                              ) / query.page.size,
-                          ) + 1;
+                reveal: (id: string) => {
+                    const path = listAncestors(id);
+                    const expanded = path.slice(1).reduce((next, parent) => next.toggleCollapsed(parent, false), query);
+                    const root = path.at(-1);
+                    const { page } = query;
+                    return page === null || isServed
+                        ? expanded
+                        : expanded.with({
+                              page: {
+                                  ...page,
+                                  number:
+                                      Math.floor(
+                                          Number.max(
+                                              0,
+                                              roots.findIndex((entry) => entry.id === root),
+                                          ) / page.size,
+                                      ) + 1,
+                              },
+                          });
                 },
-                findRanges: (id: string, name: string) => matchesById?.get(id)?.ranges(name) ?? [],
+                findRanges: (id: string, name: string) => matches?.get(id)?.ranges(name) ?? [],
             };
         };
-        const getCache = Function.memoize((_items: readonly Item[]) => MutableRef.make<{ readonly inputs: readonly unknown[]; readonly arrangement: ReturnType<typeof arrange> } | undefined>(undefined));
+        const getCache = Function.memoize((_items: readonly Item[]) => MutableRef.make<{ readonly inputs: readonly [Source<Item>['total'], CollectionQuery, ReturnType<typeof texts>]; readonly arrangement: ReturnType<typeof arrange> } | undefined>(undefined));
         const arrangeCached = (source: Source<Item>, query: CollectionQuery, messages: ReturnType<typeof texts>) => {
             const cache = getCache(source.items);
-            const inputs = [source.total, query, messages];
+            const inputs = [source.total, query, messages] as const;
             const previous = MutableRef.get(cache);
-            const arrangement = previous?.inputs.every((value, index) => Equal.equals(value, inputs[index])) === true ? previous.arrangement : arrange(source, query, messages);
+            const arrangement = previous !== undefined && Equal.equals(previous.inputs, inputs) ? previous.arrangement : arrange(source, query, messages);
             MutableRef.set(cache, { inputs, arrangement });
             return arrangement;
         };
 
-        const readBoard = (
-            { entriesById, idsByList, query }: ReturnType<typeof arrange>,
-            {
-                accept,
-                capacity,
-                dragType,
-                hasOwnLists,
-                refused,
-                selected,
-            }: { readonly accept?: readonly string[] | undefined; readonly hasOwnLists: boolean; readonly capacity?: number | Record.ReadonlyRecord<string, number> | undefined; readonly dragType?: string | undefined; readonly refused?: typeof Refused.Type; readonly selected: HashSet.HashSet<string> },
-        ): typeof DragPlacement.Board.Type => {
+        const Props = Schema.Struct({
+            label: Schema.String,
+            items: Schema.declare((value): value is readonly Item[] => Array.isArray(value)).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'items come from the parent'), encode: SchemaGetter.succeed(null) })),
+            total: Schema.UndefinedOr(Schema.NullOr(Schema.Int)),
+            ...Struct.Record(['hasItemAction', 'hasLinks', 'isMovable', 'hasOwnLists', 'isSelectable'], Schema.Boolean),
+            capacity: Schema.UndefinedOr(Schema.Union([Schema.Int, Schema.Record(Schema.String, Schema.Int)])),
+            dragType: Schema.UndefinedOr(Schema.String),
+            accept: Schema.UndefinedOr(Schema.Array(Schema.String)),
+            canDrop: Schema.declare((value): value is CanDrop<Item> => Predicate.isFunction(value)).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'rules come from the parent'), encode: SchemaGetter.succeed(null) }), Schema.UndefinedOr),
+            query: Schema.UndefinedOr(CollectionQuery),
+            selected: Schema.UndefinedOr(Schema.HashSet(Schema.String)),
+            current: Schema.UndefinedOr(Schema.String),
+        });
+
+        const rulesFor = Function.memoize(DragPlacement.of);
+        const readBoard = ({ entriesById, idsByList, query, still }: ReturnType<typeof arrange>, { accept, capacity, dragType, hasOwnLists, selected }: typeof Props.Type, { refused, selection }: typeof State.Type): typeof DragPlacement.Board.Type => {
             const lists = query.group === null ? idsByList : Record.remove(idsByList, '');
             const limit = (id: string) => (Predicate.isNumber(capacity) ? capacity : capacity?.[id]);
             const shared = { operations: ['move'] as const, ...(accept !== undefined && { accept: [...accept, dragType ?? ''] }), ...(hasOwnLists && { accept: [] }) };
             return {
                 lists,
-                selected,
-                still: HashSet.fromIterable(
-                    entriesById
-                        .values()
-                        .filter(({ item }) => readDisabled(item) !== false)
-                        .map(({ id }) => id),
-                ),
+                selected: selected ?? selection.selected,
+                still,
                 zones: children === undefined ? Record.map(lists, (_, id) => ({ ...shared, capacity: limit(id) })) : { '': { ...shared, indent: treeIndent } },
                 closed: HashSet.fromIterable(Record.keys(lists).filter((id) => id !== '' && query.isCollapsed(id))),
                 ...(dragType !== undefined && { types: Record.fromEntries(Array.fromIterable(entriesById.keys()).map((id) => [id, dragType] as const)) }),
-                ...(refused !== undefined && { refused }),
+                refused,
             };
         };
+
+        const moveSelection = (board: typeof DragPlacement.Board.Type, ids: readonly string[]) =>
+            Array.findFirst(ids, (id) => board.selected !== undefined && HashSet.has(board.selected, id)).pipe(
+                Option.flatMap((id) => rulesFor(board).payload(id)),
+                Option.map((payload) => {
+                    const list = payload.from ?? '';
+                    const siblings = board.lists[list] ?? [];
+                    const moving = new Set(payload.ids);
+                    const remaining = siblings.filter((id) => !moving.has(id));
+                    return {
+                        payload,
+                        list,
+                        remaining,
+                        index: Number.max(
+                            0,
+                            siblings.findIndex((id) => moving.has(id)),
+                        ),
+                        count: remaining.length + 1,
+                    };
+                }),
+            );
 
         const moveItems = (items: readonly Item[], { idsByList, entriesById }: ReturnType<typeof arrange>, { ids, list, before }: Pick<CollectionMove<Item>, 'ids' | 'list' | 'before'>): readonly Item[] => {
             const movedIds = new Set(ids);
             const movedItems = ids.flatMap((id) => Array.fromNullishOr(entriesById.get(id)).map(({ item }) => item));
             const insert = (level: readonly Item[]): readonly Item[] => {
-                const last = level.findLastIndex((item) => idsByList[list]?.includes(readKey(item)));
+                const siblings = new Set(idsByList[list]);
+                const last = before === null ? level.findLastIndex((item) => siblings.has(readKey(item))) : -1;
                 const index = before === null ? last + 1 : level.findIndex((item) => readKey(item) === before);
                 return level.toSpliced(index === -1 || (before === null && last === -1) ? level.length : index, 0, ...movedItems);
             };
@@ -526,7 +558,7 @@ const Collection = {
         // --- [COMPONENT]
 
         const Events = UiSchema.TaggedEnum({
-            Queried: { query: CollectionQuery },
+            ...QueryKey.fields,
             Selected: { selection: Schema.declare((value): value is CollectionSelection<Item> => Predicate.hasProperty(value, 'ids')) },
             Opened: { item: Schema.declare((value): value is Item => value !== undefined) },
             ChangedCurrent: { id: Schema.String },
@@ -534,102 +566,100 @@ const Collection = {
             Moved: { move: Schema.declare((value): value is CollectionMove<Item> => Predicate.hasProperty(value, 'before')) },
         });
 
-        const Rows = Html.component({
-            name: 'Collection',
-            props: Schema.Struct({
-                label: Schema.String,
-                items: Schema.declare((value): value is readonly Item[] => Array.isArray(value)).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'items come from the parent'), encode: SchemaGetter.succeed(null) })),
-                total: Schema.UndefinedOr(Schema.NullOr(Schema.Int)),
-                hasItemAction: Schema.Boolean,
-                hasLinks: Schema.Boolean,
-                isMovable: Schema.Boolean,
-                hasOwnLists: Schema.Boolean,
-                capacity: Schema.UndefinedOr(Schema.Union([Schema.Int, Schema.Record(Schema.String, Schema.Int)])),
-                dragType: Schema.UndefinedOr(Schema.String),
-                accept: Schema.UndefinedOr(Schema.Array(Schema.String)),
-                canDrop: Schema.declare((value): value is CanDrop<Item> => Predicate.isFunction(value)).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'rules come from the parent'), encode: SchemaGetter.succeed(null) }), Schema.UndefinedOr),
-                isSelectable: Schema.Boolean,
-                query: Schema.UndefinedOr(CollectionQuery),
-                selected: Schema.UndefinedOr(Schema.HashSet(Schema.String)),
-                current: Schema.UndefinedOr(Schema.String),
-            }),
-            model: State,
-            message: Message,
-            events: Events,
-            shares: { key: QueryKey, value: ({ model, props }) => props.query ?? model.query, schema: CollectionQuery, receives: ['Queried'] },
-            reads: Localized.reads,
-        }).make({
+        const Rows = Html.component({ name: 'Collection', props: Props, model: State, message: Message, events: Events, shares: { key: QueryKey, value: ({ model, props }) => props.query ?? model.query, schema: CollectionQuery, receives: ['Queried'] }, reads: Localized.reads }).make({
             init: ({ props: { query = CollectionQuery.empty, current } }) => ({ query, selection: ListSelection.empty, isAllMatching: false, current: current ?? null, focus: { id: undefined, request: 0 }, drag: undefined, refused: [], followsEnd: true }),
             onPropsChange: (props, previous) => {
-                const currentChange = props.current !== undefined && props.current !== previous.current ? Message.ChangedCurrent({ id: props.current }) : undefined;
-                return currentChange ?? (props.items === previous.items ? undefined : Message.Reconciled({ previous: flatten(previous.items).map(({ id }) => id) }));
+                const current = props.current === previous.current ? undefined : props.current;
+                return props.items === previous.items ? UndefinedOr.map(current, (id) => Message.ChangedCurrent({ id })) : Message.Reconciled({ previous: indexItems(previous.items).entriesById.keys().toArray(), current });
             },
             update: ($, message) => {
                 const { props, model } = $;
-                const query = props.query ?? model.query;
-                const arrangement = arrangeCached(props, query, texts($.reads.locale));
-                const isDisabledId = (id: string) => Option.exists(Option.fromUndefinedOr(arrangement.entriesById.get(id)), ({ item }) => readDisabled(item) !== false);
+                const arrangement = arrangeCached(props, props.query ?? model.query, texts($.reads.locale));
+                const { query, ids } = arrangement;
+                const isDisabledId = (id: string) => HashSet.has(arrangement.still, id);
                 const selection = props.selected === undefined ? model.selection : ListSelection.make({ ...model.selection, selected: props.selected });
-                const ids = arrangement.rows.map(({ id }) => id);
                 const select = (event: typeof ListSelection.Event.Type, changes: Partial<typeof State.Type> = {}) => {
                     const next = selection.transition(event, { ids, behavior: 'toggle', isLocked: isDisabledId, exists: (id) => arrangement.entriesById.has(id) || props.total !== undefined });
                     const isAllMatching = changes.isAllMatching ?? model.isAllMatching;
                     const isUnchanged = Equal.equals(next.selected, selection.selected) && isAllMatching === model.isAllMatching;
                     return $.evolve({ ...changes, selection: next }).emit(...(isUnchanged ? [] : [Events.Selected({ selection: readSelection(arrangement, next.selected, isAllMatching) })]));
                 };
-                const changeQuery = (next: CollectionQuery, changes: Partial<typeof State.Type> = {}) => {
-                    const isSame = Equal.equals(next.request, query.request);
-                    return $.evolve({ ...changes, query: next, ...(model.isAllMatching && !isSame && { isAllMatching: false, selection: ListSelection.empty }) }).emit(...(Equal.equals(next, query) ? [] : [Events.Queried({ query: next })]));
-                };
-                const showRow = (id: string, changes: Partial<typeof State.Type> = {}) => {
-                    const expandedQuery = arrangement
-                        .listAncestors(id)
-                        .slice(1)
-                        .reduce((expanded, parent) => expanded.toggleCollapsed(parent, false), query);
-                    const number = arrangement.findPage(id);
-                    return changeQuery(query.page === null || number === null ? expandedQuery : expandedQuery.with({ page: { ...query.page, number } }), { current: id, ...changes });
+                const changeQuery = (next: CollectionQuery, changes: Partial<typeof State.Type> = {}, previous?: readonly string[]) => {
+                    const clear = model.isAllMatching && !Equal.equals(next.request, query.request);
+                    const state = { ...changes, query: next, ...(clear && { isAllMatching: false, selection: ListSelection.empty }) };
+                    const update = previous === undefined || clear ? $.evolve(state) : select(ListSelection.Event.Reconciled({ previous }), state);
+                    return update.emit(...(Equal.equals(next, query) ? [] : [Events.Queried({ query: next })]));
                 };
                 const requestFocus = (id: string) => ({ current: id, focus: { id, request: model.focus.request + 1 } });
-                const board = readBoard(arrangement, { ...props, refused: model.refused, selected: selection.selected });
-                const findDestination = (place: typeof DragPlacement.Place.Type): Option.Option<Pick<CollectionMove<Item>, 'list' | 'before'>> =>
-                    DragPlacement.Place.match(place, { Between: ({ list, before }) => Option.some({ list, before }), On: ({ id }) => Option.some({ list: id, before: null }).pipe(Option.filter(({ list }) => !arrangement.entriesById.has(list))), At: () => Option.none() });
-                const describeDrag = (step: (typeof Drag.Type)['step'], payload: typeof DragPlacement.Payload.Type, place: Option.Option<typeof DragPlacement.Place.Type>, refusal?: typeof DragPlacement.Refusal.Type): typeof Drag.Type => {
-                    const target = Option.filter(place, DragPlacement.Place.guards.Between);
-                    const { position, count } = Option.getOrElse(
-                        Option.flatMap(target, (between) => DragPlacement.position(board.lists, { payload, place: between, operation: 'move' })),
-                        () => ({ position: 0, count: 0 }),
-                    );
-                    return { step, ids: payload.ids, list: Option.match(Option.flatMap(place, findDestination), { onNone: () => payload.from ?? '', onSome: ({ list }) => list }), position, count, refusal, origin: model.drag?.origin };
-                };
-                const checkDrop = (payload: typeof DragPlacement.Payload.Type, list: string): Option.Option<boolean | string> => {
-                    const items = payload.ids.flatMap((id) => Array.fromNullishOr(arrangement.entriesById.get(id))).map(({ item }) => item);
-                    return Array.findFirst(
-                        items.map((item) => props.canDrop?.(item, { list }) ?? true),
-                        (answer) => answer !== true,
-                    );
-                };
-                const drop = (payload: typeof DragPlacement.Payload.Type, place: typeof DragPlacement.Place.Type) => {
-                    const rules = DragPlacement.of(board);
-                    const isUnchanged = Option.exists(
-                        Option.orElse(Option.fromUndefinedOr(model.drag?.origin), () => Option.flatMap(Array.head(payload.ids), (id) => rules.origin(payload, id))),
-                        Equal.equals(place),
-                    );
-                    const destination = Option.filter(findDestination(place), ({ list }) => !isUnchanged && Option.isNone(checkDrop(payload, list)) && Option.isNone(rules.refusal(payload, place)));
-                    return Option.match(destination, {
-                        onNone: () => $.evolve({ drag: undefined, refused: [] }),
-                        onSome: ({ list, before }) =>
-                            $.evolve({ drag: props.hasOwnLists || Record.has(board.lists, list) ? { ...describeDrag('dropped', payload, Option.some(place)), origin: undefined } : undefined, refused: [] }).emit(
-                                Events.Moved({ move: { ids: payload.ids, from: payload.from, list, before, items: Record.has(board.lists, list) ? moveItems(props.items, arrangement, { ids: payload.ids, list, before }) : props.items } }),
+                const move = (action: { readonly event: typeof DragDrop.Event.Type } | { readonly index: number }) => {
+                    const board = readBoard(arrangement, props, model);
+                    const originOf = (payload: typeof DragPlacement.Payload.Type) => Option.flatMap(Array.head(payload.ids), (id) => rulesFor(board).origin(payload, id));
+                    const findDestination = (place: typeof DragPlacement.Place.Type): Option.Option<Pick<CollectionMove<Item>, 'list' | 'before'>> =>
+                        DragPlacement.Place.match(place, { Between: ({ list, before }) => Option.some({ list, before }), On: ({ id }) => Option.some({ list: id, before: null }).pipe(Option.filter(({ list }) => !arrangement.entriesById.has(list))), At: () => Option.none() });
+                    const describeDrag = (step: (typeof Drag.Type)['step'], payload: typeof DragPlacement.Payload.Type, place: Option.Option<typeof DragPlacement.Place.Type>, refusal?: typeof DragPlacement.Refusal.Type): typeof Drag.Type => {
+                        const positionAt = Option.flatMap(place, (target) => DragPlacement.position(board.lists, { payload, place: target, operation: 'move' }));
+                        const { position, count } = Option.getOrElse(positionAt, () => ({ position: 0, count: 0 }));
+                        return { step, ids: payload.ids, list: Option.match(Option.flatMap(place, findDestination), { onNone: () => payload.from ?? '', onSome: ({ list }) => list }), position, count, refusal, origin: model.drag?.origin };
+                    };
+                    const findRefusal = (payload: typeof DragPlacement.Payload.Type, list: string) =>
+                        Array.findFirst(payload.ids, (id) =>
+                            Option.fromUndefinedOr(arrangement.entriesById.get(id)).pipe(
+                                Option.map(({ item }) => props.canDrop?.(item, { list }) ?? true),
+                                Option.filter((answer) => answer !== true),
+                                Option.map((answer) => DragPlacement.Refusal.cases.Refused.make({ reason: Predicate.isString(answer) ? answer : '' })),
                             ),
-                    });
+                        );
+                    const drop = (payload: typeof DragPlacement.Payload.Type, place: typeof DragPlacement.Place.Type) => {
+                        const isUnchanged = Option.exists(
+                            Option.orElse(Option.fromUndefinedOr(model.drag?.origin), () => originOf(payload)),
+                            (origin) => DragPlacement.isSame(origin, place),
+                        );
+                        const destination = Option.filter(findDestination(place), ({ list }) => !isUnchanged && Option.isNone(findRefusal(payload, list)) && Option.isNone(rulesFor(board).refusal(payload, place)));
+                        return Option.match(destination, {
+                            onNone: () => $.evolve({ drag: undefined, refused: [] }),
+                            onSome: ({ list, before }) =>
+                                $.evolve({ drag: props.hasOwnLists || Record.has(board.lists, list) ? { ...describeDrag('dropped', payload, Option.some(place)), origin: undefined } : undefined, refused: [] }).emit(
+                                    Events.Moved({ move: { ids: payload.ids, from: payload.from, list, before, items: Record.has(board.lists, list) ? moveItems(props.items, arrangement, { ids: payload.ids, list, before }) : props.items } }),
+                                ),
+                        });
+                    };
+                    const refuse = (payload: typeof DragPlacement.Payload.Type) =>
+                        props.canDrop === undefined
+                            ? []
+                            : Map.groupBy(rulesFor(board).places(payload).flat().filter(DragPlacement.Place.guards.Between), ({ list }) => list)
+                                  .entries()
+                                  .flatMap(([list, places]) => Option.match(findRefusal(payload, list), { onNone: () => [], onSome: (refusal) => places.map((place) => ({ place, refusal })) }))
+                                  .toArray();
+                    return 'event' in action
+                        ? DragDrop.Event.match(action.event, {
+                              Lifted: ({ payload }) => {
+                                  const origin = props.hasOwnLists ? Option.none() : originOf(payload);
+                                  return $.evolve({ refused: refuse(payload), drag: { ...describeDrag('lifted', payload, origin), origin: Option.getOrUndefined(origin) } });
+                              },
+                              Targeted: ({ payload, place, refusal }) => {
+                                  const drawnList = Option.filter(place, DragPlacement.Place.guards.On).pipe(
+                                      Option.filter(({ id }) => props.hasOwnLists && !arrangement.entriesById.has(id)),
+                                      Option.map(({ id }) => id),
+                                  );
+                                  const isDescribed = Option.isSome(drawnList) || Option.exists(place, DragPlacement.Place.guards.Between);
+                                  const next = Option.match(
+                                      Option.orElse(refusal, () => Option.flatMap(drawnList, (list) => findRefusal(payload, list))),
+                                      { onNone: () => (isDescribed ? describeDrag('moved', payload, place) : model.drag), onSome: (reason) => describeDrag('refused', payload, place, reason) },
+                                  );
+                                  const lifted = Option.filter(Option.fromUndefinedOr(model.drag), ({ step }) => step === 'lifted' && Option.isNone(refusal));
+                                  const isAtOrigin = Option.exists(lifted, ({ list, position }) => next?.list === list && next.position === position);
+                                  const isFirstPlace = Option.isSome(drawnList) && Option.exists(lifted, ({ origin }) => origin === undefined);
+                                  const changed = isFirstPlace ? { ...describeDrag('lifted', payload, place), origin: Option.getOrUndefined(place) } : next;
+                                  return isAtOrigin ? $.model : $.evolve({ drag: changed });
+                              },
+                              Rested: ({ place }) => (DragPlacement.Place.guards.Between(place) && query.isCollapsed(place.list) ? changeQuery(query.toggleCollapsed(place.list, false)) : $.model),
+                              Dropped: ({ payload, place }) => drop(payload, place),
+                              Received: () => $.evolve({ drag: undefined, refused: [] }),
+                              Exited: () => $.evolve({ drag: undefined, refused: [] }),
+                              Cancelled: () => $.evolve({ drag: model.drag && { ...model.drag, step: 'cancelled', origin: undefined }, refused: [] }),
+                          })
+                        : Option.match(moveSelection(board, ids), { onNone: () => $.model, onSome: ({ list, payload, remaining }) => drop(payload, DragPlacement.Place.cases.Between.make({ list, before: remaining[action.index] ?? null })) });
                 };
-                const findRefusal = (payload: typeof DragPlacement.Payload.Type, list: string) => Option.map(checkDrop(payload, list), (answer) => DragPlacement.Refusal.cases.Refused.make({ reason: Predicate.isString(answer) ? answer : '' }));
-                const refuse = (payload: typeof DragPlacement.Payload.Type): typeof Refused.Type =>
-                    DragPlacement.of(board)
-                        .places(payload)
-                        .flat()
-                        .filter(DragPlacement.Place.guards.Between)
-                        .flatMap((place) => Option.toArray(Option.map(findRefusal(payload, place.list), (refusal) => ({ place, refusal }))));
                 const reportCurrent = (id: string) => (id === model.current ? [] : [Events.ChangedCurrent({ id })]);
                 const activate = (id: string) =>
                     Option.match(
@@ -644,7 +674,7 @@ const Collection = {
                         const [first] = hasFocusableRows ? arrangeCached(props, cleared, texts($.reads.locale)).rows : [];
                         return first === undefined ? changeQuery(cleared).run(Command.asNoop(HtmlCommand.Focus.make({ ref: SearchRef }))) : changeQuery(cleared, requestFocus(first.id)).emit(...reportCurrent(first.id));
                     },
-                    Reconciled: ({ previous }) => select(ListSelection.Event.Reconciled({ previous })),
+                    Reconciled: ({ previous, current }) => (current === undefined ? select(ListSelection.Event.Reconciled({ previous })) : changeQuery(arrangement.reveal(current), { current }, previous)),
                     Moved: ({ id, shift, keepSelection }) => (props.isSelectable ? select(ListSelection.ofMove({ id, shift, keepSelection }, { behavior: 'toggle' }), { current: id }) : $.evolve({ current: id })).emit(...reportCurrent(id)),
                     Pressed: ({ id, ...press }) => {
                         const isMarking = press.shift || press.ctrl || press.meta || (press.pointerType === 'touch' && !HashSet.isEmpty(selection.selected));
@@ -656,51 +686,10 @@ const Collection = {
                         const focusId = isAllMatching ? undefined : (ids.find((id) => id === model.current) ?? ids[0]);
                         return select(ListSelection.Event.Replaced({ ids: [] }), { isAllMatching, ...(focusId !== undefined && requestFocus(focusId)) });
                     },
-                    ChangedCurrent: ({ id }) => showRow(id),
-                    RequestedFocus: ({ id }) => showRow(id, requestFocus(id)).emit(...reportCurrent(id)),
-                    Dragged: ({ event }) =>
-                        DragDrop.Event.match(event, {
-                            Lifted: ({ payload }) => {
-                                const origin = props.hasOwnLists ? Option.none() : Option.flatMap(Array.head(payload.ids), (id) => DragPlacement.of(board).origin(payload, id));
-                                return $.evolve({ refused: refuse(payload), drag: { ...describeDrag('lifted', payload, origin), origin: Option.getOrUndefined(origin) } });
-                            },
-                            Targeted: ({ payload, place, refusal }) => {
-                                const drawnList = Option.filter(place, DragPlacement.Place.guards.On).pipe(
-                                    Option.filter(({ id }) => props.hasOwnLists && !arrangement.entriesById.has(id)),
-                                    Option.map(({ id }) => id),
-                                );
-                                const isDescribed = Option.isSome(drawnList) || Option.exists(place, DragPlacement.Place.guards.Between);
-                                const next = Option.match(
-                                    Option.orElse(refusal, () => Option.flatMap(drawnList, (list) => findRefusal(payload, list))),
-                                    { onNone: () => (isDescribed ? describeDrag('moved', payload, place) : model.drag), onSome: (reason) => describeDrag('refused', payload, place, reason) },
-                                );
-                                const lifted = Option.filter(Option.fromUndefinedOr(model.drag), ({ step }) => step === 'lifted' && Option.isNone(refusal));
-                                const isAtOrigin = Option.exists(lifted, ({ list, position }) => next?.list === list && next.position === position);
-                                const isFirstPlace = Option.isSome(drawnList) && Option.exists(lifted, ({ origin }) => origin === undefined);
-                                const changed = isFirstPlace ? { ...describeDrag('lifted', payload, place), origin: Option.getOrUndefined(place) } : next;
-                                return isAtOrigin ? $.model : $.evolve({ drag: changed });
-                            },
-                            Rested: ({ place }) => (DragPlacement.Place.guards.Between(place) && query.isCollapsed(place.list) ? changeQuery(query.toggleCollapsed(place.list, false)) : $.model),
-                            Dropped: ({ payload, place }) => drop(payload, place),
-                            Received: () => $.evolve({ drag: undefined, refused: [] }),
-                            Exited: () => $.evolve({ drag: undefined, refused: [] }),
-                            Cancelled: () => $.evolve({ drag: model.drag && { ...model.drag, step: 'cancelled', origin: undefined }, refused: [] }),
-                        }),
-                    MovedSelection: ({ index }) =>
-                        Option.match(
-                            Option.flatMap(
-                                Array.findFirst(ids, (id) => HashSet.has(selection.selected, id)),
-                                (id) => DragPlacement.of(board).payload(id),
-                            ),
-                            {
-                                onNone: () => $.model,
-                                onSome: (payload) => {
-                                    const list = payload.from ?? '';
-                                    const siblings = (board.lists[list] ?? []).filter((id) => !payload.ids.includes(id));
-                                    return drop(payload, DragPlacement.Place.cases.Between.make({ list, before: siblings[index] ?? null }));
-                                },
-                            },
-                        ),
+                    ChangedCurrent: ({ id }) => changeQuery(arrangement.reveal(id), { current: id }),
+                    RequestedFocus: ({ id }) => changeQuery(arrangement.reveal(id), requestFocus(id)).emit(...reportCurrent(id)),
+                    Dragged: move,
+                    MovedSelection: move,
                     FollowChanged: ({ followsEnd }) => $.evolve({ followsEnd }),
                     ChangedEndVisibility: ({ isVisible }) => $.emit(...(isVisible ? [Events.Ended()] : [])),
                 });
@@ -708,19 +697,19 @@ const Collection = {
             parts: (p, model) => {
                 const { props } = p;
                 const messages = texts(p.reads.locale);
-                const query = props.query ?? model.query;
-                const arrangement = arrangeCached(props, query, messages);
+                const arrangement = arrangeCached(props, props.query ?? model.query, messages);
+                const { query, rowsById } = arrangement;
                 const selected = props.selected ?? model.selection.selected;
                 const isSelected = (id: string) => model.isAllMatching !== HashSet.has(selected, id);
-                const { rowsById } = arrangement;
                 const isPressable = props.isSelectable || props.hasItemAction;
                 const isInteractive = isPressable || isTree;
                 const isRightToLeft = Locale.directionOf(messages.locale) === 'rtl';
-                const getLabel = (id: string) => UndefinedOr.match(arrangement.entriesById.get(id), { onUndefined: () => arrangement.lists.find((list) => list.id === id)?.title ?? '', onDefined: ({ item }) => formatField(item, titleField, messages) });
+                const entryTitle = Function.memoize((entry: Entry<Item>) => formatField(entry, titleField, messages));
+                const getLabel = (id: string) => UndefinedOr.match(arrangement.entriesById.get(id), { onUndefined: () => arrangement.lists.find((list) => list.id === id)?.title ?? '', onDefined: (entry) => entryTitle(entry) });
                 const readBranchKey = (id: string) => (event: Html.KeyPayload) => {
                     const row = rowsById.get(id);
                     const { inward, outward } = isRightToLeft ? { inward: 'ArrowLeft', outward: 'ArrowRight' } : { inward: 'ArrowRight', outward: 'ArrowLeft' };
-                    const child = arrangement.rows.find(({ list }) => list === id)?.id;
+                    const child = arrangement.idsByList[id]?.[0];
                     const expand = row?.expanded === false ? Message.Queried({ query: query.toggleCollapsed(id, false) }) : undefined;
                     const enter = row?.expanded === true && child !== undefined ? Message.RequestedFocus({ id: child }) : undefined;
                     const collapse = row?.expanded === true ? Message.Queried({ query: query.toggleCollapsed(id, true) }) : undefined;
@@ -728,18 +717,8 @@ const Collection = {
                     return Record.get({ [inward]: expand ?? enter, [outward]: collapse ?? leave }, event.key).pipe(Option.getOrUndefined);
                 };
                 const canReorder = props.isMovable && !props.hasOwnLists && !arrangement.isFiltered && query.sort.length === 0;
-                const movable = canReorder
-                    ? Array.findFirst(arrangement.rows, ({ id }) => isSelected(id)).pipe(
-                          Option.flatMap(({ id }) => DragPlacement.of(readBoard(arrangement, { ...props, selected })).payload(id)),
-                          Option.map(({ from, ids }) => {
-                              const list = arrangement.idsByList[from ?? ''] ?? [];
-                              const moving = new Set(ids);
-                              const first = list.findIndex((id) => moving.has(id));
-                              return { index: Math.max(0, first), count: list.filter((id) => !moving.has(id)).length + 1 };
-                          }),
-                          Option.getOrUndefined,
-                      )
-                    : undefined;
+                const board = props.isMovable ? readBoard(arrangement, props, model) : undefined;
+                const movable = canReorder && board !== undefined ? Option.getOrUndefined(moveSelection(board, arrangement.ids)) : undefined;
                 return {
                     label: props.label,
                     messages,
@@ -753,19 +732,16 @@ const Collection = {
                     isFiltered: arrangement.isFiltered,
                     total: arrangement.total,
                     selection: readSelection(arrangement, selected, model.isAllMatching),
-                    hidden: arrangement.entriesById
-                        .values()
-                        .filter(({ id }) => isSelected(id) && !rowsById.has(id))
-                        .toArray().length,
-                    formatField: (id: string, name: string) => UndefinedOr.match(arrangement.entriesById.get(id), { onUndefined: () => [], onDefined: ({ item }) => SearchMatcher.segments(formatField(item, name, messages), arrangement.findRanges(id, name)) }),
+                    hidden: arrangement.entriesById.keys().reduce((count, id) => (isSelected(id) && !rowsById.has(id) ? count + 1 : count), 0),
+                    formatField: (id: string, name: string) => UndefinedOr.match(arrangement.entriesById.get(id), { onUndefined: () => [], onDefined: (entry) => SearchMatcher.segments(name === titleField ? entryTitle(entry) : formatField(entry, name, messages), arrangement.findRanges(id, name)) }),
                     getItem: (id: string) => arrangement.entriesById.get(id)?.item,
                     getLabel,
-                    ids: arrangement.rows.filter(({ item }) => readDisabled(item) === false).map(({ id }) => id),
+                    ids: arrangement.selectable,
                     movable,
                     drag: model.drag,
                     container: p.part('div', (b) => {
                         const element = b.attr('data-interactive', isPressable ? '' : undefined).style({ '--indent': `${treeIndent}px` });
-                        return props.isMovable ? element.onMount(DragDrop({ ...readBoard(arrangement, { ...props, refused: model.refused, selected }), disabled: !canReorder && !props.hasOwnLists }).pipe(Mount.map((event) => Message.Dragged({ event })))) : element;
+                        return board === undefined ? element : element.onMount(DragDrop({ ...board, disabled: !canReorder && !props.hasOwnLists }).pipe(Mount.map((event) => Message.Dragged({ event }))));
                     }),
                     dragHandle: p.part('button', (b, id: string) => b.attrs({ type: 'button', 'aria-label': messages.move({ label: getLabel(id) }), [DragDrop.handle]: '', [RovingFocus.widget]: 'inner' })),
                     moveTrigger: p.part('button', (b, index: number) => b.on('click', Message.MovedSelection({ index }))),
@@ -774,7 +750,7 @@ const Collection = {
                         b
                             .attrs({ [DragDrop.zone]: props.isMovable && !props.hasOwnLists && query.group === null ? '' : undefined, 'aria-label': props.label })
                             .onMount(
-                                RovingFocus({ current: model.current ?? undefined, typeahead: true, order: axis && { groups: [arrangement.rows.map(({ id }) => id)], axis }, focus: model.focus.id === undefined ? undefined : { ...model.focus, id: model.focus.id } }).pipe(
+                                RovingFocus({ current: model.current ?? undefined, typeahead: true, order: axis && { groups: [arrangement.ids], axis }, focus: model.focus.id === undefined ? undefined : { ...model.focus, id: model.focus.id } }).pipe(
                                     Mount.map((event) => RovingFocus.Event.match(event, { Moved: Message.Moved, Picked: Message.Picked, Toggled: ({ id, shift }) => Message.Selected({ event: ListSelection.ofPress(id, { shift }, { behavior: 'toggle' }) }), RequestedScroll: ({ id }) => Message.RequestedFocus({ id }) })),
                                 ),
                             )
@@ -787,7 +763,7 @@ const Collection = {
                     chunk: p.part(containerTags, (b, rows: Array.NonEmptyReadonlyArray<Row<Item>>) => b.attrs({ role: 'presentation', 'aria-label': undefined }).style({ '--row-count': `${rows.length}`, '--first-row': `${rows[0].position}` })),
                     row: p.part(rowTags, (b, id: string) => {
                         const row = rowsById.get(id);
-                        const isDisabled = UndefinedOr.map(row, ({ item }) => readDisabled(item)) ?? false;
+                        const isDisabled = arrangement.entriesById.get(id)?.disabled ?? false;
                         const element = b
                             .attrs({
                                 'aria-label': isInteractive ? getLabel(id) : undefined,
@@ -819,7 +795,7 @@ const Collection = {
                     }),
                     allMatchingButton: p.part('button', (b, isAllMatching: boolean) => b.on('click', Message.SelectedResults({ isAllMatching }))),
                     rowTrigger: p.part(triggerTags, (b, id: string) => b.on('click', Message.RequestedFocus({ id }))),
-                    queryTrigger: p.part(triggerTags, (b, next: CollectionQuery) => b.on('click', Message.Queried({ query: next }))),
+                    queryTrigger: p.part(triggerTags, (b, next: QueryChange) => b.on('click', () => Message.Queried({ query: Predicate.isFunction(next) ? next(query) : next }))),
                     queryMount: p.part(triggerTags, (b, changes: Mount.Issued<CollectionQuery, never, HTMLElement, never>) => b.onMount(Mount.map(changes, (next) => Message.Queried({ query: next })))),
                     clearFiltersButton: p.part('button', (b) => b.on('click', Message.ClearedFilters())),
                     search: p.part('input', (b) =>

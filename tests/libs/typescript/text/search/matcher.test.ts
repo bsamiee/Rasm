@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { SearchMatcher } from '@rasm/search/matcher';
-import { Arbitrary, Array, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Function, Option, Order, Record, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,26 +10,9 @@ const Words = Schema.Array(Word);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const LETTERS = [
-    ['ß', 'ss', 'SS', 'ẞ'],
-    ['ø', 'o', 'Ø', 'ó'],
-    ['Ł', 'l'],
-    ['đ', 'D'],
-    ['æ', 'ae', 'Æ'],
-    ['œ', 'OE'],
-    ['ς', 'σ', 'Σ'],
-    ['ם', 'מ'],
-    ['نن', 'نَن', 'نـن'],
-    ['ي', 'ی', 'ى'],
-    ['ك', 'ک'],
-    ['ه', 'ة', 'ہ', 'ۀ'],
-    ['ا', 'ٱ', 'أ', 'آ'],
-    ['カ', 'か', 'ヵ'],
-    ['٤', '۴', '4'],
-    ['nn', 'n\u200Cn', 'n\u00ADn'],
-] as const;
-
-const rankNames = SearchMatcher.default.rank({ fields: { name: { value: (name: string) => name } } });
+const nameField = { value: Function.identity<string> };
+const rankAliases = SearchMatcher.default.rank({ fields: { names: { value: ({ names }: { readonly names: readonly string[] }) => names } } });
+const rankNames = SearchMatcher.default.rank({ fields: { name: nameField } });
 const rankTabs = SearchMatcher.default.rank({
     fields: { title: { value: ({ title }: (typeof tabs)[number]) => title, weight: 3 }, host: { aliases: ['site'], value: ({ host }) => host, weight: 2 }, tags: { value: ({ tags }) => tags } },
     grammar: { scopes: { pinned: { tokens: ['/p'], matches: ({ pinned }) => pinned } }, flags: { muted: { key: 'is', values: ['muted', 'silent'], matches: ({ muted }) => muted } } },
@@ -66,7 +49,6 @@ it.each([
     { query: '[USD]+(100)?', ids: ['regex'] },
     { query: 'beta alpha', ids: ['multi'] },
 ])('ranks $ids for $query, each item once however many of its names match', ({ query, ids }) => {
-    const rank = SearchMatcher.default.rank({ fields: { names: { value: ({ names }: { readonly names: readonly string[] }) => names } } });
     const items = [
         { id: 'ligature', names: ['ﬁle manager', 'file tools'] },
         { id: 'arabic', names: ['كِتَابٌ صفحه ۴۲'] },
@@ -74,7 +56,7 @@ it.each([
         { id: 'multi', names: ['alpha beta gamma delta'] },
     ];
     assert.deepStrictEqual(
-        rank(items, query).map(({ item }) => item),
+        rankAliases(items, query).map(Struct.get('item')),
         items.filter(({ id }) => ids.includes(id)),
     );
 });
@@ -86,33 +68,43 @@ it.each([
     { query: 'sd', names: ['Save draft', 'Undo', 'SD card'], ranked: ['SD card', 'Save draft'], rule: 'initials after every word match' },
     { query: 'sdraft', names: ['Save draft'], ranked: [], rule: 'nothing for initials joined with a word' },
 ])('ranks $names for $query as $ranked, $rule', ({ query, names, ranked }) => {
-    assert.deepStrictEqual(
-        rankNames(names, query).map(({ item }) => item),
-        ranked,
-    );
+    assert.deepStrictEqual(rankNames(names, query).map(Struct.get('item')), ranked);
 });
 
-it.prop(
-    'refuses any text repeated any number of times with an answer',
-    { unit: Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals(['e', 'x', 'ß', 'ک', '7', '-', ' ', '"', '\u0301', 'eexxaacctt'])), { minLength: 1, maxLength: 3 }), Array.join('')), times: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 })) },
-    ({ unit, times }) => {
-        const query = unit.repeat(times);
-        const sentence = 'Returns the element whose reference the reader selected, or every element between the references where the event started and ended';
-        assert.isAtMost(rankNames([sentence, 'exact'], query).length, 2);
-        assert.deepStrictEqual(rankNames([query], query).length, 1);
-    },
-);
+it.prop('refuses any text repeated any number of times with an answer', { unit: Schema.NonEmptyArray(Schema.Literals(['e', 'x', 'ß', 'ک', '7', '-', ' ', '"', '\u0301', 'eexxaacctt'])).check(Schema.isMaxLength(3)), times: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 })) }, ({ unit, times }) => {
+    const query = unit.join('').repeat(times);
+    const sentence = 'Returns the element whose reference the reader selected, or every element between the references where the event started and ended';
+    assert.isAtMost(rankNames([sentence, 'exact'], query).length, 2);
+    assert.deepStrictEqual(rankNames([query], query).length, 1);
+});
 
 it.prop(
     'finds a name by letters that stand for its own, marked from end to end',
     {
-        letters: Arbitrary.array(
-            Arbitrary.flatMap(Arbitrary.schema(Schema.Literals(LETTERS.map((_, index) => index))), (index) => {
-                const form = Arbitrary.schema(Schema.Literals(LETTERS[index] ?? ['a']));
-                return Arbitrary.map(Arbitrary.all([form, form]), ([itemForm, queryForm]) => ({ itemForm, queryForm }));
-            }),
-            { minLength: 1, maxLength: 6 },
-        ),
+        letters: Schema.NonEmptyArray(
+            Schema.Union(
+                (
+                    [
+                        ['ß', 'ss', 'SS', 'ẞ'],
+                        ['ø', 'o', 'Ø', 'ó'],
+                        ['Ł', 'l'],
+                        ['đ', 'D'],
+                        ['æ', 'ae', 'Æ'],
+                        ['œ', 'OE'],
+                        ['ς', 'σ', 'Σ'],
+                        ['ם', 'מ'],
+                        ['نن', 'نَن', 'نـن'],
+                        ['ي', 'ی', 'ى'],
+                        ['ك', 'ک'],
+                        ['ه', 'ة', 'ہ', 'ۀ'],
+                        ['ا', 'ٱ', 'أ', 'آ'],
+                        ['カ', 'か', 'ヵ'],
+                        ['٤', '۴', '4'],
+                        ['nn', 'n\u200Cn', 'n\u00ADn'],
+                    ] as const
+                ).map((forms) => Schema.Struct(Struct.Record(['itemForm', 'queryForm'], Schema.Literals(forms)))),
+            ),
+        ).check(Schema.isMaxLength(6)),
     },
     ({ letters }) => {
         const name = letters.map(Struct.get('itemForm')).join('');
@@ -133,12 +125,9 @@ it.each([
     { sensitivity: 'variant' as const, foldedText: 'E\u0301Ł 12 fi 3', expected: ['el'] },
 ])('writes and ranks text by the differences $sensitivity tells apart, digits and ligatures always alike', ({ sensitivity, foldedText, expected }) => {
     const matcher = new SearchMatcher({ sensitivity });
-    const rank = matcher.rank({ fields: { name: { value: (name: string) => name } } });
+    const rank = matcher.rank({ fields: { name: nameField } });
     assert.strictEqual(matcher.fold('ÉŁ ۱۲ ﬁ ３'), foldedText);
-    assert.sameMembers(
-        rank(['ÉŁ', 'el'], 'el').map(({ item }) => item),
-        expected,
-    );
+    assert.sameMembers(rank(['ÉŁ', 'el'], 'el').map(Struct.get('item')), expected);
 });
 
 it.each([
@@ -157,11 +146,8 @@ it.each([
     { locales: 'en', expected: ['Øst', 'Ångstrøm'] },
     { locales: 'da', expected: ['Ångstrøm'] },
 ])('keeps ø a letter of its own where $locales does', ({ locales, expected }) => {
-    const rank = new SearchMatcher({ locales }).rank({ fields: { name: { value: (name: string) => name } } });
-    assert.deepStrictEqual(
-        [...rank(['Øst'], 'ost'), ...rank(['Ångstrøm'], 'angstrøm')].map(({ item }) => item),
-        expected,
-    );
+    const rank = new SearchMatcher({ locales }).rank({ fields: { name: nameField } });
+    assert.deepStrictEqual([...rank(['Øst'], 'ost'), ...rank(['Ångstrøm'], 'angstrøm')].map(Struct.get('item')), expected);
 });
 
 it.each([
@@ -169,11 +155,8 @@ it.each([
     { field: { bound: 'start' as const }, expected: ['Port settings', 'portable', 'carPort', 'Poort desk'] },
     { field: { bound: 'word' as const }, expected: ['Port settings', 'carPort', 'Poort desk'] },
 ])('finds $expected for port in a field of $field', ({ field, expected }) => {
-    const rank = SearchMatcher.default.rank({ fields: { name: { value: (name: string) => name, ...field } } });
-    assert.deepStrictEqual(
-        rank(['Export', 'Port settings', 'Poort desk', 'portable', 'carPort', 'Desk'], 'port').map(({ item }) => item),
-        expected,
-    );
+    const rank = SearchMatcher.default.rank({ fields: { name: { ...nameField, ...field } } });
+    assert.deepStrictEqual(rank(['Export', 'Port settings', 'Poort desk', 'portable', 'carPort', 'Desk'], 'port').map(Struct.get('item')), expected);
 });
 
 it.each([
@@ -182,11 +165,8 @@ it.each([
     { rule: 'words of 8 letters and more', matcher: new SearchMatcher({ typos: { minimum: 8 } }), field: {}, expected: [] },
     { rule: 'words of 6 letters at most', matcher: new SearchMatcher({ typos: { maximum: 6 } }), field: {}, expected: [] },
 ])('takes a misspelling in $rule: $expected', ({ matcher, field, expected }) => {
-    const rank = matcher.rank({ fields: { name: { value: (name: string) => name, ...field } } });
-    assert.deepStrictEqual(
-        rank(['Publish'], 'pubilsh').map(({ item }) => item),
-        expected,
-    );
+    const rank = matcher.rank({ fields: { name: { ...nameField, ...field } } });
+    assert.deepStrictEqual(rank(['Publish'], 'pubilsh').map(Struct.get('item')), expected);
     assert.lengthOf(rank(['Publish'], 'lish'), 1);
 });
 
@@ -199,14 +179,11 @@ it.each([
     { query: 'dp', names: ["Don't panic"] },
     { query: '北大', names: ['北京大学'] },
 ])('finds $names by the initials $query, in the parts of a name of code too', ({ query, names }) => {
-    assert.sameMembers(
-        rankNames([...names, 'Zzz'], query).map(({ item }) => item),
-        names,
-    );
+    assert.sameMembers(rankNames([...names, 'Zzz'], query).map(Struct.get('item')), names);
 });
 
 it('reads no initials of a field that opts out', () => {
-    const rank = SearchMatcher.default.rank({ fields: { path: { value: (path: string) => path, initials: false } } });
+    const rank = SearchMatcher.default.rank({ fields: { path: { ...nameField, initials: false } } });
     assert.deepStrictEqual(rank(['/save/draft'], 'sd'), []);
 });
 
@@ -255,9 +232,8 @@ it.each([
 
 it.each(['', '   ', '--'])('returns every item in its given order for the blank query %j', (query) => {
     const items = [{ names: ['Zeta'] }, { names: [] }, { names: ['Alpha'] }];
-    const rank = SearchMatcher.default.rank({ fields: { names: { value: ({ names }: { readonly names: readonly string[] }) => names } } });
     assert.deepStrictEqual(
-        rank(items, query).map(({ item, ranges }) => [item, ranges('names')]),
+        rankAliases(items, query).map(({ item, ranges }) => [item, ranges('names')]),
         items.map((item) => [item, []]),
     );
 });
@@ -357,10 +333,10 @@ it.each([
 });
 
 it('keeps names whose words stand in the order asked, phrases among them, where order carries meaning', () => {
-    const rank = SearchMatcher.default.rank({ fields: { name: { value: (name: string) => name } }, grammar: {}, ordered: true });
+    const rank = SearchMatcher.default.rank({ fields: { name: nameField }, grammar: {}, ordered: true });
     const names = ['Curtain Wall', 'Wall Curtain', 'Curtain and Wall', 'Wall of Curtain Wall'];
     assert.deepStrictEqual(
-        ['curtain wall', 'wall "of curtain"', '"of curtain" wall'].map((query) => rank(names, query).map(({ item }) => item)),
+        ['curtain wall', 'wall "of curtain"', '"of curtain" wall'].map((query) => rank(names, query).map(Struct.get('item'))),
         [['Curtain Wall', 'Wall of Curtain Wall', 'Curtain and Wall'], ['Wall of Curtain Wall'], ['Wall of Curtain Wall']],
     );
 });
@@ -390,7 +366,7 @@ it('highlights terms, phrases, and filter values in UTF-16 ranges of each field 
 it('ranks a list that changes between keystrokes by what it holds now', () => {
     const items = ['Save draft', 'Open'];
     assert.deepStrictEqual(
-        [items, ['Save', ...items], items].map((names) => rankNames(names, 'save').map(({ item }) => item)),
+        [items, ['Save', ...items], items].map((names) => rankNames(names, 'save').map(Struct.get('item'))),
         [['Save draft'], ['Save', 'Save draft'], ['Save draft']],
     );
 });
@@ -406,7 +382,7 @@ it.prop('finds every item holding the word, best score first, with the word insi
         }),
     );
     assert.sameMembers(
-        results.map(({ item }) => item),
+        results.map(Struct.get('item')),
         items.filter(({ label, tags }) => [label, ...tags].some((words) => words.includes(word))),
     );
     assert.deepStrictEqual(scores, Array.sort(scores, Order.flip(Order.Number)));

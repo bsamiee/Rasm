@@ -97,13 +97,7 @@ const startSignal = <Provider>(signal: 'logs' | 'traces', shutdownTimeout: Durat
 const claimGlobal = (api: { readonly disable: () => void }, register: () => boolean, current: () => unknown) =>
     Effect.acquireRelease(
         Effect.sync(() => (register() ? Option.some(current()) : Option.none())),
-        (registration) =>
-            Effect.sync(() => {
-                registration.pipe(
-                    Option.filter((registeredGlobal) => registeredGlobal === current()),
-                    Option.map(() => api.disable()),
-                );
-            }),
+        (registration) => Effect.sync(() => (Option.exists(registration, (owner) => owner === current()) ? api.disable() : undefined)),
     ).pipe(Effect.map(Option.isSome));
 
 const resolveExports = Effect.fnUntraced(function* ({ baseUrl, headers, ...options }: BrowserOptions, origin: string | undefined) {
@@ -115,7 +109,8 @@ const resolveExports = Effect.fnUntraced(function* ({ baseUrl, headers, ...optio
             return Effect.map(config === false ? Effect.succeedNone : UndefinedOr.match(config.url, { onUndefined: () => Effect.succeed(inherited), onDefined: (url) => parseUrl(`${signal}.url`, url, origin) }), Option.map(Struct.get('href')));
         }),
     );
-    return { signals, urls, mergeHeaders: (signalHeaders: Headers.Input = {}) => Headers.setAll(Headers.fromInput(headers), signalHeaders) };
+    const common = Headers.fromInput(headers);
+    return { signals, urls, mergeHeaders: (signalHeaders: Headers.Input = {}) => Headers.setAll(common, signalHeaders) };
 });
 
 const exportClient = (isAllowed: () => boolean, timeout?: Duration.Input) =>
@@ -155,17 +150,17 @@ const startWorker = Effect.fnUntraced(function* (options: BrowserOptions) {
     const { resource, consent = true, shutdownTimeout = '3 seconds' } = options;
     const gate = yield* Latch.make(consent);
     const isAllowed = () => gate.isOpen();
-    const [exports, { flush }, onDrop] = yield* Effect.all([resolveExports(options, UndefinedOr.map(globalThis.location, Struct.get('href'))), OtlpExporter.Flusher, Effect.all({ logs: Telemetry.countDropped('logs'), traces: Telemetry.countDropped('traces') })]);
+    const [exports, { flush }, onDrop] = yield* Effect.all([resolveExports(options, UndefinedOr.map(globalThis.location, Struct.get('href'))), OtlpExporter.Flusher, Telemetry.countDropped()]);
     const { signals, urls, mergeHeaders } = exports;
-    const settings = (signal: 'logs' | 'traces') => {
+    const settings = Record.map(onDrop, (dropped, signal) => {
         const { headers, batchProcessorConfig } = signals[signal] || {};
         const { scheduledDelayMillis, maxExportBatchSize, maxQueueSize } = { ...options.batchProcessorConfig, ...batchProcessorConfig };
-        return Option.toArray(urls[signal]).map((url) => ({ url, resource, shutdownTimeout, maxQueueSize, maxBatchSize: maxExportBatchSize, exportInterval: scheduledDelayMillis, onDrop: onDrop[signal], headers: mergeHeaders(headers) }));
-    };
+        return Option.toArray(urls[signal]).map((url) => ({ url, resource, shutdownTimeout, maxQueueSize, maxBatchSize: maxExportBatchSize, exportInterval: scheduledDelayMillis, onDrop: dropped, headers: mergeHeaders(headers) }));
+    });
     return Layer.mergeAll(
         Layer.succeed(BrowserTelemetry, { enable: Effect.suspend(() => (isAllowed() ? Effect.void : Effect.andThen(flush, Effect.asVoid(gate.open)))), disable: Effect.asVoid(gate.close), sessionId: Effect.succeedNone }),
         exportMetrics(exports, isAllowed, Effect.succeed({ resource, shutdownTimeout })),
-        ...[...settings('logs').map((config) => Logger.layer([OtlpLogger.make(config)], { mergeWithExisting: true })), ...settings('traces').map(flow(OtlpTracer.make, Layer.effect(Tracer.Tracer)))].map(Layer.provide(exportClient(isAllowed))),
+        ...[...settings.logs.map((config) => Logger.layer([OtlpLogger.make(config)], { mergeWithExisting: true })), ...settings.traces.map(flow(OtlpTracer.make, Layer.effect(Tracer.Tracer)))].map(Layer.provide(exportClient(isAllowed))),
     );
 });
 
@@ -203,11 +198,13 @@ const startPage = Effect.fnUntraced(function* (page: Document, options: BrowserO
                 }),
             ),
             Effect.forEach(
-                instrumentations === false ? [] : Record.toEntries(INSTRUMENTATIONS).filter(([key, { signal, enabled }]) => isActive[signal] && (instrumentations[key] ?? enabled) !== false),
-                ([key, { signal, load }]) => {
-                    const config = instrumentations === false ? undefined : instrumentations[key];
-                    return attempt(`browser ${key} instrumentation`, () => loadInstrumentation(load, Predicate.isObject(config) ? config : {}, { sanitizeUrl, exportUrls }).then((instance) => ({ signal, instance })));
-                },
+                instrumentations === false
+                    ? []
+                    : Record.toEntries(INSTRUMENTATIONS).flatMap(([key, { signal, enabled, load }]) => {
+                          const config = instrumentations[key] ?? enabled;
+                          return isActive[signal] && config !== false ? [{ key, signal, load, options: Predicate.isObject(config) ? config : {} }] : [];
+                      }),
+                ({ key, signal, load, options: config }) => attempt(`browser ${key} instrumentation`, () => loadInstrumentation(load, config, { sanitizeUrl, exportUrls }).then((instance) => ({ signal, instance }))),
                 { concurrency: 'unbounded' },
             ).pipe(Effect.map(Array.getSomes)),
         ],
@@ -219,11 +216,7 @@ const startPage = Effect.fnUntraced(function* (page: Document, options: BrowserO
         ...config,
         setGlobals: false,
         resource,
-        ...url.pipe(
-            Option.map((target) => ({ url: target, headers: mergeHeaders(headers) })),
-            Option.bindTo('exportConfig'),
-            Option.getOrUndefined,
-        ),
+        ...(Option.isSome(url) && { exportConfig: { url: url.value, headers: mergeHeaders(headers) } }),
     });
     const contexts = [...Option.toArray(session), ...Option.toArray(documents)];
     const startLogs = isActive.logs
@@ -238,13 +231,11 @@ const startPage = Effect.fnUntraced(function* (page: Document, options: BrowserO
     const addresses: SpanProcessor = {
         onStart: Function.constVoid,
         onEnding: (span) => {
-            [span.attributes[ATTR_URL_FULL]]
-                .filter(Predicate.isString)
-                .map(sanitizeUrl)
-                .forEach((full) => {
-                    const { pathname, search } = Result.getOrElse(Url.fromString(full), () => ({ pathname: '', search: '' }));
-                    span.setAttributes(Record.filter({ [ATTR_URL_FULL]: full, [ATTR_URL_PATH]: pathname, [ATTR_URL_QUERY]: search.slice(1) }, (_, key) => key in span.attributes));
-                });
+            Array.liftPredicate(Predicate.isString)(span.attributes[ATTR_URL_FULL]).forEach((raw) => {
+                const full = sanitizeUrl(raw);
+                const { pathname, search } = Result.getOrElse(Url.fromString(full), () => ({ pathname: '', search: '' }));
+                span.setAttributes(Record.filter({ [ATTR_URL_FULL]: full, [ATTR_URL_PATH]: pathname, [ATTR_URL_QUERY]: search.slice(1) }, (_, key) => key in span.attributes));
+            });
         },
         onEnd: Function.constVoid,
         forceFlush: () => Promise.resolve(),
@@ -263,22 +254,25 @@ const startPage = Effect.fnUntraced(function* (page: Document, options: BrowserO
           )
         : Effect.succeedNone;
     const [loggerProvider, tracing] = yield* Effect.all([startLogs, startTraces], { concurrency: 'unbounded' });
-    yield* Effect.forEach(setGlobals ? Option.toArray(loggerProvider) : [], (provider) =>
-        claimGlobal(
-            logs,
-            () => logs.setGlobalLoggerProvider(provider),
-            () => logs.getLoggerProvider(),
-        ),
-    );
-    yield* Effect.forEach(
-        setGlobals ? Option.toArray(tracing) : [],
-        Effect.fnUntraced(function* ({ tracerProvider, propagator, contextManager }) {
-            const current = () => trace.getTracerProvider();
-            const dependentClaims = [claimGlobal(propagation, () => propagation.setGlobalPropagator(propagator), current), claimGlobal(context, () => context.setGlobalContextManager(contextManager.enable()), current)];
-            yield* (yield* claimGlobal(trace, () => trace.setGlobalTracerProvider(tracerProvider), current)) ? Effect.all(dependentClaims) : Effect.void;
-        }),
-    );
     const providers = { logs: Option.toArray(loggerProvider), traces: tracing.pipe(Option.map(Struct.get('tracerProvider')), Option.toArray) };
+    const installGlobals = Effect.gen(function* () {
+        yield* Effect.forEach(providers.logs, (provider) =>
+            claimGlobal(
+                logs,
+                () => logs.setGlobalLoggerProvider(provider),
+                () => logs.getLoggerProvider(),
+            ),
+        );
+        yield* Effect.forEach(
+            Option.toArray(tracing),
+            Effect.fnUntraced(function* ({ tracerProvider, propagator, contextManager }) {
+                const current = () => trace.getTracerProvider();
+                const ownsTrace = yield* claimGlobal(trace, () => trace.setGlobalTracerProvider(tracerProvider), current);
+                yield* ownsTrace ? Effect.all([claimGlobal(propagation, () => propagation.setGlobalPropagator(propagator), current), claimGlobal(context, () => context.setGlobalContextManager(contextManager.enable()), current)]) : Effect.void;
+            }),
+        );
+    });
+    yield* setGlobals ? installGlobals : Effect.void;
     const deps: InstrumentationDeps = { ...Option.getOrUndefined(tracing), ...Record.getSomes({ loggerProvider }) };
     const enabledInstrumentations = [...loadedInstrumentations.filter(({ signal }) => providers[signal].length > 0).map(Struct.get('instance')), ...(providers.logs.length + providers.traces.length > 0 ? (options.extraInstrumentations ?? []) : [])];
     Option.toArray(Option.all([session, loggerProvider])).forEach(([{ manager }, provider]) => {

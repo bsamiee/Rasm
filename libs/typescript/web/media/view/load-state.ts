@@ -1,8 +1,8 @@
 import { translate } from '@rasm/intl/translate';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Schema, Stream, UndefinedOr } from 'effect';
+import { Equal, Function, Schema, Stream, UndefinedOr } from 'effect';
 import { Subscription, UiSchema } from 'effect/ui';
-import type { Html } from 'effect/ui/html';
+import { type Html, HtmlMount } from 'effect/ui/html';
 import { FileX } from 'lucide';
 import type { MediaAsset } from '#/asset';
 
@@ -27,9 +27,11 @@ class LoadState extends Schema.Opaque<LoadState>()(Schema.Struct({ attempt: Sche
     static readonly next = ({ attempt, status }: LoadState, message: typeof LoadState.Message.Type, { retained = false }: { readonly retained?: boolean } = {}): LoadState =>
         LoadState.Message.match(message, { Loaded: () => ({ attempt, status: 'loaded' as const }), FailedLoad: () => ({ attempt, status: 'error' as const }), Reloaded: () => (retained && status === 'loaded' ? { attempt, status } : { attempt: attempt + 1, status: 'loading' as const }) });
     static readonly reload =
-        <Props>(source: (props: Props) => string) =>
+        <Props>(source: (props: Props) => unknown) =>
         (props: Props, previous: Props) =>
-            source(props) === source(previous) ? undefined : LoadState.Message.Reloaded();
+            Equal.equals(source(props), source(previous)) ? undefined : LoadState.Message.Reloaded();
+    static readonly firstReveal = (node: HTMLElement, visibility = HtmlMount.onScreen(node, {})) => visibility.pipe(Stream.filter(Function.identity), Stream.take(1));
+    static readonly failed = (node: HTMLMediaElement) => Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(LoadState.Message.FailedLoad()));
     static readonly reconnected = ({ status }: LoadState) => status === 'error' && Subscription.make('MediaReconnected', Stream.suspend(() => Stream.fromEventListener(globalThis.window, 'online')).pipe(Stream.as(LoadState.Message.Reloaded())));
     static readonly failure = <Msg>(
         h: Html.H<Msg | typeof LoadState.Message.Type>,

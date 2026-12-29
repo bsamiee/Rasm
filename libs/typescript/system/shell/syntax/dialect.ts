@@ -34,86 +34,27 @@ const features = {
 
 // --- [OPTIONS]
 
+type Settings = Partial<Record.ReadonlyRecord<'zsh' | 'sh', true | readonly string[]>>;
 const options = {
-    aliases: { zsh: ['aliases'], sh: ['expand_aliases', 'posix'] },
-    allexport: { zsh: ['allexport'], sh: ['allexport'] },
-    braceccl: { zsh: ['braceccl'], sh: [] },
-    braceexpand: { zsh: ['braceexpand'], sh: ['braceexpand'] },
-    dotglob: { zsh: ['globdots'], sh: ['dotglob'] },
-    equals: { zsh: ['equals'], sh: [] },
-    errexit: { zsh: ['errexit'], sh: ['errexit'] },
-    extendedglob: { zsh: ['extendedglob'], sh: [] },
-    glob: { zsh: ['glob'], sh: ['glob'] },
-    globskipdots: { zsh: true, sh: ['globskipdots'] },
-    globstar: { zsh: [], sh: ['globstar'] },
-    globsubst: { zsh: ['globsubst'], sh: true },
-    ksharrays: { zsh: ['ksharrays'], sh: true },
-    lastpipe: { zsh: true, sh: ['lastpipe'] },
-    multios: { zsh: ['multios'], sh: [] },
-    nocaseglob: { zsh: ['nocaseglob'], sh: ['nocaseglob'] },
-    nocasematch: { zsh: [], sh: ['nocasematch'] },
-    nomatch: { zsh: ['nomatch'], sh: ['failglob'] },
-    nounset: { zsh: ['nounset'], sh: ['nounset'] },
-    nullglob: { zsh: ['nullglob', 'cshnullglob'], sh: ['nullglob'] },
-    octalzeroes: { zsh: ['octalzeroes'], sh: true },
+    ...Struct.Record(['allexport', 'braceexpand', 'errexit', 'glob', 'nocaseglob', 'nounset', 'pipefail'], {}),
+    ...Struct.Record(['braceccl', 'equals', 'extendedglob', 'multios'], { sh: [] }),
+    ...Struct.Record(['globstar', 'nocasematch', 'posix'], { zsh: [] }),
+    ...Struct.Record(['globskipdots', 'lastpipe'], { zsh: true as const }),
+    ...Struct.Record(['globsubst', 'ksharrays', 'octalzeroes'], { sh: true as const }),
+    aliases: { sh: ['expand_aliases', 'posix'] },
+    dotglob: { zsh: ['globdots'] },
+    nomatch: { sh: ['failglob'] },
+    nullglob: { zsh: ['nullglob', 'cshnullglob'] },
     patsub: { zsh: [], sh: ['patsub_replacement'] },
-    pipefail: { zsh: ['pipefail'], sh: ['pipefail'] },
-    posix: { zsh: [], sh: ['posix'] },
     wordsplit: { zsh: ['shwordsplit'], sh: true },
-} as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<'zsh' | 'sh', true | readonly string[]>>;
+} as const satisfies Record.ReadonlyRecord<string, Settings>;
 const letters: Record.ReadonlyRecord<'zsh' | 'sh', Record.ReadonlyRecord<string, string>> = { zsh: { a: 'allexport', e: 'errexit', F: 'noglob', G: 'nullglob', u: 'nounset', y: 'shwordsplit' }, sh: { a: 'allexport', B: 'braceexpand', e: 'errexit', f: 'noglob', u: 'nounset' } };
 
 // --- [DIALECTS]
 
 const attributes: Record.ReadonlyRecord<string, string> = { a: 'array', A: 'association', i: 'integer', l: 'lower', n: 'nameref', r: 'readonly', t: 'trace', u: 'upper', x: 'export' };
-const builtins = [
-    ':',
-    '.',
-    '[',
-    'alias',
-    'bg',
-    'break',
-    'builtin',
-    'cd',
-    'chdir',
-    'command',
-    'continue',
-    'echo',
-    'eval',
-    'exec',
-    'exit',
-    'export',
-    'false',
-    'fc',
-    'fg',
-    'getopts',
-    'hash',
-    'jobs',
-    'kill',
-    'local',
-    'popd',
-    'print',
-    'printf',
-    'pushd',
-    'pwd',
-    'read',
-    'readonly',
-    'return',
-    'set',
-    'shift',
-    'source',
-    'test',
-    'times',
-    'trap',
-    'true',
-    'type',
-    'typeset',
-    'ulimit',
-    'umask',
-    'unalias',
-    'unset',
-    'wait',
-] as const;
+const special: ReadonlySet<string> = new Set([':', '.', 'break', 'continue', 'eval', 'exec', 'exit', 'export', 'readonly', 'return', 'set', 'shift', 'times', 'trap', 'unset']);
+const builtins = [...special, '[', 'alias', 'bg', 'builtin', 'cd', 'chdir', 'command', 'echo', 'false', 'fc', 'fg', 'getopts', 'hash', 'jobs', 'kill', 'local', 'popd', 'print', 'printf', 'pushd', 'pwd', 'read', 'source', 'test', 'true', 'type', 'typeset', 'ulimit', 'umask', 'unalias', 'wait'].toSorted();
 const featuresExcept = (...absent: readonly (keyof typeof features)[]) => new Set(Struct.keys(features)).difference(new Set(absent));
 const bash = {
     features: featuresExcept('nonAsciiUnicode', 'parameterQuotes'),
@@ -229,6 +170,10 @@ class Dialect extends Data.Class<{
         return this.variant === LangVariant.LangPOSIX;
     }
 
+    keepsAssignments(name: string): boolean {
+        return this.options.posix && special.has(name);
+    }
+
     supports(feature: keyof typeof features): boolean {
         return this.features.has(feature);
     }
@@ -246,8 +191,8 @@ class Dialect extends Data.Class<{
         );
     }
 
-    readonly options: Record.ReadonlyRecord<keyof typeof options, boolean> = Record.map(options, (optionNames) => {
-        const names: true | readonly string[] = optionNames[this.isZsh ? 'zsh' : 'sh'];
+    readonly options: Record.ReadonlyRecord<keyof typeof options, boolean> = Record.map(options, (optionNames: Settings, option) => {
+        const names = optionNames[this.isZsh ? 'zsh' : 'sh'] ?? [option];
         return names === true || names.some((name) => this.settings.get(name) ?? this.settings.get(name.startsWith('no') ? name.slice(2) : `no${name}`) === false);
     });
 

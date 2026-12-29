@@ -8,6 +8,7 @@ import { Annotations } from '@rasm/mcp/annotations';
 import { PeerTools } from '@rasm/mcp/peer-tools';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Peer } from '@rasm/rpc/transport/peer';
+import { webHandler } from '@rasm/testing/server/web-handler';
 import { Array, Context, Duration, Effect, Exit, Formatter, Layer, Match, MutableRef, Number, Option, Queue, Ref, Schema, Scope, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type McpTest, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -103,10 +104,7 @@ const connectProxy = Effect.fnUntraced(function* (
         list: Effect.map(available, (show) => (show ? [McpSchema.Tool.make({ name: 'ephemeral', inputSchema: { type: 'object', properties: {} } })] : [])),
         call: () => Effect.flatMap(available, (show) => (show ? Effect.succeed(McpSchema.CallToolResult.make({ content: [McpSchema.TextContent.make({ text: 'available' })] })) : McpSchema.InvalidParams.make({ message: 'entry no longer available' }))),
     });
-    const makeHandler = Effect.acquireRelease(
-        Effect.sync(() => HttpRouter.toWebHandler(Layer.merge(McpServer.layerHttp({ name: 'upstream', version: '1.0.0', path, protocols: [protocol], registrations: Layer.merge(registrations, ephemeral) }).pipe(Layer.provideMerge(McpServer.McpServer.layer)), guarded), { disableLogger: true })),
-        ({ dispose }) => Effect.promise(dispose),
-    ).pipe(Effect.map(Struct.get('handler')));
+    const makeHandler = webHandler(Layer.merge(McpServer.layerHttp({ name: 'upstream', version: '1.0.0', path, protocols: [protocol], registrations: Layer.merge(registrations, ephemeral) }).pipe(Layer.provideMerge(McpServer.McpServer.layer)), guarded));
     const handler = MutableRef.make(yield* makeHandler);
     const answer = Match.type<typeof HOST & { readonly request: Request; readonly body: unknown; readonly paginateTemplates: boolean }>().pipe(
         Match.when({ hang: Match.defined, body: isToolListCall }, ({ hang }) => {
@@ -280,36 +278,32 @@ describe('upstream session', () => {
     );
 
     it.effect('hides the tool, resource, template, and prompt an upstream offers while it is absent, with each kind of list_changed, and lists them again when it returns', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const present = yield* SubscriptionRef.make(true);
-                const { client } = yield* connectProxy(McpProtocol.v2025_11_25, { presence: SubscriptionRef.changes(present) });
-                assert.deepStrictEqual(yield* hasEntries(client), [true, true, true, true]);
-                yield* settle;
-                yield* takeNotifications(client);
-                yield* SubscriptionRef.set(present, false);
-                yield* settle;
-                assert.deepStrictEqual([yield* takeNotifications(client), yield* hasEntries(client)], [CHANGED.toSorted(), [false, false, false, false]]);
-                yield* SubscriptionRef.set(present, true);
-                yield* settle;
-                assert.deepStrictEqual([yield* takeNotifications(client), yield* hasEntries(client)], [CHANGED.toSorted(), [true, true, true, true]]);
-            }),
-        ),
+        SampleServer.withSupervisor(function* (settle) {
+            const present = yield* SubscriptionRef.make(true);
+            const { client } = yield* connectProxy(McpProtocol.v2025_11_25, { presence: SubscriptionRef.changes(present) });
+            assert.deepStrictEqual(yield* hasEntries(client), [true, true, true, true]);
+            yield* settle;
+            yield* takeNotifications(client);
+            yield* SubscriptionRef.set(present, false);
+            yield* settle;
+            assert.deepStrictEqual([yield* takeNotifications(client), yield* hasEntries(client)], [CHANGED.toSorted(), [false, false, false, false]]);
+            yield* SubscriptionRef.set(present, true);
+            yield* settle;
+            assert.deepStrictEqual([yield* takeNotifications(client), yield* hasEntries(client)], [CHANGED.toSorted(), [true, true, true, true]]);
+        }),
     );
 
     it.effect('logs nothing of an upstream it is listing when it stops', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* () {
-                const own = yield* Effect.flatMap(Effect.scope, (scope) => Scope.fork(scope));
-                const { change } = yield* connectProxy(McpProtocol.v2025_11_25, { refreshInterval: Duration.seconds(1) }).pipe(Scope.provide(own));
-                const listingStarted = Promise.withResolvers<void>();
-                yield* change({ hang: listingStarted.resolve });
-                yield* TestClock.adjust(Duration.seconds(1));
-                yield* Effect.promise(() => listingStarted.promise);
-                yield* Scope.close(own, Exit.void);
-                assert.deepStrictEqual(yield* TestConsole.logLines, []);
-            }),
-        ),
+        SampleServer.withSupervisor(function* () {
+            const own = yield* Effect.flatMap(Effect.scope, (scope) => Scope.fork(scope));
+            const { change } = yield* connectProxy(McpProtocol.v2025_11_25, { refreshInterval: Duration.seconds(1) }).pipe(Scope.provide(own));
+            const listingStarted = Promise.withResolvers<void>();
+            yield* change({ hang: listingStarted.resolve });
+            yield* TestClock.adjust(Duration.seconds(1));
+            yield* Effect.promise(() => listingStarted.promise);
+            yield* Scope.close(own, Exit.void);
+            assert.deepStrictEqual(yield* TestConsole.logLines, []);
+        }),
     );
 
     it.live.each([401, 403] as const)(
@@ -332,19 +326,17 @@ describe('upstream session', () => {
     );
 
     it.effect('preserves the prior upstream listing when a scheduled refresh fails', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const { client, change, counts } = yield* connectProxy(McpProtocol.v2025_11_25, { refreshInterval: Duration.seconds(1) });
-                yield* settle;
-                yield* change({ outage: true });
-                yield* TestClock.adjust(Duration.seconds(2));
-                yield* settle;
-                assert.isAbove((yield* counts).refused, 0);
-                assert.include(yield* SampleServer.names(client), 'echo');
-                yield* change({ outage: false });
-                assert.deepStrictEqual(echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'kept' } })), Option.some({ echoed: 'kept' }));
-            }),
-        ),
+        SampleServer.withSupervisor(function* (settle) {
+            const { client, change, counts } = yield* connectProxy(McpProtocol.v2025_11_25, { refreshInterval: Duration.seconds(1) });
+            yield* settle;
+            yield* change({ outage: true });
+            yield* TestClock.adjust(Duration.seconds(2));
+            yield* settle;
+            assert.isAbove((yield* counts).refused, 0);
+            assert.include(yield* SampleServer.names(client), 'echo');
+            yield* change({ outage: false });
+            assert.deepStrictEqual(echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'kept' } })), Option.some({ echoed: 'kept' }));
+        }),
     );
 
     it.live(
@@ -353,7 +345,7 @@ describe('upstream session', () => {
             const { client, change, counts } = yield* connectProxy(McpProtocol.v2026_07_28);
             const initial = yield* client.callTool({ name: 'ephemeral', arguments: {} });
             const [line, value] = SampleServer.lines(initial);
-            const handle = yield* Effect.fromOption(SampleServer.readHandle(line));
+            const handle = yield* SampleServer.readHandle(line);
             assert.deepStrictEqual([initial.isError === true, value], [false, 'available']);
             yield* change({ available: false });
             const refusal = yield* client.callTool({ name: 'ephemeral', arguments: { handle } });
@@ -367,14 +359,12 @@ describe('upstream session', () => {
     );
 
     it.effect('serves a healthy peer beside one whose tool listing fails', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const broken = { key: 'peer:Broken', identity: 'Broken', serves: () => true, client: { 'tools/list': () => Effect.fail({ message: 'peer crashed' }), 'tools/call': () => Effect.fail({ message: 'peer crashed' }) } };
-                const { client } = yield* SampleServer.connect(Upstream.layer(Upstream.peers(Stream.succeed([broken, yield* ping('Alpha')]))));
-                yield* settle;
-                assert.deepStrictEqual(Array.last(SampleServer.lines(yield* client.callTool({ name: 'ping_peer', arguments: {} }))), Option.some('Alpha'));
-            }),
-        ),
+        SampleServer.withSupervisor(function* (settle) {
+            const broken = { key: 'peer:Broken', identity: 'Broken', serves: () => true, client: { 'tools/list': () => Effect.fail({ message: 'peer crashed' }), 'tools/call': () => Effect.fail({ message: 'peer crashed' }) } };
+            const { client } = yield* SampleServer.connect(Upstream.layer(Upstream.peers(Stream.succeed([broken, yield* ping('Alpha')]))));
+            yield* settle;
+            assert.deepStrictEqual(Array.last(SampleServer.lines(yield* client.callTool({ name: 'ping_peer', arguments: {} }))), Option.some('Alpha'));
+        }),
     );
 
     it.live.each(['2025-06-18', '2025-11-25', '2026-07-28'])(
@@ -400,12 +390,10 @@ describe('upstream session', () => {
     );
 
     it.effect('calls the source stated first of two offering one tool, where no route chooses', () =>
-        SampleServer.withSupervisor(
-            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const { client } = yield* SampleServer.connect(Upstream.layer([Upstream.peers(Stream.succeed([yield* ping('Alpha')])), Upstream.peers(Stream.succeed([yield* ping('Beta')]))]));
-                yield* settle;
-                assert.deepStrictEqual(Array.last(SampleServer.lines(yield* client.callTool({ name: 'ping_peer', arguments: {} }))), Option.some('Alpha'));
-            }),
-        ),
+        SampleServer.withSupervisor(function* (settle) {
+            const { client } = yield* SampleServer.connect(Upstream.layer([Upstream.peers(Stream.succeed([yield* ping('Alpha')])), Upstream.peers(Stream.succeed([yield* ping('Beta')]))]));
+            yield* settle;
+            assert.deepStrictEqual(Array.last(SampleServer.lines(yield* client.callTool({ name: 'ping_peer', arguments: {} }))), Option.some('Alpha'));
+        }),
     );
 });

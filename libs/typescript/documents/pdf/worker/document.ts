@@ -21,9 +21,11 @@ type Opener<Source> = (source: Source, options?: { readonly password?: string })
 
 const Id = { id: Schema.String.check(Schema.isUUID(7)) };
 
-const Bytes = Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array).pipe(Transferable.schema(({ buffer }) => (buffer instanceof ArrayBuffer ? [buffer] : [])));
+const PageLocation = { ...Id, page: Schema.Natural };
+const BufferSource = Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array);
+const Bytes = BufferSource.pipe(Transferable.schema(({ buffer }) => (buffer instanceof ArrayBuffer ? [buffer] : [])));
 
-const OpenRequest = Schema.Struct({ source: Schema.Union([Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array).pipe(Transferable.schema(Array.empty)), Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty)), Schema.String]), password: Schema.optional(Schema.String) });
+const OpenRequest = Schema.Struct({ source: Schema.Union([BufferSource.pipe(Transferable.schema(Array.empty)), Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty)), Schema.String]), password: Schema.optional(Schema.String) });
 
 class DocumentKey extends Data.Class<{ readonly id: string; readonly opening: Option.Option<typeof OpenRequest.Type> }> implements Equal.Equal {
     [Equal.symbol](that: Equal.Equal): boolean {
@@ -37,10 +39,10 @@ class DocumentKey extends Data.Class<{ readonly id: string; readonly opening: Op
 const Rpcs = RpcGroup.make(
     Rpc.make('Open', { payload: OpenRequest, success: Schema.Struct({ ...Id, pages: Schema.Natural }), error: PdfError }),
     Rpc.make('Close', { payload: Id }),
-    Rpc.make('Render', { payload: { ...Id, page: Schema.Natural, options: Raster.Options }, success: Raster, error: PdfError }),
-    Rpc.make('Encode', { payload: { ...Id, page: Schema.Natural, options: Raster.Options, format: Raster.Format }, success: Bytes, error: PdfError }),
-    Rpc.make('Extract', { payload: { ...Id, page: Schema.Natural, options: Schema.optional(TextLayout.Options) }, success: TextLayout, error: PdfError }),
-    Rpc.make('Inspect', { payload: { ...Id, page: Schema.Natural }, success: PageInventory, error: PdfError }),
+    Rpc.make('Render', { payload: { ...PageLocation, options: Raster.Options }, success: Raster, error: PdfError }),
+    Rpc.make('Encode', { payload: { ...PageLocation, options: Raster.Options, format: Raster.Format }, success: Bytes, error: PdfError }),
+    Rpc.make('Extract', { payload: { ...PageLocation, options: Schema.optional(TextLayout.Options) }, success: TextLayout, error: PdfError }),
+    Rpc.make('Inspect', { payload: PageLocation, success: PageInventory, error: PdfError }),
     Rpc.make('Search', { payload: { ...Id, query: Schema.Union([Schema.String, Schema.RegExp]), options: Schema.optional(TextLayout.SearchOptions) }, success: Schema.Struct({ page: Schema.Natural, quads: Schema.NonEmptyArray(Quad) }), error: PdfError, stream: true }),
     Rpc.make('MakeSearchable', { payload: { ...Id, options: Recognition.Options }, success: Schema.Struct({ page: Schema.Natural, wordCount: Schema.Natural }), error: PdfError, stream: true }),
     Rpc.make('Save', { payload: { ...Id, options: Schema.optional(PdfDocument.SaveOptions) }, success: Bytes, error: PdfError }),
@@ -58,10 +60,10 @@ const make = Effect.fnUntraced(function* <Options>(poolOptions: Omit<Parameters<
                 const { id, pages } = yield* Effect.acquireRelease(client.Open({ source, password }), ({ id: opened }) => client.Close({ id: opened }).pipe(Effect.ignore, Effect.forkIn(scope, { startImmediately: true })));
                 return {
                     pages,
-                    render: (index: number, options: typeof Raster.Options.Type): Effect.Effect<Raster, WorkerFailure> => client.Render({ id, page: index, options }),
-                    encode: (index: number, options: typeof Raster.Options.Type, format: typeof Raster.Format.Type) => client.Encode({ id, page: index, options, format }),
-                    extract: (index: number, options?: typeof TextLayout.Options.Type): Effect.Effect<TextLayout, WorkerFailure> => client.Extract({ id, page: index, options }),
-                    inspect: (index: number): Effect.Effect<PageInventory, WorkerFailure> => client.Inspect({ id, page: index }),
+                    render: (page: number, options: typeof Raster.Options.Type): Effect.Effect<Raster, WorkerFailure> => client.Render({ id, page, options }),
+                    encode: (page: number, options: typeof Raster.Options.Type, format: typeof Raster.Format.Type) => client.Encode({ id, page, options, format }),
+                    extract: (page: number, options?: typeof TextLayout.Options.Type): Effect.Effect<TextLayout, WorkerFailure> => client.Extract({ id, page, options }),
+                    inspect: (page: number): Effect.Effect<PageInventory, WorkerFailure> => client.Inspect({ id, page }),
                     search: (query: string | RegExp, options?: typeof TextLayout.SearchOptions.Type) => client.Search({ id, query, options }),
                     makeSearchable: (options: typeof Recognition.Options.Type) => client.MakeSearchable({ id, options }),
                     save: (options?: typeof PdfDocument.SaveOptions.Type) => client.Save({ id, options }),
@@ -113,7 +115,7 @@ class DocumentWorker extends Context.Service<DocumentWorker>()('@rasm/pdf/worker
                                 RcMap.getOption(new DocumentKey({ id, opening: Option.none() })),
                                 Effect.flatMap((document) => Effect.fromOption(document, () => PdfError.of({ _tag: 'Missing' }, `document ${id}`))),
                             );
-                        const withPage = <A>({ id, page }: { readonly id: string; readonly page: number }, run: (source: Page) => Effect.Effect<A, PdfError>) =>
+                        const withPage = <A>({ id, page }: Schema.Struct.Type<typeof PageLocation>, run: (source: Page) => Effect.Effect<A, PdfError>) =>
                             getDocument(id).pipe(
                                 Effect.flatMap(({ pages }) => RcMap.get(pages, page)),
                                 Effect.flatMap(run),
@@ -124,7 +126,7 @@ class DocumentWorker extends Context.Service<DocumentWorker>()('@rasm/pdf/worker
                                 const id = yield* SecureRandom.SecureRandom.use((random) => random.uuidV7());
                                 const key = new DocumentKey({ id, opening: Option.some(opening) });
                                 const { document } = yield* RcMap.get(documents, key).pipe(Effect.tapError(() => RcMap.invalidate(documents, key)));
-                                return { id, pages: document.indices.length };
+                                return { id, pages: document.pageCount };
                             }, Effect.scoped),
                             Close: ({ id }) => RcMap.invalidate(documents, new DocumentKey({ id, opening: Option.none() })),
                             Render: ({ options, ...location }) => withPage(location, (page) => Raster.render(page, options)),

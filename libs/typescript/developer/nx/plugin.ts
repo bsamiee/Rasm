@@ -47,7 +47,7 @@ import {
     quoteShellArg,
 } from '@nx/devkit/internal';
 import type { walkTsconfigExtendsChain } from '@nx/js/internal';
-import { Array, Cause, Effect, Equal, Filter, Formatter, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Equal, Filter, Formatter, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { TargetConfiguration } from 'nx/src/config/workspace-json-project-json';
 import { splitInputsIntoSelfAndDependencies } from 'nx/src/hasher/task-hasher';
 import { findImports } from 'nx/src/native';
@@ -269,18 +269,14 @@ const answerFiles = Effect.fnUntraced(function* <A, I>(workspaceRoot: string, { 
     const track = (value: A, file: string) => ({ sources: [], listings: [], installed: [], environment: [], executables: [], ...tracks(value, file) });
     const load = Effect.fnUntraced(function* (claimed: readonly string[]) {
         const generation = getDaemonClientEnvGeneration();
-        const entry = Option.filter(Option.fromUndefinedOr(new PluginCache<AnswerEntry>(path).get(workspaceRoot)), (stored) => stored.key === key);
-        const stored = Array.getSomes(
-            claimed.map((file) =>
-                Option.flatMap(entry, ({ answers }) => Record.get(answers, file)).pipe(
-                    Option.flatMap((cached) =>
-                        decode(cached.answer).pipe(
-                            Result.getSuccess,
-                            Option.map((value) => ({ ...cached, file, tracked: track(value, file) })),
-                        ),
-                    ),
-                ),
-            ),
+        const entry = new PluginCache<AnswerEntry>(path).get(workspaceRoot);
+        const cachedAnswers: AnswerEntry['answers'] = entry?.key === key ? entry.answers : {};
+        const stored = Array.filterMap(claimed, (file) =>
+            Result.gen(function* () {
+                const cached = yield* Result.fromOption(Record.get(cachedAnswers, file), Function.constVoid);
+                const value = yield* decode(cached.answer);
+                return { ...cached, file, tracked: track(value, file) };
+            }),
         );
         const stamps = yield* stampTracked(workspaceRoot, stored.map(Struct.get('tracked')));
         const current = stored.filter(({ stamp }, index) => stamp === stamps[index]);
@@ -617,19 +613,21 @@ const makePluginContext = <Options>(
 ) => {
     const { workspaceRoot } = context;
     const declaredNames = new Map<string, Option.Option<string>>();
-    const readJson = <A>(file: string, schema: Schema.Decoder<A, never>): Option.Option<A> => Option.liftThrowable(readJsonFile)(resolve(workspaceRoot, file)).pipe(Option.flatMap(Schema.decodeUnknownOption(schema)));
+    const documents = new Map<string, Option.Option<unknown>>();
+    const readDocument = Option.liftThrowable(readJsonFile);
+    const readJson = <A>(file: string, schema: Schema.Decoder<A, never>): Option.Option<A> => Option.flatMap(documents.getOrInsertComputed(resolve(workspaceRoot, file), readDocument), Schema.decodeUnknownOption(schema));
     const readStated = <A>(root: string, schema: Schema.Decoder<A, never>): readonly A[] => Array.getSomes([Option.flatMap(readJson(posix.join(root, 'package.json'), PackageSettings), ({ nx }) => Schema.decodeUnknownOption(schema)(nx)), readJson(posix.join(root, 'project.json'), schema)]);
     const readLimits = (root: string) => Option.getOrElse(readJson(posix.join(root, 'package.json'), Limits), () => EMPTY_MANIFEST);
-    const readProjectName = (root: string, fallback?: string): string =>
-        Option.getOrElse(
-            declaredNames.getOrInsertComputed(NxWorkspace.normalizeRoot(root), (dir) =>
-                Array.last(readStated(dir, ProjectName)).pipe(
-                    Option.orElse(() => readJson(posix.join(dir, 'package.json'), ProjectName)),
-                    Option.map(Struct.get('name')),
-                ),
+    const readProjectName = (root: string, fallback?: string): string => {
+        const dir = NxWorkspace.normalizeRoot(root);
+        const name = declaredNames.getOrInsertComputed(dir, () =>
+            Array.last(readStated(dir, ProjectName)).pipe(
+                Option.orElse(() => readJson(posix.join(dir, 'package.json'), ProjectName)),
+                Option.map(Struct.get('name')),
             ),
-            () => fallback ?? (NxWorkspace.normalizeRoot(root) === '.' ? basename(workspaceRoot) : posix.basename(NxWorkspace.normalizeRoot(root))),
         );
+        return Option.getOrElse(name, () => fallback ?? (dir === '.' ? basename(workspaceRoot) : posix.basename(dir)));
+    };
     const inputOf = (root: string): 'production' | 'default' => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default');
     const resolveOutput = (template: string, root: string, projectName?: string) => NxWorkspace.normalizeRoot(interpolate(normalizePath(template).replace(/^\/+/v, ''), { workspaceRoot: '.', projectRoot: NxWorkspace.normalizeRoot(root), projectName: projectName ?? readProjectName(root) })).replace(/^\/+/v, '');
     const codegen = targetName('codegen');
@@ -937,7 +935,7 @@ const Plugin = Object.assign(
                     ),
                 { concurrency: 'unbounded' },
             );
-            const { closures } = memory();
+            const { closures } = graph;
             const executorInputs = (specifiers: readonly string[]) => {
                 const loaded = specifiers.map((specifier) => closures.getOrInsertComputed(specifier, () => implementation({ workspaceRoot, specifier, isProject })));
                 const ownModules = moduleGlobs(loaded.flatMap(Struct.get('folders')), loaded.flatMap(Struct.get('files')));
@@ -949,15 +947,14 @@ const Plugin = Object.assign(
                 .filter(NxWorkspace.isWorkspacePath)
                 .map((path) => ({ json: NxWorkspace.fileset(path), fields: ['pluginsConfig'] }));
             const evaluated = readings.map(({ file, inference }) => {
-                const own = Record.toEntries(inference.projects ?? {}).map(([root, project]) => {
+                const own = Record.collect(inference.projects ?? {}, (root, project) => {
                     const { clean, metadata } = project;
-                    const inferred = Array.isArray<ProjectDefinition['targets']>(project.targets) ? project.targets : Record.toEntries(project.targets ?? {}).map(([name, target]): TargetRow => ({ name, target }));
+                    const inferred = Array.isArray<ProjectDefinition['targets']>(project.targets) ? project.targets : Record.collect(project.targets ?? {}, (name, target): TargetRow => ({ name, target }));
                     const rows = inferred.flatMap((row) => {
                         const { executor } = row.target;
-                        const { platforms = [] } = row;
-                        const options: unknown = row.target.options;
+                        const { platforms = [], technology = spec.technology } = row;
                         const verb = row.verb ?? row.name;
-                        const technology = row.technology === undefined ? spec.technology : row.technology;
+                        const options: unknown = row.target.options;
                         const part = row.merge === true ? [technology, row.variant].filter(Predicate.isNotNullish).join('-') : undefined;
                         const place = (operation: string) => (row.verb === undefined ? { name: row.name } : { name: targetName(operation, part), ...(part !== undefined && { joinName: targetName(operation) }) });
                         const suite = SUITES.has(verb);
@@ -983,38 +980,32 @@ const Plugin = Object.assign(
                         const selection = [...defaults, ...selfInputs].filter((entry) => !('runtime' in entry || 'externalDependencies' in entry));
                         return [...selection, '^default', ...depsInputs.map(({ input }) => `^${input}`), ...projectInputs, ...depsFilesets];
                     };
-                    const contributing = Record.map(variants, (group) =>
-                        Array.match(
-                            Array.filter(group, (row) => !row.elsewhere),
+                    const operations = Record.map(variants, (group) => {
+                        const [first, ...rest] = Array.match(
+                            group.filter((row) => !row.elsewhere),
                             { onEmpty: () => group, onNonEmpty: Function.identity },
-                        ),
-                    );
-                    const release = Record.values(contributing).some((group) => group.some((row) => row.release && row.elsewhere)) ? undefined : project.release;
-                    const merged = Record.map(contributing, (group, name) => {
-                        const mergedTarget = Array.reduce(Array.tailNonEmpty(group), Array.headNonEmpty(group).target, (earlier, { target }) => joinTargets(earlier, target));
-                        const selectable = { ...Record.fromEntries((variants[name] ?? []).flatMap(({ target }) => Record.toEntries<string, unknown>(target.configurations ?? {}))), ...mergedTarget.configurations };
-                        return Record.isEmptyRecord(selectable) ? mergedTarget : { ...mergedTarget, configurations: selectable };
+                        );
+                        const merged = rest.reduce<TargetConfiguration>((earlier, { target }) => joinTargets(earlier, target), first.target);
+                        const choices = group.flatMap(({ target, platforms, limits }) => Record.collect(target.configurations ?? {}, (name, value: unknown) => ({ name, value, platforms: limits[name] ?? platforms })));
+                        const configurations = { ...Record.fromEntries(choices.map(({ name, value }) => [name, value] as const)), ...merged.configurations };
+                        const target = Record.isEmptyRecord(configurations) ? merged : { ...merged, configurations };
+                        const states = Array.filterMap([target.options, ...Record.values<string, unknown>(configurations)], Filter.fromPredicateOption(decodeStatedOutputs));
+                        const slots = Number.ReducerMax.combineAll(states.values().map(({ outputs }) => outputs.length));
+                        return {
+                            target: { ...(states.length > 0 && { outputs: globalThis.Array.from({ length: slots }, (_, i) => `{options.outputs.${i}}`) }), ...(SEQUENCED_EXECUTORS.has(target.executor ?? '') ? spreadTarget(target) : target) } satisfies TargetConfiguration,
+                            platforms: platformsOf(group.map(Struct.get('platforms'))),
+                            selections: Record.map(Array.groupBy(choices, Struct.get('name')), (stating) => platformsOf(stating.map(Struct.get('platforms')))),
+                            local: group.some(Struct.get('local')),
+                            releaseElsewhere: first.elsewhere && group.some(Struct.get('release')),
+                        };
                     });
+                    const release = Record.values(operations).some(Struct.get('releaseElsewhere')) ? undefined : project.release;
+                    const declared = Record.map(operations, ({ target }): TargetConfiguration => target);
                     const releaseRows = rows.filter(Struct.get('release'));
                     const releaseTargets = Array.dedupe(releaseRows.map(Struct.get('name')));
                     const systems = Array.dedupe(releaseRows.flatMap(Struct.get('systems')));
                     const attached = { ...technologyOf(spec.technology), ...(systems.length > 0 && { systems }) };
-                    const platformsByTarget = Record.map(variants, (group) => platformsOf(group.map(Struct.get('platforms'))));
-                    const limits = { ...(releaseTargets.length > 0 && { [targetName('attach')]: platformsOf(releaseTargets.map((name) => platformsByTarget[name] ?? [])) }), ...platformsByTarget };
-                    const selections = Record.map(variants, (group) =>
-                        Record.map(
-                            Array.groupBy(
-                                group.flatMap(({ target, platforms, limits: selected }) => Record.keys(target.configurations ?? {}).map((configuration) => ({ configuration, platforms: selected[configuration] ?? platforms }))),
-                                Struct.get('configuration'),
-                            ),
-                            (stating) => platformsOf(stating.map(Struct.get('platforms'))),
-                        ),
-                    );
-                    const locals = new Set(rows.filter(Struct.get('local')).map(Struct.get('name')));
-                    const declared = Record.map(merged, (target): TargetConfiguration => {
-                        const states = Array.filterMap([target.options, ...Record.values<string, unknown>(target.configurations ?? {})], Filter.fromPredicateOption(decodeStatedOutputs));
-                        return { ...(states.length > 0 && { outputs: Array.dedupe(states.flatMap(({ outputs }) => outputs.keys().toArray())).map((i) => `{options.outputs.${i}}`) }), ...(SEQUENCED_EXECUTORS.has(target.executor ?? '') ? spreadTarget(target) : target) };
-                    });
+                    const limits = { ...(releaseTargets.length > 0 && { [targetName('attach')]: platformsOf(releaseTargets.map((name) => operations[name]?.platforms ?? [])) }), ...Record.map(operations, Struct.get('platforms')) };
                     const contributions = Array.ensure<CleanContribution>(clean ?? []);
                     const cleans = file === cacheOwner && root === posix.dirname(file) && spec.cleanSharedCache !== undefined ? [...contributions, spec.cleanSharedCache(root, host.commands().exec)] : contributions;
                     const cleaning = Array.map(Array.isReadonlyArrayNonEmpty(cleans) ? cleans : Array.of<CleanContribution>({}), ({ cwd, commands, cacheCommands, patterns, cachePatterns, ...cleaned }): TargetConfiguration => ({
@@ -1031,7 +1022,7 @@ const Plugin = Object.assign(
                     const combined = Record.union(declared, extra, mergeTargetConfigurations);
                     const resolvedRelease = release !== undefined && versionActions !== undefined && release.version?.versionActions === undefined ? { ...release, version: { versionActions, ...release.version } } : release;
                     const hasRelease = resolvedRelease !== undefined && Struct.keys(resolvedRelease).length > 0;
-                    const finalizedRows = Record.toEntries(combined).map(([name, target]) => {
+                    const finalizedRows = Record.map(combined, (target, name) => {
                         const parts = variants[name] ?? [];
                         const row = Option.liftPredicate(target, (candidate) => candidate.executor === RUN && candidate.metadata?.['launch'] === undefined && parts.every(({ platforms }) => platforms.length === 0)).pipe(
                             Option.flatMap(({ options, configurations = {} }) => Option.all({ options: singleCommand(options), configurations: Option.all(Record.map(configurations, (configuration: object) => (Record.isEmptyRecord({ ...configuration }) ? Option.some(configuration) : singleCommand(configuration)))) })),
@@ -1048,14 +1039,11 @@ const Plugin = Object.assign(
                         const runs = !elsewhere && (quoted.executor ?? quoted.command) !== undefined;
                         const { inputs = ownModules.length > 0 || externalDependencies.length > 0 ? ['default', '^default'] : undefined } = placed;
                         const targetInputs = inputs === undefined || Array.isReadonlyArrayEmpty(inputs) ? inputs : joinInputs([...inputs, ...(runs ? [{ externalDependencies }] : []), ...moduleInputs, ...(launched ? pluginSettings : [])]);
-                        return { name, target: { ...placed, ...(targetInputs !== undefined && { inputs: targetInputs }) } satisfies TargetConfiguration, ownModules, installed };
+                        return { target: { ...placed, ...(targetInputs !== undefined && { inputs: targetInputs }) } satisfies TargetConfiguration, ownModules, installed };
                     });
-                    const finalized = Record.fromEntries(finalizedRows.map(({ name, target }) => [name, target] as const));
+                    const finalized = Record.map(finalizedRows, Struct.get('target'));
                     const memberships = Array.groupBy(
-                        Array.dedupeWith(
-                            rows.flatMap(({ name, joinName }) => (joinName === undefined ? [] : [{ name, joinName }])),
-                            (l, r) => l.name === r.name,
-                        ),
+                        Record.values(variants).flatMap((group) => Array.fromNullishOr(group.find(({ joinName }) => joinName !== undefined)?.joinName).map((joinName) => ({ name: group[0].name, joinName }))),
                         Struct.get('joinName'),
                     );
                     const joins = Record.map(memberships, (members, joinName): TargetConfiguration => {
@@ -1080,10 +1068,10 @@ const Plugin = Object.assign(
                             const holders = [name, ...(memberships[name] ?? []).map(Struct.get('name'))];
                             const platforms = platformsOf(holders.flatMap((holder) => Option.toArray(Record.get(limits, holder))));
                             const configurations = Record.filter(
-                                Record.map(target.configurations ?? {}, (_, configuration) => ({ platforms: platformsOf(holders.flatMap((holder) => Option.toArray(Record.get(selections[holder] ?? {}, configuration)))) })),
+                                Record.map(target.configurations ?? {}, (_, configuration) => ({ platforms: platformsOf(holders.flatMap((holder) => Option.toArray(Record.get(operations[holder]?.selections ?? {}, configuration)))) })),
                                 (selected) => selected.platforms.length > 0 && !Equal.equals(selected.platforms, platforms),
                             );
-                            const placement = { ...(platforms.length > 0 && { platforms }), ...(!Record.isEmptyRecord(configurations) && { configurations }), ...(locals.has(name) && { local: true }) };
+                            const placement = { ...(platforms.length > 0 && { platforms }), ...(!Record.isEmptyRecord(configurations) && { configurations }), ...(operations[name]?.local === true && { local: true }) };
                             return Struct.keys(placement).length === 0 ? target : { ...target, metadata: { ...target.metadata, ...placement } };
                         },
                     );
@@ -1093,7 +1081,8 @@ const Plugin = Object.assign(
                     const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata', 'tags']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
                     const tags = Array.dedupe([...(project.tags ?? []), ...(hasRelease ? ['release'] : [])]);
                     const out: Omit<ProjectConfiguration, 'root'> = { ...rest, ...(tags.length > 0 && { tags }), ...(hasRelease && { release: resolvedRelease }), ...(Struct.keys(targets).length > 0 && { targets }) };
-                    return { root, moduleFiles: Array.dedupe(finalizedRows.flatMap(Struct.get('ownModules'))), installed: finalizedRows.flatMap(Struct.get('installed')), project: out };
+                    const contributionsByTarget = Record.values(finalizedRows);
+                    return { root, moduleFiles: Array.dedupe(contributionsByTarget.flatMap(Struct.get('ownModules'))), installed: contributionsByTarget.flatMap(Struct.get('installed')), project: out };
                 });
                 const configured = Record.fromEntries(own.map(({ root, project }) => [root, project] as const));
                 const result: CreateNodesResult = { ...(Struct.keys(configured).length > 0 && { projects: configured }), ...(inference.externalNodes !== undefined && Struct.keys(inference.externalNodes).length > 0 && { externalNodes: { ...inference.externalNodes } }) };
@@ -1112,7 +1101,7 @@ const Plugin = Object.assign(
                 };
             });
             const entriesByFile = new Map<string, CacheEntry>([...hits, ...evaluated.map((entry) => [entry.file, entry] as const)]);
-            const ordered = files.flatMap((file) => Array.fromNullishOr(entriesByFile.get(file)));
+            const ordered = Array.flatMapNullishOr(files, (file) => entriesByFile.get(file));
             ordered.flatMap(Struct.get('warnings')).forEach((warning) => emitPluginWorkerLog('warn', warning));
             inferredEdges.set(dependencyKey(workspaceRoot, raw), ordered.flatMap(Struct.get('edges')));
             const freshStamps = current && Array.isArrayNonEmpty(evaluated) ? yield* computeStamps(evaluated) : [];

@@ -6,7 +6,8 @@ import { assert } from '@effect/vitest';
 import { Annotations } from '@rasm/mcp/annotations';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Cause, Context, Deferred, Duration, Effect, FiberDiagnostics, Layer, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { webHandler } from '@rasm/testing/server/web-handler';
+import { Array, Cause, Context, Deferred, Duration, Effect, FiberDiagnostics, flow, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpTest, Tool, Toolkit } from 'effect/ai';
 import { Sse } from 'effect/encoding';
 import { HttpRouter, HttpServer } from 'effect/http';
@@ -64,6 +65,7 @@ class Probe extends Context.Service<Probe>()('@rasm/test-mcp/sample-server/Probe
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readLine = Schema.decodeUnknownOption(McpSchema.TextContent);
+const readHandle = flow(Schema.decodeUnknownEffect(Issued), Effect.map(Struct.get('handle')));
 const decodeCall = Schema.decodeUnknownEffect(Schema.Struct({ result: McpSchema.CallToolResult }));
 const decodeJson = Schema.decodeUnknownEffect(Json);
 const encodeJson = Schema.encodeUnknownEffect(Json);
@@ -151,17 +153,18 @@ const SampleServer = {
     Early,
     Finished,
     withDeadline,
+    readHandle,
+    decodeCall,
     listen: Effect.gen(function* () {
         const routes = HttpRouter.serve(Server.layerHttp({ ...MANIFEST, ...SETTINGS, path: '/', registrations: registrationsOf(yield* Probe.make) }), { disableListenLog: true, disableLogger: true });
         const listening = yield* routes.pipe(Layer.provideMerge(layerServer(createServer, { host: '127.0.0.1', port: 0 })), Layer.provide([HttpServer.layerServices, platform]), Layer.build);
         return new URL(HttpServer.formatAddress(Context.get(listening, HttpServer.HttpServer).address));
     }),
-    withSupervisor: Effect.fnUntraced(function* <E, R>(run: (settle: Effect.Effect<void>) => Effect.Effect<void, E, R>) {
+    withSupervisor: Effect.fnUntraced(function* <Y extends Effect.Effect<unknown, object, Scope.Scope>>(run: (settle: Effect.Effect<void>) => Generator<Y, void, never>) {
         const diagnostics = yield* FiberDiagnostics.make();
-        yield* run(FiberDiagnostics.settle(diagnostics)).pipe(Effect.scoped, Effect.withSupervisor(diagnostics));
+        yield* Effect.gen(() => run(FiberDiagnostics.settle(diagnostics))).pipe(Effect.scoped, Effect.withSupervisor(diagnostics));
         assert.deepStrictEqual(yield* FiberDiagnostics.snapshot(diagnostics), []);
     }),
-    readHandle: (line: string | undefined) => Schema.decodeUnknownOption(Issued)(line).pipe(Option.map(Struct.get('handle'))),
     lines: ({ content }: { readonly content: readonly unknown[] }) => Array.flatMap(content, (block) => Option.match(readLine(block), { onNone: Array.empty, onSome: ({ text }) => text.split('\n') })),
     names: (client: McpTest.Client) => Effect.map(client.listTools(), ({ tools }) => Array.map(tools, Struct.get('name'))),
     awaitListing: <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done: Predicate.Predicate<A>) =>
@@ -184,8 +187,7 @@ const SampleServer = {
     open: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { handshake = true }: { readonly handshake?: boolean } = {}) {
         const [probe, address] = yield* Effect.all([Probe.make, Effect.fromResult(Host.hostPortFromString('192.0.2.10:7000'))]);
         const endpoint = Server.layerHttp({ ...MANIFEST, ...SETTINGS, address, hosts: ['mcp.example'], instructions: INSTRUCTIONS.stated, registrations: registrationsOf(probe) });
-        const { handler, dispose } = HttpRouter.toWebHandler(endpoint.pipe(Layer.provide([HttpServer.layerServices, platform])), { disableLogger: true });
-        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const handler = yield* webHandler(endpoint.pipe(Layer.provide([HttpServer.layerServices, platform])));
         const stateless = Predicate.isTagged(protocol.runtime, 'Stateless');
         const post = (message: unknown, { headers = {} }: { readonly headers?: Record.ReadonlyRecord<string, string> } = {}) =>
             encodeJson(message).pipe(
@@ -225,7 +227,7 @@ const SampleServer = {
         };
         const answer = (method: string, params?: Record.ReadonlyRecord<string, unknown>, id?: string | number) => Effect.flatMap(call(method, params, id), (all) => Effect.fromNullishOr(all.at(-1)));
         const tool = (name: string, args: Record.ReadonlyRecord<string, unknown> = {}, extra: Record.ReadonlyRecord<string, unknown> = {}) => answer(McpSchema.CallTool._tag, { name, arguments: args, ...extra });
-        return { probe, post, messages, initialize, call, answer, tool, callTool: (name: string, args?: Record.ReadonlyRecord<string, unknown>, extra?: Record.ReadonlyRecord<string, unknown>) => tool(name, args, extra).pipe(Effect.flatMap(decodeCall), Effect.map(Struct.get('result'))) };
+        return { probe, post, messages, initialize, call, answer, tool, callTool: flow(tool, Effect.flatMap(decodeCall), Effect.map(Struct.get('result'))) };
     }),
 } as const;
 

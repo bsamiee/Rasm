@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
 import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
-import { ByteSize, Effect, Layer, Record } from 'effect';
+import { ByteSize, Effect, Layer, Record, Struct } from 'effect';
 import { Ffi } from '#/ffi';
 import { Processes } from '#/processes';
 import { sdk } from '#/sdk';
@@ -24,10 +24,7 @@ const make = Effect.gen(function* () {
     const task = ffi.getUint32(mach_task_self_());
     const host = yield* Effect.acquireRelease(
         Effect.sync(() => functions.mach_host_self()),
-        (port) =>
-            Effect.sync(() => {
-                functions.mach_port_deallocate(task, port);
-            }),
+        (port) => Effect.sync(() => functions.mach_port_deallocate(task, port)),
     );
     const mib = Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFALLDATA, 0, IFDATA_GENERAL);
     const interfaces = call('interfaces', functions.sysctl, mib.join('.'));
@@ -48,20 +45,15 @@ const make = Effect.gen(function* () {
                     })),
             ),
         ),
-        memory: Effect.suspend(() => {
+        memory: Effect.gen(function* () {
             const statistics = Buffer.alloc(vm_statistics64.size);
             const count = Uint32Array.of(HOST_VM_INFO64_COUNT);
             const called = call('memory', functions.host_statistics64);
-            return checkMach(called, () => functions.host_statistics64(host, HOST_VM_INFO64, statistics, count)).pipe(
-                Effect.filterOrFail(() => count[0] === HOST_VM_INFO64_COUNT, () => Ffi.invalidError(called, `wrote ${count[0]} of ${HOST_VM_INFO64_COUNT} host statistics words`)),
-                Effect.map(() => {
-                    const values = decodeMemory(statistics);
-                    return {
-                        used: ByteSize.bytes(ffi.getUint64(symbols.vm_kernel_page_size()) * BigInt(Math.max(0, values.internal_page_count - values.purgeable_count) + values.wire_count + values.compressor_page_count)),
-                        paging: { faults: Number(values.faults), pageins: Number(values.pageins), pageouts: Number(values.pageouts), swapins: Number(values.swapins), swapouts: Number(values.swapouts) },
-                    };
-                }),
-            );
+            yield* checkMach(called, () => functions.host_statistics64(host, HOST_VM_INFO64, statistics, count));
+            yield* count[0] === HOST_VM_INFO64_COUNT ? Effect.void : Effect.fail(Ffi.invalidError(called, `wrote ${count[0]} of ${HOST_VM_INFO64_COUNT} host statistics words`));
+            const values = decodeMemory(statistics);
+            const used = Math.max(0, values.internal_page_count - values.purgeable_count) + values.wire_count + values.compressor_page_count;
+            return { used: ByteSize.bytes(ffi.getUint64(symbols.vm_kernel_page_size()) * BigInt(used)), paging: Record.map(Struct.pick(values, ['faults', 'pageins', 'pageouts', 'swapins', 'swapouts']), Number) };
         }),
         process: Effect.all([processes.taskInfo(self), processes.descriptorCount(self), processes.resourceUsage(self)]).pipe(
             Effect.map(([info, descriptors, usage]) => ({ threads: info.pti_threadnum, virtual: info.pti_virtual_size, descriptors, disk: { [DISK_IO_DIRECTION_VALUE_READ]: usage.ri_diskio_bytesread, [DISK_IO_DIRECTION_VALUE_WRITE]: usage.ri_diskio_byteswritten } })),

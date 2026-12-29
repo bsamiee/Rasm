@@ -1,4 +1,4 @@
-import { Array, Cache, Cause, Context, Effect, Equal, Function, Layer, MutableRef, Predicate, RcRef, Record, Schedule, Stream } from 'effect';
+import { Array, Cache, Cause, Context, Effect, Equal, Function, Layer, MutableRef, Number, Predicate, RcRef, Record, Schedule, Stream } from 'effect';
 import { type ProgramInfo, bindFramebufferInfo, createFramebufferInfo, createProgramInfoFromProgram, createTexture, setUniforms } from 'twgl.js';
 import { ToneMap } from '#/generated/tone-map';
 import { Pass } from '#/shaders/pass.gpu';
@@ -37,7 +37,7 @@ interface Drawing extends Look {
 
 const offsets = (steps: RenderPass['steps'], [width, height]: readonly [number, number]): readonly number[] => {
     const halvings = Math.ceil(Math.log2(Math.max(width, height)));
-    return steps === 'halving' ? [0, ...Array.makeBy(halvings, (index) => 2 ** (halvings - 1 - index))] : Array.makeBy(steps, Function.identity);
+    return steps === 'halving' ? [0, ...globalThis.Array.from({ length: halvings }, (_, index) => 2 ** (halvings - 1 - index))] : Array.makeBy(steps, Function.identity);
 };
 
 const interpolateParams = (from: Params, to: Params, share: number): Params =>
@@ -76,20 +76,20 @@ const open = Effect.gen(function* () {
         );
         gl.linkProgram(program);
         const completion = Effect.sync(() => parallel === null || gl.isContextLost() || gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR) === true);
-        yield* completion.pipe(Effect.repeat({ until: Boolean, schedule: Schedule.exponential('1 millis') }));
-        const isLinked = gl.getProgramParameter(program, gl.LINK_STATUS) === true;
         const refusal = Effect.sync(() => {
             const logs = [gl.getProgramInfoLog(program), ...shaders.map((shader) => gl.getShaderInfoLog(shader))];
-            gl.deleteProgram(program);
             return new Cause.UnknownError(fragment, logs.filter(Predicate.isTruthy).join('\n'));
         });
         const refused = Effect.suspend(() => (gl.isContextLost() ? Effect.never : Effect.flip(refusal)));
-        const info = yield* isLinked ? Effect.sync(() => createProgramInfoFromProgram(gl, program)) : refused;
-        shaders.forEach((shader) => gl.deleteShader(shader));
-        return info;
+        return yield* completion.pipe(
+            Effect.repeat({ until: Boolean, schedule: Schedule.exponential('1 millis') }),
+            Effect.andThen(() => (gl.getProgramParameter(program, gl.LINK_STATUS) === true ? Effect.succeed(createProgramInfoFromProgram(gl, program)) : refused)),
+            Effect.ensuring(Effect.sync(() => shaders.forEach((shader) => gl.deleteShader(shader)))),
+            Effect.onError(() => Effect.sync(() => gl.deleteProgram(program))),
+        );
     });
 
-    const programs = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (fragment: string) => Effect.tapError(linkProgram(fragment), Effect.logError) });
+    const programs = yield* Cache.make({ capacity: globalThis.Number.POSITIVE_INFINITY, lookup: (fragment: string) => Effect.tapError(linkProgram(fragment), Effect.logError) });
 
     const image = Effect.fnUntraced(function* (min: GLenum, mag: GLenum, wrapT: GLenum = gl.CLAMP_TO_EDGE) {
         const texture = yield* Effect.acquireRelease(
@@ -181,7 +181,7 @@ const open = Effect.gen(function* () {
                     return { last: targets.next, next: targets.last };
                 }, before);
             Array.fromNullishOr(works && hasMipmaps ? pair.last.texture : null).forEach(updateMipmaps);
-            const version = before.version + Number(works);
+            const version = before.version + globalThis.Number(works);
             MutableRef.set(stageState, { ...before, ...(works && { uniformVersions, params }), last: pair.last, next: pair.next, version, idle, owed: works ? Math.max(owed - times * each, 0) : Math.min(owed, each) });
             return { works: hasChanged || (hasFeedback && idle < settles), image: { texture: pair.last.texture, version } };
         };
@@ -224,21 +224,31 @@ const open = Effect.gen(function* () {
             const finish = yield* Cache.get(programs, CLOSING.fragment);
             const calmImage = yield* image(gl.NEAREST, gl.NEAREST);
             const pressImage = yield* image(gl.NEAREST, gl.NEAREST);
-            const pictures = yield* Effect.replicateEffect(image(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR), 4);
             const stirs = yield* Effect.forEach(influence, (pass) => stage(pass, size));
             const drawings = yield* Effect.forEach(
                 layers,
                 (passes, index) => Effect.all({ stages: Effect.forEach(index < layers.length - 1 ? [...passes, CLOSING] : passes, (pass) => stage(pass, size), { concurrency: 'unbounded' }), ramp: image(gl.LINEAR, gl.LINEAR, gl.MIRRORED_REPEAT), records: image(gl.NEAREST, gl.NEAREST) }),
                 { concurrency: 'unbounded' },
             );
-            const usesPicture = (index: number) => drawings.some(({ stages }, layer) => stages.some(({ inputs }) => `picture${index}Frame` in inputs || (index === 0 && layer === 0 && 'sourceFrame' in inputs)));
+            const pictureSlots = Array.dedupe(
+                drawings.flatMap(({ stages }, layer) =>
+                    stages.flatMap(({ inputs }) =>
+                        Object.keys(inputs).flatMap((name) => {
+                            const slot = /^picture(?<slot>\d+)Frame$/v.exec(name)?.groups?.['slot'];
+                            return layer === 0 && name === 'sourceFrame' ? [0] : Array.fromNullishOr(slot).map(globalThis.Number);
+                        }),
+                    ),
+                ),
+            ).toSorted(Number.Order);
+            const pictures = new Map(yield* Effect.forEach(pictureSlots, (slot) => Effect.map(image(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR), (texture) => [slot, texture] as const)));
             const surfaceState = MutableRef.make<{ readonly uniformVersions: Values; readonly fence: WebGLSync | null }>({ uniformVersions: {}, fence: null });
+            yield* Effect.addFinalizer(() => Effect.sync(() => gl.deleteSync(MutableRef.get(surfaceState).fence)));
             return {
-                pictureSlots: [...pictures.keys()].filter(usesPicture),
+                pictureSlots,
                 picture: (source: TexImageSource, index: number) =>
                     Effect.try({
                         try: () =>
-                            pictures[index]?.put(() => {
+                            pictures.get(index)?.put(() => {
                                 uploadPixels(gl.SRGB8_ALPHA8, source, true);
                                 gl.generateMipmap(gl.TEXTURE_2D);
                             }),
@@ -249,18 +259,18 @@ const open = Effect.gen(function* () {
                     delta: number,
                     { frame, places, presses, influence: influenceLook, layers: looks }: { readonly frame: Values; readonly places: readonly (readonly number[])[]; readonly presses: readonly (readonly number[])[]; readonly influence: Look; readonly layers: readonly Drawing[] },
                 ) => {
-                    const pictureUniforms = pictures.flatMap((picture, index) => [[`picture${index}Frame`, picture.get()] as const, [`picture${index}Place`, places[index] ?? WHOLE] as const]);
+                    const pictureUniforms = [...pictures].flatMap(([index, picture]) => [[`picture${index}Frame`, picture.get()] as const, [`picture${index}Place`, places[index] ?? WHOLE] as const]);
                     const shared: Values = { ...frame, ...Record.fromEntries(pictureUniforms), pressRows: pressImage.fill(presses, () => uploadNumbers([gl.RGBA32F, gl.RGBA, 4], presses)) };
                     const influenceRun = run(stirs, shared, influenceLook, delta);
                     const layerUniforms: Values = { ...shared, influenceFrame: influenceRun.uniforms['drawingFrame'] ?? calmImage.get() };
                     const composite = Array.zip(drawings, looks).reduce<{ readonly works: boolean; readonly source: Values; readonly uniforms: Values }>(
                         (before, [{ stages, ramp, records }, look], index) => {
                             const rampRows = ramp.fill(look.ramp.content, () => uploadPixels(gl.RGBA, look.ramp.paint(), false));
-                            const recordRows = records.fill(look.records, () => uploadNumbers([gl.RG32F, gl.RG, 2], look.records));
-                            const { uniforms, works } = run(stages, { ...layerUniforms, ...before.source, rampRows, recordRows, 'layerValues.over': Number(index > 0), 'layerValues.beneath': Number(index < looks.length - 1) }, look, delta);
+                            const recordRows = stages.some(({ inputs }) => 'recordRows' in inputs) ? records.fill(look.records, () => uploadNumbers([gl.RG32F, gl.RG, 2], look.records)) : records.get();
+                            const { uniforms, works } = run(stages, { ...layerUniforms, ...before.source, rampRows, recordRows, 'layerValues.over': globalThis.Number(index > 0), 'layerValues.beneath': globalThis.Number(index < looks.length - 1) }, look, delta);
                             return { works: before.works || works, source: { sourceFrame: uniforms['drawingFrame'], sourcePlace: WHOLE }, uniforms };
                         },
-                        { works: influenceRun.works, source: { sourceFrame: pictures[0]?.get(), sourcePlace: places[0] ?? WHOLE }, uniforms: layerUniforms },
+                        { works: influenceRun.works, source: { sourceFrame: pictures.get(0)?.get() ?? calmImage.get(), sourcePlace: places[0] ?? WHOLE }, uniforms: layerUniforms },
                     );
                     const { uniformVersions: before, fence } = MutableRef.get(surfaceState);
                     const own = selectUniforms(finish, composite.uniforms);

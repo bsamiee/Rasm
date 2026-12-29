@@ -1,4 +1,4 @@
-import { Array, HashSet, Number, Option, Schema } from 'effect';
+import { Array, Function, HashSet, Number, Option, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -50,21 +50,24 @@ class ListSelection extends Schema.Class<ListSelection, { readonly ListSelection
 
     static readonly empty = ListSelection.make({ selected: HashSet.empty(), anchor: Option.none(), lead: Option.none(), focused: Option.none(), baseline: Option.none() });
 
-    transition(event: typeof Event.Type, { ids, limit = Infinity, required = false, exists = () => false, isLocked = () => false }: Rules): ListSelection {
+    transition(event: typeof Event.Type, { ids, limit = Infinity, required = false, exists = Function.constFalse, isLocked = Function.constFalse }: Rules): ListSelection {
         const { selected, anchor, lead, focused, baseline } = this;
         const initialSelection = Option.getOrElse(baseline, () => selected);
-        const lockedSelection = HashSet.filter(initialSelection, isLocked);
+        const lockedSelection = () => HashSet.filter(initialSelection, isLocked);
         const addWithinLimit = (base: HashSet.HashSet<string>, added: readonly string[]) => HashSet.union(base, HashSet.fromIterable(added.filter((id) => !HashSet.has(base, id) && !isLocked(id)).slice(0, Number.max(0, limit - HashSet.size(base)))));
         const removeUnlocked = (base: HashSet.HashSet<string>, removed: readonly string[]) => HashSet.difference(base, HashSet.fromIterable(removed.filter((id) => !isLocked(id))));
         const settle = (next: Partial<typeof State.Type>): typeof State.Type => ({ selected, anchor, lead, focused: Option.none(), baseline: Option.none(), ...next });
-        const replace = (replacement: readonly string[]) => settle({ selected: addWithinLimit(lockedSelection, limit === 1 ? replacement.slice(-1) : replacement), anchor: Array.last(replacement), lead: Option.orElse(Array.last(replacement), () => lead) });
+        const replace = (replacement: readonly string[]) => {
+            const last = Array.last(replacement);
+            return settle({ selected: addWithinLimit(lockedSelection(), limit === 1 ? Option.toArray(last) : replacement), anchor: last, lead: Option.orElse(last, () => lead) });
+        };
         const next = Event.match(event, {
             Replaced: ({ ids: replacement }) => replace(replacement),
             Toggled: ({ ids: scope }) => {
                 const last = Array.last(scope);
                 const remaining = removeUnlocked(selected, scope);
                 const nextAnchor = Option.exists(anchor, (id) => scope.includes(id)) ? Array.findFirst(ids, (id) => HashSet.has(remaining, id)) : anchor;
-                return scope.every((id) => HashSet.has(selected, id)) ? settle({ selected: remaining, anchor: nextAnchor, lead: last }) : settle({ selected: addWithinLimit(limit === 1 ? lockedSelection : selected, scope), anchor: last, lead: last });
+                return scope.every((id) => HashSet.has(selected, id)) ? settle({ selected: remaining, anchor: nextAnchor, lead: last }) : settle({ selected: addWithinLimit(limit === 1 ? lockedSelection() : selected, scope), anchor: last, lead: last });
             },
             Extended: ({ id, isAdditive, from }) => {
                 const startsAtFocus = from === 'focus' && Option.isSome(focused);
@@ -74,13 +77,20 @@ class ListSelection extends Schema.Class<ListSelection, { readonly ListSelection
                 );
                 const end = Option.getOrElse(lead, () => start);
                 const last = startsAtFocus ? [] : range(ids, start, end);
-                return limit === 1 ? replace([id]) : settle({ selected: addWithinLimit(isAdditive ? removeUnlocked(selected, last) : lockedSelection, range(ids, start, id)), anchor: Option.some(start), lead: Option.some(id) });
+                return limit === 1 ? replace([id]) : settle({ selected: addWithinLimit(isAdditive ? removeUnlocked(selected, last) : lockedSelection(), range(ids, start, id)), anchor: Option.some(start), lead: Option.some(id) });
             },
             Focused: ({ id }) => settle({ focused: Option.some(id) }),
             Covered: ({ ids: covered, combine }) => {
-                const base = { replace: lockedSelection, add: initialSelection, invert: removeUnlocked(initialSelection, covered) }[combine];
-                const added = combine === 'invert' ? covered.filter((id) => !HashSet.has(initialSelection, id)) : covered;
-                return settle({ selected: addWithinLimit(base, added), anchor: Array.head(covered), lead: Array.last(covered), baseline: Option.some(initialSelection) });
+                const combineSelection = {
+                    replace: () => addWithinLimit(lockedSelection(), covered),
+                    add: () => addWithinLimit(initialSelection, covered),
+                    invert: () =>
+                        addWithinLimit(
+                            removeUnlocked(initialSelection, covered),
+                            covered.filter((id) => !HashSet.has(initialSelection, id)),
+                        ),
+                };
+                return settle({ selected: combineSelection[combine](), anchor: Array.head(covered), lead: Array.last(covered), baseline: Option.some(initialSelection) });
             },
             Settled: () => settle({}),
             Restored: () => settle({ selected: initialSelection }),
@@ -91,18 +101,23 @@ class ListSelection extends Schema.Class<ListSelection, { readonly ListSelection
                 return settle({ selected: HashSet.filter(selected, (id) => knownIds.has(id) || exists(id)), anchor: replacementOf(anchor), lead: replacementOf(lead), focused: replacementOf(focused), baseline });
             },
         });
-        const fallback = Array.findFirst([...Option.toArray(next.lead), ...Option.toArray(next.anchor), ...ids], (id) => !isLocked(id));
-        return ListSelection.make(required && HashSet.isEmpty(next.selected) && !HashSet.isEmpty(selected) ? { ...next, selected: fallback.pipe(Array.fromOption, HashSet.fromIterable), anchor: fallback, lead: fallback } : next);
+        const selectFallback = () => {
+            const fallback = Array.findFirst([...Option.toArray(next.lead), ...Option.toArray(next.anchor), ...ids], (id) => !isLocked(id));
+            return { ...next, selected: HashSet.fromIterable(Option.toArray(fallback)), anchor: fallback, lead: fallback };
+        };
+        return ListSelection.make(required && HashSet.isEmpty(next.selected) && !HashSet.isEmpty(selected) ? selectFallback() : next);
     }
 
     static readonly ofPress = (id: string, { shift, ctrl = false, meta = false, pointerType = '' }: { readonly shift: boolean; readonly ctrl?: boolean; readonly meta?: boolean; readonly pointerType?: string }, { behavior }: Pick<Rules, 'behavior'>): typeof Event.Type => {
-        const event = behavior === 'toggle' || ctrl !== meta || pointerType === 'touch' || pointerType === '' ? Event.Toggled({ ids: [id] }) : Event.Replaced({ ids: [id] });
-        return shift ? Event.Extended({ id, isAdditive: behavior === 'toggle' || ctrl !== meta, from: 'anchor' }) : event;
+        const isAdditive = behavior === 'toggle' || ctrl !== meta;
+        const choose = isAdditive || pointerType === 'touch' || pointerType === '' ? Event.Toggled : Event.Replaced;
+        return shift ? Event.Extended({ id, isAdditive, from: 'anchor' }) : choose({ ids: [id] });
     };
 
     static readonly ofMove = ({ id, shift, keepSelection }: { readonly id: string; readonly shift: boolean; readonly keepSelection: boolean }, { behavior }: Pick<Rules, 'behavior'>): typeof Event.Type => {
-        const event = behavior === 'replace' && !keepSelection ? Event.Replaced({ ids: [id] }) : Event.Focused({ id });
-        return shift ? Event.Extended({ id, isAdditive: behavior === 'toggle' || keepSelection, from: 'focus' }) : event;
+        const isAdditive = behavior === 'toggle' || keepSelection;
+        const event = isAdditive ? Event.Focused({ id }) : Event.Replaced({ ids: [id] });
+        return shift ? Event.Extended({ id, isAdditive, from: 'focus' }) : event;
     };
 }
 

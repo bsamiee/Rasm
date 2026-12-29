@@ -1,15 +1,12 @@
-import '@rasm/web-motion/styles/motion.css';
 import { assert, expect, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
-import { MotionScheme } from '@rasm/web-motion/scheme';
-import { Transition } from '@rasm/web-motion/transition';
 import { Effect } from 'effect';
-import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DisclosureCases } from '#/disclosure.cases';
 import { LayoutTransitionCases } from '#/layout-transition.cases';
+import { motion } from '#/mount.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -27,10 +24,7 @@ const clipped = (element: Element) => {
 };
 
 const open = Effect.fnUntraced(function* (state: (typeof LayoutTransitionCases)[keyof typeof LayoutTransitionCases], policy: string) {
-    yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
-    const container = yield* attachElement('main');
-    container.dataset['motion'] = policy;
-    yield* BrowserCase.mount(state, container);
+    yield* motion.measured(state, policy);
     const list = page.getByRole('list').element();
     const box = (element: Element) => {
         const corner = list.getBoundingClientRect();
@@ -246,10 +240,7 @@ it.effect(
 // --- [COLLAPSE]
 
 const disclose = Effect.fnUntraced(function* (policy: string) {
-    yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
-    const container = yield* attachElement('main');
-    container.dataset['motion'] = policy;
-    yield* BrowserCase.mount(DisclosureCases.collapse, container);
+    const container = yield* motion.measured(DisclosureCases.collapse, policy);
     const panel = () => container.querySelector('[role="region"]');
     const edges = () => {
         const element = panel() ?? container;

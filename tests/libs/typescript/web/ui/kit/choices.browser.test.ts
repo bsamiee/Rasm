@@ -3,7 +3,7 @@ import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Array, Effect } from 'effect';
-import { type Locator, page, userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { ChoicesCases } from '#/kit/choices.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -15,10 +15,6 @@ const search = page.getByRole('combobox', { name: 'Search' });
 const popup = page.getByRole('dialog');
 
 const option = (name: string) => page.getByRole('option', { name, exact: true });
-
-const press = (locator: Locator) => Effect.promise(() => userEvent.click(locator));
-
-const focus = (locator: Locator) => Effect.sync(() => locator.element().focus());
 
 const shows = (name: string) => Effect.promise(() => expect.element(option(name)).toBeVisible());
 
@@ -38,21 +34,12 @@ const lists = (...names: readonly string[]) =>
             .toStrictEqual(names),
     );
 
-const readerPress = (locator: Locator) =>
-    Effect.sync(() => {
-        const init = { bubbles: true, cancelable: true, composed: true, button: 0, detail: 0 };
-        const contact = { ...init, isPrimary: true, pointerType: 'mouse', width: 1, height: 1, pressure: 0 };
-        [new PointerEvent('pointerdown', contact), new MouseEvent('mousedown', init), new PointerEvent('pointerup', contact), new MouseEvent('mouseup', init), new PointerEvent('click', contact)].forEach((event) => {
-            locator.element().dispatchEvent(event);
-        });
-    });
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
     'walks a long select by the arrow keys while the mouse rests on it',
     Effect.fnUntraced(function* () {
-        const { keyboard, pointer, coordsIn } = yield* openCase(ChoicesCases.rows);
+        const { keyboard, pointer, coordsIn, press } = yield* openCase(ChoicesCases.rows);
         yield* press(fruit);
         yield* shows('Row 3');
         const toPoint = coordsIn(option('Row 3'));
@@ -71,7 +58,7 @@ it.live.each([
     { state: 'search', opens: search, first: ['{ArrowDown}'] },
 ] as const)('opens for a press of a screen reader, and stays open for the choice ($state)', ({ state, opens, first }) =>
     Effect.gen(function* () {
-        const { expectFocus, keyboard, expectStatus } = yield* openCase(ChoicesCases[state]);
+        const { expectFocus, keyboard, expectStatus, readerPress } = yield* openCase(ChoicesCases[state]);
         yield* readerPress(fruit);
         yield* expectFocus(opens);
         yield* Effect.forEach(first, keyboard);
@@ -83,7 +70,7 @@ it.live.each([
 
 it.live.each(['select', 'search'] as const)('stays open for a quick press that ends beside its button (%s)', (state) =>
     Effect.gen(function* () {
-        const { pointer, expectStatus, coordsIn } = yield* openCase(ChoicesCases[state]);
+        const { pointer, expectStatus, coordsIn, press } = yield* openCase(ChoicesCases[state]);
         const toPoint = coordsIn(fruit);
         yield* pointer({ ...toPoint(4, 12), keys: '[MouseLeft>]' });
         yield* expectStatus('Log', 'open');
@@ -97,7 +84,7 @@ it.live(
     'opens a select once for an Enter held down, and picks nothing with it',
     Effect.fnUntraced(function* () {
         const { keyboard, expectStatus } = yield* openCase(ChoicesCases.select);
-        yield* focus(fruit);
+        fruit.element().focus();
         yield* keyboard('{Enter>6/}');
         yield* highlights('Apple');
         yield* keyboard('{ArrowDown}');
@@ -110,7 +97,7 @@ it.live(
 it.live(
     'picks once for an Enter held down, and sends the form with the next one alone',
     Effect.fnUntraced(function* () {
-        const { keyboard, expectStatus } = yield* openCase(ChoicesCases.field);
+        const { keyboard, expectStatus, press } = yield* openCase(ChoicesCases.field);
         yield* press(fruit);
         yield* keyboard('ban');
         yield* lists('Banana');
@@ -126,7 +113,7 @@ it.live(
 it.live.each(['select', 'field'] as const)('opens and closes by Alt with an arrow, as a native select does (%s)', (state) =>
     Effect.gen(function* () {
         const { keyboard, expectStatus } = yield* openCase(ChoicesCases[state]);
-        yield* focus(fruit);
+        fruit.element().focus();
         yield* keyboard('{Alt>}{ArrowDown}{/Alt}');
         yield* expectStatus('Log', 'open');
         yield* keyboard('{Alt>}{ArrowUp}{/Alt}');
@@ -137,7 +124,7 @@ it.live.each(['select', 'field'] as const)('opens and closes by Alt with an arro
 it.live(
     'shows where the keys go after a press on the label',
     Effect.fnUntraced(function* () {
-        const { expectFocus, expectStatus } = yield* openCase(ChoicesCases.select);
+        const { expectFocus, expectStatus, press } = yield* openCase(ChoicesCases.select);
         yield* press(fruit);
         yield* press(option('Banana'));
         yield* expectStatus('Log', 'open pick Banana close');
@@ -150,7 +137,7 @@ it.live(
 it.live(
     'keeps the form unsent and the search open for an Enter that finds nothing',
     Effect.fnUntraced(function* () {
-        const { expectFocus, keyboard, expectStatus } = yield* openCase(ChoicesCases.search);
+        const { expectFocus, keyboard, expectStatus, press } = yield* openCase(ChoicesCases.search);
         yield* press(fruit);
         yield* expectFocus(search);
         yield* keyboard('zzz');
@@ -168,7 +155,7 @@ it.live(
 it.live(
     'types on after a press beside the list of a search',
     Effect.fnUntraced(function* () {
-        const { expectFocus, keyboard, pointer, coordsIn } = yield* openCase(ChoicesCases.search);
+        const { expectFocus, keyboard, pointer, coordsIn, press } = yield* openCase(ChoicesCases.search);
         yield* press(fruit);
         yield* expectFocus(search);
         yield* shows('Apple');
@@ -182,7 +169,7 @@ it.live(
 it.live(
     'takes a tag off again with a second Enter, and adds no other',
     Effect.fnUntraced(function* () {
-        const { expectFocus, keyboard, expectStatus } = yield* openCase(ChoicesCases.tags);
+        const { expectFocus, keyboard, expectStatus, press } = yield* openCase(ChoicesCases.tags);
         yield* press(fruit);
         yield* expectFocus(search);
         yield* keyboard('zu');
@@ -199,7 +186,7 @@ it.live(
 it.live(
     'goes back to the chosen row once a search is erased',
     Effect.fnUntraced(function* () {
-        const { expectFocus, keyboard } = yield* openCase(ChoicesCases.chosen);
+        const { expectFocus, keyboard, press } = yield* openCase(ChoicesCases.chosen);
         yield* press(fruit);
         yield* expectFocus(search);
         yield* keyboard('b');
@@ -214,7 +201,7 @@ it.live(
 it.live(
     'keeps a search above its button while typing shortens the list',
     Effect.fnUntraced(function* () {
-        const { expectFocus, keyboard } = yield* openCase(ChoicesCases.search, { style: 'padding-block-start: 520px' });
+        const { expectFocus, keyboard, press } = yield* openCase(ChoicesCases.search, { style: 'padding-block-start: 520px' });
         yield* press(fruit);
         yield* expectFocus(search);
         yield* shows('Apple');
@@ -233,7 +220,7 @@ it.effect(
     'finds a city by its letters without their accents',
     Effect.fnUntraced(function* () {
         const { keyboard, expectStatus } = yield* openCase(ChoicesCases.cities);
-        yield* focus(fruit);
+        fruit.element().focus();
         yield* keyboard('eco');
         yield* expectStatus('Log', 'pick École');
     }),
@@ -243,7 +230,7 @@ it.live(
     'previews the row a person is on, and ends the preview with the popup',
     Effect.fnUntraced(function* () {
         const { keyboard, expectStatus } = yield* openCase(ChoicesCases.select);
-        yield* focus(fruit);
+        fruit.element().focus();
         yield* keyboard('{ArrowDown}');
         yield* expectStatus('Preview', 'Apple');
         yield* keyboard('{ArrowDown}');
@@ -256,7 +243,7 @@ it.live(
 it.live(
     'draws a line between options that a screen reader passes over',
     Effect.fnUntraced(function* () {
-        yield* openCase(ChoicesCases.select);
+        const { press } = yield* openCase(ChoicesCases.select);
         yield* press(fruit);
         yield* shows('Apple');
         const findings = yield* Effect.promise(() => scanAccessibility(page.getByRole('listbox').element()));

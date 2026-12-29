@@ -1,4 +1,4 @@
-import { Array, Effect, MutableRef, Semaphore, UndefinedOr } from 'effect';
+import { Array, Effect, Semaphore, UndefinedOr } from 'effect';
 import { ExtensionError } from '#/errors';
 import { listen } from '#/listen';
 
@@ -8,7 +8,7 @@ type MenuItem<E, R> = chrome.contextMenus.CreateProperties & { readonly id: stri
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rowsOf = <E, R>(items: readonly MenuItem<E, R>[], parent: Pick<chrome.contextMenus.CreateProperties, 'contexts' | 'parentId'> = {}): readonly { readonly row: chrome.contextMenus.CreateProperties; readonly pick: MenuItem<E, R>['pick'] }[] =>
+const rowsOf = <E, R>(items: readonly MenuItem<E, R>[], parent: Pick<chrome.contextMenus.CreateProperties, 'contexts' | 'parentId'> = {}): readonly { readonly row: chrome.contextMenus.CreateProperties & { readonly id: string }; readonly pick: MenuItem<E, R>['pick'] }[] =>
     items.flatMap(({ children = [], pick, ...item }) => {
         const row = { ...parent, ...item };
         return [{ row, pick }, ...rowsOf(children, { contexts: row.contexts, parentId: item.id })];
@@ -29,22 +29,16 @@ const fit = <E, R>(items: readonly MenuItem<E, R>[], title: string): readonly Me
 };
 
 const openMenu = Effect.fn('openMenu')(function* <E = never, R = never>(items: readonly MenuItem<E, R>[], { overflow = '…' }: { readonly overflow?: string } = {}) {
-    const initial = rowsOf(fit(items, overflow));
-    const rowsRef = MutableRef.make(initial);
+    const handlers = new Map<chrome.contextMenus.OnClickData['menuItemId'], MenuItem<E, R>['pick']>();
     const turn = yield* Semaphore.make(1);
-    const replace = Effect.fnUntraced(function* (next: () => typeof initial) {
-        const rows = MutableRef.updateAndGet(rowsRef, next);
+    const update = Effect.fnUntraced(function* (next: readonly MenuItem<E, R>[]) {
         yield* ExtensionError.call('menu', () => browser.contextMenus.removeAll());
-        yield* Effect.forEach(rows, ({ row }) => createRow(row), { discard: true });
+        handlers.clear();
+        yield* Effect.forEach(rowsOf(fit(next, overflow)), ({ row, pick }) => Effect.map(createRow(row), () => handlers.set(row.id, pick)), { discard: true });
     }, turn.withPermit);
-    yield* listen(browser.contextMenus.onClicked, (info, tab) =>
-        Array.findFirst(MutableRef.get(rowsRef), ({ row }) => row.id === info.menuItemId).pipe(
-            Effect.fromOption,
-            Effect.flatMap(({ pick }) => pick?.(info, tab) ?? Effect.void),
-        ),
-    );
-    yield* replace(() => initial);
-    return { update: (nextItems: readonly MenuItem<E, R>[]) => replace(() => rowsOf(fit(nextItems, overflow))) };
+    yield* listen(browser.contextMenus.onClicked, (info, tab) => handlers.get(info.menuItemId)?.(info, tab) ?? Effect.void);
+    yield* update(items);
+    return { update };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -13,8 +13,6 @@ const control = page.getByRole('button', { name: 'Open the sheet list', exact: f
 
 const says = (text: string) => Effect.promise(() => expect.element(control).toHaveTextContent(text));
 
-const click = (name: string) => Effect.promise(() => page.getByRole('button', { name, exact: true }).click());
-
 const start = Effect.andThen(
     Effect.promise(() => control.click()),
     says('Press keys, or Escape to stop'),
@@ -66,13 +64,13 @@ it.live(
 it.live(
     'takes back a shortcut by Backspace and by its button',
     Effect.fnUntraced(function* () {
-        const { keyboard, expectStatus } = yield* openCase(ShortcutCases.held);
+        const { keyboard, expectStatus, pressButton } = yield* openCase(ShortcutCases.held);
         yield* start;
         yield* keyboard('{Backspace}');
         yield* expectStatus('Reports', 'cleared');
         yield* start;
         yield* keyboard('{Control>}j{/Control}');
-        yield* click('Clear shortcut');
+        yield* pressButton('Clear shortcut');
         yield* says('Record shortcut');
         yield* expectStatus('Reports', 'cleared, Mod+J, cleared');
     }),

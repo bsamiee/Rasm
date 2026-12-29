@@ -128,45 +128,43 @@ const exports = defineRules(import.meta.url, {
                     !isCopied(owner, node, key) && { node, messageId: 'forwarded', data: { key, value: program.source.getText(returnValue) } }
                 );
             },
-            Program: (_, program) =>
-                Exports.of(program).members.map(({ key, node, value, isAccessor }) => {
-                    const source = Node.unwrap(value);
-                    const projection = source.type === 'MemberExpression' && !source.optional ? source : undefined;
-                    const receiver = projection?.object ?? source;
-                    const variable = program.variable(receiver);
-                    const definition = variable !== undefined && Program.isModuleLevel(variable) ? program.definition(variable) : undefined;
-                    const isImported = definition?.type === 'ImportBinding';
-                    const isNamespace = program.definition(variable)?.node.type === 'ImportNamespaceSpecifier';
-                    const projectedKey = Node.key(projection);
-                    const owner = Node.as(definition?.node, 'VariableDeclarator')?.init ?? definition?.node;
-                    const ownerValue = owner && Node.unwrap(owner);
-                    const hidden = Node.isClass(ownerValue) ? fieldOf(ownerValue, projectedKey, true) : undefined;
-                    const isExported = definition !== undefined && !Node.contains(definition.node, node) && Exports.of(program).list.some((entry) => !entry.typeOnly && entry.definition === definition.node) && (hidden === undefined || Node.isPublic(hidden));
-                    const local = localValue(program, node, key, value);
-                    const isField = node.type === 'PropertyDefinition' && node.static && local?.isCallable === true;
-                    const kinds = [
-                        ['namespace', key === undefined || (source.type === 'Identifier' && isNamespace)],
-                        ['forwarded', projectedKey !== undefined && !isPaired(node, key) && ((isImported && (isNamespace || key === projectedKey)) || isExported || isOwnField(program, node, receiver, isAccessor))],
-                        ['imported', source.type === 'Identifier' && isImported && !isGathered(program, node)],
-                        ['local', local?.fits === true || isField],
-                    ] as const;
-                    const [messageId] = kinds.find(([, isFound]) => isFound) ?? [];
-                    return messageId !== undefined && { node, messageId, data: { key: key ?? '', value: program.source.getText(value) }, to: local?.fits === true ? Edits.inline(program, local.declarator, value) : undefined };
-                }),
         },
+        program: (program) =>
+            Exports.of(program).members.map(({ key, node, value, isAccessor }) => {
+                const source = Node.unwrap(value);
+                const projection = source.type === 'MemberExpression' && !source.optional ? source : undefined;
+                const receiver = projection?.object ?? source;
+                const variable = program.variable(receiver);
+                const definition = variable !== undefined && Program.isModuleLevel(variable) ? program.definition(variable) : undefined;
+                const isImported = definition?.type === 'ImportBinding';
+                const isNamespace = program.definition(variable)?.node.type === 'ImportNamespaceSpecifier';
+                const projectedKey = Node.key(projection);
+                const owner = Node.as(definition?.node, 'VariableDeclarator')?.init ?? definition?.node;
+                const ownerValue = owner && Node.unwrap(owner);
+                const hidden = Node.isClass(ownerValue) ? fieldOf(ownerValue, projectedKey, true) : undefined;
+                const isExported = definition !== undefined && !Node.contains(definition.node, node) && Exports.of(program).list.some((entry) => !entry.typeOnly && entry.definition === definition.node) && (hidden === undefined || Node.isPublic(hidden));
+                const local = localValue(program, node, key, value);
+                const isField = node.type === 'PropertyDefinition' && node.static && local?.isCallable === true;
+                const kinds = [
+                    ['namespace', key === undefined || (source.type === 'Identifier' && isNamespace)],
+                    ['forwarded', projectedKey !== undefined && !isPaired(node, key) && ((isImported && (isNamespace || key === projectedKey)) || isExported || isOwnField(program, node, receiver, isAccessor))],
+                    ['imported', source.type === 'Identifier' && isImported && !isGathered(program, node)],
+                    ['local', local?.fits === true || isField],
+                ] as const;
+                const [messageId] = kinds.find(([, isFound]) => isFound) ?? [];
+                return messageId !== undefined && { node, messageId, data: { key: key ?? '', value: program.source.getText(value) }, to: local?.fits === true ? Edits.inline(program, local.declarator, value) : undefined };
+            }),
     },
     'no-second-export': {
         type: 'suggestion',
         description: 'Report a module that exports a second concept',
         messages: { second: 'This module exports `{{main}}` already, and a reader should need one name. Make `{{name}}` part of it, or give its concept a module of its own' },
-        check: {
-            Program: (_, program) => {
-                const names = new Map(Exports.of(program).list.map((entry) => [entry.name, entry]));
-                const entries = names.has('default') ? [] : [...names.values()].flatMap(({ name, node, typeOnly, binding }) => (binding === undefined ? [] : [{ name, node, typeOnly, binding, parts: names.size > 1 ? partsOf(program, binding) : new Set() }]));
-                const values = entries.filter(({ typeOnly }) => !typeOnly);
-                const [main] = (values.length > 0 ? values : entries).toSorted((left, right) => right.parts.size - left.parts.size);
-                return entries.map(({ name, node, typeOnly, binding, parts }) => main !== undefined && name !== main.name && !(typeOnly && (main.parts.has(binding) || parts.has(main.binding))) && { node, messageId: 'second', data: { main: main.name, name } });
-            },
+        program: (program) => {
+            const names = new Map(Exports.of(program).list.map((entry) => [entry.name, entry]));
+            const entries = names.has('default') ? [] : [...names.values()].flatMap(({ name, node, typeOnly, binding }) => (binding === undefined ? [] : [{ name, node, typeOnly, binding, parts: names.size > 1 ? partsOf(program, binding) : new Set() }]));
+            const values = entries.filter(({ typeOnly }) => !typeOnly);
+            const [main] = (values.length > 0 ? values : entries).toSorted((left, right) => right.parts.size - left.parts.size);
+            return entries.map(({ name, node, typeOnly, binding, parts }) => main !== undefined && name !== main.name && !(typeOnly && (main.parts.has(binding) || parts.has(main.binding))) && { node, messageId: 'second', data: { main: main.name, name } });
         },
     },
     'no-reexport': {
@@ -176,20 +174,20 @@ const exports = defineRules(import.meta.url, {
         check: {
             ExportAllDeclaration: (node) => node.parent.type === 'Program' && { node, messageId: 'reexport' },
             ExportNamedDeclaration: (node, program) => node.parent.type === 'Program' && (node.source !== null || node.specifiers.some(({ local }) => program.definition(local)?.type === 'ImportBinding')) && { node, messageId: 'reexport' },
-            Program: (_, program) =>
-                Exports.of(program).list.map(({ node, definition, binding, typeOnly }) => {
-                    const isDefault = node.type === 'ExportDefaultDeclaration';
-                    const constant = Node.constant(definition);
-                    const isUnpacked = Node.as(Node.as(definition, 'VariableDeclarator')?.id, 'ObjectPattern')?.properties.some((property) => property.type === 'Property' && property.value === binding?.identifiers[0] && Node.key(property) !== undefined) === true;
-                    const value = typeOnly ? undefined : program.origin(isDefault ? node.declaration : constant?.init);
-                    const member = value?.type === 'MemberExpression' && !value.optional && Node.key(value) !== undefined ? value : undefined;
-                    const { type, node: source } = program.definition(member === undefined ? value : program.origin(member.object)) ?? {};
-                    const isNamespace = source?.type === 'ImportNamespaceSpecifier';
-                    const isWhole = member === undefined && (isDefault ? isNamespace : constant?.id.type === 'Identifier');
-                    const isPart = !isDefault && isNamespace && (member !== undefined || isUnpacked);
-                    return type === 'ImportBinding' && (isWhole || isPart) && { node, messageId: 'reexport' };
-                }),
         },
+        program: (program) =>
+            Exports.of(program).list.map(({ node, definition, binding, typeOnly }) => {
+                const isDefault = node.type === 'ExportDefaultDeclaration';
+                const constant = Node.constant(definition);
+                const isUnpacked = Node.as(Node.as(definition, 'VariableDeclarator')?.id, 'ObjectPattern')?.properties.some((property) => property.type === 'Property' && property.value === binding?.identifiers[0] && Node.key(property) !== undefined) === true;
+                const value = typeOnly ? undefined : program.origin(isDefault ? node.declaration : constant?.init);
+                const member = value?.type === 'MemberExpression' && !value.optional && Node.key(value) !== undefined ? value : undefined;
+                const { type, node: source } = program.definition(member === undefined ? value : program.origin(member.object)) ?? {};
+                const isNamespace = source?.type === 'ImportNamespaceSpecifier';
+                const isWhole = member === undefined && (isDefault ? isNamespace : constant?.id.type === 'Identifier');
+                const isPart = !isDefault && isNamespace && (member !== undefined || isUnpacked);
+                return type === 'ImportBinding' && (isWhole || isPart) && { node, messageId: 'reexport' };
+            }),
     },
 });
 

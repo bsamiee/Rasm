@@ -14,50 +14,33 @@ interface BreakerOptions extends Pick<Parameters<CircuitBreaker.CircuitBreaker['
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isClientError = Schema.is(RpcClientError.RpcClientError);
-const isRpcError = Schema.is(RpcError);
 const isCircuitBreakerError = Schema.is(CircuitBreaker.CircuitBreakerError);
-const isCircuitOpen = Schema.is(CircuitBreaker.CircuitOpen);
 
-const classifyExit: CircuitBreaker.Classifier<unknown, unknown> = (exit, { probe }) =>
-    Exit.match(exit, {
-        onSuccess: () => CircuitBreaker.success,
-        onFailure: (cause) =>
-            Match.value(Cause.squash(cause)).pipe(
-                Match.whenOr(
-                    () => Cause.hasDies(cause),
-                    isClientError,
-                    () => CircuitBreaker.failure(),
-                ),
-                Match.when(isRpcError, ({ reason }) =>
-                    RpcError.fields.reason.matchOrElse(
-                        reason,
-                        { Unavailable: ({ retryAfter }) => CircuitBreaker.failure({ retryAfter }), DeadlineExceeded: () => CircuitBreaker.failure(), RateLimited: ({ retryAfter }) => (probe ? CircuitBreaker.failure({ retryAfter }) : CircuitBreaker.ignored) },
-                        () => CircuitBreaker.ignored,
-                    ),
-                ),
-                Match.orElse(() => CircuitBreaker.ignored),
-            ),
-    });
+const classifyFailure = Match.fn((_: boolean, cause: Cause.Cause<unknown>) => Cause.squash(cause)).pipe(
+    Match.when(Schema.is(RpcClientError.RpcClientError), () => CircuitBreaker.failure()),
+    Match.when(Schema.is(RpcError), ({ reason }, probe: boolean) =>
+        RpcError.fields.reason.matchOrElse(reason, { Unavailable: ({ retryAfter }) => CircuitBreaker.failure({ retryAfter }), DeadlineExceeded: () => CircuitBreaker.failure(), RateLimited: ({ retryAfter }) => (probe ? CircuitBreaker.failure({ retryAfter }) : CircuitBreaker.ignored) }, () => CircuitBreaker.ignored),
+    ),
+    Match.orElse(() => CircuitBreaker.ignored),
+);
+
+const classifyExit: CircuitBreaker.Classifier<unknown, unknown> = (exit, { probe }) => Exit.match(exit, { onSuccess: () => CircuitBreaker.success, onFailure: (cause) => (Cause.hasDies(cause) ? CircuitBreaker.failure() : classifyFailure(probe, cause)) });
 
 function withCircuitBreaker<Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>, client: NoInfer<RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>>, options: BreakerOptions): RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError | RpcError>;
-function withCircuitBreaker({ requests }: RpcGroup.RpcGroup<Rpc.Any>, client: Parameters<typeof mapCalls>[0], { breaker, key = Function.identity, classify = classifyExit, onRejection }: BreakerOptions): object {
+function withCircuitBreaker<Failure, Services>({ requests }: RpcGroup.RpcGroup<Rpc.Any>, client: Parameters<typeof mapCalls<Failure, Services>>[0], { breaker, key = Function.identity, classify = classifyExit, onRejection }: BreakerOptions): object {
     return mapCalls(
         Record.filter(client, (_, method) => requests.has(method)),
         (call, method) => {
             const execute = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-                breaker.execute(effect, { key: key(method), classify, onRejection }).pipe(Effect.catchIf(isCircuitBreakerError, ({ reason }) => RpcError.of({ _tag: 'Unavailable', detail: reason.message, ...(isCircuitOpen(reason) && { retryAfter: reason.retryAfter }) }, method)));
-            return Match.value(call).pipe(
-                Match.when(Stream.isStream, <A, E, R>(stream: Stream.Stream<A, E, R>) =>
-                    stream.pipe(
-                        Stream.peel(Sink.take(1)),
-                        Effect.map(([first, rest]) => Stream.concat(Stream.fromArray(first), rest)),
-                        execute,
-                        Stream.unwrap,
-                    ),
-                ),
-                Match.orElse(execute),
-            );
+                breaker.execute(effect, { key: key(method), classify, onRejection }).pipe(Effect.catchIf(isCircuitBreakerError, ({ reason }) => RpcError.of({ _tag: 'Unavailable', detail: reason.message, ...('retryAfter' in reason && { retryAfter: reason.retryAfter }) }, method)));
+            return Stream.isStream(call)
+                ? call.pipe(
+                      Stream.peel(Sink.take(1)),
+                      Effect.map(([first, rest]) => Stream.concat(Stream.fromArray(first), rest)),
+                      execute,
+                      Stream.unwrap,
+                  )
+                : execute(call);
         },
     );
 }

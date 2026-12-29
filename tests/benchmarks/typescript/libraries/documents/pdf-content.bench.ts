@@ -42,41 +42,39 @@ describe('@rasm/pdf', () => {
                     return [pages, { document: before, comparison: new Comparison({ before, after }), words: words.map((page) => page.toSorted()) }] as const;
                 }),
             );
-            yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload('TextLayout.of pages', {
-                        work: ({ document }) => document.pages((page) => Effect.map(TextLayout.of(page, { order: 'Geometric' }), ({ text }) => text)).pipe(Stream.runCollect, run),
-                        verify: (texts, { words }) =>
-                            assert.deepStrictEqual(
-                                texts.map((text) => text.trim().split(/\s+/v).toSorted()),
-                                words,
-                            ),
-                    }),
-                    workload('PageInventory.of pages', {
-                        work: ({ document }) => document.pages((page) => Effect.map(PageInventory.of(page), ({ strokes, hasTransparency }) => ({ widths: strokes.map(Struct.get('width')), transparent: hasTransparency }))).pipe(Stream.runCollect, run),
-                        verify: (inventories, { words }) => {
-                            assert.strictEqual(inventories.length, words.length);
-                            assert.isTrue(inventories.every(({ widths, transparent }) => transparent && widths.length === 9 && [0.4, 0.75].every((drawn, index) => widths.filter((width) => Math.abs(width - drawn) < 1e-3).length === [8, 1][index])));
-                        },
-                    }),
-                    workload('Comparison.text pages', {
-                        work: ({ comparison }) => run(comparison.text()),
-                        verify: (changes, { words }) =>
-                            assert.deepStrictEqual(
-                                changes.map((change) => (Comparison.Change.guards.Replaced(change) ? [change.before, change.after].map((passages) => passages.map(({ page, words: changed }) => [page, ...changed.map(Struct.get('text'))])) : change._tag)),
-                                words.map((_, page) => [[[page, 'steel']], [[page, 'brass']]]),
-                            ),
-                    }),
-                    workload('Comparison.pixels pages', {
-                        work: ({ comparison }) => comparison.pixels({ resolution: 72 }).pipe(Stream.runCollect, run),
-                        verify: (differences, { words }) => {
-                            assert.strictEqual(differences.length, words.length);
-                            assert.isTrue(differences.every((difference) => Comparison.PageDifference.guards.Compared(difference) && difference.regions.length > 0 && difference.regions.every(({ minX, maxX, minY, maxY }) => minX >= 56 && maxX <= 304 && minY >= 842 - 700 - 12 && maxY <= 842 - 700 + 6)));
-                        },
-                        digest: (differences) => differences.map((difference) => (Comparison.PageDifference.guards.Compared(difference) ? difference.mismatchedPixels : difference._tag)),
-                    }),
-                ]),
-            );
+            yield* Workload.effect(bench, inputs, (workload) => [
+                workload('TextLayout.of pages', {
+                    work: ({ document }) => document.pages((page) => Effect.map(TextLayout.of(page, { order: 'Geometric' }), ({ text }) => text)).pipe(Stream.runCollect, run),
+                    verify: (texts, { words }) =>
+                        assert.deepStrictEqual(
+                            texts.map((text) => text.trim().split(/\s+/v).toSorted()),
+                            words,
+                        ),
+                }),
+                workload('PageInventory.of pages', {
+                    work: ({ document }) => document.pages((page) => Effect.map(PageInventory.of(page), ({ strokes, hasTransparency }) => ({ widths: strokes.map(Struct.get('width')), transparent: hasTransparency }))).pipe(Stream.runCollect, run),
+                    verify: (inventories, { words }) => {
+                        assert.strictEqual(inventories.length, words.length);
+                        assert.isTrue(inventories.every(({ widths, transparent }) => transparent && widths.length === 9 && [0.4, 0.75].every((drawn, index) => widths.filter((width) => Math.abs(width - drawn) < 1e-3).length === [8, 1][index])));
+                    },
+                }),
+                workload('Comparison.text pages', {
+                    work: ({ comparison }) => run(comparison.text()),
+                    verify: (changes, { words }) =>
+                        assert.deepStrictEqual(
+                            changes.map((change) => (Comparison.Change.guards.Replaced(change) ? [change.before, change.after].map((passages) => passages.map(({ page, words: changed }) => [page, ...changed.map(Struct.get('text'))])) : change._tag)),
+                            words.map((_, page) => [[[page, 'steel']], [[page, 'brass']]]),
+                        ),
+                }),
+                workload('Comparison.pixels pages', {
+                    work: ({ comparison }) => comparison.pixels({ resolution: 72 }).pipe(Stream.runCollect, run),
+                    verify: (differences, { words }) => {
+                        assert.strictEqual(differences.length, words.length);
+                        assert.isTrue(differences.every((difference) => Comparison.PageDifference.guards.Compared(difference) && difference.regions.length > 0 && difference.regions.every(({ minX, maxX, minY, maxY }) => minX >= 56 && maxX <= 304 && minY >= 842 - 700 - 12 && maxY <= 842 - 700 + 6)));
+                    },
+                    digest: (differences) => differences.map((difference) => (Comparison.PageDifference.guards.Compared(difference) ? difference.mismatchedPixels : difference._tag)),
+                }),
+            ]);
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 

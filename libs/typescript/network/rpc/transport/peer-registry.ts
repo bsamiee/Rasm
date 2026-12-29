@@ -1,5 +1,5 @@
 import type { OriginPolicy } from '@rasm/http/policy/origin';
-import { Array, Cause, Context, Data, Deferred, Effect, Function, Number, Option, type Predicate, Record, Ref, Schedule, type Schema, Scope, Stream, Struct, TxSubscriptionRef } from 'effect';
+import { Array, Cause, Context, Data, Deferred, Effect, Function, Number, Option, type Predicate, Record, Ref, Schedule, type Schema, Scope, Stream, TxSubscriptionRef } from 'effect';
 import { HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, HttpStatus, Url, UrlParams } from 'effect/http';
 import { type Rpc, RpcClient, type RpcClientError, RpcGroup, type RpcSerialization, type RpcServer } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -22,7 +22,11 @@ interface ListenOptions<Rpcs extends Rpc.Any, Identity, RI, EA, RA, EC, RC, Clie
 }
 type ListenServices<Rpcs extends Rpc.Any, R> = Scope.Scope | HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | R | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | Schema.SchemaError>;
 
-class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>> extends Data.Class<{ readonly current: Effect.Effect<readonly Peer<Rpcs, Identity, Client>[]>; readonly changes: Stream.Stream<readonly Peer<Rpcs, Identity, Client>[]> }> {
+class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>> extends Data.Class<{
+    readonly current: Effect.Effect<readonly Peer<Rpcs, Identity, Client>[]>;
+    readonly changes: Stream.Stream<readonly Peer<Rpcs, Identity, Client>[]>;
+    readonly get: (key: string) => Effect.Effect<Option.Option<Peer<Rpcs, Identity, Client>>>;
+}> {
     // --- [LISTENING]
 
     static make<Rpcs extends Rpc.Any, Identity = undefined, RI = never, EA = never, RA = never, EC = never, RC = never, Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>>(
@@ -35,14 +39,9 @@ class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClien
     ): Effect.Effect<PeerRegistry<Rpcs, Identity | undefined>, never, ListenServices<Rpcs, RI | RA | RC>> {
         return Effect.gen(function* () {
             const [router, peers, count, services] = yield* Effect.all([HttpRouter.HttpRouter, TxSubscriptionRef.make<Record.ReadonlyRecord<string, Peer<Rpcs, Identity | undefined>>>({}), Ref.make(0), Effect.context<RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RI | RA | RC>()]);
-            const current = peers.pipe(TxSubscriptionRef.get, Effect.map(Record.values));
-            const identify =
-                identity === undefined
-                    ? count.pipe(
-                          Ref.updateAndGet(Number.increment),
-                          Effect.map((id) => ({ key: `${id}`, identity: undefined })),
-                      )
-                    : Effect.map(HttpServerRequest.schemaSearchParams(identity.schema), (decodedIdentity) => ({ key: identity.key(decodedIdentity), identity: decodedIdentity }));
+            const byKey = TxSubscriptionRef.get(peers);
+            const current = Effect.map(byKey, Record.values);
+            const identify = identity === undefined ? Effect.map(Ref.updateAndGet(count, Number.increment), (id) => ({ key: `${id}`, identity: undefined })) : Effect.map(HttpServerRequest.schemaSearchParams(identity.schema), (decodedIdentity) => ({ key: identity.key(decodedIdentity), identity: decodedIdentity }));
             const accept = Effect.gen(function* () {
                 const [request, identification, params, scope, connectedPeer] = yield* Effect.all([HttpServerRequest.HttpServerRequest, identify, HttpServerRequest.ParsedSearchParams, Effect.scope, Deferred.make<Peer<Rpcs, Identity | undefined>>()]);
                 yield* Effect.annotateLogsScoped({ peer: identification.key });
@@ -50,26 +49,21 @@ class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClien
                     const peer = yield* Deferred.await(connectedPeer);
                     const previous = yield* TxSubscriptionRef.modify(peers, (peersByKey) => [Record.get(peersByKey, peer.key), Record.set(peersByKey, peer.key, peer)]);
                     yield* Effect.logDebug(Option.isSome(previous) ? 'peer replaced by a newer one of its key' : 'peer connected');
-                    yield* onConnection(peer).pipe(Effect.ignoreCause({ log: 'Unhandled', message: 'PeerRegistry onConnection failed' }), Effect.provideService(Scope.Scope, scope), Effect.forkIn(scope, { startImmediately: true }));
+                    yield* Effect.suspend(() => onConnection(peer)).pipe(Effect.ignoreCause({ log: 'Unhandled', message: 'PeerRegistry onConnection failed' }), Effect.provideService(Scope.Scope, scope), Effect.forkIn(scope, { startImmediately: true }));
                     yield* Option.match(previous, { onNone: () => Effect.void, onSome: ({ disconnect }) => disconnect(supersededClose) });
                 });
-                const onDisconnect = Effect.flatMap(Deferred.await(connectedPeer), (peer) =>
-                    Effect.andThen(
-                        TxSubscriptionRef.update(peers, (peersByKey) => (peersByKey[peer.key] === peer ? Record.remove(peersByKey, peer.key) : peersByKey)),
-                        Effect.logDebug('peer disconnected'),
-                    ),
+                const onDisconnect = Deferred.await(connectedPeer).pipe(
+                    Effect.flatMap((peer) => TxSubscriptionRef.update(peers, (listed) => (listed[peer.key] === peer ? Record.remove(listed, peer.key) : listed))),
+                    Effect.andThen(Effect.logDebug('peer disconnected')),
+                    Effect.when(Deferred.isDone(connectedPeer)),
+                    Effect.asVoid,
                 );
                 const { client, closed, disconnect } = yield* Duplex.make({ ...options, local: RpcGroup.make(), remote: group, retryPolicy: Schedule.recurs(0) }).pipe(Effect.provideServiceEffect(Socket.Socket, request.upgrade), Effect.provideService(RpcClient.ConnectionHooks, { onConnect, onDisconnect }));
                 yield* Deferred.succeed(connectedPeer, new Peer({ ...identification, client: transformClient(client, identification), requests: new Set(Array.ensure(params['requests'] ?? [])), disconnect }));
                 yield* closed;
                 return HttpServerResponse.empty();
             }).pipe(Effect.scoped);
-            yield* Effect.addFinalizer(() =>
-                Effect.flatMap(
-                    current,
-                    Effect.forEach(({ disconnect }) => disconnect(new Socket.CloseEvent(1001, 'server shutting down')), { discard: true, concurrency: 'unbounded' }),
-                ),
-            );
+            yield* Effect.addFinalizer(() => Effect.flatMap(current, (listed) => Effect.forEach(listed, ({ disconnect }) => disconnect(new Socket.CloseEvent(1001, 'server shutting down')), { discard: true, concurrency: 'unbounded' })));
             yield* router.add(
                 'GET',
                 path,
@@ -79,15 +73,8 @@ class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClien
                     Effect.updateContext((context: Context.Context<HttpRouter.Provided>) => Context.merge(services, context)),
                 ),
             );
-            return new PeerRegistry({ current, changes: peers.pipe(TxSubscriptionRef.changesStream, Stream.map(Record.values)) });
+            return new PeerRegistry({ current, changes: peers.pipe(TxSubscriptionRef.changesStream, Stream.map(Record.values)), get: (key) => Effect.map(byKey, (listed) => Record.get(listed, key)) });
         });
-    }
-
-    get(key: string): Effect.Effect<Option.Option<Peer<Rpcs, Identity, Client>>> {
-        return Effect.map(
-            this.current,
-            Array.findFirst((peer) => peer.key === key),
-        );
     }
 
     waitFor(match: Predicate.Predicate<Peer<Rpcs, Identity, Client>>): Effect.Effect<Peer<Rpcs, Identity, Client>> {
@@ -106,17 +93,13 @@ class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClien
             server,
         }: { readonly url: URL; readonly identity?: Effect.Effect<UrlParams.Input, E, R> | undefined; readonly retryPolicy?: Schedule.Schedule<unknown, Socket.SocketError> | undefined; readonly socket?: Parameters<typeof Socket.makeWebSocket>[1]; readonly server?: Parameters<typeof RpcServer.make<Served>>[1] },
     ) {
-        const [unidentified, reportedFailure, address, services] = yield* Effect.all([Deferred.make<never, E>(), Ref.make(''), Ref.make(url), Effect.context<R>()]);
-        const { reader, writer } = yield* Socket.makeWebSocket(Effect.map(Ref.get(address), Struct.get('href')), socket);
-        const identify = identity.pipe(
+        const [unidentified, reportedFailure, services] = yield* Effect.all([Deferred.make<never, E>(), Ref.make(''), Effect.context<R>()]);
+        const requests = Array.fromIterable(group.requests.keys());
+        const address = identity.pipe(
             Effect.catchCause((cause) => Effect.andThen(Deferred.failCause(unidentified, cause), Effect.never)),
-            Effect.flatMap((params) =>
-                Ref.set(
-                    address,
-                    Url.modifyUrlParams(url, (urlParams) => urlParams.pipe(UrlParams.setAll(params), UrlParams.remove('requests'), UrlParams.appendAll({ requests: Array.fromIterable(group.requests.keys()) }))),
-                ),
-            ),
+            Effect.map((params) => Url.modifyUrlParams(url, (query) => query.pipe(UrlParams.setAll(params), UrlParams.remove('requests'), UrlParams.appendAll({ requests }))).href),
             Effect.provideContext(services),
+            Effect.interruptible,
         );
         const retrySchedule = retryPolicy.pipe(
             Schedule.while(({ input }) => !isSuperseded(input)),
@@ -129,7 +112,7 @@ class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClien
                 }),
             ),
         );
-        const { closed } = yield* Duplex.make({ local: group, remote: RpcGroup.make(), server: { disableFatalDefects: true, ...server }, retryPolicy: retrySchedule }).pipe(Effect.provideService(Socket.Socket, Socket.make({ reader: Effect.andThen(identify, reader), writer })));
+        const { closed } = yield* Duplex.make({ local: group, remote: RpcGroup.make(), server: { disableFatalDefects: true, ...server }, retryPolicy: retrySchedule }).pipe(Effect.provideServiceEffect(Socket.Socket, Socket.makeWebSocket(address, socket)));
         yield* closed.pipe(Effect.raceFirst(Deferred.await(unidentified)), Effect.filterOrFail(isSuperseded, Function.identity));
     }, Effect.scoped);
 }

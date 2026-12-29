@@ -23,7 +23,7 @@ interface RowSchema {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isValues = Schema.is(Values);
+const isValues = (rule: (typeof Condition.Type)['rule']): rule is typeof Values.Type => Array.isArray(rule);
 
 const combine = (current: (typeof Condition.Type)['rule'], incoming: (typeof Condition.Type)['rule']): (typeof Condition.Type)['rule'] => {
     const bounds = isValues(current) || isValues(incoming) ? incoming : { ...current, ...incoming, ...(current.not !== undefined && incoming.not !== undefined && { not: Array.union(current.not, incoming.not) }) };
@@ -33,10 +33,8 @@ const combine = (current: (typeof Condition.Type)['rule'], incoming: (typeof Con
 const combineByField = (conditions: readonly (typeof Condition.Type)[]) =>
     Map.groupBy(conditions, ({ field, paused }, index) => (paused === true ? index : field))
         .values()
-        .flatMap(([first, ...others]) => Array.fromNullishOr(first).map((condition) => ({ ...condition, rule: others.reduce((combined, { rule }) => combine(combined, rule), condition.rule) })))
+        .map((group) => group.reduce((current, { rule }) => Struct.evolve(current, { rule: (previous) => combine(previous, rule) })))
         .toArray();
-
-const readRequest = Function.memoize((rows: RowSchema) => Schema.decodeUnknownOption(Schema.toCodecJson(RecordQuery(rows))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -50,16 +48,25 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
     columns: Schema.Array(Column),
     page: Schema.NullOr(Schema.Struct({ number: PositiveInt, size: PositiveInt })),
 }) {
+    static readonly records = Function.memoize((rows: RowSchema) => {
+        const record = RecordQuery(rows);
+        const codec = Schema.toCodecJson(record);
+        return { matches: record.matches, order: record.order, read: Schema.decodeUnknownOption(codec), decode: Schema.decodeUnknownSync(codec) };
+    });
+    static readonly isValues = isValues;
+    static readonly readRule = Schema.decodeUnknownOption(Condition.fields.rule);
+
     static readonly empty = new CollectionQuery({ text: '', match: 'all', conditions: [], sort: [], group: null, collapsed: { all: false, except: HashSet.empty() }, columns: [], page: null });
 
     get request(): RecordQuery<Record.ReadonlyRecord<string, Schema.Json>> {
         const active = this.conditions.filter(({ paused }) => paused !== true);
-        const rules = active.map(({ field, rule }) => ({ [field]: rule }));
-        const groupTerms = Array.fromNullishOr(this.group).filter(({ field }) => !this.sort.some((term) => term.field === field));
-        const order = [...groupTerms.map(({ field }) => field), ...this.sort.map(({ field, descending }) => (descending ? { descending: field } : field))];
+        const text = this.text.trim();
+        const group = this.group?.field;
+        const terms = group === undefined ? this.sort : [this.sort.find(({ field }) => field === group) ?? { field: group, descending: false }, ...this.sort.filter(({ field }) => field !== group)];
+        const order = terms.map(({ field, descending }) => (descending ? { descending: field } : field));
         return {
-            ...(this.text.trim() !== '' && { text: this.text.trim() }),
-            ...(Array.isReadonlyArrayNonEmpty(rules) && (this.match === 'any' ? { where: rules } : { where: Record.fromEntries(active.map(({ field, rule }) => [field, rule] as const)) })),
+            ...(text !== '' && { text }),
+            ...(Array.isReadonlyArrayNonEmpty(active) && (this.match === 'any' ? { where: Array.map(active, ({ field, rule }) => ({ [field]: rule })) } : { where: Record.fromEntries(active.map(({ field, rule }) => [field, rule] as const)) })),
             ...(order.length > 0 && { order }),
             ...(this.page !== null && { limit: this.page.size, offset: (this.page.number - 1) * this.page.size }),
         };
@@ -69,6 +76,10 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
         const next = { ...this, ...changes };
         const isSearched = Struct.keys(changes).some((name) => name !== 'columns' && name !== 'collapsed' && name !== 'page' && !Equal.equals(changes[name], this[name]));
         return new CollectionQuery({ ...next, conditions: next.match === 'all' ? combineByField(next.conditions) : next.conditions, page: next.page !== null && isSearched && changes.page === undefined ? { ...next.page, number: 1 } : next.page });
+    }
+
+    withCondition(index: number, ...conditions: readonly (typeof Condition.Type)[]): CollectionQuery {
+        return this.with({ conditions: this.conditions.toSpliced(index, 1, ...conditions) });
     }
 
     toggleSort(field: string, { descending = false, isAdditional = false }: { readonly descending?: boolean; readonly isAdditional?: boolean } = {}): CollectionQuery {
@@ -93,22 +104,26 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
     resolveColumns(ids: readonly string[]): CollectionQuery['columns'] {
         const available = new Set(ids);
         const matching = this.columns.filter(({ id }) => available.has(id));
-        const existing = new Set(matching.map(Struct.get('id')));
-        return [...matching, ...ids.filter((id) => !existing.has(id)).map((id) => ({ id, isVisible: true, width: null, pin: null }))];
+        return [
+            ...matching,
+            ...available
+                .difference(new Set(matching.map(Struct.get('id'))))
+                .values()
+                .map((id) => ({ id, isVisible: true, width: null, pin: null })),
+        ];
     }
 
     withColumn(ids: readonly string[], id: string, { before, ...changes }: Partial<Omit<typeof Column.Type, 'id'>> & { readonly before?: string | null }): CollectionQuery {
-        const columns = this.resolveColumns(ids).map((column) => (column.id === id ? { ...column, ...changes } : column));
-        const move = () => {
-            const others = columns.filter((column) => column.id !== id);
-            const index = others.findIndex((column) => column.id === before);
-            return others.toSpliced(index === -1 ? others.length : index, 0, ...columns.filter((column) => column.id === id));
-        };
-        return this.with({ columns: before === undefined || before === id ? columns : move() });
+        const columns = this.resolveColumns(ids);
+        const index = columns.findIndex((column) => column.id === id);
+        const column = columns[index];
+        const others = columns.toSpliced(index, 1);
+        const target = before === undefined || before === id ? index : others.findIndex((other) => other.id === before);
+        return this.with({ columns: column === undefined ? columns : others.toSpliced(target === -1 ? others.length : target, 0, { ...column, ...changes }) });
     }
 
     reconcile(rows: RowSchema): CollectionQuery {
-        const read = readRequest(rows);
+        const { read } = CollectionQuery.records(rows);
         const isField = (name: string) => Record.has(rows.fields, name);
         return this.with({
             conditions: this.conditions.filter(({ field, rule }) => isField(field) && Option.isSome(read({ where: { [field]: rule } }))),

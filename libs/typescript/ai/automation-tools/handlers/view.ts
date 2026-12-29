@@ -3,6 +3,7 @@ import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
+import type { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import type { Handle } from '@rasm/mcp/handle';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Duration, Effect, HashMap, Match, Number, Option, Predicate, Result, Stream, Struct, UndefinedOr } from 'effect';
@@ -50,7 +51,7 @@ const windowsOf = ({ application, watched }: ApplicationInterface, selectNumbers
         Effect.fromOption(refuse),
     );
 };
-const nodeSource = Effect.fnUntraced(function* (target: ApplicationInterface, address: number | string, node: Result.Result.Success<Effect.Success<ReturnType<ApplicationInterface['resolveOrRef']>>>) {
+const nodeSource = Effect.fnUntraced(function* (target: ApplicationInterface, address: number | string, node: ReturnType<InterfaceOutline['find']>[number]) {
     const { state } = target.watched;
     const refusal = AutomationError.of(
         { _tag: 'notOpen' },
@@ -161,8 +162,7 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
         const shown = yield* Effect.forEach(
             captured,
             Effect.fnUntraced(function* ({ instance, before, source, frames, ...outcome }) {
-                const latest = Option.flatMap(listed, (instances) => instances.get(instance));
-                const state = Option.match(latest, { onNone: () => before, onSome: Struct.get('state') });
+                const state = Option.getOrUndefined(Option.flatMap(listed, (instances) => instances.get(instance)))?.state ?? before;
                 return { instance, frames: yield* ShownImages.show(source, frames, { instance, state, before }), ...outcome };
             }),
         );

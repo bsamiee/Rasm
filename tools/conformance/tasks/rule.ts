@@ -52,15 +52,6 @@ const globAutomaton = (pattern: string) => {
 
 const isExclusion = (pattern: string) => pattern.startsWith('!');
 
-const sharesPath = (left: readonly string[], right: readonly string[]): boolean => {
-    const allowedPaths = [...left, ...right].filter(isExclusion).map((pattern) => {
-        const paths = DFA.fromFA(globAutomaton(pattern.slice(1)));
-        paths.complement();
-        return paths;
-    });
-    return Array.cartesian(Array.filter(left, Predicate.not(isExclusion)), Array.filter(right, Predicate.not(isExclusion))).some(([first, second]) => !allowedPaths.reduce((shared, paths) => NFA.fromIntersection(shared, paths), NFA.fromIntersection(globAutomaton(first), globAutomaton(second))).isEmpty);
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const rule = createConformanceRule({
@@ -71,6 +62,20 @@ const rule = createConformanceRule({
     implementation: ({ tree, projectGraph }) =>
         Effect.gen(function* () {
             const { root } = tree;
+            const includedPaths = new Map<string, NFA>();
+            const complements = new Map<string, DFA>();
+            const paths = (pattern: string) => includedPaths.getOrInsertComputed(pattern, globAutomaton);
+            const sharesPath = (left: readonly string[], right: readonly string[]) => {
+                const excluded = [...left, ...right].filter(isExclusion).map((pattern) =>
+                    complements.getOrInsertComputed(pattern, (key) => {
+                        const allowed = DFA.fromFA(paths(key.slice(1)));
+                        allowed.complement();
+                        return allowed;
+                    }),
+                );
+                const includes = right.filter(Predicate.not(isExclusion));
+                return left.some((first) => !isExclusion(first) && includes.some((second) => !excluded.reduce((shared, allowed) => NFA.fromIntersection(shared, allowed), NFA.fromIntersection(paths(first), paths(second))).isEmpty));
+            };
             const machineFolders = Array.dedupe([root, homedir(), tmpdir()].flatMap((folder) => [resolve(folder), ...Array.fromNullishOr(UndefinedOr.liftThrowable((path: string) => realpathSync(path))(folder))])).filter((folder) => dirname(folder) !== folder);
             const machinePattern = new RegExp(`(?<![\\w.~{}$/-])(?:${machineFolders.map(RegExp.escape).join('|')})(?![\\w.-])`, 'u');
             const matchesMachinePath = (text: string) => machinePattern.test(text);
@@ -87,7 +92,7 @@ const rule = createConformanceRule({
                 const below = existing === undefined || real === undefined || real === existing ? plain : posix.join(escapeGlob(real), ...plain.split('/').slice(existing.split('/').length));
                 return isExclusion(pattern) ? `!${below}` : below;
             };
-            const targets = nodes.flatMap((node) => Record.collect(node.data.targets ?? {}, (target, configuration) => ({ node, target, configuration, id: createTaskId(node.name, target, undefined) })));
+            const targets = nodes.flatMap(NxWorkspace.targets);
             const cachedTargets = targets
                 .filter(({ configuration }) => configuration.cache === true)
                 .map((entry) => {
@@ -98,24 +103,23 @@ const rule = createConformanceRule({
                     );
                     return { ...entry, read, excluded, loads: [...depsInputs, ...projectInputs, ...depsFilesets].length > 0 };
                 });
-            const configurations = targets.flatMap(({ node, target, configuration, id }) =>
-                Record.collect({ '': {}, ...configuration.configurations }, (configurationName, options) => ({
-                    node,
-                    configuration,
-                    id,
-                    label: createTaskId(node.name, target, configurationName),
-                    options,
-                    outputs: getOutputsForTargetAndConfiguration({ project: node.name, target, configuration: configurationName }, {}, node).map(resolveLinks),
-                })),
-            );
-            const writers = configurations
+            const configurations = targets
                 .filter(({ configuration }) => configuration.cache === true || configuration.outputs !== undefined)
-                .flatMap(({ node, configuration, id, label, outputs }) => {
-                    const [exclusions, included] = Array.partition(outputs, Filter.fromPredicate(isExclusion));
-                    return (included.length === 0 && outputs.length > 0 ? ['.'] : included).map((output) => ({ owner: id, project: node.name, label, cache: configuration.cache === true, base: literalFolder(output), patterns: [output === '.' ? '**' : output, ...exclusions] }));
-                });
+                .flatMap(({ node, configuration, id, variants }) =>
+                    variants.map((variant) => {
+                        const name = variant.configuration ?? '';
+                        const label = createTaskId(node.name, variant.target, name);
+                        const outputs = getOutputsForTargetAndConfiguration({ ...variant, configuration: name }, {}, node).map(resolveLinks);
+                        const [exclusions, included] = Array.partition(outputs, Filter.fromPredicate(isExclusion));
+                        const folders = Array.groupBy(included.length === 0 && exclusions.length > 0 ? ['.'] : included, literalFolder);
+                        const cache = configuration.cache === true;
+                        const writes = Record.collect(folders, (base, patterns) => ({ owner: id, project: node.name, label, cache, base, patterns: [...patterns.map((output) => (output === '.' ? '**' : output)), ...exclusions] }));
+                        const cwd = cache ? Option.map(decodeCwd({ ...configuration.options, ...configuration.configurations?.[name] }), (decoded) => resolveNxTokensInOptions(decoded, node.data, `${label}.cwd`).cwd) : Option.none();
+                        return { id, label, project: node.name, outputs, writes, cwd };
+                    }),
+                );
+            const writers = configurations.flatMap(Struct.get('writes'));
             const writersByFolder = Array.groupBy(writers, Struct.get('base'));
-            const writersByLabel = Array.groupBy(writers, Struct.get('label'));
             const outputFolders = Array.dedupeWith(
                 writers.filter(({ cache }) => cache),
                 (first, next) => first.owner === next.owner && first.base === next.base,
@@ -125,33 +129,36 @@ const rule = createConformanceRule({
                 Filter.fromPredicate(({ base }) => isOutside(base)),
             );
             const labelsByTask = Array.groupBy(configurations, Struct.get('id'));
-            const cwds = configurations.flatMap(({ node, configuration, label, options }) =>
-                configuration.cache === true ? Option.toArray(decodeCwd({ ...configuration.options, ...options })).map((decoded) => ({ project: node.name, label, cwd: resolveNxTokensInOptions(decoded, node.data, `${label}.cwd`).cwd })) : [],
-            );
             const graphFor = (entries: typeof targets, configuration?: string) => createTaskGraph(projectGraph, {}, Array.dedupe(entries.map(({ node }) => node.name)), Array.dedupe(entries.map(Struct.get('target'))), configuration, {});
             const defaultGraph = graphFor(targets);
-            const configured = Map.groupBy(
-                cachedTargets.flatMap((entry) => Record.keys(entry.configuration.configurations ?? {}).map((name) => ({ entry, name }))),
-                Struct.get('name'),
+            const configured = Array.groupBy(
+                cachedTargets.flatMap((entry) => entry.variants.flatMap(({ configuration }) => (configuration === undefined ? [] : [{ entry, configuration }]))),
+                Struct.get('configuration'),
             );
-            const taskGraphs = [defaultGraph, ...configured.entries().map(([name, group]) => graphFor(group.map(Struct.get('entry')), name))];
+            const taskGraphs = [defaultGraph, ...Record.collect(configured, (name, group) => graphFor(group.map(Struct.get('entry')), name))];
             const tasks = new Map(taskGraphs.flatMap((graph) => Record.toEntries(graph.tasks)));
-            const dependencies = Map.groupBy(
-                taskGraphs.flatMap((graph) => Record.keys(graph.tasks).flatMap((id) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].map((depended) => ({ id, depended: depended.id })))),
-                Struct.get('id'),
+            const taskLinks = Traversal(
+                [...tasks.keys()],
+                taskGraphs.flatMap(({ dependencies, continuousDependencies }) => [dependencies, continuousDependencies].flatMap((edges) => Record.toEntries(edges).flatMap(([from, links]) => links.map(({ id }) => [from, id] as const)))),
             );
             const ownerOf = ({ project, target }: Task['target']) => createTaskId(project, target, undefined);
-            const upstream = Function.memoize(({ id }: Task) => new Set(Traversal.from([id], (depending) => (dependencies.get(depending) ?? []).map(Struct.get('depended'))).flatMap((depending) => Array.fromNullishOr(tasks.get(depending)).map(({ target }) => ownerOf(target)))));
+            const upstream = Function.memoize(({ id }: Task) => new Set(Array.flatMapNullishOr(taskLinks.reachable([id]), (key) => tasks.get(key)).map(({ target }) => ownerOf(target))));
             const cacheable = [...tasks.values()].filter(isCacheableTask);
-            const cleaners = [...tasks.values()].filter((task) => getExecutorNameForTask(task, projectGraph) === CLEAN_EXECUTOR).map(({ target }) => ownerOf(target));
+            const cleaners = new Set(
+                tasks
+                    .values()
+                    .filter((task) => getExecutorNameForTask(task, projectGraph) === CLEAN_EXECUTOR)
+                    .map(({ target }) => ownerOf(target)),
+            );
             const roots = createProjectRootMappings(projectGraph.nodes);
             const { allWorkspaceFiles, projectFiles, ignoredIndex } = yield* Effect.promise(() => getNxWorkspaceFilesFromContext(root, Object.fromEntries(roots), false)).pipe(Effect.flatMap(({ externalReferences }) => Effect.fromNullishOr(externalReferences)));
             const planner = new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph));
             const inspector = new HashPlanInspector(allWorkspaceFiles, projectFiles, ignoredIndex, root);
             const hashPlans = new Map(taskGraphs.flatMap((graph) => Record.toEntries(inspector.inspectInputs(planner.getPlansReference(Record.values(graph.tasks).filter(isCacheableTask).map(Struct.get('id')), taskGraphReference(graph))))));
+            const membership = Function.memoize((files: readonly string[]) => new Set(files));
             const defaultTaskIds = new Map(Record.values(defaultGraph.tasks).map(({ id, target }) => [ownerOf(target), id]));
-            const defaultFiles = (id: string) => hashPlans.get(defaultTaskIds.get(id) ?? id)?.files ?? [];
-            const hashedTasks = cacheable.flatMap((task) => Array.fromNullishOr(hashPlans.get(task.id)).map((plan) => ({ ...plan, task, owner: ownerOf(task.target) })));
+            const defaultPlan = (id: string) => hashPlans.get(defaultTaskIds.get(id) ?? id);
+            const hashedTasks = cacheable.flatMap((task) => Array.fromNullishOr(hashPlans.get(task.id)).map((plan) => ({ ...plan, task, owner: ownerOf(task.target), hashed: membership(plan.files) })));
             const owners = new Map(new Set(hashPlans.values().flatMap(Struct.get('files'))).values().map((file) => [file, findProjectForPath(file, roots)] as const));
             const overlaps = Array.dedupeWith(
                 insideFolders
@@ -166,14 +173,13 @@ const rule = createConformanceRule({
             );
             const implementations = new Map<string, ReturnType<typeof Plugin.implementation>>();
             const installedPackages = new Set(Record.values(projectGraph.externalNodes ?? {}).map(({ data }) => data.packageName));
-            const unhashed = hashedTasks.flatMap(({ task, files, external }) => {
+            const unhashed = hashedTasks.flatMap(({ task, hashed, external }) => {
                 const target = projectGraph.nodes[task.target.project]?.data.targets?.[task.target.target];
                 const configuredOptions: unknown = task.target.configuration === undefined ? undefined : target?.configurations?.[task.target.configuration];
-                const hashed = new Set(files);
                 const versions = new Set(external.map((name) => name.replace(/(?<=.)@[^\/@]+$/v, '')));
                 return Array.dedupe([...Plugin.executors({ executor: target?.executor, options: { ...target?.options, ...(Predicate.isObject(configuredOptions) && configuredOptions) } }), ...Option.toArray(decodePolicy(target?.metadata?.['launch'])).map(Struct.get('module'))]).flatMap((name) => {
-                    const { files: modules, packages } = implementations.getOrInsertComputed(name, () => Plugin.implementation({ workspaceRoot: root, specifier: name, isProject: (path) => roots.has(path) }));
-                    const missing = [...modules.filter((file) => !hashed.has(file)).toSorted(), ...packages.filter((each) => installedPackages.has(each) && !versions.has('AllExternalDependencies') && !versions.has(`npm:${each}`))];
+                    const { files, packages } = implementations.getOrInsertComputed(name, () => Plugin.implementation({ workspaceRoot: root, specifier: name, isProject: (path) => roots.has(path) }));
+                    const missing = [...files.filter((file) => !hashed.has(file)).toSorted(), ...packages.filter((each) => installedPackages.has(each) && !versions.has('AllExternalDependencies') && !versions.has(`npm:${each}`))];
                     return missing.length === 0 ? [] : [{ sourceProject: task.target.project, message: `${task.id} runs ${name} and hashes no ${missing.join(', ')}, state every module and package it loads in its inputs` }];
                 });
             });
@@ -189,18 +195,17 @@ const rule = createConformanceRule({
             const producersByInput = new Map<string, readonly string[]>();
             const inputsByTask = new Map(cachedTargets.map((entry) => [entry.id, entry]));
             const unproduced = Array.dedupeWith(
-                hashedTasks.flatMap(({ task, owner, files }) => {
-                    const hashed = new Set(files);
-                    const { read: declaredReads = [], loads = false } = inputsByTask.get(owner) ?? {};
+                hashedTasks.flatMap(({ task, owner, files, hashed }) => {
+                    const { read = [], loads = false } = inputsByTask.get(owner) ?? {};
                     const imported = files
                         .filter((file) => owners.get(file) === task.target.project)
-                        .flatMap((file) => (generated.get(file) ?? []).filter(({ to }) => importers.get(to)?.some(({ from }) => hashed.has(from) && (loads || owners.get(from) === task.target.project)) === true).map(({ to }) => ({ read: escapeGlob(to), label: `${to} through ${file}` })));
-                    const ignoredReads = declaredReads.filter(Struct.get('ignored')).map(({ fileset }) => ({ read: resolveLinks(fileset), label: fileset }));
-                    return [...ignoredReads, ...imported].flatMap(({ read, label }) =>
+                        .flatMap((file) => (generated.get(file) ?? []).filter(({ to }) => importers.get(to)?.some(({ from }) => hashed.has(from) && (loads || owners.get(from) === task.target.project)) === true).map(({ to }) => ({ pattern: escapeGlob(to), label: `${to} through ${file}` })));
+                    const ignoredReads = read.filter(Struct.get('ignored')).map(({ fileset }) => ({ pattern: resolveLinks(fileset), label: fileset }));
+                    return [...ignoredReads, ...imported].flatMap(({ pattern, label }) =>
                         producersByInput
-                            .getOrInsertComputed(read, () => {
-                                const folder = literalFolder(read);
-                                return Array.dedupe(writers.filter(({ base, patterns }) => (NxWorkspace.isContained(posix.relative(base, folder)) || NxWorkspace.isContained(posix.relative(folder, base))) && sharesPath(patterns, [read])).map(Struct.get('owner')));
+                            .getOrInsertComputed(pattern, () => {
+                                const folder = literalFolder(pattern);
+                                return Array.dedupe(writers.filter(({ base, patterns }) => (NxWorkspace.isContained(posix.relative(base, folder)) || NxWorkspace.isContained(posix.relative(folder, base))) && sharesPath(patterns, [pattern])).map(Struct.get('owner')));
                             })
                             .filter((producer) => producer !== owner && !upstream(task).has(producer))
                             .map((producer) => ({ owner, producer, sourceProject: task.target.project, message: `${owner} reads ${label}, which ${producer} writes and no dependency of ${owner} runs, depend on ${producer}` })),
@@ -227,17 +232,17 @@ const rule = createConformanceRule({
             const values = yield* Config.all(Record.fromIterableWith(variables, (variable) => [variable, Config.option(Config.String(variable))])).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()));
             const machineValues = Record.filter(Record.getSomes(values), (value) => machineNames.has(value) || matchesMachinePath(value));
             const violations: ConformanceViolation[] = [
-                ...cacheable.filter((task) => cleaners.some((cleaner) => upstream(task).has(cleaner))).map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEAN_EXECUTOR} task, drop the cache or that dependsOn entry` })),
+                ...cacheable.filter((task) => !cleaners.isDisjointFrom(upstream(task))).map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEAN_EXECUTOR} task, drop the cache or that dependsOn entry` })),
                 ...insideFolders.filter(({ base }) => base === '.' || !isGitIgnored(base)).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
                 ...overlaps.map(({ inner, outer }) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),
                 ...unhashed,
                 ...unproduced,
                 ...cachedTargets.flatMap(({ node, id, read }) => {
-                    const hashed = new Set(defaultFiles(id));
+                    const hashed = UndefinedOr.map(defaultPlan(id), ({ files }) => membership(files));
                     return read
                         .filter(({ fileset }) => !GLOB_SYNTAX.test(fileset))
                         .map(({ fileset, ignored }) => ({ fileset, ignored, file: posix.normalize(unescapeGlob(fileset)) }))
-                        .filter(({ fileset, ignored, file }) => !hashed.has(file) && !isOutside(fileset) && tree.isFile(file) && (ignored || !isGitIgnored(file)))
+                        .filter(({ fileset, ignored, file }) => hashed?.has(file) !== true && !isOutside(fileset) && tree.isFile(file) && (ignored || !isGitIgnored(file)))
                         .map(({ file }) => ({ sourceProject: node.name, message: `${id} states ${file} and an exclusion among its inputs drops it, scope that exclusion to the files it belongs to` }));
                 }),
                 ...configStrings.filter(({ text }) => matchesMachinePath(text)).map(({ owner, path, text }) => ({ ...owner, message: `${path} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
@@ -248,13 +253,17 @@ const rule = createConformanceRule({
                         .filter(isOutside)
                         .map((fileset) => ({ sourceProject: node.name, message: `${id} hashes ${fileset} outside the workspace, move it inside` })),
                 ),
-                ...cwds.filter(({ cwd }) => isOutside(cwd)).map(({ project, label, cwd }) => ({ sourceProject: project, message: `${label} runs in ${cwd} outside the workspace, run it inside` })),
+                ...configurations.flatMap(({ project, label, cwd }) =>
+                    Option.toArray(cwd)
+                        .filter(isOutside)
+                        .map((path) => ({ sourceProject: project, message: `${label} runs in ${path} outside the workspace, run it inside` })),
+                ),
                 ...cachedTargets.flatMap(({ node, id, read, excluded }) =>
-                    (labelsByTask[id] ?? []).flatMap(({ label, outputs }) => {
-                        const files = hashPlans.get(label)?.files ?? defaultFiles(id);
+                    (labelsByTask[id] ?? []).flatMap(({ label, outputs, writes }) => {
+                        const files = (hashPlans.get(label) ?? defaultPlan(id))?.files ?? [];
                         const captured = matchOutputPaths(outputs, files);
                         const outputFiles = files.filter((file, index) => captured[index] === true && isGitIgnored(file));
-                        return Array.dedupeWith(writersByLabel[label] ?? [], (first, next) => first.base === next.base)
+                        return writes
                             .filter(({ base }) => base !== '.' && isGitIgnored(base))
                             .flatMap(({ base, patterns }) =>
                                 Array.match(

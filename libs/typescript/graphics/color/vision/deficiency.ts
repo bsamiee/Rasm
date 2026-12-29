@@ -1,6 +1,6 @@
 import lms from 'color-space/lms';
 import spectrum from 'color-space/wavelength';
-import { ColorSpace, type Methods, type PlainColorObject, spaces } from 'colorjs.io/fn';
+import { ColorSpace, type Methods, spaces } from 'colorjs.io/fn';
 import { inv, multiplyMatrices } from 'colorjs.io/src/util.js';
 import { filterDeficiencyDeuter, filterDeficiencyProt } from 'culori/fn';
 import { Array, Number, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
@@ -55,6 +55,14 @@ const Condition = Schema.TaggedUnion({ Dichromacy: { cone: Cone }, Anomaly: { co
 
 type Deficiency = (typeof Condition)['Type'];
 
+const simulate = <A extends Color | Bitmap>(deficiency: Deficiency, input: A) => {
+    const { space, map } = operator(deficiency);
+    return Bitmap.transform((coords, original) => {
+        const [first = 0, second = 0, third = 0] = map(Color.convert(coords, original, space));
+        return space.to(original, [first, second, third]);
+    })(input);
+};
+
 const Deficiency = Object.assign(Condition, {
     Severity,
     simulate,
@@ -70,17 +78,6 @@ const Deficiency = Object.assign(Condition, {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const DICHROMACIES = Cone.literals.map((cone) => Condition.cases.Dichromacy.make({ cone }));
-
-function simulate(deficiency: Deficiency, input: Color): Color;
-function simulate(deficiency: Deficiency, input: Bitmap): Bitmap;
-function simulate(deficiency: Deficiency, input: Color | Bitmap): Color | Bitmap {
-    const { space, map } = operator(deficiency);
-    const transform = (plain: PlainColorObject): PlainColorObject => {
-        const [first = 0, second = 0, third = 0] = map(Color.convert(plain.coords, plain.space, space));
-        return { space: plain.space, coords: space.to(plain.space, [first, second, third]), alpha: plain.alpha };
-    };
-    return Bitmap.is(input) ? input.map(input.space, transform) : Color.fromPlain(transform(input.toPlain()));
-}
 
 const removeCone =
     (cone: Cone, severity: number) =>

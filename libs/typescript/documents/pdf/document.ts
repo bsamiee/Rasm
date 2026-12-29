@@ -93,25 +93,27 @@ class PdfDocument {
     });
 
     static readonly assemble = Effect.fn('PdfDocument.assemble')(function* (parts: Array.NonEmptyReadonlyArray<{ readonly document: PdfDocument; readonly pages?: Array.NonEmptyReadonlyArray<number> }>) {
-        yield* Effect.forEach(parts, ({ document, pages = [] }) => document.#present(pages), { discard: true });
+        yield* Effect.forEach(parts, ({ document, pages = [] }) => document.requirePages(pages), { discard: true });
         const output = yield* PdfDocument.create;
-        const pageEntries = (yield* Effect.forEach(parts, ({ document, pages = document.indices }) => Effect.map(document.labels, (ranges) => pages.map((page) => ({ document, page, label: labelOf(ranges, page), hasLabels: ranges.length > 0 }))))).flat().map((entry, position) => ({ ...entry, position }));
+        const pageEntries = parts.flatMap(({ document, pages = document.indices }) => pages.map((page) => ({ document, page }))).map((entry, position) => ({ ...entry, position }));
         const sources = yield* Effect.forEach(
             Map.groupBy(pageEntries, ({ document }) => document),
             Effect.fnUntraced(function* ([document, entries]) {
                 const copy = yield* PdfDocument.open(yield* document.decrypted);
-                yield* Array.match(entries.map(Struct.get('page')), { onEmpty: () => Effect.void, onNonEmpty: (order) => copy.arrange(order) });
-                const tags = yield* copy.#tags;
+                const [tags, ranges] = yield* Effect.all([copy.#tags, copy.labels]);
+                const order = entries.map(Struct.get('page'));
+                const positions = entries.map(Struct.get('position'));
+                yield* copy.#reorder(order);
                 return yield* output.use('page assembly', (target, _, own) => {
                     const graft = own(target.newGraftMap());
-                    const positions = entries.map(Struct.get('position'));
-                    return { ...graftSource(graft, copy.#pdf), positions, tags: StructureElement.relocate(tags, { page: (index) => Option.fromUndefinedOr(positions[index]), object: (number) => graft.graftObject(copy.#pdf.newIndirect(number)).asIndirect() }) };
+                    return { ...graftSource(graft, copy.#pdf), document, ranges, positions, tags: StructureElement.relocate(tags, { page: pagePositions(order, positions), object: (number) => graft.graftObject(copy.#pdf.newIndirect(number)).asIndirect() }) };
                 });
             }, Effect.scoped),
         );
         yield* output.use('page assembly', (target) => joinSources(target, sources));
         yield* output.#writeTags(joinTags(sources.map(Struct.get('tags'))));
-        yield* pageEntries.some(Struct.get('hasLabels')) ? output.setPageLabels(rangesOf(pageEntries.map(Struct.get('label')))) : Effect.void;
+        const labels = new Map(sources.map(({ document, ranges }) => [document, ranges]));
+        yield* sources.some(({ ranges }) => ranges.length > 0) ? output.setPageLabels(rangesOf(pageEntries.map(({ document, page }) => labelOf(labels.get(document) ?? [], page)))) : Effect.void;
         return output;
     });
 
@@ -129,31 +131,20 @@ class PdfDocument {
             },
             MALFORMED,
         );
-        yield* Effect.forEach(
-            Array.allocate(count).keys(),
-            (index) => {
-                const subject = `source page ${index + 1}`;
-                return Effect.flatten(
-                    engine.attempt(
-                        subject,
-                        (_, own) => {
-                            const loaded = own(source.loadPage(index));
-                            const bounds = Box.fromTuple(loaded.getBounds());
-                            const { width, height } = page ?? bounds;
-                            return Effect.fromOption(
-                                Option.map(Transform.viewport(bounds, { width, height }, page?.alignment), (transform) => {
-                                    loaded.run(own(writer.beginPage([0, 0, width, height])), transform.toTuple());
-                                    writer.endPage();
-                                }),
-                                () => PdfError.of(MALFORMED, subject),
-                            );
-                        },
-                        MALFORMED,
-                    ),
-                );
-            },
-            { discard: true },
-        );
+        const draw = (index: number) =>
+            engine.attempt(
+                `source page ${index + 1}`,
+                (_, own) => {
+                    const loaded = own(source.loadPage(index));
+                    const bounds = Box.fromTuple(loaded.getBounds());
+                    const { width, height } = page ?? bounds;
+                    const transform = Option.getOrThrow(Transform.viewport(bounds, { width, height }, page?.alignment));
+                    loaded.run(own(writer.beginPage([0, 0, width, height])), transform.toTuple());
+                    writer.endPage();
+                },
+                MALFORMED,
+            );
+        yield* Effect.forEach(Array.allocate(count).keys(), draw, { discard: true });
         return yield* engine.attempt('converted document', () => {
             writer.close();
             return output.asUint8Array().slice();
@@ -206,26 +197,32 @@ class PdfDocument {
 
     // --- [PAGES]
 
-    get indices(): readonly number[] {
-        return Array.allocate(this.#pdf.countPages()).keys().toArray();
+    get pageCount() {
+        return this.#pdf.countPages();
     }
 
-    #present(indices: readonly number[]): Effect.Effect<void, PdfError> {
-        const count = this.#pdf.countPages();
-        return Option.match(
-            Array.findFirst(indices, (index) => !Number.Number.isInteger(index) || !Number.between(index, { minimum: 0, maximum: count - 1 })),
-            { onNone: () => Effect.void, onSome: (index) => Effect.fail(PdfError.of({ _tag: 'Missing' }, `page index ${index} of ${count} pages`)) },
-        );
+    get indices(): readonly number[] {
+        return Array.allocate(this.pageCount).keys().toArray();
+    }
+
+    requirePages(indices: readonly number[]): Effect.Effect<void, PdfError> {
+        return Effect.suspend(() => {
+            const count = this.pageCount;
+            return Option.match(
+                Array.findFirst(indices, (index) => !Number.Number.isInteger(index) || !Number.between(index, { minimum: 0, maximum: count - 1 })),
+                { onNone: () => Effect.void, onSome: (index) => Effect.fail(PdfError.of({ _tag: 'Missing' }, `page index ${index} of ${count} pages`)) },
+            );
+        });
     }
 
     page(index: number, { recorded = false }: { readonly recorded?: boolean } = {}): Effect.Effect<Page, PdfError, Scope.Scope> {
         const subject = `page ${index + 1}`;
         return Effect.gen({ self: this }, function* () {
-            yield* this.#present([index]);
+            yield* this.requirePages([index]);
             const place = { object: this.#pdf.findPage(index).asIndirect() };
             const matches = (candidate: number) => this.#pdf.findPage(candidate).asIndirect() === place.object;
             const locate = () => {
-                const count = this.#pdf.countPages();
+                const count = this.pageCount;
                 return index < count && matches(index) ? index : (Array.allocate(count).keys().find(matches) ?? -1);
             };
             const load = () => this.#loaded.getOrInsertComputed(place, () => this.#pdf.loadPage(locate()));
@@ -240,11 +237,7 @@ class PdfDocument {
     }
 
     pages<A, E, R>(visit: (page: Page) => Effect.Effect<A, E, R>, indices?: readonly number[]): Stream.Stream<A, E | PdfError, Exclude<R, Scope.Scope>> {
-        return this.#present(indices ?? []).pipe(
-            Effect.as(Stream.fromIterable(indices ?? this.indices)),
-            Stream.unwrap,
-            Stream.mapEffect((index) => this.page(index).pipe(Effect.flatMap(visit), Effect.scoped)),
-        );
+        return Stream.fromIterableEffect(Effect.map(this.requirePages(indices ?? []), () => indices ?? this.indices)).pipe(Stream.mapEffect((index) => this.page(index).pipe(Effect.flatMap(visit), Effect.scoped)));
     }
 
     insert({ width, height }: typeof Extent.Type, index = -1): Effect.Effect<void, PdfError> {
@@ -252,7 +245,7 @@ class PdfDocument {
     }
 
     embed(source: PdfDocument, indices: readonly number[], box: PageBox = 'CropBox'): Effect.Effect<readonly { readonly form: number; readonly bounds: Box; readonly transform: Transform }[], PdfError> {
-        return source.#present(indices).pipe(
+        return source.requirePages(indices).pipe(
             Effect.andThen(
                 this.use('page embedding', (pdf, { Buffer, Matrix, Rect }, own) => {
                     const graft = own(pdf.newGraftMap());
@@ -292,63 +285,56 @@ class PdfDocument {
 
     arrange(order: Array.NonEmptyReadonlyArray<number>): Effect.Effect<void, PdfError> {
         return Effect.gen({ self: this }, function* () {
-            yield* this.#present(order);
+            yield* this.requirePages(order);
             const left = Array.difference(this.indices, order);
             const ranges = yield* this.labels;
             const tags = left.length === 0 ? [] : yield* this.#tags;
-            yield* this.use('page arrangement', (pdf) => {
-                const catalog = pdf.getTrailer().get('Root').resolve();
-                const names = catalog.get('Names');
-                const removed = left.map((index) => pdf.findPage(index));
-                const removedAnnotations = new Set(removed.flatMap((page) => PdfObject.items(page.get('Annots')).map((annotation) => annotation.asIndirect())));
-                pdf.rearrangePages([...order]);
-                const rebuilt = pdf.getTrailer().get('Root');
-                restore(rebuilt, catalog);
-                restore(rebuilt.get('Names'), names);
-                Map.groupBy(this.indices, (index) => pdf.findPage(index).asIndirect())
-                    .values()
-                    .flatMap((places) => places.slice(1))
-                    .forEach((index) => {
-                        const entries = PdfObject.entries(pdf.findPage(index)).filter(([key]) => !['Annots', 'B', 'StructParents'].includes(key));
-                        pdf.deletePage(index);
-                        pdf.insertPage(index, pdf.addObject(Record.fromEntries(entries)));
-                    });
-                ['Fields', 'CO']
-                    .map((key) => ({ key, fields: rebuilt.get('AcroForm', key) }))
-                    .filter(({ fields }) => fields.isArray())
-                    .forEach(({ key, fields }) => {
-                        rebuilt.get('AcroForm').put(
-                            key,
-                            PdfObject.elements(fields).flatMap((field) => keepFields(field, removedAnnotations)),
-                        );
-                    });
-                (removed.length > 0 ? ['StructTreeRoot', 'MarkInfo'] : []).forEach((key) => {
-                    rebuilt.delete(key);
-                });
-                removed.forEach((object) => {
-                    clearEntries(object);
-                });
-            });
-            const positions = new Map(order.map((page, index) => [page, index] as const).toReversed());
-            yield* this.#writeTags(StructureElement.relocate(tags, { page: (index) => Option.fromUndefinedOr(positions.get(index)), object: Function.identity }));
+            yield* this.#reorder(order, left);
+            yield* this.#writeTags(StructureElement.relocate(tags, { page: pagePositions(order), object: Function.identity }));
             yield* ranges.length === 0 ? Effect.void : this.setPageLabels(rangesOf(order.map((page) => labelOf(ranges, page))));
+        });
+    }
+
+    #reorder(order: readonly number[], left = Array.difference(this.indices, order)) {
+        return this.use('page arrangement', (pdf) => {
+            const catalog = pdf.getTrailer().get('Root').resolve();
+            const names = catalog.get('Names');
+            const removed = left.map((index) => pdf.findPage(index));
+            const removedAnnotations = new Set(removed.flatMap((page) => PdfObject.items(page.get('Annots')).map((annotation) => annotation.asIndirect())));
+            pdf.rearrangePages([...order]);
+            const rebuilt = pdf.getTrailer().get('Root');
+            restore(rebuilt, catalog);
+            restore(rebuilt.get('Names'), names);
+            Map.groupBy(this.indices, (index) => pdf.findPage(index).asIndirect())
+                .values()
+                .flatMap((places) => places.slice(1))
+                .forEach((index) => {
+                    const entries = PdfObject.entries(pdf.findPage(index)).filter(([key]) => !['Annots', 'B', 'StructParents'].includes(key));
+                    pdf.deletePage(index);
+                    pdf.insertPage(index, pdf.addObject(Record.fromEntries(entries)));
+                });
+            const form = rebuilt.get('AcroForm');
+            ['Fields', 'CO']
+                .filter((key) => form.get(key).isArray())
+                .forEach((key) => {
+                    form.put(
+                        key,
+                        PdfObject.elements(form.get(key)).flatMap((field) => keepFields(field, removedAnnotations)),
+                    );
+                });
+            (removed.length > 0 ? ['StructTreeRoot', 'MarkInfo'] : []).forEach((key) => {
+                rebuilt.delete(key);
+            });
+            removed.forEach((page) => {
+                clearEntries(page);
+            });
         });
     }
 
     get labels(): Effect.Effect<readonly (typeof Label.Type)[], PdfError> {
         return this.use('page labels', (pdf) =>
             PdfObject.numberTree(pdf.getTrailer().get('Root', 'PageLabels')).map(([startPage, range]) =>
-                Label.make({
-                    startPage,
-                    ...Option.getOrUndefined(
-                        Option.map(
-                            Record.findFirst(STYLES, (code) => code === range.get('S').asName()),
-                            ([style]) => ({ style }),
-                        ),
-                    ),
-                    ...Option.getOrUndefined(Option.bindTo(PdfObject.text(range.get('P')), 'prefix')),
-                    ...(range.get('St').isNumber() && { startValue: range.get('St').asNumber() }),
-                }),
+                Label.make({ startPage, ...Record.getSomes({ style: Option.flatMap(PdfObject.name(range.get('S')), (code) => Option.fromUndefinedOr(labelStyles.get(code))), prefix: PdfObject.text(range.get('P')) }), ...(range.get('St').isNumber() && { startValue: range.get('St').asNumber() }) }),
             ),
         );
     }
@@ -356,7 +342,7 @@ class PdfDocument {
     setPageLabels(ranges: readonly (typeof Label.Type)[]): Effect.Effect<void, PdfError> {
         return decodeLabels(ranges).pipe(
             Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'page labels')),
-            Effect.tap((labels) => this.#present(labels.map(Struct.get('startPage')))),
+            Effect.tap((labels) => this.requirePages(labels.map(Struct.get('startPage')))),
             Effect.flatMap((labels) =>
                 this.use('page labels', (pdf, library) => {
                     pdf.getTrailer().get('Root').delete('PageLabels');
@@ -396,7 +382,7 @@ class PdfDocument {
     }
 
     travel(direction: 'undo' | 'redo'): Effect.Effect<boolean, PdfError> {
-        const isPossible = this.use(direction, (pdf) => ({ undo: () => pdf.canUndo(), redo: () => pdf.canRedo() })[direction]());
+        const isPossible = this.use(direction, (pdf) => (direction === 'undo' ? pdf.canUndo() : pdf.canRedo()));
         return this.use(direction, (pdf) => pdf[direction]()).pipe(Effect.when(isPossible), Effect.map(Option.isSome));
     }
 
@@ -454,6 +440,7 @@ class PdfDocument {
 const decodeOpenOptions = Schema.decodeEffect(Schema.toType(OpenOptions));
 const decodeSaveOptions = Schema.decodeEffect(Schema.toType(SaveOptions));
 const isTexts = Schema.is(Schema.Array(Schema.String));
+const labelStyles = new Map<string, keyof typeof STYLES>(Record.toEntries(STYLES).map(([style, code]) => [code, style]));
 const decodeLabels = Schema.decodeEffect(Labels);
 const decodeBaseState = Schema.decodeUnknownOption(Schema.Literals(Struct.keys(BASE_STATES)));
 const isRefusal = Schema.is(Schema.Struct({ message: Schema.String.check(Schema.isStartingWith('cannot find document handler')) }));
@@ -495,6 +482,11 @@ const rangesOf = (labels: readonly ReturnType<typeof labelOf>[]): readonly (type
 
 // --- [ASSEMBLY]
 
+const pagePositions = (order: readonly number[], output?: readonly number[]) => {
+    const positions = new Map(order.map((page, index) => [page, output?.[index] ?? index] as const).toReversed());
+    return (page: number) => Option.fromUndefinedOr(positions.get(page));
+};
+
 const keepFields = (field: PDFObject, removedAnnotations: ReadonlySet<number>, visited: HashSet.HashSet<number> = HashSet.empty()): readonly PDFObject[] => {
     const id = field.asIndirect();
     const kids = PdfObject.items(field.get('Kids'));
@@ -516,40 +508,24 @@ const clearEntries = (object: PDFObject): readonly (readonly [string, PDFObject]
     return entries;
 };
 
-const graftCleared = (graft: PDFGraftMap, objects: readonly PDFObject[], omitted: readonly string[]) =>
-    objects.map((object) => {
-        const entries = clearEntries(object);
-        return { copy: graft.graftObject(object), entries: entries.filter(([key]) => !omitted.includes(key)) };
-    });
-
 const graftSource = (graft: PDFGraftMap, source: PDFDocument) => {
     const catalog = source.getTrailer().get('Root');
-    const pages = graftCleared(
-        graft,
-        Array.makeBy(source.countPages(), (index) => source.findPage(index)),
-        ['Parent', 'B'],
-    );
-    const items = graftCleared(graft, listBookmarks(catalog.get('Outlines', 'First')), ['SE']);
-    [...pages, ...items].forEach(({ copy, entries }) =>
-        PdfObject.put(
-            copy,
-            Record.map(Record.fromEntries(entries), (value) => graft.graftObject(value)),
-        ),
-    );
-    return { pages: pages.map(Struct.get('copy')), items: items.map(Struct.get('copy')), entries: Record.getSomes(Record.fromIterableWith(CARRIED, (key) => [key, Option.map(PdfObject.present(catalog.get(key)), (value) => graft.graftObject(value))])) };
+    const graftObject = (value: PDFObject) => graft.graftObject(value);
+    const detach = (object: PDFObject, omitted: readonly string[]) => {
+        const entries = clearEntries(object).filter(([key]) => !omitted.includes(key));
+        return { copy: graftObject(object), entries };
+    };
+    const pages = Array.makeBy(source.countPages(), (index) => detach(source.findPage(index), ['Parent', 'B']));
+    const items = listBookmarks(catalog.get('Outlines', 'First')).map((item) => detach(item, ['SE']));
+    [...pages, ...items].forEach(({ copy, entries }) => PdfObject.put(copy, Record.map(Record.fromEntries(entries), graftObject)));
+    return { pages: pages.map(Struct.get('copy')), items: items.map(Struct.get('copy')), entries: Record.getSomes(Record.fromIterableWith(CARRIED, (key) => [key, Option.map(PdfObject.present(catalog.get(key)), graftObject)])) };
 };
 
 const numberDuplicates = <A>(groups: readonly (readonly (readonly [name: string, value: A])[])[]): readonly (readonly { readonly name: string; readonly from: string; readonly value: A }[])[] =>
     Array.mapAccum(groups, HashSet.empty<string>(), (reserved, group) =>
         Array.mapAccum(group, HashSet.union(reserved, HashSet.fromIterable(group.map(([name]) => name))), (used, [from, value]) => {
-            const name = HashSet.has(reserved, from)
-                ? Option.getOrThrow(
-                      Iterable.findFirst(
-                          Iterable.makeBy((offset) => from.replace(LAST_EXTENSION, ` ${offset + 2}`)),
-                          (candidate) => !HashSet.has(used, candidate),
-                      ),
-                  )
-                : from;
+            const candidates = Iterable.makeBy((offset) => from.replace(LAST_EXTENSION, ` ${offset + 2}`));
+            const name = HashSet.has(reserved, from) ? Option.getOrThrow(Iterable.findFirst(candidates, (candidate) => !HashSet.has(used, candidate))) : from;
             return [HashSet.add(used, name), { name, from, value }] as const;
         }),
     )[1];
@@ -558,11 +534,9 @@ const sharedValue = (values: readonly (PDFObject | undefined)[]): Option.Option<
 
 const joinSources = (target: PDFDocument, sources: readonly (ReturnType<typeof graftSource> & { readonly positions: readonly number[] })[]): void => {
     const collect = (key: (typeof CARRIED)[number]) => sources.flatMap(({ entries }) => Array.fromNullishOr(entries[key]));
-    const leaves = Array.sortWith(
-        sources.flatMap(({ pages, positions }) => Array.zip(pages, positions)),
-        ([, position]) => position,
-        Order.Number,
-    ).map(([page]) => page);
+    const combined = <A>(values: readonly PDFObject[], merge: (group: Array.NonEmptyReadonlyArray<PDFObject>) => A) => Array.match(values, { onEmpty: Option.none<A>, onNonEmpty: (group) => Option.some(merge(group)) });
+    const ordered = sources.flatMap(({ pages, positions }) => Array.zip(pages, positions)).toSorted(([, left], [, right]) => left - right);
+    const leaves = ordered.map(([page]) => page);
     const tree = target.addObject({ Type: 'Pages', Count: leaves.length, Kids: leaves });
     leaves.forEach((page) => {
         page.put('Parent', tree);
@@ -571,20 +545,14 @@ const joinSources = (target: PDFDocument, sources: readonly (ReturnType<typeof g
     PdfObject.put(target.getTrailer().get('Root'), {
         Pages: tree,
         ...Record.getSomes<string, unknown>({
-            AcroForm: Option.map(Option.liftPredicate(collect('AcroForm'), Array.isArrayNonEmpty), (forms) => joinForms(target, forms)),
+            AcroForm: combined(collect('AcroForm'), (forms) => joinForms(target, forms)),
             Names: Option.liftPredicate(joinNames(target, sources), (trees) => !Record.isEmptyRecord(trees)),
-            Outlines: Option.map(
-                Option.liftPredicate(
-                    collect('Outlines').flatMap((outlines) => siblings(outlines.get('First'))),
-                    Array.isArrayNonEmpty,
-                ),
+            Outlines: combined(
+                collect('Outlines').flatMap((outlines) => siblings(outlines.get('First'))),
                 (items) => joinOutlines(target, items),
             ),
-            OCProperties: Option.map(
-                Option.liftPredicate(
-                    collect('OCProperties').filter((properties) => properties.isDictionary()),
-                    Array.isArrayNonEmpty,
-                ),
+            OCProperties: combined(
+                collect('OCProperties').filter((properties) => properties.isDictionary()),
                 joinLayers,
             ),
             Lang: sharedValue(sources.map(({ entries: { Lang } }) => Lang)),

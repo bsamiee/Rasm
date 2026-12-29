@@ -26,9 +26,12 @@ const decodeSample = Schema.decodeEffect(Sample);
 
 const terminal = Option.liftPredicate((context: unknown): context is CliRenderer => context instanceof CliRenderer);
 
-const fractionOf = ({ sample, exit }: Pick<typeof State.Type, 'sample' | 'exit'>): Option.Option<number> => {
-    const reached = Option.flatMap(sample, Sample.match({ Determinate: ({ value, max }) => Option.some(Number.clamp(value / max, { minimum: 0, maximum: 1 })), Indeterminate: () => Option.none() }));
-    return Option.match(exit, { onNone: () => reached, onSome: Exit.match({ onSuccess: () => Option.some(1), onFailure: () => Option.orElseSome(reached, () => 0) }) });
+const progress = ({ sample, exit }: typeof State.Type) => {
+    const reached = Option.map(Option.filter(sample, Sample.guards.Determinate), ({ value, max }) => Number.clamp(value / max, { minimum: 0, maximum: 1 }));
+    return Option.match(exit, {
+        onNone: () => ({ fraction: reached, barRole: 'accent-text', status: { state: 'working', ...Option.getOrUndefined(Option.map(reached, (share) => ({ progress: Math.round(share * 100) }))) } }) as const,
+        onSome: Exit.match({ onSuccess: () => ({ fraction: Option.some(1), barRole: 'success-text', status: { state: 'done' } }) as const, onFailure: (cause) => ({ fraction: Option.orElseSome(reached, () => 0), barRole: 'danger-text', status: { state: 'error' }, cause }) as const }),
+    });
 };
 
 const Report = Mount.make('@rasm/tui/Progress/Report', { args: { status: Schema.declare((value): value is ProgramStatus => Predicate.hasProperty(value, 'state')) } }, (node: BoxRenderable, { status: { id } }, changes) =>
@@ -64,7 +67,7 @@ const TuiProgress = OpenTui.component({
                 Stream.catchCause((cause) => Stream.succeed(Message.Ended({ exit: Exit.failCause(cause) }))),
             ),
         ),
-        ...Option.toArray(Option.isNone(fractionOf(model)) ? Option.flatMap(model.metrics, Struct.get('frame')) : Option.none<Duration.Duration>()).map((frame) =>
+        ...Option.toArray(Option.isNone(model.exit) && !Option.exists(model.sample, Sample.guards.Determinate) ? Option.flatMap(model.metrics, Struct.get('frame')) : Option.none<Duration.Duration>()).map((frame) =>
             Subscription.make('@rasm/tui/Progress/Pulse', Duration.toMillis(frame), (millis) => Stream.unwrap(TerminalCapabilities.TerminalCapabilities.useSync(({ canAnimate }) => (canAnimate ? Stream.tick(Duration.millis(millis)) : Stream.never))).pipe(Stream.as(Message.Ticked()))),
         ),
     ],
@@ -73,28 +76,25 @@ const TuiProgress = OpenTui.component({
         const { label, programStatus } = h.props;
         const percent = (share: number) => theme.format.number(share, { style: 'percent', maximumFractionDigits: 0 });
         const cells = Option.match(model.metrics, { onNone: () => 0, onSome: Struct.get('cells') });
-        const fraction = fractionOf(model);
-        const statusText = model.sample.pipe(
-            Option.flatMapNullishOr(({ valueText }) => valueText),
-            Option.orElse(() => Option.map(fraction, percent)),
-        );
-        const { barRole, textRole, text, status } = Option.match(model.exit, {
-            onNone: () => ({ barRole: 'accent-text', textRole: 'neutral-text', text: statusText, status: { state: 'working', ...Option.getOrUndefined(Option.map(fraction, (share) => ({ progress: Math.round(share * 100) }))) } }) as const,
-            onSome: Exit.match({
-                onSuccess: () => ({ barRole: 'success-text', textRole: 'neutral-text', text: statusText, status: { state: 'done' } }) as const,
-                onFailure: (cause) =>
-                    ({
-                        barRole: 'danger-text',
-                        textRole: 'danger-text',
-                        text: cause.pipe(
-                            Cause.prettyErrors,
-                            Array.head,
-                            Option.map(({ message }) => message),
-                        ),
-                        status: { state: 'error' },
-                    }) as const,
-            }),
-        });
+        const report = progress(model);
+        const { fraction, barRole, status } = report;
+        const [textRole, text] =
+            'cause' in report
+                ? ([
+                      report.barRole,
+                      report.cause.pipe(
+                          Cause.prettyErrors,
+                          Array.head,
+                          Option.map(({ message }) => message),
+                      ),
+                  ] as const)
+                : ([
+                      'neutral-text',
+                      Option.orElse(
+                          Option.flatMapNullishOr(model.sample, ({ valueText }) => valueText),
+                          () => Option.map(fraction, percent),
+                      ),
+                  ] as const);
         const { fg, bg, ground, shade } = theme.paint({ fg: barRole, bg: 'accent-tint', ground: theme.ground, shade: 'muted' });
         const track = bg.equals(ground) ? { glyph: String.fromCodePoint(BLOCK.shade), style: { fg: shade, bg } } : { glyph: ' ', style: { bg } };
         const pulse = Math.min(theme.space('group').x, cells);
@@ -111,7 +111,7 @@ const TuiProgress = OpenTui.component({
                 .children(h.text.style({ wrapMode: 'none' }).children(drawTrack(barOffset), h.span.style({ fg, bg }).children(fill), drawTrack(cells - barOffset - fill.length))),
             Option.toArray(text).map((content) => h.text.style({ ...theme.text(textRole), minWidth: theme.cells(percent(1)), flexShrink: 0, textAlign: 'right' }).children(content)),
         );
-        return UndefinedOr.match(programStatus, { onUndefined: () => root, onDefined: (record) => root.onMount(Report({ status: { ...record, ...status, ...(label !== undefined && { title: label }), ...text.pipe(Option.bindTo('message'), Option.getOrUndefined) } })) });
+        return UndefinedOr.match(programStatus, { onUndefined: () => root, onDefined: (record) => root.key(record.id ?? '').onMount(Report({ status: { ...record, ...status, ...(label !== undefined && { title: label }), ...text.pipe(Option.bindTo('message'), Option.getOrUndefined) } })) });
     },
 });
 

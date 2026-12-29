@@ -5,6 +5,7 @@ import { bisector } from 'd3-array';
 import { Array, Effect, Function, Number, Schema, flow } from 'effect';
 import { Color } from '#/color';
 import { Gradient } from '#/gradient';
+import { Bitmap } from '#/image/bitmap';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -29,7 +30,7 @@ const ACES = {
 
 type Triple = typeof Channels.Type;
 
-type CompiledStep = { readonly space: ColorSpace; readonly run: (coords: Triple) => Triple };
+type Operation = (coords: Triple) => Triple;
 
 const withDefault =
     <S extends Schema.Top & Schema.WithoutConstructorDefault>(value: NoInfer<S['Type']>) =>
@@ -69,18 +70,7 @@ const ToneCurve = Schema.TaggedUnion({
 });
 
 const Step = Schema.TaggedUnion({
-    Matrix: {
-        amount,
-        space: Rectangular.pipe(withDefault(spaces.sRGB_Linear)),
-        rows: perChannel(Channels).pipe(
-            withDefault([
-                [1, 0, 0],
-                [0, 1, 0],
-                [0, 0, 1],
-            ]),
-        ),
-        offset: Channels.pipe(withDefault([0, 0, 0])),
-    },
+    Matrix: { amount, space: Rectangular.pipe(withDefault(spaces.sRGB_Linear)), rows: perChannel(Channels).pipe(withDefault(Color.rgbBasis)), offset: Channels.pipe(withDefault([0, 0, 0])) },
     WhiteBalance: { amount, neutral: Color, white: Color.pipe(withDefault(Color.white)), method: Schema.optionalKey(Color.AdaptationTransform) },
     Decision: { amount, space: Rgb.pipe(withDefault(spaces.sRGB)), slope: Channels.pipe(withDefault([1, 1, 1])), offset: Channels.pipe(withDefault([0, 0, 0])), power: perChannel(Positive).pipe(withDefault([1, 1, 1])), saturation: Schema.Finite.pipe(withDefault(1)), clamps: Schema.Boolean.pipe(withDefault(false)) },
     Curves: { amount, space: Rectangular.pipe(withDefault(spaces.sRGB)), master: Schema.optionalKey(Curve), channels: perChannel(Schema.NullOr(Curve)).pipe(withDefault([null, null, null])), preservesHue },
@@ -101,15 +91,18 @@ class Grade extends Schema.Class<Grade, { readonly brand: unique symbol }>('Grad
 
     static readonly ToneCurve = ToneCurve;
 
-    transform(): (color: Color) => Color {
-        const steps = this.steps.map((step) => ({ ratio: step.amount, ...compileStep(step) }));
-        return (color) => {
-            const { space, coords } = steps.reduce<Pick<Color, 'space' | 'coords'>>((state, { space: into, ratio, run }) => {
-                const from = Color.convert(state.coords, state.space, into);
-                return { space: into, coords: mixTriples(from, run(from), ratio) };
-            }, color);
-            return Color.fromPlain({ space: color.space, coords: space.to(color.space, [...coords]), alpha: color.alpha });
-        };
+    transform() {
+        const steps = this.steps.filter((step) => step.amount > 0).map((step) => ({ ratio: step.amount, ...compileStep(step) }));
+        return Bitmap.transform((coords, space) => {
+            const result = steps.reduce<Pick<Color, 'space' | 'coords'>>(
+                (state, { space: into, ratio, run }) => {
+                    const from = Color.convert(state.coords, state.space, into);
+                    return { space: into, coords: mixTriples(from, run(from), ratio) };
+                },
+                { space, coords },
+            );
+            return result.space.to(space, [...result.coords]);
+        });
     }
 }
 
@@ -119,11 +112,11 @@ class Grade extends Schema.Class<Grade, { readonly brand: unique symbol }>('Grad
 
 const zipTriples = ([a, b, c]: Triple, [x, y, z]: Triple, join: (left: number, right: number) => number): Triple => [join(a, x), join(b, y), join(c, z)];
 
-const mapTriple = ([first, second, third]: Triple, change: (value: number) => number): Triple => [change(first), change(second), change(third)];
+const mapTriple = ([first, second, third]: Triple, change: (value: number, index: 0 | 1 | 2) => number): Triple => [change(first, 0), change(second, 1), change(third, 2)];
 
 const mixTriples = (from: Triple, to: Triple, ratio: number): Triple => (ratio === 1 ? to : zipTriples(from, to, (low, high) => lerp(low, high, ratio)));
 
-const makeMatrixTransform = (rows: readonly (readonly number[])[]): CompiledStep['run'] => {
+const makeMatrixTransform = (rows: readonly (readonly number[])[]): Operation => {
     const matrix = rows.map((row) => [...row]);
     return (coords) => {
         const [first = 0, second = 0, third = 0] = transform([...coords], matrix);
@@ -134,13 +127,7 @@ const makeMatrixTransform = (rows: readonly (readonly number[])[]): CompiledStep
 const keepProportions = (from: Triple, to: Triple, hueWeight: number): Triple => {
     const peak = Array.max(from, Number.Order);
     const scale = Array.max(to, Number.Order) / peak;
-    return hueWeight === 0 || peak <= 0
-        ? to
-        : mixTriples(
-              to,
-              mapTriple(from, (value) => value * scale),
-              hueWeight,
-          );
+    return hueWeight === 0 || peak <= 0 ? to : mixTriples(to, mapTriple(from, Number.multiply(scale)), hueWeight);
 };
 
 // --- [CURVES]
@@ -185,7 +172,7 @@ const neutral =
               );
     };
 
-const aces = (): CompiledStep['run'] => {
+const aces = (): Operation => {
     const into = makeMatrixTransform(ACES.into);
     const from = makeMatrixTransform(ACES.from);
     return (light) => {
@@ -222,7 +209,7 @@ const createDisplayCurve = ({ source, peak, black }: (typeof ToneCurve.cases.Dis
 };
 
 const applyPerChannel =
-    (change: (light: number) => number): CompiledStep['run'] =>
+    (change: (light: number) => number): Operation =>
     (light) =>
         mapTriple(light, change);
 
@@ -235,74 +222,66 @@ const chromaticity = (color: Color): [x: number, y: number, z: number] => {
     return y > 0 ? [x / y, 1, z / y] : Color.white.components(spaces.XYZ_D65);
 };
 
+const inSpace = (space: ColorSpace, run: Operation) => ({ space, run });
+
 const compileStep = Step.match({
-    Matrix: ({ space, rows, offset }): CompiledStep => {
+    Matrix: ({ space, rows, offset }) => {
         const applyMatrix = makeMatrixTransform(rows);
-        return { space, run: (coords) => zipTriples(applyMatrix(coords), offset, Number.sum) };
+        return inSpace(space, (coords) => zipTriples(applyMatrix(coords), offset, Number.sum));
     },
-    WhiteBalance: ({ neutral: neutralColor, white, method }): CompiledStep => ({ space: spaces.XYZ_D65, run: makeMatrixTransform(adapt(chromaticity(neutralColor), chromaticity(white), method)) }),
-    Decision: ({ space, slope, offset, power, saturation, clamps }): CompiledStep => {
+    WhiteBalance: ({ neutral: neutralColor, white, method }) => inSpace(spaces.XYZ_D65, makeMatrixTransform(adapt(chromaticity(neutralColor), chromaticity(white), method))),
+    Decision: ({ space, slope, offset, power, saturation, clamps }) => {
         const bound = clamps ? Color.clampUnit : Function.identity<number>;
-        return {
-            space,
-            run: (rgb) => {
-                const scaled = mapTriple(zipTriples(zipTriples(rgb, slope, Number.multiply), offset, Number.sum), bound);
-                const graded = zipTriples(scaled, power, (value, exponent) => (value < 0 ? value : value ** exponent));
-                const luma = Number.sumAll(zipTriples(LUMA, graded, Number.multiply));
-                return mapTriple(graded, (value) => bound(luma + saturation * (value - luma)));
-            },
-        };
+        return inSpace(space, (rgb) => {
+            const scaled = mapTriple(zipTriples(zipTriples(rgb, slope, Number.multiply), offset, Number.sum), bound);
+            const graded = zipTriples(scaled, power, (value, exponent) => (value < 0 ? value : value ** exponent));
+            const luma = Number.sumAll(zipTriples(LUMA, graded, Number.multiply));
+            return mapTriple(graded, (value) => bound(luma + saturation * (value - luma)));
+        });
     },
-    Curves: ({ space, master, channels, preservesHue: hueWeight }): CompiledStep => {
-        const [first, second, third] = channels.map((knots) => (knots === null ? Function.identity<number> : interpolateKnots(knots)));
+    Curves: ({ space, master, channels, preservesHue: hueWeight }) => {
+        const curves = channels.map((knots) => (knots === null ? Function.identity<number> : interpolateKnots(knots)));
         const masterCurve = master === undefined ? Function.identity<number> : interpolateKnots(master);
-        return {
-            space,
-            run: (coords) => {
-                const channelValues: Triple = [first?.(coords[0]) ?? 0, second?.(coords[1]) ?? 0, third?.(coords[2]) ?? 0];
-                return keepProportions(channelValues, mapTriple(channelValues, masterCurve), hueWeight);
-            },
-        };
+        return inSpace(space, (coords) => {
+            const values = mapTriple(coords, (value, index) => Array.getUnsafe(curves, index)(value));
+            return keepProportions(values, mapTriple(values, masterCurve), hueWeight);
+        });
     },
-    HueCurves: ({ hue, chroma, lightness }): CompiledStep => {
+    HueCurves: ({ hue, chroma, lightness }) => {
         const shift = interpolateByHue(hue, 0);
         const gain = interpolateByHue(chroma, 1);
         const lift = interpolateByHue(lightness, 0);
-        return {
-            space: spaces.OKLab,
-            run: (lab) => {
-                const [level, colorfulness, angle] = Color.convert(lab, spaces.OKLab, spaces.OKLCH);
-                return Color.convert([level + lift(angle) * colorfulness, colorfulness * Number.max(gain(angle), 0), angle + shift(angle)], spaces.OKLCH, spaces.OKLab);
-            },
-        };
+        return inSpace(spaces.OKLab, (lab) => {
+            const [level, colorfulness, angle] = Color.convert(lab, spaces.OKLab, spaces.OKLCH);
+            return Color.convert([level + lift(angle) * colorfulness, colorfulness * Number.max(gain(angle), 0), angle + shift(angle)], spaces.OKLCH, spaces.OKLab);
+        });
     },
-    GamutCompression: ({ space, limit, threshold, power }): CompiledStep => {
+    GamutCompression: ({ space, limit, threshold, power }) => {
         const scale = zipTriples(limit, threshold, (maximum, start) => (maximum - start) / (((1 - start) / (maximum - start)) ** -power - 1) ** (1 / power));
-        return {
-            space,
-            run: (rgb) => {
-                const peak = Array.max(rgb, Number.Order);
-                const size = Math.abs(peak);
-                const distance = mapTriple(rgb, (value) => (peak - value) / size);
-                const overshoot = zipTriples(zipTriples(distance, threshold, Number.subtract), scale, (excess, extent) => excess / extent);
-                const bent = mapTriple(overshoot, (excess) => excess / (1 + Number.max(excess, 0) ** power) ** (1 / power));
-                return size === 0 ? rgb : zipTriples(zipTriples(bent, scale, Number.multiply), threshold, (excess, start) => peak - (start + excess) * size);
-            },
-        };
+        return inSpace(space, (rgb) => {
+            const peak = Array.max(rgb, Number.Order);
+            const size = Math.abs(peak);
+            return size === 0
+                ? rgb
+                : mapTriple(rgb, (value, index) => {
+                      const extent = scale[index];
+                      const start = threshold[index];
+                      const excess = ((peak - value) / size - start) / extent;
+                      const bent = excess / (1 + Number.max(excess, 0) ** power) ** (1 / power);
+                      return peak - (start + bent * extent) * size;
+                  });
+        });
     },
-    ToneMap: ({ space, curve, preservesHue: hueWeight }): CompiledStep => {
+    ToneMap: ({ space, curve, preservesHue: hueWeight }) => {
         const run = makeToneCurve(curve);
-        return {
-            space,
-            run: (rgb) => {
-                const light = mapTriple(rgb, (value) => Number.max(value, 0));
-                return keepProportions(light, run(light), hueWeight);
-            },
-        };
+        return inSpace(space, (rgb) => {
+            const light = mapTriple(rgb, (value) => Number.max(value, 0));
+            return keepProportions(light, run(light), hueWeight);
+        });
     },
-    GradientMap: ({ colors, interpolation }): CompiledStep => {
+    GradientMap: ({ colors, interpolation }) => {
         const { colorAt } = Gradient.linear(colors, interpolation);
-        return { space: spaces.OKLab, run: ([lightness]) => colorAt(lightness).components(spaces.OKLab) };
+        return inSpace(spaces.OKLab, ([lightness]) => colorAt(lightness).components(spaces.OKLab));
     },
 });
 

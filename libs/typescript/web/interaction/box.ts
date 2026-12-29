@@ -71,6 +71,9 @@ const findToward =
 
 const Box = {
     Axis: Schema.Literals(Struct.keys(sides)),
+    sides,
+    extentOf,
+    least,
     isSameRow,
     intersects: (one: Box, other: Box): boolean => Math.round(one.left) < other.right && Math.round(one.right) > other.left && Math.round(one.top) < other.bottom && Math.round(one.bottom) > other.top,
     intersect: Struct.makeReducer<Box>({ left: Number.ReducerMax, top: Number.ReducerMax, right: Number.ReducerMin, bottom: Number.ReducerMin }).combineAll,
@@ -78,7 +81,10 @@ const Box = {
     findListEnd,
     findRowEnd: (end: 'start' | 'end') => (search: Search) => {
         const { boxes, origin, rtl = false } = search;
-        const isColumn = !Array.zip(boxes, boxes.slice(1)).some(([one, next]) => isSameRow(one, next));
+        const isColumn = !boxes.some((box, index) => {
+            const next = boxes[index + 1];
+            return next !== undefined && isSameRow(box, next);
+        });
         const row = boxes.flatMap((box, index) => (isSameRow(box, origin) ? [{ index, outward: (end === 'start') === rtl ? -box.right : box.left }] : []));
         return isColumn
             ? findListEnd(end)(search)

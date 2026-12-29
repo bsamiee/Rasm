@@ -14,10 +14,11 @@ import { ProtobufSchemaFormat } from '@rasm/schema-registry/formats/protobuf';
 import { SchemaRegistry } from '@rasm/schema-registry/registry';
 import { ApicurioWireFormat } from '@rasm/schema-registry/wire-formats/apicurio';
 import { ConfluentWireFormat } from '@rasm/schema-registry/wire-formats/confluent';
+import { Container } from '@rasm/testing/server/container';
 import { Arbitrary, Array, Cause, Config, Context, Deferred, Effect, FiberSet, Layer, MutableRef, Number, Option, Predicate, Redacted, Ref, Result, Schedule, Schema, SchemaIssue, Struct } from 'effect';
 import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpTraceContext } from 'effect/http';
 import { TestClock } from 'effect/testing';
-import { GenericContainer, Network, Wait } from 'testcontainers';
+import { GenericContainer, Network } from 'testcontainers';
 import manifest from '#/package.json' with { type: 'json' };
 import { protoFile } from '#/proto-file';
 
@@ -28,8 +29,9 @@ const { images } = manifest.nx.metadata.docker;
 const secret = Redacted.make('secret');
 const encryption = { encryption: [FieldEncryptionExecutor], kms: [LocalKmsDriver], config: { secret } };
 
+const column = (key: number): Column => ({ key, name: `f${key}`, earlier: [], wide: false });
 const changes = {
-    Add: (fields: readonly Column[], _position: number, key: number) => [...fields, { key, name: `f${key}`, earlier: [], wide: false }],
+    Add: (fields: readonly Column[], _position: number, key: number) => [...fields, column(key)],
     Drop: (fields: readonly Column[], position: number) => (fields.length > 1 ? Array.remove(fields, position) : fields),
     Rename: (fields: readonly Column[], position: number) => fields.map((field, index) => (index === position ? { ...field, name: `${field.name}x`, earlier: [...field.earlier, field.name] } : field)),
     Widen: (fields: readonly Column[], position: number) => fields.map((field, index) => (index === position ? { ...field, wide: true } : field)),
@@ -55,12 +57,8 @@ class Registries extends Context.Service<Registries, { readonly redpanda: URL; r
     static readonly layer = Layer.effect(
         this,
         Effect.gen(function* () {
-            const network = yield* Effect.acquireDisposable(Effect.promise(() => new Network().start()));
-            const start = (container: GenericContainer) =>
-                Effect.promise(() => container.withNetwork(network).withExposedPorts(PORT).withWaitStrategy(Wait.forHttp('/subjects', PORT)).start()).pipe(
-                    Effect.acquireDisposable,
-                    Effect.map((started) => new URL(`http://${started.getHost()}:${started.getMappedPort(PORT)}`)),
-                );
+            const network = yield* Container.start(() => new Network());
+            const start = (container: GenericContainer) => Container.http(PORT, '/subjects', () => container.withNetwork(network));
             const redpanda = yield* start(new GenericContainer(images.redpanda).withNetworkAliases('broker').withCommand(['redpanda', 'start', '--mode', 'dev-container', '--smp', '1', '--kafka-addr', '0.0.0.0:9092', '--advertise-kafka-addr', 'broker:9092', '--schema-registry-addr', `0.0.0.0:${PORT}`]));
             const confluent = yield* start(new GenericContainer(images.confluentSchemaRegistry).withEnvironment({ SCHEMA_REGISTRY_HOST_NAME: 'registry', SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: 'PLAINTEXT://broker:9092' }));
             return { redpanda, confluent };
@@ -86,19 +84,22 @@ const exchange = Effect.fnUntraced(function* <A>(format: SchemaFormat<A>, topic:
     return encoded;
 });
 
-const lineage = <A>(name: string, formatOf: (columns: readonly Column[]) => SchemaFormat<A>, messageOf: (columns: readonly Column[], values: Readonly<Record<string, number>>) => A) => ({
-    name,
-    formatFor: (columns: readonly Column[]): Pick<SchemaFormat<unknown>, 'info'> => formatOf(columns),
-    write: Effect.fnUntraced(function* (columns: readonly Column[], topic: string, values: Readonly<Record<string, number>>) {
-        const { encode } = yield* SchemaRegistry.use(({ codec }) => codec(formatOf(columns), { subjectNameStrategyType: SubjectNameStrategyType.TOPIC }));
-        return (yield* encode(topic, messageOf(columns, values))).payload;
-    }),
-    read: Effect.fnUntraced(function* (columns: readonly Column[], topic: string, payload: Uint8Array) {
-        const { decode } = yield* SchemaRegistry.use(({ codec }) => codec(formatOf(columns), { subjectNameStrategyType: SubjectNameStrategyType.TOPIC }));
-        const decodedRow: unknown = yield* decode(topic, payload);
-        return columns.map(({ name: field }) => [field, Predicate.isObject(decodedRow) ? decodedRow[field] : undefined]);
-    }),
-});
+const schemaVersion = <A>(columns: readonly Column[], format: SchemaFormat<A>, message: (values: Readonly<Record<string, number>>) => A) => {
+    const codec = SchemaRegistry.use((registry) => registry.codec(format, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC }));
+    return {
+        columns,
+        info: format.info,
+        write: Effect.fnUntraced(function* (topic: string, values: ReadonlyMap<number, number>) {
+            const { encode } = yield* codec;
+            return (yield* encode(topic, message(Object.fromEntries(columns.map(({ key, name }) => [name, values.get(key) ?? 0]))))).payload;
+        }),
+        read: Effect.fnUntraced(function* (topic: string, payload: Uint8Array) {
+            const { decode } = yield* codec;
+            const row: unknown = yield* decode(topic, payload);
+            return columns.map(({ name }) => [name, Predicate.isObject(row) ? row[name] : undefined]);
+        }),
+    };
+};
 
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const respond = Effect.fnUntraced(function* (answer: (path: string, requestCount: number, body: string) => { readonly status?: number; readonly body: unknown } | undefined) {
@@ -132,19 +133,15 @@ const initial = record({ name: 'sku', type: 'string' });
 const extended = record({ name: 'sku', type: 'string' }, { name: 'warehouse', type: 'string', default: 'central' });
 const breaking = record({ name: 'sku', type: 'string' }, { name: 'count', type: 'long' });
 
-const rowOf = (columns: readonly Column[]) =>
-    protoFile({ name: 'row.proto', messageType: [{ name: 'Row', field: columns.map(({ key, name, wide }) => ({ name, jsonName: name, number: key + 1, label: FieldDescriptorProto_Label.OPTIONAL, type: wide ? FieldDescriptorProto_Type.UINT32 : FieldDescriptorProto_Type.INT32 })) }] }).message('Row');
 const lineages = [
-    lineage(
-        'Avro',
-        (columns) => new AvroSchemaFormat(Schema.Unknown, { definition: { type: 'record', name: 'Row', fields: columns.map(({ name, earlier, wide }) => ({ name, aliases: [...earlier], type: wide ? 'double' : 'int', default: 0 })) } }),
-        (_columns, values) => values,
-    ),
-    lineage(
-        'Protobuf',
-        (columns) => new ProtobufSchemaFormat(rowOf(columns)),
-        (columns, values) => fromJson(rowOf(columns), values),
-    ),
+    { name: 'Avro', define: (columns: readonly Column[]) => schemaVersion(columns, new AvroSchemaFormat(Schema.Unknown, { definition: { type: 'record', name: 'Row', fields: columns.map(({ name, earlier, wide }) => ({ name, aliases: [...earlier], type: wide ? 'double' : 'int', default: 0 })) } }), (values) => values) },
+    {
+        name: 'Protobuf',
+        define: (columns: readonly Column[]) => {
+            const row = protoFile({ name: 'row.proto', messageType: [{ name: 'Row', field: columns.map(({ key, name, wide }) => ({ name, jsonName: name, number: key + 1, label: FieldDescriptorProto_Label.OPTIONAL, type: wide ? FieldDescriptorProto_Type.UINT32 : FieldDescriptorProto_Type.INT32 })) }] }).message('Row');
+            return schemaVersion(columns, new ProtobufSchemaFormat(row), (values) => fromJson(row, values));
+        },
+    },
 ];
 const subjects = MutableRef.make(0);
 
@@ -274,7 +271,7 @@ layer(Registries.layer)('Registries', (server) => {
             }),
         );
 
-        lineages.forEach(({ name, formatFor, write, read }) => {
+        lineages.forEach(({ name, define }) => {
             methods.effect.prop(
                 `reads each ${name} message in the columns of every later schema the registry calls compatible`,
                 { steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 8 }) },
@@ -282,34 +279,34 @@ layer(Registries.layer)('Registries', (server) => {
                     const { register, isCompatible, call } = yield* SchemaRegistry;
                     const topic = `${name}-${MutableRef.incrementAndGet(subjects)}`;
                     const subject = `${topic}-value`;
-                    const first: readonly Column[] = [{ key: 0, name: 'f0', earlier: [], wide: false }];
+                    const first = define([column(0)]);
                     yield* call(subject, (client) => client.updateConfig(subject, { compatibility: Compatibility.BACKWARD_TRANSITIVE }));
-                    yield* register(subject, formatFor(first));
+                    yield* register(subject, first);
                     const { versions, log } = yield* Effect.reduce(
                         [...steps, Step.cases.Write.make({ writer: 0, seed: 7 })],
-                        (): { readonly versions: Array.NonEmptyReadonlyArray<readonly Column[]>; readonly log: readonly { readonly version: number; readonly values: ReadonlyMap<number, number>; readonly payload: Uint8Array }[] } => ({ versions: [first], log: [] }),
+                        (): { readonly versions: Array.NonEmptyReadonlyArray<typeof first>; readonly log: readonly { readonly version: number; readonly values: ReadonlyMap<number, number>; readonly payload: Uint8Array }[] } => ({ versions: [first], log: [] }),
                         (state, step) =>
                             Step.match(step, {
                                 Evolve: Effect.fnUntraced(function* ({ field, change }) {
-                                    const latest = Array.lastNonEmpty(state.versions);
-                                    const next = changes[change](latest, field % latest.length, state.versions.length);
-                                    return (yield* isCompatible(subject, formatFor(next))) ? yield* Effect.as(register(subject, formatFor(next)), { ...state, versions: Array.append(state.versions, next) }) : state;
+                                    const { columns } = Array.lastNonEmpty(state.versions);
+                                    const next = define(changes[change](columns, field % columns.length, state.versions.length));
+                                    return (yield* isCompatible(subject, next)) ? yield* Effect.as(register(subject, next), { ...state, versions: Array.append(state.versions, next) }) : state;
                                 }),
                                 Write: Effect.fnUntraced(function* ({ writer, seed }) {
                                     const version = writer % state.versions.length;
-                                    const columns = state.versions[version] ?? first;
+                                    const { columns, write } = Array.getUnsafe(state.versions, version);
                                     const values = new Map(columns.map(({ key }) => [key, (seed % 1000) + key + 1]));
-                                    const payload = yield* write(columns, topic, Object.fromEntries(columns.map(({ key, name: field }) => [field, values.get(key) ?? 0])));
+                                    const payload = yield* write(topic, values);
                                     return { ...state, log: [...state.log, { version, values, payload }] };
                                 }),
                             }),
                     );
-                    yield* Effect.forEach(versions, (columns, reader) =>
+                    yield* Effect.forEach(versions, ({ columns, read }, reader) =>
                         Effect.forEach(
                             log.filter(({ version }) => version <= reader),
                             Effect.fnUntraced(function* ({ values, payload }) {
                                 assert.deepStrictEqual(
-                                    yield* read(columns, topic, payload),
+                                    yield* read(topic, payload),
                                     columns.map(({ key, name: field }) => [field, values.get(key) ?? 0]),
                                 );
                             }),

@@ -1,5 +1,6 @@
+import { Sample } from '@rasm/benchmark/sample';
 import type { Suite } from '@rasm/benchmark/suite';
-import { type Array, Chunk, Function, Number, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { type Array, Chunk, Function, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Bench, type BenchOptions, classifyTimerSaturation } from 'tinybench';
 import { assert, type BenchmarkGroup, type BenchResult } from 'vitest';
 import { Workload } from '#/workload';
@@ -65,7 +66,7 @@ const sample = async <Cost extends string>(
     const measured = await globalThis.Array.fromAsync(registrations, async ({ name, fn, fnOpts }) => {
         const key = `${test.fullName} > ${name}`;
         const isolated = fnOpts?.beforeEach !== undefined || fnOpts?.afterEach !== undefined;
-        const observe = async (limits: BenchOptions, ops: number, work = fn) => {
+        const observe = async (limits: BenchOptions, ops: number, work = fn, hooks = fnOpts) => {
             const stop = new AbortController();
             const pass: { output: unknown; held: number; allocatedBytes: number; costs: Chunk.Chunk<Readonly<Record<Cost, number>>> } = { output: undefined, held: 0, allocatedBytes: 0, costs: Chunk.empty() };
             const run = () => {
@@ -106,7 +107,7 @@ const sample = async <Cost extends string>(
                             );
                             return isColdStart(pass.output) ? pass.output : { overriddenDuration: elapsed / ops, overriddenIterationCost: elapsed };
                         },
-                        { ...fnOpts, async: true },
+                        { ...hooks, async: true },
                     )
                     .run();
                 return { ...pass, costs: Chunk.isNonEmpty(pass.costs) ? pass.costs : assert.fail('measured no call'), result: task?.result.state === 'completed' ? { ...task.result, name } : assert.fail(`ended ${task?.result.state}`) };
@@ -130,17 +131,11 @@ const sample = async <Cost extends string>(
                 isolated,
                 measure: async () => {
                     const { output, allocatedBytes, costs, result: timed } = await observe({ ...(isolated ? COUNTED : TIMED), ...options }, batch);
-                    const empty = await observe({ ...ONCE, iterations: Chunk.size(costs) }, 1, Function.constVoid);
-                    const idle = Record.map(
-                        await counters(),
-                        (_, cost) =>
-                            Chunk.getUnsafe(
-                                Chunk.sortWith(empty.costs, (reading) => reading[cost], Number.Order),
-                                Math.floor(Chunk.size(empty.costs) / 2),
-                            )[cost],
-                    );
                     assert.strictEqual(await digestOf(Workload.stableOutput(fn, output)), digest, 'output changed between calls, digest takes its stable part');
                     assert.isUndefined(cold ? undefined : UndefinedOr.map(timed.latency.samples, (samples) => classifyTimerSaturation(samples, timed.latency.mad)), `timer saturated over batches of ${batch}`);
+                    const empty = await observe({ ...ONCE, iterations: Chunk.size(costs) }, 1, Function.constVoid, {});
+                    const readings = Chunk.toReadonlyArray(empty.costs);
+                    const idle = Record.map(readings[0], (_, cost) => Sample.of(readings.map((reading) => reading[cost])).median);
                     return { result: timed, costs: costs.pipe(Chunk.map(Record.map((count, cost) => Math.max(0, count - idle[cost] / batch))), Chunk.toReadonlyArray), allocation: Math.max(0, allocatedBytes - empty.allocatedBytes) / (Chunk.size(costs) * batch) };
                 },
             });

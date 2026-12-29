@@ -36,16 +36,20 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
     read<S extends Schema.Top, E = never, R = never>(schema: S, compute?: (object: InDesignDOMObject<unknown>) => Record.ReadonlyRecord<string, Effect.Effect<unknown, E, R>>) {
         return Fields.read(schema, this.object.toSpecifier(), () => this.object, compute);
     }
+    property(field: string) {
+        const refusal = (cause: unknown) => ObjectModelError.refused(`${this.object.toSpecifier()} ${field}`)(cause);
+        return Option.match(this.crashReason(field, 'read'), { onSome: (reason) => Effect.fail(refusal(reason)), onNone: () => Effect.try({ try: (): unknown => Reflect.get(this.object, field), catch: refusal }) });
+    }
     properties() {
         const { object } = this;
         const specifier = object.toSpecifier();
-        return Effect.flatMap(InDesign.declaration(object.constructorName), ({ fields }) =>
-            Option.match(this.crashReason(PROPERTIES, 'read'), {
-                onNone: () => Effect.try({ try: (): Record.ReadonlyRecord<string, unknown> => object.properties, catch: ObjectModelError.refused(`${specifier} ${PROPERTIES}`) }),
-                onSome: () =>
+        return Option.match(this.crashReason(PROPERTIES, 'read'), {
+            onNone: () => Effect.try({ try: (): Record.ReadonlyRecord<string, unknown> => object.properties, catch: ObjectModelError.refused(`${specifier} ${PROPERTIES}`) }),
+            onSome: () =>
+                Effect.flatMap(InDesign.declaration(object.constructorName), ({ fields }) =>
                     Effect.all(Record.filterMap(fields, ({ collection }, name) => (Option.isSome(collection) || Option.isSome(this.crashReason(name, 'read')) ? Result.failVoid : Result.succeed(Effect.try({ try: (): unknown => Reflect.get(object, name), catch: ObjectModelError.refused(`${specifier} ${name}`) }))))),
-            }),
-        );
+                ),
+        });
     }
     snapshot() {
         return Effect.map(
@@ -71,6 +75,32 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
     write(values: Record.ReadonlyRecord<string, unknown>) {
         return Effect.flatten(this.prepare(values));
     }
+    prepareCall(method: string, args: readonly unknown[] = [], { collection, properties }: { readonly collection?: string | undefined; readonly properties?: Record.ReadonlyRecord<string, unknown> | undefined } = {}) {
+        const preparation = Effect.gen({ self: this }, function* () {
+            const receiver = collection === undefined ? this.object : yield* this.#collection(collection);
+            const kind = receiver.constructorName;
+            const { methods } = yield* InDesign.declaration(kind);
+            const refusal = ObjectModelError.refused(`${kind} ${method}`);
+            const callable = yield* Effect.try({ try: (): unknown => Reflect.get(receiver, method), catch: refusal }).pipe(Effect.filterOrFail(Predicate.isFunction, () => SearchError.from({ _tag: 'Missing' }, `method of ${kind}`, { query: method, candidates: Record.keys(methods) })()));
+            const parameters = Option.getOrElse(Record.get(methods, method), Array.empty<readonly string[]>);
+            const decoded = yield* Effect.forEach(args, (value, index) => this.decode(value, parameters[index] ?? []));
+            return { callable, receiver, decoded, refusal, kind };
+        });
+        return Effect.map(preparation, ({ callable, receiver, decoded, refusal, kind }) => {
+            const call = Effect.try({ try: (): unknown => Reflect.apply(callable, receiver, decoded), catch: refusal });
+            return properties === undefined
+                ? call
+                : Effect.tap(
+                      call,
+                      flow(
+                          Array.ensure<unknown>,
+                          Array.findFirst(InDesign.is.Object),
+                          Effect.fromOption(() => ObjectModelError.invalid(`${kind} ${method} returned no object for properties`)()),
+                          Effect.flatMap((returned) => new InDesignObject({ object: returned }).write(properties)),
+                      ),
+                  );
+        });
+    }
     decode(value: unknown, classes: readonly string[]): Effect.Effect<unknown, SearchError, InDesign> {
         return Match.value(value).pipe(
             Match.when(
@@ -86,6 +116,13 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
         );
     }
 
+    #collection(field: string) {
+        const { object } = this;
+        const specifier = object.toSpecifier();
+        return Effect.filterOrElse(this.property(field), InDesign.is.Collection, () =>
+            Effect.flatMap(InDesign.declaration(object.constructorName), ({ fields }) => SearchError.from({ _tag: 'Missing' }, `collection of ${specifier}`, { query: field, candidates: Record.keys(Record.filter(fields, ({ collection }) => Option.isSome(collection))) })()),
+        );
+    }
     #resolveName(kind: string, text: string): Effect.Effect<unknown, SearchError, InDesign> {
         const document = Option.match(this.document, { onNone: () => Effect.option(InDesign.currentDocument), onSome: Effect.succeedSome });
         const lookupNamed = (items: readonly unknown[]) => lookup(items.filter(InDesign.is.Named), { subject: kind, name: text, names: (each) => [each.toSpecifier(), each.name] });
@@ -134,9 +171,9 @@ const planWrites = Effect.fnUntraced(function* (target: InDesignObject, values: 
         Effect.fnUntraced(function* ([field, value]: readonly [string, unknown]) {
             const refusal = ObjectModelError.refused(`${specifier} ${field}`);
             yield* Predicate.hasProperty(object, field) ? Effect.void : SearchError.from({ _tag: 'Missing' }, `field of ${specifier}`, { query: field, candidates: Record.keys(fields) })();
-            yield* target.crashReason(field, Fields.isRecord(value) ? 'read' : 'write').pipe(Option.map(refusal), Effect.transposeOption);
-            const current: unknown = Fields.isRecord(value) ? yield* Effect.try({ try: (): unknown => Reflect.get(object, field), catch: refusal }) : undefined;
-            return yield* Fields.isRecord(value) && InDesign.is.Object(current)
+            const nested = Fields.isRecord(value);
+            const current = yield* nested ? target.property(field) : target.crashReason(field, 'write').pipe(Option.map(refusal), Effect.transposeOption, Effect.asVoid);
+            return yield* nested && InDesign.is.Object(current)
                 ? Effect.map(
                       planWrites(new InDesignObject({ object: current }), value),
                       Array.map(([name, write]) => [`${field}.${name}`, write] as const),

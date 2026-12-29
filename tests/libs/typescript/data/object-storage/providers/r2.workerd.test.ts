@@ -3,7 +3,7 @@ import { assert, expect, layer } from '@effect/vitest';
 import { R2 } from '@rasm/object-storage/providers/r2.workerd';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { env } from 'cloudflare:workers';
-import { Effect, Record, Stream } from 'effect';
+import { Effect, Stream } from 'effect';
 import type config from '#/cloudflare.config';
 import { storageCases } from '#/storage-cases';
 
@@ -25,14 +25,13 @@ declare global {
 
 const observe = Effect.fnUntraced(function* (prefix: string) {
     const { objects } = yield* Effect.promise(() => BUCKET.list({ prefix }));
-    const entries = yield* Effect.forEach(objects, ({ key, httpEtag }) =>
-        Effect.promise(async () => {
-            const object = await BUCKET.get(key);
-            const body = await object?.arrayBuffer();
-            return [key, { body: new Uint8Array(body ?? new ArrayBuffer()), etag: httpEtag }] as const;
+    return yield* Effect.forEach(
+        objects,
+        Effect.fnUntraced(function* ({ key, httpEtag }) {
+            const object = yield* Effect.promise(() => BUCKET.get(key)).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.orDie);
+            return { key, body: new Uint8Array(yield* Effect.promise(() => object.arrayBuffer())), etag: httpEtag };
         }),
     );
-    return Record.fromEntries(entries);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

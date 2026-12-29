@@ -65,11 +65,13 @@ const serialization = Config.String('OTEL_EXPORTER_OTLP_PROTOCOL').pipe(
     Layer.unwrap,
 );
 
-const countDropped = (signal: keyof typeof droppedItems, onDrop?: (count: number) => void) =>
-    Effect.map(Effect.context<never>(), (services) => (count: number) => {
-        droppedItems[signal].updateUnsafe(count, services);
-        onDrop?.(count);
-    });
+const countDropped = (onDrop?: TelemetryOptions['onDrop']) =>
+    Effect.map(Effect.context<never>(), (services) =>
+        Record.map(droppedItems, (counter) => (count: number) => {
+            counter.updateUnsafe(count, services);
+            onDrop?.(count);
+        }),
+    );
 
 const layerFlusher = (timeout: Duration.Input = '3 seconds') =>
     OtlpExporter.Flusher.pipe(
@@ -80,7 +82,7 @@ const layerFlusher = (timeout: Duration.Input = '3 seconds') =>
 
 const layer = (options: TelemetryOptions = {}) => {
     const { resource, concurrency, onDrop, level, filter, invalidSettings, loggers = [LogRecord.make(resource).pipe(Logger.map(Formatter.formatJson), Logger.withLeveledConsole)] } = options;
-    const exporters = Effect.all({ logs: countDropped('logs', onDrop), traces: countDropped('traces', onDrop) }).pipe(
+    const exporters = countDropped(onDrop).pipe(
         Effect.map(({ logs, traces }) =>
             Layer.mergeAll(
                 OtlpLogger.layerFromConfig({ resource, concurrency, onDrop: logs, excludeLogSpans: options.loggerExcludeLogSpans, mergeWithExisting: options.loggerMergeWithExisting }),
@@ -100,19 +102,19 @@ const Telemetry = {
     layerFlusher,
     countDropped,
     environment: <Options extends Pick<TelemetryOptions, 'level' | 'filter' | 'invalidSettings'>>(options: Options) =>
-        Config.all({ level: LogRecord.setting('level', (name) => Config.schema(Level, name)), filter: LogRecord.setting('filter', (name) => Config.Record(Schema.String, Level, name, { trim: true })) }).pipe(
+        Config.all({ level: LogRecord.setting('level', Config.schema(Level)), filter: LogRecord.setting('filter', Config.Record(Schema.String, Level, { trim: true })) }).pipe(
             Config.map(({ level, filter }) => ({ ...options, level: level.value ?? options.level, filter: { ...options.filter, ...filter.value }, invalidSettings: [...level.invalidSettings, ...filter.invalidSettings] })),
         ),
     isExported: (signal: 'LOGS' | 'METRICS' | 'TRACES', options: TelemetryOptions = {}) =>
         Config.all({
             disabled: Config.withDefault(Config.Boolean('OTEL_SDK_DISABLED'), false),
-            endpoint: Config.String(`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`).pipe(
-                Config.orElse(() => Config.String('OTEL_EXPORTER_OTLP_ENDPOINT')),
+            endpoint: Config.URL(`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`).pipe(
+                Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
                 Config.option,
             ),
             exporters: Config.Array(Schema.String, `OTEL_${signal}_EXPORTER`),
         }).pipe(
-            Effect.map(({ disabled, endpoint, exporters }) => !disabled && Option.exists(endpoint, String.isNonEmpty) && exporters.some((exporter) => exporter.trim().toLowerCase() === 'otlp')),
+            Effect.map(({ disabled, endpoint, exporters }) => !disabled && Option.isSome(endpoint) && exporters.some((exporter) => exporter.trim().toLowerCase() === 'otlp')),
             Effect.orElseSucceed(() => false),
             Effect.provide(beneathEnvironment(options)),
         ),

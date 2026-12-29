@@ -82,40 +82,24 @@ const scaledBetween = (none: number, whole: number, { units = 1, codec = U16 }: 
 
 const inkCodec = <Model>(model: FixedSizeCodec<Model>, colors: Array.NonEmptyReadonlyArray<readonly [model: Model, space: ColorSpace, channels: readonly [Channel, Channel, Channel]]>, [cmyk, ink]: readonly [model: Model, ink: Channel], [gray, light]: readonly [model: Model, light: Channel]) => {
     const models = [...colors.map(([tag]) => tag), cmyk, gray];
-    const withModel = <A>(tag: Model, codec: Codec<A>) =>
-        transformCodec(
-            getTupleCodec([model, codec]),
-            (value: A) => [tag, value] as const,
-            ([, value]) => value,
-        );
     return getUnionCodec(
         [
             ...colors.map(([tag, space, channels]) =>
-                withModel(
-                    tag,
-                    transformCodec(
-                        getTupleCodec(channels),
-                        ({ color }: typeof Ink.cases.Color.Type) => color.toGamut({ space }).components(space),
-                        (coords) => Ink.cases.Color.make({ color: Color.of(space, coords) }),
-                    ),
-                ),
-            ),
-            withModel(
-                cmyk,
                 transformCodec(
-                    getStructCodec([
-                        ['c', ink],
-                        ['m', ink],
-                        ['y', ink],
-                        ['k', ink],
-                    ]),
-                    Function.identity<typeof Ink.cases.Cmyk.Type>,
-                    ({ c, m, y, k }) => Ink.cases.Cmyk.make({ c: Color.clampUnit(c), m: Color.clampUnit(m), y: Color.clampUnit(y), k: Color.clampUnit(k) }),
+                    getTupleCodec([model, ...channels]),
+                    ({ color }: typeof Ink.cases.Color.Type) => [tag, ...color.toGamut({ space }).components(space)] as const,
+                    ([, first, second, third]) => Ink.cases.Color.make({ color: Color.of(space, [first, second, third]) }),
                 ),
             ),
-            withModel(
-                gray,
-                transformCodec(getStructCodec([['gray', light]]), Function.identity<typeof Ink.cases.Gray.Type>, (decoded) => Ink.cases.Gray.make({ gray: Color.clampUnit(decoded.gray) })),
+            transformCodec(
+                getTupleCodec([model, ink, ink, ink, ink]),
+                ({ c, m, y, k }: typeof Ink.cases.Cmyk.Type) => [cmyk, c, m, y, k] as const,
+                ([, c, m, y, k]) => Ink.cases.Cmyk.make({ c: Color.clampUnit(c), m: Color.clampUnit(m), y: Color.clampUnit(y), k: Color.clampUnit(k) }),
+            ),
+            transformCodec(
+                getTupleCodec([model, light]),
+                (value: typeof Ink.cases.Gray.Type) => [gray, value.gray] as const,
+                ([, level]) => Ink.cases.Gray.make({ gray: Color.clampUnit(level) }),
             ),
         ],
         Ink.match({

@@ -1,14 +1,16 @@
-import { DateTime, Schema, Struct } from 'effect';
+import { DateTime, Record, Schema, Struct } from 'effect';
 import { Signal } from '#/signal';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Owner = Schema.Struct({ pid: Schema.Int.check(Schema.isGreaterThan(1)), instance: Schema.String });
+
 class Supervision extends Schema.Class<Supervision, { readonly brand: unique symbol }>('@rasm/process/supervision/Supervision')({
-    pid: Schema.Int.check(Schema.isGreaterThan(1)),
+    pid: Owner.fields.pid,
     start: Schema.DateTimeUtcFromMillis,
     folder: Schema.String.check(Schema.isStartingWith('/')),
-    instance: Schema.optionalKey(Schema.String),
-    owner: Schema.Struct({ pid: Schema.Int.check(Schema.isGreaterThan(1)), instance: Schema.String }),
+    instance: Schema.optionalKey(Owner.fields.instance),
+    owner: Owner,
     session: Schema.String,
 }) {
     static readonly Worker = this.mapFields((fields) => Struct.omit(fields, ['owner', 'session']));
@@ -23,8 +25,9 @@ class Supervision extends Schema.Class<Supervision, { readonly brand: unique sym
         Release: { process: this.Worker },
     });
 
-    static files(folder = '.') {
-        return { pending: `${folder}.pending`, reserved: `${folder}/reserved`, receipt: `${folder}/receipt`, stdout: `${folder}/stdout`, stderr: `${folder}/stderr` };
+    static files(folder?: string) {
+        const entries = Struct.Record(['reserved', 'receipt', 'stdout', 'stderr', 'exit', 'status', 'members', 'stop', 'released'], folder);
+        return { ...Record.map(entries, (root, name) => (root === undefined ? name : `${root}/${name}`)), pending: `${folder ?? '.'}.pending` };
     }
 
     matches({ pid, folder, instance, start }: typeof Supervision.Worker.Type) {

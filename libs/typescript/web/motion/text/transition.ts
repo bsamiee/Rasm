@@ -1,6 +1,7 @@
 import { Digits } from '@rasm/intl/digits';
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
-import { Array, Data, Effect, FiberHandle, Function, Iterable, MutableRef, Number, Option, Result, Schema, Stream, UndefinedOr } from 'effect';
+import type { Point } from '@rasm/web-interaction/point';
+import { Array, Data, Effect, FiberHandle, Filter, Function, Iterable, MutableRef, Number, Option, Schema, Stream, UndefinedOr } from 'effect';
 import { Mount, Renderer } from 'effect/ui';
 import { attach } from '#/attach';
 import { Presence } from '#/presence';
@@ -23,8 +24,6 @@ const Args = Schema.Struct({ transition: Schema.optionalKey(MotionToken), ...Tex
 
 type Span = ReturnType<TextSegmentation['letters']>[number];
 
-type Point = { readonly x: number; readonly y: number };
-
 type Place = (rect: DOMRect) => DOMRect;
 
 type Slice = Span & { readonly node: Text; readonly path: readonly Element[]; readonly color: string };
@@ -41,34 +40,23 @@ type PlacedUnit = Span & { readonly rect: DOMRect; readonly line: Line; readonly
 
 type Snapshot = { readonly layout: Layout; readonly screen: DOMRect; readonly origin: DOMRect };
 
-type Session = {
-    readonly node: HTMLElement;
-    readonly layer: HTMLElement;
-    readonly options: () => typeof Args.Type;
-    readonly snapshot: MutableRef.MutableRef<Snapshot | undefined>;
-    readonly leavingPieces: MutableRef.MutableRef<readonly (Point & { readonly piece: HTMLElement })[]>;
-    readonly highlight: Highlight;
-    readonly hidden: MutableRef.MutableRef<readonly StaticRange[]>;
-    readonly clearAfter: (animations: readonly Animation[]) => void;
-};
+type Session = ReturnType<typeof createSession>;
 
 class Passage extends Data.Class<{ readonly slices: readonly Slice[] }> {
     readonly #owners = this.slices.flatMap(({ text }, index) => Array.replicate(index, text.length));
 
-    slicesOf({ start, text }: Span): readonly Slice[] {
-        const from = start - (this.slices[0]?.start ?? 0);
-        return this.slices.slice(this.#owners[from], (this.#owners[from + text.length - 1] ?? -1) + 1);
+    #owner(offset: number) {
+        return this.#owners[offset - (this.slices[0]?.start ?? 0)] ?? -1;
     }
 
-    rangeOf(span: Span): StaticRange | undefined {
-        return Array.match(this.slicesOf(span), {
-            onEmpty: () => undefined,
-            onNonEmpty: (slices) => {
-                const [first] = slices;
-                const last = Array.lastNonEmpty(slices);
-                return new StaticRange({ startContainer: first.node, startOffset: span.start - first.start, endContainer: last.node, endOffset: span.start + span.text.length - last.start });
-            },
-        });
+    slicesOf({ start, text }: Span): readonly Slice[] {
+        return this.slices.slice(this.#owner(start), this.#owner(start + text.length - 1) + 1);
+    }
+
+    rangeOf({ start, text }: Span): StaticRange | undefined {
+        const first = this.slices[this.#owner(start)];
+        const last = this.slices[this.#owner(start + text.length - 1)];
+        return first === undefined || last === undefined ? undefined : new StaticRange({ startContainer: first.node, startOffset: start - first.start, endContainer: last.node, endOffset: start + text.length - last.start });
     }
 
     rectOf(span: Span, place: Place): DOMRect | undefined {
@@ -82,7 +70,7 @@ class Passage extends Data.Class<{ readonly slices: readonly Slice[] }> {
     }
 
     colorOf(span: Span): string {
-        return this.slicesOf(span)[0]?.color ?? '';
+        return this.slices[this.#owner(span.start)]?.color ?? '';
     }
 
     copyOf(line: Line): { readonly element: HTMLElement; readonly passage: Passage } {
@@ -147,12 +135,11 @@ const viewportOf = ({ defaultView }: Document): DOMRect => {
 };
 
 const planeOf = (node: HTMLElement): { readonly place: Place; readonly view: DOMRect } => {
-    const { p1, p2, p3, p4 } = DOMQuad.fromRect(viewportOf(node.ownerDocument));
     const back = new CoordinateSpace(node).fromClient();
     const { a, b, c, d } = back.inverse();
     const share = Math.abs(a * d) - Math.abs(b * c);
     return {
-        view: new DOMQuad(back.transformPoint(p1), back.transformPoint(p2), back.transformPoint(p3), back.transformPoint(p4)).getBounds(),
+        view: CoordinateSpace.bounds(viewportOf(node.ownerDocument), back),
         place: (rect) => {
             const { x, y } = back.transformPoint(centerOf(rect));
             const width = (Math.abs(d) * rect.width - Math.abs(c) * rect.height) / share;
@@ -203,14 +190,14 @@ const layoutOf = ({ node, layer }: Session, previous: Layout | undefined, { plac
     });
 };
 
-const isPlain = ({ node }: Session): boolean => {
+const isPlain = ({ node }: Session, screen = node.getBoundingClientRect()): boolean => {
     const selection = node.ownerDocument.getSelection();
-    return matchMedia(FORCED_COLORS).matches || !intersects(node.getBoundingClientRect(), viewportOf(node.ownerDocument)) || (selection !== null && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node));
+    return matchMedia(FORCED_COLORS).matches || !intersects(screen, viewportOf(node.ownerDocument)) || (selection !== null && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node));
 };
 
 const capture = (session: Session): void => {
     const screen = session.node.getBoundingClientRect();
-    MutableRef.update(session.snapshot, (snapshot) => (isPlain(session) ? undefined : { screen, origin: session.layer.getBoundingClientRect(), layout: snapshot?.layout.screen.width === screen.width && snapshot.layout.screen.height === screen.height ? snapshot.layout : layoutOf(session, snapshot?.layout) }));
+    MutableRef.update(session.snapshot, (snapshot) => (isPlain(session, screen) ? undefined : { screen, origin: session.layer.getBoundingClientRect(), layout: snapshot?.layout.screen.width === screen.width && snapshot.layout.screen.height === screen.height ? snapshot.layout : layoutOf(session, snapshot?.layout) }));
 };
 
 // --- [DRAWING]
@@ -234,7 +221,10 @@ const assemble = (slices: readonly (Pick<Slice, 'path'> & { readonly node: Node 
         }),
     );
 
-const play = (element: Element, frames: PropertyIndexedKeyframes, timing: KeyframeAnimationOptions, { startTime }: Moment): Animation => Object.assign(element.animate(frames, timing), { startTime });
+const play = (element: Element, frames: PropertyIndexedKeyframes, timing: KeyframeAnimationOptions, { startTime }: Moment): void => {
+    const animation = element.animate(frames, timing);
+    animation.startTime = startTime;
+};
 
 const wheelOf = ({ text, rect, motion: { rolls }, faces, exitOffset }: PlacedUnit, timing: KeyframeAnimationOptions) => {
     const face = globalThis.Number(Digits.fold(text));
@@ -332,10 +322,14 @@ const isJoined = (left: PlacedUnit, right: PlacedUnit) =>
     isSame(left.motion.colors, right.motion.colors) &&
     isNear([...left.motion.slides, { ...(left.exitOffset ?? STILL), startTime: 0 }], [...right.motion.slides, { ...(right.exitOffset ?? STILL), startTime: 0 }]);
 
-const nearest = <A extends { readonly unit: Span; readonly line: Line | undefined }>(all: readonly A[], { start }: Span, line: Line, first: 'earlier' | 'later'): A | undefined => {
-    const near = all.filter((each) => each.line === line);
-    const sides = { earlier: near.findLast(({ unit }) => unit.start < start), later: near.find(({ unit }) => unit.start > start) };
-    return sides[first] ?? sides.earlier ?? sides.later;
+const neighborsOf = <A extends { readonly line: Line; readonly start: number }>(items: readonly A[]) => {
+    const lines = Map.groupBy(items, ({ line }) => line);
+    return ({ start }: Span, line: Line, sign: 1 | -1) => {
+        const near = lines.get(line);
+        const earlier = () => near?.findLast((each) => each.start < start);
+        const later = () => near?.find((each) => each.start > start);
+        return sign > 0 ? (later() ?? earlier()) : (earlier() ?? later());
+    };
 };
 
 const compose = ({ session, before, next, place, elementShift, units, left, origin, poses, timings, previousLines, currentLines }: ReturnType<typeof read>) => {
@@ -352,8 +346,7 @@ const compose = ({ session, before, next, place, elementShift, units, left, orig
     const currentCopies = measureCopies(currentLines, STILL);
     const rectBefore = (each: Span) => {
         const copy = UndefinedOr.map(before.lineAt(each), (line) => previousCopies.get(line));
-        const letter = copy?.passage.rectOf(each, place);
-        return UndefinedOr.map(before.wordAt(each), (word) => translateRect(word, elementShift)) ?? (copy !== undefined && letter !== undefined ? translateRect(letter, copy.shift) : undefined);
+        return UndefinedOr.map(before.wordAt(each), (word) => translateRect(word, elementShift)) ?? UndefinedOr.map(copy, ({ passage, shift }) => UndefinedOr.map(passage.rectOf(each, place), (rect) => translateRect(rect, shift)));
     };
     const filterRunning = <A extends Moment>(all: readonly A[], duration: number) => all.filter(({ startTime }) => now < startTime + duration);
     const toRunningMotion = ({ slides, rolls, entries, colors }: Motion): Motion => ({ slides: filterRunning(slides, slide.duration), rolls: filterRunning(rolls, slide.duration), entries: filterRunning(entries, Math.max(slide.duration, fade.duration)), colors: filterRunning(colors, fade.duration) });
@@ -372,20 +365,21 @@ const compose = ({ session, before, next, place, elementShift, units, left, orig
     const entryTime = now + (left.length === 0 ? 0 : leave.duration);
     const step = Math.min(stagger, slide.duration / Math.max(1, arrivals.length - 1));
     const entryMoments = new Map(arrivals.map(({ start }, index) => [start, { startTime: entryTime + index * step }]));
-    const anchors = matched.map((unit) => ({ unit, line: unit.line }));
+    const anchorOf = neighborsOf(matched);
     const present = units.map(({ source: _, isStill: __, steps, ...unit }): PlacedUnit => ({
         ...unit,
         exitOffset: undefined,
-        motion: motions.get(unit.start) ?? { slides: UndefinedOr.map(nearest(anchors, unit, unit.line, 'earlier'), ({ unit: neighbor }) => motions.get(neighbor.start))?.slides ?? [], rolls: steps === 0 ? [] : [{ steps, startTime: now }], entries: Array.fromNullishOr(entryMoments.get(unit.start)), colors: [] },
+        motion: motions.get(unit.start) ?? { slides: UndefinedOr.map(anchorOf(unit, unit.line, -1), ({ start }) => motions.get(start))?.slides ?? [], rolls: steps === 0 ? [] : [{ steps, startTime: now }], entries: Array.fromNullishOr(entryMoments.get(unit.start)), colors: [] },
     }));
-    const sources = matched.flatMap(({ source, from, delta }) => Array.fromNullishOr(before.lineAt(source)).map((line) => ({ unit: source, line, rect: from, delta })));
+    const sources = matched.flatMap(({ source, from, delta }) => Array.fromNullishOr(before.lineAt(source)).map((line) => ({ start: source.start, line, rect: from, delta })));
+    const sourceOf = neighborsOf(sources);
     const leavingUnits = left.flatMap(({ steps, ...unit }): readonly PlacedUnit[] => {
         const rect = rectBefore(unit);
         const line = before.lineAt(unit);
         const { slides, rolls, entries } = toRunningMotion(before.motionAt(unit));
         return rect === undefined || line === undefined
             ? []
-            : [{ ...unit, rect, line, color: before.passage.colorOf(unit), exitOffset: hasTravel ? subtract(STILL, nearest(sources, unit, line, 'later')?.delta ?? STILL) : STILL, motion: { slides, rolls: steps === 0 ? rolls : [...rolls, { steps, startTime: now }], entries, colors: [] } }];
+            : [{ ...unit, rect, line, color: before.passage.colorOf(unit), exitOffset: hasTravel ? subtract(STILL, sourceOf(unit, line, 1)?.delta ?? STILL) : STILL, motion: { slides, rolls: steps === 0 ? rolls : [...rolls, { steps, startTime: now }], entries, colors: [] } }];
     });
     const movingUnits = present.filter(({ line, motion: { slides, rolls, entries, colors } }) => currentCopies.has(line) && slides.length + rolls.length + entries.length + colors.length > 0);
     const runsOf = (pieces: readonly PlacedUnit[], all: readonly { readonly line: Line; readonly rect: DOMRect }[], copies: typeof previousCopies) => {
@@ -401,7 +395,7 @@ const compose = ({ session, before, next, place, elementShift, units, left, orig
             .flatMap((run) => Array.fromNullishOr(copies.get(run.unit.line)).map((copy) => ({ ...run, copy })));
     };
     const layerShift = subtract(centerOf(origin), layerCenter);
-    const remainingPieces = MutableRef.get(session.leavingPieces).filter(({ piece }) => piece.getAnimations().some(({ playState }) => playState === 'running' || playState === 'paused'));
+    const remainingPieces = MutableRef.get(session.leavingPieces).filter(({ piece }) => piece.getAnimations({ subtree: true }).some(({ playState }) => playState === 'running' || playState === 'paused'));
     return { session, next, layerCenter, timings, poses, movingUnits, runs: [...runsOf(movingUnits, present, currentCopies), ...runsOf(leavingUnits, [...sources, ...leavingUnits], previousCopies)], remainingPieces: remainingPieces.map(({ piece, x, y }) => ({ piece, x: x + layerShift.x, y: y + layerShift.y })) };
 };
 
@@ -418,14 +412,12 @@ const draw = ({ session, next, layerCenter, timings: { now, slide, fade, leave, 
             ...(hasTravel && !isWheel ? [{ frames: { translate: `calc(${x} * ${direction}) ${y}`, scale, rotate }, timing: slide }] : []),
         ];
         const leaves = Array.fromNullishOr(exitOffset);
-        const animations = [
-            ...motion.slides.map((each, index) => play(piece, { transform: [`translate(${each.x}px, ${each.y}px)`, 'none'] }, { ...slide, composite: index === 0 ? 'replace' : 'add' }, each)),
-            ...motion.colors.map((each, index) => play(piece, index === 0 ? { color: [each.from, each.to] } : { color: each.to, offset: 1 }, { ...fade, fill: 'both' }, each)),
-            ...motion.entries.flatMap((entry) => poses(enter).map(({ frames, timing }) => play(piece, { ...frames, offset: 0 }, { ...timing, fill: 'backwards' }, entry))),
-            ...leaves.flatMap(() => poses(exit).map(({ frames, timing }) => play(piece, { ...frames, offset: 1 }, { ...timing, fill: 'forwards' }, { startTime: now }))),
-            ...leaves.filter(isApart).map(({ x, y }) => play(piece, { transform: ['none', `translate(${x}px, ${y}px)`] }, { ...slide, fill: 'forwards', composite: 'add' }, { startTime: now })),
-        ];
-        return { piece, ...subtract({ x: corner.left, y: corner.top }, layerCenter), isLeaving: exitOffset !== undefined, animations };
+        motion.slides.forEach((each, index) => play(piece, { transform: [`translate(${each.x}px, ${each.y}px)`, 'none'] }, { ...slide, composite: index === 0 ? 'replace' : 'add' }, each));
+        motion.colors.forEach((each, index) => play(piece, index === 0 ? { color: [each.from, each.to] } : { color: each.to, offset: 1 }, { ...fade, fill: 'both' }, each));
+        motion.entries.forEach((entry) => poses(enter).forEach(({ frames, timing }) => play(piece, { ...frames, offset: 0 }, { ...timing, fill: 'backwards' }, entry)));
+        leaves.forEach(() => poses(exit).forEach(({ frames, timing }) => play(piece, { ...frames, offset: 1 }, { ...timing, fill: 'forwards' }, { startTime: now })));
+        leaves.filter(isApart).forEach(({ x, y }) => play(piece, { transform: ['none', `translate(${x}px, ${y}px)`] }, { ...slide, fill: 'forwards', composite: 'add' }, { startTime: now }));
+        return { piece, ...subtract({ x: corner.left, y: corner.top }, layerCenter), isLeaving: exitOffset !== undefined };
     });
     const pieces = [...remainingPieces, ...drawnPieces];
     pieces.forEach(({ piece, x, y }) => {
@@ -469,62 +461,71 @@ const watchOf = Function.memoize((document: Document) => {
     const isLayer = (node: Node) => node instanceof Element && node.closest('[data-moving-text]') !== null;
     const observer = new MutationObserver((records) => {
         const touched = new Set(records.filter(({ type, target, addedNodes, removedNodes }) => !isLayer(target) && (type === 'characterData' || [...addedNodes, ...removedNodes].some((node) => !isLayer(node)))).flatMap(({ target }) => ancestorsOf(target)));
-        const [moving, plain] = Array.partition(
-            [...sessions.values()].filter(({ node }) => touched.has(node)),
-            (session) => (isPlain(session) ? Result.fail(session) : Result.succeed(session)),
+        const [plain, moving] = Array.partition(
+            sessions.values().filter(({ node }) => touched.has(node)),
+            Filter.fromPredicate((session: Session) => isPlain(session)),
         );
         const readings = moving.flatMap((session) => Array.fromNullishOr(MutableRef.get(session.snapshot)).map((snapshot) => read(session, snapshot)));
         plain.forEach(showPlainText);
         readings.forEach(stage);
         readings.map(compose).forEach(draw);
     });
-    const recheck = () => {
-        [...sessions.values()]
+    const recheck = () =>
+        sessions
+            .values()
             .filter(({ layer }) => layer.isConnected)
-            .filter(isPlain)
+            .filter((session) => isPlain(session))
             .forEach(showPlainText);
+    const colors = matchMedia(FORCED_COLORS);
+    const disconnect = Effect.sync(() => {
+        observer.disconnect();
+        document.removeEventListener('selectionchange', recheck);
+        colors.removeEventListener('change', recheck);
+        CSS.highlights.delete('moving-text');
+    });
+    const observe = (session: Session) => {
+        CSS.highlights.set('moving-text', highlight);
+        document.addEventListener('selectionchange', recheck);
+        colors.addEventListener('change', recheck);
+        sessions.set(session.node, session);
+        observer.observe(session.node, { characterData: true, childList: true, subtree: true });
+        return () => {
+            sessions.delete(session.node);
+            clear(session);
+            return sessions.size === 0 ? disconnect : Effect.void;
+        };
     };
-    CSS.highlights.set('moving-text', highlight);
-    document.addEventListener('selectionchange', recheck);
-    matchMedia(FORCED_COLORS).addEventListener('change', recheck);
-    return { sessions, observer, highlight };
+    return { highlight, observe };
+});
+
+const createSession = (node: HTMLElement, highlight: Highlight, options: () => typeof Args.Type, clearAfter: (animations: readonly Animation[]) => void) => ({
+    node,
+    highlight,
+    options,
+    clearAfter,
+    layer: Object.assign(createSpan(), { ariaHidden: 'true', inert: true }),
+    snapshot: MutableRef.make<Snapshot | undefined>(undefined),
+    leavingPieces: MutableRef.make<readonly (Point & { readonly piece: HTMLElement })[]>([]),
+    hidden: MutableRef.make<readonly StaticRange[]>([]),
 });
 
 const animate = attach<typeof Args.Type, never>(
     Effect.fnUntraced(function* ({ node, latest }) {
         const run = yield* FiberHandle.makeRuntime<never>();
-        const { sessions, observer, highlight } = watchOf(node.ownerDocument);
-        const session: Session = {
-            node,
-            layer: Object.assign(createSpan(), { ariaHidden: 'true', inert: true }),
-            options: latest,
-            snapshot: MutableRef.make<Snapshot | undefined>(undefined),
-            leavingPieces: MutableRef.make<readonly (Point & { readonly piece: HTMLElement })[]>([]),
-            highlight,
-            hidden: MutableRef.make<readonly StaticRange[]>([]),
-            clearAfter: (animations) => {
-                run(
-                    Effect.andThen(
-                        Effect.forEach(animations, ({ finished }) => Effect.exit(Effect.promise(() => finished)), { concurrency: 'unbounded', discard: true }),
-                        Effect.sync(() => {
-                            clear(session);
-                        }),
-                    ),
-                );
-            },
-        };
+        const { highlight, observe } = watchOf(node.ownerDocument);
+        const session = createSession(node, highlight, latest, (animations) => {
+            run(
+                Effect.andThen(
+                    Effect.forEach(animations, ({ finished }) => Effect.exit(Effect.promise(() => finished)), { concurrency: 'unbounded', discard: true }),
+                    Effect.sync(() => clear(session)),
+                ),
+            );
+        });
         node.toggleAttribute('data-text-transition', true);
         session.layer.toggleAttribute('data-moving-text', true);
         yield* Effect.acquireRelease(
-            Effect.sync(() => {
-                sessions.set(node, session);
-                observer.observe(node, { characterData: true, childList: true, subtree: true });
-            }),
-            () =>
-                Effect.sync(() => {
-                    sessions.delete(node);
-                    clear(session);
-                }),
+            Effect.sync(() => observe(session)),
+            (remove) => Effect.suspend(remove),
         );
         yield* Renderer.onFlush({ before: () => capture(session) });
         return Function.constVoid;

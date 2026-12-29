@@ -106,6 +106,13 @@ const test = Workspace.it
         }),
         ...scheme('Fixture.xcworkspace', 'Fixture', { builds: ['Core', 'Middle', 'Loose', 'Tool'], tests: ['CoreTests'], projects: ['apps/Viewer/Viewer.xcodeproj'] }),
     }))
+    .extend('signed', { scope: 'file' }, ({ xcode, swiftpm, plist }) => ({
+        ...xcode,
+        ...swiftpm({ 'packages/signer/Package.swift': 'let package = Package(name: "Signer", products: [.executable(name: "signer-cli", targets: ["Signer"])], targets: [.executableTarget(name: "Signer", exclude: ["Info.plist", "Signer.entitlements"])])\n' }),
+        'packages/signer/Sources/Signer/main.swift': 'print("signer")\n',
+        'packages/signer/Sources/Signer/Info.plist': plist({ CFBundleShortVersionString: '1.0.0' }),
+        'packages/signer/Sources/Signer/Signer.entitlements': plist({}),
+    }))
     .extend('benchmarks', { scope: 'file' }, ({ swiftpm }) => ({
         '.gitignore': '.cache/\n.nx/\nnode_modules/\nswift-args.log\n',
         ...swiftpm({

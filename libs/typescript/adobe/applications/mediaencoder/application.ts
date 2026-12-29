@@ -6,7 +6,7 @@ import type { SearchError } from '@rasm/search/errors';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Array, Context, Duration, Effect, Function, flow, Layer, Option, Predicate, Queue, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Context, Duration, Effect, Function, flow, Option, Predicate, Queue, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -68,6 +68,8 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         const listCategories = () => decodeCategories(decodeContainer(ProgressCategoryContainer.getContainer()).getAllProgressCategories());
         return {
             ...module,
+            statuses: new Map(Struct.keys(STATUS_ENDS).map((name) => [module.RenderJob[name], name] as const)),
+            jobEvents: JOB_EVENTS.map((name) => RenderQueue[name]),
             containment: new Containment(module, {
                 renderJobGroup: Containment.kind({ items: Function.constUndefined, key: { id: Struct.get('id') }, by: { id: (_, id) => RenderQueue.getJobGroup(`${id}`) }, is: isJobGroup<object> }),
                 renderJob: Containment.kind({ items: Function.constUndefined, key: { batchItemID: Struct.get('batchItemID') }, by: { batchItemID: (_, id) => RenderQueue.getJob(`${id}`) }, is: isJob<object>, owner: (job) => job.getGroup() }),
@@ -116,10 +118,9 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
     });
     static readonly progress: (target: Specifier) => Stream.Stream<{ readonly status: keyof typeof STATUS_ENDS; readonly message: string; readonly completed: number }, ObjectModelError | Schema.SchemaError | SearchError, MediaEncoder> = flow(
         Effect.fnUntraced(function* (target: Specifier) {
-            const { containment, ProgressCategoryContainer, ProgressItem, RenderJob, RenderQueue } = yield* MediaEncoder;
+            const { containment, ProgressCategoryContainer, ProgressItem, statuses, jobEvents, RenderQueue } = yield* MediaEncoder;
             const job = yield* Effect.flatMap(containment.resolve(target), decodeJob);
             const refusal = ObjectModelError.refused(`encode of ${target.leaf}`);
-            const statuses = new Map(Struct.keys(STATUS_ENDS).map((name) => [RenderJob[name], name] as const));
             const read = Effect.gen(function* () {
                 const { status, percent, message, error } = yield* Effect.try({ try: () => decodeJobState({ status: job.getStatus(), percent: job.getEncodeProgress(), message: job.getEncodeProgressMessage(), error: job.getErrorText() }), catch: refusal });
                 const name = yield* Effect.fromOption(Option.fromUndefinedOr(statuses.get(status)), () => refusal(error));
@@ -127,7 +128,7 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
             });
             const changes = yield* Queue.sliding<NamedEvent>(1);
             yield* attach(changes, () => decodeQueueCategory(decodeContainer(ProgressCategoryContainer.getContainer()).getOrCreateProgressCategory(RenderQueue.PROGRESS_CATEGORY_ID)).getOverallProgressItem(), [ProgressItem.EVENT_PROGRESS_ITEM_VALUE_CHANGED]);
-            yield* attach(changes, () => RenderQueue.getInstance(), [RenderQueue.AUDIO_PREPROGRESS_VALUE_CHANGED, ...JOB_EVENTS.map((name) => RenderQueue[name])]);
+            yield* attach(changes, () => RenderQueue.getInstance(), [RenderQueue.AUDIO_PREPROGRESS_VALUE_CHANGED, ...jobEvents]);
             return Stream.fromQueue(changes).pipe(
                 Stream.prepend([undefined]),
                 Stream.mapEffect(() => read),
@@ -148,14 +149,8 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         }),
         Stream.unwrap,
     );
-    static readonly events = MediaEncoder.useSync(({ RenderQueue, WatchFolder, containment }) =>
-        Stream.merge(
-            MediaEncoder.listen(
-                'RenderQueue',
-                JOB_EVENTS.map((name) => RenderQueue[name]),
-            ),
-            MediaEncoder.listen('WatchFolder', [WatchFolder.WATCH_FOLDER_ENCODER_STATUS_CHANGED]),
-        ).pipe(
+    static readonly events = MediaEncoder.useSync(({ RenderQueue, WatchFolder, containment, jobEvents }) =>
+        Stream.merge(MediaEncoder.listen('RenderQueue', jobEvents), MediaEncoder.listen('WatchFolder', [WatchFolder.WATCH_FOLDER_ENCODER_STATUS_CHANGED])).pipe(
             Stream.mapEffect(({ name, event }) =>
                 Effect.map(decodePayload(event), ({ jobId, ...detail }) => ({
                     name,
@@ -173,7 +168,7 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
 
     // --- [LAYER]
 
-    static readonly layer = UxpApplication.layer({ execute: MediaEncoder.execute, events: MediaEncoder.events }).pipe(Layer.provideMerge(Layer.effect(MediaEncoder, MediaEncoder.make)));
+    static readonly layer = UxpApplication.host(this);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -218,17 +213,11 @@ const attach = Effect.fnUntraced(function* (events: Queue.Queue<NamedEvent>, loc
             const listener = (event: Event) => {
                 Queue.offerUnsafe(events, { name, event });
             };
-            return Effect.acquireRelease(
-                Effect.andThen(
-                    Effect.filterOrFail(
-                        call(() => emitter.subscribeToEvent(name)),
-                        Predicate.isTruthy,
-                        () => refusal(),
-                    ),
-                    call(() => emitter.addEventListener(name, listener)),
-                ),
-                () => Effect.orDie(call(() => emitter.removeEventListener(name, listener))),
+            const subscribe = call(() => emitter.subscribeToEvent(name)).pipe(
+                Effect.filterOrFail(Predicate.isTruthy, () => refusal()),
+                Effect.andThen(call(() => emitter.addEventListener(name, listener))),
             );
+            return Effect.acquireRelease(subscribe, () => Effect.orDie(call(() => emitter.removeEventListener(name, listener))));
         },
         { discard: true },
     );

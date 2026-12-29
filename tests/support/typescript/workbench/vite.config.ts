@@ -3,7 +3,6 @@ import { DevToolsVite } from '@effect/ui-devtools/node';
 import { buildDefaults } from '@rasm/vite/build-defaults';
 import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
-import { Theme } from '@rasm/web-ui/theme';
 import { uiVite } from '@rasm/web-ui/vite.node';
 import { defineConfig, type Plugin, type PluginOption } from 'vite';
 
@@ -29,4 +28,4 @@ const home: Plugin = {
     },
 };
 
-export default defineConfig({ plugins: [buildDefaults(), workspace(), home, uiVite(Theme.of({})), devTools, nxTask({ readySignal: true })], optimizeDeps: { entries: [CASES], include: ['@effect/ui-devtools'] }, server: { port: 5174 } });
+export default defineConfig({ plugins: [buildDefaults(), workspace(), home, uiVite(), devTools, nxTask({ readySignal: true })], optimizeDeps: { entries: [CASES], include: ['@effect/ui-devtools'] }, server: { port: 5174 } });

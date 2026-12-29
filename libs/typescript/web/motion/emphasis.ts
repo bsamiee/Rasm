@@ -46,18 +46,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                 const animation = now >= MutableRef.get(nextAllowedTime) ? play(node, options) : Option.none();
                 return nextAllowedTime.pipe(MutableRef.update((previousTime) => (Option.isSome(animation) ? now + Duration.toMillis(options.cooldown ?? Duration.zero) : previousTime)));
             });
-        const playContinuously = (options: typeof Args.Type) =>
-            Effect.suspend(() =>
-                Option.match(play(node, options), {
-                    onNone: () => Effect.sleep(options.interval ?? Duration.seconds(1)),
-                    onSome: (animation) =>
-                        Effect.callback<void>((resume) => {
-                            ['finish', 'cancel'].forEach((type) => {
-                                animation.addEventListener(type, () => resume(Effect.void));
-                            });
-                        }),
-                }),
-            );
+        const playContinuously = (options: typeof Args.Type) => Effect.suspend(() => Option.match(play(node, options), { onNone: () => Effect.sleep(options.interval ?? Duration.seconds(1)), onSome: (animation) => Effect.asVoid(Effect.promise(() => Promise.allSettled([animation.finished]))) }));
         return changes.pipe(
             Stream.changesWith((left, right) => left.trigger === right.trigger),
             Stream.zipWithIndex,

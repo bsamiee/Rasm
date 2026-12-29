@@ -1,12 +1,12 @@
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
-import { defaultKeymap, indentLess, indentMore, insertTab } from '@codemirror/commands';
+import { defaultKeymap, indentLess, insertTab } from '@codemirror/commands';
 import { bracketMatching, codeFolding, foldedRanges, foldEffect, foldGutter, foldKeymap, foldService, indentService, indentUnit, unfoldEffect } from '@codemirror/language';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { Compartment, countColumn, EditorSelection, EditorState, type Extension, RangeSet, RangeValue, StateEffect, StateField, type Text } from '@codemirror/state';
 import { type Command, crosshairCursor, Decoration, type DecorationSet, drawSelection, dropCursor, EditorView, gutter, GutterMarker, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, placeholder, rectangularSelection, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import type { Locale } from '@rasm/intl/locale';
 import { translate } from '@rasm/intl/translate';
-import { Array, Effect, Equal, Match, Number, Option, Order, Queue, Record, Stream, Struct, TextDiff } from 'effect';
+import { Array, Effect, Equal, Iterable, Match, Number, Option, Order, Queue, Record, Stream, Struct, TextDiff } from 'effect';
 import { CodeDocument } from '#/code/document';
 import { EditorProps } from '#/code/editor-props';
 import { CodeHighlighter } from '#/code/highlighter';
@@ -234,20 +234,13 @@ const highlightPlugin = ViewPlugin.fromClass(
     { decorations: ({ decorations }) => decorations },
 );
 
-type LineCounter = { readonly line: number; readonly deletedCount: number };
-
-const countEdit: Record.ReadonlyRecord<TextDiff.Edit<string>['_tag'], (counter: LineCounter, length: number) => readonly [LineCounter, readonly { readonly line: number; readonly marker: LineMarker }[]]> = {
-    Equal: ({ line, deletedCount }, length) => [{ line: line + length, deletedCount: 0 }, deletedCount > 0 ? [{ line, marker: changeMarkers.deleted }] : []],
-    Delete: ({ line }, length) => [{ line, deletedCount: length }, []],
-    Insert: ({ line, deletedCount }, length) => [{ line: line + length, deletedCount: 0 }, Array.makeBy(length, (index) => ({ line: line + index, marker: index < deletedCount ? changeMarkers.changed : changeMarkers.inserted }))],
-};
-
 const createChangeMarkers = (savedValue: string | undefined, doc: Text): RangeSet<LineMarker> => {
-    const [{ deletedCount }, rows] = Array.mapAccum(TextDiff.lines(savedValue ?? doc.toString(), doc.toString()), { line: 1, deletedCount: 0 }, (counter, { _tag, items }) => countEdit[_tag](counter, items.length));
-    const markers = [...rows.flat(), ...(deletedCount > 0 ? [{ line: doc.lines, marker: changeMarkers.deleted }] : [])];
+    const changes = savedValue === undefined ? [] : TextDiff.hunks(TextDiff.lines(savedValue, doc.toString()), { context: 0 });
     return RangeSet.of(
-        markers.map(({ line, marker }) => marker.range(doc.line(Math.min(line, doc.lines)).from)),
-        true,
+        changes.flatMap(({ beforeLines, afterStart, afterLines }) => {
+            const at = (offset: number) => doc.line(Math.min(doc.lines, afterStart + offset + 1)).from;
+            return afterLines === 0 ? [changeMarkers.deleted.range(at(0))] : Array.makeBy(afterLines, (index) => (index < beforeLines ? changeMarkers.changed : changeMarkers.inserted).range(at(index)));
+        }),
     );
 };
 
@@ -255,20 +248,22 @@ const createChangeMarkers = (savedValue: string | undefined, doc: Text): RangeSe
 
 const measureIndent = (text: string, tabSize: number): number => countColumn(text, tabSize, Math.max(0, text.search(/\S/v)));
 
-const findLastNonBlankLine = (doc: Text, line: number): number => (doc.line(line).text.trim() === '' ? findLastNonBlankLine(doc, line - 1) : line);
-
-const findBlockEnd = ({ doc, tabSize }: EditorState, number: number): number => {
-    const blockIndent = measureIndent(doc.line(number).text, tabSize);
-    const next = Iterator.from(doc.iterLines(number + 1))
-        .map((text, index) => ({ text, line: number + 1 + index }))
-        .find(({ text }) => text.trim() !== '' && measureIndent(text, tabSize) <= blockIndent);
-    return findLastNonBlankLine(doc, (next?.line ?? doc.lines + 1) - 1);
-};
-
-const indentationFolding = foldService.of((state, start, to) => {
-    const { number, text } = state.doc.lineAt(start);
-    const last = text.trim() === '' || number === state.doc.lines ? number : findBlockEnd(state, number);
-    return last === number ? null : { from: to, to: state.doc.line(last).to };
+const indentationFolding = foldService.of(({ doc, tabSize }, start, from) => {
+    const { number, text } = doc.lineAt(start);
+    const indent = measureIndent(text, tabSize);
+    const lines = Iterator.from(doc.iterLines(number))
+        .drop(1)
+        .map((content, index) => ({ content, line: number + index + 1 }))
+        .filter(({ content }) => content.trim() !== '');
+    const last =
+        text.trim() === ''
+            ? number
+            : Iterable.reduce(
+                  Iterable.takeWhile(lines, ({ content }) => measureIndent(content, tabSize) > indent),
+                  number,
+                  (_, { line }) => line,
+              );
+    return last === number ? null : { from, to: doc.line(last).to };
 });
 
 const bracketIndentation = indentService.of((context, position) => {
@@ -317,15 +312,16 @@ const toggleInlineMark =
         const change = state.changeByRange(({ from, to, anchor, head }) => {
             const isWrapped = state.sliceDoc(Math.max(0, from - size), from) === mark && state.sliceDoc(to, to + size) === mark;
             const offset = isWrapped ? -size : size;
-            const removals = [
-                { from: from - size, to: from },
-                { from: to, to: to + size },
-            ];
-            const insertions = [
-                { from, insert: mark },
-                { from: to, insert: mark },
-            ];
-            return { changes: isWrapped ? removals : insertions, range: EditorSelection.range(anchor + offset, head + offset) };
+            const changes = isWrapped
+                ? [
+                      { from: from - size, to: from },
+                      { from: to, to: to + size },
+                  ]
+                : [
+                      { from, insert: mark },
+                      { from: to, insert: mark },
+                  ];
+            return { changes, range: EditorSelection.range(anchor + offset, head + offset) };
         });
         dispatch(state.update(change, { userEvent: 'input', scrollIntoView: true }));
         return true;
@@ -432,7 +428,7 @@ const configure = (props: Props, emit: (event: Event) => boolean): Extension => 
         placeholderText === undefined ? [] : placeholder(placeholderText),
         tabKey === 'indent'
             ? keymap.of([
-                  { key: 'Tab', run: unlessTabReleased((view) => (view.state.selection.ranges.some(({ empty }) => !empty) ? indentMore : insertTab)(view)), shift: unlessTabReleased(indentLess) },
+                  { key: 'Tab', run: unlessTabReleased(insertTab), shift: unlessTabReleased(indentLess) },
                   { key: 'Escape', run: releaseTab },
               ])
             : [],

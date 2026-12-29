@@ -52,8 +52,9 @@ const notices = Layer.effectDiscard(
             Stream.mapAccum(
                 () => new NoticeState({ applications: HashMap.empty(), targets: [] }),
                 (before, received) => {
-                    const after = 'sequence' in received ? before.observe(received) : new NoticeState({ ...before, targets: received });
-                    return [after, 'sequence' in received ? [{ event: received, before, after }] : []] as const;
+                    const event = 'sequence' in received;
+                    const after = event ? before.observe(received) : new NoticeState({ ...before, targets: received });
+                    return [after, event ? [{ event: received, before, after }] : []] as const;
                 },
             ),
             Stream.mapEffect(
@@ -73,16 +74,12 @@ const notices = Layer.effectDiscard(
         yield* server.deliver(stream, ({ event: { instance, sequence, at, change }, before: { applications, targets }, url, wasUnresponsive, notice }, state) => {
             const target = Context.get(state, TargetState.Current);
             const isTarget = HashSet.has(target.leased, instance);
-            const outline = state.pipe(
-                Context.get(ApplicationInterface.Current),
-                Option.filter((current) => current.instance === instance),
-            );
+            const current = Context.get(state, ApplicationInterface.Current);
+            const outline = Option.filter(current, (each) => each.instance === instance);
             const isRead = (container: number) =>
-                Option.exists(outline, ({ containerReads }) =>
-                    containerReads.pipe(
-                        HashMap.get(container),
-                        Option.exists((snapshot) => sequence <= snapshot.sequence),
-                    ),
+                Option.exists(
+                    Option.flatMap(outline, ({ containerReads }) => HashMap.get(containerReads, container)),
+                    (snapshot) => sequence <= snapshot.sequence,
                 );
             const notify = ({ otherAgent = false, ...options }: { readonly key?: string; readonly state?: Context.Context<never>; readonly otherAgent?: boolean } = {}) =>
                 Option.some({ ...Struct.pick(options, ['state']), notice: { event: { ...notice, ...(otherAgent && { otherAgent }) }, ...Struct.pick(options, ['key']) } });
@@ -92,7 +89,7 @@ const notices = Layer.effectDiscard(
                     opened: ({ container, kind }) => (isDialog(kind) || (InterfaceOutline.Kinds.isWindow(kind) && !isRead(container)) ? notify(isDialog(kind) ? { key: `${instance}/${container}` } : {}) : Option.none()),
                     closed: ({ _tag, container, kind, front }) => {
                         const facts = [_tag, DateTime.formatIso(at), ...Array.fromNullishOr(front)];
-                        const next = Option.match(outline, { onNone: () => state, onSome: (current) => Context.add(state, ApplicationInterface.Current, Option.some(current.close({ sequence, ref: container, facts }))) });
+                        const next = Option.match(outline, { onNone: () => state, onSome: (read) => Context.add(state, ApplicationInterface.Current, Option.some(read.close({ sequence, ref: container, facts }))) });
                         const isShown = (isDialog(kind) || (isTarget && (InterfaceOutline.Kinds.isWindow(kind) || front !== undefined))) && !isRead(container);
                         const drivesFront = ({ leases }: TargetState) => leases.some((each) => applications.pipe(HashMap.get(each.instance), Option.flatMap(Struct.get('name')), Option.contains(front)));
                         const otherAgent = front !== undefined && Array.countBy(targets, drivesFront) > (drivesFront(target) ? 1 : 0);
@@ -112,7 +109,7 @@ const notices = Layer.effectDiscard(
                         const { images } = Context.get(state, ShownImages.Current);
                         const next = state.pipe(
                             Context.add(TargetState.Current, target.removeInstances([instance])),
-                            Context.add(ApplicationInterface.Current, Option.filter(Context.get(state, ApplicationInterface.Current), (each) => each.instance !== instance)),
+                            Context.add(ApplicationInterface.Current, Option.isSome(outline) ? Option.none() : current),
                             Context.add(ShownImages.Current, new ShownImages({ images: images.filter((each) => each.instance !== instance) })),
                         );
                         return isExpected ? Option.some({ state: next }) : notify({ state: next, key: instance, otherAgent: !isQuitting && targets.some((each) => each.hasLease('quitting', instance)) });

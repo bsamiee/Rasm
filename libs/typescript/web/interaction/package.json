@@ -33,6 +33,7 @@
         "./keyboard/shortcuts": "./keyboard/shortcuts.ts",
         "./keyboard/switcher-session": "./keyboard/switcher-session.ts",
         "./panes": "./panes.ts",
+        "./point": "./point.ts",
         "./pointer/hold": "./pointer/hold.ts",
         "./pointer/hover": "./pointer/hover.ts",
         "./pointer/lock": "./pointer/lock.ts",

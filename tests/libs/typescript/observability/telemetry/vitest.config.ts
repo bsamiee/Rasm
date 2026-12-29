@@ -1,7 +1,7 @@
 import { buffer } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { vitestConfig } from '@rasm/testing/vitest/config';
-import { Array, Effect, Formatter, MutableHashMap, Option, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Formatter, Result, Schema, Struct, UndefinedOr, flow } from 'effect';
 import { ProtobufDescriptor, ProtobufMessage } from 'effect/protobuf';
 import type { Plugin } from 'vite';
 
@@ -29,31 +29,28 @@ const Metrics = Schema.Struct({ resources: Schema.Struct({ scopes: Schema.Struct
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readCounts = (body: Uint8Array) =>
-    Result.gen(function* () {
-        const request = yield* Result.fromNullishOr((yield* otlp).getMessage('Request'), () => 'no message Request');
-        const { resources } = yield* Schema.decodeUnknownResult(Metrics)(yield* ProtobufMessage.decode(request)(body));
-        const metrics = resources.flatMap(({ scopes }) => scopes.flatMap(Struct.get('metrics')));
-        return metrics.flatMap(({ name, sum }) => (sum?.points ?? []).filter(({ value }) => value !== 0).map(({ value }) => ({ name, value })));
-    });
+const readCounts = flow(ProtobufMessage.decode(UndefinedOr.getOrThrow(Result.getOrThrow(otlp).getMessage('Request'))), Result.getOrThrow, Schema.decodeUnknownSync(Metrics), ({ resources }) =>
+    resources.flatMap(({ scopes }) => scopes.flatMap(Struct.get('metrics'))).flatMap(({ name, sum }) => (sum?.points ?? []).filter(({ value }) => value !== 0).map(({ value }) => ({ name, value }))),
+);
 
 const collector: Plugin = {
     name: 'otlp-collector',
     configureServer: ({ middlewares }) => {
-        const received = MutableHashMap.empty<string, readonly object[]>();
-        middlewares.use('/otlp', (request, response) => {
+        const received = new Map<string, object[]>();
+        middlewares.use('/otlp', (request, response, next) => {
             const { url = '', method, headers } = request;
             const [, page = '', ...path] = url.split('/');
-            const answer = Effect.map(
-                Effect.promise(() => buffer(request)),
-                (body) => {
-                    const payloads = Option.getOrElse(MutableHashMap.get(received, page), Array.empty<object>);
-                    const counts = path.at(-1) === 'metrics' ? Result.getOrThrow(readCounts(body)) : [];
-                    MutableHashMap.set(received, page, method === 'GET' ? payloads : [...payloads, { path: path.join('/'), headers, body: body.toString('utf-8'), counts }]);
-                    response.setHeader('content-type', 'application/json').end(Formatter.formatJson(method === 'GET' ? payloads : {}));
-                },
-            );
-            Effect.runFork(answer);
+            const answer =
+                method === 'GET'
+                    ? Effect.succeed(received.get(page) ?? [])
+                    : Effect.map(
+                          Effect.promise(() => buffer(request)),
+                          (body) => {
+                              received.getOrInsertComputed(page, Array.empty<object>).push({ path: path.join('/'), headers, body: body.toString('utf-8'), counts: path.at(-1) === 'metrics' ? readCounts(body) : [] });
+                              return {};
+                          },
+                      );
+            Effect.runFork(Effect.matchCause(answer, { onFailure: (cause) => next(Cause.squash(cause)), onSuccess: (value) => response.setHeader('content-type', 'application/json').end(Formatter.formatJson(value)) }));
         });
     },
 };

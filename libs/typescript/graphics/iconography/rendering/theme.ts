@@ -1,6 +1,6 @@
 import { Color } from '@rasm/color/color';
 import { AdaptiveColor } from '@rasm/color/theme/adaptive';
-import { Array, Effect, Number, Option, pipe, Record, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, Effect, Number, Option, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -55,34 +55,32 @@ class IconTheme extends Schema.Class<IconTheme, { readonly brand: unique symbol 
     }
 
     toCss(mode?: typeof Mode.Type): string {
-        const selectMode = (color: AdaptiveColor) => (mode === undefined ? color : AdaptiveColor.of(color[mode]));
-        const colorRules = rules(this, (part) => [...colorsOf(part).map(([property, color]) => [property, selectMode(color).map(inSrgb).toCss(RGBA)] as const), ...opacitiesOf(part)]);
-        const wideGamutRules = rules(this, (part) =>
-            colorsOf(part)
-                .filter(([, color]) => isWide(selectMode(color)))
-                .map(([property, color]) => [
-                    property,
-                    selectMode(color)
-                        .map((side) => side.to(Color.gamuts.P3.space))
-                        .toCss(),
-                ]),
-        );
-        const isLive = mode === undefined && this.modes.length > 1;
-        return [isLive ? `svg:root{color-scheme:${Mode.literals.join(' ')}}` : '', colorRules, wideGamutRules === '' ? '' : `@media (color-gamut:p3){${wideGamutRules}}`].join('');
+        const rules = Record.toEntries<string, typeof Part.Type>({ svg: { color: this.color }, ...Record.mapKeys(this.parts, (name) => `.${name}`) }).map(([selector, part]) => {
+            const paints = colorsOf(part).map(([property, color]) => ({ name: String.kebabCase(property), color: mode === undefined ? color : AdaptiveColor.of(color[mode]) }));
+            const rule = (declarations: readonly string[]) => (declarations.length === 0 ? '' : `${selector}{${declarations.join(';')}}`);
+            return {
+                live: paints.some(({ color }) => color.isAdaptive),
+                srgb: rule([...paints.map(({ name, color }) => `${name}:${color.map(inSrgb).toCss(RGBA)}`), ...OPACITIES.flatMap((property) => Array.fromNullishOr(part[property]).map((opacity) => `${String.kebabCase(property)}:${opacity}`))]),
+                p3: rule(paints.filter(({ color }) => isWide(color)).map(({ name, color }) => `${name}:${color.map((side) => side.to(Color.gamuts.P3.space)).toCss()}`)),
+            };
+        });
+        const wide = rules.map(Struct.get('p3')).join('');
+        return [rules.some(Struct.get('live')) ? `svg:root{color-scheme:${Mode.literals.join(' ')}}` : '', rules.map(Struct.get('srgb')).join(''), wide === '' ? '' : `@media (color-gamut:p3){${wide}}`].join('');
     }
 
     verify(backdrops: Array.NonEmptyReadonlyArray<AdaptiveColor>, requirement: typeof Color.ContrastRequirement.Type = Color.contrastRequirements.ui): readonly (typeof Finding.Type)[] {
         const paints = this.colors().map(({ part, property, color }) => ({ part, property, color: withOpacity(color, property, Option.getOrUndefined(Option.flatMap(part, (name) => Record.get(this.parts, name)))) }));
-        return pipe(
-            Array.Do,
-            Array.bind('mode', () => (backdrops.some(({ isAdaptive }) => isAdaptive) ? Mode.literals : this.modes)),
-            Array.bind('paint', () => paints),
-            Array.bind('placement', () => Array.map(backdrops, (background, backdrop) => ({ background, backdrop }))),
-            Array.bind('required', () => Struct.keys(requirement).flatMap((algorithm) => Array.fromNullishOr(requirement[algorithm]).map((minimum) => ({ algorithm, minimum })))),
-            Array.let('contrast', ({ mode, paint, placement, required }) => Math.abs(paint.color[mode].contrast(placement.background[mode], { algorithm: required.algorithm }))),
-            Array.filter(({ contrast, required }) => contrast < required.minimum),
-            Array.map(({ mode, paint: { part, property }, placement: { backdrop }, required, contrast }) => Finding.cases.Contrast.make({ mode, part, property, backdrop, contrast, ...required })),
-        );
+        const modes = backdrops.some(({ isAdaptive }) => isAdaptive) ? Mode.literals : this.modes;
+        return modes.flatMap((mode) => {
+            const backgrounds = backdrops.map((pair) => pair[mode]);
+            return paints.flatMap(({ color, part, property }) =>
+                color[mode]
+                    .readings(backgrounds, { requirement })
+                    .filter(({ reached, required }) => reached < required)
+                    .map(({ index, measure, required, reached }) => Finding.cases.Contrast.make({ mode, part, property, backdrop: index, algorithm: measure, contrast: reached, minimum: required }))
+                    .toArray(),
+            );
+        });
     }
 }
 
@@ -94,16 +92,7 @@ const colorsOf = (part: typeof Part.Type) => Struct.keys(PAINTS).flatMap((proper
 
 const isWide = ({ light, dark }: AdaptiveColor): boolean => ![light, dark].every((color) => color.inGamut(Color.gamuts.sRGB.space));
 
-const opacitiesOf = (part: typeof Part.Type) => OPACITIES.flatMap((property) => Array.fromNullishOr(part[property]).map((opacity) => [property, `${opacity}`] as const));
-
 const withOpacity = (color: AdaptiveColor, role: keyof typeof PAINTS, part: typeof Part.Type | undefined): AdaptiveColor => color.map((side) => side.withAlpha(Number.multiplyAll([side.alpha ?? 0, ...PAINTS[role].map((key) => part?.[key] ?? 1)])));
-
-const rules = ({ color, parts }: IconTheme, declare: (part: typeof Part.Type) => readonly (readonly [property: string, value: string])[]): string =>
-    Record.toEntries<string, typeof Part.Type>({ svg: { color }, ...Record.mapKeys(parts, (name) => `.${name}`) })
-        .map(([selector, part]) => ({ selector, declarations: declare(part).map(([property, value]) => `${String.kebabCase(property)}:${value}`) }))
-        .filter(({ declarations }) => declarations.length > 0)
-        .map(({ selector, declarations }) => `${selector}{${declarations.join(';')}}`)
-        .join('');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

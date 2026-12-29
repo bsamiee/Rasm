@@ -13,14 +13,18 @@ const QUERY = 'design';
 
 const element = <E extends HTMLElement>(selector: string) => Option.getOrThrow(Option.fromNullishOr(document.querySelector<E>(selector)));
 
-const waitForCards = (count: number) =>
-    Effect.callback<{ readonly count: number; readonly titles: readonly string[]; readonly height: number }>((resume) => {
-        const settle = () => (document.querySelector('.tab-position')?.textContent.endsWith(`/${count}`) === true ? resume(Effect.sync(() => ({ count, titles: Array.fromIterable(document.querySelectorAll('.card-title')).map(({ textContent }) => textContent), height: element('.panel').offsetHeight }))) : undefined);
+const waitForCards = (count: number, signal: AbortSignal) =>
+    Effect.callback<void>((resume) => {
+        const settle = () => (document.querySelector('.tab-position')?.textContent.endsWith(`/${count}`) === true ? resume(disconnect) : undefined);
         const observer = new MutationObserver(settle);
+        const disconnect = Effect.sync(() => observer.disconnect());
         observer.observe(document.body, { subtree: true, childList: true, characterData: true });
         settle();
-        return Effect.sync(() => observer.disconnect());
-    }).pipe(Effect.runPromise);
+        return disconnect;
+    }).pipe(
+        Effect.map(() => ({ count, titles: Array.fromIterable(document.querySelectorAll('.card-title')).map(({ textContent }) => textContent), height: element('.panel').offsetHeight })),
+        (drawn) => Effect.runPromise(drawn, { signal }),
+    );
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -76,14 +80,15 @@ const installChrome = () => {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/varaq', () => {
-    it('opening the switcher and typing into it', async ({ bench }) => {
+    it('opening the switcher and typing into it', async ({ bench, signal, onTestFinished }) => {
         const open = installChrome();
         const switcherFiber = MutableRef.make(Effect.runFork(Effect.void));
         const close = () => switcherFiber.pipe(MutableRef.get, Fiber.interrupt, Effect.runPromise);
+        onTestFinished(close);
         const show = (tabs: readonly ReturnType<typeof tabsOf>[number][]) => {
             MutableRef.set(open, tabs);
             MutableRef.set(switcherFiber, Effect.runFork(Effect.ignoreCause(switcherView, { log: 'Error' })));
-            return waitForCards(tabs.length);
+            return waitForCards(tabs.length, signal);
         };
         await Workload.measure(
             bench,
@@ -107,7 +112,7 @@ describe('@rasm/varaq', () => {
                         const input = element<HTMLInputElement>('.query-input');
                         input.value = QUERY;
                         input.dispatchEvent(new InputEvent('input', { bubbles: true, data: QUERY }));
-                        return waitForCards(count / 10);
+                        return waitForCards(count / 10, signal);
                     },
                     verify: ({ titles }) => assert.isTrue(Array.isReadonlyArrayNonEmpty(titles) && titles.every((title) => title.startsWith('Design Tokens'))),
                     digest: ({ count, titles }) => [count, titles],

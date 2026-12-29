@@ -4,7 +4,7 @@ import { ProcessTable } from '@rasm/process/table';
 import { Array, Clock, Config, Effect, FileSystem, Iterable, Number, Ref, Schedule, Stream, Struct } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { ChildProcess } from 'effect/process';
 import { organizeFiles } from '#/sample-plugin/hooks/organize-files';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,8 +22,6 @@ class Form extends Map<string, string> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const spawn = (command: ChildProcess.Command) => ChildProcessSpawner.ChildProcessSpawner.use((spawner) => spawner.spawn(command));
 
 const BODIES = {
     bytes: (bytes: Uint8Array<ArrayBuffer>) => HttpClientRequest.bodyUint8Array(bytes),
@@ -50,9 +48,9 @@ const system = {
         count: (size: number) => runProcess(['cksum'], { stdin: Stream.make(new Uint8Array(size).fill(11)) }).pipe(Effect.map(Struct.get('text'))),
         run: (...argv: readonly [string, ...string[]]) => runProcess(argv).pipe(Effect.map(Struct.get('text'))),
         later: (file: string) => Engine.use(({ session }) => session.waitUntil(Effect.sleep('300 millis').pipe(Effect.andThen(FileSystem.FileSystem.use((fs) => fs.writeFileString(file, 'done')))), { label: 'note' })),
-        shell: spawn(ChildProcess.make('echo', ['hi'], { shell: true })),
+        shell: ChildProcess.make('echo', ['hi'], { shell: true }),
         kill: Effect.gen(function* () {
-            const child = yield* spawn(ChildProcess.make('bash', ['-c', 'trap "" TERM; echo ready; while :; do sleep 0.05; done']));
+            const child = yield* ChildProcess.make('bash', ['-c', 'trap "" TERM; echo ready; while :; do sleep 0.05; done']);
             yield* Stream.runHead(child.stdout);
             const start = yield* Clock.currentTimeMillis;
             yield* child.kill({ forceKillAfter: '150 millis' });
@@ -60,7 +58,7 @@ const system = {
             return { status: yield* child.exitStatus, hasWaited: end - start >= 149 };
         }),
         filesHeldOpen: Effect.fnUntraced(function* (file: string) {
-            const child = yield* spawn(ChildProcess.make('bash', ['-c', 'exec 9>>"$1"; echo ready; sleep 30', 'bash', file]));
+            const child = yield* ChildProcess.make('bash', ['-c', 'exec 9>>"$1"; echo ready; sleep 30', 'bash', file]);
             yield* Stream.runHead(child.stdout);
             const [table, engine] = yield* Effect.all([ProcessTable, Config.Int('CLAUDE_PID')]);
             const processes = (yield* table.processes).filter(({ pid }) => pid === child.pid || pid === engine);
@@ -68,7 +66,6 @@ const system = {
             return { searched: processes.length, paths: openFiles.map(({ path }) => path) };
         }, Effect.provide(ProcessTable.layer)),
         idOfClosed: ChildProcess.make('sh', ['-c', 'echo $$; exec sleep 30']).pipe(
-            spawn,
             Effect.flatMap(({ stdout }) => stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead)),
             Effect.flatMap(Effect.fromOption),
             Effect.scoped,

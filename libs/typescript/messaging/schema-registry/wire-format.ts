@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { AVRO_TYPE, SerdeType } from '@confluentinc/schemaregistry';
+import { AVRO_TYPE, type DeserializerConfig, SerdeType, type SerializerConfig } from '@confluentinc/schemaregistry';
 import { Data, Predicate, Result, Schema, Struct } from 'effect';
 import { SchemaRegistryError } from '#/errors';
 
@@ -9,31 +9,40 @@ const Identity = Schema.Struct({ ...Struct.Record(['id', 'contentId', 'globalId'
     Schema.makeFilter(({ messageIndexes: _, ...ids }) => Object.values(ids).some(Predicate.isNotUndefined), { expected: 'schema ID or GUID' }),
 );
 
-interface Envelope {
+interface Options {
     readonly serdeType: keyof typeof SerdeType;
     readonly schemaType: string;
     readonly headers: Readonly<Record<string, unknown>>;
 }
+interface Envelope extends Options {
+    readonly topic: string;
+}
 
 class WireFormat extends Data.Class<{ readonly write: (payload: Buffer, identity: typeof Identity.Type, envelope: Envelope) => { readonly payload: Buffer; readonly headers?: Envelope['headers'] }; readonly read: (message: Buffer, envelope: Envelope) => { readonly identity: unknown; readonly offset: number } }> {
-    encode(topic: string, payload: Uint8Array, identity: typeof Identity.Type, { serdeType = SerdeType.VALUE, schemaType = AVRO_TYPE, headers = {} }: Partial<Envelope> = {}) {
-        return Result.try({
-            try: () => {
-                const encodedMessage = this.write(toBuffer(payload), identify(identity), { serdeType, schemaType, headers });
-                return { payload: encodedMessage.payload, headers: { ...headers, ...encodedMessage.headers } };
-            },
-            catch: SchemaRegistryError.from({ _tag: 'Serialization' }, topic),
+    readonly serde = {
+        schemaIdSerializer: (topic, serdeType, payload, schemaId, headers: Record<string, unknown> = {}) => {
+            const encoded = this.write(payload, identify(schemaId), { topic, serdeType, schemaType: schemaId.schemaType, headers });
+            Object.defineProperties(headers, Object.getOwnPropertyDescriptors({ ...encoded.headers }));
+            return encoded.payload;
+        },
+        schemaIdDeserializer: (topic, serdeType, message, schemaId, headers: Options['headers'] = {}) => {
+            const { identity, offset } = this.read(message, { topic, serdeType, schemaType: schemaId.schemaType, headers });
+            Object.assign(schemaId, identify(identity));
+            return offset;
+        },
+    } satisfies SerializerConfig & DeserializerConfig;
+
+    encode(topic: string, payload: Uint8Array, identity: typeof Identity.Type, options: Partial<Options> = {}) {
+        return frame(topic, payload, options, (bytes, envelope) => {
+            const encoded = this.write(bytes, identify(identity), envelope);
+            return { payload: encoded.payload, headers: { ...envelope.headers, ...encoded.headers } };
         });
     }
 
-    decode(topic: string, payload: Uint8Array, { serdeType = SerdeType.VALUE, schemaType = AVRO_TYPE, headers = {} }: Partial<Envelope> = {}) {
-        return Result.try({
-            try: () => {
-                const message = toBuffer(payload);
-                const { identity, offset } = this.read(message, { serdeType, schemaType, headers });
-                return { ...identify(identity), payload: message.subarray(offset) };
-            },
-            catch: SchemaRegistryError.from({ _tag: 'Serialization' }, topic),
+    decode(topic: string, payload: Uint8Array, options: Partial<Options> = {}) {
+        return frame(topic, payload, options, (message, envelope) => {
+            const { identity, offset } = this.read(message, envelope);
+            return { ...identify(identity), payload: message.subarray(offset) };
         });
     }
 }
@@ -41,7 +50,8 @@ class WireFormat extends Data.Class<{ readonly write: (payload: Buffer, identity
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const identify = Schema.decodeUnknownSync(Identity);
-const toBuffer = ({ buffer, byteOffset, byteLength }: Uint8Array) => Buffer.from(buffer, byteOffset, byteLength);
+const frame = <A>(topic: string, { buffer, byteOffset, byteLength }: Uint8Array, { serdeType = SerdeType.VALUE, schemaType = AVRO_TYPE, headers = {} }: Partial<Options>, run: (bytes: Buffer, envelope: Envelope) => A) =>
+    Result.try({ try: () => run(Buffer.from(buffer, byteOffset, byteLength), { topic, serdeType, schemaType, headers }), catch: SchemaRegistryError.from({ _tag: 'Serialization' }, topic) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,11 +1,11 @@
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
-import { type BatchExecutorTaskResult, createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
+import { createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
 import { CodegenModule } from '@rasm/nx/codegen-module';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
 import { Traversal } from '@rasm/nx/traversal';
-import { Array, Cause, Clock, Deferred, Effect, FileSystem, Filter, Formatter, Function, Option, Order, Record, Schema, Semaphore, Stream, Struct } from 'effect';
+import { Array, Boolean, Cause, Clock, Deferred, Effect, FileSystem, Filter, Formatter, Option, Order, Record, Schema, Semaphore, Stream, Struct } from 'effect';
 
 import { openSolution } from '#/open-solution';
 
@@ -25,9 +25,8 @@ const buildExecutor = executor.batch(
         emitDeclarationOnly: executor.withDefault(Schema.Boolean, false, 'Writes the declarations dependents are hashed by, and no JavaScript'),
     }).annotate({ description: 'Checks the files of each batched project under every runtime whose config lists them, sharing a compiler process per solution and compiler and reading dependencies through their declarations' }),
     (batch, { root, projectGraph, taskGraph, parallel }) => {
-        const optionsByProject = new Map(batch.map((task) => [task.project.name, task.options]));
-        const dependenciesOf = (name: string) => (projectGraph.dependencies[name] ?? []).map(Struct.get('target'));
-        const running = batch.map((task) => ({ ...task, succeeded: Deferred.makeUnsafe<boolean>() }));
+        const running = batch.map((task) => ({ ...task, succeeded: Deferred.makeUnsafe<boolean>(), upstream: Traversal.from([task.project.name], (name) => (projectGraph.dependencies[name] ?? []).map(Struct.get('target')), true) }));
+        const outDirs = new Map(running.map(({ project, options }) => [project.name, options.outDir]));
         const pending = new Map(running.map(({ id, succeeded }) => [id, succeeded]));
         const slots = Semaphore.makeUnsafe(parallel);
         const groups = Map.groupBy(running, ({ options }) => Formatter.formatJson(Struct.pick(options, ['compiler', 'solution'])));
@@ -42,18 +41,12 @@ const buildExecutor = executor.batch(
                         const { api, library, loadFileSystem, parsedConfigs } = yield* openSolution(root, compiler, solution);
                         const fileSystem = yield* loadFileSystem;
                         const programAt = Record.fromIterableBy(parsedConfigs, Struct.get('path'));
-                        const reachablePaths = Record.map(programAt, (_, path) => new Set(Traversal.from([path], (from) => programAt[from]?.references ?? [])));
+                        const requiredProjects = new Set(tasks.flatMap(({ project, upstream }) => [project.name, ...upstream]));
                         const typescriptProjects = Record.filter(projectGraph.nodes, ({ data }) => data.metadata?.technologies?.includes('typescript') === true);
                         const roots = createProjectRootMappings(typescriptProjects);
-                        const requiredProjects = new Set(
-                            Traversal.from(
-                                tasks.map(({ project }) => project.name),
-                                dependenciesOf,
-                            ),
-                        );
                         const runtimes = parsedConfigs.map(({ path, files, options, references }) => ({
                             path,
-                            depth: reachablePaths[path]?.size ?? 0,
+                            reachable: new Set(Traversal.from([path], (from) => programAt[from]?.references ?? [])),
                             references: new Set<string>(references),
                             byOwner: Map.groupBy(files, (file) => findProjectForPath(normalizePath(relative(root, file)), roots) ?? ''),
                             compilerOptions: { ...Struct.omit(options, ['declarationDir', 'outDir', 'plugins']), Effect: undefined, checkers: 1, disableSourceOfProjectReferenceRedirect: true, rootDir: root },
@@ -62,7 +55,7 @@ const buildExecutor = executor.batch(
                             Record.filter(typescriptProjects, (_, name) => requiredProjects.has(name)),
                             ({ data }, name) => ({
                                 home: resolve(root, data.root),
-                                outDir: optionsByProject.get(name)?.outDir ?? Option.getOrUndefined(Array.findFirst(Record.values(data.targets ?? {}), (target) => (target.executor === executorName ? decodeEmit(target.options) : Option.none())))?.outDir,
+                                outDir: outDirs.get(name) ?? Option.getOrUndefined(Array.findFirst(Record.values(data.targets ?? {}), (target) => (target.executor === executorName ? decodeEmit(target.options) : Option.none())))?.outDir,
                                 programs: runtimes.flatMap(({ byOwner, ...runtime }) =>
                                     Array.fromNullishOr(byOwner.get(name)).map((files) => {
                                         const [ambient, sources] = Array.partition(files, declarations);
@@ -80,13 +73,13 @@ const buildExecutor = executor.batch(
                             ask('the packages of the workspace', () => api.createSnapshot({ fileSystem: fileSystem.createFileSystemLayer(configs), createPrograms: runtimes.flatMap(({ path, compilerOptions }) => (activeRuntimes.has(path) ? [{ rootFiles: [], compilerOptions }] : [])) })),
                         );
 
-                        const plans = tasks.map((task) => {
+                        const plans = tasks.map(({ upstream, ...task }) => {
                             const { project } = task;
                             const codegen = resolve(root, project.data.root, CodegenModule.file);
-                            const own = Array.sortWith(packages[project.name]?.programs ?? [], Struct.get('depth'), Order.Number);
-                            const dependencies = Traversal.from([project.name], dependenciesOf, true).flatMap((name) => packages[name]?.programs ?? []);
-                            const [, compiled] = Array.mapAccum(own, new Set<string>(), (earlier, { path, files, sources, sourceSet, references, compilerOptions }) => {
-                                const ambient = dependencies.flatMap((other) => (other.path === path ? other.ambient : []));
+                            const own = Array.sortWith(packages[project.name]?.programs ?? [], (program) => program.reachable.size, Order.Number);
+                            const linked = upstream.flatMap((name) => packages[name]?.programs ?? []);
+                            const [, compiled] = Array.mapAccum(own, new Set<string>(), (earlier, { path, files, sources, sourceSet, references, reachable, compilerOptions }) => {
+                                const ambient = linked.flatMap((other) => (other.path === path ? other.ambient : []));
                                 const referencedRuntimes = own.filter((other) => references.has(other.path) && sourceSet.isDisjointFrom(other.sourceSet));
                                 return [
                                     earlier.union(sourceSet),
@@ -94,11 +87,7 @@ const buildExecutor = executor.batch(
                                         path,
                                         files,
                                         emitted: sources.filter((file) => file !== codegen && !earlier.has(file)),
-                                        programOptions: {
-                                            rootFiles: [...files, ...ambient],
-                                            compilerOptions,
-                                            options: { projectReferences: [...referencedRuntimes, ...dependencies.filter((other) => reachablePaths[path]?.has(other.path) === true)].flatMap(({ config }) => (declaredConfigs.has(config) ? [{ path: config }] : [])) },
-                                        },
+                                        programOptions: { rootFiles: [...files, ...ambient], compilerOptions, options: { projectReferences: [...referencedRuntimes, ...linked.filter((other) => reachable.has(other.path))].flatMap(({ config }) => (declaredConfigs.has(config) ? [{ path: config }] : [])) } },
                                     },
                                 ];
                             });
@@ -129,7 +118,8 @@ const buildExecutor = executor.batch(
                                 }),
                             );
                             const terminalOutput = library.formatDiagnostics(library.sortAndDeduplicateDiagnostics(results.diagnostics), api);
-                            yield* terminalOutput === ''
+                            const success = terminalOutput === '';
+                            yield* success
                                 ? Effect.gen(function* () {
                                       const stagingFolder = yield* fs.makeTempDirectoryScoped();
                                       const outputs = [...results.emittedFiles].map(([file, text]) => [join(stagingFolder, relative(folder, file)), text] as const);
@@ -138,30 +128,22 @@ const buildExecutor = executor.batch(
                                       yield* install([[stagingFolder, folder]]);
                                   })
                                 : Effect.void;
-                            return { success: terminalOutput === '', terminalOutput };
+                            return { success, terminalOutput };
                         }, Effect.scoped);
 
                         return Stream.fromIterable(plans).pipe(
                             Stream.mapEffect(
                                 Effect.fnUntraced(function* (plan) {
                                     const { id, succeeded } = plan;
-                                    const outcomes = yield* Effect.forEach(
-                                        (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(pending.get(dependency.id))),
-                                        (deferred) => Deferred.await(deferred),
-                                        { concurrency: 'unbounded' },
+                                    const prerequisites = Array.flatMapNullishOr(taskGraph?.dependencies[id] ?? [], (dependency) => pending.get(dependency.id));
+                                    const ready = Effect.findFirst(prerequisites, (dependency) => Effect.map(Deferred.await(dependency), Boolean.not)).pipe(Effect.map(Option.isNone));
+                                    const result = yield* Effect.all([Clock.currentTimeMillis, compileProject(plan), Clock.currentTimeMillis]).pipe(
+                                        slots.withPermit,
+                                        Effect.map(([startTime, outcome, endTime]) => ({ ...outcome, startTime, endTime })),
+                                        Effect.when(ready),
                                     );
-                                    const run = Effect.gen(function* () {
-                                        const startTime = yield* Clock.currentTimeMillis;
-                                        const outcome = yield* compileProject(plan);
-                                        const endTime = yield* Clock.currentTimeMillis;
-                                        return [{ task: id, result: { ...outcome, startTime, endTime } } satisfies BatchExecutorTaskResult];
-                                    });
-                                    const results = outcomes.every(Function.identity) ? yield* slots.withPermit(run) : [];
-                                    yield* Deferred.succeed(
-                                        succeeded,
-                                        results.some(({ result }) => result.success),
-                                    );
-                                    return results;
+                                    yield* Deferred.succeed(succeeded, Option.exists(result, Struct.get('success')));
+                                    return Option.toArray(result).map((outcome) => ({ task: id, result: outcome }));
                                 }),
                                 { concurrency: 'unbounded', unordered: true },
                             ),

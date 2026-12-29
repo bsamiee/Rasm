@@ -3,8 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import conformance from '@modelcontextprotocol/conformance/package.json' with { type: 'json' };
-import { Cause, Duration, Effect, FileSystem, Path, Schema, Stream } from 'effect';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { runProcess } from '@rasm/process/run';
+import { Duration, Effect, FileSystem, Function, Path, Schema, Struct } from 'effect';
+import { ChildProcessSpawner } from 'effect/process';
 import { SampleServer } from '#/sample-server';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -43,21 +44,14 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('official confo
     methods.effect.each(SCENARIOS)(
         '%s: every check of the scenario runs and passes',
         Effect.fnUntraced(function* (scenario) {
-            const [fs, path, spawner, { origin }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, SampleServer.listen]);
+            const [fs, path, { origin }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, SampleServer.listen]);
             const results = yield* fs.makeTempDirectoryScoped({ prefix: 'mcp-conformance-' });
-            const run = yield* spawner.spawn(ChildProcess.make(execPath, [CONFORMANCE, 'server', '--url', origin, '--scenario', scenario, '--output-dir', results], { cwd: results }));
-            const [output, code] = yield* Effect.all([run.all.pipe(Stream.decodeText, Stream.mkString), run.exitCode], { concurrency: 'unbounded' }).pipe(
-                Effect.timeoutOrElse({ duration: RUN, orElse: () => Effect.fail(new Cause.UnknownError(scenario, `conformance ${scenario} exited with no code after ${Duration.format(RUN)}`)) }),
-            );
+            const { status, stdout, stderr } = yield* runProcess([execPath, CONFORMANCE, 'server', '--url', origin, '--scenario', scenario, '--output-dir', results], { cwd: results, timeout: RUN, accepts: Function.constTrue });
+            const output = `${stdout}${stderr}`;
             const files = yield* fs.glob('**/checks.json', { root: results });
-            const checks = yield* Effect.forEach(files, (file) => Effect.flatMap(fs.readFileString(path.join(results, file)), decodeChecks));
-            const outcomes = checks.flat();
-            assert.include(
-                outcomes.map(({ status }) => status),
-                'SUCCESS',
-                output,
-            );
-            assert.deepStrictEqual({ code, failed: outcomes.filter(({ status }) => status === 'FAILURE' || status === 'WARNING') }, { code: 0, failed: [] }, output);
+            const outcomes = (yield* Effect.forEach(files, (file) => Effect.flatMap(fs.readFileString(path.join(results, file)), decodeChecks))).flat();
+            assert.include(outcomes.map(Struct.get('status')), 'SUCCESS', output);
+            assert.deepStrictEqual({ status, failed: outcomes.filter((check) => check.status === 'FAILURE' || check.status === 'WARNING') }, { status: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }, failed: [] }, output);
         }, Effect.scoped),
         RUN.pipe(Duration.sum(Duration.seconds(30)), Duration.toMillis),
     );

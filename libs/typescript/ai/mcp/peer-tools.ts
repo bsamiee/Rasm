@@ -1,5 +1,5 @@
 import { SearchError } from '@rasm/search/errors';
-import { Array, Context, Effect, Option, Record, Ref, Schema, Struct } from 'effect';
+import { Context, Effect, Record, Ref, Schema } from 'effect';
 import { McpSchema, McpServer, type Toolkit } from 'effect/ai';
 import { RpcGroup } from 'effect/rpc';
 import { Annotations } from '#/annotations';
@@ -18,15 +18,13 @@ class PeerTools extends RpcGroup.make(McpSchema.ListTools, McpSchema.CallTool.se
                 return {
                     'tools/list': () => Effect.succeed(McpSchema.ListToolsResult.make({ tools: Record.collect(rows, (_, { tool, annotations }) => McpSchema.Tool.make({ ...tool, _meta: { ...Annotations.meta(annotations), ...tool._meta } })) })),
                     'tools/call': Effect.fnUntraced(function* ({ name, arguments: args, context, _meta }) {
-                        const registration = yield* Option.match(Record.get(rows, name), { onNone: () => McpSchema.InvalidParams.make({ message: SearchError.from({ _tag: 'Missing' }, 'tool', { query: name, candidates: Record.keys(rows) })().message }), onSome: Effect.succeed });
-                        const blocks = yield* Ref.make(Array.empty<McpSchema.ContentBlock>());
-                        const outcome = yield* registration.handle(args).pipe(
+                        const registration = yield* Effect.fromOption(Record.get(rows, name), () => McpSchema.InvalidParams.make({ message: SearchError.from({ _tag: 'Missing' }, 'tool', { query: name, candidates: Record.keys(rows) })().message }));
+                        return yield* registration.handle(args).pipe(
                             Effect.updateContext((request: Context.Context<McpSchema.McpRequestContext>) => Context.merge(registration.services ?? Context.empty(), request)),
                             Effect.provideService(McpSchema.McpRequestContext, McpSchema.McpRequestContext.of({ ...context, requestMetadata: _meta })),
-                            Effect.provideService(ToolCall, { ...ToolCall.defaultValue(), addContent: (block) => Ref.update(blocks, Array.append(block)) }),
+                            ToolCall.withContent(),
                             Effect.filterOrFail(isCallToolResult, () => McpSchema.InternalError.make({ message: `${name}: client input unsupported over peer RPC` })),
                         );
-                        return McpSchema.CallToolResult.make(Struct.evolve(outcome, { content: Array.appendAll(yield* Ref.get(blocks)) }));
                     }),
                 };
             }),

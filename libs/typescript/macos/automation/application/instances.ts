@@ -4,6 +4,7 @@ import { Instance } from '#/application/instance';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Instances extends Data.Class<{ readonly entries: readonly Instance[] }> {
+    static readonly empty = new Instances({ entries: [] });
     static readonly #byInstance = Function.memoize(({ entries }: Instances) => Record.fromIterableBy(entries, Struct.get('instance')));
     static readonly #running = Function.memoize(({ entries }: Instances) => entries.filter(Instance.isRunning));
     static readonly #byIdentifier = Function.memoize((instances: Instances) => Map.groupBy(instances.running, Struct.get('identifier')));

@@ -17,7 +17,7 @@ type Reader = Pick<Parameters<typeof Expansion.of>[1], 'scope' | 'split'>;
 const expandBraces = (word: Word, reader: Reader, braced: Option.Option<Word>): Alternatives => {
     const { dialect } = reader.scope;
     const isPlain = Option.isNone(braced) && !dialect.options.braceccl && dialect.quotesExpandingBraces(word.parts).length === 0;
-    return isPlain ? Option.some([word.parts]) : alternate(Option.getOrElse(braced, () => word).parts, reader, false, (parts): readonly WordPart[] => parts);
+    return isPlain ? Option.some([word.parts]) : alternate(Option.getOrElse(braced, () => word).parts, reader);
 };
 
 const count = (bounds: readonly string[], { dialect, limits }: Reader['scope']): Option.Option<readonly string[]> => {
@@ -54,37 +54,58 @@ const multiply =
     ({ scope }: Reader) =>
     <A>(lists: readonly (readonly A[])[]): Option.Option<readonly (readonly A[])[]> =>
         lists.reduce((size, { length }) => size * length, 1) <= scope.limits.maxBraceWords ? Option.some(lists.reduce<readonly (readonly A[])[]>((heads, tails) => Array.cartesianWith(heads, tails, (head, tail): readonly A[] => Array.append(head, tail)), [[]])) : Option.none();
-const alternate = <A = readonly WordPart[]>(parts: readonly WordPart[], reader: Reader, isQuoted: boolean, make: (parts: WordPart[]) => A): Option.Option<readonly A[]> =>
+const alternate = (parts: readonly WordPart[], reader: Reader, expand = choose): Option.Option<readonly WordPart[][]> =>
     Option.map(
-        Option.flatMap(Option.all(parts.values().map((part) => (isQuoted ? unfold : choose)(part, reader))), multiply(reader)),
-        Array.map((selection) => make(selection.flat())),
+        Option.flatMap(Option.all(parts.values().map((part) => expand(part, reader))), multiply(reader)),
+        Array.map((selection) => selection.flat()),
     );
-const choose = (part: WordPart, reader: Reader): Alternatives =>
-    Match.value(part).pipe(
-        Match.withReturnType<Alternatives>(),
-        Match.when({ type: 'BraceExp' }, (brace) => (brace.sequence ? sequence(brace, reader) : Option.map(Option.all(brace.elems.values().map(({ parts }) => alternate(parts, reader, false, (selection): readonly WordPart[] => selection))), Array.flatten))),
-        Match.when({ type: 'Lit', value: (value: string) => reader.scope.dialect.options.braceccl && /\{[^,\{\}]+\}/v.test(value) }, () => Option.none()),
-        Match.when({ type: 'DblQuoted' }, (quoted) => {
-            const split = reader.scope.dialect.quotesExpandingBraces([quoted]).filter((quote) => Option.isSome(reader.split(quote.quoted)));
-            const isOpaque = split.some((quote) => quote.parent === 'CmdSubst' || quote.quoted.parts.some((inner) => inner.type === 'Lit' && inner.value.includes("'")));
-            return isOpaque ? Option.none() : Array.match(split, { onEmpty: () => Option.some([[quoted]]), onNonEmpty: () => alternate(quoted.parts, reader, true, (parts): readonly WordPart[] => [{ ...quoted, parts }]) });
+const choose: (part: WordPart, reader: Reader) => Alternatives = Match.fn((part: WordPart, _reader: Reader) => part).pipe(
+    Match.withReturnType<Alternatives>(),
+    Match.when({ type: 'BraceExp' }, (brace, _, reader) => (brace.sequence ? sequence(brace, reader) : Option.map(Option.all(brace.elems.values().map(({ parts }) => alternate(parts, reader))), Array.flatten))),
+    Match.when({ type: 'DblQuoted' }, (quoted, _, reader) => {
+        const split = reader.scope.dialect.quotesExpandingBraces([quoted]).filter((quote) => Option.isSome(reader.split(quote.quoted)));
+        const isOpaque = split.some((quote) => quote.parent === 'CmdSubst' || quote.quoted.parts.some((inner) => inner.type === 'Lit' && inner.value.includes("'")));
+        return isOpaque
+            ? Option.none()
+            : Array.match(split, {
+                  onEmpty: () => Option.some([[quoted]]),
+                  onNonEmpty: () =>
+                      Option.map(
+                          alternate(quoted.parts, reader, unfold),
+                          Array.map((parts) => [{ ...quoted, parts }]),
+                      ),
+              });
+    }),
+    Match.orElse((plain, _, reader) => (plain.type === 'Lit' && reader.scope.dialect.options.braceccl && /\{[^,\{\}]+\}/v.test(plain.value) ? Option.none() : Option.some([[plain]]))),
+);
+const unfold: typeof choose = Match.fn((part: WordPart, _reader: Reader) => part).pipe(
+    Match.withReturnType<Alternatives>(),
+    Match.when({ type: 'DblQuoted' }, (quoted, _, reader) =>
+        Option.match(reader.split(quoted), {
+            onNone: () => Option.some([[quoted]]),
+            onSome: (braced) =>
+                Option.map(
+                    alternate(braced.parts, reader),
+                    Array.map((parts) => [{ ...quoted, parts }]),
+                ),
         }),
-        Match.orElse((plain) => Option.some([[plain]])),
-    );
-const unfold = (part: WordPart, reader: Reader): Alternatives =>
-    Match.value(part).pipe(
-        Match.withReturnType<Alternatives>(),
-        Match.when({ type: 'DblQuoted' }, (quoted) => Option.match(reader.split(quoted), { onNone: () => Option.some([[quoted]]), onSome: (braced) => alternate(braced.parts, reader, false, (parts): readonly WordPart[] => [{ ...quoted, parts }]) })),
-        Match.when({ type: 'ParamExp' }, (exp) => {
-            const alternatives = (word: Word | null = null): Option.Option<readonly (Word | null)[]> => (word === null ? Option.some([null]) : alternate(word.parts, reader, true, (parts): Word => ({ ...word, parts })));
-            const words = Option.flatMap(Option.all([alternatives(exp.exp?.word), alternatives(exp.repl?.orig), alternatives(exp.repl?.with)]), multiply(reader));
-            return Option.map(
-                words,
-                Array.map(([word = null, orig = null, replaced = null]) => [{ ...exp, exp: exp.exp && { ...exp.exp, word }, repl: exp.repl && { ...exp.repl, orig, with: replaced } }]),
-            );
-        }),
-        Match.orElse((plain) => Option.some([[plain]])),
-    );
+    ),
+    Match.when({ type: 'ParamExp' }, (exp, _, reader) => {
+        const alternatives = (word: Word | null = null): Option.Option<readonly (Word | null)[]> =>
+            word === null
+                ? Option.some([null])
+                : Option.map(
+                      alternate(word.parts, reader, unfold),
+                      Array.map((parts) => ({ ...word, parts })),
+                  );
+        const words = Option.flatMap(Option.all([alternatives(exp.exp?.word), alternatives(exp.repl?.orig), alternatives(exp.repl?.with)]), multiply(reader));
+        return Option.map(
+            words,
+            Array.map(([word = null, orig = null, replaced = null]) => [{ ...exp, exp: exp.exp && { ...exp.exp, word }, repl: exp.repl && { ...exp.repl, orig, with: replaced } }]),
+        );
+    }),
+    Match.orElse((plain) => Option.some([[plain]])),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -13,14 +13,18 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
         const { dispatch_source_memorypressure_flags_t, OSThermalPressureLevel, IOSystemLoadAdvisoryLevel, IOPSLowBatteryWarningLevel } = sdk.enumerations;
         const module: string = DarwinHost.key;
         const call = Ffi.describeCall(module);
-        const sysctl = (name: string) =>
-            Effect.suspend(() => {
+        const sysctl = (name: string) => {
+            const called = call('memory', functions.sysctlbyname, name);
+            const read = Effect.suspend(() => {
                 const value = new Int32Array(1);
-                return checkErrno(call('memory', functions.sysctlbyname, name), () => functions.sysctlbyname(name, value, BigUint64Array.of(BigInt(value.byteLength)), null, 0n)).pipe(Effect.map(() => value[0] ?? 0));
+                return checkErrno(called, () => functions.sysctlbyname(name, value, BigUint64Array.of(BigInt(value.byteLength)), null, 0n)).pipe(Effect.map(() => value[0] ?? 0));
             });
+            return { read, called };
+        };
+        const pressure = sysctl('kern.memorystatus_vm_pressure_level');
         const thermalRegistration = yield* notifications.register(notify.kOSThermalNotificationPressureLevelName).pipe(Scope.provide(yield* Effect.scope), Effect.cached);
         const readers = {
-            memory: Effect.all({ pressure: sysctl('kern.memorystatus_vm_pressure_level').pipe(Effect.flatMap((level) => Ffi.decodeEnum(dispatch_source_memorypressure_flags_t, level, call('memory', functions.sysctlbyname, 'kern.memorystatus_vm_pressure_level')))), freePercentage: sysctl('kern.memorystatus_level') }),
+            memory: Effect.all({ pressure: pressure.read.pipe(Effect.flatMap((level) => Ffi.decodeEnum(dispatch_source_memorypressure_flags_t, level, pressure.called))), freePercentage: sysctl('kern.memorystatus_level').read }),
             thermal: thermalRegistration.pipe(
                 Effect.flatMap(({ state }) => state),
                 Effect.flatMap((level) => Ffi.decodeEnum(OSThermalPressureLevel, Number(level), call('thermal', functions.notify_get_state, notify.kOSThermalNotificationPressureLevelName))),
@@ -63,26 +67,16 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
         const report = ({ lowPowerMode, ...levels }: Effect.Success<typeof snapshot>) => {
             const { memory, thermal, loadAdvisory } = levels;
             const failures = Record.map(Record.getFailures<string, unknown, PlatformError.PlatformError>(levels), (error) => error.message);
-            return {
-                lowPowerMode,
-                ...(Result.isSuccess(memory) && { memory: memory.success }),
-                ...(Result.isSuccess(thermal) && { thermal: thermal.success }),
-                ...(Result.isSuccess(loadAdvisory) && { loadAdvisory: loadAdvisory.success }),
-                ...(!Record.isEmptyRecord(failures) && { failures }),
-            };
+            return { lowPowerMode, ...(Result.isSuccess(memory) && { memory: memory.success }), ...(Result.isSuccess(thermal) && { thermal: thermal.success }), ...(Result.isSuccess(loadAdvisory) && { loadAdvisory: loadAdvisory.success }), ...(!Record.isEmptyRecord(failures) && { failures }) };
         };
         const withPower = ({ power, ...levels }: Effect.Success<typeof full>) => ({ ...report(levels), power });
-        const watchState = <A extends Effect.Success<typeof snapshot>, E>(method: string, names: readonly string[], read: Effect.Effect<A, E>) =>
+        const system = { [notify.kIOSystemLoadAdvisoryNotifyName]: Effect.bindTo(signals.loadAdvisory, 'loadAdvisory'), [notify.kOSThermalNotificationPressureLevelName]: Effect.bindTo(signals.thermal, 'thermal') };
+        const watchState = <A extends Effect.Success<typeof snapshot>, E>(method: string, read: Effect.Effect<A, E>, names: readonly string[] = Record.keys(system)) =>
             Stream.unwrap(
                 Effect.gen(function* () {
                     const relay = `${module}/${SecureRandom.uuidV7Unsafe()}`;
                     const memory = `${relay}/memory`;
-                    const updates: Record.ReadonlyRecord<string, Effect.Effect<Partial<Effect.Success<typeof full>>>> = {
-                        [memory]: Effect.bindTo(signals.memory, 'memory'),
-                        [relay]: Effect.bindTo(signals.lowPowerMode, 'lowPowerMode'),
-                        [notify.kIOSystemLoadAdvisoryNotifyName]: Effect.bindTo(signals.loadAdvisory, 'loadAdvisory'),
-                        [notify.kOSThermalNotificationPressureLevelName]: Effect.bindTo(signals.thermal, 'thermal'),
-                    };
+                    const updates: Record.ReadonlyRecord<string, Effect.Effect<Partial<Effect.Success<typeof full>>>> = { [memory]: Effect.bindTo(signals.memory, 'memory'), [relay]: Effect.bindTo(signals.lowPowerMode, 'lowPowerMode'), ...system };
                     const posted = yield* notifications.watch([memory, relay, ...names]);
                     yield* Effect.acquireRelease(Effect.sync(() => functions.darwin_low_power_mode_observe(relay)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(method, functions.darwin_low_power_mode_observe, relay) }))), (observer) =>
                         Effect.sync(() => functions.darwin_low_power_mode_stop(observer)),
@@ -90,16 +84,15 @@ class DarwinHost extends Context.Service<DarwinHost>()('@rasm/darwin/host/Darwin
                     yield* notifications.relay(memory, { _tag: 'MemoryPressure', levels: Struct.keys(dispatch_source_memorypressure_flags_t) });
                     const initial = yield* read;
                     const power = Effect.bindTo(readers.power, 'power');
-                    return posted.pipe(Stream.scanEffect(() => initial, (current, name) => Effect.map(updates[name] ?? power, (patch) => ({ ...current, ...patch }))));
+                    return posted.pipe(
+                        Stream.scanEffect(
+                            () => initial,
+                            (current, name) => Effect.map(updates[name] ?? power, (patch) => ({ ...current, ...patch })),
+                        ),
+                    );
                 }),
             );
-        return {
-            ...readers,
-            pressure: Effect.map(snapshot, report),
-            state: Effect.map(full, withPower),
-            pressureChanges: watchState('pressureChanges', [notify.kIOSystemLoadAdvisoryNotifyName, notify.kOSThermalNotificationPressureLevelName], snapshot).pipe(Stream.map(report), Stream.changes),
-            changes: watchState('changes', Record.values(notify), full).pipe(Stream.map(withPower), Stream.changes),
-        };
+        return { ...readers, pressure: Effect.map(snapshot, report), state: Effect.map(full, withPower), pressureChanges: watchState('pressureChanges', snapshot).pipe(Stream.map(report), Stream.changes), changes: watchState('changes', full, Record.values(notify)).pipe(Stream.map(withPower), Stream.changes) };
     }),
 }) {
     static readonly layerNoDeps = Layer.effect(this, this.make);

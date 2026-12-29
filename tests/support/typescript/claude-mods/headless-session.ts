@@ -1,5 +1,5 @@
 import process from 'node:process';
-import { type Cause, Context, Effect, Fiber, FileSystem, Path, Pull, Queue, Schema, Semaphore, Stream } from 'effect';
+import { type Cause, Context, Effect, Fiber, FileSystem, Formatter, Path, Pull, Queue, Schema, Semaphore, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,17 +16,14 @@ class HeadlessSession extends Context.Service<HeadlessSession>()('@rasm/testing-
             extendEnv: false,
             forceKillAfter: '5 seconds',
             stdin: Stream.fromQueue(prompts).pipe(
-                Stream.map((content) => `${encodePrompt({ type: 'user', message: { role: 'user', content } })}\n`),
+                Stream.map((content) => `${Formatter.formatJson({ type: 'user', message: { role: 'user', content } })}\n`),
                 Stream.encodeText,
             ),
         });
         const diagnostics = yield* child.stderr.pipe(Stream.decodeText, Stream.mkString, Effect.forkScoped);
         const replies = yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.filterMap(decodeReply), Stream.toQueue({ capacity: 'unbounded' }));
-        const end = Queue.end(prompts);
-        const ended = end.pipe(
-            Effect.andThen(Effect.all([child.exitStatus, Fiber.join(diagnostics)])),
-            Effect.flatMap(([status, message]) => Effect.die(new Error(`claude ${status._tag} ${'code' in status ? status.code : status.signal}\n${message}`.trimEnd()))),
-        );
+        const end = Effect.andThen(Queue.end(prompts), child.exitStatus);
+        const ended = Effect.all([end, Fiber.join(diagnostics)]).pipe(Effect.flatMap(([status, message]) => Effect.die(new Error(`claude ${status._tag} ${'code' in status ? status.code : status.signal}\n${message}`.trimEnd()))));
         const reply = Queue.take(replies).pipe(
             Effect.flatMap(({ subtype, is_error, result, errors = [] }) => (is_error || result === undefined ? Effect.die(new Error([subtype, ...errors, result].join('\n').trimEnd())) : Effect.succeed(result))),
             Pull.catchDone(() => ended),
@@ -47,7 +44,6 @@ class HeadlessSession extends Context.Service<HeadlessSession>()('@rasm/testing-
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodePrompt = Schema.encodeSync(Schema.fromJsonString(Schema.Struct({ type: Schema.tag('user'), message: Schema.Struct({ role: Schema.tag('user'), content: Schema.String }) })));
 const decodeReply = Schema.decodeResult(Schema.fromJsonString(Schema.Struct({ type: Schema.Literal('result'), subtype: Schema.String, is_error: Schema.Boolean, result: Schema.optionalKey(Schema.String), errors: Schema.optionalKey(Schema.Array(Schema.String)) })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -15,66 +15,60 @@ const retryInterval = Duration.millis(50);
 
 const Announcement = Schema.Struct({ text: Schema.String, urgent: Schema.optionalKey(Schema.Boolean), delay: Schema.optionalKey(Schema.Duration) });
 
-const Entry = Schema.Struct({ id: Schema.Int, text: Schema.String, urgent: Schema.Boolean });
+const Entry = Schema.Struct({ id: Schema.Int, text: Announcement.fields.text, urgent: Schema.Boolean });
 
-const Message = UiSchema.TaggedEnum({ Announced: { announcement: Announcement }, DelayElapsed: { id: Schema.Int }, Expired: { id: Schema.Int } });
+const Message = UiSchema.TaggedEnum({ Announced: { announcement: Announcement }, Expired: { id: Entry.fields.id } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decode = Schema.decodeUnknownOption(Schema.toType(Announcement));
 
-const untilVisible = Stream.suspend(() =>
-    Stream.concat(
-        Stream.succeed(document.visibilityState),
-        Stream.map(Stream.fromEventListener(document, 'visibilitychange'), () => document.visibilityState),
-    ),
-).pipe(
-    Stream.filter((visibility) => visibility === 'visible'),
-    Stream.runHead,
+const untilVisible = Effect.suspend(() =>
+    document.visibilityState === 'visible'
+        ? Effect.void
+        : Stream.fromEventListener(document, 'visibilitychange').pipe(
+              Stream.filter(() => document.visibilityState === 'visible'),
+              Stream.runHead,
+              Effect.asVoid,
+          ),
 );
 
 const Announce = Command.make('Announcer.Announce', { args: Announcement.fields }, (detail) =>
     Effect.sync(() => !globalThis.dispatchEvent(new CustomEvent(eventType, { detail, cancelable: true }))).pipe(Effect.repeat({ until: (isReceived) => isReceived, schedule: Schedule.spaced(retryInterval), times: Duration.toMillis(lifetime) / Duration.toMillis(retryInterval) }), Effect.as(Component.noop)),
 );
 
-const Wait = Command.make('Announcer.Wait', { args: { duration: Schema.Duration, message: Message } }, ({ duration, message }) => Effect.as(Effect.sleep(duration), message));
+const Delay = Command.make('Announcer.Delay', { args: { ...Announcement.fields, delay: Schema.Duration }, mode: 'switch' }, ({ delay, ...announcement }) => Effect.as(Effect.sleep(delay), Message.Announced({ announcement })));
+
+const Expire = Command.make('Announcer.Expire', { args: { id: Entry.fields.id } }, (entry) => Effect.as(Effect.sleep(lifetime), Message.Expired(entry)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Announcer = Object.assign(
-    Html.component({ name: 'Announcer', model: Schema.Struct({ nextId: Schema.Int, pending: Schema.Option(Entry), entries: Schema.Array(Entry) }), message: Message }).make({
-        init: () => ({ nextId: 0, pending: Option.none(), entries: [] }),
+    Html.component({ name: 'Announcer', model: Schema.Struct({ nextId: Schema.Int, entries: Schema.Array(Entry) }), message: Message }).make({
+        init: () => ({ nextId: 0, entries: [] }),
         subscriptions: () => [
             Subscription.make(
                 'Announcer.Announced',
                 Stream.callback<typeof Message.Type>((queue) =>
-                    Effect.acquireRelease(
-                        Effect.sync(() => {
-                            const controller = new AbortController();
-                            const onAnnounce = (event: Event) => {
+                    Effect.map(Effect.abortSignal, (signal) => {
+                        globalThis.addEventListener(
+                            eventType,
+                            (event) => {
                                 event.preventDefault();
                                 const announcement = event instanceof CustomEvent ? decode(event.detail) : Option.none();
                                 Option.map(announcement, (detail) => Queue.offerUnsafe(queue, Message.Announced({ announcement: detail })));
-                            };
-                            globalThis.addEventListener(eventType, onAnnounce, { signal: controller.signal });
-                            return controller;
-                        }),
-                        (controller) => Effect.sync(() => controller.abort()),
-                    ),
+                            },
+                            { signal },
+                        );
+                    }),
                 ).pipe(Stream.mapEffect((message) => Effect.as(untilVisible, message))),
             ),
         ],
         update: {
             Announced: ($, { announcement: { text, urgent = false, delay } }) => {
                 const entry = { id: $.model.nextId, text, urgent };
-                const next = $.evolve({ nextId: entry.id + 1 });
-                return delay === undefined ? next.evolve({ entries: Array.append(entry) }).run(Wait.make({ duration: lifetime, message: Message.Expired({ id: entry.id }) })) : next.evolve({ pending: Option.some(entry) }).run(Wait.make({ duration: delay, message: Message.DelayElapsed({ id: entry.id }) }));
+                return delay === undefined ? $.evolve({ nextId: entry.id + 1, entries: Array.append(entry) }).run(Expire.make({ id: entry.id })) : $.run(Delay.make({ text, urgent, delay }));
             },
-            DelayElapsed: ($, { id }) =>
-                Option.match(
-                    Option.filter($.model.pending, (entry) => entry.id === id),
-                    { onNone: () => $.model, onSome: (entry) => $.evolve({ pending: Option.none(), entries: Array.append(entry) }).run(Wait.make({ duration: lifetime, message: Message.Expired({ id }) })) },
-                ),
             Expired: ($, { id }) => $.evolve({ entries: Array.filter((entry) => entry.id !== id) }),
         },
         view: (h, { entries }) =>

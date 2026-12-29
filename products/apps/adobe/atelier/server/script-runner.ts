@@ -13,7 +13,7 @@ import type { Peer } from '@rasm/rpc/transport/peer';
 import { SearchError } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Clock, Data, Duration, Effect, Equal, Formatter, Function, Match, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Clock, Data, Duration, Effect, Equal, Formatter, Match, Option, Record, Result, Schema, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { RpcClientError, type RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
@@ -22,7 +22,7 @@ import { products } from '#/products';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SCRIPTS = Record.filterMap(products, ({ script }: AdobeProduct) => Result.fromNullishOr(script, Function.constVoid));
+const SCRIPTS: Record.ReadonlyRecord<string, AdobeProduct['script']> = Record.map(products, ({ script }: AdobeProduct) => script);
 const UXP = new ScriptCompiler({ targets: UxpManifest.engine, async: true });
 const EXTENDSCRIPT = { compiler: new ExtendScript(), language: 'JSLg' };
 const DIRECT = '----';
@@ -36,22 +36,21 @@ const Route = Data.taggedEnum<Route>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isAutomationError = Schema.is(AutomationError);
+const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
+const canWaitForPlugin = AutomationError.hasReason('reported', 'unanswered', 'unresponsive', 'circuitOpen');
 const encodeEvidence = Schema.encodeEffect(Schema.toCodecJson(AutomationTools.tools.execute_script.successSchema.mapFields(Struct.pick(['written', 'released']))));
 const scriptOf = (native: AdobeProduct['script'], { scriptCandidates }: typeof Installation.ScriptingDictionary.Type) => {
-    const suite = native?.suite;
-    const candidates = suite === undefined ? scriptCandidates : scriptCandidates.filter(({ code }) => code.startsWith(suite));
-    const compiler = native?.language === undefined ? (native?.compiler ?? EXTENDSCRIPT.compiler) : EXTENDSCRIPT.compiler;
-    const inLanguage = (language: string, engine: ScriptCompiler) =>
-        Array.findFirst(candidates, ({ code, parameters }) =>
-            Array.findFirst(parameters, (term) => term.code !== DIRECT && !term.list && term.enumerators.some((enumerator) => enumerator.code === language) && parameters.every((parameter) => parameter.optional === true || parameter.code === DIRECT || parameter === term)).pipe(
-                Option.map((term) => Route.Script({ command: code, compiler: engine, parameters: { [term.code]: { _tag: 'enumerator', name: language } } })),
-            ),
-        );
-    const preferred = native?.language === undefined ? Option.none() : inLanguage(native.language, native.compiler);
-    return preferred.pipe(
-        Option.orElse(() => inLanguage(EXTENDSCRIPT.language, compiler)),
-        Option.orElse(() => (native?.language === undefined ? Array.findFirst(candidates, ({ parameters }) => parameters.every(({ optional, code }) => optional === true || code === DIRECT)).pipe(Option.map(({ code }) => Route.Script({ command: code, compiler, parameters: {} }))) : Option.none())),
-    );
+    const { suite, language, compiler = EXTENDSCRIPT.compiler } = native ?? {};
+    const candidates = scriptCandidates.flatMap(({ code, parameters }) => {
+        const named = parameters.filter((term) => term.code !== DIRECT);
+        const required = named.filter((term) => term.optional !== true);
+        const direct = Array.isReadonlyArrayEmpty(required);
+        return required.length > 1 || (suite !== undefined && !code.startsWith(suite)) ? [] : [{ command: code, direct, choices: direct ? named : required }];
+    });
+    const inLanguage = (name: string, engine: ScriptCompiler) =>
+        Array.findFirst(candidates, ({ command, choices }) => Array.findFirst(choices, (term) => !term.list && term.enumerators.some((entry) => entry.code === name)).pipe(Option.map(({ code }) => Route.Script({ command, compiler: engine, parameters: { [code]: { _tag: 'enumerator', name } } }))));
+    return Option.orElse(inLanguage(language ?? EXTENDSCRIPT.language, compiler), () => (language === undefined ? Array.findFirst(candidates, Struct.get('direct')).pipe(Option.map(({ command }) => Route.Script({ command, compiler, parameters: {} }))) : inLanguage(EXTENDSCRIPT.language, EXTENDSCRIPT.compiler)));
 };
 
 const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Success<ReturnType<typeof makeLinkedPlugins<EvaluationPeer>>>, 'lookup' | 'awaitLinked' | 'owner'>) {
@@ -69,18 +68,17 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
         yield* Effect.annotateCurrentSpan({ application: application.identifier, instance, ...(within !== undefined && { within: Duration.toMillis(within) }) });
         const discover = Effect.fnUntraced(function* (canAwait: boolean) {
             const native = SCRIPTS[application.product] ?? SCRIPTS[application.identifier];
-            const read = Effect.gen(function* () {
-                const budget = yield* remaining;
-                const dictionary = yield* server.dictionary({ url: application.url, instance, prompting: !canAwait, ...(budget !== undefined && { within: budget }) });
+            const read = Effect.flatMap(remaining, (budget) => server.dictionary({ url: application.url, instance, prompting: !canAwait, ...(budget !== undefined && { within: budget }) }));
+            const choose = Effect.flatMap(read, (dictionary) => {
                 const script = scriptOf(native, dictionary);
-                return yield* canAwait ? Effect.succeed(Option.getOrElse(script, Route.Unlinked)) : Effect.fromOption(script, () => SearchError.from({ _tag: 'Missing' }, `linked plugin or script command in the dictionary of ${application.name}`, { candidates: dictionary.command.map(Struct.get('name')) })());
+                return canAwait ? Effect.succeed(Option.getOrElse(script, Route.Unlinked)) : Effect.fromOption(script, () => SearchError.from({ _tag: 'Missing' }, `linked plugin or script command in the dictionary of ${application.name}`, { candidates: dictionary.command.map(Struct.get('name')) })());
             });
             return yield* canAwait && native?.language === undefined
                 ? Effect.succeed(Route.Unlinked())
                 : Effect.catchIf(
-                      read,
-                      (error) => canAwait && AutomationError.hasReason('reported', 'unanswered', 'unresponsive', 'circuitOpen')(error),
-                      (error) => Effect.as(Effect.annotateCurrentSpan({ discovery: error.reason._tag === 'reported' ? error.reason.code : error.reason._tag }), Route.Unlinked()),
+                      choose,
+                      (error) => canAwait && canWaitForPlugin(error),
+                      ({ reason }) => Effect.as(Effect.annotateCurrentSpan({ discovery: reason._tag === 'reported' ? reason.code : reason._tag }), Route.Unlinked()),
                   );
         });
         const prepare = Effect.gen(function* () {
@@ -103,7 +101,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
                 return yield* timed(() => client.evaluate({ code: script.source.text, label: script.label }), unanswered).pipe(
                     Effect.tap(() => Effect.annotateCurrentSpan({ delivery: 'replied' })),
                     Effect.catchTag('ObjectModelError', (error) => script.locate(error)),
-                    Effect.catchIf(Schema.is(RpcClientError.RpcClientError), unanswered),
+                    Effect.catchIf(isRpcClientError, unanswered),
                 );
             }),
             Script: Effect.fnUntraced(function* ({ command, parameters }) {
@@ -124,7 +122,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
                     );
                 return { result, ...execution };
             }),
-        }).pipe(Effect.tapError((error) => (Schema.is(AutomationError)(error) ? Effect.annotateCurrentSpan({ delivery: error.reason._tag }) : Effect.void)));
+        }).pipe(Effect.tapError((error) => (isAutomationError(error) ? Effect.annotateCurrentSpan({ delivery: error.reason._tag }) : Effect.void)));
     });
 });
 

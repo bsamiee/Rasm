@@ -1,4 +1,4 @@
-import { Array, Data, Effect, FiberMap, Layer, Option, Predicate, Record, Schema, ScopedRef, Stream } from 'effect';
+import { Array, Data, Effect, FiberMap, Function, Layer, MutableRef, Option, Predicate, Record, Schema } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { type Subscription, UiAtom } from 'effect/ui';
 import { Keyboard } from '#/keyboard';
@@ -50,14 +50,14 @@ class TuiCommands<const Name extends string> extends Data.Class<{ readonly prefi
                     });
                     return true;
                 };
-                const register = Effect.acquireRelease(
-                    Effect.sync(() => keymap.register({ scope, commands: this.#commandsFor(registry.get(states), start) })),
-                    (detach) => Effect.sync(detach),
-                );
-                const registration = yield* ScopedRef.fromAcquire(register);
-                yield* AtomRegistry.toStream(registry, states).pipe(
-                    Stream.runForEach(() => ScopedRef.set(registration, register)),
-                    Effect.forkScoped({ startImmediately: true }),
+                const registration = MutableRef.make<() => void>(Function.constVoid);
+                const register = (current: Record.ReadonlyRecord<string, State>) => {
+                    MutableRef.getAndSet(registration, keymap.register({ scope, commands: this.#commandsFor(current, start) }))();
+                };
+                yield* Effect.addFinalizer(() => Effect.sync(() => MutableRef.get(registration)()));
+                yield* Effect.acquireRelease(
+                    Effect.sync(() => registry.subscribe(states, register, { immediate: true })),
+                    Effect.sync,
                 );
             }),
         );

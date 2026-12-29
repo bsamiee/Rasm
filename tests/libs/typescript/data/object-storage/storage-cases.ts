@@ -2,13 +2,14 @@ import { assert, type Vitest } from '@effect/vitest';
 import { ObjectInfo } from '@rasm/object-storage/object-info';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Arbitrary, Array, Bytes, ByteSize, Effect, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Bytes, ByteSize, Effect, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Digest, SecureRandom } from 'effect/crypto';
-import { Hex } from 'effect/encoding';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 const PART = ByteSize.toNumberUnsafe(ByteSize.mebibytes(5));
 const ABSENT = '"absent"';
 const original = { contentType: 'video/mp4', contentEncoding: 'gzip', contentLanguage: 'de', contentDisposition: 'inline', cacheControl: 'max-age=60', metadata: { title: 'first' } };
@@ -35,39 +36,37 @@ interface Provided<R> {
     readonly invalidKeys: readonly string[];
     readonly apart?: readonly string[];
     readonly runs?: number;
-    readonly observe: (prefix: string) => Effect.Effect<Record.ReadonlyRecord<string, { readonly body: Uint8Array; readonly etag?: string | undefined }>, never, ObjectStorage | R>;
+    readonly observe: (prefix: string) => Effect.Effect<readonly { readonly key: string; readonly body: Uint8Array; readonly etag?: string | undefined }[], never, ObjectStorage | R>;
     readonly upload?: (key: string, file: Blob, options: Omit<typeof Step.cases.Upload.Type, '_tag' | 'key'>) => Effect.Effect<boolean, never, ObjectStorage | R>;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const digestOf = (body: Uint8Array) => Digest.Digest.use((digester) => digester.digest(Digest.sha256, body)).pipe(Effect.map(Hex.encode), Effect.provide(Digest.layerWebCrypto));
+const digestOf = (body: Uint8Array) => Digest.Digest.use((digester) => digester.digestHex(Digest.sha256, body));
 
-const read = (key: string, options?: Parameters<ObjectStorage['Service']['get']>[1]) =>
-    ObjectStorage.use(({ get }) => get(key, options)).pipe(
-        Effect.flatMap(({ bytes }) => bytes),
-        Effect.map((body) => new TextDecoder().decode(body)),
-    );
+const read = Effect.fnUntraced(function* (...args: Parameters<ObjectStorage['Service']['get']>) {
+    const storage = yield* ObjectStorage;
+    const { bytes } = yield* storage.get(...args);
+    return decoder.decode(yield* bytes);
+});
 const list = (options: Parameters<ObjectStorage['Service']['list']>[0]) => ObjectStorage.use((storage) => storage.list(options).pipe(Stream.map(Struct.get('key')), Stream.runCollect));
 const listFolder = (options: Parameters<ObjectStorage['Service']['listFolder']>[0]) =>
     ObjectStorage.use((storage) => Stream.runCollect(storage.listFolder(options))).pipe(Effect.map((entries) => entries.map(ObjectStorage.Entry.match({ Folder: ({ prefix }) => ({ prefix }), Object: ({ info }) => ({ key: info.key }) }))));
-const serve = (key: string, init: RequestInit = {}) =>
-    ObjectStorage.use((storage) => storage.serve({ key, mime: 'text/plain' })).pipe(
-        Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request(`https://storage.test/${key}`, init))),
-        Effect.map((response) => HttpServerResponse.toWeb(response)),
-        Effect.flatMap((response) =>
-            Effect.map(
-                Effect.promise(() => response.text()),
-                (body) => ({ status: response.status, length: response.headers.get('content-length'), range: response.headers.get('content-range'), etag: response.headers.get('etag'), body }),
-            ),
-        ),
-    );
+const serve = Effect.fnUntraced(function* (key: string, init: RequestInit = {}) {
+    const storage = yield* ObjectStorage;
+    const request = HttpServerRequest.fromWeb(new Request(`https://storage.test/${key}`, init));
+    const response = HttpServerResponse.toWeb(yield* Effect.provideService(storage.serve({ key, mime: 'text/plain' }), HttpServerRequest.HttpServerRequest, request));
+    return { status: response.status, length: response.headers.get('content-length'), range: response.headers.get('content-range'), etag: response.headers.get('etag'), body: yield* Effect.promise(() => response.text()) };
+});
 
-const take = <R>({ prefix, keys, observe, upload, conditionalCopy = true }: Provided<R> & { readonly prefix: string; readonly keys: readonly string[] }) => {
-    const keyAt = (keyIndex: number) => keys[keyIndex % keys.length] ?? '';
-    const observedObjects = observe(prefix).pipe(Effect.flatMap((objects) => Effect.all(Record.map(objects, ({ body, etag }) => Effect.map(digestOf(body), (digest) => ({ digest, etag }))))));
+const take = <R>({ apart = [], observe, upload, conditionalCopy = true }: Provided<R>) => {
+    const prefix = `${SecureRandom.uuidV7Unsafe()}/`;
+    const keys = ['a', 'b/c', "b/d e+%2F!'()*.txt", ...apart].map((key) => `${prefix}${key}`);
+    const keyAt = (index: number) => Array.getUnsafe(keys, index % keys.length);
+    const contents = observe(prefix).pipe(Effect.flatMap((objects) => Effect.all(Record.fromIterableWith(objects, ({ key, body, etag }) => [key, Effect.map(digestOf(body), (digest) => ({ digest, etag }))]))));
     return Effect.fnUntraced(function* (model: Record.ReadonlyRecord<string, StoredObject>, step: typeof Step.Type, index: number) {
         const storage = yield* ObjectStorage;
+        const observedObjects = yield* Effect.cached(contents);
         const next = yield* Step.match(step, {
             Put: Effect.fnUntraced(function* ({ key: keyIndex, writers, condition }) {
                 const key = keyAt(keyIndex);
@@ -78,7 +77,7 @@ const take = <R>({ prefix, keys, observe, upload, conditionalCopy = true }: Prov
                     Current: { options: { ifMatch: before?.etag ?? ABSENT }, expected: before === undefined ? 0 : 1 },
                     Superseded: { options: { ifMatch: before?.superseded ?? ABSENT }, expected: before !== undefined && before.superseded === before.etag ? 1 : 0 },
                 }[condition];
-                const bodies = Array.makeBy(writers, (writer) => new TextEncoder().encode(`body ${index}.${writer}`));
+                const bodies = Array.makeBy(writers, (writer) => encoder.encode(`body ${index}.${writer}`));
                 const [stored, failures] = yield* Effect.partition(bodies, (body) => Effect.zipWith(storage.put(key, body, options), digestOf(body), ({ etag }, digest) => ({ digest, etag })), { concurrency: 'unbounded' });
                 assert.deepStrictEqual([stored.length, Array.dedupe(failures.map(({ reason }) => reason._tag))], [expected, expected === writers ? [] : ['PreconditionFailed']], `writers of ${key} let through, and why the others were not`);
                 assert.lengthOf(Array.dedupe(stored.map(Struct.get('etag'))), stored.length, `ETags answered to ${stored.length} writers of ${key}`);
@@ -127,16 +126,12 @@ const take = <R>({ prefix, keys, observe, upload, conditionalCopy = true }: Prov
 // --- [TESTS] ---------------------------------------------------------------------------
 
 const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, provided: Provided<R>) => {
-    const { attributes = Struct.keys(ObjectInfo.Attributes.fields), conditionalCopy = true, deleteLimit = 1, apart = [], runs = 25 } = provided;
+    const { attributes = Struct.keys(ObjectInfo.Attributes.fields), conditionalCopy = true, deleteLimit = 1, runs = 25 } = provided;
 
     it.effect.prop(
         'holds for a second client what a plain record holds, after any writes, copies, removals and uploads',
-        { steps: Arbitrary.array(Arbitrary.schema(Step), { minLength: 1, maxLength: 8 }) },
-        Effect.fnUntraced(function* ({ steps }) {
-            const prefix = `${SecureRandom.uuidV7Unsafe()}/`;
-            const keys = ['a', 'b/c', "b/d e+%2F!'()*.txt", ...apart].map((key) => `${prefix}${key}`);
-            yield* Effect.reduce(steps, () => Record.empty<string, StoredObject>(), take({ ...provided, prefix, keys }));
-        }),
+        { steps: Schema.NonEmptyArray(provided.upload === undefined ? Schema.Union([Step.cases.Put, Step.cases.Copy, Step.cases.Delete]) : Step).check(Schema.isMaxLength(8)) },
+        ({ steps }) => Effect.reduce(steps, () => Record.empty<string, StoredObject>(), take(provided)).pipe(Effect.provide(Digest.layerWebCrypto)),
         { arbitrary: { runs } },
     );
 
@@ -175,13 +170,13 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
             const body = yield* Effect.promise(() => new Response(new Blob(['音\0🎞']).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()).pipe(Effect.map((bytes) => new Uint8Array(bytes)));
             const stored = yield* storage.put(key, body, original);
             const object = yield* storage.head(key).pipe(Effect.flatMap(Effect.fromOption));
-            const [listed] = yield* Stream.runCollect(storage.list({ prefix: key }));
+            const listed = yield* storage.list({ prefix: key }).pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
             const whole = yield* storage.get(key);
             const part = yield* storage.get(key, { range: { start: 2, end: 5 } });
             assert.deepStrictEqual([yield* whole.bytes, yield* part.bytes, ByteSize.toNumberUnsafe(object.size)], [body, body.slice(2, 6), body.byteLength]);
             assert.deepStrictEqual(Struct.pick(object, attributes), Struct.pick(original, attributes));
             assert.deepStrictEqual(Struct.pick(object, Struct.keys(stored)), stored);
-            assert.deepStrictEqual(Struct.pick(listed ?? object, ['key', 'size', 'etag']), Struct.pick(object, ['key', 'size', 'etag']));
+            assert.deepStrictEqual(Struct.pick(listed, ['key', 'size', 'etag']), Struct.pick(object, ['key', 'size', 'etag']));
             assert.deepStrictEqual([whole.info, Struct.omit(part.info, ['digest'])], [object, Struct.omit(object, ['digest'])]);
             assert.include([undefined, object.digest], part.info.digest);
         }),
@@ -235,7 +230,7 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             yield* storage.put('kept', 'original');
-            const cut = Stream.make(new TextEncoder().encode('repl')).pipe(Stream.concat(Stream.fail('cut' as const)));
+            const cut = Stream.make(encoder.encode('repl')).pipe(Stream.concat(Stream.fail('cut' as const)));
             assert.deepStrictEqual([yield* Effect.flip(storage.put('kept', cut)), yield* read('kept')], ['cut', 'original']);
         }),
     );
@@ -285,7 +280,7 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
             const storage = yield* ObjectStorage;
             yield* storage.put('ranged', 'abcdefghij');
             const object = yield* storage.get('ranged', { range });
-            assert.deepStrictEqual([new TextDecoder().decode(yield* object.bytes), object.range, ByteSize.toNumberUnsafe(object.info.size)], [expected, servedRange, 10]);
+            assert.deepStrictEqual([decoder.decode(yield* object.bytes), object.range, ByteSize.toNumberUnsafe(object.info.size)], [expected, servedRange, 10]);
         }),
     );
 

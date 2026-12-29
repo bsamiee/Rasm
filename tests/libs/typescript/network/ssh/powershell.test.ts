@@ -1,6 +1,7 @@
 import { assert } from '@effect/vitest';
 import { SshCertificate } from '@rasm/ssh/certificate';
 import { SshKey } from '@rasm/ssh/key';
+import { Container } from '@rasm/testing/server/container';
 import { Context, Effect, FileSystem, Layer, Redacted } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { GenericContainer } from 'testcontainers';
@@ -15,7 +16,7 @@ class PowerShell extends Context.Service<PowerShell>()('@rasm/test-ssh/powershel
         const [subject, authority] = yield* Effect.all([SshKey.generate(), fs.readFileString(sshd.files.authority)]);
         const certificate = yield* SshCertificate.issue(subject.publicKey, { authority: Redacted.make(authority), keyId: 'recorded', principals: ['root'], criticalOptions: { 'force-command': 'printf %s "$SSH_ORIGINAL_COMMAND"' } });
         const { connection } = yield* sshd.client('recorded', { shell: 'powershell', identity: { _tag: 'PrivateKey', key: subject.privateKey, certificate } });
-        const container = yield* Effect.acquireDisposable(Effect.promise(() => new GenericContainer(manifest.nx.metadata.docker.images.powershell).withEntrypoint(['sleep']).withCommand(['infinity']).start()));
+        const container = yield* Container.start(() => new GenericContainer(manifest.nx.metadata.docker.images.powershell).withEntrypoint(['sleep']).withCommand(['infinity']));
         yield* Effect.promise(() => container.exec(['mkdir', "/tmp/it's here"]));
         return {
             run: Effect.fnUntraced(function* (command: ChildProcess.Command) {

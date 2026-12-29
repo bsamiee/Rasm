@@ -78,25 +78,6 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
 
         // --- [SCRIPTS]
 
-        class ParsedScript extends Script {
-            readonly invocations: Script['invocations'];
-            readonly after: Script['after'];
-            readonly edit: Script['edit'];
-            readonly format: Script['format'];
-
-            constructor(text: Pick<Script, 'source' | 'redacted'>, tree: Tree, state: Input['state'], analysis: ReturnType<typeof analyze>) {
-                const { scope } = state;
-                const { dialect } = scope;
-                super(text, tree, scope, split);
-                this.invocations = Effect.map(analysis, Struct.get('invocations'));
-                this.after = Effect.map(analysis, ({ after }) => Option.map(after, Struct.get('scope')));
-                this.edit = Effect.fn('Script.edit')((edits: Parameters<Script['edit']>[0]) => Editor.apply(this, edits, { assemble: (edited) => assemble(edited, state), findUsage }));
-                this.format = Effect.fn('Script.format')(function* (printing = {}) {
-                    const printed = yield* attempt(dialect, text.source, () => processor(tree.syntax, { ...printing, variant: dialect.variant }));
-                    return yield* assemble({ source: printed, redacted: text.redacted.slice(0, 1).map(({ secret }) => ({ start: 0, end: printed.length, secret })) }, state);
-                });
-            }
-        }
         const prepare = Effect.fnUntraced(function* (text: Pick<Script, 'source' | 'redacted'>, state: Input['state'], options?: SyntaxOptions, parsed?: File): Effect.fn.Return<{ readonly script: Script; readonly after: Effect.Effect<Option.Option<Input['state']>, ShellError> }, ShellError> {
             const tree = Tree.index(text.source, parsed ?? (yield* parseSyntax(text.source, state.scope.dialect, options)));
             const word = options?.stopAt ?? '';
@@ -105,7 +86,27 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 Effect.suspend(() => analyze(script, services, state)),
                 timeToLive,
             );
-            const script: Script = Equal.byReferenceUnsafe(new ParsedScript({ source, redacted: text.redacted }, tree, state, analysis));
+            const { scope } = state;
+            const { dialect } = scope;
+            const { redacted } = text;
+            const script: Script = Equal.byReferenceUnsafe(
+                new Script(
+                    {
+                        source,
+                        redacted,
+                        tree,
+                        scope,
+                        invocations: Effect.map(analysis, Struct.get('invocations')),
+                        after: Effect.map(analysis, ({ after }) => Option.map(after, Struct.get('scope'))),
+                        edit: Effect.fn('Script.edit')((edits: Parameters<Script['edit']>[0]) => Editor.apply(script, edits, { assemble: (edited) => assemble(edited, state), findUsage })),
+                        format: Effect.fn('Script.format')(function* (printing = {}) {
+                            const printed = yield* attempt(dialect, source, () => processor(tree.syntax, { ...printing, variant: dialect.variant }));
+                            return yield* assemble({ source: printed, redacted: redacted.slice(0, 1).map(({ secret }) => ({ start: 0, end: printed.length, secret })) }, state);
+                        }),
+                    },
+                    split,
+                ),
+            );
             return { script, after: Effect.map(analysis, Struct.get('after')) };
         });
         const assemble = (text: Pick<Script, 'source' | 'redacted'>, state: Input['state'], options?: SyntaxOptions): Effect.Effect<Script, ShellError> => Effect.map(prepare(text, state, options), Struct.get('script'));

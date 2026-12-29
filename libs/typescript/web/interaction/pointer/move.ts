@@ -65,16 +65,19 @@ const isInside = (node: Element, event: globalThis.Event, selector: string) => {
     return path.slice(0, path.indexOf(node) + 1).some((element) => element instanceof Element && element.matches(selector));
 };
 
+const canStart = (node: HTMLElement, event: PointerEvent, { handle, ignore, button = 0, disabled }: Pick<typeof Args.Type, 'handle' | 'ignore' | 'button' | 'disabled'>) =>
+    disabled !== true && event.button === button && (handle === undefined || isInside(node, event, handle)) && (ignore === undefined || !isInside(node, event, ignore));
+
 const isTouchHold = ({ pointerType }: PointerEvent, { hold }: typeof Args.Type) => hold !== undefined && pointerType === 'touch';
 
-const axisOf = ({ axis }: typeof Args.Type, pointerType: string) => {
+const axisOf = ({ axis }: Pick<typeof Args.Type, 'axis'>, pointerType: string) => {
     const bound = pointerType === 'touch' && typeof axis === 'object' ? axis.touch : undefined;
     return typeof axis === 'string' ? axis : bound;
 };
 
 const thresholdOf = ({ threshold }: typeof Args.Type, { pointerType }: PointerEvent): number => threshold ?? shake[pointerType] ?? 0;
 
-const touchAction = (args: typeof Args.Type): string => Array.match([...pans[axisOf(args, 'touch') ?? 'dominant'], ...(args.pinch === false ? [] : ['pinch-zoom'])], { onEmpty: () => 'none', onNonEmpty: Array.join(' ') });
+const touchAction = (args: Pick<typeof Args.Type, 'axis' | 'pinch'>): string => Array.match([...pans[axisOf(args, 'touch') ?? 'dominant'], ...(args.pinch === false ? [] : ['pinch-zoom'])], { onEmpty: () => 'none', onNonEmpty: Array.join(' ') });
 
 // --- [FACTS]
 
@@ -137,12 +140,17 @@ const preventDefault = (press: Press) => ('down' in press ? { state: press, cons
 
 const followsRelease = ({ button }: PointerEvent, event: MouseEvent): boolean => event.button === button && (event.type === 'contextmenu' || event.detail > 0);
 
-const afterRelease = (press: Press, event: MouseEvent) => (Press.$is('Released')(press) && followsRelease(press.last, event) ? { state: press, consume: true } : undefined);
+const afterRelease = <State extends { readonly _tag: string; readonly last?: PointerEvent }>(state: State, event: MouseEvent) => (state._tag === 'Released' && state.last !== undefined && followsRelease(state.last, event) ? { state, consume: true } : undefined);
+
+const capture = (node: HTMLElement, next: number | undefined, previous: number | undefined) => {
+    UndefinedOr.map(next !== previous && previous !== undefined && node.hasPointerCapture(previous) ? previous : undefined, (id) => node.releasePointerCapture(id));
+    UndefinedOr.map(next === previous ? undefined : next, (id) => node.setPointerCapture(id));
+};
 
 const pressDown = (node: HTMLElement, press: Press, event: PointerEvent, args: typeof Args.Type) => {
-    const { button = 0, hold, grip, handle, ignore, disabled } = args;
+    const { hold, grip } = args;
     const waits = isTouchHold(event, args) && (grip === undefined || !isInside(node, event, grip));
-    const begins = disabled !== true && !('down' in press) && event.button === button && event.isPrimary && !isVirtualPress(event) && (handle === undefined || isInside(node, event, handle)) && (ignore === undefined || !isInside(node, event, ignore));
+    const begins = !('down' in press) && event.isPrimary && !isVirtualPress(event) && canStart(node, event, args);
     const down = () => {
         const pressed = { space: new CoordinateSpace(node), down: event, waits, recent: Array.of(event) };
         return thresholdOf(args, event) === 0 && !waits ? start(measure(node, pressed.space), pressed) : { state: Press.Down(pressed), after: waits ? hold : undefined };
@@ -231,15 +239,14 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                 node.style.setProperty('touch-action', now.disabled === true || now.hold !== undefined ? null : touchAction(now));
                 node.style.setProperty('-moz-user-select', 'down' in press ? 'none' : null);
                 node.toggleAttribute('data-dragging', captured !== undefined);
-                UndefinedOr.map(captured !== freed && freed !== undefined && node.hasPointerCapture(freed) ? freed : undefined, (id) => node.releasePointerCapture(id));
-                UndefinedOr.map(captured === freed ? undefined : captured, (id) => node.setPointerCapture(id));
+                capture(node, captured, freed);
             },
         },
         args,
         changes,
     );
 
-const Move = Object.assign(Mount.makeStream('Move', { args: Args }, stream), { Args, Event, stream, followsRelease });
+const Move = Object.assign(Mount.makeStream('Move', { args: Args }, stream), { Args, Event, stream, canStart, followsRelease, afterRelease, capture, touchAction });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

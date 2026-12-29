@@ -1,5 +1,5 @@
 import { Box } from '@rasm/vector/primitives/box';
-import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
+import { type Effect, Number, Option, Record, Schema, Struct } from 'effect';
 import type { LinkDestType, PDFDocument, PDFObject } from 'mupdf';
 import type { PdfDocument } from '#/document';
 import type { PdfError } from '#/errors';
@@ -35,7 +35,7 @@ const Destination = Object.assign(Cases, {
                 return page < 0 ? Option.none() : Option.map(decodeView({ _tag: type, ...anchor, bounds: { x, y, width, height } }), (view) => Cases.cases.Internal.make({ page, view }));
             }),
         ),
-    requirePages: (document: PdfDocument, destinations: readonly (typeof Cases.Type)[]): Effect.Effect<void, PdfError> => Effect.forEach(Array.dedupe(destinations.filter(Cases.guards.Internal).map(Struct.get('page'))), (page) => Effect.scoped(document.page(page)), { discard: true }),
+    requirePages: (document: PdfDocument, destinations: readonly (typeof Cases.Type)[]): Effect.Effect<void, PdfError> => document.requirePages(destinations.filter(Cases.guards.Internal).map(Struct.get('page'))),
     writeFitB: (holder: PDFObject, destination: typeof Cases.Type | undefined): void =>
         [holder.get('Dest'), holder.get('A', 'D')]
             .filter((entry) => entry.isArray() && destination !== undefined && Cases.guards.Internal(destination) && View.guards.FitB(destination.view))

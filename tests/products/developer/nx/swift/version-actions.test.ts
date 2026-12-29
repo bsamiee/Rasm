@@ -1,9 +1,7 @@
-import { posix } from 'node:path';
 import { assert, describe, expect, it } from '@effect/vitest';
-import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import SwiftVersionActions from '@rasm/nx-swift/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Effect, Record, Schema, Struct } from 'effect';
+import { Effect, Record, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -61,14 +59,7 @@ const MANIFESTS = {
     },
 };
 
-const opened = async (options: { readonly manifest: string; readonly feed?: string }, text?: string) => {
-    const tree = createTreeWithEmptyWorkspace();
-    const file = posix.join('packages/my-lib', options.manifest);
-    Array.fromNullishOr(text).forEach((content) => {
-        tree.write(file, content);
-    });
-    return { tree, file, actions: await Workspace.versionActions(SwiftVersionActions, { tree, graph: { nodes: { 'my-lib': { name: 'my-lib', type: 'app', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: options } } } } }, dependencies: {} }, project: 'my-lib' }) };
-};
+const opened = (options: { readonly manifest: string; readonly feed?: string }, text?: string) => Workspace.manifest(SwiftVersionActions, { name: 'my-lib', type: 'app', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: options } } } }, options.manifest)(text);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -81,12 +72,10 @@ describe(SwiftVersionActions, () => {
         Effect.fnUntraced(function* ({ manifest, parts }) {
             const version = parts.join('.');
             const { field, text } = MANIFESTS[manifest];
-            const { tree, file, actions } = yield* Effect.promise(() => initialized[manifest]);
+            const { tree, file, update } = yield* Effect.promise(() => initialized[manifest]);
             tree.write(file, text);
 
-            yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
-
-            assert.deepStrictEqual([tree.read(file, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [text.replace(field, field.replace('1.0.0', version)), { currentVersion: version, manifestPath: file }]);
+            assert.deepStrictEqual(yield* Effect.promise(() => update(version)), [text.replace(field, field.replace('1.0.0', version)), { currentVersion: version, manifestPath: file }]);
         }),
         { arbitrary: { runs: 40, seed: 42_010 } },
     );

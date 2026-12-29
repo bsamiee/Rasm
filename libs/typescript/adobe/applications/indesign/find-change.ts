@@ -2,7 +2,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { preserveProperties } from '@rasm/object-model/preserve-properties';
 import { SearchError } from '@rasm/search/errors';
 import type { Application, Document, InDesignDOMObject, PageItem, Text } from 'adobe:indesign';
-import { Array, Effect, Formatter, identity, Match, Number, Option, Predicate, Struct } from 'effect';
+import { Array, Chunk, Effect, Formatter, identity, Match, Option, Predicate, Struct } from 'effect';
 import { InDesign } from '#/application';
 import { InDesignObject } from '#/object';
 
@@ -10,10 +10,17 @@ import { InDesignObject } from '#/object';
 
 type Mode<Key = keyof Application> = Key extends `findChange${infer Name}Options` ? (`find${Name}Preferences` extends keyof Application ? Name : never) : never;
 type Preferences<Name extends string> = Name extends keyof Application ? Partial<Application[Name]> : never;
+interface Search<M extends Mode> {
+    readonly find?: Preferences<`find${M}Preferences`> | undefined;
+    readonly change?: Preferences<`change${M}Preferences`> | undefined;
+    readonly options?: Preferences<`findChange${M}Options`> | undefined;
+    readonly targets?: readonly InDesignDOMObject<unknown>[] | undefined;
+    readonly offset?: number | undefined;
+    readonly limit?: number | undefined;
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const countItems = Match.type<number | readonly unknown[]>().pipe(Match.when(Predicate.isNumber, identity<number>), Match.orElse(Array.length));
 const formatContents = Match.type<unknown>().pipe(
     Match.when(InDesign.is.Enumerator, (special) => `<${special.toString()}>`),
     Match.when(Predicate.isString, identity<string>),
@@ -35,7 +42,7 @@ const applyPreferences = Effect.fnUntraced(function* (member: `${'find' | 'chang
     );
     yield* new InDesignObject({ object: app[member] }).write({ ...values });
 });
-const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options, targets }: { readonly find?: object | undefined; readonly change?: object | undefined; readonly options?: object | undefined; readonly targets?: readonly InDesignDOMObject<unknown>[] | undefined }) {
+const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options, targets, offset = 0, limit = Number.POSITIVE_INFINITY }: Search<Mode>) {
     const methods = { find: `find${mode}`, change: `change${mode}` } as const;
     const { app } = yield* InDesign;
     yield* Effect.all([applyPreferences(`${methods.find}Preferences`, find), applyPreferences(`findChange${mode}Options`, options), applyPreferences(`${methods.change}Preferences`, change)]);
@@ -45,33 +52,34 @@ const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options,
             () => SearchError.from({ _tag: 'Missing' }, `${mode} search target`, { query: each.toSpecifier() })(),
         ),
     );
-    const results = yield* Effect.forEach(
+    const matches = yield* Effect.reduce(
         scopes,
-        Effect.fnUntraced(function* (scope) {
-            yield* new InDesignObject({ object: scope }).document.pipe(
-                Option.filter(({ windows }) => windows.length > 0),
-                Option.map((document) => preserveProperties(app, { activeDocument: document })),
-                Effect.transposeOption,
-            );
-            const refusal = ObjectModelError.refused(`${mode} search of ${scope.toSpecifier()}`);
-            const [matchCount, matches] = yield* Effect.try({
-                try: () => {
-                    const hits = scope[methods.find]();
-                    return [countItems(hits), Predicate.isNumber(hits) ? [] : hits.map(describeMatch)] as const;
-                },
-                catch: refusal,
-            });
-            yield* change === undefined ? Effect.void : Effect.try({ try: () => scope[methods.change](), catch: refusal });
-            return { matchCount, matches };
-        }, Effect.scoped),
+        () => ({ matchCount: 0, listed: 0, pages: Chunk.empty<readonly ReturnType<typeof describeMatch>[]>() }),
+        ({ matchCount, listed, pages }, scope) =>
+            Effect.gen(function* () {
+                yield* new InDesignObject({ object: scope }).document.pipe(
+                    Option.filter(({ windows }) => windows.length > 0),
+                    Option.map((document) => preserveProperties(app, { activeDocument: document })),
+                    Effect.transposeOption,
+                );
+                const refusal = ObjectModelError.refused(`${mode} search of ${scope.toSpecifier()}`);
+                const result = yield* Effect.try({
+                    try: () => {
+                        const hits = scope[methods.find]();
+                        return Predicate.isNumber(hits) ? { matchCount: matchCount + hits, listed, pages } : { matchCount: matchCount + hits.length, listed: listed + hits.length, pages: Chunk.append(pages, hits.slice(Math.max(0, offset - listed), Math.max(0, offset + limit - listed)).map(describeMatch)) };
+                    },
+                    catch: refusal,
+                });
+                yield* change === undefined ? Effect.void : Effect.try({ try: () => scope[methods.change](), catch: refusal });
+                return result;
+            }).pipe(Effect.scoped),
     );
-    const matchCount = Number.sumAll(Array.map(results, Struct.get('matchCount')));
-    return { matchCount, changeCount: Option.as(Option.fromUndefinedOr(change), matchCount), matches: Array.flatMap(results, Struct.get('matches')) };
+    return { matchCount: matches.matchCount, changeCount: Option.as(Option.fromUndefinedOr(change), matches.matchCount), matches: Array.flatten(Chunk.toReadonlyArray(matches.pages)) };
 }, Effect.scoped);
-const findChange = <const M extends Mode>(
-    mode: M,
-    query: { readonly find?: Preferences<`find${M}Preferences`> | undefined; readonly change?: Preferences<`change${M}Preferences`> | undefined; readonly options?: Preferences<`findChange${M}Options`> | undefined; readonly targets?: readonly InDesignDOMObject<unknown>[] | undefined },
-) => (query.change === undefined ? search(mode, query) : InDesign.commit(`Change ${mode}`, search(mode, query)));
+const findChange = <const M extends Mode>(mode: M, query: Search<NoInfer<M>>) => {
+    const work = search(mode, query);
+    return query.change === undefined ? work : InDesign.commit(`Change ${mode}`, work);
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

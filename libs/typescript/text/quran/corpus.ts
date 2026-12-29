@@ -4,7 +4,7 @@ import { Digits } from '@rasm/intl/digits';
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
 import { SearchMatcher } from '@rasm/search/matcher';
-import { Array, Effect, Function, HashMap, MutableHashMap, Option, Order, Predicate, Record, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, MutableHashMap, Option, Order, Predicate, Record, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
 import { Csv } from 'effect/encoding';
 import { type AyahMeta, convertAyahSpan, getListsOfRiwaya, partNames, QuranRiwaya, type RiwayaName, type SurahAyahSegment } from 'quran-meta';
 import { getSurahNamesAsync, languages } from 'quran-meta/i18n/async';
@@ -110,7 +110,12 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
     // --- [LOOKUPS]
 
     static readonly #rank = SearchMatcher.default.rank({ fields: { modern: { value: ({ modern }: Corpus['ayahs'][number]) => Option.toArray(Option.map(modern, Array.join('\n'))), initials: false }, text: { value: Struct.get('text'), initials: false } } });
-    readonly #ayahs = HashMap.fromIterable(this.ayahs.map((ayah) => [ayah.reference, ayah] as const));
+    readonly #ayahs = new Map(
+        globalThis.Array.from(
+            Map.groupBy(this.ayahs, ({ reference }) => reference[0]),
+            ([surah, ayahs]) => [surah, { references: ayahs.map(Struct.get('reference')), verses: new Map(ayahs.map((ayah) => [ayah.reference[1], ayah] as const)) }] as const,
+        ),
+    );
     readonly #counting = Option.map(this.riwayah, countingOf);
 
     surah(name: string) {
@@ -118,7 +123,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
     }
 
     ayah(reference: typeof Reference.Type): Effect.Effect<Corpus['ayahs'][number], SearchError> {
-        return Effect.fromOption(HashMap.get(this.#ayahs, reference), () => SearchError.of({ _tag: 'Missing' }, 'ayah text', undefined, { query: reference.join(':') }));
+        return Effect.fromOption(Option.fromUndefinedOr(this.#ayahs.get(reference[0])?.verses.get(reference[1])), () => SearchError.of({ _tag: 'Missing' }, 'ayah text', undefined, { query: reference.join(':') }));
     }
 
     page(number: number) {
@@ -140,12 +145,16 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         return Corpus.#rank(this.ayahs, text).map(({ item, score, ranges }) => ({
             ayah: item,
             score,
-            ranges: () => {
-                const modern = Option.toArray(item.modern).flat().join('\n');
-                const wordAt = (offset: number) => modern.slice(0, offset).split('\n').length - 1;
-                const words = Array.fromIterable(item.text.matchAll(/\S+/gv)).flatMap(({ 0: word, index }) => (/\p{L}/v.test(word) ? [[index, index + word.length] as const] : []));
-                return [...ranges('text'), ...ranges('modern').flatMap(([start, end]) => words.slice(wordAt(start), wordAt(end) + 1))];
-            },
+            ranges: () =>
+                Array.match(ranges('modern'), {
+                    onEmpty: () => [...ranges('text')],
+                    onNonEmpty: (matches) => {
+                        const starts = Array.scan(Option.getOrElse(item.modern, Array.empty<string>), 0, (start, word) => start + word.length + 1);
+                        const wordAt = (offset: number) => starts.findLastIndex((start) => start <= offset);
+                        const words = Array.fromIterable(item.text.matchAll(/\S+/gv)).flatMap(({ 0: word, index }) => (/\p{L}/v.test(word) ? [[index, index + word.length] as const] : []));
+                        return [...ranges('text'), ...matches.flatMap(([start, end]) => words.slice(wordAt(start), wordAt(end) + 1))];
+                    },
+                }),
         }));
     }
 
@@ -153,7 +162,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
 
     readonly #referencesOf = (part: (typeof PARTS)[number], number: number): Effect.Effect<readonly (typeof Reference.Type)[], SearchError> =>
         Option.match(this.#counting, {
-            onNone: () => (part === 'surah' ? Effect.succeed(this.ayahs.map(Struct.get('reference')).filter(([surah]) => surah === number)) : refuseUncounted(part)()),
+            onNone: () => (part === 'surah' ? Effect.succeed(this.#ayahs.get(number)?.references ?? []) : refuseUncounted(part)()),
             onSome: (quran) => {
                 const { unit, each } = part === 'hizb' ? { unit: 'rubAlHizb' as const, each: quran.meta.numRubAlHizbs / quran.meta.numHizbs } : { unit: part, each: 1 };
                 return Effect.try({

@@ -146,11 +146,11 @@ class Value extends NodeText<AtRule | Declaration> {
         return Value.split(fn.value, isTokenComma);
     }
 
-    static variable(fn: FunctionNode): { readonly name: readonly ComponentValue[]; readonly target: Name | undefined; readonly fallback: readonly ComponentValue[] | undefined } {
+    static readonly variable = Function.memoize((fn: FunctionNode) => {
         const comma = fn.value.findIndex((node) => Value.token(node, isTokenComma) !== undefined);
         const name = Value.significant(comma === -1 ? fn.value : fn.value.slice(0, comma));
         return { name, target: name.length === 1 ? Value.dashed(name[0]) : undefined, fallback: comma === -1 ? undefined : fn.value.slice(comma + 1) };
-    }
+    });
 
     static branches(fn: FunctionNode): readonly { readonly condition: readonly ComponentValue[]; readonly value: readonly ComponentValue[] }[] {
         return Value.split(fn.value, isTokenSemicolon).flatMap((branch) => {
@@ -167,12 +167,13 @@ class Value extends NodeText<AtRule | Declaration> {
     // --- [READS]
 
     static reads(nodes: readonly ComponentValue[]): readonly (Name & { readonly isGuarded: boolean })[] {
-        return nodes.flatMap((node) => {
-            const { name, target, fallback } = Value.isCall('var')(node) ? Value.variable(node) : { name: [], target: undefined, fallback: undefined };
-            const nested = Value.isCall('style')(node) ? Value.#queried(node.value) : Value.reads(name);
-            const isOpen = (isFunctionNode(node) || isSimpleBlockNode(node)) && !Value.isCall('style', 'url', 'var')(node);
-            return isOpen ? Value.reads(node.value) : [...nested, ...Array.fromNullishOr(target).map((read) => ({ ...read, isGuarded: fallback !== undefined })), ...Value.reads(fallback ?? [])];
-        });
+        return nodes
+            .filter((node) => isFunctionNode(node) || isSimpleBlockNode(node))
+            .flatMap((node) => {
+                const read = Value.isCall('style')(node) ? Value.#queried : Value.reads;
+                const variable = ({ name, target, fallback }: ReturnType<typeof Value.variable>) => [...(target === undefined ? Value.reads(name) : [{ ...target, isGuarded: fallback !== undefined }]), ...(fallback === undefined ? [] : Value.reads(fallback))];
+                return Value.isCall('var')(node) ? variable(Value.variable(node)) : read(Value.isCall('url')(node) ? [] : node.value);
+            });
     }
 
     static #queried(nodes: readonly ComponentValue[]): ReturnType<typeof Value.reads> {

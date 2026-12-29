@@ -82,8 +82,8 @@ describe('TuiCommands', () => {
     it.effect(
         'refuses a command beneath an open dialog and offers it again once the dialog closes',
         Effect.fnUntraced(function* () {
-            const { root, provide, press } = yield* TestApp.headless(OpenTuiPlay.make(Editor, {}));
-            const answer = yield* provide(TuiQuestion.ask({ description: 'Wait', answers: [{ label: 'Go on', value: true }] }).pipe(Effect.forkChild({ startImmediately: true })));
+            const { root, provide, fork, press } = yield* TestApp.headless(OpenTuiPlay.make(Editor, {}));
+            const answer = yield* fork(TuiQuestion.ask({ description: 'Wait', answers: [{ label: 'Go on', value: true }] }));
             assert.isFalse(yield* provide(TuiCommands.run('draft/save')));
             assert.deepStrictEqual(
                 (yield* provide(listCommands)).map(({ reachable }) => reachable),
@@ -99,8 +99,9 @@ describe('TuiCommands', () => {
     it.effect(
         'lists a command once where a page and a dialog above it both state it, and runs that of the dialog',
         Effect.fnUntraced(function* () {
-            const { root, overlay, provide } = yield* TestApp.headless(OpenTuiPlay.make(Editor, {}));
-            const answer = yield* provide(TuiOverlay.use(({ open }) => open({ content: Editor, props: {}, resolve: Option.some })).pipe(Effect.forkChild({ startImmediately: true })));
+            const { root, overlay, provide, fork } = yield* TestApp.headless(OpenTuiPlay.make(Editor, {}));
+            const { open } = yield* provide(TuiOverlay);
+            const answer = yield* fork(open({ content: Editor, props: {}, resolve: Option.some }));
             yield* overlay.expect(Locator.text('count:1')).toExist();
             assert.deepStrictEqual(
                 (yield* provide(listCommands)).map(({ id, reachable }) => [id, reachable]),

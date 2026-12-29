@@ -18,14 +18,7 @@ const Trigger = Html.ref('ViewerTrigger', 'button');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const PlacementFigureProps = Schema.Struct({
-    placement: Schema.toType(Placement),
-    active: Schema.Boolean,
-    priority: Schema.optionalKey(Schema.Boolean),
-    presentation: PlacementMedia.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']),
-    renderMedia: Schema.optionalKey(Schema.Boolean),
-    open: Schema.optionalKey(Schema.Boolean),
-});
+const PlacementFigureProps = Schema.Struct({ ...PlacementMedia.fields, presentation: PlacementMedia.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']), renderMedia: Schema.optionalKey(Schema.Boolean), open: Schema.optionalKey(Schema.Boolean) });
 
 const PlacementFigureModel = Schema.Struct({ viewer: Schema.Literals(['closed', 'moving', 'open']), attempt: Schema.Int, near: Schema.Boolean, visible: Schema.Boolean });
 
@@ -130,7 +123,7 @@ const PlacementFigure = Html.component({ name: 'PlacementFigure', props: Placeme
         const caption = [placement.caption === undefined ? undefined : h.span(placement.caption), sheet, viewer];
         return h.figure
             .class('placement-figure')
-            .attr('data-framing', placement.kind === 'image' && placement.role === 'photograph' && placement.framing.mode === 'cover' ? 'cover' : undefined)
+            .attr('data-framing', Placement.crop(placement)?.mode)
             .style({ '--media-aspect-ratio': `${Placement.aspectRatio(placement)}` })
             .onMount(HtmlMount.OnScreen({ rootMargin: '100% 0px' }).pipe(Mount.map((near) => PlacementFigureMessage.ChangedNear({ near }))))
             .children(

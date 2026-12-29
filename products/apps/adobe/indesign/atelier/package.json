@@ -15,6 +15,7 @@
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/atelier-plugins": "workspace:*",
         "@types/node": "catalog:",
         "indesign-uxp-types": "catalog:",
         "vite": "catalog:"

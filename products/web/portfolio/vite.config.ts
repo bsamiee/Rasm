@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { DevToolsVite } from '@effect/ui-devtools/node';
 import { buildDefaults } from '@rasm/vite/build-defaults';
 import { nxTask } from '@rasm/vite/nx-task';
@@ -48,6 +49,6 @@ export default defineConfig({
         ingestVite,
         nxTask({ readySignal: true }),
         siteIcons({ fill: colors['accent-text'], background: colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
-        hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27' } }),
+        hostedApp(hosting, { server: fileURLToPath(import.meta.resolve('#/server/main')), worker: { compatibilityDate: '2026-11-27' } }),
     ],
 });

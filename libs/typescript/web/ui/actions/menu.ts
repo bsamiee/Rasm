@@ -1,5 +1,5 @@
 import { formatForAria } from '@tanstack/hotkeys';
-import { Array, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Iterable, Option, Predicate, Schema, Struct } from 'effect';
 import type { AtomRegistry } from 'effect/reactivity';
 import type { Component, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -125,11 +125,11 @@ const drawMenu = <Msg, R>(
     const entries = slots.filter(Predicate.isNotNull);
     const isEmpty = entries.every(({ disabled }) => disabled === true);
     const placement = radius === undefined ? { side, align } : ({ side: 'bottom', align: 'center', sideOffset: radius * -1.5, collisionAvoidance: { side: 'shift', align: 'shift' }, positionMethod: 'fixed' } as const);
-    const sections = Array.match(entries, { onEmpty: () => [], onNonEmpty: Array.groupWith((left, right) => getGroupLabel(left) === getGroupLabel(right)) });
+    const sections = Iterable.groupWith(entries, (left, right) => getGroupLabel(left) === getGroupLabel(right));
     return ActionMenuState(h, {
         key,
         props: { menu: { items: entries.map(toMenuItem), disabled: isDisabled(menu) || isEmpty, ...placement, parentItem }, effects: new Map(entries.flatMap(toEffectEntry)), searchable: filter !== undefined },
-        onEmit: (event) => (event._tag === 'Picked' ? Array.findFirst(entries, (entry) => getId(entry) === event.value).pipe(Option.map(getMessage), Option.getOrUndefined) : undefined),
+        onEmit: (event) => (MenuEvents.guards.Picked(event) ? Array.findFirst(entries, (entry) => getId(entry) === event.value).pipe(Option.map(getMessage), Option.getOrUndefined) : undefined),
         view: (parts) => {
             const drawRing = () =>
                 slots.map((entry, index) =>
@@ -140,7 +140,7 @@ const drawMenu = <Msg, R>(
                         .children(entry === null ? undefined : drawEntry(h, parts, entry)),
                 );
             const drawList = () =>
-                sections.flatMap((section, index) => [
+                Array.fromIterable(sections).flatMap((section, index) => [
                     index === 0 ? undefined : parts.separator(Part(h.div, 'separator')).key(`separator-${index}`),
                     h.div
                         .key(`section-${index}`)

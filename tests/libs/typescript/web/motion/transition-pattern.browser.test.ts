@@ -1,12 +1,8 @@
-import '@rasm/web-motion/styles/motion.css';
 import { assert, it } from '@effect/vitest';
-import { attachElement } from '@rasm/testing/web/attach-element';
-import { MotionScheme } from '@rasm/web-motion/scheme';
-import { Transition } from '@rasm/web-motion/transition';
 import { Effect } from 'effect';
-import { BrowserCase } from 'effect/ui/html/testing';
 import { expect, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { motion } from '#/mount.browser';
 import { TransitionPatternCases } from '#/transition-pattern.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -35,8 +31,7 @@ it.effect.each([
     'brings a page in from the side it lies on, going $travel in $dir text, and sends the other one away from it',
     Effect.fnUntraced(function* ({ dir, button, side }) {
         yield* written(dir);
-        yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
-        yield* BrowserCase.mount(TransitionPatternCases.sharedAxis, yield* attachElement('main'));
+        yield* motion.measured(TransitionPatternCases.sharedAxis);
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: button, exact: true })));
         yield* Effect.promise(() => vi.waitUntil(() => pictured('new').length > 0));
         const across = (picture: 'old' | 'new', progress: number) => {
@@ -57,14 +52,13 @@ it.effect.each([
 it.effect(
     'mixes a thumbnail with its picture around the middle of the way, and shows each alone at its end',
     Effect.fnUntraced(function* () {
-        yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
-        yield* BrowserCase.mount(TransitionPatternCases.containerTransform, yield* attachElement('main'));
+        yield* motion.measured(TransitionPatternCases.containerTransform);
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'On', exact: true })));
         yield* Effect.promise(() => vi.waitUntil(() => pictured('new').length > 0));
         const mixed = [0.1, 0.5, 0.9].map((share) => {
             document.getAnimations().forEach((animation) => {
                 animation.pause();
-                Object.assign(animation, { currentTime: 600_000 * share });
+                Object.assign(animation, { currentTime: motion.slow.timing().duration * share });
             });
             return (['old', 'new'] as const).map((picture) => Number.parseFloat(getComputedStyle(document.documentElement, `::view-transition-${picture}(page)`).opacity));
         });
@@ -81,8 +75,7 @@ it.effect(
 it.effect(
     'lets a press through to the page while one part of it still moves',
     Effect.fnUntraced(function* () {
-        yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
-        yield* BrowserCase.mount(TransitionPatternCases.sharedAxis, yield* attachElement('main'));
+        yield* motion.measured(TransitionPatternCases.sharedAxis);
         const on = page.getByRole('button', { name: 'On', exact: true });
         const { left, top, width, height } = page.getByRole('status').element().getBoundingClientRect();
         yield* Effect.promise(() => userEvent.click(on));

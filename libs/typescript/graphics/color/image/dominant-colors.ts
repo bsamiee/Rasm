@@ -19,7 +19,8 @@ const BY_WEIGHT = Order.mapInput(Number.Order, ({ weight }: { readonly weight: n
 
 const histogram = (bitmap: Bitmap): readonly Point[] => {
     const isEncoded = [bitmap.space, bitmap.space.base].every((space) => space instanceof RGBColorSpace);
-    const { width, height, space, data } = (isEncoded ? bitmap : bitmap.to(spaces.REC_2020)).arrange({ channels: Bitmap.Channels.cases.Straight.make({}) });
+    const channels = Bitmap.Channels.cases.Straight.make({});
+    const { width, height, space, data } = isEncoded ? bitmap.arrange({ channels }) : bitmap.to(spaces.REC_2020, { channels });
     const scale = Bitmap.maxSample(data);
     const sums = new Float64Array(4 * LEVELS ** 3);
     const levelOf = (value: number) => (value >= 1 ? LEVELS - 1 : Math.floor(Math.max(value, 0) * LEVELS));

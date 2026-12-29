@@ -44,18 +44,16 @@ const toObjectInfo = (key: string, properties: HeadObjectOutput & Pick<_Object, 
 
 const S3 = ObjectStorage.driver(
     Effect.fnUntraced(function* ({
-        bucket,
-        region,
         endpoint,
-        publicEndpoint,
-        forcePathStyle = endpoint !== undefined,
         credentials,
         client: settings,
+        ...location
     }: Pick<SignatureV4, 'bucket' | 'region' | 'publicEndpoint' | 'forcePathStyle'> & {
         readonly endpoint?: string | undefined;
         readonly credentials?: Exclude<SignatureV4['credentials'], Effect.Effect<unknown, unknown>> | undefined;
         readonly client?: Omit<S3ClientConfig, 'region' | 'endpoint' | 'forcePathStyle'> | undefined;
     }) {
+        const { bucket, region, forcePathStyle = endpoint !== undefined } = location;
         const client = yield* Effect.acquireRelease(
             Effect.sync(
                 () =>
@@ -70,30 +68,27 @@ const S3 = ObjectStorage.driver(
             ),
             (opened) => Effect.sync(() => opened.destroy()),
         );
-        const request = <A>(run: (options: { readonly abortSignal: AbortSignal }) => Promise<A>) => Effect.tryPromise({ try: (abortSignal) => run({ abortSignal }), catch: classify });
         const signature = new SignatureV4({
-            bucket,
-            region,
-            publicEndpoint,
+            ...location,
             forcePathStyle,
             endpoint: endpoint ?? client.config.endpointProvider({ Region: region }).url.href,
             credentials:
                 credentials ??
                 Effect.map(
-                    request(() => client.config.credentials()),
+                    classify.request(() => client.config.credentials()),
                     ({ accessKeyId, secretAccessKey, sessionToken }) => ({ accessKeyId: Redacted.make(accessKeyId), secretAccessKey: Redacted.make(secretAccessKey), sessionToken: UndefinedOr.map(sessionToken, Redacted.make) }),
                 ),
         });
-        const head = (Key: string) =>
-            Effect.map(
-                request((options) => client.send(new HeadObjectCommand({ Bucket: bucket, Key, ChecksumMode: 'ENABLED' }), options)),
-                (properties) => toObjectInfo(Key, properties),
-            );
+        const read = (Key: string) => ({ Bucket: bucket, Key, ChecksumMode: 'ENABLED' as const });
         return {
-            head,
+            head: (key) =>
+                Effect.map(
+                    classify.request((options) => client.send(new HeadObjectCommand(read(key)), options)),
+                    (properties) => toObjectInfo(key, properties),
+                ),
             get: (Key, { range, ifMatch }) =>
                 Effect.map(
-                    request((options) => client.send(new GetObjectCommand({ Bucket: bucket, Key, ChecksumMode: 'ENABLED', IfMatch: ifMatch, Range: UndefinedOr.map(range, ({ start, end = '' }) => `bytes=${start}-${end}`) }), options)),
+                    classify.request((options) => client.send(new GetObjectCommand({ ...read(Key), IfMatch: ifMatch, Range: UndefinedOr.map(range, ({ start, end = '' }) => `bytes=${start}-${end}`) }), options)),
                     ({ Body, ...properties }: Omit<GetObjectCommandOutput, 'Body'> & { readonly Body?: { readonly transformToWebStream: () => ReadableStream<Uint8Array> } }) => {
                         const partial = UndefinedOr.map(properties.ContentRange, resolveServedRange);
                         return {
@@ -106,15 +101,16 @@ const S3 = ObjectStorage.driver(
             list: {
                 limit: MAX_KEYS,
                 entries: ({ prefix, delimiter }, pageSize) =>
-                    Effect.map(Effect.abortSignal, (abortSignal) => Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, pageSize }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), classify)).pipe(
-                        Stream.unwrap,
-                        Stream.map(({ Contents = [], CommonPrefixes = [] }) => [...Contents.flatMap(({ Key, ...properties }) => (Key === undefined ? [] : [toObjectInfo(Key, properties)])), ...CommonPrefixes.map(Struct.get('Prefix')).filter(Predicate.isNotUndefined)]),
-                        Stream.flattenIterable,
-                    ),
+                    classify
+                        .pages((abortSignal) => paginateListObjectsV2({ client, stopOnSameToken: true, pageSize }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }))
+                        .pipe(
+                            Stream.map(({ Contents = [], CommonPrefixes = [] }) => [...Contents.flatMap(({ Key, ...properties }) => (Key === undefined ? [] : [toObjectInfo(Key, properties)])), ...CommonPrefixes.map(Struct.get('Prefix')).filter(Predicate.isNotUndefined)]),
+                            Stream.flattenIterable,
+                        ),
             },
             put: Effect.fnUntraced(function* (Key, stream, { attributes, size, partSize, concurrency, condition }) {
                 const context = yield* Effect.context<never>();
-                const { ETag, ChecksumSHA256 } = yield* request(({ abortSignal }) =>
+                const { ETag, ChecksumSHA256 } = yield* classify.request(({ abortSignal }) =>
                     new Upload({
                         client,
                         partSize,
@@ -136,7 +132,7 @@ const S3 = ObjectStorage.driver(
             }),
             copy: (source, Key, { attributes, replaces, condition }) =>
                 Effect.map(
-                    request((options) =>
+                    classify.request((options) =>
                         client.send(new CopyObjectCommand({ ...(replaces && { ...encodeParameters(attributes), MetadataDirective: 'REPLACE' }), Bucket: bucket, Key, CopySource: `${bucket}/${encodeURIComponent(source.key)}`, CopySourceIfMatch: source.etag, IfNoneMatch: condition.ifNoneMatch }), options),
                     ),
                     ({ CopyObjectResult }) => ({ ...attributes, etag: CopyObjectResult?.ETag, digest: isSha256Base64(CopyObjectResult?.ChecksumSHA256) ? CopyObjectResult.ChecksumSHA256 : undefined, lastModified: CopyObjectResult?.LastModified }),
@@ -145,13 +141,13 @@ const S3 = ObjectStorage.driver(
                 limit: MAX_KEYS,
                 run: (keys) =>
                     keys.length === 1
-                        ? request((options) => client.send(new DeleteObjectCommand({ Bucket: bucket, Key: Array.headNonEmpty(keys) }), options))
+                        ? classify.request((options) => client.send(new DeleteObjectCommand({ Bucket: bucket, Key: Array.headNonEmpty(keys) }), options))
                         : Effect.flatMap(
-                              request((options) => client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true } }), options)),
+                              classify.request((options) => client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true } }), options)),
                               ({ Errors = [] }) => Effect.forEach(Errors, (failure) => Effect.fail({ ...classify(failure), key: failure.Key }), { discard: true }),
                           ),
             },
-            abortUpload: (Key, UploadId) => request((options) => client.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key, UploadId }), options)),
+            abortUpload: (Key, UploadId) => classify.request((options) => client.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key, UploadId }), options)),
             endpoint: signature.bucketUrl,
             sign: signature.sign,
         };

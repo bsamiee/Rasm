@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/typesetting suites over binary tables, names, bidi, scripts, breaks, shaping, kerning, and composition",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@fontsource-variable/google-sans-flex": "catalog:",

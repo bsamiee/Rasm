@@ -1,25 +1,20 @@
 import { createServer } from 'node:http';
-import { GetObjectCommand, ListObjectsV2Command, PutBucketCorsCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, ListObjectsV2Command, PutBucketCorsCommand } from '@aws-sdk/client-s3';
 import { layerServer } from '@effect/platform-node/NodeHttpServer';
 import { assert, layer } from '@effect/vitest';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { S3 } from '@rasm/object-storage/providers/s3';
-import { SignatureV4 } from '@rasm/object-storage/signature-v4';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { uploadObject } from '@rasm/object-storage/upload-object';
-import { Array, ByteSize, Config, Context, Effect, Layer, Number, Option, Record, Redacted, Ref, Schedule, Stream, Struct } from 'effect';
+import { Array, ByteSize, Config, Context, Effect, Layer, Number, Option, Redacted, Ref, Schedule, Stream, Struct } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { rustfs } from '#/rustfs';
+import { Rustfs } from '#/rustfs';
 import { signingCases } from '#/signing-cases';
 import { storageCases } from '#/storage-cases';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const { AbortMultipartUpload, CreateMultipartUpload, GetObject, ListParts, PutObject, UploadPart } = PresignedUrl.Request.cases;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const settings = Config.all({ bucket: Config.NonEmptyString('BUCKET'), ...SignatureV4.environment });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,56 +26,33 @@ const send = Effect.fnUntraced(function* (target: typeof PresignedUrl.Request.Ty
 
 const createUpload = (key: string) => send(CreateMultipartUpload.make({ key })).pipe(Effect.flatMap(({ body }) => Effect.fromNullishOr(/<UploadId>(?<id>[^<]+)<\/UploadId>/v.exec(body)?.groups?.['id'])));
 
-const connect = Effect.gen(function* () {
-    const { bucket, credentials, ...connection } = yield* settings;
-    const client = yield* Effect.acquireRelease(
-        Effect.sync(() => new S3Client({ ...connection, forcePathStyle: true, credentials: { accessKeyId: Redacted.value(credentials.accessKeyId), secretAccessKey: Redacted.value(credentials.secretAccessKey) } })),
-        (opened) => Effect.sync(() => opened.destroy()),
+const observe = Effect.fnUntraced(function* (prefix: string) {
+    const { bucket, client } = yield* Rustfs;
+    const { Contents = [] } = yield* Effect.promise(() => client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix })));
+    return yield* Effect.forEach(
+        Contents,
+        Effect.fnUntraced(function* ({ Key }) {
+            const key = yield* Effect.fromNullishOr(Key);
+            const { Body, ETag } = yield* Effect.promise(() => client.send(new GetObjectCommand({ Bucket: bucket, Key: key })));
+            const stream = yield* Effect.fromNullishOr(Body);
+            return { key, body: yield* Effect.promise(() => stream.transformToByteArray()), etag: ETag };
+        }),
     );
-    return { bucket, client };
-});
-const observe = Effect.fnUntraced(
-    function* (prefix: string) {
-        const { bucket, client } = yield* connect;
-        const { Contents = [] } = yield* Effect.promise(() => client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix })));
-        const entries = yield* Effect.forEach(Contents, ({ Key = '' }) =>
-            Effect.promise(async () => {
-                const { Body, ETag } = await client.send(new GetObjectCommand({ Bucket: bucket, Key }));
-                return [Key, { body: (await Body?.transformToByteArray()) ?? new Uint8Array(), etag: ETag }] as const;
-            }),
-        );
-        return Record.fromEntries(entries);
-    },
-    Effect.scoped,
-    Effect.orDie,
-);
+}, Effect.orDie);
+
 const upload = Effect.fnUntraced(function* (key: string, file: Blob, { completion, resumed }: { readonly completion: 'Answered' | 'Repeated' | 'Refused'; readonly resumed: boolean }) {
     const [storage, http, failing] = yield* Effect.all([ObjectStorage, HttpClient.HttpClient, Ref.make({ Answered: 0, Repeated: 1, Refused: 2 }[completion])]);
     const answering = HttpClient.transform(http, (response, request) =>
         request.method === 'POST' && request.url.includes('uploadId=') ? Effect.flatMap(Ref.getAndUpdate(failing, Number.decrement), (left) => (left > 0 ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response('<Error><Code>InternalError</Code></Error>'))) : response)) : response,
     );
     const options = { key, file, retry: Schedule.recurs(1) };
-    const cut = uploadObject({
-        ...options,
-        abortOnError: false,
-        sign: (request) =>
-            Effect.filterOrFail(
-                storage.sign(request),
-                () => request._tag !== 'CompleteMultipartUpload',
-                () => request,
-            ),
-    }).pipe(
-        Stream.runDrain,
-        Effect.flip,
-        Effect.flatMap((failure) => (failure._tag === 'CompleteMultipartUpload' ? Effect.succeed(failure.uploadId) : Effect.fail(failure))),
-    );
-    const uploadId = yield* resumed ? cut : Effect.undefined;
+    const uploadId = yield* resumed ? Rustfs.interruptUpload({ ...options, abortOnError: false }) : Effect.undefined;
     return yield* uploadObject({ ...options, uploadId, sign: storage.sign }).pipe(Stream.runDrain, Effect.provideService(HttpClient.HttpClient, answering));
 }, Effect.isSuccess);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(rustfs, { excludeTestServices: true })('S3', (it) => {
+layer(Rustfs.layer, { excludeTestServices: true })('S3', (it) => {
     storageCases(it, { deleteLimit: 1000, invalidKeys: ['', '.', '..', 'x/../a', 'x/./a'], observe, upload });
 
     signingCases(it);
@@ -121,7 +93,7 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
     it.effect(
         'lets a page of another origin send every header it signs, under the rules PresignedUrl states and the metadata it names',
         Effect.fnUntraced(function* () {
-            const { bucket, client } = yield* connect;
+            const { bucket, client } = yield* Rustfs;
             const { methods, headers, exposeHeaders } = PresignedUrl.cors;
             yield* Effect.promise(() => client.send(new PutBucketCorsCommand({ Bucket: bucket, CORSConfiguration: { CORSRules: [{ AllowedOrigins: ['https://app.test'], AllowedMethods: [...methods], AllowedHeaders: [...headers, 'x-amz-meta-title'], ExposeHeaders: exposeHeaders }] } })));
             const signed = yield* ObjectStorage.use((storage) => storage.sign(PutObject.make({ key: 'cors.txt' }), { contentType: 'text/plain', contentEncoding: 'gzip', contentLanguage: 'fa', contentDisposition: 'inline', cacheControl: 'no-cache', metadata: { title: 'plan' } }));
@@ -136,7 +108,7 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
         'refuses to copy an object another writer replaced since its attributes were read',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
-            const { requestHandler } = (yield* connect).client.config;
+            const { requestHandler } = (yield* Rustfs).client.config;
             const context = yield* Effect.context<never>();
             const replace = storage.put('raced/source', 'second', { contentType: 'text/plain' });
             const replacing = {
@@ -146,7 +118,7 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
                 },
             };
             yield* storage.put('raced/source', '<p>first</p>', { contentType: 'text/html' });
-            const error = yield* ObjectStorage.use((raced) => Effect.flip(raced.copy('raced/source', 'raced/target', { cacheControl: 'no-cache' }))).pipe(Effect.provide(S3.layerConfig(Config.map(settings, (config) => ({ ...config, client: { requestHandler: replacing } })))));
+            const error = yield* ObjectStorage.use((raced) => Effect.flip(raced.copy('raced/source', 'raced/target', { cacheControl: 'no-cache' }))).pipe(Effect.provide(S3.layerConfig(Config.map(Rustfs.settings, (config) => ({ ...config, client: { requestHandler: replacing } })))));
             assert.deepStrictEqual([error.reason._tag, error.key, yield* storage.head('raced/target')], ['PreconditionFailed', 'raced/source', Option.none()]);
         }),
     );
@@ -181,7 +153,7 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
         'reports a missing bucket as unavailable storage, and an object missing from one it has as not found',
         Effect.fnUntraced(function* () {
             const absent = ObjectStorage.use((storage) => Effect.flip(storage.get('absent')));
-            const [bucket, object] = yield* Effect.all([absent.pipe(Effect.provide(S3.layerConfig(Config.map(settings, (config) => ({ ...config, bucket: 'absent-bucket' }))))), absent]);
+            const [bucket, object] = yield* Effect.all([absent.pipe(Effect.provide(S3.layerConfig(Config.map(Rustfs.settings, (config) => ({ ...config, bucket: 'absent-bucket' }))))), absent]);
             assert.deepStrictEqual([bucket.reason._tag, object.reason._tag], ['Unavailable', 'NotFound']);
         }),
     );
@@ -189,7 +161,7 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
     it.effect(
         'reports a wrong secret as denied access',
         Effect.fnUntraced(function* () {
-            const denied = S3.layerConfig(Config.map(settings, (config) => ({ ...config, credentials: { ...config.credentials, secretAccessKey: Redacted.make('another-secret') } })));
+            const denied = S3.layerConfig(Config.map(Rustfs.settings, (config) => ({ ...config, credentials: { ...config.credentials, secretAccessKey: Redacted.make('another-secret') } })));
             const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.get('denied'))).pipe(Effect.provide(denied));
             assert.strictEqual(error.reason._tag, 'AccessDenied');
         }),
@@ -199,7 +171,7 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
         'signs with the credentials its client resolves',
         Effect.fnUntraced(function* () {
             yield* ObjectStorage.use((storage) => storage.put('resolved.txt', 'held'));
-            const resolving = S3.layerConfig(Config.map(settings, ({ credentials, ...config }) => ({ ...config, client: { credentials: () => Promise.resolve({ accessKeyId: Redacted.value(credentials.accessKeyId), secretAccessKey: Redacted.value(credentials.secretAccessKey) }) } })));
+            const resolving = S3.layerConfig(Config.map(Rustfs.settings, ({ credentials, ...config }) => ({ ...config, client: { credentials: () => Promise.resolve({ accessKeyId: Redacted.value(credentials.accessKeyId), secretAccessKey: Redacted.value(credentials.secretAccessKey) }) } })));
             assert.deepStrictEqual(yield* send(GetObject.make({ key: 'resolved.txt' })).pipe(Effect.provide(resolving)), { status: 200, body: 'held' });
         }),
     );

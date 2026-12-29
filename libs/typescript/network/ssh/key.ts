@@ -1,6 +1,6 @@
 import { AlgorithmRegistry, getCrypto, parsePublicKey, SSH, type SshDigestAlgorithm, SshPrivateKey, SshPublicKey, SshSignature } from '@peculiar/ssh';
 import { runProcess } from '@rasm/process/run';
-import { Array, Bytes, Duration, Effect, Redacted, Result, Schema, SchemaTransformation, String } from 'effect';
+import { Array, Bytes, Duration, Effect, Redacted, Schema, type SchemaAST, SchemaIssue, SchemaTransformation, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Host } from 'effect/net';
 import { SshError } from '#/errors';
@@ -9,12 +9,11 @@ import { Wire } from '#/wire';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const line = /^[a-z][\-.0-9@a-z]+ [+\/0-9A-Za-z]+={0,2}(?: [^\s\p{Cc}\p{Cs}](?:[^\p{Cc}\p{Cs}\u{2028}\u{2029}]*[^\s\p{Cc}\p{Cs}])?)?$/v;
-const isKey = (text: string) =>
-    line.test(text) &&
-    Result.match(
-        Result.try(() => parsePublicKey(text)),
-        { onFailure: () => false, onSuccess: ({ type, keyData }) => keyData.length > 4 + type.length && !type.includes('-cert-v') },
-    );
+const format = ({ type, data, comment }: typeof SshKey.Encoded) => [type, data.toBase64(), ...Array.fromNullishOr(comment)].join(' ');
+const parse = (text: string, options?: SchemaAST.ParseOptions) => {
+    const invalid = () => new SchemaIssue.InvalidValue({ expected: 'OpenSSH public key' }, text, options);
+    return line.test(text) ? Effect.try({ try: () => parsePublicKey(text), catch: invalid }).pipe(Effect.filterOrFail(({ type, keyData }) => keyData.length > 4 + type.length && !type.includes('-cert-v'), invalid)) : Effect.fail(invalid());
+};
 
 const attempt = <A>(detail: string, task: () => Promise<A>) => Effect.tryPromise({ try: task, catch: SshError.from({ _tag: 'Protocol', detail }, 'ssh-key') });
 
@@ -31,15 +30,15 @@ const ecdsaText = (d: string, publicBlob: Uint8Array) => {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class SshKey extends Schema.Class<SshKey, { readonly brand: unique symbol }>('SshKey')({ type: Schema.NonEmptyString, data: Schema.Uint8Array, comment: Schema.optionalKey(Schema.NonEmptyString) }) {
-    static readonly Line: Schema.Codec<SshKey, string> = Schema.String.check(Schema.makeFilter(isKey, { expected: 'OpenSSH public key' })).pipe(
+    static readonly Line: Schema.Codec<SshKey, string> = Schema.String.pipe(
         Schema.decodeTo(
             SshKey,
-            SchemaTransformation.transform<typeof SshKey.Encoded, string>({
-                decode: (text) => {
-                    const { type, keyData, comment } = parsePublicKey(text);
-                    return { type, data: keyData, ...(comment !== undefined && { comment }) };
+            SchemaTransformation.transformEffect<typeof SshKey.Encoded, string>({
+                decode: (text, options) => Effect.map(parse(text, options), ({ type, keyData, comment }) => ({ type, data: keyData, ...(comment !== undefined && { comment }) })),
+                encode: (key, options) => {
+                    const text = format(key);
+                    return Effect.as(parse(text, options), text);
                 },
-                encode: ({ type, data, comment }) => [type, data.toBase64(), ...Array.fromNullishOr(comment)].join(' '),
             }),
         ),
     );
@@ -67,16 +66,16 @@ class SshKey extends Schema.Class<SshKey, { readonly brand: unique symbol }>('Ss
         const { stdout, stderr } = yield* runProcess(['ssh-keyscan', '-q', '-p', `${target.port}`, ...(types.length > 0 ? ['-t', Array.dedupe(types).join(',')] : []), ...(Number.isFinite(limit) ? ['-T', `${limit}`] : []), '--', Host.formatHost(target.host)]).pipe(
             Effect.catchTag('ProcessError', (processError) => SshError.of({ _tag: 'Unreachable', output: processError.stderr.trim() }, host, processError)),
         );
-        const keys = Array.filterMap(String.split(stdout, '\n'), (row) => Schema.decodeResult(SshKey.Line)(row.trim().split(/\s+/v).slice(1).join(' ')));
+        const keys = Array.filterMap(String.split(stdout, '\n'), (row) => decodeKey(row.trim().split(/\s+/v).slice(1).join(' ')));
         return Array.isArrayNonEmpty(keys) ? keys : yield* SshError.of({ _tag: 'Unreachable', output: stderr.trim() === '' ? 'no host keys returned' : stderr.trim() }, host);
     });
 
     override toString() {
-        return Schema.encodeSync(SshKey.Line)(this);
+        return encodeKey(this);
     }
 
     fingerprint(algorithm: SshDigestAlgorithm = 'sha256') {
-        return attempt('key digest', () => new SshPublicKey(parsePublicKey(this.toString())).thumbprint(algorithm)).pipe(
+        return this.#use('key digest', (key) => key.thumbprint(algorithm)).pipe(
             Effect.map((digest) => `${algorithm.toUpperCase()}:${digest.toBase64({ omitPadding: true })}`),
             Effect.withSpan('SshKey.fingerprint'),
         );
@@ -84,11 +83,21 @@ class SshKey extends Schema.Class<SshKey, { readonly brand: unique symbol }>('Ss
 
     verify(signature: string, data: Uint8Array, { namespace = 'file' }: { readonly namespace?: string | undefined } = {}) {
         return Effect.try({ try: () => SshSignature.fromText(signature), catch: SshError.from({ _tag: 'Protocol', detail: 'invalid signature' }, 'ssh-key') }).pipe(
-            Effect.flatMap((parsedSignature) => (parsedSignature.namespace === namespace && parsedSignature.publicKey?.keyType === this.type ? attempt('signature verification', () => parsedSignature.verify(data, new SshPublicKey(parsePublicKey(this.toString())))) : Effect.succeed(false))),
+            Effect.flatMap((parsedSignature) => (parsedSignature.namespace === namespace && parsedSignature.publicKey?.keyType === this.type ? this.#use('signature verification', (key) => parsedSignature.verify(data, key)) : Effect.succeed(false))),
             Effect.withSpan('SshKey.verify'),
         );
     }
+
+    #use<A>(detail: string, task: (key: SshPublicKey) => Promise<A>) {
+        return Effect.suspend(() => parse(format(this))).pipe(
+            Effect.mapError(SshError.from({ _tag: 'Protocol', detail }, 'ssh-key')),
+            Effect.flatMap((blob) => attempt(detail, () => task(new SshPublicKey(blob)))),
+        );
+    }
 }
+
+const decodeKey = Schema.decodeResult(SshKey.Line);
+const encodeKey = Schema.encodeSync(SshKey.Line);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

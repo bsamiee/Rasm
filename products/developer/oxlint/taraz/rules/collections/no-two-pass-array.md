@@ -10,12 +10,15 @@ Sorting a copy performs a full sort to select one element. Select the extreme in
 
 Spreading a dynamic number of arguments into `Math.min` or `Math.max` can exceed the engine's argument limit. Effect's numeric reducers preserve NaN, signed zero, and the native empty identities for numeric inputs.
 
+On an array, `flat()` removes one level without calling an identity function for every item. Iterator helpers have different semantics. An iterator's `flatMap` consumes each returned iterable lazily and has no `flat` counterpart.
+
 ## [02]-[REFUSED]
 
 ```ts
 import { Array, Function, Result } from 'effect';
 
 const rows = [first, last];
+rows.flatMap((row) => row);
 Array.head(Array.sort(rows, order));
 rows.toSorted(order).at(-1);
 Array.filterMap(xs, (x) => Result.fromOption(read(x), Function.constVoid));
@@ -27,6 +30,8 @@ Math.max(...numbers);
 ```ts
 import { Array, Number, Option } from 'effect';
 
+rows.flat();
+rows.values().flatMap((row) => row);
 Array.match(rows, { onEmpty: Option.none, onNonEmpty: (held) => Option.some(Array.min(held, order)) });
 Array.getSomes(Array.map(xs, read));
 Array.filterMap(xs, readResult);

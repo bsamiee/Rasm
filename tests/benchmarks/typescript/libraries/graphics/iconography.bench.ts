@@ -51,44 +51,42 @@ describe('@rasm/iconography', () => {
                     }),
                 ).pipe(Effect.map((symbols) => [count, symbols] as const)),
             );
-            yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload('SpriteSheet.create symbols', {
-                        work: (symbols) =>
-                            run(
-                                SpriteSheet.create(
-                                    Record.fromIterableWith(symbols, ({ name, icon }) => [name, icon]),
-                                    { prefix: 'ic-' },
-                                ),
+            yield* Workload.effect(bench, inputs, (workload) => [
+                workload('SpriteSheet.create symbols', {
+                    work: (symbols) =>
+                        run(
+                            SpriteSheet.create(
+                                Record.fromIterableWith(symbols, ({ name, icon }) => [name, icon]),
+                                { prefix: 'ic-' },
                             ),
-                        verify: ({ svg }, symbols) =>
-                            assert.deepStrictEqual(
-                                Xml.parse(svg)
-                                    .pipe(Result.getOrThrow, Xml.children('symbol'))
-                                    .map((symbol) => [symbol.attributes['id'], paths(symbol)]),
-                                Array.sortWith(symbols, Struct.get('name'), Order.String).map(({ name, master }) => [`ic-${name}`, paths(master.root)]),
-                            ),
-                        digest: Struct.get('svg'),
-                    }),
-                    workload('renderer.png symbols', {
-                        work: (symbols) => run(Renderer.use((renderer) => Effect.forEach(symbols, ({ icon }) => renderer.png(icon, { theme, frame: FRAME })))),
-                        verify: (images, symbols) => {
-                            assert.strictEqual(images.length, symbols.length);
-                            assert.isTrue(
-                                Array.zipWith(images, symbols, (image, { covered }) => {
-                                    const { width, height, channels, data, depth } = decode(image, { checkCrc: true });
-                                    const opacity = data.values().reduce((total, channel, index) => (index % channels === 3 ? total + channel : total), 0);
-                                    return (
-                                        [width, height, channels, depth].every((value, index) => value === [FRAME.width, FRAME.height, PAINT.channels.length, Uint8Array.BYTES_PER_ELEMENT * 8][index]) &&
-                                        Math.abs(opacity / (0xff * width * height) - covered) < 0.02 &&
-                                        data.every((channel, index) => data[index - (index % channels) + 3] !== 0xff || channel === PAINT.channels[index % channels])
-                                    );
-                                }).every(Boolean),
-                            );
-                        },
-                    }),
-                ]),
-            );
+                        ),
+                    verify: ({ svg }, symbols) =>
+                        assert.deepStrictEqual(
+                            Xml.parse(svg)
+                                .pipe(Result.getOrThrow, Xml.children('symbol'))
+                                .map((symbol) => [symbol.attributes['id'], paths(symbol)]),
+                            Array.sortWith(symbols, Struct.get('name'), Order.String).map(({ name, master }) => [`ic-${name}`, paths(master.root)]),
+                        ),
+                    digest: Struct.get('svg'),
+                }),
+                workload('renderer.png symbols', {
+                    work: (symbols) => run(Renderer.use((renderer) => Effect.forEach(symbols, ({ icon }) => renderer.png(icon, { theme, frame: FRAME })))),
+                    verify: (images, symbols) => {
+                        assert.strictEqual(images.length, symbols.length);
+                        assert.isTrue(
+                            Array.zipWith(images, symbols, (image, { covered }) => {
+                                const { width, height, channels, data, depth } = decode(image, { checkCrc: true });
+                                const opacity = data.values().reduce((total, channel, index) => (index % channels === 3 ? total + channel : total), 0);
+                                return (
+                                    [width, height, channels, depth].every((value, index) => value === [FRAME.width, FRAME.height, PAINT.channels.length, Uint8Array.BYTES_PER_ELEMENT * 8][index]) &&
+                                    Math.abs(opacity / (0xff * width * height) - covered) < 0.02 &&
+                                    data.every((channel, index) => data[index - (index % channels) + 3] !== 0xff || channel === PAINT.channels[index % channels])
+                                );
+                            }).every(Boolean),
+                        );
+                    },
+                }),
+            ]);
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 });

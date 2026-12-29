@@ -3,7 +3,7 @@ import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:pat
 import process from 'node:process';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Data, Option, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Data, Option, Result, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -40,7 +40,6 @@ class Includes extends Data.Class<{ readonly root: string }> {
 
     readonly roots = Array.dedupe([this.root, realpathSync(this.root)]);
     readonly located = (absolute: string) => this.roots.map((folder) => NxWorkspace.relativize(folder, absolute)).find(NxWorkspace.isContained) ?? absolute;
-    readonly #directives = new Map<string, readonly RegExpExecArray['groups'][]>();
     from(file: string, flags: readonly string[], directory = this.root): readonly string[] {
         const { root } = this;
         const paths = Map.groupBy(Includes.search(flags), Struct.get('option'));
@@ -49,35 +48,33 @@ class Includes extends Data.Class<{ readonly root: string }> {
         const headers = [...folders('-I'), ...environment(Includes.environment[0]), ...folders('-isystem'), ...SYSTEM[Includes.language(file)].flatMap(environment), ...folders('-idirafter')];
         const quoted = [...folders('-iquote'), ...headers];
         const embedded = folders('--embed-dir=');
-        const directives = (at: string) =>
-            this.#directives.getOrInsertComputed(at, (path) =>
-                readFileSync(join(root, path), 'utf-8')
-                    .matchAll(INCLUDE)
-                    .map(({ groups }) => groups)
-                    .toArray(),
-            );
-        const resolveFrom = (at: string, local: readonly string[], angled: readonly string[]) => (groups: RegExpExecArray['groups']) => {
-            const search = UndefinedOr.match(groups?.['quoted'], { onDefined: () => [dirname(at), ...local], onUndefined: () => angled });
-            const path = groups?.['quoted'] ?? groups?.['angled'] ?? '';
-            const found = search
-                .values()
-                .map((folder) => resolve(root, folder, path))
-                .find((candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile() === true);
-            return Array.fromNullishOr(found).map(this.located).filter(NxWorkspace.isContained);
-        };
-        const files = Traversal.from([file], (at) =>
-            directives(at)
-                .filter((groups) => groups?.['embed'] === undefined)
-                .flatMap(resolveFrom(at, quoted, headers)),
-        );
-        return Array.dedupe([
-            ...files,
-            ...files.flatMap((at) =>
-                directives(at)
-                    .filter((groups) => groups?.['embed'] !== undefined)
-                    .flatMap(resolveFrom(at, embedded, embedded)),
-            ),
-        ]);
+        const assets = new Set<string>();
+        const files = Traversal.from([file], (at) => {
+            const references = readFileSync(join(root, at), 'utf-8')
+                .matchAll(INCLUDE)
+                .flatMap(({ groups }) => {
+                    const local = groups?.['quoted'];
+                    const embed = groups?.['embed'] !== undefined;
+                    const path = local ?? groups?.['angled'] ?? '';
+                    const includes = local === undefined ? headers : quoted;
+                    const search = embed ? embedded : includes;
+                    const foldersToRead = local === undefined ? search : [dirname(at), ...search];
+                    const found = foldersToRead
+                        .values()
+                        .map((folder) => resolve(root, folder, path))
+                        .find((candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile() === true);
+                    return Array.fromNullishOr(found)
+                        .map(this.located)
+                        .filter(NxWorkspace.isContained)
+                        .map((name) => (embed ? Result.fail(name) : Result.succeed(name)));
+                });
+            const [nested, included] = Array.separate(references);
+            included.forEach((asset) => {
+                assets.add(asset);
+            });
+            return nested;
+        });
+        return Array.dedupe([...files, ...assets]);
     }
 }
 

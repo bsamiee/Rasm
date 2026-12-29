@@ -1,6 +1,7 @@
 import { Effect, MutableRef, Number, Queue, Record, Stream } from 'effect';
 import { HtmlSubscription } from 'effect/ui/html';
 import { ancestors } from '#/ancestors';
+import type { Point } from '#/point';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -100,6 +101,16 @@ class CoordinateSpace {
             Stream.map(() => this.fromClient()),
             Stream.changesWith((one, other) => one === other),
         );
+    }
+
+    static bounds(rect: DOMRectInit, transform: DOMMatrixReadOnly): DOMRect {
+        const { p1, p2, p3, p4 } = DOMQuad.fromRect(rect);
+        return new DOMQuad(transform.transformPoint(p1), transform.transformPoint(p2), transform.transformPoint(p3), transform.transformPoint(p4)).getBounds();
+    }
+
+    toLocal(point: DOMPointInit): Point {
+        const { x, y } = this.fromClient().transformPoint(point);
+        return { x, y };
     }
 
     fromClient(): DOMMatrixReadOnly {

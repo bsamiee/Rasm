@@ -1,6 +1,6 @@
 import type { Stats } from 'node:fs';
 import type files from 'node:fs/promises';
-import { Array, ByteSize, Clock, Effect, FileSystem, Option, Path, PlatformError, Predicate, Random, Record, Ref, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, ByteSize, Clock, Effect, FileSystem, Option, Path, PlatformError, Predicate, Random, Record, Result, Schema, type Scope, Stream, Struct, SynchronizedRef } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -56,38 +56,39 @@ const makeFileSystem = Effect.fnUntraced(function* (module: unknown) {
             call('open', path, () => host.open(path, flag, mode)),
             (opened) => Effect.orDie(call('close', path, () => host.close(opened))),
         );
-        const cursor = yield* Ref.make(0n);
-        const checkPosition = (method: string, position: bigint) => (position < 0n ? refuse(method, 'position lies before the start of the file') : Effect.succeed(position));
-        const read: FileSystem.File['read'] = Effect.fnUntraced(function* ({ buffer, byteLength, byteOffset }, { position } = {}) {
-            const start = yield* checkPosition('read', position ?? (yield* Ref.get(cursor)));
-            const { bytesRead } = yield* call('read', path, () => host.read(descriptor, buffer, byteOffset, byteLength, Number(start)));
-            yield* position === undefined ? Ref.set(cursor, start + BigInt(bytesRead)) : Effect.void;
-            return bytesRead;
-        });
-        const write: FileSystem.File['write'] = Effect.fnUntraced(function* ({ buffer, byteLength, byteOffset }) {
-            const start = yield* Ref.get(cursor);
-            const { bytesWritten } = yield* call('write', path, () => host.write(descriptor, buffer, byteOffset, byteLength, appends ? -1 : Number(start)));
-            yield* appends ? Effect.void : Ref.set(cursor, start + BigInt(bytesWritten));
-            return bytesWritten;
-        });
-        const writeAll: FileSystem.File['writeAll'] = Effect.fnUntraced(function* (bytes) {
-            const writeRemaining = write(bytes).pipe(
-                Effect.filterOrFail(
-                    (count) => count > 0,
-                    () => PlatformError.systemError({ _tag: 'WriteZero', module: 'FileSystem', method: 'writeAll', pathOrDescriptor: path }),
-                ),
-                Effect.flatMap((count) => writeAll(bytes.subarray(count))),
-            );
-            yield* bytes.length === 0 ? Effect.void : writeRemaining;
-        });
+        const cursor = SynchronizedRef.makeUnsafe(0n);
+        const positionOf = (method: string, position: bigint) => (position < 0n ? refuse(method, 'position lies before the start of the file') : Effect.succeed(position));
+        const advance = (transfer: (at: bigint) => Effect.Effect<number, PlatformError.PlatformError>) => SynchronizedRef.modifyEffect(cursor, (start) => Effect.map(transfer(start), (count) => [count, start + BigInt(count)] as const));
+        const read: FileSystem.File['read'] = ({ buffer, byteLength, byteOffset }, { position } = {}) => {
+            const from = (start: bigint) =>
+                Effect.map(
+                    call('read', path, () => host.read(descriptor, buffer, byteOffset, byteLength, Number(start))),
+                    Struct.get('bytesRead'),
+                );
+            return position === undefined ? advance(from) : Effect.flatMap(positionOf('read', position), from);
+        };
+        const write: FileSystem.File['write'] = ({ buffer, byteLength, byteOffset }) => {
+            const at = (start: bigint) =>
+                Effect.map(
+                    call('write', path, () => host.write(descriptor, buffer, byteOffset, byteLength, Number(start))),
+                    Struct.get('bytesWritten'),
+                );
+            return appends ? at(-1n) : advance(at);
+        };
+        const writeAll: FileSystem.File['writeAll'] = (bytes) =>
+            bytes.length === 0
+                ? Effect.void
+                : write(bytes).pipe(
+                      Effect.filterOrFail(
+                          (count) => count > 0,
+                          () => PlatformError.systemError({ _tag: 'WriteZero', module: 'FileSystem', method: 'writeAll', pathOrDescriptor: path }),
+                      ),
+                      Effect.flatMap((count) => writeAll(bytes.subarray(count))),
+                  );
         return {
             [FileSystem.FileTypeId]: FileSystem.FileTypeId,
             stat: stat(path),
-            seek: (offset, from) =>
-                Ref.get(cursor).pipe(
-                    Effect.flatMap((position) => checkPosition('seek', offset + { start: 0n, current: position }[from])),
-                    Effect.tap((position) => Ref.set(cursor, position)),
-                ),
+            seek: (offset, from) => SynchronizedRef.updateAndGetEffect(cursor, (current) => positionOf('seek', offset + { start: 0n, current }[from])),
             sync: unsupported('sync')(),
             truncate: unsupported('truncate'),
             read,
@@ -113,24 +114,11 @@ const makeFileSystem = Effect.fnUntraced(function* (module: unknown) {
         );
     const list = (path: string) => call('readDirectory', path, () => host.readdir(path));
     const readDirectoryEntries = (path: string) =>
-        Effect.flatMap(
-            list(path),
-            Effect.forEach(
-                (name) =>
-                    Effect.map(
-                        typeOf(join(path, name)),
-                        Option.map((type) => ({ name, type })),
-                    ),
-                { concurrency: 'unbounded' },
-            ),
-        ).pipe(Effect.map(Array.getSomes));
+        Effect.flatMap(list(path), (names) => Effect.filterMapEffect(names, (name) => Effect.map(typeOf(join(path, name)), (type) => Option.match(type, { onNone: () => Result.failVoid, onSome: (value) => Result.succeed({ name, type: value }) })), { concurrency: 'unbounded' }));
+    const visitChildren = <A, Discard extends boolean>(path: string, visit: (child: string, type: FileSystem.File.Type, name: string) => Effect.Effect<A, PlatformError.PlatformError>, options: { readonly discard: Discard; readonly concurrency?: 'unbounded' }) =>
+        Effect.flatMap(readDirectoryEntries(path), (entries) => Effect.forEach(entries, ({ name, type }) => visit(join(path, name), type, name), options));
     const readDirectory = (path: string, { recursive = false }: { readonly recursive?: boolean | undefined } = {}): Effect.Effect<string[], PlatformError.PlatformError> =>
-        recursive
-            ? Effect.flatMap(
-                  readDirectoryEntries(path),
-                  Effect.forEach(({ name, type }) => (isDirectory(type) ? Effect.map(readDirectory(join(path, name), { recursive }), (nested) => [name, ...nested.map((entry) => join(name, entry))]) : Effect.succeed([name])), { concurrency: 'unbounded' }),
-              ).pipe(Effect.map(Array.flatten))
-            : list(path);
+        recursive ? visitChildren(path, (child, type, name) => (isDirectory(type) ? Effect.map(readDirectory(child, { recursive }), (nested) => [name, ...nested.map((entry) => join(name, entry))]) : Effect.succeed([name])), { discard: false, concurrency: 'unbounded' }).pipe(Effect.map(Array.flatten)) : list(path);
     const makeDirectory: FileSystem.FileSystem['makeDirectory'] = (path, options) => {
         const created = Effect.asVoid(call('makeDirectory', path, () => host.mkdir(path, { ...options })));
         const unlessFolder = Effect.catchReason(created, 'PlatformError', 'AlreadyExists', (_, error) => Effect.flatMap(typeOf(path), (type) => (Option.contains(type, 'Directory') ? Effect.void : Effect.fail(error))));
@@ -138,10 +126,7 @@ const makeFileSystem = Effect.fnUntraced(function* (module: unknown) {
     };
     const ignoreNotFound = (removal: Effect.Effect<void, PlatformError.PlatformError>) => Effect.catchReason(removal, 'PlatformError', 'NotFound', () => Effect.void);
     const removeEntry = (path: string, type: FileSystem.File.Type, recursive: boolean): Effect.Effect<void, PlatformError.PlatformError> => {
-        const removeEntries = Effect.flatMap(
-            readDirectoryEntries(path),
-            Effect.forEach((entry) => ignoreNotFound(removeEntry(join(path, entry.name), entry.type, true)), { concurrency: 'unbounded', discard: true }),
-        );
+        const removeEntries = visitChildren(path, (child, childType) => ignoreNotFound(removeEntry(child, childType, true)), { discard: true, concurrency: 'unbounded' });
         const removeOwn = Effect.asVoid(call('remove', path, () => (isDirectory(type) ? host.rmdir(path) : host.unlink(path))));
         return recursive && isDirectory(type) ? Effect.andThen(removeEntries, removeOwn) : removeOwn;
     };
@@ -152,10 +137,7 @@ const makeFileSystem = Effect.fnUntraced(function* (module: unknown) {
     const copyEntry = (from: string, to: string, type: FileSystem.File.Type, overwrite: boolean): Effect.Effect<void, PlatformError.PlatformError> =>
         Effect.gen(function* () {
             const targetType = yield* typeOf(to);
-            const copyEntries = Effect.flatMap(
-                readDirectoryEntries(from),
-                Effect.forEach((entry) => copyEntry(join(from, entry.name), join(to, entry.name), entry.type, overwrite), { discard: true }),
-            );
+            const copyEntries = visitChildren(from, (child, childType, name) => copyEntry(child, join(to, name), childType, overwrite), { discard: true });
             const copyContent = overwrite || Option.isNone(targetType) ? copyFile(from, to) : Effect.void;
             yield* Option.exists(targetType, (existingType) => isDirectory(existingType) !== isDirectory(type)) ? PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method: 'copy', pathOrDescriptor: to }) : Effect.void;
             yield* isDirectory(type) ? Effect.andThen(makeDirectory(to, { recursive: true }), copyEntries) : copyContent;
@@ -198,14 +180,7 @@ const makeFileSystem = Effect.fnUntraced(function* (module: unknown) {
         makeTempDirectoryScoped: (options) => removeOnClose(makeTempDirectory(options)),
         makeTempFile,
         makeTempFileScoped: (options) => removeOnClose(makeTempFile(options)),
-        chmod: unsupported('chmod'),
-        chown: unsupported('chown'),
-        link: unsupported('link'),
-        readLink: unsupported('readLink'),
-        realPath: unsupported('realPath'),
-        symlink: unsupported('symlink'),
-        truncate: unsupported('truncate'),
-        utimes: unsupported('utimes'),
+        ...Record.map(Struct.Record(['chmod', 'chown', 'link', 'readLink', 'realPath', 'symlink', 'truncate', 'utimes'], unsupported), (refusal, method) => refusal(method)),
         watch: () => Stream.unwrap(unsupported('watch')()),
     });
 });

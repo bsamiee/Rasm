@@ -2,7 +2,7 @@ import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Array, Effect, Number, Option, Schema } from 'effect';
+import { Array, Effect, Number, Option, Schema, Struct } from 'effect';
 import { Ink } from '#/rendering/ink';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,41 +30,38 @@ class IconGrid extends Schema.Class<IconGrid, { readonly brand: unique symbol }>
     static readonly Finding = Finding;
 
     verify(ink: Ink): readonly (typeof Finding.Type)[] {
-        const isNear = (received: number, expected: number, slack = ink.roundoff) => Math.abs(received - expected) <= slack;
-        const strokes = ink.layers.filter(Ink.Layer.guards.Stroke);
+        const { canvas, layers, roundoff, tolerance } = ink;
+        const isNear = (received: number, expected: number, slack = roundoff) => Math.abs(received - expected) <= slack;
+        const strokes = layers.filter(Ink.Layer.guards.Stroke);
         const outline = ink.outline();
+        const safe = Box.make({ x: canvas.x, y: canvas.y, ...this.canvas }).pad(tolerance - this.padding);
         return Array.dedupeWith(
             [
-                ...(sameSize(ink.canvas.size, this.canvas) ? [] : [Finding.cases.Canvas.make({ received: ink.canvas.size })]),
-                ...Option.toArray(outline.bounds())
-                    .filter(
-                        (bounds) =>
-                            !Box.make({ x: ink.canvas.x, y: ink.canvas.y, ...this.canvas })
-                                .pad(ink.tolerance - this.padding)
-                                .containsBox(bounds),
-                    )
-                    .map((bounds) => Finding.cases.SafeArea.make({ ink: bounds })),
+                ...(sameSize(canvas.size, this.canvas) ? [] : [Finding.cases.Canvas.make({ received: canvas.size })]),
+                ...Option.toArray(outline.bounds()).flatMap((bounds) => (safe.containsBox(bounds) ? [] : [Finding.cases.SafeArea.make({ ink: bounds })])),
                 ...Option.toArray(this.stroke).flatMap(({ width, ...ends }) =>
                     strokes.flatMap(({ stroke }) => [...(isNear(stroke.width, width) ? [] : [Finding.cases.StrokeWidth.make({ received: stroke.width })]), ...(sameEnds(stroke, ends) ? [] : [Finding.cases.StrokeEnds.make({ cap: stroke.cap, join: stroke.join })])]),
                 ),
-                ...Option.toArray(this.subdivision).flatMap((step) =>
-                    strokes
-                        .flatMap(({ path }) => path.toPolygons().flat())
-                        .flatMap(({ x, y }) => [
-                            { coordinate: x, offset: x - ink.canvas.x },
-                            { coordinate: y, offset: y - ink.canvas.y },
-                        ])
-                        .filter(({ offset }) => !isNear(offset, Math.round(offset / step) * step))
-                        .map(({ coordinate }) => Finding.cases.OffSubdivision.make({ coordinate })),
-                ),
-                ...Style.match(this.style, {
-                    Outline: () => ink.layers.filter(Ink.Layer.guards.Fill).map(() => Finding.cases.Fill.make({})),
-                    Silhouette: ({ secondaryOpacity }) => ink.layers.filter(({ opacity }) => ![1, ...Option.toArray(secondaryOpacity)].some((expected) => isNear(opacity, expected, Path.Tolerance.binary32(1)))).map(({ opacity }) => Finding.cases.Opacity.make({ received: opacity })),
+                ...Option.toArray(this.subdivision).flatMap((step) => {
+                    const axes = Struct.keys(Point.zero);
+                    const findings = (point: Point) =>
+                        axes.flatMap((axis) => {
+                            const offset = point[axis] - canvas[axis];
+                            return isNear(offset, Math.round(offset / step) * step) ? [] : [Finding.cases.OffSubdivision.make({ coordinate: point[axis] })];
+                        });
+                    return strokes.flatMap(({ path }) => path.toPolygons().flatMap((polygon) => polygon.flatMap(findings)));
                 }),
-                ...ink.layers.filter(Ink.Layer.guards.Text).map(() => Finding.cases.Text.make({})),
+                ...Style.match(this.style, {
+                    Outline: () => (layers.some(Ink.Layer.guards.Fill) ? [Finding.cases.Fill.make({})] : []),
+                    Silhouette: ({ secondaryOpacity }) => {
+                        const allowed = [1, ...Option.toArray(secondaryOpacity)];
+                        return layers.flatMap(({ opacity }) => (allowed.some((expected) => isNear(opacity, expected, Path.Tolerance.binary32(1))) ? [] : [Finding.cases.Opacity.make({ received: opacity })]));
+                    },
+                }),
+                ...(layers.some(Ink.Layer.guards.Text) ? [Finding.cases.Text.make({})] : []),
                 ...Array.match(this.keylines, {
                     onEmpty: () => [],
-                    onNonEmpty: (keylines) => (keylines.some((keyline) => regionOf(keyline, ink.tolerance).covers(outline)) ? [] : [Finding.cases.Keyline.make({ overflow: Number.ReducerMin.combineAll(Array.map(keylines, (keyline) => outline.combine(regionOf(keyline, 0), 'difference').area())) })]),
+                    onNonEmpty: (keylines) => (keylines.some((keyline) => regionOf(keyline, tolerance).covers(outline)) ? [] : [Finding.cases.Keyline.make({ overflow: Number.ReducerMin.combineAll(Array.map(keylines, (keyline) => outline.combine(regionOf(keyline, 0), 'difference').area())) })]),
                 }),
             ],
             sameFinding,

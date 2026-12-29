@@ -5,7 +5,7 @@ import { ExternalDrop } from '@rasm/web-interaction/drag/external';
 import { TextEditor } from '@rasm/web-interaction/text/editor';
 import { TokenText } from '@rasm/web-interaction/text/token-text';
 import { TextTrigger } from '@rasm/web-interaction/text/trigger';
-import { Array, Duration, Effect, Equal, Option, Record, Schema, String } from 'effect';
+import { Array, Duration, Effect, Equal, Function, Option, Record, Schema, String } from 'effect';
 import { Prompt } from 'effect/ai';
 import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from 'effect/ui/html';
@@ -58,7 +58,7 @@ const isFile = (part: Prompt.UserMessagePart): part is Prompt.FilePart => part.t
 
 const createToken = ({ trigger, id }: (typeof Mention.Type)['mention'], label: string): typeof TokenText.Token.Type => ({ type: 'mention', value: id, label, source: label, data: { trigger } });
 
-const toTokenText = (draft: typeof Draft.Type): TokenText => TokenText.of(...draft.flatMap((part) => (part.type === 'text' ? [isMention(part.options) ? createToken(part.options.mention, part.text) : part.text] : [])));
+const toTokenText = Function.memoize((draft: typeof Draft.Type) => TokenText.of(...draft.filter((part) => part.type === 'text').map(({ text, options }) => (isMention(options) ? createToken(options.mention, text) : text))));
 
 const replaceText = (draft: typeof Draft.Type, { parts }: TokenText): typeof Draft.Type => [
     ...parts.filter((part) => part !== '').map((part) => (typeof part === 'string' ? Prompt.textPart({ text: part }) : Prompt.textPart({ text: part.label, options: { mention: { trigger: part.data?.['trigger'] ?? '', id: part.value } } }))),
@@ -67,29 +67,34 @@ const replaceText = (draft: typeof Draft.Type, { parts }: TokenText): typeof Dra
 
 const getFileName = ({ fileName, mediaType }: Prompt.FilePart): string => fileName ?? mediaType;
 
-const canSubmit = (draft: typeof Draft.Type): boolean => draft.some(isFile) || String.hasNonWhitespace(toTokenText(draft).label);
+const canSubmit = (draft: typeof Draft.Type) => draft.some((part) => isFile(part) || String.hasNonWhitespace(part.text));
 
 // --- [MENTIONS]
 
 const rankOptions = SearchMatcher.default.rank({ fields: { label: { value: ({ label }: typeof MentionOption.Type) => label, bound: 'start' } } });
 
-const createRules = (mentions: typeof Mentions.Type): readonly (typeof TextTrigger.Rule.Type)[] => Record.collect(mentions, (sign, options) => ({ sign, maxWords: options.reduce((most, { label }) => Math.max(most, label.split(/\s+/v).length), 1) }));
+const createRules = Function.memoize((mentions: typeof Mentions.Type) => Record.collect(mentions, (sign, options) => ({ sign, maxWords: options.reduce((most, { label }) => Math.max(most, label.split(/\s+/v).length), 1) })));
 
-const filterOptions = (match: Option.Option<typeof TextTrigger.Match.Type>, mentions: typeof Mentions.Type) => Option.match(match, { onNone: () => [], onSome: ({ sign, query }) => (query === '' ? (mentions[sign] ?? []) : rankOptions(mentions[sign] ?? [], query).map(({ item }) => item)) });
-
-const getActiveIndex = (options: readonly (typeof MentionOption.Type)[], activeId: string | null): number =>
-    Math.max(
+const suggestions = (mentions: typeof Mentions.Type, match: Option.Option<typeof TextTrigger.Match.Type>, activeId: string | null) => {
+    const { sign, query } = Option.getOrElse(match, () => ({ sign: '', query: '' }));
+    const candidates = Option.isSome(match) ? (mentions[sign] ?? []) : [];
+    const options = query === '' ? candidates : rankOptions(candidates, query).map(({ item }) => item);
+    const active = Math.max(
         0,
         options.findIndex(({ id }) => id === activeId),
     );
+    return { options, sign, activeOption: options[active], step: (by: number) => options[(active + by + options.length) % options.length] };
+};
 
 const getQuery = ({ sign, query }: typeof TextTrigger.Match.Type): string => `${sign}${query}`;
 
-const insertMention = (text: TokenText, match: typeof TextTrigger.Match.Type, { id, label }: typeof MentionOption.Type, keepsQuery: boolean): TokenText => {
-    const { sign, end } = match;
-    const separator = /^\s/v.test(text.text.slice(end)) ? '' : ' ';
-    return text.replace(match, TokenText.of(createToken({ trigger: sign, id }, `${sign}${label}`), keepsQuery ? ` ${getQuery(match)}` : separator));
-};
+const selectMention = (draft: typeof Draft.Type, match: typeof TextTrigger.Match.Type, option: typeof MentionOption.Type | undefined, keepQuery = false) =>
+    Array.fromNullishOr(option).map(({ id, label }) => {
+        const text = toTokenText(draft);
+        const separator = /^\s/v.test(text.text.slice(match.end)) ? '' : ' ';
+        const token = createToken({ trigger: match.sign, id }, `${match.sign}${label}`);
+        return Events.DraftChanged({ draft: replaceText(draft, text.replace(match, TokenText.of(token, keepQuery ? ` ${getQuery(match)}` : separator))) });
+    });
 
 // --- [EFFECTS]
 
@@ -106,17 +111,6 @@ const readFiles = (files: typeof FileList.Type, accept: readonly string[]) => {
     const acceptedFiles = files.filter((file) => ExternalDrop.matches(accept, file));
     return Command.map(ReadFiles.make({ files: acceptedFiles }), ({ parts, unreadableCount }) => Message.FilesRead({ parts, unreadableCount, refusedCount: files.length - acceptedFiles.length }));
 };
-
-// --- [EVENTS]
-
-const selectMention = ({ draft, mentions }: { readonly draft: typeof Draft.Type; readonly mentions: typeof Mentions.Type }, match: Option.Option<typeof TextTrigger.Match.Type>, id: string | undefined, keepsQuery = false) =>
-    Option.toArray(
-        Option.gen(function* () {
-            const query = yield* match;
-            const option = yield* Array.findFirst(mentions[query.sign] ?? [], (candidate) => candidate.id === id);
-            return Events.DraftChanged({ draft: replaceText(draft, insertMention(toTokenText(draft), query, option, keepsQuery)) });
-        }),
-    );
 
 // --- [TEXTS]
 
@@ -207,20 +201,25 @@ const Input = Part(
                     Selected: ({ selection }) => $.evolve({ selection }),
                     Matched: ({ match: nextMatch }) => $.evolve({ match: nextMatch, activeId: Equal.equals(Option.map(nextMatch, getQuery), Option.map(match, getQuery)) ? activeId : null }),
                     Stepped: ({ by }) => {
-                        const options = filterOptions(match, mentions);
-                        const nextId = options[(getActiveIndex(options, activeId) + by + options.length) % options.length]?.id ?? null;
+                        const nextId = suggestions(mentions, match, activeId).step(by)?.id ?? null;
                         return $.evolve({ activeId: nextId }).run(...Array.fromNullishOr(nextId).map((id) => HtmlCommand.scrollIntoView(OptionRef.at(id), () => Component.noop, { block: 'nearest' })));
                     },
-                    Chosen: ({ match: chosenMatch, keepQuery }) => {
-                        const chosenOptions = filterOptions(Option.some(chosenMatch), mentions);
-                        return $.emit(...selectMention($.props, Option.some(chosenMatch), chosenOptions[getActiveIndex(chosenOptions, activeId)]?.id, keepQuery));
-                    },
+                    Chosen: ({ match: chosenMatch, keepQuery }) => $.emit(...selectMention(draft, chosenMatch, suggestions(mentions, Option.some(chosenMatch), activeId).activeOption, keepQuery)),
                     Submitted: () => (canSubmit(draft) ? $.emit(Events.Submitted({ draft })) : $.model),
                     Received: ({ files }) => $.run(readFiles(files, $.props.accept)),
                 });
             },
             PointerChanged: ($, { isTouch }) => $.evolve({ isTouch }),
-            OptionSelected: ($, { id }) => $.emit(...selectMention($.props, $.model.match, id)),
+            OptionSelected: ($, { id }) =>
+                $.emit(
+                    ...Option.toArray($.model.match).flatMap((match) =>
+                        selectMention(
+                            $.props.draft,
+                            match,
+                            $.props.mentions[match.sign]?.find((option) => option.id === id),
+                        ),
+                    ),
+                ),
             SubmitPressed: ($, { isKeyPress }) => (canSubmit($.props.draft) ? $.emit(Events.Submitted({ draft: $.props.draft })).run(...focusField(isKeyPress)) : $.model),
             StopPressed: ($, { isKeyPress }) => $.emit(Events.StopPressed()).run(...focusField(isKeyPress)),
             FilesAdded: ($, { files }) => $.run(readFiles(files, $.props.accept)),
@@ -249,8 +248,7 @@ const Input = Part(
             const { draft, mentions, completion, canAttach } = p.props;
             const value = toTokenText(draft);
             const accepts = canAttach ? ['Files'] : [];
-            const options = filterOptions(match, mentions);
-            const activeOption = options[getActiveIndex(options, activeId)];
+            const { options, sign, activeOption } = suggestions(mentions, match, activeId);
             const isListOpen = activeOption !== undefined;
             const listId = p.id('list');
             const getOptionId = (id: string) => `${listId}-${id}`;
@@ -262,7 +260,7 @@ const Input = Part(
                 refusedCount,
                 isPressed: pressX !== null,
                 completion: canComplete ? completion : '',
-                sign: Option.match(match, { onNone: () => '', onSome: ({ sign }) => sign }),
+                sign,
                 optionIds: new Set(options.map(({ id }) => id)),
                 field: p.part('div', (b) =>
                     b

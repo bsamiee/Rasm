@@ -1,7 +1,7 @@
+import type { Point } from '@rasm/web-interaction/point';
 import { Array, Effect, Function, MutableRef, Order, Record, Schema } from 'effect';
 import { Mount, Renderer } from 'effect/ui';
 import { attach } from '#/attach';
-import type { Pan } from '#/gestures/pan';
 import { MotionToken } from '#/token';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -64,7 +64,7 @@ const unpin = (element: HTMLElement) => {
     element.toggleAttribute(SIZE, false);
 };
 
-const path = ({ x, y }: typeof Pan.Point.Type, { strength, peak = 0.5 }: NonNullable<(typeof Args.Type)['arc']>, precision: number) => {
+const path = ({ x, y }: Point, { strength, peak = 0.5 }: NonNullable<(typeof Args.Type)['arc']>, precision: number) => {
     const control = { x: x * (1 - peak) + y * strength, y: y * (1 - peak) - x * strength };
     const steps = Math.max(1, Math.ceil(Math.sqrt(Math.hypot(x - 2 * control.x, y - 2 * control.y) / (4 * precision))));
     return Array.makeBy(steps + 1, (step) => {
@@ -117,7 +117,7 @@ const stream = attach<typeof Args.Type, never>(
             const currentPlaces = canTravel && node.matches(when) && MotionToken.hasTravel(node) ? [...measure(node, selector)] : [];
             const startOf = (id: string | HTMLElement, to: Place) => places.get(id) ?? (to.element.matches('[data-collapse]:is([data-starting-style], [data-presence="added"])') ? { ...to, visibleHeight: 0 } : undefined);
             const moves = new Map<Element, { readonly from: Place; readonly to: Place; readonly x: number; readonly y: number }>(currentPlaces.flatMap(([id, to]) => Array.fromNullishOr(startOf(id, to)).map((from) => [to.element, { from, to, x: from[edge] - to[edge], y: from.top - to.top }])));
-            const shiftOf = (element: Element | null): typeof Pan.Point.Type => (element === null || element === node ? { x: 0, y: 0 } : (moves.get(element) ?? shiftOf(element.parentElement)));
+            const shiftOf = (element: Element | null): Point => (element === null || element === node ? { x: 0, y: 0 } : (moves.get(element) ?? shiftOf(element.parentElement)));
             moves.forEach(({ from, to, x, y }, element) => {
                 const ancestor = shiftOf(element.parentElement);
                 const shift = { x: x - ancestor.x, y: y - ancestor.y };

@@ -1,19 +1,10 @@
-import { posix } from 'node:path';
-import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import CppVersionActions from '@rasm/nx-cpp/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, it } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const manifested = async (text: string) => {
-    const tree = createTreeWithEmptyWorkspace();
-    const name = 'kit';
-    const root = posix.join('packages', name);
-    const file = posix.join(root, 'CMakeLists.txt');
-    tree.write(file, text);
-    return { tree, file, actions: await Workspace.versionActions(CppVersionActions, { tree, graph: { nodes: { [name]: { name, type: 'lib', data: { root } } }, dependencies: {} }, project: name }) };
-};
+const manifested = Workspace.manifest(CppVersionActions, { name: 'kit', type: 'lib', data: { root: 'packages/kit' } }, 'CMakeLists.txt');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -24,12 +15,10 @@ describe('project(VERSION) in CMakeLists.txt', () => {
         { case: 'a file with a byte order mark, tabs, and CRLF line endings', stating: (version: string) => `\uFEFFproject(kit\r\n\tVERSION ${version}\r\n\tLANGUAGES CXX)\r\n` },
         { case: 'a quoted argument after comments naming VERSION', stating: (version: string) => `project(kit # VERSION 9.9.9 was the old line\n    #[[ VERSION 5.5.5 ]]\n    VERSION "${version}"\n    LANGUAGES CXX)\n` },
     ])('rewrites the VERSION argument alone and reads it back in $case', async ({ stating }) => {
-        const { tree, file, actions } = await manifested(stating('3.12.7'));
+        const { file, update } = await manifested(stating('3.12.7'));
         const version = '10.2.0';
 
-        await actions.updateProjectVersion(tree, version);
-
-        expect([tree.read(file, 'utf-8'), await actions.readCurrentVersionFromSourceManifest(tree)]).toStrictEqual([stating(version), { currentVersion: '10.2.0', manifestPath: file }]);
+        await expect(update(version)).resolves.toStrictEqual([stating(version), { currentVersion: '10.2.0', manifestPath: file }]);
     });
 
     it.for([

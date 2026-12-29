@@ -103,11 +103,12 @@ class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }
             const markdown = yield* ChatMarkdown.stream(this.thread, deltas, options);
             const responseParts = Chunk.toReadonlyArray(yield* Ref.get(streamedParts));
             const toolCalls = responseParts.filter((part) => part.type === 'tool-call');
+            const byId = Map.groupBy(toolCalls, Struct.get('id'));
             return {
                 markdown,
                 prompt: Prompt.fromResponseParts(responseParts),
                 toolCalls,
-                approvalRequests: responseParts.filter((part) => part.type === 'tool-approval-request').map((part) => ({ ...part, toolName: toolCalls.find(({ id }) => id === part.toolCallId)?.name })),
+                approvalRequests: responseParts.filter((part) => part.type === 'tool-approval-request').map((part) => ({ ...part, toolName: byId.get(part.toolCallId)?.[0]?.name })),
                 finishReason: Array.findLast(responseParts, (part) => part.type === 'finish').pipe(Option.map(({ reason }) => reason)),
             };
         }).pipe(Effect.withSpan('Conversation.reply'));

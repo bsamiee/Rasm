@@ -1,12 +1,9 @@
-import '@rasm/web-motion/styles/motion.css';
 import { assert, it } from '@effect/vitest';
-import { attachElement } from '@rasm/testing/web/attach-element';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
-import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Effect } from 'effect';
-import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { motion } from '#/mount.browser';
 import { TextTransitionCases } from '#/text/transition.cases';
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -14,9 +11,7 @@ import { TextTransitionCases } from '#/text/transition.cases';
 it.effect(
     'shows the plain text once forced colors begin, which paint every highlight as a selection',
     Effect.fnUntraced(function* () {
-        yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
-        const container = yield* attachElement('main');
-        yield* BrowserCase.mount(TextTransitionCases.replaced, container);
+        yield* motion.standard(TextTransitionCases.replaced);
         const status = page.getByRole('status').element();
         const next = Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Next' })));
         yield* next;

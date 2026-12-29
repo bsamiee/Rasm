@@ -3,7 +3,6 @@ import { assertInstanceOf } from '@effect/vitest/utils';
 import { OptionalContent } from '@rasm/pdf/content/optional-content';
 import { TextLayout } from '@rasm/pdf/content/text-layout';
 import { PdfDocument } from '@rasm/pdf/document';
-import type { PdfError } from '@rasm/pdf/errors';
 import { Annotation } from '@rasm/pdf/interactive/annotation';
 import { Destination } from '@rasm/pdf/interactive/destination';
 import { FormField } from '@rasm/pdf/interactive/form-field';
@@ -13,7 +12,7 @@ import { Attachment } from '@rasm/pdf/interchange/attachment';
 import { Metadata } from '@rasm/pdf/interchange/metadata';
 import { StructureElement } from '@rasm/pdf/interchange/structure-element';
 import { Box } from '@rasm/vector/primitives/box';
-import { Arbitrary, Array, Bytes, Chunk, Effect, Formatter, Logger, MutableRef, Option, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, Bytes, Chunk, Effect, Formatter, Logger, MutableRef, Option, Record, Schema, Stream, Struct } from 'effect';
 import type { PDFObject } from 'mupdf';
 import { MIMEType } from 'whatwg-mimetype';
 import { pageTexts } from '#/page-texts';
@@ -30,14 +29,14 @@ const embeddedPrograms = (document: PdfDocument) =>
             .map((program) => program.readStream().asUint8Array().slice()),
     );
 
-const outcome = (opening: ReturnType<typeof PdfDocument.open>): Effect.Effect<PdfError['reason'] | number, never, Scope.Scope> => Effect.match(opening, { onFailure: ({ reason }) => reason, onSuccess: ({ indices }) => indices.length });
+const outcome = (opening: ReturnType<typeof PdfDocument.open>) => Effect.match(opening, { onFailure: ({ reason }) => reason, onSuccess: ({ indices }) => indices.length });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const PASSWORDS = { userPassword: 'user', ownerPassword: 'owner' };
 const WITHHELD = { ...PASSWORDS, permissions: new Set(PdfDocument.Permission.literals.filter((permission) => permission !== 'edit')) };
 
-const locked = (protection: Exclude<NonNullable<Parameters<PdfDocument['save']>[0]>['protection'], undefined>, ...lines: readonly string[]) => Effect.flatMap(samplePdf(...lines.map((line) => ({ lines: [line] }))), (document) => document.save({ protection }));
+const locked = (protection: NonNullable<(typeof PdfDocument.SaveOptions.Type)['protection']>, ...lines: readonly string[]) => Effect.flatMap(samplePdf(...lines.map((line) => ({ lines: [line] }))), (document) => document.save({ protection }));
 
 const writeLayers = Effect.fnUntraced(function* (name: string, configure: (visible: PDFObject, hidden: PDFObject) => object) {
     const document = yield* samplePdf({ lines: [name] });
@@ -57,30 +56,29 @@ const unsigned = Effect.flatMap(samplePdf(...WIDTHS.map((width) => ({ width })))
 
 const untitled = Effect.tap(PdfDocument.create, (document) => Effect.forEach(WIDTHS, (width) => document.insert({ width, height: 100 })));
 
-const SOURCES: Readonly<Record<'created' | 'untitled' | 'plain' | 'encrypted' | 'append-only', { readonly bytes: Effect.Effect<Uint8Array, PdfError, Scope.Scope>; readonly password?: string; readonly isAppendOnly?: boolean }>> = {
-    created: { bytes: Effect.succeed(new Uint8Array()) },
-    untitled: { bytes: Effect.flatMap(untitled, (document) => document.bytes) },
-    plain: { bytes: unsigned },
-    encrypted: {
-        bytes: Effect.flatMap(
-            Effect.flatMap(unsigned, (bytes) => PdfDocument.open(bytes)),
-            (document) => document.save({ protection: PASSWORDS }),
-        ),
-        password: PASSWORDS.ownerPassword,
-    },
-    'append-only': {
-        bytes: Effect.flatMap(
-            Effect.flatMap(unsigned, (bytes) => PdfDocument.open(bytes)),
-            (document) =>
-                Effect.andThen(
-                    document.use('form', (pdf) => {
-                        pdf.getTrailer().get('Root').put('AcroForm', { Fields: [], SigFlags: 3 });
-                    }),
-                    document.bytes,
-                ),
+const originalFile = Effect.flatMap(unsigned, (bytes) => PdfDocument.open(bytes));
+const startDocument = Effect.fnUntraced(function* ({ file, title = 'Untitled', password, isAppendOnly = false }: { readonly file?: typeof unsigned; readonly title?: string; readonly password?: string; readonly isAppendOnly?: boolean }) {
+    const open = (bytes: Uint8Array) => PdfDocument.open(bytes, password === undefined ? {} : { password });
+    const bytes = yield* file ?? Effect.succeed(new Uint8Array());
+    const document = yield* file === undefined ? untitled : open(bytes);
+    return { document, open, password, isAppendOnly, start: { pages: Array.map(WIDTHS, (width) => ({ width, turn: 0 })), title, bytes } };
+});
+const SOURCES = {
+    created: startDocument({ title: '' }),
+    untitled: startDocument({ title: '', file: Effect.flatMap(untitled, (document) => document.bytes) }),
+    plain: startDocument({ file: unsigned }),
+    encrypted: startDocument({ file: Effect.flatMap(originalFile, (document) => document.save({ protection: PASSWORDS })), password: PASSWORDS.ownerPassword }),
+    'append-only': startDocument({
+        file: Effect.flatMap(originalFile, (document) =>
+            Effect.andThen(
+                document.use('form', (pdf) => {
+                    pdf.getTrailer().get('Root').put('AcroForm', { Fields: [], SigFlags: 3 });
+                }),
+                document.bytes,
+            ),
         ),
         isAppendOnly: true,
-    },
+    }),
 };
 
 const Step = Schema.TaggedUnion({
@@ -96,11 +94,15 @@ const reviewed = Effect.fnUntraced(function* (name: string) {
     const document = yield* samplePdf(...['First', 'Second', 'Third'].map((line) => ({ lines: [`${name} ${line}`] })));
     const bounds = Box.make({ x: 72, y: 300, width: 100, height: 24 });
     const to = (page: number) => Destination.cases.Internal.make({ page, view: Destination.View.cases.Fit.make({}) });
+    const fields = Array.make('total', 'note', 'sum');
     yield* FormField.create(
         document,
-        Array.map(Array.make('total', 'note', 'sum'), (field, page) => FormField.Definition.Text({ name: field, widgets: [{ page, bounds }] })),
+        Array.map(fields, (field, page) => FormField.Definition.Text({ name: field, widgets: [{ page, bounds }] })),
     );
-    yield* FormField.fill(document, { total: `${name} total`, note: `${name} note`, sum: `${name} sum` });
+    yield* FormField.fill(
+        document,
+        Record.fromIterableWith(fields, (field) => [field, `${name} ${field}`]),
+    );
     yield* Effect.forEach(document.indices, (index) =>
         Effect.scoped(
             Effect.flatMap(document.page(index), (page) =>
@@ -256,14 +258,10 @@ describe('writing', () => {
 
     it.effect.prop(
         'writes the pages and title a plain record holds after any edits, writes and reopenings',
-        { from: Schema.Literals(Struct.keys(SOURCES)), steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 8 }) },
+        { from: Schema.Literals(Struct.keys(SOURCES)), steps: Schema.Array(Step).check(Schema.isMaxLength(8)) },
         Effect.fnUntraced(function* ({ from, steps }) {
-            const { password, isAppendOnly = false, ...source } = SOURCES[from];
-            const open = (bytes: Uint8Array) => PdfDocument.open(bytes, password === undefined ? {} : { password });
-            const bytes = yield* source.bytes;
-            const document = yield* from === 'created' ? untitled : open(bytes);
+            const { document, open, password, isAppendOnly, start } = yield* SOURCES[from];
             const turn = (target: PdfDocument, page: number) => Effect.scoped(Effect.flatMap(target.page(page), (loaded) => loaded.rotate(90)));
-            const start = { pages: Array.map(WIDTHS, (width) => ({ width, turn: 0 })), title: from === 'created' || from === 'untitled' ? '' : 'Untitled', bytes };
             yield* Effect.reduce(
                 [...steps, Step.cases.Write.make({ member: 'bytes' })],
                 () => ({ ...start, document, lastWrite: start }),

@@ -55,12 +55,13 @@ const shownBy = ({ items, filter, state }: typeof Props.Type, model: typeof Mode
     const rows = rank(all, filter?.ranked === false ? '' : query);
     const last = Math.max(0, rows.length - 1);
     const position = highlighted === undefined ? -1 : rows.findIndex(({ item }) => item.id === highlighted);
-    const index = Number.clamp(position === -1 ? model.index : position, { minimum: 0, maximum: last });
-    const clampOffset = (offset: number) => Number.clamp(offset, { minimum: 0, maximum: Math.max(0, rows.length - model.height) });
+    const clampIndex = Number.clamp({ minimum: 0, maximum: last });
+    const index = clampIndex(position === -1 ? model.index : position);
+    const clampOffset = Number.clamp({ minimum: 0, maximum: Math.max(0, rows.length - model.height) });
     const offset = clampOffset(model.offset + index - model.index);
     const highlightedItem = Option.map(Array.get(rows, index), Struct.get('item'));
     const moveTo = (target: number) => {
-        const next = Number.clamp(target, { minimum: 0, maximum: last });
+        const next = clampIndex(target);
         return { ...model, highlighted: rows[next]?.item.id, index: next, offset: clampOffset(Virtualizer.alignedStart(next, next + 1, offset, model.height, 'nearest')) };
     };
     return { all, index, highlightedItem, result, moveTo, offset, query, rows, clampOffset, selected };
@@ -77,28 +78,26 @@ const TuiList = OpenTui.component({ name: 'List', props: Props, model: Model, me
             const item = rows[next.index]?.item;
             return highlighted === undefined || highlighted === item?.id ? $.set(next) : $.set(next).emit(Event.Highlighted({ item, index: next.index }));
         };
-        const choose = (target: number, toggles: boolean) => {
-            const step = go(target);
-            return Option.match(
-                Option.filter(Array.get(rows, target), ({ item }) => isEnabled(item)),
-                {
-                    onNone: () => step,
-                    onSome: ({ item }) => {
-                        const ids = selected.includes(item.id) ? selected.filter((id) => id !== item.id) : [...selected, item.id];
-                        return toggles ? step.evolve({ selected: ids }).emit(Event.Selected({ ids })) : step.emit(Event.Activated({ item, index: target }));
-                    },
-                },
-            );
+        const select = (item: typeof Item.Type, target: number) => {
+            const ids = selected.includes(item.id) ? selected.filter((id) => id !== item.id) : [...selected, item.id];
+            return go(target).evolve({ selected: ids }).emit(Event.Selected({ ids }));
+        };
+        const activate = (item: typeof Item.Type, target: number) => go(target).emit(Event.Activated({ item, index: target }));
+        const press = props.multiple === true ? select : activate;
+        const choose = (target: number, action: typeof select) => {
+            const item = rows[target]?.item;
+            return item !== undefined && isEnabled(item) ? action(item, target) : go(target);
         };
         return Message.match(message, {
             Moved: ({ rows: distance }) => go(index + distance),
             Paged: ({ pages }) => go(index + pages * Math.max(1, model.height)),
             Jumped: ({ index: target }) => go(target),
-            Pressed: ({ index: target }) => (props.singleClickActivate === true || target === index ? choose(target, props.multiple === true) : go(target)),
-            Activated: () => choose(index, false),
-            Toggled: () => choose(index, true),
+            Pressed: ({ index: target }) => (props.singleClickActivate === true || target === index ? choose(target, press) : go(target)),
+            Activated: () => choose(index, activate),
+            Toggled: () => choose(index, select),
             Copied: () => {
-                const items = Array.isReadonlyArrayNonEmpty(selected) ? all.filter(({ id }) => selected.includes(id)) : Option.toArray(highlightedItem);
+                const ids = new Set(selected);
+                const items = ids.size > 0 ? all.filter(({ id }) => ids.has(id)) : Option.toArray(highlightedItem);
                 return $.run(OpenTuiCommand.WriteClipboardText.make({ text: items.map(({ label, cells }) => (cells ?? [label]).join('\t')).join('\n') }).pipe(Command.asNoop));
             },
             Highlighted: () => {
@@ -113,6 +112,7 @@ const TuiList = OpenTui.component({ name: 'List', props: Props, model: Model, me
     },
     subscriptions: ({ props, model }) => {
         const { index, highlightedItem, rows } = shownBy(props, model);
+        const enabled = Option.filter(highlightedItem, isEnabled);
         return [
             Subscription.make('@rasm/tui/List/Highlighted', Option.match(highlightedItem, { onNone: () => null, onSome: ({ id }) => [id, index] }), () => Stream.succeed(Message.Highlighted())),
             props.focused !== false &&
@@ -123,8 +123,8 @@ const TuiList = OpenTui.component({ name: 'List', props: Props, model: Model, me
                     { on: 'pageUp', message: Message.Paged({ pages: -1 }) },
                     { on: 'first', message: Message.Jumped({ index: 0 }) },
                     { on: 'last', message: Message.Jumped({ index: rows.length - 1 }) },
-                    { on: 'accept', message: Message.Activated(), title: Option.getOrUndefined(Option.map(Option.filter(highlightedItem, isEnabled), Struct.get('label'))) },
-                    { on: 'toggle', message: Message.Toggled(), enabled: props.multiple === true && Option.exists(Array.get(rows, index), ({ item }) => isEnabled(item)) },
+                    { on: 'accept', message: Message.Activated(), title: Option.getOrUndefined(enabled)?.label },
+                    { on: 'toggle', message: Message.Toggled(), enabled: props.multiple === true && Option.isSome(enabled) },
                     { on: 'copy', message: Message.Copied(), enabled: Option.isSome(highlightedItem) },
                 ]),
         ];

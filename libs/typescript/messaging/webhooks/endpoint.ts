@@ -65,15 +65,11 @@ class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> ex
 
     readonly #mediaType = new MIMEType(this.contentType).essence;
 
-    readonly #codec: Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> =
+    readonly codec: Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> =
         this.#mediaType === HttpBody.urlParams(UrlParams.empty).contentType ? Form.pipe(Schema.decodeTo(Schema.toCodecStringTree(this.payload))) : Text.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
 
-    readonly #decode = Schema.decodeEffect(this.#codec);
-    readonly #encode = Schema.encodeEffect(this.#codec);
-
-    codec() {
-        return this.#codec;
-    }
+    readonly #decode = Schema.decodeEffect(this.codec);
+    readonly #encode = Schema.encodeEffect(this.codec);
 
     accepts(headers: Headers.Headers): boolean {
         return this.binding?.accepts(headers) ?? Option.exists(Headers.get(headers, 'content-type'), (contentType) => MIMEType.parse(contentType)?.essence === this.#mediaType);

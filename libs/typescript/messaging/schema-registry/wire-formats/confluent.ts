@@ -10,13 +10,13 @@ const serializers = { payload: PrefixSchemaIdSerializer, header: HeaderSchemaIdS
 class ConfluentWireFormat extends WireFormat {
     constructor(placement: keyof typeof serializers = 'payload') {
         super({
-            write: (payload, { id, guid, messageIndexes }, { serdeType, schemaType }) => {
+            write: (payload, { id, guid, messageIndexes }, { topic, serdeType, schemaType }) => {
                 const headers: Record<string, unknown> = {};
-                return { payload: serializers[placement]('', SerdeType[serdeType], payload, new SchemaId(schemaType, id, guid, messageIndexes), headers), headers };
+                return { payload: serializers[placement](topic, SerdeType[serdeType], payload, new SchemaId(schemaType, id, guid, messageIndexes), headers), headers };
             },
-            read: (message, { serdeType, schemaType, headers }) => {
+            read: (message, { topic, serdeType, schemaType, headers }) => {
                 const identity = new SchemaId(schemaType);
-                return { identity, offset: DualSchemaIdDeserializer('', SerdeType[serdeType], message, identity, headers) };
+                return { identity, offset: DualSchemaIdDeserializer(topic, SerdeType[serdeType], message, identity, headers) };
             },
         });
     }

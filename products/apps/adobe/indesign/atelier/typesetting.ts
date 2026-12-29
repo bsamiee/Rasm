@@ -4,17 +4,13 @@ import { TextSettings } from '@rasm/indesign/text-settings';
 import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import { UxpApplication } from '@rasm/uxp/application';
 import { Spectrum } from '@rasm/uxp/spectrum';
-import { Array, Cause, Effect, Match, Number, Option, Predicate, Record, Stream, Struct } from 'effect';
+import { Array, Cause, Effect, Number, Option, Predicate, Record, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type SettingsChange = Option.Option<typeof InDesignText.Change.Type>;
-
-const isElongated = ParagraphStyle.Kashida.isAnyOf(['Tatweel', 'Stretched']);
+type Edit<E extends Error = Error> = (text: InDesignText) => Effect.Effect<TextSettings, E, InDesign>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const typesetSelection = (settings: SettingsChange) => Effect.flatMap(InDesignText.selected, (text) => Option.match(settings, { onNone: () => text.settings(), onSome: (requested) => text.change(requested) }));
 
 const typesetting = Effect.fnUntraced(function* (root: HTMLElement) {
     const mode = Spectrum.picker(
@@ -38,22 +34,20 @@ const typesetting = Effect.fnUntraced(function* (root: HTMLElement) {
         inputs.forEach((input) => {
             Object.assign(input, { disabled: controls.includes(input) });
         });
-    const applySettings = <E extends Error>(requested: Effect.Effect<SettingsChange, E, InDesign>) =>
-        Effect.scoped(UxpApplication.use(({ exclusive }) => exclusive).pipe(Effect.andThen(requested), Effect.flatMap(typesetSelection))).pipe(
-            Effect.flatMap(({ paragraph: { kashida }, character: { features } }) =>
-                Effect.sync(() => {
-                    disableInputs(isElongated(kashida) ? [] : [width.element]);
-                    elongation.select(kashida._tag);
-                    [kashida].filter(isElongated).forEach(({ lower }) => {
-                        width.select(lower);
-                    });
-                    sets.forEach(([tag, box]) => {
-                        Object.assign(box, { checked: Option.exists(Record.get(features, tag), Number.isGreaterThan(0)) });
-                    });
-                }),
-            ),
-        );
-    const refresh = applySettings(Effect.succeedNone).pipe(
+    const selection = UxpApplication.use(({ exclusive }) => exclusive).pipe(Effect.andThen(InDesignText.selected));
+    const applySettings = Effect.fnUntraced(function* <E extends Error>(edit: Edit<E>) {
+        const {
+            paragraph: { kashida },
+            character: { features },
+        } = yield* selection.pipe(Effect.flatMap(edit), Effect.scoped);
+        disableInputs(kashida._tag === 'None' ? [width.element] : []);
+        elongation.select(kashida._tag);
+        ParagraphStyle.Kashida.matchOrElse(kashida, { None: () => undefined }, ({ lower }) => width.select(lower));
+        sets.forEach(([tag, box]) => {
+            Object.assign(box, { checked: Option.exists(Record.get(features, tag), Number.isGreaterThan(0)) });
+        });
+    });
+    const refresh = applySettings((text) => text.settings()).pipe(
         Effect.onError(() => Effect.sync(() => disableInputs(inputs))),
         Effect.catchTag('SearchError', () => Effect.void),
         Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly), Effect.logError),
@@ -64,38 +58,36 @@ const typesetting = Effect.fnUntraced(function* (root: HTMLElement) {
     yield* Stream.runForEach(InDesign.useSync(({ app, Application }) => InDesign.listen(app, [Application.AFTER_SELECTION_CHANGED, Application.AFTER_SELECTION_ATTRIBUTE_CHANGED, Application.AFTER_CONTEXT_CHANGED])).pipe(Stream.unwrap, Stream.buffer({ capacity: 1, strategy: 'sliding' })), () => refresh).pipe(
         Effect.forkScoped,
     );
-    const requests: readonly Stream.Stream<Effect.Effect<SettingsChange, Error, InDesign>>[] = [
+    const changeKashida: Edit = (text) =>
+        Option.match(Option.all([elongation.read(), width.read()]), {
+            onNone: () => text.settings(),
+            onSome: ([tag, lower]) =>
+                tag === 'None'
+                    ? text.change({ paragraph: { kashida: ParagraphStyle.Kashida.cases.None.make({}) } })
+                    : Effect.flatMap(text.settings(), ({ paragraph: { kashida } }) => text.change({ paragraph: { kashida: ParagraphStyle.Kashida.cases[tag].make({ ...(kashida._tag !== 'None' && Struct.omit(kashida, ['_tag'])), lower, upper: lower }) } })),
+        });
+    const requests: readonly Stream.Stream<Edit>[] = [
         ...Array.map(buttons, ([{ axis, sign }, button]) =>
             Stream.fromEventListener<MouseEvent>(button, 'click').pipe(
-                Stream.map(({ metaKey, ctrlKey }) =>
-                    Effect.gen(function* () {
-                        const [text, makeAdjustment] = yield* Effect.all([InDesignText.selected, mode.read().pipe(Option.map(Struct.get(axis)), Effect.fromOption)]);
+                Stream.map(({ metaKey, ctrlKey }): Edit =>
+                    Effect.fnUntraced(function* (text: InDesignText) {
+                        const makeAdjustment = yield* mode.read().pipe(Option.map(Struct.get(axis)), Effect.fromOption);
                         const increments = yield* text.increments();
                         yield* text.adjust(makeAdjustment(Record.map(increments, (step) => step * sign * (metaKey || ctrlKey ? 5 : 1))));
-                        return Option.none();
+                        return yield* text.settings();
                     }),
                 ),
             ),
         ),
-        ...Array.map(sets, ([tag, box]) => Stream.fromEventListener(box, 'change').pipe(Stream.map(() => Effect.succeedSome({ character: { features: { [tag]: box.checked ? 1 : null } } })))),
-        ...Array.map(
-            [elongation.changes, width.changes],
-            Stream.map(() =>
-                Option.none().pipe(
-                    typesetSelection,
-                    Effect.map(({ paragraph: { kashida } }) =>
-                        Option.map(Option.all([elongation.read(), width.read()]), ([tag, lower]) => ({
-                            paragraph: {
-                                kashida: Match.value(tag).pipe(
-                                    Match.when('None', () => ParagraphStyle.Kashida.cases.None.make({})),
-                                    Match.orElse((stretch) => ParagraphStyle.Kashida.cases[stretch].make({ ...(isElongated(kashida) && Struct.omit(kashida, ['_tag'])), lower, upper: lower })),
-                                ),
-                            },
-                        })),
-                    ),
-                ),
+        ...Array.map(sets, ([tag, box]) =>
+            Stream.fromEventListener(box, 'change').pipe(
+                Stream.map((): Edit => {
+                    const value = box.checked ? 1 : null;
+                    return (text) => text.change({ character: { features: { [tag]: value } } });
+                }),
             ),
         ),
+        Stream.as(Stream.merge(elongation.changes, width.changes), changeKashida),
     ];
     yield* Stream.mergeAll(requests, { concurrency: 'unbounded' }).pipe(
         Stream.runForEach((requested) => applySettings(requested).pipe(Effect.catchCauseIf(Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.logError(cause).pipe(Effect.andThen(refresh))))),

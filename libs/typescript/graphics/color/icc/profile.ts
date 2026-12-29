@@ -1,7 +1,7 @@
 import colorSpace from 'color-space';
 import { type IccOptions, profile } from 'color-space/icc';
 import { ColorSpace, type PlainColorObject, RGBColorSpace, deltaEOK, spaces, to } from 'colorjs.io/fn';
-import { Array, Function, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Function, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { embeddedContainerType, extractEmbeddedProfile, findProfileInBytes } from 'jscolorengine/src/embeddedProfile.js';
 import { Color } from '#/color';
@@ -42,27 +42,17 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
         Result.flatMap(
             Result.try({
                 try: () => {
-                    const { device, xyz } =
-                        space instanceof ColorSpace
-                            ? {
-                                  device: {
-                                      name: space.id,
-                                      range: Record.values(space.coords).map(({ range, refRange }) => range ?? refRange ?? ([Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY] as const)),
-                                      xyz: (...coords: [number, number, number]) =>
-                                          Color.of(space, coords)
-                                              .to(spaces.XYZ_D65)
-                                              .coords.map((value) => (value ?? Number.NaN) * 100),
-                                  },
-                                  xyz: {
-                                      ...colorSpace.xyz,
-                                      [space.id]: (x: number, y: number, z: number) =>
-                                          Color.of(spaces.XYZ_D65, [x / 100, y / 100, z / 100])
-                                              .to(space)
-                                              .coords.map((coord) => coord ?? Number.NaN),
-                                  },
-                              }
-                            : { device: space, xyz: colorSpace.xyz };
-                    return profile(device, { description: space.name, ...options, xyz });
+                    const description = { description: space.name, ...options };
+                    const components = (from: ColorSpace, into: ColorSpace, coords: Color['coords'], scale = 1) =>
+                        Color.of(from, coords)
+                            .to(into)
+                            .coords.map((value) => (value ?? Number.NaN) * scale);
+                    return space instanceof ColorSpace
+                        ? profile(
+                              { name: space.id, range: Record.values(space.coords).map(({ range, refRange }) => range ?? refRange ?? ([Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY] as const)), xyz: (...coords: [number, number, number]) => components(space, spaces.XYZ_D65, coords, 100) },
+                              { ...description, xyz: { ...colorSpace.xyz, [space.id]: (x: number, y: number, z: number) => components(spaces.XYZ_D65, space, [x / 100, y / 100, z / 100]) } },
+                          )
+                        : profile(space, { ...description, xyz: colorSpace.xyz });
                 },
                 catch: ColorError.from({ _tag: 'Profile' }, space.name),
             }),
@@ -83,14 +73,8 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
                 (yield* Result.try({
                     try: () => {
                         const { lutGridPoints3D, lutGridPoints4D } = new jsColorEngine.Transform().getOptions();
-                        return Match.value(channels).pipe(
-                            Match.when(
-                                (count) => count <= 3,
-                                () => lutGridPoints3D,
-                            ),
-                            Match.when(4, () => lutGridPoints4D),
-                            Match.orElse(jsColorEngine.Profile.gridFor),
-                        );
+                        const gridPoints = channels <= 3 ? lutGridPoints3D : lutGridPoints4D;
+                        return channels > 4 ? jsColorEngine.Profile.gridFor(channels) : gridPoints;
                     },
                     catch: fail,
                 }).pipe(Result.flatMap((points) => Result.mapError(decodeResolution(points), fail))));
@@ -108,21 +92,13 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
             const triangles = faces.flatMap((_face, face) => Array.makeBy((grid - 1) ** 2, (cell) => face * grid ** 2 + Math.floor(cell / (grid - 1)) * grid + (cell % (grid - 1))).flatMap((corner) => [[corner, corner + 1, corner + grid] as const, [corner + 1, corner + grid + 1, corner + grid] as const]));
             const surface = yield* Array.match(points, { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: channels }, loaded.name)), onNonEmpty: Result.succeed });
             const measured = yield* measure(loaded, surface);
-            const corners = Array.zip(surface, measured)
-                .filter(([device]) => device.every((level) => level === 0 || level === 1))
-                .map(([, sample]) => Color.convert(sample.coords, sample.space, spaces.OKLCH))
+            const corners = measured
+                .filter((_, index) => Array.getUnsafe(surface, index).every((level) => level === 0 || level === 1))
+                .map((sample) => Color.convert(sample.coords, sample.space, spaces.OKLCH))
                 .filter(([, chroma]) => chroma > Color.jnd)
                 .map((coordinates) => coordinates[2]);
-            return GamutBoundary.fromSurface(
-                { points: measured, triangles },
-                {
-                    hues: Array.appendAll(
-                        Array.makeBy(grid, (step) => (step * 360) / grid),
-                        corners,
-                    ),
-                    levels: grid,
-                },
-            );
+            const hues = Array.makeBy(grid, (step) => (step * 360) / grid);
+            return GamutBoundary.fromSurface({ points: measured, triangles }, { hues: Array.appendAll(hues, corners), levels: grid });
         });
     }
 }

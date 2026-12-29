@@ -230,7 +230,7 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
 
     // --- [LAYER]
 
-    static readonly layer = UxpApplication.layer({ bundle: Photoshop.bundle, execute: Photoshop.execute, render: Photoshop.render, events: Photoshop.events, suppressDialogs: Photoshop.suppressDialogs }).pipe(Layer.provideMerge(Layer.effect(Photoshop, Photoshop.make)));
+    static readonly layer = UxpApplication.host(this);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

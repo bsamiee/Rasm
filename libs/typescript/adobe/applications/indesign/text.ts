@@ -11,10 +11,6 @@ import { InDesignObject } from '#/object';
 import { planKerning } from '#/plan-kerning';
 import { TextSettings } from '#/text-settings';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const GLYPHS = ['caps', 'position', 'transform', 'features'] as const satisfies readonly (keyof CharacterStyle)[];
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const GrammarIssue = Schema.Struct({ startIndex: Schema.Int, foundText: Schema.String, suggestions: Schema.Array(Schema.String) });
@@ -29,6 +25,7 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
     });
     static readonly Increments = Schema.Struct({ kerning: Schema.Finite, baselineShift: Schema.Finite });
     static readonly GrammarIssue = GrammarIssue;
+    static readonly Correction = GrammarIssue.mapFields((issue) => ({ ...Struct.omit(issue, ['suggestions']), suggestion: Schema.optional(Schema.Natural) }));
 
     static readonly of = (object: unknown) =>
         Option.liftPredicate(InDesign.hasMember('texts')(object) && !InDesign.is.Text(object) ? object.texts.item(0) : object, Predicate.or(Predicate.or(InDesign.is.Text, InDesign.is.TextDefault), InDesign.is.ParagraphStyle)).pipe(
@@ -52,13 +49,12 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
             Effect.fnUntraced(function* ({ context, stored, settings }) {
                 const merged = yield* Effect.all({ paragraph: ParagraphStyle.make(settings.paragraph).merge(paragraph), character: CharacterStyle.make(settings.character).merge(character) });
                 const glyphs = TextSettings.mergeGlyphs(settings.character, character, merged.character);
-                const { equivalents, schema } = TextSettings.codecFor({ ...context, paragraphDirection: Option.getOrElse(merged.paragraph.direction, () => context.paragraphDirection) });
-                const optional = Schema.Struct({ paragraph: schema.fields.paragraph.mapFields(Struct.map(Schema.optionalKey)), character: schema.fields.character.mapFields(Struct.map(Schema.optionalKey)), preferences: schema.fields.preferences.mapFields(Struct.map(Schema.optionalKey)) });
-                const encoded = yield* Schema.encodeEffect(optional)({
+                const { equivalents, schema, encode } = TextSettings.codecFor({ ...context, paragraphDirection: Option.getOrElse(merged.paragraph.direction, () => context.paragraphDirection) });
+                const encoded = yield* encode({
                     paragraph: Struct.pick(merged.paragraph, [...Struct.keys(paragraph), ...('direction' in paragraph ? (['alignment'] as const) : [])]),
                     character: {
-                        ...Struct.pick(merged.character, Struct.keys(Struct.omit(character, GLYPHS))),
-                        ...(GLYPHS.some((field) => field in character) && { glyphs: { ...glyphs, features: { ...Record.fromIterableWith(stored.character.glyphs.opentypeFeatures ?? [], ([tag]) => [tag, 0]), ...glyphs.features } } }),
+                        ...Struct.pick(merged.character, Struct.keys(Struct.omit(character, TextSettings.glyphs))),
+                        ...(TextSettings.glyphs.some((field) => field in character) && { glyphs: { ...glyphs, features: { ...Record.fromIterableWith(stored.character.glyphs.opentypeFeatures ?? [], ([tag]) => [tag, 0]), ...glyphs.features } } }),
                     },
                     preferences: Record.filter(Struct.pick(merged.character, Struct.keys(schema.fields.preferences.fields)), (value, field) => !Equal.equals(value, settings.character[field])),
                 });
@@ -109,16 +105,12 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
 
     // --- [GRAMMAR]
 
-    grammar() {
-        return Effect.map(this.#checkGrammar(), Struct.get('issues'));
+    grammar(corrections: readonly (typeof InDesignText.Correction.Type)[] = []) {
+        return Effect.andThen(this.correct(corrections), this.#checkGrammar()).pipe(Effect.map(Struct.get('issues')));
     }
-    correct(corrections: readonly (Pick<typeof GrammarIssue.Type, 'startIndex' | 'foundText'> & { readonly suggestion?: number | undefined })[]) {
-        const lastFirst = Array.sort(
-            corrections,
-            Order.mapInput(Order.flip(Order.Number), ({ startIndex }: (typeof corrections)[number]) => startIndex),
-        );
+    correct(corrections: readonly (typeof InDesignText.Correction.Type)[]) {
         const corrected = Effect.forEach(
-            lastFirst,
+            Array.sortWith(corrections, Struct.get('startIndex'), Order.flip(Order.Number)),
             ({ startIndex, foundText, suggestion = 0 }) => {
                 const refusal = ObjectModelError.refused(`grammar correction of ${foundText} at ${startIndex}`);
                 return this.#checkGrammar().pipe(
@@ -135,7 +127,7 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
             },
             { discard: true },
         );
-        return InDesign.commit(`Correct ${Array.map(corrections, Struct.get('foundText')).join(', ')}`, corrected);
+        return Array.isReadonlyArrayEmpty(corrections) ? Effect.void : InDesign.commit(`Correct ${Array.map(corrections, Struct.get('foundText')).join(', ')}`, corrected);
     }
 
     #checkGrammar() {
@@ -159,14 +151,14 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
         );
         return Effect.gen(function* () {
             const [{ app }, context] = yield* Effect.all([InDesign, view.read(TextSettings.AlignmentContext, () => ({ side: Effect.succeed(Option.map(page, Struct.get('side'))) }))]);
-            const { schema } = TextSettings.codecFor(context);
+            const codec = TextSettings.codecFor(context);
             const owners = { paragraph: text, character: text, preferences: Option.getOrElse(view.document, () => app).textPreferences };
-            const stored = yield* Fields.read(Schema.toEncoded(schema), `settings of ${text.toSpecifier()}`, () => Record.map(schema.fields, ({ fields }: { readonly fields: Record.ReadonlyRecord<string, Schema.Top> }, group) => Record.map(fields, () => owners[group])));
+            const stored = yield* Fields.read(codec.stored, `settings of ${text.toSpecifier()}`, () => Record.map(codec.schema.fields, ({ fields }: { readonly fields: Record.ReadonlyRecord<string, Schema.Top> }, group) => Record.map(fields, () => owners[group])));
             const {
                 paragraph,
                 character: { glyphs, ...character },
                 preferences,
-            } = yield* Effect.orDie(Schema.decodeEffect(schema)(stored));
+            } = yield* Effect.orDie(codec.decode(stored));
             return { context, stored, settings: TextSettings.make({ paragraph, character: { ...character, ...glyphs, ...preferences } }) };
         });
     }

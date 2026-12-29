@@ -59,28 +59,26 @@ it.effect('refuses a departed instance after restart even when the same PID runs
         );
         const sibling = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('123@789') }));
         const relaunched = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('777@888') }));
-        yield* withSupervisor((settle) =>
-            Effect.gen(function* () {
-                const requests = yield* Ref.make<readonly unknown[]>([]);
-                const { call, run } = yield* open({
-                    store,
-                    handle,
-                    running: [sibling],
-                    client: { watch: (request) => Effect.succeed(request.instance === sibling.instance ? sibling : relaunched), launch: (request) => Stream.unwrap(Effect.as(Ref.update(requests, Array.append(Struct.pick(request, ['url', 'new', 'instance']))), launching(relaunched))) },
-                });
-                yield* settle;
-                const exact = { action: 'open', application: instance.instance };
-                assert.strictEqual((yield* Effect.flip(call('applications', exact))).message, '123@456 not open');
-                assert.deepStrictEqual((yield* run(currentTarget)).value, Option.none());
-                yield* call('applications', { action: 'open', application: sibling.instance });
-                assert.strictEqual((yield* Effect.flip(call('applications', { ...exact, documents: ['file:///synthetic/draft.sketch'] }))).message, '123@456 not open');
-                assertSome((yield* run(currentTarget)).value, { application: installation, instance: sibling.instance });
-                assert.deepStrictEqual(yield* Ref.get(requests), []);
-                const { value } = yield* call('applications', { ...exact, new: true });
-                assert.deepStrictEqual(yield* Ref.get(requests), [{ url: installation.url, new: true }]);
-                assert.deepStrictEqual([value['target'], value['launched']], [relaunched.instance, { created: true }]);
-            }),
-        );
+        yield* withSupervisor(function* (settle) {
+            const requests = yield* Ref.make<readonly unknown[]>([]);
+            const { call, run } = yield* open({
+                store,
+                handle,
+                running: [sibling],
+                client: { watch: (request) => Effect.succeed(request.instance === sibling.instance ? sibling : relaunched), launch: (request) => Stream.unwrap(Effect.as(Ref.update(requests, Array.append(Struct.pick(request, ['url', 'new', 'instance']))), launching(relaunched))) },
+            });
+            yield* settle;
+            const exact = { action: 'open', application: instance.instance };
+            assert.strictEqual((yield* Effect.flip(call('applications', exact))).message, '123@456 not open');
+            assert.deepStrictEqual((yield* run(currentTarget)).value, Option.none());
+            yield* call('applications', { action: 'open', application: sibling.instance });
+            assert.strictEqual((yield* Effect.flip(call('applications', { ...exact, documents: ['file:///synthetic/draft.sketch'] }))).message, '123@456 not open');
+            assertSome((yield* run(currentTarget)).value, { application: installation, instance: sibling.instance });
+            assert.deepStrictEqual(yield* Ref.get(requests), []);
+            const { value } = yield* call('applications', { ...exact, new: true });
+            assert.deepStrictEqual(yield* Ref.get(requests), [{ url: installation.url, new: true }]);
+            assert.deepStrictEqual([value['target'], value['launched']], [relaunched.instance, { created: true }]);
+        });
     }),
 );
 
@@ -99,23 +97,21 @@ it.effect('repeats only the unanswered outline read when attaching to a running 
 );
 
 it.effect('keeps the target of an open while the running list changes during it', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const other = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('999@111'), identifier: 'test.other', name: 'Other', url: new URL('file:///Applications/Other.app/') }));
-            const [launchStarted, listed] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            const { call, run, list } = yield* open({ client: { launch: () => launching(instance, { until: launchStarted.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(listed))) }) } });
-            yield* list([]);
-            const opened = yield* Effect.forkChild(call('applications', opening));
-            yield* Deferred.await(launchStarted);
-            yield* list([other]);
-            yield* settle;
-            yield* list([other, instance]);
-            yield* settle;
-            yield* Deferred.succeed(listed, undefined);
-            assert.strictEqual((yield* Fiber.join(opened)).value['target'], instance.instance);
-            assertSome((yield* run(currentTarget)).value, { application: installation, instance: instance.instance });
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const other = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('999@111'), identifier: 'test.other', name: 'Other', url: new URL('file:///Applications/Other.app/') }));
+        const [launchStarted, listed] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+        const { call, run, list } = yield* open({ client: { launch: () => launching(instance, { until: launchStarted.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(listed))) }) } });
+        yield* list([]);
+        const opened = yield* Effect.forkChild(call('applications', opening));
+        yield* Deferred.await(launchStarted);
+        yield* list([other]);
+        yield* settle;
+        yield* list([other, instance]);
+        yield* settle;
+        yield* Deferred.succeed(listed, undefined);
+        assert.strictEqual((yield* Fiber.join(opened)).value['target'], instance.instance);
+        assertSome((yield* run(currentTarget)).value, { application: installation, instance: instance.instance });
+    }),
 );
 
 it.effect('refuses the target to a launch an open after it overtook', () =>
@@ -231,25 +227,23 @@ it.effect.each([
     { first: 'answers', second: 'leaves' },
     { first: 'leaves', second: 'answers' },
 ] as const)('returns from close once the process asked to quit both $first and $second, the running list being what it leaves', ({ first, second }) =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const exited = Instance.State.cases.exited.make({ termination: { _tag: 'status', status: 0 } });
-            const answered = yield* Deferred.make<void>();
-            const { call, list } = yield* open({ client: { quit: () => Effect.as(Deferred.await(answered), { state: exited }) } });
-            const happen = { answers: Deferred.succeed(answered, undefined), leaves: list([]) };
-            yield* call('applications', { action: 'open', application: instance.instance });
-            const closing = yield* Effect.forkChild(call('applications', { action: 'close' }));
-            yield* settle;
-            yield* happen[first];
-            yield* settle;
-            assertUndefined(closing.pollUnsafe());
-            yield* happen[second];
-            yield* settle;
-            assertDefined(closing.pollUnsafe());
-            const { quit } = yield* Fiber.join(closing).pipe(Effect.flatMap(({ value }) => decodeQuit(value)));
-            assert.deepStrictEqual(quit, [{ instance: { state: { _tag: 'exited' } }, outcome: {} }]);
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const exited = Instance.State.cases.exited.make({ termination: { _tag: 'status', status: 0 } });
+        const answered = yield* Deferred.make<void>();
+        const { call, list } = yield* open({ client: { quit: () => Effect.as(Deferred.await(answered), { state: exited }) } });
+        const happen = { answers: Deferred.succeed(answered, undefined), leaves: list([]) };
+        yield* call('applications', { action: 'open', application: instance.instance });
+        const closing = yield* Effect.forkChild(call('applications', { action: 'close' }));
+        yield* settle;
+        yield* happen[first];
+        yield* settle;
+        assertUndefined(closing.pollUnsafe());
+        yield* happen[second];
+        yield* settle;
+        assertDefined(closing.pollUnsafe());
+        const { quit } = yield* Fiber.join(closing).pipe(Effect.flatMap(({ value }) => decodeQuit(value)));
+        assert.deepStrictEqual(quit, [{ instance: { state: { _tag: 'exited' } }, outcome: {} }]);
+    }),
 );
 
 // --- [LISTING]

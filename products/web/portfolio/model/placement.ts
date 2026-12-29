@@ -1,4 +1,4 @@
-import { Array, Effect, Match, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
+import { Array, Effect, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { optionalText } from '#/model/optional-text';
@@ -31,9 +31,9 @@ const placements = Schema.revealCodec(
         placementSchema('pdf', { page: Asset.Sheet.fields.number }).pipe(
             Schema.decodeTo(Schema.Struct({ ...text, kind: Schema.Literal('pdf'), asset: Schema.toType(Asset.cases.pdf), page: Schema.toType(Asset.Sheet) }), {
                 decode: SchemaGetter.transformEffect((placement, options) =>
-                    Array.get(Asset.sheets(placement.asset), placement.page - 1).pipe(
+                    Array.get(placement.asset.pages, placement.page - 1).pipe(
                         Effect.fromOption(() => new SchemaIssue.InvalidValue({ message: `${placement.asset.name} sheet ${placement.page} is outside 1–${placement.asset.pages.length}` }, placement, options)),
-                        Effect.map((page) => ({ ...placement, page })),
+                        Effect.map((page) => ({ ...placement, page: { ...page, number: placement.page } })),
                     ),
                 ),
                 encode: SchemaGetter.transform((placement) => ({ ...placement, page: placement.page.number })),
@@ -45,14 +45,11 @@ const placements = Schema.revealCodec(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const frame = Match.type<typeof placements.Type>().pipe(
-    Match.when({ kind: 'image', role: 'photograph', framing: { mode: 'cover' } }, () => ({ width: 4, height: 3 })),
-    Match.when({ kind: 'pdf' }, ({ page }) => page),
-    Match.orElse(({ asset }) => asset),
-);
+const crop = (placement: typeof placements.Type) => (placement.kind === 'image' && placement.role === 'photograph' && placement.framing.mode === 'cover' ? placement.framing : undefined);
 const title = (placement: typeof placements.Type) => Labels.joinDetails([placement.caption ?? placement.asset.name, placement.kind === 'pdf' ? Asset.sheetLabel(placement.page, placement.asset) : undefined]);
 
 const Placement = Object.assign(placements, {
+    crop,
     describe: (placement: typeof placements.Type) => placement.alt ?? title(placement),
     descriptionLabel: ({ kind }: typeof placements.Type) => (kind === 'video' ? 'Description or transcript' : 'Detailed description'),
     focalPointRange,
@@ -63,8 +60,8 @@ const Placement = Object.assign(placements, {
             pdf: (asset): Array.NonEmptyReadonlyArray<typeof placements.Type> => Array.map(Asset.sheets(asset), (page) => ({ kind: 'pdf', asset, page })),
         }),
     aspectRatio: (placement: typeof placements.Type) => {
-        const { width, height } = frame(placement);
-        return width / height;
+        const { width, height } = placement.kind === 'pdf' ? placement.page : placement.asset;
+        return crop(placement) === undefined ? width / height : 4 / 3;
     },
     title,
 });

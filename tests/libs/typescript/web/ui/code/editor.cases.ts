@@ -1,5 +1,5 @@
 import { CodeEditor } from '@rasm/web-ui/code/editor';
-import { Layer, Schema, Struct } from 'effect';
+import { Function, Layer, Match, Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
@@ -24,14 +24,23 @@ const EditedText = Html.component({
             isShown
                 ? h.props.panes.map((pane) =>
                       CodeEditor(h, {
-                          ...Struct.pick(h.props, ['language', 'content', ...(h.props.savedValue === undefined ? [] : (['savedValue'] as const))]),
                           key: pane,
-                          label: pane,
-                          documentId: 'text',
-                          paneId: pane,
-                          value: text,
-                          onUpdate: (next) => Message.Edited({ text: next }),
-                          onSelectionChange: ({ line, column, ranges: [{ end }] }) => Message.Selected({ caret: `${line}:${column}, ${end}` }),
+                          props: { ...Struct.pick(h.props, ['language', 'content', 'savedValue']), label: pane, documentId: 'text', paneId: pane, value: text },
+                          onEmit: (event) =>
+                              Match.value(event).pipe(
+                                  Match.tag('Updated', ({ value }) => Message.Edited({ text: value })),
+                                  Match.tag(
+                                      'SelectionChanged',
+                                      ({
+                                          selection: {
+                                              line,
+                                              column,
+                                              ranges: [{ end }],
+                                          },
+                                      }) => Message.Selected({ caret: `${line}:${column}, ${end}` }),
+                                  ),
+                                  Match.orElse(Function.constUndefined),
+                              ),
                       }),
                   )
                 : undefined,

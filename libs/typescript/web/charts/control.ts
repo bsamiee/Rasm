@@ -88,7 +88,7 @@ const ChartControl = Object.assign(
             ),
         ]);
     }),
-    { messages },
+    { messages, Zoom: Schema.Struct({ axes: ChartInspection.Axes, step: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(1))), wheelSpeed: Zoom.fields.wheelSpeed }) },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

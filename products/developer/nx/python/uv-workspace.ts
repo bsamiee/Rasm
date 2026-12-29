@@ -80,23 +80,27 @@ class UvWorkspace {
     constructor(root: string, { members, workspace, resolution }: typeof Metadata.Type, outdatedReason?: string) {
         const folder = (path: string) => NxWorkspace.normalizeRoot(posix.join(root, NxWorkspace.relativize(workspace.path, path)));
         const localPackages = Record.getSomes(Record.map(resolution, ({ source }) => Option.map(Option.fromNullishOr(source?.editable ?? source?.virtual ?? source?.directory), folder)));
-        const closure = (follows: (source: string) => boolean) => {
-            const { reachable } = Traversal(
-                Record.keys(resolution),
-                Record.toEntries(resolution).flatMap(([source, { dependencies }]) => (follows(source) ? dependencies.map(({ id }) => [source, id] as const) : [])),
-            );
-            return (ids: Iterable<string>) => new Set([...ids, ...reachable(ids)]);
-        };
         this.id = workspace.id;
         this.outdatedReason = outdatedReason;
         this.members = members.map(({ id, name, path }) => ({ id, name, root: folder(path) }));
         this.resolution = resolution;
         this.localPackages = localPackages;
-        this.reach = closure(Function.constTrue);
-        this.directDependencies = closure((source) => source in localPackages || resolution[source]?.kind !== 'package');
+        this.reach = this.#closure();
+        this.directDependencies = this.#closure({}, (source) => source in localPackages || resolution[source]?.kind !== 'package');
     }
 
     // --- [SELECTION]
+
+    #closure(overrides: (typeof Tree.Type)['resolution'] = {}, follows: (source: string) => boolean = Function.constTrue) {
+        const { reachable } = Traversal(
+            Record.keys(this.resolution),
+            Record.toEntries(this.resolution).flatMap(([source, entry]) => (follows(source) ? (overrides[source] ?? entry).dependencies.map(({ id }) => [source, id] as const) : [])),
+        );
+        return (ids: Iterable<string>) => {
+            const seeds = Array.fromIterable(ids);
+            return new Set([...seeds, ...reachable(seeds)]);
+        };
+    }
 
     dependencies(id: string): readonly string[] {
         return this.resolution[id]?.dependencies.map(Struct.get('id')) ?? [];
@@ -115,8 +119,9 @@ class UvWorkspace {
         return Array.dedupe(reachedIds.flatMap((id) => (this.resolution[id]?.source?.virtual === undefined ? Array.fromNullishOr(this.localPackages[id]) : [])).filter((dependencyRoot) => dependencyRoot !== root)).toSorted();
     }
 
-    installations(folder: string, targets: readonly Target[], python?: string) {
+    installations(folder: string, targets: readonly Target[], python?: string, nativePackages: ReadonlySet<string> = new Set()) {
         const selected = targets.length > 0 ? targets : NxWorkspace.Platform.literals.map((platform): Target => ({ platform }));
+        const platforms = Array.dedupe(selected.map(Struct.get('platform'))).toSorted();
         const interpreter = python === undefined ? undefined : minor(python);
         const minorOf = (tag: string) => globalThis.Number(CPYTHON_MINOR.exec(tag)?.groups?.['minor']);
         const isLoadable = ({ pythons, abis }: { readonly pythons: readonly string[]; readonly abis: readonly string[] }): boolean => {
@@ -159,29 +164,23 @@ class UvWorkspace {
                 const triple = arch === undefined ? { darwin: 'macos', linux: 'linux', win32: 'windows' }[platform] : `${ARCHITECTURES[arch]}-${SYSTEMS[platform]}`;
                 return runProcess(['uv', 'tree', '--quiet', '--frozen', '--project', '.', '--all-groups', '--format', 'json', '--python-platform', triple, ...Array.fromNullishOr(python).flatMap((version) => ['--python-version', version])], { cwd: folder }).pipe(
                     Effect.flatMap(({ stdout }) => NxWorkspace.decode(Tree, folder)(stdout)),
-                    Effect.map(({ resolution }) => {
-                        const { reachable } = Traversal(
-                            Record.keys(this.resolution),
-                            Record.toEntries(this.resolution).flatMap(([source, entry]) => (resolution[source] ?? entry).dependencies.map(({ id }) => [source, id] as const)),
-                        );
-                        return { platform, needsBuild, reach: reachable };
-                    }),
+                    Effect.map(({ resolution }) => ({ platform, needsBuild, reach: this.#closure(resolution) })),
                 );
             },
             { concurrency: 'unbounded' },
         );
         return Effect.map(platformBuilds, (systems) => {
-            const cache = new Map<string, { readonly names: readonly string[]; readonly compiled: readonly (typeof NxWorkspace.Platform.Type)[] }>();
-            return (ids: readonly string[]) =>
-                cache.getOrInsertComputed(Formatter.formatJson(ids.toSorted()), () => ({
-                    names: Array.dedupe(
-                        [...this.reach(ids)].flatMap((id) => {
-                            const entry = this.resolution[id];
-                            return entry?.source?.virtual === undefined ? Array.fromNullishOr(entry?.name) : [];
-                        }),
-                    ).toSorted(),
-                    compiled: Array.dedupe(systems.filter(({ needsBuild, reach }) => !needsBuild.isDisjointFrom(new Set([...ids, ...reach(ids)]))).map(Struct.get('platform'))).toSorted(),
-                }));
+            const resolve = (ids: readonly string[]) => {
+                const reached = this.reach(ids);
+                const names = reached.values().flatMap((id) => {
+                    const entry = this.resolution[id];
+                    return entry?.source?.virtual === undefined ? Array.fromNullishOr(entry?.name) : [];
+                });
+                const compiled = nativePackages.isDisjointFrom(reached) ? Array.dedupe(systems.flatMap(({ needsBuild, reach, platform }) => (needsBuild.isDisjointFrom(reach(ids)) ? [] : [platform]))).toSorted() : platforms;
+                return { reached, names: Array.dedupe(names.toArray()).toSorted(), compiled };
+            };
+            const cache = new Map<string, ReturnType<typeof resolve>>();
+            return (ids: readonly string[]) => cache.getOrInsertComputed(Formatter.formatJson(ids.toSorted()), () => resolve(ids));
         });
     }
 

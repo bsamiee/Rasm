@@ -34,18 +34,10 @@ const writeSolution = Effect.fnUntraced(function* (directory: string, projects: 
     const file = join(directory, 'batch.slnx');
     const element = (name: string, attributes: Record.ReadonlyRecord<string, string>, children: readonly Xml.Element[] = []): Xml.Element => ({ name, attributes, children });
     const rule = (name: string, Project: string) => element(name, { Solution: '*|*', Project });
+    const configurations = Array.dedupe(Array.flatMapNullishOr(projects, ({ buildConfiguration }) => buildConfiguration?.configuration)).map((Name) => element('BuildType', { Name }));
     const text = yield* MsbuildAnalyzer.encodeXml(
         element('Solution', {}, [
-            ...Array.match(Array.dedupe(projects.flatMap(({ buildConfiguration }) => Array.fromNullishOr(buildConfiguration?.configuration))), {
-                onEmpty: Array.empty<Xml.Element>,
-                onNonEmpty: (names) => [
-                    element(
-                        'Configurations',
-                        {},
-                        names.map((Name) => element('BuildType', { Name })),
-                    ),
-                ],
-            }),
+            ...(configurations.length > 0 ? [element('Configurations', {}, configurations)] : []),
             ...projects.map(({ path, requires = [], buildConfiguration, isBuilt = true }) =>
                 element('Project', { Path: path }, [
                     ...requires.map((Project) => element('BuildDependency', { Project })),
@@ -76,21 +68,21 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
                     .flatMap(({ options, configurations, inputs = [] }) => Option.toArray(decodeSubject({ ...options, ...configurations?.[configuration] })).map((subject) => [Formatter.formatJson(subject), { subject, inputs }] as const)),
             ),
         );
-    const read = (rows: ReturnType<typeof find>) => {
-        const hashes = new Map<string, string | null>();
-        return Record.map(rows, ({ inputs }) => {
+    const read =
+        (hashes = new Map<string, string | null>()) =>
+        ({ inputs }: ReturnType<typeof find>[string]) => {
             const files = inputs.filter(Predicate.isString).map((input) => [input, hashes.getOrInsertComputed(input, () => hashFile(resolve(root, input.replace('{workspaceRoot}/', '').replaceAll('\\', ''))))]);
             const environment = inputs.flatMap((input) => (!Predicate.isString(input) && 'env' in input ? [[input.env, process.env[input.env]]] : []));
             return hashObject([sdk, files, environment]);
-        });
-    };
-    const pending = (rows: ReturnType<typeof find>) => {
-        const states = read(rows);
-        const requests = Record.map(rows, ({ subject, inputs }, key) => ({ subject: { ...subject, changed: restored[key] !== states[key] }, inputs }));
-        return Record.filter(requests, ({ subject }) => words !== undefined || subject.changed);
-    };
+        };
+    const current = read();
+    const pending = (rows: ReturnType<typeof find>) =>
+        Record.filter(
+            Record.map(rows, (row, key) => ({ subject: { ...row.subject, changed: restored[key] !== current(row) }, inputs: row.inputs })),
+            ({ subject }) => words !== undefined || subject.changed,
+        );
     const stale = pending(find(own));
-    const rows = Record.isEmptyRecord(stale) || words !== undefined ? stale : pending(find([...own, ...planned]));
+    const rows = Record.isEmptyRecord(stale) || words !== undefined || own === planned ? stale : pending(find([...own, ...planned]));
     const needed = Array.flatMapNullishOr(Record.values(rows), ({ subject }) => subject.workloads);
     const workloads = { ids: Array.dedupe(needed.flatMap(Struct.get('ids'))), sources: Array.dedupe(needed.flatMap(Struct.get('sources'))), pins: Array.dedupe(needed.flatMap(Struct.get('pins'))) };
     const installed = Formatter.formatJson(workloads);
@@ -126,7 +118,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
         }, Effect.scoped),
         { discard: true },
     );
-    yield* Record.isEmptyRecord(rows) ? Effect.void : fs.writeFileString(record, Formatter.formatJson({ ...restored, ...read(rows), ...(installs && { [installed]: pinned }) }));
+    yield* Record.isEmptyRecord(rows) ? Effect.void : fs.writeFileString(record, Formatter.formatJson({ ...restored, ...Record.map(rows, read()), ...(installs && { [installed]: pinned }) }));
 }, NxRuntime.provide);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -4,10 +4,11 @@ import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { main } from '@rasm/process/main.node';
-import { Cause, Config, Context, Deferred, Effect, Layer, Schema, Stream } from 'effect';
+import { runProcess } from '@rasm/process/run';
+import { Cause, Config, Context, Deferred, Effect, Layer, Schema, Stream, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 import { HttpRouter, HttpServerResponse } from 'effect/http';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { ChildProcessSpawner } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,11 +35,7 @@ const tools = Server.toolkit(Tools).pipe(
                     get_count: () => Handle.use(({ get }) => get(Count)),
                     work: () => ToolCall.use(({ returnEarly }) => returnEarly(Stream.succeed('started'))).pipe(Effect.andThen(Effect.never)),
                     hold: () => ToolCall.use(({ progress }) => progress({ progress: 1 })).pipe(Effect.andThen(Effect.never)),
-                    child_folders: Effect.fnUntraced(function* () {
-                        const { stdout, exitCode } = yield* spawner.spawn(ChildProcess.make(process.execPath, ['-p', '[process.env.SAMPLE_OUTPUT_DIR, process.env.SAMPLE_STATE_DIR].join(" ")'], { stderr: 'inherit' }));
-                        const [printed] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), Effect.filterOrFail(exitCode, (code) => code === 0)], { concurrency: 'unbounded' });
-                        return printed.trim();
-                    }, Effect.scoped),
+                    child_folders: () => runProcess([process.execPath, '-p', '[process.env.SAMPLE_OUTPUT_DIR, process.env.SAMPLE_STATE_DIR].join(" ")'], { stderr: 'inherit' }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.map(Struct.get('text'))),
                     quit: () => Effect.as(Deferred.succeed(quit, undefined), 'ending'),
                 };
             }),

@@ -1,9 +1,6 @@
 import type { Mod } from '@rasm/claude-mods/mod';
 import { Effect, Formatter, Predicate, Record, Schema, type Scope } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Call = Schema.fromJsonString(Schema.Struct({ operation: Schema.String, args: Schema.Array(Schema.Unknown) }));
+import { Call } from '#/sample-plugin/evaluate';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

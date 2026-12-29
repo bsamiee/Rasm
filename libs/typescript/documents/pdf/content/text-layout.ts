@@ -6,7 +6,7 @@ import { Span } from '@rasm/typesetting/text/span';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Effect, Equivalence, Filter, Function, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, Stream, String, Struct, flow } from 'effect';
+import { Array, Effect, Equivalence, Filter, Number, Option, Order, Predicate, Record, Schema, SchemaGetter, Stream, String, Struct, flow } from 'effect';
 import { Xml } from 'effect/encoding';
 import { sortByReadingOrder } from '#/content/sort-by-reading-order';
 import type { PdfDocument } from '#/document';
@@ -199,17 +199,14 @@ const finder = (query: string | RegExp, matching: Parameters<typeof foldForms>[0
     const pattern = new RegExp(source, Array.dedupe([...flags, 'g', ...(matching.ignoreCase === true ? ['i'] : [])]).join(''));
     return (blocks: readonly (typeof Block.Type)[]): readonly Array.NonEmptyReadonlyArray<Quad>[] =>
         blocks.flatMap(passages).flatMap((lines) => {
-            const [, units] = Array.mapAccum(
-                lines.flatMap((line) => [...visibleCharacters(line).map((character) => ({ text: fold(character.text), place: Option.some({ character, line }) })), { text: line.isJoined ? '' : '\n', place: Option.none() }]),
-                0,
-                (start, unit) => [start + unit.text.length, { ...unit, start, end: start + unit.text.length }] as const,
-            );
+            const units = lines.flatMap((line) => [...visibleCharacters(line).map((character) => ({ text: fold(character.text), place: Option.some({ character, line }) })), { text: line.isJoined ? '' : '\n', place: Option.none() }]);
+            const covered = characterRange(units);
             return units
                 .map(Struct.get('text'))
                 .join('')
                 .matchAll(pattern)
                 .filter(([matched]) => String.isNonEmpty(matched))
-                .map((match) => Array.filterMap(units, ({ start, end, place }) => (start < match.index + match[0].length && end > match.index ? Result.fromOption(place, Function.constVoid) : Result.failVoid)))
+                .map(({ index, 0: matched }) => Array.getSomes(covered(index, matched.length).map(Struct.get('place'))))
                 .filter((places) => Array.isArrayNonEmpty(places))
                 .map((places) =>
                     Array.map(
@@ -221,15 +218,21 @@ const finder = (query: string | RegExp, matching: Parameters<typeof foldForms>[0
         });
 };
 
+const characterRange = <A extends { readonly text: string }>(characters: readonly A[]) => {
+    const positions = Span.locate(Span.tile(characters).map(({ span }, index) => ({ span, index })));
+    const at = (offset: number) => Option.match(positions.at(offset), { onNone: () => characters.length, onSome: Struct.get('index') });
+    return (start: number, length: number) => characters.slice(at(start), at(start + length - 1) + 1);
+};
+
 const segmentWords = (line: typeof Line.Type, segmenter: Intl.Segmenter): readonly (typeof Word.Type)[] => {
-    const [, spans] = Array.mapAccum(line.runs.flatMap(Struct.get('characters')), 0, (start, character) => [start + character.text.length, { character, start, end: start + character.text.length }] as const);
-    const [, words] = Array.mapAccum(Iterator.from(segmenter.segment(line.text)).filter(Struct.get('isWordLike')), 0, (offset, { segment, index }) => {
-        const limit = index + segment.length;
-        const covered = Array.takeWhile(spans.slice(offset), ({ start }) => start < limit);
-        const characters = covered.flatMap(({ character, end }) => (end > index ? [character] : []));
-        return [offset + Array.takeWhile(covered, ({ end }) => end <= limit).length, Array.isReadonlyArrayNonEmpty(characters) ? [{ text: segment, quads: Array.of(spanQuad(line, characters)), characters }] : []] as const;
-    });
-    return words.flat();
+    const covered = characterRange(line.runs.flatMap(Struct.get('characters')));
+    return Iterator.from(segmenter.segment(line.text))
+        .filter(Struct.get('isWordLike'))
+        .flatMap(({ segment, index }) => {
+            const characters = covered(index, segment.length);
+            return Array.isReadonlyArrayNonEmpty(characters) ? [{ text: segment, quads: Array.of(spanQuad(line, characters)), characters }] : [];
+        })
+        .toArray();
 };
 
 // --- [ENGINE_TEXT]

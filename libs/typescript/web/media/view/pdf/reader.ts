@@ -12,7 +12,7 @@ import { InputText } from '@rasm/web-ui/input/text';
 import { Localized } from '@rasm/web-ui/localized';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { Part } from '@rasm/web-ui/part';
-import { Array, Effect, Match, Number, Option, Predicate, Record, Redacted, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, Equal, Match, Number, Option, Predicate, Record, Redacted, Schema, Stream, String, Struct } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlFiles, HtmlKeyboard } from 'effect/ui/html';
@@ -76,7 +76,7 @@ const Events = Schema.Union([Pdfjs.Event, Saved, SaveFailed]);
 const Engine = Schema.declare((value): value is Effect.Success<ReturnType<typeof Pdfjs.mount>> => Predicate.hasProperty(value, 'dispatch'));
 const Secret = Schema.String.pipe(Schema.Redacted);
 const FindState = Schema.Struct({ query: FindQuery, status: Pdfjs.FindStatus, matches: Pdfjs.MatchesCount });
-const State = Schema.TaggedUnion({ Opening: {}, Locked: { failure: Pdfjs.Event.cases.Failed, draft: Secret, rejected: Schema.Boolean }, Showing: { pageLabels: Pdfjs.Event.cases.Ready.fields.pageLabels, snapshot: Pdfjs.Snapshot } });
+const State = Schema.Union([Schema.TaggedStruct('Opening', {}), Schema.TaggedStruct('Locked', { failure: Pdfjs.Event.cases.Failed, draft: Secret, rejected: Schema.Boolean }), Pdfjs.Event.cases.Ready]).pipe(Schema.toTaggedUnion('_tag'));
 const Model = Schema.Struct({ attempt: Schema.Int, engine: Schema.Option(Engine), password: Schema.Option(Secret), state: State, pageText: Schema.Option(Schema.Struct({ text: Schema.String, missing: Schema.Boolean })), pan: Schema.Boolean, find: Schema.Option(FindState), saveFailed: Schema.Boolean });
 const Message = UiSchema.TaggedEnum({
     Started: { engine: Engine },
@@ -101,7 +101,7 @@ const Message = UiSchema.TaggedEnum({
 
 const findPage = ({ state, pageText }: typeof Model.Type, locale: Intl.Locale | undefined) =>
     Option.gen(function* () {
-        const { pageLabels } = yield* Option.liftPredicate(State.guards.Showing)(state);
+        const { pageLabels } = yield* Option.liftPredicate(State.guards.Ready)(state);
         const { text } = yield* pageText;
         const collator = new Intl.Collator(locale, { usage: 'search', sensitivity: 'base' });
         const typedLabel = Digits.fold(text.trim());
@@ -112,6 +112,7 @@ const findPage = ({ state, pageText }: typeof Model.Type, locale: Intl.Locale | 
     });
 
 const requestAction = (action: typeof Pdfjs.Action.Type) => Message.Requested({ action });
+const goToPage = (page: number) => requestAction(Pdfjs.Action.cases.GoToPage.make({ page }));
 
 const createModel = (attempt: number): typeof Model.Type => ({ attempt, engine: Option.none(), password: Option.none(), state: State.cases.Opening.make({}), pageText: Option.none(), pan: false, find: Option.none(), saveFailed: false });
 
@@ -121,25 +122,24 @@ const FindShortcut = Mount.makeStream('PdfReaderFindShortcut', {}, (node: HTMLEl
 
 const ReturnFocus = Mount.make('PdfReaderReturnFocus', { beforeCommit: true }, (node: HTMLElement) =>
     Effect.acquireRelease(
-        Effect.sync(() => Option.fromNullOr(node.ownerDocument.activeElement)),
+        Effect.sync(() => node.ownerDocument.activeElement),
         (opener) =>
             Effect.sync(() => {
-                const focused = node.ownerDocument.activeElement;
-                return opener.pipe(
-                    Option.filter((element): element is HTMLElement => element instanceof HTMLElement && element.isConnected && (focused === null || focused === node.ownerDocument.body || node.contains(focused))),
-                    Option.map((element) => element.focus()),
-                );
+                const { activeElement, body } = node.ownerDocument;
+                (opener instanceof HTMLElement && opener.isConnected && (activeElement === null || activeElement === body || node.contains(activeElement)) ? opener : undefined)?.focus();
             }),
     ).pipe(Effect.andThen(Effect.never), Effect.scoped),
 );
 
+const viewerOptions = (mode: typeof Mode.Type) => Mode.match(mode, { Preview: () => previewOptions, Full: ({ gestures }) => ({ gestures }) });
+
 const Viewer = Mount.makeStream('PdfReader', { args: { source: Source, page: Schema.Int, mode: Mode, password: Model.fields.password } }, (container: HTMLDivElement, { source, page, mode, password }) =>
     Stream.unwrap(
-        Pdfjs.mount(container, { ...source, initialPage: page, initialScale: 'page-fit', password: password.pipe(Option.map(Redacted.value), Option.getOrUndefined), ...Mode.match(mode, { Preview: () => previewOptions, Full: ({ gestures }) => ({ gestures }) }) }).pipe(
+        Pdfjs.mount(container, { ...source, initialPage: page, initialScale: 'page-fit', password: password.pipe(Option.map(Redacted.value), Option.getOrUndefined), ...viewerOptions(mode) }).pipe(
             Effect.map((engine) =>
-                Stream.concat(
-                    Stream.make(Message.Started({ engine })),
-                    Stream.map(engine.events, (event) => Message.Received({ event })),
+                engine.events.pipe(
+                    Stream.map((event) => Message.Received({ event })),
+                    Stream.prepend([Message.Started({ engine })]),
                 ),
             ),
             Effect.catchTag('WebMediaError', ({ reason, message }) => Effect.succeed(Stream.make(Message.Received({ event: Pdfjs.Event.cases.Failed.make({ reason, message }) })))),
@@ -169,15 +169,15 @@ const PdfReader = Object.assign(
     Html.component({ name: 'PdfReader', props: Schema.Struct({ source: Source, page: Schema.Int, mode: Mode }), model: Model, message: Message, events: Events, slots: ['actions'], reads: Localized.reads, restore: false }).make({
         init: () => createModel(0),
         onPropsChange: ({ source, mode, page }, previous) => {
-            const pageChange = page === previous.page ? undefined : requestAction(Pdfjs.Action.cases.GoToPage.make({ page }));
-            return source.url === previous.source.url && mode._tag === previous.mode._tag ? pageChange : Message.SourceChanged();
+            const pageChange = page === previous.page ? undefined : goToPage(page);
+            return Equal.equals(source, previous.source) && Equal.equals(viewerOptions(mode), viewerOptions(previous.mode)) ? pageChange : Message.SourceChanged();
         },
         update: {
             Started: ($, { engine }) => $.evolve({ engine: Option.some(engine) }),
             Received: ($, { event }) =>
                 Match.valueTags(event, {
-                    Ready: ({ pageLabels, snapshot }) => $.evolve({ state: State.cases.Showing.make({ pageLabels, snapshot }) }).emit(event),
-                    ViewChanged: ({ snapshot }) => $.evolve({ state: (state) => (State.guards.Showing(state) ? State.cases.Showing.make({ pageLabels: state.pageLabels, snapshot }) : state) }).emit(event),
+                    Ready: (state) => $.evolve({ state }).emit(event),
+                    ViewChanged: ({ snapshot }) => $.evolve({ state: (state) => (State.guards.Ready(state) ? { ...state, snapshot } : state) }).emit(event),
                     FindUpdated: ({ matchesCount, progress }) => $.evolve({ find: Option.map((current) => (progress === undefined || progress.query === current.query.pattern ? { ...current, matches: matchesCount, status: progress?.status ?? current.status } : current)) }).emit(event),
                     PageRendered: () => $.emit(event),
                     Saved: () => $.emit(event),
@@ -196,14 +196,10 @@ const PdfReader = Object.assign(
             PageLeft: ($) => $.evolve({ pageText: Option.none() }),
             PageCommitted: ($) => Option.match(findPage($.model, $.reads.locale), { onNone: () => $.evolve({ pageText: Option.map(({ text }) => ({ text, missing: true })) }).run(selectPage), onSome: (page) => $.evolve({ pageText: Option.none() }).run(...dispatch($.model, Pdfjs.Action.cases.GoToPage.make({ page }))) }),
             FindToggled: ($, { open }) => (open ? $.evolve({ find: Option.orElseSome(() => emptySearch) }) : $.evolve({ find: Option.none() }).run(...dispatch($.model, Pdfjs.Action.cases.CloseFind.make({})))),
-            FindChanged: ($, { query }) =>
-                Option.match($.model.find, {
-                    onNone: () => $.model,
-                    onSome: (current) => {
-                        const next = { ...current, query, status: 'Pending' as const };
-                        return $.evolve({ find: Option.some(next) }).run(...dispatch($.model, findAction(query, current.query.pattern === query.pattern ? 'Refine' : 'Find')));
-                    },
-                }),
+            FindChanged: ($, { query }) => {
+                const current = Option.getOrUndefined($.model.find);
+                return current === undefined ? $.model : $.evolve({ find: Option.some({ ...current, query, status: 'Pending' as const }) }).run(...dispatch($.model, findAction(query, current.query.pattern === query.pattern ? 'Refine' : 'Find')));
+            },
             FindStepped: ($, { previous }) => Option.match($.model.find, { onNone: () => $.model, onSome: (current) => $.run(...dispatch($.model, findAction(current.query, 'Again', previous))) }),
             PasswordEdited: ($, { draft }) => $.evolve({ state: (state) => (State.guards.Locked(state) ? State.cases.Locked.make({ ...state, draft }) : state) }),
             PasswordSubmitted: ($) => State.matchOrElse($.model.state, { Locked: ({ failure, draft }) => $.evolve({ attempt: $.model.attempt + 1, password: Option.some(draft), state: State.cases.Locked.make({ failure, draft: Redacted.make(''), rejected: false }) }) }, () => $.model),
@@ -222,7 +218,7 @@ const PdfReader = Object.assign(
                               State.matchOrElse(
                                   model.state,
                                   {
-                                      Showing: ({ pageLabels, snapshot }) => {
+                                      Ready: ({ pageLabels, snapshot }) => {
                                           const pageStep = mode.pageStep ?? 10;
                                           const count = pageLabels.length;
                                           const current = snapshot.currentPageNumber;
@@ -276,11 +272,7 @@ const PdfReader = Object.assign(
                                                           .on(
                                                               'keydown',
                                                               HtmlKeyboard.shortcuts([
-                                                                  ...Record.collect({ ArrowUp: current + 1, ArrowDown: current - 1, PageUp: current + pageStep, PageDown: current - pageStep, Home: 1, End: count }, (key, target) => ({
-                                                                      key,
-                                                                      whileTyping: true,
-                                                                      message: requestAction(Pdfjs.Action.cases.GoToPage.make({ page: target })),
-                                                                  })),
+                                                                  ...Record.collect({ ArrowUp: current + 1, ArrowDown: current - 1, PageUp: current + pageStep, PageDown: current - pageStep, Home: 1, End: count }, (key, target) => ({ key, whileTyping: true, message: goToPage(target) })),
                                                                   { key: 'Enter', whileTyping: true, message: Message.PageCommitted() },
                                                                   ...(Option.isSome(model.pageText) ? [{ key: 'Escape', whileTyping: true, message: Message.PageLeft() }] : []),
                                                               ]),
@@ -297,7 +289,7 @@ const PdfReader = Object.assign(
                           ),
                           model.saveFailed ? Notice<typeof Message.Type>(h, { tone: 'danger', label: text.saveFailed }) : undefined,
                           isPageMissing ? Notice<typeof Message.Type>(h, { tone: 'danger', label: text.missingPage }) : undefined,
-                          State.guards.Showing(model.state) && Option.isNone(model.find)
+                          State.guards.Ready(model.state) && Option.isNone(model.find)
                               ? h.span
                                     .key('find-shortcut')
                                     .attr('hidden', '')

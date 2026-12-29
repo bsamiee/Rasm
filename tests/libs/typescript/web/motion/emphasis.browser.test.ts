@@ -1,24 +1,17 @@
-import '@rasm/web-motion/styles/motion.css';
 import { assert, expect, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
-import { attachElement } from '@rasm/testing/web/attach-element';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
-import { MotionScheme } from '@rasm/web-motion/scheme';
-import { Transition } from '@rasm/web-motion/transition';
 import { Array, Effect } from 'effect';
 import { TestClock } from 'effect/testing';
-import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { EmphasisCases } from '#/emphasis.cases';
+import { motion } from '#/mount.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const open = Effect.fnUntraced(function* (state: (typeof EmphasisCases)[keyof typeof EmphasisCases], policy: string) {
-    yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
-    const container = yield* attachElement('main');
-    container.dataset['motion'] = policy;
-    yield* BrowserCase.mount(state, container);
+    yield* motion.measured(state, policy);
     const badge = page.getByRole('img', { name: 'Badge' }).element();
     return { badge, moves: animationsOf(badge), press: Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Count up' }))) };
 });

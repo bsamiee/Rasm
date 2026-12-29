@@ -2,7 +2,7 @@ import { arch } from 'node:os';
 import cpp from '@rasm/nx-cpp';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/cmake-workspace';
+import { cmake, test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -10,18 +10,13 @@ const ROOT = 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\n'
 const CORE = { 'CMakeLists.txt': `${ROOT}add_subdirectory(libs/core)\n`, 'libs/core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\n', 'libs/core/core.cpp': 'int one() { return 1; }\n' };
 const CHECKS = 'Checks: "-*,modernize-use-nullptr"\n';
 
-const it = test.extend('hashed', ({ workspace }) =>
-    async (project: string, target: string, files: Readonly<Record<string, string>>) =>
-        workspace.hashed({ graph: await workspace.write(files).graph(cpp), project, target }));
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('build', () => {
-    it.for([
+    test.for([
         {
             case: 'a module and a header outside its CMake tree',
             folder: 'nested',
-            presets: { default: {} },
             files: {
                 'CMakeLists.txt': `${ROOT}add_subdirectory(core)\nadd_subdirectory(sibling)\n`,
                 'core/CMakeLists.txt': 'include("../../shared/settings.cmake")\nproject(core LANGUAGES CXX)\nadd_executable(core main.cpp)\ntarget_include_directories(core PRIVATE "../../shared/include")\n',
@@ -37,7 +32,6 @@ describe('build', () => {
         {
             case: 'the header of an interface library no project of its own builds',
             folder: '.',
-            presets: { default: {} },
             files: {
                 ...CORE,
                 'CMakeLists.txt': `${ROOT}add_subdirectory(headers)\nadd_subdirectory(libs/core)\n`,
@@ -48,68 +42,64 @@ describe('build', () => {
             read: { 'headers/one.hpp': 'int one() noexcept;\n' },
             unread: { 'headers/README.md': '# headers\n' },
         },
-    ])('hashes $case', async ({ folder, presets, files, read, unread }, { graphed, hashed, workspace }) => {
-        workspace.write({ '.gitignore': '.cache/\nbuild/\n', 'nx.json': Formatter.formatJson({ namedInputs: { default: ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] } }) });
-        await graphed(files, { folder, presets });
-        const before = await hashed('core', 'build', {});
-        const graph = await workspace.write(unread).graph(cpp);
-        const ignored = await workspace.hashed({ graph, project: 'core', target: 'build' });
-
-        const edited = await globalThis.Array.fromAsync(Record.toEntries<string, string>(read), ([file, text]) => hashed('core', 'build', { [file]: text }));
+    ])('hashes $case', async ({ folder, files, read, unread }, { workspace }) => {
+        workspace.write({ ...cmake(files, { folder }), '.gitignore': '.cache/\nbuild/\n', 'nx.json': Formatter.formatJson({ namedInputs: { default: ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] } }) });
+        const edits = Record.toEntries<string, string>(read).map(([file, text]) => ({ [file]: text }));
+        const [before, ignored, ...edited] = await workspace.hashes(cpp, { project: 'core', target: 'build' }, unread, ...edits);
 
         expect(ignored).toBe(before);
-        expect(new Set([before, ...edited]).size).toBe(edited.length + 1);
+        expect(new Set([before, ...edited]).size).toBe(edits.length + 1);
     });
 
-    it('hashes the overlay triplet a vcpkg port installs under, and no triplet beside it', async ({ graphed, hashed }) => {
+    test('hashes the overlay triplet a vcpkg port installs under, and no triplet beside it', async ({ workspace }) => {
         vi.stubEnv('VCPKG_BINARY_SOURCES', 'clear');
         vi.stubEnv('VCPKG_DISABLE_METRICS', '1');
         vi.stubEnv('VCPKG_OVERLAY_PORTS', undefined);
         const triplet = (linkage: string) => `set(VCPKG_TARGET_ARCHITECTURE ${arch()})\nset(VCPKG_CRT_LINKAGE dynamic)\nset(VCPKG_LIBRARY_LINKAGE ${linkage})\nif(NOT CMAKE_HOST_WIN32)\n    set(VCPKG_CMAKE_SYSTEM_NAME "\${CMAKE_HOST_SYSTEM_NAME}")\nendif()\n`;
-        await graphed(
-            {
-                'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES NONE)\n',
-                'vcpkg.json': Formatter.formatJson({ name: 'kit', dependencies: ['one-port'], configuration: { 'overlay-ports': ['ports'], 'overlay-triplets': ['triplets'] } }),
-                'ports/one-port/vcpkg.json': '{ "name": "one-port", "version": "1.0.0" }',
-                'ports/one-port/portfile.cmake': 'set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)\nfile(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/copyright" "public domain\\n")\n',
-                'triplets/selected.cmake': triplet('static'),
-                'triplets/other.cmake': triplet('static'),
-            },
-            {
-                overrides: {
-                    configurePresets: [
-                        {
-                            name: 'default',
-                            generator: 'Ninja',
-                            binaryDir: '${sourceDir}/build/${presetName}',
-                            toolchainFile: '$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake',
-                            cacheVariables: { VCPKG_TARGET_TRIPLET: 'selected', VCPKG_HOST_TRIPLET: 'selected', VCPKG_INSTALL_OPTIONS: '--x-buildtrees-root=${sourceDir}/build/vcpkg/trees;--x-packages-root=${sourceDir}/build/vcpkg/packages' },
-                        },
-                    ],
+        workspace.write(
+            cmake(
+                {
+                    'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES NONE)\n',
+                    'vcpkg.json': Formatter.formatJson({ name: 'kit', dependencies: ['one-port'], configuration: { 'overlay-ports': ['ports'], 'overlay-triplets': ['triplets'] } }),
+                    'ports/one-port/vcpkg.json': '{ "name": "one-port", "version": "1.0.0" }',
+                    'ports/one-port/portfile.cmake': 'set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)\nfile(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/copyright" "public domain\\n")\n',
+                    'triplets/selected.cmake': triplet('static'),
+                    'triplets/other.cmake': triplet('static'),
                 },
-            },
+                {
+                    overrides: {
+                        configurePresets: [
+                            {
+                                name: 'default',
+                                generator: 'Ninja',
+                                binaryDir: '${sourceDir}/build/${presetName}',
+                                toolchainFile: '$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake',
+                                cacheVariables: { VCPKG_TARGET_TRIPLET: 'selected', VCPKG_HOST_TRIPLET: 'selected', VCPKG_INSTALL_OPTIONS: '--x-buildtrees-root=${sourceDir}/build/vcpkg/trees;--x-packages-root=${sourceDir}/build/vcpkg/packages' },
+                            },
+                        ],
+                    },
+                },
+            ),
         );
-        const before = await hashed('one-port', 'build', {});
-
-        const ignored = await hashed('one-port', 'build', { 'triplets/other.cmake': triplet('dynamic') });
-        const edited = await hashed('one-port', 'build', { 'triplets/selected.cmake': triplet('dynamic') });
+        const [before, ignored, edited] = await workspace.hashes(cpp, { project: 'one-port', target: 'build' }, { 'triplets/other.cmake': triplet('dynamic') }, { 'triplets/selected.cmake': triplet('dynamic') });
 
         expect([ignored === before, edited === before]).toStrictEqual([true, false]);
     });
 });
 
 describe('check', () => {
-    it.for([
+    test.for([
         { case: 'the file --config-file names through ${sourceDir}', launcher: 'clang-tidy;--config-file=${sourceDir}/tools/tidy.yaml', read: ['tools/tidy.yaml'], unread: ['.clang-tidy', 'libs/core/.clang-tidy'] },
         { case: 'the file a relative --config-file names from the build folder', launcher: 'clang-tidy;--config-file=../../tools/tidy.yaml', read: ['tools/tidy.yaml'], unread: ['.clang-tidy', 'libs/core/.clang-tidy'] },
         { case: 'each .clang-tidy above and inside its folder', launcher: 'clang-tidy', read: ['.clang-tidy', 'libs/.clang-tidy', 'libs/core/.clang-tidy', 'libs/core/detail/.clang-tidy'], unread: ['libs/other/.clang-tidy', 'tools/tidy.yaml'] },
-    ])('hashes $case', async ({ launcher, read, unread }, { graphed, hashed, workspace }) => {
-        await graphed(CORE, { presets: { default: { CMAKE_CXX_CLANG_TIDY: launcher } } });
-        const before = await hashed('core', 'check', {});
-        const graph = await workspace.write(Record.fromIterableWith(unread, (file) => [file, CHECKS])).graph(cpp);
-        const ignored = await workspace.hashed({ graph, project: 'core', target: 'check' });
-
-        const edited = await globalThis.Array.fromAsync(read, (file) => hashed('core', 'check', { [file]: CHECKS }));
+    ])('hashes $case', async ({ launcher, read, unread }, { workspace }) => {
+        workspace.write(cmake(CORE, { presets: { default: { CMAKE_CXX_CLANG_TIDY: launcher } } }));
+        const [before, ignored, ...edited] = await workspace.hashes(
+            cpp,
+            { project: 'core', target: 'check' },
+            Record.fromIterableWith(unread, (file) => [file, CHECKS]),
+            ...read.map((file) => ({ [file]: CHECKS })),
+        );
 
         expect(ignored).toBe(before);
         expect(new Set([before, ...edited]).size).toBe(read.length + 1);

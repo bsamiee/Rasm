@@ -28,36 +28,32 @@ class PrinterMarks extends Data.Class<PrinterMarksOptions & { readonly bleed?: n
         });
 
     add(document: PdfDocument, pages?: readonly number[]): Effect.Effect<void, PdfError> {
-        return Effect.flatMap(
-            document.use('output intents', (pdf) => {
-                const components = PdfObject.elements(pdf.getTrailer().get('Root', 'OutputIntents')).map((intent) => intent.get('DestOutputProfile', 'N'));
-                const subtractive = components.filter((count) => count.isNumber()).every((count) => count.asNumber() === REGISTRATION[3].C1.length);
-                return { isTagged: pdf.getTrailer().get('Root', 'MarkInfo', 'Marked').asBoolean(), registration: subtractive ? [pdf.addObject(REGISTRATION)] : [] };
-            }),
-            ({ isTagged, registration }) =>
-                document
-                    .pages(
-                        Effect.fnUntraced({ self: this }, function* (this: PrinterMarks, page: Page) {
-                            const { MediaBox: media } = page.boundaries;
-                            yield* page.declaredBoundaries.has('TrimBox')
-                                ? Effect.void
-                                : Effect.fromOption(Option.fromUndefinedOr(this.bleed), () => PdfError.of({ _tag: 'Missing' }, `page ${page.index + 1} TrimBox`)).pipe(
-                                      Effect.flatMap((inset) => Effect.fromResult(PrinterMarks.boundaries(media, { bleed: inset }))),
-                                      Effect.flatMap(({ TrimBox, BleedBox }) => page.setBoundaries({ TrimBox, BleedBox })),
-                                  );
-                            const { user } = page;
-                            const sheet = media.transform(user);
-                            const trim = page.boundaries.TrimBox.transform(user);
-                            yield* page.paint((register) => {
-                                const operators = buildPrinterMarksOps([trim.minX - sheet.minX, trim.minY - sheet.minY, trim.maxX - sheet.minX, trim.maxY - sheet.minY], sheet.width, sheet.height, this, registration.length > 0, isTagged);
-                                const marks = registration.reduce((content, space) => content.replaceAll('/CSReg', `/${register('ColorSpace', space)}`), operators);
-                                return `1 0 0 1 ${PdfObject.operands([sheet.minX, sheet.minY])} cm\n${marks}`;
-                            });
-                        }),
-                        pages,
-                    )
-                    .pipe(Stream.runDrain),
-        );
+        return Effect.gen({ self: this }, function* () {
+            const { isTagged, registration } = yield* document.use('output intents', (pdf) => {
+                const catalog = pdf.getTrailer().get('Root');
+                const components = PdfObject.elements(catalog.get('OutputIntents')).map((intent) => intent.get('DestOutputProfile', 'N'));
+                const subtractive = components.every((count) => !count.isNumber() || count.asNumber() === REGISTRATION[3].C1.length);
+                return { isTagged: catalog.get('MarkInfo', 'Marked').asBoolean(), registration: subtractive ? pdf.addObject(REGISTRATION) : undefined };
+            });
+            const draw = Effect.fnUntraced({ self: this }, function* (this: PrinterMarks, page: Page) {
+                const media = page.boundary('MediaBox');
+                yield* page.declaredBoundaries.has('TrimBox')
+                    ? Effect.void
+                    : Effect.fromOption(Option.fromUndefinedOr(this.bleed), () => PdfError.of({ _tag: 'Missing' }, `page ${page.index + 1} TrimBox`)).pipe(
+                          Effect.flatMap((bleed) => Effect.fromResult(PrinterMarks.boundaries(media, { bleed }))),
+                          Effect.flatMap(({ TrimBox, BleedBox }) => page.setBoundaries({ TrimBox, BleedBox })),
+                      );
+                const { user } = page;
+                const sheet = media.transform(user);
+                const trim = page.boundary('TrimBox').transform(user);
+                yield* page.paint((register) => {
+                    const operators = buildPrinterMarksOps([trim.minX - sheet.minX, trim.minY - sheet.minY, trim.maxX - sheet.minX, trim.maxY - sheet.minY], sheet.width, sheet.height, this, registration !== undefined, isTagged);
+                    const marks = registration === undefined ? operators : operators.replaceAll('/CSReg', `/${register('ColorSpace', registration)}`);
+                    return `1 0 0 1 ${PdfObject.operands([sheet.minX, sheet.minY])} cm\n${marks}`;
+                });
+            });
+            yield* Stream.runDrain(document.pages(draw, pages));
+        });
     }
 }
 

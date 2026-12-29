@@ -130,23 +130,25 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
                 const output = yield* temporary;
                 const [started, { files, ...made }, ended] = yield* Effect.scoped(Effect.all([Clock.currentTimeMillis, make(output), Clock.currentTimeMillis]));
                 const read = yield* digests(files, started, ended, generated);
-                const kept = {
-                    ...made,
-                    files: Option.getOrElse(read, () =>
-                        Struct.Record(
-                            Option.getOrElse(files, () => []),
-                            '',
-                        ),
-                    ),
-                };
-                const at = Option.isNone(read) ? output : join(folder, hashObject(kept.files));
-                const keep = Effect.gen(function* () {
-                    const artifact = (yield* fs.exists(output)) ? yield* storeOutput(output, at) : {};
-                    yield* publish(`${at}.json`, { ...kept, ...artifact });
-                    yield* evict(folder, at);
+                return yield* Option.match(read, {
+                    onNone: () =>
+                        Effect.succeed({
+                            ...made,
+                            at: output,
+                            files: Struct.Record(
+                                Option.getOrElse(files, () => []),
+                                '',
+                            ),
+                            reused: false,
+                        }),
+                    onSome: Effect.fnUntraced(function* (hashes) {
+                        const at = join(folder, hashObject(hashes));
+                        const artifact = (yield* fs.exists(output)) ? yield* storeOutput(output, at) : {};
+                        yield* publish(`${at}.json`, { ...made, files: hashes, ...artifact });
+                        yield* evict(folder, at);
+                        return { ...made, at, files: hashes, reused: false };
+                    }),
                 });
-                yield* Option.isNone(read) ? Effect.void : keep;
-                return { ...kept, at, reused: false };
             });
             const load = Effect.flatMap(lookup(folder), Option.match({ onNone: () => produce, onSome: Effect.succeed })).pipe(
                 Effect.tap(({ at }) => (dirname(at) === folder ? fs.link(`${at}.json`, join(scratch, `${key}.${basename(at)}.json`)).pipe(Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.void)) : Effect.void)),

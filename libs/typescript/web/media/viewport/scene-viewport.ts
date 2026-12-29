@@ -10,11 +10,11 @@ import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Localized } from '@rasm/web-ui/localized';
-import { Array, Cause, Effect, Equal, Function, MutableRef, Number, Option, Predicate, Queue, Record, Schema, ScopedRef, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Equal, Equivalence, Function, MutableRef, Number, Option, Predicate, Queue, Record, Schema, ScopedRef, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
-import { Html, HtmlKeyboard, HtmlMount, HtmlSubscription } from 'effect/ui/html';
+import { Html, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
 import { Maximize, Minus, Plus, RotateCcw, RotateCw } from 'lucide';
-import type { Node, Scene, WebGPURenderer } from 'three/webgpu';
+import type { Node, Scene, Vector4, WebGPURenderer } from 'three/webgpu';
 import { WebMediaError } from '#/errors';
 import { LoadState } from '#/view/load-state';
 import { Picture } from '#/view/picture';
@@ -62,7 +62,8 @@ const localization = translate(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Aim = Schema.Struct(Struct.Record(['azimuth', 'polar', 'scale'], Schema.Finite));
+const Styles = Schema.Array(Schema.instanceOf(SurfaceStyle));
+const sameDrawing = Equivalence.Array<SurfaceStyle>((before, after) => before.drawsLike(after));
 
 const otherwise = (value: number) => Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(value)));
 
@@ -70,10 +71,10 @@ const Range = Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite });
 
 const range = (minimum: number, maximum: number) => Range.pipe(Schema.withConstructorDefault(Effect.succeed({ minimum, maximum })));
 
+const Aim = Schema.Struct({ azimuth: otherwise(0), polar: otherwise((5 * Math.PI) / 12), scale: otherwise(1) });
+
 const View = Schema.Struct({
-    azimuth: otherwise(0),
-    polar: otherwise((5 * Math.PI) / 12),
-    scale: otherwise(1),
+    ...Aim.fields,
     target: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])),
     fieldOfView: otherwise(Math.PI / 6),
     limits: Schema.Struct({ azimuth: range(-globalThis.Number.MAX_VALUE, globalThis.Number.MAX_VALUE), polar: range(0, Math.PI), scale: range(0.5, 8) }).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
@@ -92,7 +93,7 @@ const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Lost: {}, Replaced: {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const colorsOf = (styles: readonly SurfaceStyle[]) => Array.dedupe(styles.flatMap(({ uniforms }) => Object.values(uniforms).filter(Predicate.isString)));
+const colorsOf = Function.memoize((styles: readonly SurfaceStyle[]) => Array.dedupe(styles.flatMap(({ uniforms }) => Object.values(uniforms).filter(Predicate.isString))));
 
 const markSceneByReference = ({ source }: { readonly source: typeof Source.Type }) => Source.match(source, { Model: Function.identity, Scene: ({ scene }) => Equal.byReferenceUnsafe(scene) });
 
@@ -101,7 +102,7 @@ const clampAim = (aim: typeof Aim.Type, { limits }: typeof View.Type): typeof Ai
 const turnAim = ({ azimuth, polar, scale }: typeof Aim.Type, turn: typeof Turn.Type, view: typeof View.Type) => clampAim({ azimuth: azimuth + turn.azimuth, polar: polar + turn.polar, scale: scale * turn.factor }, view);
 
 const getInitialAim = (view: typeof View.Type, near = view.azimuth): typeof Aim.Type => {
-    const first = clampAim(Struct.pick(view, ['azimuth', 'polar', 'scale']), view);
+    const first = clampAim(Struct.pick(view, Struct.keys(Aim.fields)), view);
     const { minimum, maximum } = view.limits.azimuth;
     const turns = (toward: number) => (toward - first.azimuth) / TURN;
     return { ...first, azimuth: first.azimuth + TURN * Number.clamp(Math.round(turns(near)), { minimum: Math.ceil(turns(minimum)), maximum: Math.floor(turns(maximum)) }) };
@@ -152,10 +153,10 @@ const openModel = Effect.fnUntraced(function* (src: string, renderer: WebGPURend
     return Object.assign(new Scene().add(scene), { environment: texture });
 });
 
-const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, styles: Schema.Array(Schema.instanceOf(SurfaceStyle)), view: View, backend: Backend, aim: Aim, commanded: Schema.Boolean, transition: Transition } }, (canvas: HTMLCanvasElement, first, changes) =>
+const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, styles: Styles, view: View, backend: Backend, aim: Aim, commanded: Schema.Boolean, transition: Transition } }, (canvas: HTMLCanvasElement, first, changes) =>
     Stream.callback<typeof Message.Type, WebMediaError>((queue) =>
         Effect.gen(function* () {
-            yield* HtmlMount.onScreen(canvas, {}).pipe(Stream.filter(Function.identity), Stream.runHead);
+            yield* Stream.runHead(LoadState.firstReveal(canvas));
             const { now } = yield* HtmlSubscription.AnimationFrames;
             const latest = MutableRef.make(first);
             const three = yield* load(() => import('three/webgpu'));
@@ -173,14 +174,17 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
             const bounds = new three.Box3().setFromObject(scene).getBoundingSphere(new three.Sphere());
             const camera = new three.PerspectiveCamera();
 
+            const palette = MutableRef.make<ReadonlyMap<string, Vector4> | undefined>(undefined);
+            const resolveColors = (names: readonly string[]) => {
+                const colors =
+                    getComputedStyle(canvas)
+                        .getPropertyValue('--scene-colors')
+                        .match(/color\([^\)]+\)/gv) ?? [];
+                return new Map(Array.zipWith(names, colors, (name, color) => [name, new three.Vector4().fromArray([...(color.match(/-?[\d.]+(?:e-?\d+)?/gv) ?? []).map(globalThis.Number), 1])] as const));
+            };
             const quantity = (index: number, name: string) => {
-                const { styles } = MutableRef.get(latest);
-                const value = styles[index]?.uniforms[name];
-                const colors = getComputedStyle(canvas)
-                    .getPropertyValue('--scene-colors')
-                    .match(/color\([^\)]*\)/gv);
-                const channels = colors?.[colorsOf(styles).indexOf(String(value))]?.match(/-?[\d.]+(?:e-?\d+)?/gv);
-                return Predicate.isString(value) ? UndefinedOr.map(channels ?? undefined, (parts) => new three.Vector4().fromArray([...parts.map(globalThis.Number), 1])) : value;
+                const value = MutableRef.get(latest).styles[index]?.uniforms[name];
+                return Predicate.isString(value) ? MutableRef.get(palette)?.get(value) : value;
             };
             const compose = Effect.fnUntraced(function* (styles: readonly SurfaceStyle[]) {
                 const { mrt, output, pass } = three.TSL;
@@ -196,9 +200,9 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
             const wakes = yield* Queue.sliding<void>(1);
             const wake = Effect.asVoid(Queue.offer(wakes, undefined));
             const reportLoaded = yield* Effect.cached(Queue.offer(queue, Message.Loaded()));
-            const draw = () => {
-                const { view } = MutableRef.get(latest);
-                const { azimuth, polar, scale } = Record.map(MutableRef.get(orbit), ({ sample }) => sample(now()));
+            const draw = (time = now()) => {
+                const { view, styles } = MutableRef.get(latest);
+                const { azimuth, polar, scale } = Record.map(MutableRef.get(orbit), ({ sample }) => sample(time));
                 const half = view.fieldOfView / 2;
                 const distance = bounds.radius / Math.sin(Math.min(half, Math.atan(Math.tan(half) * camera.aspect))) / scale.value;
                 const target = view.target === undefined ? bounds.center : new three.Vector3(...view.target);
@@ -208,6 +212,7 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                 camera.position.setFromSpherical(new three.Spherical(distance, polar.value, azimuth.value).makeSafe()).add(target);
                 camera.lookAt(target);
                 camera.updateProjectionMatrix();
+                MutableRef.set(palette, Array.match(colorsOf(styles), { onEmpty: Function.constUndefined, onNonEmpty: resolveColors }));
                 renderer.updateFrame();
                 ScopedRef.getUnsafe(pipelineRef).render();
                 return ![azimuth, polar, scale].every(({ settled }) => settled);
@@ -228,48 +233,47 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                     renderer.setSize(width, height, false);
                     draw();
                 });
-                const frames = Pacing.frames({ rate: Math.max(rate, serious.rate), slow }, Stream.fromQueue(wakes), () =>
+                const frames = Pacing.frames({ rate: Math.max(rate, serious.rate), slow }, Stream.fromQueue(wakes), (time) =>
                     Effect.tap(
-                        Effect.sync(() => ({ works: draw(), behind: false })),
+                        Effect.sync(() => ({ works: draw(time), behind: false })),
                         reportLoaded,
                     ),
                 );
                 return Stream.fromEffect(Effect.andThen(resize, frames));
             });
 
-            const move = (updatePaths: (paths: typeof orbit.current) => typeof paths) =>
+            const move = (updatePaths: (paths: typeof orbit.current, time: number) => typeof paths) =>
                 Effect.andThen(
-                    Effect.sync(() => MutableRef.update(orbit, updatePaths)),
+                    Effect.sync(() => MutableRef.update(orbit, (paths) => updatePaths(paths, now()))),
                     wake,
                 );
+            const position = (paths: typeof orbit.current, time: number) => Record.map(paths, ({ sample }) => sample(time).value);
+            const targets = () => Record.map(MutableRef.get(orbit), Struct.get('target'));
             const hasTravel = () => MotionToken.hasTravel(canvas);
             const steer = (aim: typeof Aim.Type) => {
                 const transition = hasTravel() ? MutableRef.get(latest).transition : Transition.instant;
-                return move((paths) => Record.map(paths, (path, axis) => retargetPath(path, aim[axis], now(), transition)));
+                return move((paths, time) => Record.map(paths, (path, axis) => retargetPath(path, aim[axis], time, transition)));
             };
             const turnPerPixel = () => TURN / canvas.clientHeight;
             const dragStart = MutableRef.make(Option.none<typeof Aim.Type>());
             const withDragStart = (next: (from: typeof Aim.Type) => Effect.Effect<void>) => Option.match(MutableRef.get(dragStart), { onNone: () => Effect.void, onSome: next });
             const reportAim = Effect.suspend(() => {
                 MutableRef.set(dragStart, Option.none());
-                return Queue.offer(queue, Message.Dragged({ aim: Record.map(MutableRef.get(orbit), Struct.get('target')) }));
+                return Queue.offer(queue, Message.Dragged({ aim: targets() }));
             });
-            const pointerPresses = Stream.mapEffect(Stream.fromEventListener(canvas, 'pointerdown'), () =>
-                Effect.andThen(
-                    move((paths) => Record.map(paths, ({ sample }) => createRestingPath(sample(now()).value))),
-                    reportAim,
-                ),
-            );
+            const stop = move((paths, time) => Record.map(position(paths, time), createRestingPath));
+            const pointerPresses = Stream.mapEffect(Stream.fromEventListener(canvas, 'pointerdown'), () => Effect.andThen(stop, reportAim));
             const turnGestures = Stream.mapEffect(Move.stream(canvas, { axis: { touch: 'inline' }, threshold: 4, pinch: false }), (event) =>
                 Move.Event.matchOrElse(
                     event,
                     {
-                        Started: () => Effect.sync(() => MutableRef.set(dragStart, Option.some(Record.map(MutableRef.get(orbit), Struct.get('target'))))),
+                        Started: () => Effect.sync(() => MutableRef.set(dragStart, Option.some(targets()))),
                         Moved: ({ offset }) => withDragStart((from) => move(() => Record.map(turnAim(from, { azimuth: -offset.inline * turnPerPixel(), polar: -offset.block * turnPerPixel(), factor: 1 }, MutableRef.get(latest).view), createRestingPath))),
                         Ended: ({ velocity }) => {
                             const speeds = { azimuth: -velocity.inline, polar: -velocity.block, scale: 0 };
                             const { limits } = MutableRef.get(latest).view;
-                            const fling = move((paths) => Record.map(paths, (path, axis) => createMomentumPath(path, speeds[axis], now(), { turnPerPixel: turnPerPixel(), limits: limits[axis] })));
+                            const angle = turnPerPixel();
+                            const fling = move((paths, time) => Record.map(paths, (path, axis) => createMomentumPath(path, speeds[axis], time, { turnPerPixel: angle, limits: limits[axis] })));
                             return Effect.andThen(
                                 withDragStart(() => (hasTravel() ? fling : Effect.void)),
                                 reportAim,
@@ -280,27 +284,28 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                     () => Effect.void,
                 ),
             );
-            const zoomGestures = PanZoom.stream(canvas, { pan: false }).pipe(
-                Stream.mapAccum(
-                    () => 1,
-                    (last, event) => {
-                        const zoomBy = (factor: number) =>
-                            move((paths) => {
-                                MutableRef.set(dragStart, Option.none());
-                                const currentAim = Record.map(paths, ({ sample }) => sample(now()).value);
-                                return Record.map(turnAim(currentAim, { azimuth: 0, polar: 0, factor }, MutableRef.get(latest).view), createRestingPath);
-                            });
-                        return PanZoom.Event.guards.Previewed(event) ? [event.change.factor, [zoomBy(event.change.factor / last)]] : [1, PanZoom.Event.guards.Tapped(event) ? [] : [reportAim]];
-                    },
-                ),
-                Stream.mapEffect(Function.identity),
+            const zoomGestures = Stream.mapAccumEffect(
+                PanZoom.stream(canvas, { pan: false }),
+                () => 1,
+                (last, event) =>
+                    PanZoom.Event.matchOrElse(
+                        event,
+                        {
+                            Previewed: ({ change }) =>
+                                move((paths, time) => {
+                                    MutableRef.set(dragStart, Option.none());
+                                    const next = turnAim(position(paths, time), { azimuth: 0, polar: 0, factor: change.factor / last }, MutableRef.get(latest).view);
+                                    return Record.map(next, createRestingPath);
+                                }).pipe(Effect.as([change.factor, []] as const)),
+                            Tapped: () => Effect.succeed([1, []] as const),
+                        },
+                        () => Effect.as(reportAim, [1, []] as const),
+                    ),
             );
             const argumentUpdates = Stream.mapEffect(
                 changes,
                 Effect.fnUntraced(function* (args) {
-                    const { styles } = MutableRef.get(latest);
-                    const hasSameStyles = styles.length === args.styles.length && styles.every((style, index) => style.drawsLike(Array.getUnsafe(args.styles, index)));
-                    yield* hasSameStyles ? Effect.void : ScopedRef.set(pipelineRef, compose(args.styles));
+                    yield* sameDrawing(MutableRef.get(latest).styles, args.styles) ? Effect.void : ScopedRef.set(pipelineRef, compose(args.styles));
                     MutableRef.set(latest, args);
                     yield* args.commanded ? steer(args.aim) : wake;
                 }),
@@ -314,7 +319,7 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
 const SceneViewport = Object.assign(
     Html.component({
         name: 'SceneViewport',
-        props: Schema.Struct({ source: Source, alt: Schema.NonEmptyString, poster: Schema.optionalKey(Picture.Still), styles: Schema.optionalKey(Schema.Array(Schema.instanceOf(SurfaceStyle))), view: Schema.optionalKey(View), backend: Schema.optionalKey(Backend), transition: Schema.optionalKey(Transition) }),
+        props: Schema.Struct({ source: Source, alt: Schema.NonEmptyString, poster: Schema.optionalKey(Picture.Still), styles: Schema.optionalKey(Styles), view: Schema.optionalKey(View), backend: Schema.optionalKey(Backend), transition: Schema.optionalKey(Transition) }),
         model: Schema.Struct({ ...LoadState.fields, aim: Aim, commanded: Schema.Boolean }),
         message: Message,
         reads: Localized.reads,
@@ -351,13 +356,9 @@ const SceneViewport = Object.assign(
             const createTurn = (change: Partial<typeof Turn.Type>) => Message.Turned({ azimuth: 0, polar: 0, factor: 1, ...change });
             const zoomIn = createTurn({ factor: zoom });
             const zoomOut = createTurn({ factor: 1 / zoom });
-            const arrows = (share: number) => [
-                { key: 'ArrowLeft', message: createTurn({ azimuth: turn * share }) },
-                { key: 'ArrowRight', message: createTurn({ azimuth: -turn * share }) },
-                { key: 'ArrowUp', message: createTurn({ polar: turn * share }) },
-                { key: 'ArrowDown', message: createTurn({ polar: -turn * share }) },
-            ];
-            const keys = [...arrows(3).map((row) => ({ ...row, shift: true })), ...arrows(1), { key: '+', message: zoomIn }, { key: '=', message: zoomIn }, { key: '-', message: zoomOut }, { key: 'Home', message: Message.Returned() }];
+            const arrows = { ArrowLeft: createTurn({ azimuth: turn }), ArrowRight: createTurn({ azimuth: -turn }), ArrowUp: createTurn({ polar: turn }), ArrowDown: createTurn({ polar: -turn }) };
+            const accelerated = Record.collect(arrows, (key, { azimuth, polar }) => ({ key, shift: true, message: createTurn({ azimuth: 3 * azimuth, polar: 3 * polar }) }));
+            const keys = [...accelerated, ...Record.collect(arrows, (key, message) => ({ key, message })), { key: '+', message: zoomIn }, { key: '=', message: zoomIn }, { key: '-', message: zoomOut }, { key: 'Home', message: Message.Returned() }];
             const isLoaded = status === 'loaded';
             const button = (label: string, icon: typeof Plus, message: typeof Message.Type) => h.button.attrs({ type: 'button', 'aria-label': label }).on('click', message).children(Icon(h, icon));
             return status === 'error'
@@ -378,7 +379,7 @@ const SceneViewport = Object.assign(
                           .onMount(Drawing({ source, styles, view, backend, aim, commanded, transition })),
                       h.div
                           .attrs({ role: 'group', class: 'part-toolbar part-SceneViewport-toolbar', 'aria-label': text.view, hidden: isLoaded ? undefined : '' })
-                          .children(button(text.left, RotateCcw, createTurn({ azimuth: turn })), button(text.right, RotateCw, createTurn({ azimuth: -turn })), button(text.zoomOut, Minus, zoomOut), button(text.first, Maximize, Message.Returned()), button(text.zoomIn, Plus, zoomIn)),
+                          .children(button(text.left, RotateCcw, arrows.ArrowLeft), button(text.right, RotateCw, arrows.ArrowRight), button(text.zoomOut, Minus, zoomOut), button(text.first, Maximize, Message.Returned()), button(text.zoomIn, Plus, zoomIn)),
                   );
         },
     }),

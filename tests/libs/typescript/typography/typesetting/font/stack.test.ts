@@ -1,9 +1,9 @@
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { FontLoader } from '@rasm/typesetting/font/loader';
 import { FontStack } from '@rasm/typesetting/font/stack';
 import { CharacterStyle } from '@rasm/typesetting/style/character';
 import { Array, Effect, Option, Schema } from 'effect';
+import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -39,17 +39,16 @@ const COLORED = sampleFont({
     ]),
 });
 
-const opened = (data: Uint8Array) => FontLoader.use((loader) => loader.open(data));
-const TEXT_STACK = Effect.map(Effect.all([opened(CAPITALS), opened(MINUSCULES)]), ([capitals, minuscules]) => new FontStack({ families: [[capitals], [minuscules]] }));
+const TEXT_STACK = Effect.map(Effect.all([fonts.open(CAPITALS), fonts.open(MINUSCULES)]), ([capitals, minuscules]) => new FontStack({ families: [[capitals], [minuscules]] }));
 const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) => sampleFont({ tables: { 'OS/2': Array.makeBy(39, (word) => ({ 2: weight, 3: width, 31: italic })[word] ?? 0) } });
 const matched = Effect.fnUntraced(function* (faces: Array.NonEmptyReadonlyArray<Parameters<typeof styled>[0]>, request: Parameters<typeof CharacterStyle.make>[0]) {
-    const [{ face, synthesis }] = new FontStack({ families: [yield* Effect.forEach(faces, (style) => opened(styled(style)))] }).match(CharacterStyle.make(request));
+    const [{ face, synthesis }] = new FontStack({ families: [yield* Effect.forEach(faces, (style) => fonts.open(styled(style)))] }).match(CharacterStyle.make(request));
     return { face: { weight: face.weight, width: face.width, italic: face.italic }, synthesis };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('FontStack', (methods) => {
+fonts.suite('FontStack', (methods) => {
     methods.effect.each([
         { request: { weight: 400 }, faces: [{ weight: 300 }, { weight: 500 }, { weight: 700 }], weight: 500 },
         { request: { weight: 450 }, faces: [{ weight: 300 }, { weight: 600 }], weight: 300 },
@@ -194,7 +193,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontStack', (methods)
     ] as const)(
         'takes $text under font-variant-emoji $emoji from the $family face by its Emoji_Presentation',
         Effect.fnUntraced(function* ({ text, emoji, family }) {
-            const stack = new FontStack({ families: [[yield* opened(OUTLINED)], [yield* opened(COLORED)]] });
+            const stack = new FontStack({ families: [[yield* fonts.open(OUTLINED)], [yield* fonts.open(COLORED)]] });
             assert.deepStrictEqual(
                 stack.runs(text, CharacterStyle.make({ emoji })).map(({ font }) => font.face.family),
                 [Option.some(family)],

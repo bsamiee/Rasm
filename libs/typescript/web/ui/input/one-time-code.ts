@@ -1,5 +1,5 @@
 import { matchesKeyboardEvent } from '@tanstack/hotkeys';
-import { Array, Effect, Function, MutableRef, Redacted, Stream } from 'effect';
+import { Array, Effect, Function, MutableRef, Option, Redacted, UndefinedOr } from 'effect';
 import { Mount, Renderer } from 'effect/ui';
 import { DirectionProvider, OTPField } from 'effect/ui/kit';
 import { InputField } from '#/input/field';
@@ -13,61 +13,7 @@ const OneTimeCodeField = Part(OTPField);
 
 const passwordManagerIgnore = { 'data-1p-ignore': '', 'data-bwignore': '', 'data-lpignore': 'true', 'data-form-type': 'other' };
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface EditingState {
-    readonly characters: readonly string[];
-    readonly isAllSelected: boolean;
-    readonly hasFocus: boolean;
-    readonly isInvalid: boolean;
-}
-
-interface EditingContext {
-    readonly state: EditingState;
-    readonly slot: HTMLInputElement;
-    readonly slots: readonly HTMLInputElement[];
-}
-
-interface EditingResult {
-    readonly isHandled?: boolean;
-    readonly insertedText?: string | undefined;
-    readonly state?: Partial<EditingState>;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const handleKeydown = (event: KeyboardEvent, { state, slot }: EditingContext): EditingResult => {
-    const isDeletion = state.isAllSelected && /^(?:Backspace|Delete)$/v.test(event.key);
-    const isSelectAll = matchesKeyboardEvent(event, 'Mod+A');
-    (event.isComposing ? undefined : slot)?.select();
-    return { isHandled: isSelectAll || isDeletion, insertedText: isDeletion ? '' : undefined, state: isSelectAll || /^(?:Arrow|End|Home)/v.test(event.key) ? { isAllSelected: isSelectAll } : {} };
-};
-
-const handleCopy = ({ type, clipboardData }: ClipboardEvent, { state: { isAllSelected, characters } }: EditingContext): EditingResult => {
-    (isAllSelected ? clipboardData : null)?.setData('text/plain', characters.join(''));
-    return { isHandled: isAllSelected, insertedText: isAllSelected && type === 'cut' ? '' : undefined };
-};
-
-const handlePaste = ({ isTrusted, clipboardData }: ClipboardEvent, { slot, slots }: EditingContext): EditingResult => {
-    const text = parseCode(clipboardData?.getData('text/plain') ?? '', { length: slots.length, accept: slot.pattern, extract: true });
-    return { isHandled: isTrusted, insertedText: isTrusted && text !== '' ? text : undefined };
-};
-
-const handleInput = (event: Event, { state: { isAllSelected, characters }, slot, slots }: EditingContext): EditingResult => {
-    const { value } = slot;
-    const text = parseCode(value, { length: slots.length, accept: slot.pattern, extract: true });
-    const isComposing = event instanceof InputEvent && event.isComposing && !/android/iv.test(navigator.userAgent);
-    const isHandled = !isComposing && (isAllSelected || (value !== '' && [...text].length !== 1));
-    const isUnchanged = !isAllSelected && text === characters.join('');
-    (isComposing ? undefined : slot)?.setRangeText(isHandled ? (characters[slots.indexOf(slot)] ?? '') : text, 0, value.length, 'select');
-    return { isHandled, insertedText: isHandled && !isUnchanged && (text !== '' || value === '') ? text : undefined };
-};
-
-const handleMousedown = ({ button, detail }: MouseEvent): EditingResult => ({ state: button === 0 ? { hasFocus: true, isAllSelected: detail > 1 } : {} });
-
-const handleFocusin = (_: Event, { state: { hasFocus, characters }, slots }: EditingContext): EditingResult => ({ state: hasFocus ? {} : { hasFocus: true, isAllSelected: characters.length === slots.length } });
-
-const handleFocusout = ({ relatedTarget }: FocusEvent, { slot, slots }: EditingContext): EditingResult => ({ state: slot.ownerDocument.activeElement === slot || slots.some((other) => other === relatedTarget) ? {} : { hasFocus: false, isAllSelected: false } });
 
 const dispatchPaste = (slot: Element, text: string): void => {
     const clipboardData = new DataTransfer();
@@ -75,65 +21,93 @@ const dispatchPaste = (slot: Element, text: string): void => {
     slot.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData }));
 };
 
-const CodeEditing = Mount.makeStream('InputOneTimeCodeEditing', {}, (root: HTMLElement) =>
-    Stream.callback<never>(() =>
-        Effect.gen(function* () {
-            const signal = yield* Effect.abortSignal;
-            const stateRef = MutableRef.make<EditingState>({ characters: [], isAllSelected: false, hasFocus: false, isInvalid: false });
-            const getSlots = () => [...root.querySelectorAll<HTMLInputElement>('input:not([aria-hidden])')];
-            const updateState = (changes: Partial<EditingState>): void => {
-                const { isAllSelected } = MutableRef.updateAndGet(stateRef, (state) => ({ ...state, ...changes }));
-                getSlots().forEach((slot) => {
-                    slot.toggleAttribute('data-selected', isAllSelected);
-                });
-            };
-            const replaceCode = (text: string): void => {
-                const slots = getSlots();
-                const hiddenInput = root.querySelector<HTMLInputElement>('input[aria-hidden]');
-                const incompleteInput = [...text].length < slots.length ? hiddenInput : null;
-                updateState({ isAllSelected: false, characters: [...text] });
-                incompleteInput?.setRangeText(text, 0, incompleteInput.value.length);
-                incompleteInput?.dispatchEvent(new InputEvent('input', { bubbles: true }));
-                hiddenInput?.dispatchEvent(new FocusEvent('focus'));
-                (text === '' ? [] : slots.slice(0, 1)).forEach((slot) => dispatchPaste(slot, text));
-            };
-            const insertText = (slot: HTMLInputElement, text: string): void => (MutableRef.get(stateRef).isAllSelected || [...text].length === getSlots().length ? replaceCode(text) : dispatchPaste(slot, text));
-            const listen = <Type extends keyof DocumentEventMap>(type: Type, handle: (event: DocumentEventMap[Type], context: EditingContext) => EditingResult): void => {
-                root.ownerDocument.addEventListener(
-                    type,
-                    (event) => {
-                        const slots = getSlots();
-                        const slot = slots.find((element) => element === event.target);
-                        const { isHandled = false, insertedText, state = {} } = slot === undefined ? {} : handle(event, { state: MutableRef.get(stateRef), slot, slots });
-                        const handledEvent = isHandled ? event : undefined;
-                        handledEvent?.preventDefault();
-                        handledEvent?.stopImmediatePropagation();
-                        updateState(state);
-                        if (slot?.readOnly === false && insertedText !== undefined) insertText(slot, insertedText);
-                    },
-                    { capture: true, signal },
-                );
-            };
-            const syncState = (): void => {
-                const slots = getSlots();
-                const previous = MutableRef.get(stateRef);
-                const characters = slots.map(({ value }) => value).filter((character) => character !== '');
-                const isInvalid = slots.some(({ ariaInvalid, readOnly }) => ariaInvalid === 'true' && !readOnly);
-                const isNewlyInvalid = isInvalid && !previous.isInvalid && previous.hasFocus && characters.length === slots.length;
-                updateState({ characters, isInvalid, isAllSelected: isNewlyInvalid || (previous.isAllSelected && characters.join('') === previous.characters.join('')) });
-            };
-            listen('keydown', handleKeydown);
-            listen('copy', handleCopy);
-            listen('cut', handleCopy);
-            listen('paste', handlePaste);
-            listen('input', handleInput);
-            listen('mousedown', handleMousedown);
-            listen('focusin', handleFocusin);
-            listen('focusout', handleFocusout);
-            yield* Renderer.onFlush({ after: syncState });
-            syncState();
-        }),
-    ),
+const CodeEditing = Mount.make('InputOneTimeCodeEditing', {}, (root: HTMLElement) =>
+    Effect.gen(function* () {
+        const signal = yield* Effect.abortSignal;
+        const state = MutableRef.make({ slots: Array.empty<HTMLInputElement>(), characters: Array.empty<string>(), isAllSelected: false, hasFocus: false, isInvalid: false });
+        const update = (changes: Partial<typeof state.current>) => {
+            const { isAllSelected, slots } = MutableRef.updateAndGet(state, (previous) => ({ ...previous, ...changes }));
+            slots.forEach((slot) => {
+                slot.toggleAttribute('data-selected', isAllSelected);
+            });
+        };
+        const sync = () => {
+            const previous = MutableRef.get(state);
+            const slots = [...root.querySelectorAll<HTMLInputElement>('input:not([aria-hidden])')];
+            const characters = slots.map(({ value }) => value).filter((character) => character !== '');
+            const isInvalid = slots.some(({ ariaInvalid, readOnly }) => ariaInvalid === 'true' && !readOnly);
+            const refused = isInvalid && !previous.isInvalid && previous.hasFocus && characters.length === slots.length;
+            update({ slots, characters, isInvalid, isAllSelected: refused || (previous.isAllSelected && characters.join('') === previous.characters.join('')) });
+        };
+        const replaceCode = (slots: readonly HTMLInputElement[], text: string, characters: string[]) => {
+            const hidden = root.querySelector<HTMLInputElement>('input[aria-hidden]');
+            const incomplete = characters.length < slots.length ? hidden : null;
+            update({ isAllSelected: false, characters });
+            incomplete?.setRangeText(text, 0, incomplete.value.length);
+            incomplete?.dispatchEvent(new InputEvent('input', { bubbles: true }));
+            hidden?.dispatchEvent(new FocusEvent('focus'));
+            return text === '' ? undefined : slots[0];
+        };
+        const listen = <K extends keyof DocumentEventMap>(type: K, handle: (event: DocumentEventMap[K], slot: HTMLInputElement, current: typeof state.current) => { readonly handled?: boolean; readonly text?: string | undefined; readonly change?: Partial<typeof state.current> | undefined }) =>
+            root.ownerDocument.addEventListener(
+                type,
+                (event) => {
+                    const current = MutableRef.get(state);
+                    Option.match(
+                        Array.findFirst(current.slots, (element) => element === event.target),
+                        {
+                            onNone: Function.constVoid,
+                            onSome: (slot) => {
+                                const { handled, text, change } = handle(event, slot, current);
+                                const consumed = handled === true ? event : undefined;
+                                consumed?.preventDefault();
+                                consumed?.stopImmediatePropagation();
+                                UndefinedOr.map(change, update);
+                                UndefinedOr.map(slot.readOnly ? undefined : text, (value) => {
+                                    const characters = [...value];
+                                    const { isAllSelected, slots } = MutableRef.get(state);
+                                    const target = isAllSelected || characters.length === slots.length ? replaceCode(slots, value, characters) : slot;
+                                    UndefinedOr.map(target, (input) => {
+                                        dispatchPaste(input, value);
+                                    });
+                                });
+                            },
+                        },
+                    );
+                },
+                { capture: true, signal },
+            );
+        listen('keydown', (event, slot, { isAllSelected }) => {
+            const deletion = isAllSelected && /^(?:Backspace|Delete)$/v.test(event.key);
+            const all = matchesKeyboardEvent(event, 'Mod+A');
+            (event.isComposing ? undefined : slot)?.select();
+            return { handled: all || deletion, text: deletion ? '' : undefined, change: all || /^(?:Arrow|End|Home)/v.test(event.key) ? { isAllSelected: all } : undefined };
+        });
+        (['cut', 'copy'] as const).forEach((type) =>
+            listen(type, ({ clipboardData }, _, { isAllSelected, characters }) => {
+                (isAllSelected ? clipboardData : null)?.setData('text/plain', characters.join(''));
+                return { handled: isAllSelected, text: isAllSelected && type === 'cut' ? '' : undefined };
+            }),
+        );
+        listen('paste', ({ isTrusted, clipboardData }, slot, { slots }) => {
+            const code = parseCode(clipboardData?.getData('text/plain') ?? '', { length: slots.length, accept: slot.pattern, extract: true });
+            return { handled: isTrusted, text: isTrusted && code !== '' ? code : undefined };
+        });
+        listen('input', (event, slot, { slots, characters, isAllSelected }) => {
+            const { value } = slot;
+            const text = parseCode(value, { length: slots.length, accept: slot.pattern, extract: true });
+            const composing = event instanceof InputEvent && event.isComposing && !/android/iv.test(navigator.userAgent);
+            const handled = !composing && (isAllSelected || (value !== '' && [...text].length !== 1));
+            (composing ? undefined : slot)?.setRangeText(handled ? (characters[slots.indexOf(slot)] ?? '') : text, 0, value.length, 'select');
+            return { handled, text: handled && (isAllSelected || text !== characters.join('')) && (text !== '' || value === '') ? text : undefined };
+        });
+        listen('mousedown', ({ button, detail }) => ({ change: button === 0 ? { hasFocus: true, isAllSelected: detail > 1 } : undefined }));
+        listen('focusin', (_, _slot, { hasFocus, characters, slots }) => ({ change: hasFocus ? undefined : { hasFocus: true, isAllSelected: characters.length === slots.length } }));
+        listen('focusout', ({ relatedTarget }, slot, { slots }) => ({ change: slot.ownerDocument.activeElement === slot || slots.some((other) => other === relatedTarget) ? undefined : { hasFocus: false, isAllSelected: false } }));
+        yield* Renderer.onFlush({ after: sync });
+        sync();
+        return yield* Effect.never;
+    }).pipe(Effect.scoped),
 );
 
 const InputOneTimeCode = <Msg, R = never>(h: Localized<Msg>, { value, onUpdate, onCommit, length, groupEvery = length, accept = parseCode.digits, ...options }: InputField<Redacted.Redacted, Msg, R> & { readonly length: number; readonly groupEvery?: number | undefined; readonly accept?: string | undefined }) => {

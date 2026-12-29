@@ -1,18 +1,13 @@
-import '@rasm/web-motion/styles/motion.css';
 import { assert, expect, it } from '@effect/vitest';
-import { attachElement } from '@rasm/testing/web/attach-element';
-import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Effect } from 'effect';
-import { BrowserCase } from 'effect/ui/html/testing';
 import { page } from 'vitest/browser';
+import { motion } from '#/mount.browser';
 import { SplitTextCases } from '#/text/split.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const open = Effect.fnUntraced(function* (state: (typeof SplitTextCases)[keyof typeof SplitTextCases]) {
-    yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
-    const container = yield* attachElement('main');
-    yield* BrowserCase.mount(state, container);
+    const container = yield* motion.standard(state);
     return [...container.querySelectorAll<HTMLElement>('.part-SplitText-unit')];
 });
 

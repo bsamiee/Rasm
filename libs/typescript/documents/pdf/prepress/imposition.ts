@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, Number, Option, Order, Result, Schema, type Scope, Struct } from 'effect';
+import { Array, Effect, Number, Option, Order, Result, Schema, type Scope, Stream, Struct } from 'effect';
 import { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/object';
@@ -49,12 +49,8 @@ class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbo
                     const rows = countFitting(height, sheet.height);
                     return { columns, rows, rotated, waste: 1 - (columns * rows * trim.width * trim.height) / (sheet.width * sheet.height) };
                 });
-                return decodeLayout(
-                    Array.max(
-                        layouts,
-                        Order.mapInput(Order.Number, ({ columns, rows }) => columns * rows),
-                    ),
-                );
+                const capacity = Order.mapInput(Order.Number, ({ columns, rows }: typeof Layout.Type) => columns * rows);
+                return decodeLayout(Array.max(layouts, capacity));
             }),
             Result.mapError(PdfError.from({ _tag: 'Invalid' }, 'sheet layout')),
         );
@@ -73,12 +69,7 @@ class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbo
         return Effect.gen({ self: this }, function* () {
             const { sheet, spacing } = this;
             const invalid = Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'sheet layout'));
-            const trims = yield* Effect.forEach(document.indices, (index) =>
-                document.page(index).pipe(
-                    Effect.map(({ boundaries }) => boundaries.TrimBox),
-                    Effect.scoped,
-                ),
-            );
+            const trims = yield* Stream.runCollect(document.pages((page) => Effect.sync(() => page.boundary('TrimBox'))));
             const span = (turns: number, used: readonly Box[]): typeof Box.Size.Type => LARGEST.combineAll(used.map((trim) => trim.transform(quarter(turns)).size));
             const placePage = (page: number, turns: number, target: Box, clip: Box) =>
                 Array.fromNullishOr(trims[page]).map((trim) => {
@@ -107,12 +98,7 @@ class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbo
                 NUp: Effect.fnUntraced(function* ({ layout, folding }) {
                     const { order } = yield* Effect.fromResult(Imposition.plan(trims.length, layout, folding));
                     const place = yield* grid(layout, trims);
-                    return order.flatMap((cells) =>
-                        Side.literals
-                            .map((side) => cells.filter((cell) => cell.side === side))
-                            .filter(Array.isReadonlyArrayNonEmpty)
-                            .map((side) => side.flatMap(({ page, turns, column, row }) => Option.toArray(page).flatMap((index) => place(index, column, row, turns)))),
-                    );
+                    return order.flatMap((cells) => [...Map.groupBy(cells, Struct.get('side')).values()].map((side) => side.flatMap(({ page, turns, column, row }) => Option.toArray(page).flatMap((index) => place(index, column, row, turns)))));
                 }),
                 Booklet: Effect.fnUntraced(function* ({ creep }) {
                     const count = 4 * Math.ceil((yield* invalid(Effect.fromResult(decodeCount(trims.length)))) / 4);
@@ -139,27 +125,18 @@ class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbo
             });
             const output = yield* PdfDocument.create;
             const used = Array.dedupe(sheets.flatMap((placements) => placements.map(Struct.get('page'))));
-            const embedded = yield* output.embed(document, used, 'MediaBox');
-            const forms = new Map(Array.zip(used, embedded));
-            yield* Effect.forEach(
-                sheets,
-                (placements, index) =>
-                    output.insert(sheet).pipe(
-                        Effect.andThen(output.page(index)),
-                        Effect.flatMap((page) =>
-                            page.paint((register) =>
-                                [
-                                    `${PdfObject.operands(page.user.toTuple())} cm`,
-                                    ...placements.flatMap(({ page: source, clip, matrix }) =>
-                                        Array.fromNullishOr(forms.get(source)).map(({ form, transform }) => `q ${PdfObject.operands([clip.x, clip.y, clip.width, clip.height])} re W n ${PdfObject.operands(transform.compose(matrix).toTuple())} cm /${register('XObject', form)} Do Q`),
-                                    ),
-                                ].join('\n'),
-                            ),
-                        ),
-                        Effect.scoped,
-                    ),
-                { discard: true },
-            );
+            const forms = new Map(Array.zip(used, yield* output.embed(document, used, 'MediaBox')));
+            const draw = Effect.fnUntraced(function* (placements: (typeof sheets)[number], index: number) {
+                yield* output.insert(sheet);
+                const page = yield* output.page(index);
+                yield* page.paint((register) => {
+                    const operators = placements.flatMap(({ page: source, clip, matrix }) =>
+                        Array.fromNullishOr(forms.get(source)).map(({ form, transform }) => `q ${PdfObject.operands([clip.x, clip.y, clip.width, clip.height])} re W n ${PdfObject.operands(transform.compose(matrix).toTuple())} cm /${register('XObject', form)} Do Q`),
+                    );
+                    return [`${PdfObject.operands(page.user.toTuple())} cm`, ...operators].join('\n');
+                });
+            }, Effect.scoped);
+            yield* Effect.forEach(sheets, draw, { discard: true });
             return output;
         });
     }

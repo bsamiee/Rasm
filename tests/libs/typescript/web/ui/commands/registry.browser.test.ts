@@ -1,4 +1,5 @@
 import { assert, it } from '@effect/vitest';
+import { actWhenDrawn } from '@rasm/testing/web/act-when-drawn';
 import { openCase } from '@rasm/testing/web/open-case';
 import { pressWhileChanging } from '@rasm/testing/web/press-while-changing';
 import { Effect } from 'effect';
@@ -19,23 +20,20 @@ it.live.each([{ change: 'Rebind' }, { change: 'Offer' }, { change: 'Redraw' }])(
 it.live(
     'hears a shortcut from the moment its command stands on the page, but not the one of a region nobody has used',
     Effect.fnUntraced(function* () {
-        const { expectStatus } = yield* openCase(RegistryCases.page);
-        yield* Effect.promise(() => {
-            const { promise, resolve } = Promise.withResolvers<void>();
-            const observer = new MutationObserver(() => {
-                observer.disconnect();
+        const { container, expectStatus } = yield* openCase(RegistryCases.page);
+        const { answer } = yield* actWhenDrawn(
+            () => container.querySelector('section'),
+            () => {
                 ['m', 'l'].forEach((key) => {
                     document.body.dispatchEvent(new KeyboardEvent('keydown', { key, code: `Key${key.toUpperCase()}`, altKey: true, bubbles: true, cancelable: true, composed: true }));
                 });
-                resolve();
-            });
-            observer.observe(document.body, { childList: true, subtree: true });
-            page.getByRole('button', { name: 'Open' })
-                .element()
-                .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-            return promise;
-        });
+            },
+        );
+        page.getByRole('button', { name: 'Open' })
+            .element()
+            .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        yield* answer;
         yield* Effect.sleep('300 millis');
-        yield* expectStatus('Runs', '1');
+        yield* expectStatus('Commands', 'lock');
     }),
 );

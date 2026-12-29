@@ -5,7 +5,7 @@ import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { type Duration, Effect } from 'effect';
 import { TestClock } from 'effect/testing';
-import { page, userEvent } from 'vitest/browser';
+import { page } from 'vitest/browser';
 import { AnchoredCases } from '#/kit/anchored.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -16,8 +16,6 @@ const SIZES = `
 `;
 
 const button = (name: string) => page.getByRole('button', { name, exact: true });
-
-const press = (name: string) => Effect.promise(() => userEvent.click(button(name)));
 
 const toPoint = (x: number, y: number) => ({ coords: { x, y } });
 
@@ -42,14 +40,14 @@ const open = Effect.fnUntraced(function* (state: keyof typeof AnchoredCases, sty
 it.effect(
     'keeps a popover opened by hover for a pointer that leaves its button sideways on a straight way to it',
     Effect.fnUntraced(function* () {
-        const { pointer, shows, expectSettled, popup } = yield* open('hoverPopover');
+        const { pointer, shows, expectSettled, popup, pressButton } = yield* open('hoverPopover');
         yield* pointer(toPoint(370, 217));
         yield* advanceClock('5 seconds');
         yield* shows('data-open');
         yield* pointer(toPoint(385, 224), toPoint(394, 228), toPoint(440, 250));
         yield* advanceClock(0);
         yield* shows('data-open');
-        yield* press('Load drawing');
+        yield* pressButton('Load drawing');
         yield* expectSettled(() => popup()?.textContent.includes('Drawing A-102'), true);
     }),
 );
@@ -163,11 +161,11 @@ it.effect(
 it.effect(
     'keeps a popover where it is when the row that opened it goes',
     Effect.fnUntraced(function* () {
-        const { edges, expectSettled } = yield* open('popover');
+        const { edges, expectSettled, pressButton } = yield* open('popover');
         const expectedEdges = { left: 265, top: 230, bottom: 290 };
-        yield* press('Walls');
+        yield* pressButton('Walls');
         yield* expectSettled(edges, expectedEdges);
-        yield* press('Remove row');
+        yield* pressButton('Remove row');
         yield* Effect.promise(() => expect.element(button('Walls')).not.toBeInTheDocument());
         globalThis.dispatchEvent(new Event('resize'));
         yield* nextFrame;
@@ -178,13 +176,13 @@ it.effect(
 it.effect(
     'keeps the lower edge of a popover above its buttons on them as it moves from one to the other and grows',
     Effect.fnUntraced(function* () {
-        const { container, edges, popup, expectSettled } = yield* open('movingPopover', SIZES);
+        const { container, edges, popup, expectSettled, pressButton } = yield* open('movingPopover', SIZES);
         const readPlacement = () => [popup()?.parentElement?.offsetHeight, edges().bottom];
         container.style.setProperty('--pace', '1ms');
-        yield* press('Walls');
+        yield* pressButton('Walls');
         yield* expectSettled(readPlacement, [60, 500]);
         container.style.setProperty('--pace', '60s');
-        yield* press('Roof');
+        yield* pressButton('Roof');
         yield* expectSettled(readPlacement, [220, 500]);
     }),
 );
@@ -192,10 +190,10 @@ it.effect(
 it.effect(
     'moves a popover whose content loads late to where it fits in the window',
     Effect.fnUntraced(function* () {
-        const { edges, expectSettled } = yield* open('loadingPopover', SIZES);
-        yield* press('Walls');
+        const { edges, expectSettled, pressButton } = yield* open('loadingPopover', SIZES);
+        yield* pressButton('Walls');
         yield* expectSettled(() => edges().top, 510);
-        yield* press('Load drawing');
+        yield* pressButton('Load drawing');
         yield* expectSettled(() => [edges().top, edges().bottom], [220, 480]);
     }),
 );
@@ -203,13 +201,13 @@ it.effect(
 it.effect(
     'brings a popover that opened above its button in from the button',
     Effect.fnUntraced(function* () {
-        const { popup, expectSettled } = yield* open('lowPopover', '.popup { transition: translate 60s } .popup[data-side="bottom"] { --from: -20px } .popup[data-side="top"] { --from: 20px } .popup[data-starting-style] { translate: 0 var(--from) }');
+        const { popup, expectSettled, pressButton } = yield* open('lowPopover', '.popup { transition: translate 60s } .popup[data-side="bottom"] { --from: -20px } .popup[data-side="top"] { --from: 20px } .popup[data-starting-style] { translate: 0 var(--from) }');
         const readFirstTranslate = () =>
             popup()
                 ?.getAnimations()
                 .flatMap(({ effect }) => (effect instanceof KeyframeEffect ? effect.getKeyframes().slice(0, 1) : []))
                 .map((frame) => `${frame['translate']}`);
-        yield* press('Walls');
+        yield* pressButton('Walls');
         yield* expectSettled(readFirstTranslate, ['0px 20px']);
     }),
 );
@@ -217,15 +215,15 @@ it.effect(
 it.effect(
     'leaves the button of an open modal popover to the pointer, and closes at a press on it',
     Effect.fnUntraced(function* () {
-        const { has, pointer, expectSettled, shows } = yield* open('modalPopover');
+        const { has, pointer, expectSettled, shows, pressButton } = yield* open('modalPopover');
         const trigger = button('Walls').element();
-        yield* press('Walls');
+        yield* pressButton('Walls');
         yield* shows('data-open');
         yield* pointer(toPoint(700, 20), toPoint(340, 215));
         yield* advanceClock(0);
         yield* pointer(toPoint(342, 216));
         yield* expectSettled(() => trigger.matches(':hover'), true);
-        yield* press('Walls');
+        yield* pressButton('Walls');
         yield* expectSettled(() => has('data-open'), false);
     }),
 );

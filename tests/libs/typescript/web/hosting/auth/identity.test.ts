@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
+import { webHandler } from '@rasm/testing/server/web-handler';
 import { CurrentUser } from '@rasm/web-hosting/auth/current-user';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { RequireAllowed } from '@rasm/web-hosting/auth/require-allowed';
@@ -71,10 +72,7 @@ const makeWebApp = (options: { readonly allowedEmails: readonly [string, ...stri
     const api = HttpApiBuilder.layer(ProbeApi).pipe(Layer.provide(ProbeHandlers));
     const identity = Identity.layer({ allowedEmails: options.allowedEmails }, options.development === undefined ? undefined : { development: options.development });
     const app = Layer.merge(routes, api).pipe(HttpRouter.provideRequest(identity), Layer.provideMerge(identity), Layer.provide(Layer.merge(HttpServer.layerServices, baseEnvLayer(options.config ?? {}))));
-    return Effect.acquireRelease(
-        Effect.sync(() => HttpRouter.toWebHandler(app, { disableLogger: true })),
-        ({ dispose }) => Effect.promise(dispose),
-    );
+    return webHandler(app);
 };
 
 const requestWithIdentity = <A, E>(effect: Effect.Effect<A, E, Identity | HttpServerRequest.HttpServerRequest>, options: { readonly request: Request; readonly allowedEmails: readonly [string, ...string[]]; readonly config?: Record<string, string>; readonly fetch?: typeof fetch }) => {
@@ -143,7 +141,7 @@ it.effect.each([
     'ForwardAuth reads $label as $session, answering $signedIn to a signed-in route and $allowed to an allowlisted one',
     Effect.fnUntraced(function* (row) {
         const config = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'X-Auth-Id', email: 'X-Auth-Email', logout: '/out' });
-        const { handler } = yield* makeWebApp({ allowedEmails: ['owner@example.com'], config });
+        const handler = yield* makeWebApp({ allowedEmails: ['owner@example.com'], config });
         const headers = { ...row.headers, 'sec-fetch-site': 'same-origin' };
         const [session, signedIn, allowed] = yield* Effect.promise(() =>
             Promise.all([handler(new Request('https://app.example/probe/session', { headers })).then((response) => response.json()), handler(new Request('https://app.example/api/signed-in', { headers })), handler(new Request('https://app.example/api/allowed', { method: 'POST', headers }))]),
@@ -159,7 +157,7 @@ it.effect.each([
     'ForwardAuth answers $label with the user its headers name, uncached',
     Effect.fnUntraced(function* ({ path, method, headers, user }) {
         const config = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'X-Auth-Id', email: 'X-Auth-Email', name: 'X-Auth-Name', logout: '/out' }, ['owner@example.com']);
-        const { handler } = yield* makeWebApp({ allowedEmails: ['fallback@example.com'], config });
+        const handler = yield* makeWebApp({ allowedEmails: ['fallback@example.com'], config });
         const response = yield* Effect.promise(() => handler(new Request(`https://app.example${path}`, { method, headers })));
         assert.deepStrictEqual({ status: response.status, cache: response.headers.get('cache-control'), user: yield* Effect.promise(() => response.json()) }, { status: 200, cache: 'private, no-store', user });
     }),
@@ -169,7 +167,7 @@ it.effect(
     'ForwardAuth refuses a cross-site POST from an allowlisted user and redacts its identity headers',
     Effect.fnUntraced(function* () {
         const config = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'X-Auth-Id', email: 'X-Auth-Email', name: 'X-Auth-Name', logout: '/out' }, ['owner@example.com']);
-        const { handler } = yield* makeWebApp({ allowedEmails: ['fallback@example.com'], config });
+        const handler = yield* makeWebApp({ allowedEmails: ['fallback@example.com'], config });
         const crossSite = yield* Effect.promise(() => handler(new Request('https://app.example/api/allowed', { method: 'POST', headers: { 'sec-fetch-site': 'cross-site', 'x-auth-id': 'u-1', 'x-auth-email': 'owner@example.com' } })));
         const redacted = yield* Effect.promise(() => handler(new Request('https://app.example/probe/redacted')).then((response) => response.json())).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.String))));
 
@@ -185,7 +183,7 @@ it.effect.each([
     'ForwardAuth answers a $site sign-out with a redirect to $location',
     Effect.fnUntraced(function* ({ site, refused, location, cleared }) {
         const config = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'X-Auth-Id', email: 'X-Auth-Email', logout: 'https://sso.example/logout' });
-        const { handler } = yield* makeWebApp({ allowedEmails: ['owner@example.com'], config });
+        const handler = yield* makeWebApp({ allowedEmails: ['owner@example.com'], config });
         const response = yield* Effect.promise(() => handler(new Request('https://app.example/signout', { headers: { 'sec-fetch-site': site } })));
         assert.deepStrictEqual([response.status >= 400, response.headers.get('location'), response.headers.get('clear-site-data')], [refused, location, cleared]);
     }),
@@ -240,7 +238,7 @@ it.effect.each([
 ])(
     'development mode refuses $label, setting no cookie and no redirect',
     Effect.fnUntraced(function* ({ site, body }) {
-        const { handler } = yield* makeWebApp({ allowedEmails: ['dev@example.com'], development: true });
+        const handler = yield* makeWebApp({ allowedEmails: ['dev@example.com'], development: true });
         const response = yield* Effect.promise(() => handler(new Request('https://app.example/signin', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': site }, body })));
         assert.deepStrictEqual([response.status >= 400, response.headers.get('set-cookie'), response.headers.get('location')], [true, null, null]);
     }),
@@ -249,7 +247,7 @@ it.effect.each([
 it.effect(
     'development mode signs in to the return path with a cookie that reads back as allowed, and signs out clearing it',
     Effect.fnUntraced(function* () {
-        const { handler } = yield* makeWebApp({ allowedEmails: ['dev@example.com'], development: true });
+        const handler = yield* makeWebApp({ allowedEmails: ['dev@example.com'], development: true });
         const form = { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'same-origin' };
         const signedIn = yield* Effect.promise(() => handler(new Request(`https://app.example${Session.signInHref('/studio?view=grid')}`, { method: 'POST', headers: form, body: 'email=dev%40example.com' })));
         const setCookie = Cookies.fromSetCookie(signedIn.headers.get('set-cookie') ?? '');
@@ -271,7 +269,7 @@ it.effect.each([
 ])(
     'development mode reads $label as signed out',
     Effect.fnUntraced(function* ({ cookie }) {
-        const { handler } = yield* makeWebApp({ allowedEmails: ['dev@example.com'], development: true });
+        const handler = yield* makeWebApp({ allowedEmails: ['dev@example.com'], development: true });
         assert.strictEqual(yield* Effect.promise(() => handler(new Request('https://app.example/probe/session', { headers: { cookie } })).then((response) => response.json())), 'signedOut');
     }),
 );
@@ -291,7 +289,7 @@ it.effect.each([
     'redirects back from sign-in to $location for $label',
     Effect.fnUntraced(function* ({ target, location }) {
         const config = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'x-id', email: 'x-email', logout: '/out' });
-        const { handler } = yield* makeWebApp({ allowedEmails: ['a@example.com'], config });
+        const handler = yield* makeWebApp({ allowedEmails: ['a@example.com'], config });
         const response = yield* Effect.promise(() => handler(new Request(`https://app.example${Session.signInHref(target)}`)));
         assert.deepStrictEqual([response.status, response.headers.get('location'), response.headers.get('cache-control')], [302, location, 'private, no-store']);
     }),

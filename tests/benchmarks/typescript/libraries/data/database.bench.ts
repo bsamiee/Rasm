@@ -31,15 +31,13 @@ describe('@rasm/database', () => {
                     return [count, { names, run: Effect.runPromiseWith(context), indexed: declared({ columns: ['revision', 'code'] }) }] as const;
                 }),
             );
-            yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload('Database.plan tables', {
-                        work: ({ run, indexed }) => run(indexed.plan()),
-                        verify: ({ statements, concurrent }, { names }) => assert.deepStrictEqual([...statements, ...concurrent].flatMap((statement) => Array.fromNullishOr(/^create index\b.+?\bon "(?<table>[^"]+)"/isv.exec(statement)?.groups?.['table'])).toSorted(), names.toSorted()),
-                        digest: ({ statements, concurrent }) => [statements, concurrent],
-                    }),
-                ]),
-            );
+            yield* Workload.effect(bench, inputs, (workload) => [
+                workload('Database.plan tables', {
+                    work: ({ run, indexed }) => run(indexed.plan()),
+                    verify: ({ statements, concurrent }, { names }) => assert.deepStrictEqual([...statements, ...concurrent].flatMap((statement) => Array.fromNullishOr(/^create index\b.+?\bon "(?<table>[^"]+)"/isv.exec(statement)?.groups?.['table'])).toSorted(), names.toSorted()),
+                    digest: ({ statements, concurrent }) => [statements, concurrent],
+                }),
+            ]);
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 
@@ -61,18 +59,16 @@ describe('@rasm/database', () => {
                 yield* Database.make({ tables: Array.map(inputs, ([, { stored }]) => stored) }).reconcile();
                 yield* Effect.forEach(inputs, ([, { stored, rows }]) => stored.insert(rows), { discard: true });
             }).pipe(Effect.provideContext(context));
-            yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload('Table.select rows', {
-                        work: ({ stored }) => run(stored.select({ level: { between: LEVELS } }, { order: ['id'] })),
-                        verify: (selected, { rows }) =>
-                            assert.deepStrictEqual(
-                                selected,
-                                rows.filter(({ level }) => Number.between(level, { minimum: LEVELS[0], maximum: LEVELS[1] })),
-                            ),
-                    }),
-                ]),
-            );
+            yield* Workload.effect(bench, inputs, (workload) => [
+                workload('Table.select rows', {
+                    work: ({ stored }) => run(stored.select({ level: { between: LEVELS } }, { order: ['id'] })),
+                    verify: (selected, { rows }) =>
+                        assert.deepStrictEqual(
+                            selected,
+                            rows.filter(({ level }) => Number.between(level, { minimum: LEVELS[0], maximum: LEVELS[1] })),
+                        ),
+                }),
+            ]);
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 });

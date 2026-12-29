@@ -3,11 +3,13 @@ import { CollectionQuery } from '#/collections/query';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Queried: { query: CollectionQuery } });
+const fields = { Queried: { query: CollectionQuery } };
+
+const Message = UiSchema.TaggedEnum(fields);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const QueryKey = Object.assign(Component.sharedKey({ name: 'Collection', schema: CollectionQuery, message: Message, receives: ['Queried'] }), { Queried: Message.Queried });
+const QueryKey = Object.assign(Component.sharedKey({ name: 'Collection', schema: CollectionQuery, message: Message, receives: ['Queried'] }), { fields, Message, Queried: Message.Queried });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

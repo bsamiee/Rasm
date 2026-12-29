@@ -82,20 +82,15 @@ const TuiScreen = {
     ),
 
     reveal: Mount.make('@rasm/tui/Screen/Reveal', { args: { active: Schema.Boolean, child: Schema.optional(Schema.Int) } }, (node: BoxRenderable, _, changes) =>
-        changes.pipe(
-            Stream.filter(({ active }) => active),
-            Stream.runForEach(({ child }) =>
-                Effect.sync(() =>
-                    Option.map(
-                        Array.findFirst(pathToRoot(node), (ancestor) => ancestor instanceof ScrollBoxRenderable),
-                        (box) => {
-                            box.scrollChildIntoView(UndefinedOr.match(child, { onUndefined: () => node, onDefined: (index) => node.getChildren()[index] ?? node }));
-                        },
-                    ),
-                ),
-            ),
-            Effect.as(Component.noop),
-        ),
+        Stream.runForEach(changes, ({ active, child }) =>
+            active
+                ? Effect.sync(() =>
+                      pathToRoot(node)
+                          .find((ancestor) => ancestor instanceof ScrollBoxRenderable)
+                          ?.scrollChildIntoView(UndefinedOr.match(child, { onUndefined: () => node, onDefined: (index) => node.getChildren()[index] ?? node })),
+                  )
+                : Effect.void,
+        ).pipe(Effect.as(Component.noop)),
     ),
 };
 

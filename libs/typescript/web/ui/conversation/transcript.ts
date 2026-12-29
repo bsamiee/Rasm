@@ -21,7 +21,9 @@ const ScrollPosition = Schema.Struct({ messageIndex: Schema.Int, offset: Schema.
 
 const InitialPosition = Schema.Union([Schema.Literals(['end', 'last-question']), ScrollPosition.mapFields(Struct.omit(['unreadCount']))]);
 
-const ApprovalResponse = Schema.Struct({ approvalId: Schema.String, approved: Schema.Boolean, reason: Schema.optionalKey(Schema.String), remember: Schema.Boolean });
+const Approval = Schema.Struct({ approved: Schema.optionalKey(Schema.Boolean), remember: Schema.Boolean, reason: Schema.String });
+
+const ApprovalResponse = Schema.Struct({ approvalId: Schema.String, approved: Schema.Boolean, reason: Schema.optionalKey(Approval.fields.reason), remember: Approval.fields.remember });
 
 const Message = UiSchema.TaggedEnum({
     MessagesChanged: { hasNewTurn: Schema.Boolean, isComplete: Schema.Boolean },
@@ -29,8 +31,7 @@ const Message = UiSchema.TaggedEnum({
     StartRendered: {},
     ContentPressed: {},
     EndRequested: {},
-    RememberChanged: { approvalId: Schema.String, remember: Schema.Boolean },
-    ReasonChanged: { approvalId: Schema.String, reason: Schema.String },
+    ApprovalEdited: { approvalId: ApprovalResponse.fields.approvalId, changes: Approval.mapFields(Struct.omit(['approved'])).mapFields(Struct.map(Schema.optionalKey)) },
     ApprovalSubmitted: Struct.pick(ApprovalResponse.fields, ['approvalId', 'approved']),
     RetryPressed: { messageIndex: Schema.Int },
 });
@@ -79,6 +80,8 @@ interface TranscriptOptions<Msg, R, T extends Record.ReadonlyRecord<string, Tool
 
 // --- [MESSAGES]
 
+const approvalOf = (approvals: Record.ReadonlyRecord<string, typeof Approval.Type>, id: string): typeof Approval.Type => Option.getOrElse(Record.get(approvals, id), () => ({ remember: false, reason: '' }));
+
 const toMessages = (streamParts: readonly Response.AnyPart[]): readonly Prompt.Message[] => {
     const toolCallIds = new Set(streamParts.flatMap((part) => (part.type === 'tool-call' ? [part.id] : [])));
     const endParts = new Map(
@@ -100,8 +103,7 @@ const toMessages = (streamParts: readonly Response.AnyPart[]): readonly Prompt.M
 
 const groupTurns = (messages: readonly Prompt.Message[], firstMessageIndex: number) => {
     const entries = messages.flatMap((message, offset) => (message.role === 'system' ? [] : [{ message, index: firstMessageIndex + offset }]));
-    const turns = Iterable.groupWith(entries, (_, { message }) => message.role !== 'user');
-    return Iterator.from(turns)
+    return Iterator.from(Iterable.groupWith(entries, (_, { message }) => message.role !== 'user'))
         .map((turn) => ({ key: `${turn[0].index}`, index: turn[0].index, question: turn[0].message, messages: turn }))
         .toArray();
 };
@@ -244,8 +246,7 @@ const Thread = Part(
             requestedFirstIndex: Schema.NullOr(Schema.Int),
             isAutoScrollPaused: Schema.Boolean,
             isComplete: Schema.Boolean,
-            approvalInputs: Schema.Record(Schema.String, Schema.Struct({ remember: Schema.Boolean, reason: Schema.String })),
-            decisions: Schema.Record(Schema.String, Schema.Boolean),
+            approvals: Schema.Record(Schema.String, Approval),
         }),
         message: Message,
         events: Events,
@@ -258,8 +259,7 @@ const Thread = Part(
             requestedFirstIndex: null,
             isAutoScrollPaused: false,
             isComplete: false,
-            approvalInputs: {},
-            decisions: {},
+            approvals: {},
         }),
         onPropsChange: (props, previous) => {
             const lastTurnIndex = props.turns.at(-1)?.index ?? -1;
@@ -288,17 +288,16 @@ const Thread = Part(
             StartRendered: ($) => $.emit(Events.StartReached()),
             ContentPressed: ($) => $.evolve({ isAutoScrollPaused: true }),
             EndRequested: ($) => $.evolve({ isAutoScrollPaused: false, scrollRequest: { id: $.model.scrollRequest.id + 1, position: 'end', behavior: 'smooth' } }).run(HtmlCommand.focus(ViewportRef, () => Component.noop, { preventScroll: true })),
-            RememberChanged: ($, { approvalId, remember }) => $.evolve({ approvalInputs: { ...$.model.approvalInputs, [approvalId]: { reason: '', ...$.model.approvalInputs[approvalId], remember } } }),
-            ReasonChanged: ($, { approvalId, reason }) => $.evolve({ approvalInputs: { ...$.model.approvalInputs, [approvalId]: { remember: false, ...$.model.approvalInputs[approvalId], reason } } }),
+            ApprovalEdited: ($, { approvalId, changes }) => $.evolve({ approvals: Record.set($.model.approvals, approvalId, { ...approvalOf($.model.approvals, approvalId), ...changes }) }),
             RetryPressed: ($, { messageIndex }) => $.run(HtmlCommand.focus(MessageRef.at(`${messageIndex}`), () => Component.noop, { preventScroll: true })).emit(Events.RetryPressed({ messageIndex })),
             ApprovalSubmitted: ($, { approvalId, approved }) => {
-                const { remember, reason } = $.model.approvalInputs[approvalId] ?? { remember: false, reason: '' };
-                return $.evolve({ decisions: { ...$.model.decisions, [approvalId]: approved } })
+                const { remember, reason } = approvalOf($.model.approvals, approvalId);
+                return $.evolve({ approvals: Record.set($.model.approvals, approvalId, { remember, reason, approved }) })
                     .run(HtmlCommand.focus(ApprovalRef.at(approvalId), () => Component.noop, { preventScroll: true }))
                     .emit(Events.ApprovalSubmitted({ approvalId, approved, remember: approved && remember, ...(!approved && reason.trim() !== '' && { reason: reason.trim() }) }));
             },
         },
-        parts: (p, { initialTurnKey, scrollRequest, lastReadIndex, isAtEnd, isAutoScrollPaused, isComplete, approvalInputs, decisions }) => {
+        parts: (p, { initialTurnKey, scrollRequest, lastReadIndex, isAtEnd, isAutoScrollPaused, isComplete, approvals }) => {
             const { turns, messageIndexes, firstMessageIndex, autoScroll, isStreaming } = p.props;
             const lastTurnKey = turns.at(-1)?.key;
             const restingStatus = isComplete ? 'complete' : 'idle';
@@ -316,7 +315,7 @@ const Thread = Part(
                     items: list.items,
                     unreadCount: countAfter(messageIndexes, lastReadIndex),
                     status: isStreaming ? ('streaming' as const) : restingStatus,
-                    getDecision: (approvalId: string) => decisions[approvalId],
+                    getDecision: (approvalId: string) => approvalOf(approvals, approvalId).approved,
                     viewport: <Builder extends View.PartTarget<'div'>>(builder: Builder) => viewport(list.viewport(builder)),
                     list: p.part(list.list, (b) => b.on('pointerdown', Message.ContentPressed()).on('keydown', Message.ContentPressed())),
                     item: list.item,
@@ -328,14 +327,14 @@ const Thread = Part(
                     rememberCheckbox: p.part('input', (b, approvalId: string) =>
                         b
                             .attr('type', 'checkbox')
-                            .checked(approvalInputs[approvalId]?.remember ?? false)
-                            .on('change', ({ checked }) => Message.RememberChanged({ approvalId, remember: checked })),
+                            .checked(approvalOf(approvals, approvalId).remember)
+                            .on('change', ({ checked }) => Message.ApprovalEdited({ approvalId, changes: { remember: checked } })),
                     ),
                     reasonInput: p.part('input', (b, approvalId: string) =>
                         b
                             .attr('type', 'text')
-                            .value(approvalInputs[approvalId]?.reason ?? '')
-                            .on('input', ({ value }) => Message.ReasonChanged({ approvalId, reason: value })),
+                            .value(approvalOf(approvals, approvalId).reason)
+                            .on('input', ({ value }) => Message.ApprovalEdited({ approvalId, changes: { reason: value } })),
                     ),
                     approvalButton: p.part('button', (b, response: Pick<typeof ApprovalResponse.Type, 'approvalId' | 'approved'>) => b.attr('type', 'button').on('click', Message.ApprovalSubmitted(response))),
                 }),
@@ -414,17 +413,16 @@ function Transcript<Msg, R>(
         );
     };
 
-    const renderVersions = ({ index, count, onSelect }: NonNullable<MessageDetails<Msg>['versions']>): View.Children<Msg, R> => [
-        createButton('xs', 'ghost')
-            .attrs({ 'aria-label': text.previousVersion, 'aria-disabled': index === 0 ? 'true' : undefined })
-            .on('click', () => (index === 0 ? undefined : onSelect(index - 1)))
-            .children(Icon(h, ChevronLeft, { directional: true })),
-        h.span.children(Localized.text(h.reads.locale).position({ position: index + 1, count })),
-        createButton('xs', 'ghost')
-            .attrs({ 'aria-label': text.nextVersion, 'aria-disabled': index + 1 === count ? 'true' : undefined })
-            .on('click', () => (index + 1 === count ? undefined : onSelect(index + 1)))
-            .children(Icon(h, ChevronRight, { directional: true })),
-    ];
+    const renderVersions = ({ index, count, onSelect }: NonNullable<MessageDetails<Msg>['versions']>): View.Children<Msg, R> => {
+        const step = (next: number, title: string, icon: typeof ChevronLeft) => {
+            const available = next >= 0 && next < count;
+            return createButton('xs', 'ghost')
+                .attrs({ 'aria-label': title, 'aria-disabled': available ? undefined : 'true' })
+                .on('click', () => (available ? onSelect(next) : undefined))
+                .children(Icon(h, icon, { directional: true }));
+        };
+        return [step(index - 1, text.previousVersion, ChevronLeft), h.span.children(Localized.text(h.reads.locale).position({ position: index + 1, count })), step(index + 1, text.nextVersion, ChevronRight)];
+    };
 
     const renderText = (part: Prompt.TextPart): View.Children<Msg, R>[number] => (Predicate.hasProperty(part.options, 'mention') ? Part(h.span.class('part-Transcript-mention'), 'badge', { tone: 'accent' }).children(part.text) : part.text);
 

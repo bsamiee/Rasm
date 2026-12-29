@@ -1,4 +1,4 @@
-import { Array, Chunk, Data, Number, Option, String, Struct } from 'effect';
+import { Array, Chunk, Data, Function, Number, Option, String, Struct } from 'effect';
 import { CommandWord } from '#/analysis/command-word';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
@@ -25,6 +25,7 @@ class Arguments extends Data.Class<{
     readonly ambiguous: boolean;
     readonly cwd: Field;
 }> {
+    static readonly supplied = Function.memoize((flags: Arguments['flags']): ReadonlySet<string> => new Set(flags.values().flatMap(({ spelling, spellings }) => [spelling, ...spellings])));
     static readonly spells =
         (...names: readonly string[]) =>
         (flag: Arguments['flags'][number]) =>
@@ -53,9 +54,7 @@ class Arguments extends Data.Class<{
     readonly #accepts = meets(this, this.operands.length);
     readonly #bound: readonly Bound[] = [...this.positional, ...this.flags.flatMap(({ alternatives, values }) => Array.fromNullishOr(alternatives.find(this.#accepts)).map((argument) => ({ argument, words: values, isImplied: true })))];
 
-    readonly folder: Field = this.collect('directory')
-        .flatMap(Struct.get('words'))
-        .reduce((folder, { field }) => field.resolve(folder), this.cwd);
+    readonly folder: Field = this.words('directory').reduce((folder, { field }) => field.resolve(folder), this.cwd);
 
     get rest(): readonly CommandWord[] {
         return Option.match(this.terminatorIndex, { onNone: () => [], onSome: (count) => this.operands.slice(count).map(Struct.get('word')) });
@@ -72,6 +71,10 @@ class Arguments extends Data.Class<{
         return this.#bound.flatMap(({ argument, words }) => (Array.isReadonlyArrayNonEmpty(words) && argument.roles.some((role) => roles.includes(role)) ? [{ argument, words }] : []));
     }
 
+    words(...roles: UsageArgument['roles']): readonly CommandWord[] {
+        return this.collect(...roles).flatMap(Struct.get('words'));
+    }
+
     #follow(argument: UsageArgument): readonly CommandWord[] {
         const index = this.positional.findIndex((bound) => bound.argument === argument);
         return index === -1 ? [] : [...this.positional.slice(index + 1).flatMap(({ words }) => words), ...this.extras];
@@ -80,13 +83,13 @@ class Arguments extends Data.Class<{
     // --- [EFFECTS]
 
     get reads(): readonly Field[] {
-        const urls = this.collect('host').flatMap(({ words }) => words.flatMap(({ field }) => (field.prefix.startsWith('file://') ? [field.drop('file://'.length)] : [])));
+        const urls = this.words('host').flatMap(({ field }) => (field.prefix.startsWith('file://') ? [field.drop('file://'.length)] : []));
         return [...this.#paths('read', 'execute'), ...urls];
     }
 
     get writes(): readonly Field[] {
         const paths = this.#paths('write', 'create');
-        const suffixes = this.collect('suffix').flatMap(({ words }) => words.flatMap(({ text }) => Option.toArray(Option.filter(text, String.isNonEmpty))));
+        const suffixes = Array.getSomes(this.words('suffix').values().map(Struct.get('text'))).filter(String.isNonEmpty);
         return [...paths, ...suffixes.flatMap((suffix) => paths.map((path) => backupPath(path, suffix)))];
     }
 
@@ -117,8 +120,12 @@ class Arguments extends Data.Class<{
     }
 
     get environment(): readonly (readonly [name: string, value: Parameter])[] {
-        const unset = Array.getSomes(this.collect('unset').flatMap(({ words }) => words.map(Struct.get('text'))));
-        const assigned = Array.getSomes(this.collect('assignment').flatMap(({ words }) => words.map((word) => word.splitAssignment())));
+        const unset = Array.getSomes(this.words('unset').values().map(Struct.get('text')));
+        const assigned = Array.getSomes(
+            this.words('assignment')
+                .values()
+                .map((word) => word.splitAssignment()),
+        );
         return [...unset.map((name) => [name, Parameter.unset] as const), ...assigned.flatMap(({ name, value }) => Option.toArray(value).map((parameter) => [name, parameter] as const))];
     }
 
@@ -130,7 +137,7 @@ class Arguments extends Data.Class<{
     }
 
     get code(): readonly CommandWord[] {
-        return this.collect('shell', 'script', 'code', 'variable').flatMap(({ words }) => words);
+        return this.words('shell', 'script', 'code', 'variable');
     }
 
     readonly #placeholders = this.#bound.flatMap(({ argument, words }) => (argument.roles.includes('placeholder') ? [...Option.toArray(argument.placeholders), ...words.flatMap(({ text }) => Option.toArray(Option.filter(text, String.isNonEmpty)).map((token) => new RegExp(RegExp.escape(token), 'v')))] : []));
@@ -168,7 +175,7 @@ class Arguments extends Data.Class<{
 // --- [OPERANDS]
 
 const meets = ({ flags, terminatorIndex }: Pick<Arguments, 'flags' | 'terminatorIndex'>, operandCount: number) => {
-    const supplied = new Set(flags.values().flatMap(({ spelling, spellings }) => [spelling, ...spellings]));
+    const supplied = Arguments.supplied(flags);
     const isGiven = (names: readonly string[]) => names.some((name) => supplied.has(name) || (name === '--' && Option.isSome(terminatorIndex)));
     return ({ when, unless, only, minimumOperands }: UsageArgument) => minimumOperands <= operandCount && (when.length === 0 || isGiven(when)) && !isGiven(unless) && (only.length === 0 || flags.every(Arguments.spells(...only)));
 };

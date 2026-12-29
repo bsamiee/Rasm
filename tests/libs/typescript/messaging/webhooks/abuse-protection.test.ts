@@ -25,8 +25,8 @@ it.effect.each([
 ])(
     'answers a delivery from $headers with $status when an origin is required=$required',
     Effect.fnUntraced(function* ({ required, headers, status }) {
-        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: { allowedOrigins: [origin], requireOriginHeader: required }, handle: () => Effect.void }));
-        const response = yield* HttpClientRequest.post(new URL('/in', base), { headers: { authorization: 'Bearer token', ...headers } }).pipe(HttpClientRequest.bodyText('{"specversion":"1.0","id":"ce-1","source":"/orders","type":"com.example.order"}', 'Application/CloudEvents+JSON; charset=utf-8'), HttpClient.execute);
+        const url = yield* serve(CloudEvents.layerReceiver({ path: '/', secrets, abuseProtection: { allowedOrigins: [origin], requireOriginHeader: required }, handle: () => Effect.void }));
+        const response = yield* HttpClientRequest.post(url, { headers: { authorization: 'Bearer token', ...headers } }).pipe(HttpClientRequest.bodyText('{"specversion":"1.0","id":"ce-1","source":"/orders","type":"com.example.order"}', 'Application/CloudEvents+JSON; charset=utf-8'), HttpClient.execute);
         assert.strictEqual(response.status, status);
     }, Effect.provide(services)),
 );
@@ -41,8 +41,8 @@ it.effect.each([
 ] as const)(
     'answers a validation request with $headers by $status',
     Effect.fnUntraced(function* ({ allowedOrigins, headers, status, rate }) {
-        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: { allowedOrigins, callbacks: EgressPolicy.make({ hosts: ['callbacks.example'] }) }, handle: () => Effect.die('validation request reached the handler') }));
-        const response = yield* HttpClient.options(new URL('/in', base), { headers });
+        const url = yield* serve(CloudEvents.layerReceiver({ path: '/', secrets, abuseProtection: { allowedOrigins, callbacks: EgressPolicy.make({ hosts: ['callbacks.example'] }) }, handle: () => Effect.die('validation request reached the handler') }));
+        const response = yield* HttpClient.options(url, { headers });
         assert.deepStrictEqual([response.status, response.headers['webhook-allowed-rate']], [status, rate]);
     }, Effect.provide(services)),
 );
@@ -53,8 +53,8 @@ it.effect.each([
 ])(
     'refuses GET and names the methods it takes, $allow',
     Effect.fnUntraced(function* ({ abuseProtection, allow }) {
-        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection, handle: () => Effect.die('GET reached the handler') }));
-        const response = yield* HttpClient.get(new URL('/in', base));
+        const url = yield* serve(CloudEvents.layerReceiver({ path: '/', secrets, abuseProtection, handle: () => Effect.die('GET reached the handler') }));
+        const response = yield* HttpClient.get(url);
         assert.deepStrictEqual([response.status, response.headers['allow']], [405, allow]);
     }, Effect.provide(services)),
 );
@@ -68,9 +68,9 @@ it.effect.each([
 ])(
     'agrees on $agreement for a sender asking for $requestedRate requests per minute',
     Effect.fnUntraced(function* ({ requestedRate, protection, agreement }) {
-        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: { ...protection, callbacks: EgressPolicy.make({ hosts: ['callbacks.example'] }) }, handle: () => Effect.die('validation request reached the handler') }));
+        const url = yield* serve(CloudEvents.layerReceiver({ path: '/', secrets, abuseProtection: { ...protection, callbacks: EgressPolicy.make({ hosts: ['callbacks.example'] }) }, handle: () => Effect.die('validation request reached the handler') }));
         const sender = yield* CloudEvents.sender({ secrets, egress: EgressPolicy.permissive, origin });
-        const ask = (callback: string) => sender.requestValidation({ url: new URL('/in', base) }, { rate: requestedRate, callback: new URL('/confirm', callback) });
+        const ask = (callback: string) => sender.requestValidation({ url }, { rate: requestedRate, callback: new URL('/confirm', callback) });
         assert.deepStrictEqual(yield* ask('https://callbacks.example'), { ...agreement, allow: Option.some(['POST', 'OPTIONS'] as const) });
         assert.strictEqual(yield* outcome(ask('https://unlisted.example')), 'StatusCodeError');
     }, Effect.provide(services)),
@@ -85,9 +85,9 @@ it.effect.each([
 ])(
     'takes the answer $headers for no consent, $refusal',
     Effect.fnUntraced(function* ({ headers, refusal }) {
-        const base = yield* serve(HttpRouter.add('OPTIONS', '/in', HttpServerResponse.empty({ status: 200, headers })));
+        const url = yield* serve(HttpRouter.add('OPTIONS', '/', HttpServerResponse.empty({ status: 200, headers })));
         const sender = yield* CloudEvents.sender({ secrets, egress: EgressPolicy.permissive, origin });
-        assert.strictEqual(yield* outcome(sender.requestValidation({ url: new URL('/in', base) }, { rate: 60 })), refusal);
+        assert.strictEqual(yield* outcome(sender.requestValidation({ url }, { rate: 60 })), refusal);
     }, Effect.provide(services)),
 );
 

@@ -8,7 +8,7 @@ import { lookup } from '@rasm/search/lookup';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Context, type Duration, Effect, flow, Layer, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Context, type Duration, Effect, flow, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -167,7 +167,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
 
     // --- [LAYER]
 
-    static readonly layer = UxpApplication.layer({ execute: AfterEffects.execute, render: AfterEffects.render, suppressDialogs: AfterEffects.suppressDialogs }).pipe(Layer.provideMerge(Layer.effect(AfterEffects, AfterEffects.make)));
+    static readonly layer = UxpApplication.host(this);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

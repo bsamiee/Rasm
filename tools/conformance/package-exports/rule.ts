@@ -1,17 +1,12 @@
 import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, joinPathFragments, readJson } from '@nx/devkit';
-import { Array, Match, Option, Predicate, Record } from 'effect';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { Array, Option, Predicate, Record } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readManifest = Option.liftThrowable(readJson<object>);
-const collectTargets = (value: unknown): readonly string[] =>
-    Match.value(value).pipe(
-        Match.when(Predicate.isObjectOrArray, (entries) => Object.values(entries).flatMap(collectTargets)),
-        Match.when(Predicate.isString, (target) => (target.startsWith('./') ? [target] : [])),
-        Match.orElse(Array.empty<string>),
-    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -26,11 +21,11 @@ const rule = createConformanceRule({
                 violations: Record.values(projectGraph.nodes).flatMap((node) => {
                     const {
                         name,
-                        data: { root, targets = {} },
+                        data: { root },
                     } = node;
                     const file = joinPathFragments(root, 'package.json');
                     const manifest = tree.isFile(file) ? readManifest(tree, file) : Option.none();
-                    const exports = Option.toArray(Option.filter(manifest, Predicate.hasProperty('exports'))).flatMap((entry) => collectTargets(entry.exports));
+                    const exports = Option.toArray(Option.filter(manifest, Predicate.hasProperty('exports'))).flatMap((entry) => NxWorkspace.exportTargets(entry.exports));
                     const missing = Array.dedupe(exports.map((target) => joinPathFragments(root, target))).filter((target) => {
                         const [prefix = '', suffix] = target.split('*');
                         const hasMatch = (path: string): boolean => (tree.isFile(path) ? path.startsWith(prefix) && path.endsWith(suffix ?? '') : tree.children(path).some((child) => child !== 'node_modules' && hasMatch(joinPathFragments(path, child))));
@@ -39,9 +34,7 @@ const rule = createConformanceRule({
                     return Array.match(missing, {
                         onEmpty: Array.empty,
                         onNonEmpty: (files) => {
-                            const outputs = Object.entries(targets).flatMap(([target, { configurations = {} }]) =>
-                                [undefined, ...Object.keys(configurations)].map((configuration) => matchOutputPaths(getOutputsForTargetAndConfiguration({ project: name, target, ...(configuration !== undefined && { configuration }) }, {}, node), files)),
-                            );
+                            const outputs = NxWorkspace.targets(node).flatMap(({ variants }) => variants.map((variant) => matchOutputPaths(getOutputsForTargetAndConfiguration(variant, {}, node), files)));
                             return files.flatMap((target, index) => (tree.exists(target) || !outputs.some((matches) => matches[index] === true) ? [{ sourceProject: name, file, message: `exports names missing file ${target}` }] : []));
                         },
                     });

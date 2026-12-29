@@ -1,4 +1,4 @@
-import { Array, Context, type Duration, Effect, Layer, Scope, Stream } from 'effect';
+import { Context, type Duration, Effect, Layer, Predicate, Schema, Scope, Stream } from 'effect';
 import { RpcClient, type RpcClientError } from 'effect/rpc';
 import { MediaAsset } from '#/asset';
 import { WebMediaError } from '#/errors';
@@ -7,6 +7,8 @@ import { IngestRpcs } from '#/ingest/rpcs';
 import { workerPlatform } from '#/ingest/worker-platform';
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+const isModel = Schema.is(MediaAsset.cases.model.fields.mime);
 
 class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/ingest/worker/IngestWorker', {
     make: Effect.fnUntraced(function* ({
@@ -25,10 +27,10 @@ class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/inge
         const workerLost = (file: File) => WebMediaError.from({ _tag: 'Unavailable' }, file.name);
         const call = <A>(file: File, send: (client: Effect.Success<typeof connection>) => Effect.Effect<A, WebMediaError | RpcClientError.RpcClientError>) => Effect.flatMap(connection, send).pipe(Effect.catchTag('RpcClientError', workerLost(file)));
         return {
-            ingest: Effect.fnUntraced(function* (file: File, { renderModel, ...options }: Omit<Parameters<Effect.Success<typeof connection>['ingest']>[0], 'file'> & { readonly renderModel?: ((file: File) => Effect.Effect<Blob, WebMediaError>) | undefined }) {
-                const send = (source: File, poster = options.poster) => call(source, ({ ingest }) => ingest({ ...options, file: source, poster }));
-                const ingestion = yield* send(file);
-                return renderModel !== undefined && MediaAsset.guards.model(ingestion.asset) && Array.isReadonlyArrayEmpty(ingestion.asset.poster) ? yield* send(ingestion.file, yield* renderModel(ingestion.file)) : ingestion;
+            ingest: Effect.fnUntraced(function* (source: File, { renderModel, poster, ...options }: Omit<Parameters<Effect.Success<typeof connection>['ingest']>[0], 'file'> & { readonly renderModel?: ((file: File) => Effect.Effect<Blob, WebMediaError>) | undefined }) {
+                const file = renderModel === undefined ? source : yield* MediaAsset.resolveFile(source);
+                const still = renderModel !== undefined && isModel(file.type) && (poster === undefined || Predicate.isNumber(poster)) ? yield* renderModel(file) : poster;
+                return yield* call(file, ({ ingest }) => ingest({ ...options, file, poster: still }));
             }),
             convert: (file: File, conversion: MediaConversion) =>
                 Effect.map(connection, ({ convert }) => convert({ file, conversion })).pipe(

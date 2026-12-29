@@ -60,27 +60,29 @@ const isOption = isDeclaredAs(SchemaRepresentation.OptionReviver);
 
 const isRecord = (node: SchemaAST.AST): node is SchemaAST.Objects => SchemaAST.isObjects(node) && node.indexSignatures.length === 0;
 
-const unwrapType = (ast: SchemaAST.AST): SchemaAST.AST =>
+const unwrapType = Function.memoize((ast: SchemaAST.AST): SchemaAST.AST =>
     Match.value(ast.encoding === undefined ? ast : SchemaAST.toType(ast)).pipe(
         Match.withReturnType<SchemaAST.AST>(),
         Match.tag('Suspend', ({ thunk }) => unwrapType(thunk())),
-        Match.when(isOption, (option) => option.typeParameters.map(unwrapType)[0] ?? option),
+        Match.when(isOption, (option) => (option.typeParameters[0] === undefined ? option : unwrapType(option.typeParameters[0]))),
         Match.tag('Union', ({ types, options }) => {
-            const [first, ...others] = types.filter(Predicate.not(Predicate.or(SchemaAST.isNull, SchemaAST.isUndefined)));
-            return first === undefined || others.length > 0 ? new SchemaAST.Union([...Array.fromNullishOr(first), ...others], options) : unwrapType(first);
+            const members = types.filter(Predicate.not(Predicate.or(SchemaAST.isNull, SchemaAST.isUndefined)));
+            return Predicate.isTupleOf(members, 1) ? unwrapType(members[0]) : new SchemaAST.Union(members, options);
         }),
         Match.orElse(Function.identity<SchemaAST.AST>),
-    );
+    ),
+);
 
 const readPropertyTypes = ({ propertySignatures }: SchemaAST.Objects): Record.ReadonlyRecord<string, SchemaAST.AST> => Record.fromEntries(propertySignatures.flatMap(({ name, type }) => (Predicate.isString(name) ? [[name, type] as const] : [])));
 
 // --- [TITLES]
 
-const readAnnotation = (key: 'title' | 'description', ast: SchemaAST.AST): string | undefined =>
-    [ast, unwrapType(ast)]
-        .flatMap(({ annotations, checks = [], context }) => [context?.annotations, ...checks.map((check) => check.annotations).toReversed(), annotations])
-        .map((annotations) => annotations?.[key])
-        .find(Predicate.isString);
+const annotationsOf = Function.memoize((ast: SchemaAST.AST) => {
+    const node = unwrapType(ast);
+    const entries = (node === ast ? [ast] : [ast, node]).flatMap(({ annotations, checks = [], context }) => [context?.annotations, ...checks.toReversed().map((check) => check.annotations), annotations]);
+    const read = (key: 'title' | 'description') => entries.map((annotations) => annotations?.[key]).find(Predicate.isString);
+    return { title: read('title'), description: read('description') };
+});
 
 const formatTitle = String.noCase({
     transform: (word, index) => {
@@ -92,7 +94,7 @@ const formatTitle = String.noCase({
 const readOptions = (node: SchemaAST.AST): Option.Option<Options> =>
     Match.value(node).pipe(
         Match.withReturnType<Option.Option<Options>>(),
-        Match.tag('Literal', (literal) => Option.some([{ value: `${literal.literal}`, title: readAnnotation('title', literal) ?? `${literal.literal}` }])),
+        Match.tag('Literal', (literal) => Option.some([{ value: `${literal.literal}`, title: annotationsOf(literal).title ?? `${literal.literal}` }])),
         Match.tag('Enum', ({ enums }) => Option.some(enums.map(([name, value]) => ({ value: `${value}`, title: formatTitle(name) })))),
         Match.tag('Union', ({ types }) => Option.map(Option.all(types.map(readOptions)), Array.flatten)),
         Match.orElse(() => Option.none()),
@@ -115,16 +117,17 @@ const readLimits = (node: SchemaAST.AST): Limits => {
     const most = constraints.flatMap(({ maximum, maxLength, maxCodePoints, maxSize, exclusiveMaximum = false }) => Array.fromNullishOr(maximum ?? maxLength ?? maxCodePoints ?? maxSize).map((bound) => ({ value: bound, exclusive: exclusiveMaximum })));
     const multiples = annotations.flatMap(({ representation }) => (representation?.id === SchemaRepresentation.isMultipleOfReviver.id ? Option.toArray(readMultipleOf(representation.payload)) : []));
     const steps = [...(constraints.some(({ number }) => number === 'integer') ? [BigDecimal.fromBigInt(1n)] : []), ...multiples.map(({ divisor }) => BigDecimal.fromNumberUnsafe(divisor))];
-    const scale = Array.reduce(steps, 0, (highest, multiple) => Math.max(highest, multiple.scale));
-    const step =
-        steps.length === 0
-            ? undefined
-            : BigDecimal.toNumberUnsafe(
-                  BigDecimal.make(
-                      Array.reduce(steps, 1n, (multiple, divisor) => BigInt.lcm(multiple, BigDecimal.scale(divisor, scale).value)),
-                      scale,
-                  ),
-              );
+    const step = Array.match(steps, {
+        onEmpty: Function.constUndefined,
+        onNonEmpty: (divisors) => {
+            const scale = Array.max(
+                Array.map(divisors, (multiple) => multiple.scale),
+                Order.Number,
+            );
+            const multiple = Array.reduce(divisors, 1n, (result, divisor) => BigInt.lcm(result, BigDecimal.scale(divisor, scale).value));
+            return BigDecimal.toNumberUnsafe(BigDecimal.make(multiple, scale));
+        },
+    });
     return { minimum: selectGreatest([...elements, ...least], Order.Struct({ value, exclusive: Order.Boolean })), maximum: selectGreatest(most, Order.Struct({ value: Order.flip(value), exclusive: Order.Boolean })), step };
 };
 
@@ -141,10 +144,11 @@ const isTyped = Function.flow(SchemaAST.toEncoded, unwrapType, Predicate.or(Sche
 const readNode = Function.memoize((ast: SchemaAST.AST) => {
     const node = unwrapType(ast);
     const limits = readLimits(node);
+    const schema = makeCodec(node);
     const deriveText = () =>
         Result.getOrElse(
-            Result.try(() => Schema.toCodecStringTree(Schema.toType(makeCodec(node)))),
-            () => makeCodec(node),
+            Result.try(() => Schema.toCodecStringTree(Schema.toType(schema))),
+            () => schema,
         );
     const describeTyped = (control?: Control) => {
         const text = isTyped(ast) ? makeCodec(ast) : deriveText();
@@ -206,7 +210,17 @@ const makeText = Function.memoize((ast: SchemaAST.AST): Schema.Codec<unknown, Sc
 
 // --- [FIELDS]
 
-const describeField = <K extends string>(name: K, ast: SchemaAST.AST, { title = readAnnotation('title', ast) ?? formatTitle(name), description = readAnnotation('description', ast), options = {} }: Texts = {}): RecordFields<Record.ReadonlyRecord<K, unknown>>[K] => ({
+const choices = Function.memoize((field: Pick<RecordFields[string], 'control' | 'text'>) => {
+    const { control } = field;
+    const read = (options: Options) => {
+        const multiple = control._tag === 'Choices';
+        const decode = Schema.decodeUnknownOption(field.text);
+        return options.flatMap(({ value, title }) => Option.toArray(decode(multiple ? [value] : value)).flatMap((item) => (multiple && Predicate.isIterable(item) ? [...item] : [item]).map((option) => ({ value: option, label: title }))));
+    };
+    return 'options' in control ? read(control.options) : [];
+});
+
+const describeField = <K extends string>(name: K, ast: SchemaAST.AST, { title = annotationsOf(ast).title ?? formatTitle(name), description = annotationsOf(ast).description, options }: Texts = {}): RecordFields<Record.ReadonlyRecord<K, unknown>>[K] => ({
     name,
     title,
     description,
@@ -215,13 +229,10 @@ const describeField = <K extends string>(name: K, ast: SchemaAST.AST, { title = 
     },
     get control() {
         const { control } = readNode(ast);
-        return 'options' in control ? { ...control, options: control.options.map((option) => ({ ...option, title: options[option.value] ?? option.title })) } : control;
+        return options !== undefined && 'options' in control ? { ...control, options: control.options.map((option) => ({ ...option, title: options[option.value] ?? option.title })) } : control;
     },
     get options() {
-        const { control, text } = this;
-        const decode = Schema.decodeUnknownOption(text);
-        const read = (value: string): readonly unknown[] => Option.toArray(decode(control._tag === 'Choices' ? [value] : value)).flatMap((decoded) => (control._tag === 'Choices' && Predicate.isIterable(decoded) ? [...decoded] : [decoded]));
-        return 'options' in control ? control.options.flatMap(({ value, title: label }) => read(value).map((option) => ({ value: option, label }))) : [];
+        return choices(this);
     },
     get text() {
         return makeText(ast);

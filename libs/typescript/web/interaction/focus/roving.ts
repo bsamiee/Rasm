@@ -22,8 +22,6 @@ const arrowKeyElements = [
     ...['combobox', 'grid', 'listbox', 'menu', 'menubar', 'radiogroup', 'separator', 'slider', 'spinbutton', 'tablist', 'toolbar', 'tree', 'treegrid'].map((role) => `[role=${role}]`),
 ].join(', ');
 
-const vertical: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
-
 const steps: Record.ReadonlyRecord<string, ReturnType<typeof Box.findToward>> = {
     ...Record.map(arrowDirection, ({ x, y }) => Box.findToward(x === 0 ? 'block' : 'inline', x + y > 0 ? 1 : -1)),
     PageUp: Box.findPage(-1),
@@ -101,16 +99,13 @@ const findSameWidget = (row: HTMLElement, focused: HTMLElement): Option.Option<H
         Option.filter(isReachable),
     );
 
-const stopOf = (node: Element, id: string | undefined): HTMLElement | undefined => {
-    const rows = elementsWith(node, item);
-    return rows.find((row) => idOf(row) === id && isReachable(row)) ?? rows.find(isReachable);
-};
+const stopOf = (rows: readonly HTMLElement[], id: string | undefined) => rows.find((row) => idOf(row) === id && isReachable(row)) ?? rows.find(isReachable);
 
 const updateTabStops = (node: HTMLElement, id: string | undefined): void => {
     const rows = elementsWith(node, item);
     const focused = rows.find((row) => row.matches(':focus-within'));
     const entered = focused !== undefined && !focused.matches(':focus') && !focusTargetOf(focused).matches(':focus');
-    const stops = new Set(entered ? widgets(focused) : Array.fromNullishOr(focused ?? stopOf(node, id)).map(focusTargetOf));
+    const stops = new Set(entered ? widgets(focused) : Array.fromNullishOr(focused ?? stopOf(rows, id)).map(focusTargetOf));
     [...rows, ...elementsWith(node, widget)]
         .map((element) => ({ element, tabindex: stops.has(element) ? '0' : '-1' }))
         .filter(({ element, tabindex }) => element.getAttribute('tabindex') !== tabindex)
@@ -157,7 +152,8 @@ const laneOf = ({ node, row, args: { order } }: Press): Lane => {
     const { groups = [], lanes = 1 } = order ?? {};
     const start = node.getBoundingClientRect().left - node.scrollLeft;
     const { left, right } = row.getBoundingClientRect();
-    const indexInGroup = Array.findFirst(groups, (ids) => Array.findFirstIndex(ids, (id) => id === idOf(row)));
+    const current = idOf(row);
+    const indexInGroup = Array.findFirst(groups, (ids) => Array.findFirstIndex(ids, (id) => id === current));
     return { column: Option.getOrElse(indexInGroup, () => 0) % lanes, left: left - start, right: right - start };
 };
 
@@ -173,32 +169,25 @@ const lineOf = (node: HTMLElement, from: string, { key, ctrlKey }: KeyboardEvent
                 (index) => first + Math.floor(index / lanes),
             ),
         );
-    return lineAt(from).pipe(
-        Option.flatMap((line) => {
+    return Option.gen(function* () {
+        const line = yield* lineAt(from);
+        const rows = rowsOf(node);
+        const page = (sign: 1 | -1) => {
             const view = viewOf(node);
-            const rows = rowsOf(node);
-            const visibleRows = Array.zip(rows, measureRows(rows, view, view)).filter(([, { top, bottom }]) => Number.between((top + bottom) / 2, { minimum: view.top, maximum: view.bottom }));
-            const page = Number.max(1, new Set(visibleRows.map(([row]) => Option.getOrUndefined(lineAt(idOf(row))))).size);
-            const inlineKeys = getComputedStyle(node).direction === 'rtl' ? (['ArrowRight', 'ArrowLeft'] as const) : (['ArrowLeft', 'ArrowRight'] as const);
-            const [previousKey, nextKey] = axis === 'inline' ? inlineKeys : (['ArrowUp', 'ArrowDown'] as const);
-            const goals: Record.ReadonlyRecord<string, readonly [line: number, lane: number]> = {
-                [previousKey]: [line - 1, column],
-                [nextKey]: [line + 1, column],
-                PageUp: [Number.max(0, line - page), column],
-                PageDown: [Number.min(last, line + page), column],
-                ...((ctrlKey || lanes === 1) && { Home: [0, 0], End: [last, lanes - 1] }),
-            };
-            return Record.get(goals, key);
-        }),
-        Option.flatMap(([line, lane]) => idAt(wrap ? (line + total) % total : Number.clamp(line, { minimum: 0, maximum: last }), lane)),
-        Option.filter((id) => id !== from),
-        Option.map((id) =>
-            UndefinedOr.match(
-                rowsOf(node).find((row) => idOf(row) === id),
-                { onUndefined: () => Event.RequestedScroll({ id }), onDefined: focusTargetOf },
-            ),
-        ),
-    );
+            const visible = Array.zip(rows, measureRows(rows, view, view)).filter(([, { top, bottom }]) => Number.between((top + bottom) / 2, { minimum: view.top, maximum: view.bottom }));
+            const count = new Set(visible.map(([row]) => Option.getOrUndefined(lineAt(idOf(row))))).size;
+            return Number.clamp(line + sign * Number.max(1, count), { minimum: 0, maximum: last });
+        };
+        const { x = 0, y = 0 } = arrowDirection[key] ?? {};
+        const shift = axis === 'inline' ? x * (getComputedStyle(node).direction === 'rtl' ? -1 : 1) : y;
+        const goals: Record.ReadonlyRecord<string, () => readonly [line: number, lane: number]> = { PageUp: () => [page(-1), column], PageDown: () => [page(1), column], ...((ctrlKey || lanes === 1) && { Home: () => [0, 0] as const, End: () => [last, lanes - 1] as const }) };
+        const [target, lane] = yield* shift === 0 ? Option.map(Record.get(goals, key), (goal) => goal()) : Option.some([line + shift, column] as const);
+        const id = yield* Option.filter(idAt(wrap ? (target + total) % total : Number.clamp(target, { minimum: 0, maximum: last }), lane), (next) => next !== from);
+        return UndefinedOr.match(
+            rows.find((row) => idOf(row) === id),
+            { onUndefined: () => Event.RequestedScroll({ id }), onDefined: focusTargetOf },
+        );
+    });
 };
 
 const findAdjacent = ({ node, row, event: { ctrlKey }, key, args: { wrap = false } }: Press, lane: Lane): Option.Option<HTMLElement> =>
@@ -235,7 +224,7 @@ const pressOf = (node: HTMLElement, { tabStop }: State, event: KeyboardEvent, ar
         const key = code === 'Space' ? ' ' : event.key;
         const isPageNavigation = altKey && (key === 'ArrowLeft' || key === 'ArrowRight');
         const focused = yield* Option.liftPredicate(target, (hit): hit is HTMLElement => hit instanceof HTMLElement && !(isComposing || metaKey || isPageNavigation));
-        const targetRow = Option.fromNullishOr(focused === node ? stopOf(node, tabStop ?? args.current) : focused.closest<HTMLElement>(`[${item}]`));
+        const targetRow = Option.fromNullishOr(focused === node ? stopOf(elementsWith(node, item), tabStop ?? args.current) : focused.closest<HTMLElement>(`[${item}]`));
         const row = yield* Option.filter(targetRow, ({ parentElement }) => parentElement?.closest(`[${area}]`) === node);
         return { node, row, focused, event, key, args };
     });
@@ -275,7 +264,7 @@ const answer = (node: HTMLElement, state: State, event: KeyboardEvent, args: typ
         const { altKey, ctrlKey, shiftKey, repeat } = event;
         const isTyping = !(altKey || ctrlKey) && (focused === node || (focused === focusTargetOf(row) && !isKeyHandled(focused, event))) && (key === ' ' ? Typeahead.isTyping(state.typed) : printable.test(key));
         const own = laneOf(press);
-        const lane = vertical.has(key) ? (state.lane ?? own) : undefined;
+        const lane = arrowDirection[key]?.x === 0 || key === 'PageUp' || key === 'PageDown' ? (state.lane ?? own) : undefined;
         return isTyping && typeahead !== false ? matchTypeahead(press, state, typeahead) : moveTo({ ...state, lane, pendingMove: { shift: shiftKey, keepSelection: altKey || ctrlKey } }, outcomeOf(press, state, lane ?? own), repeat);
     });
 
@@ -291,7 +280,7 @@ const enter = (node: HTMLElement, state: State, { target, relatedTarget }: Focus
     const id = UndefinedOr.match(row, { onUndefined: () => state.id, onDefined: idOf });
     const { shift, keepSelection } = state.pendingMove ?? { shift: false, keepSelection: !focused.matches(':focus-visible') };
     const isEntering = focused === node && (state.pendingMove !== undefined || !(relatedTarget instanceof Node && node.contains(relatedTarget)));
-    const stop = isEntering ? stopOf(node, state.tabStop ?? current) : undefined;
+    const stop = isEntering ? stopOf(rows, state.tabStop ?? current) : undefined;
     return stop === undefined
         ? { state: { ...state, id, tabStop: id, focusedItem: row && { focused, index }, lane: state.pendingMove && state.lane, pendingMove: undefined, pendingId: undefined }, emit: id === undefined || id === state.id ? [] : [Event.Moved({ id, shift, keepSelection })] }
         : { state, act: () => focusTargetOf(stop).focus({ preventScroll: true }) };

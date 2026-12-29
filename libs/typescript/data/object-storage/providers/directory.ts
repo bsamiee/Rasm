@@ -53,7 +53,7 @@ const DirectoryProvider = ObjectStorage.driver(
 
         const read = <A>(key: string, run: (signal: AbortSignal) => Promise<A>) =>
             resolve(key).pipe(
-                Effect.andThen(Effect.tryPromise({ try: run, catch: classify })),
+                Effect.andThen(classify.request(({ abortSignal }) => run(abortSignal))),
                 Effect.catchTag('NotFound', (failure) => Effect.andThen(locate(key), Effect.fail(failure))),
             );
         const toObjectInfo = (key: string, size: number, { etag, lastModified }: Pick<ObjectMetadata, 'etag' | 'lastModified'>) => ({ key, size, contentType: Option.getOrUndefined(Mime.getType(key)), etag, lastModified });

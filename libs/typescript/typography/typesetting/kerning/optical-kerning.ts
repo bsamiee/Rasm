@@ -1,7 +1,7 @@
 import { StyleTag } from '@rasm/harfbuzz/types';
+import { bisectRight } from 'd3-array';
 import { Array, Cache, Data, Effect, Number, Option, Order, Struct } from 'effect';
 import type { TypesettingError } from '#/errors';
-import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
 import { JoinKerning } from '#/kerning/join';
 import { LetterKerning } from '#/kerning/letter';
@@ -18,39 +18,31 @@ import { Span } from '#/text/span';
 
 const CHUNKS = /\P{White_Space}+/gv;
 const LETTER = /\p{L}/v;
-const RULES: Partial<Record<ScriptRun['spacing'], Rule>> = { other: LetterKerning, cursive: JoinKerning };
+const RULES: Partial<Record<ScriptRun['spacing'], typeof LetterKerning | typeof JoinKerning>> = { other: LetterKerning, cursive: JoinKerning };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Optical = Extract<CharacterStyle['kerning'], { readonly _tag: 'Optical' }>;
 type Run = { readonly span: Span; readonly font: FontInstance };
-type Item = { readonly run: Run; readonly script: ScriptRun; readonly level: number; readonly shaped: ShapedText };
+type Item = { readonly run: Run; readonly script: ScriptRun; readonly level: number; readonly shaped: ShapedText; readonly lettered: boolean };
 type Unit = Run & { readonly word: Span; readonly item: Item; readonly cut: boolean };
-type Subject = Pick<FontInstance, 'synthesis' | 'character'> & { readonly face: FontFace; readonly script: string };
-type Calibrated = {
-    readonly fit: Option.Option<{ readonly language: string; readonly pairs: number } & Option.Option.Value<Optical['prior']>>;
-    readonly kern: (pair: {
-        readonly text: string;
-        readonly preceding: Unit;
-        readonly following: Unit;
-        readonly left: KerningProfile;
-        readonly right: KerningProfile;
-        readonly side: 'left' | 'right';
-        readonly metricsKerning: number;
-        readonly scale: number;
-    }) => Option.Option<{ readonly kerning: number; readonly rise: number }>;
-};
-type Rule = { readonly units: (text: string, word: Span) => readonly Span[]; readonly separators: RegExp; readonly calibrate: (context: Subject & Optical) => Effect.Effect<Calibrated, TypesettingError> };
-type Calibrations = Cache.Cache<Subject & { readonly rule: Rule; readonly settings: Optical }, Calibrated, TypesettingError>;
+type Rule = NonNullable<(typeof RULES)[ScriptRun['spacing']]>;
+type Calibrated = Effect.Success<ReturnType<Rule['calibrate']>>;
+type Calibration = { readonly rule: Rule; readonly subject: Parameters<Rule['calibrate']>[0] };
 type Facing = { readonly preceding: Unit; readonly following: Unit; readonly point: Span; readonly direction: TextDirection; readonly rule: Rule; readonly owner: Item };
 
-class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentation: Segmentation; readonly runs: readonly Run[]; readonly calibrations: Calibrations }> {
+class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentation: Segmentation; readonly runs: readonly Run[]; readonly calibrations: Cache.Cache<Calibration, Calibrated, TypesettingError> }> {
     readonly #chunks = Span.locate(Array.fromIterable(this.bidi.text.matchAll(CHUNKS)).map((chunk) => ({ span: Span.between(chunk.index, chunk.index + chunk[0].length) })));
     readonly #profiles = new Map<Unit, Map<number, Map<number, KerningProfile>>>();
+    readonly #subjects = new Map<Item, Calibration>();
+    readonly #runs = Span.locate(this.runs);
     readonly #kernings = new Map<Item, Map<Item, ReturnType<FontInstance['kerning']>>>();
     readonly #units = this.runs
         .filter(isOptical)
-        .flatMap((run) => ScriptRun.of(this.bidi.text, run.span).flatMap((script) => this.bidi.runs(script.span).flatMap(({ span, level, direction }) => this.place({ run, level, script: new ScriptRun({ ...script, span }), shaped: run.font.shape(this.bidi.text, { span, script: script.code, direction }) }))));
+        .flatMap((run) =>
+            ScriptRun.of(this.bidi.text, run.span).flatMap((script) =>
+                this.bidi.runs(script.span).flatMap(({ span, level, direction }) => this.place({ run, level, script: new ScriptRun({ ...script, span }), lettered: LETTER.test(span.slice(this.bidi.text)), shaped: run.font.shape(this.bidi.text, { span, script: script.code, direction }) })),
+            ),
+        );
     readonly #order = this.bidi.visual(Span.of(this.bidi.text));
     readonly #position = new Map(this.#order.map((logical, index) => [logical, index] as const));
     readonly #extents = Array.sortWith(
@@ -61,16 +53,18 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
         Struct.get('low'),
         Order.Number,
     );
+    readonly #starts = this.#extents.map(Struct.get('low'));
+    readonly #ends = Array.tailNonEmpty(Array.scan(this.#extents, -Infinity, (end, { high }) => Math.max(end, high)));
     readonly #candidates = Map.groupBy(
         Array.window(this.#units, 2).filter(([preceding, following]) => !following.cut && Option.isSome(choose(preceding, following, this.bidi.text.slice(preceding.span.end, following.span.start)))),
-        ([, { span }]) => this.runs.find((run) => run.span.contains(span.start - 1)),
+        ([, { span }]) => Option.getOrUndefined(this.#runs.at(span.start - 1)),
     );
 
     place(item: Item): readonly Unit[] {
         const { text } = this.bidi;
         const scriptSpan = item.script.span;
         const starts = new Set(item.shaped.clusters().map(({ span }) => span.start));
-        const rule = LETTER.test(scriptSpan.slice(text)) ? RULES[item.script.spacing] : undefined;
+        const rule = item.lettered ? RULES[item.script.spacing] : undefined;
         const pieces = this.#chunks.overlapping(scriptSpan).flatMap(({ span: word }) => {
             const numbers = this.segmentation.wordsIn(word).flatMap(({ kind, span }) => (kind === 'number' ? [span] : []));
             const letters = (rule?.units(text, word) ?? []).filter(({ start }) => !numbers.some((number) => number.contains(start)));
@@ -90,8 +84,8 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
     facing(point: Span): Option.Option<Facing> {
         const direction = this.bidi.directionAt(point.start - 1);
         const gap = (this.#position.get(point.start - 1) ?? 0) + TextDirection.toVisual(direction, 0, -1)[0];
-        const left = this.#extents.findLast(({ low }) => low <= gap);
-        const right = this.#extents.find(({ high }) => high > gap);
+        const left = this.#extents[bisectRight(this.#starts, gap) - 1];
+        const right = this.#extents[bisectRight(this.#ends, gap)];
         const facing = (before: NonNullable<typeof left>, after: NonNullable<typeof right>) => {
             const [preceding, following] = TextDirection.toVisual(direction, before.unit, after.unit);
             const between = Array.sort(this.#order.slice(before.high + 1, after.low), Order.Number)
@@ -109,13 +103,15 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
             (kerned) => ({ span: run.span, rows: kerned.flatMap(({ row }) => Option.toArray(row)), unplacedCount: candidates.length - faced.length + kerned.filter(Struct.get('isUnplaced')).length, calibrated: kerned.flatMap(({ calibrated }) => Option.toArray(calibrated)) }),
         );
     }
-    calibration({ rule, owner: { run, script } }: Facing) {
-        const { face, synthesis, character } = run.font;
-        const settings = CharacterStyle.Kerning.guards.Optical(character.kerning) ? character.kerning : CharacterStyle.Kerning.cases.Optical.make({});
-        const { size, leading, kerning } = CharacterStyle.of();
-        const sized = character.opticalSizing === 'auto' && face.axes.some(({ tag }) => tag === StyleTag.OPTICAL_SIZE);
-        const subject = { rule, settings, face, synthesis, character: CharacterStyle.make({ ...character, tracking: 0, leading, kerning, ...(!sized && { size }) }), script: script.code };
-        return Effect.all({ isCached: Cache.has(this.calibrations, subject), calibrated: Cache.get(this.calibrations, subject) });
+    calibration({ rule, owner }: Facing) {
+        const subject = this.#subjects.getOrInsertComputed(owner, ({ run, script }) => {
+            const { face, synthesis, character } = run.font;
+            const settings = CharacterStyle.Kerning.guards.Optical(character.kerning) ? character.kerning : CharacterStyle.Kerning.cases.Optical.make({});
+            const { size, leading, kerning } = CharacterStyle.of();
+            const sized = character.opticalSizing === 'auto' && face.axes.some(({ tag }) => tag === StyleTag.OPTICAL_SIZE);
+            return { rule, subject: { ...settings, face, synthesis, character: CharacterStyle.make({ ...character, tracking: 0, leading, kerning, ...(!sized && { size }) }), script: script.code } };
+        });
+        return Effect.flatMap(Cache.getOption(this.calibrations, subject), (cached) => Option.match(cached, { onSome: (calibrated) => Effect.succeed({ calibrated, isCached: true }), onNone: () => Effect.map(Cache.get(this.calibrations, subject), (calibrated) => ({ calibrated, isCached: false })) }));
     }
     kern(facing: Facing, size: number) {
         const { preceding, following, point, direction, owner } = facing;
@@ -165,15 +161,17 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
 
 const isOptical = ({ font }: Run) => CharacterStyle.Kerning.guards.Optical(font.character.kerning);
 const choose = (preceding: Unit, following: Unit, separator: string): Option.Option<Pick<Facing, 'rule' | 'owner'>> => {
-    const lettered = [preceding, following].flatMap(({ item }) => (LETTER.test(item.script.span.slice(item.shaped.text)) ? [item] : []));
-    const codes = lettered.map(({ script }) => script.code);
-    const paired = codes.length === 2 ? codes[0] === codes[1] : separator.length === 0;
+    const lettered = [preceding.item, following.item].filter(Struct.get('lettered'));
+    const paired = lettered.length === 2 ? preceding.item.script.code === following.item.script.code : separator.length === 0;
     return Array.findFirst(lettered, (owner) => Option.map(Option.fromUndefinedOr(RULES[owner.script.spacing]), (rule) => ({ rule, owner }))).pipe(Option.filter(({ rule }) => paired && rule.separators.test(separator)));
 };
 const opticalKerning = Effect.fn('opticalKerning')(function* (bidi: BidiLevels, segmentation: Segmentation, runs: readonly Run[]) {
-    const calibrations: Calibrations = yield* Cache.make({ capacity: Infinity, lookup: ({ rule, settings, ...subject }: Subject & { readonly rule: Rule; readonly settings: Optical }) => rule.calibrate({ ...subject, ...settings }) });
-    const sessions = runs.some(isOptical) ? [new Session({ bidi, segmentation, runs, calibrations })] : [];
-    return yield* Effect.forEach(Array.cartesian(sessions, runs), ([session, run]) => session.kernRun(run));
+    return yield* runs.some(isOptical)
+        ? Effect.flatMap(Cache.make({ capacity: Infinity, lookup: ({ rule, subject }: Calibration): Effect.Effect<Calibrated, TypesettingError> => rule.calibrate(subject) }), (calibrations) => {
+              const session = new Session({ bidi, segmentation, runs, calibrations });
+              return Effect.forEach(runs, (run) => session.kernRun(run));
+          })
+        : Effect.succeed([]);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

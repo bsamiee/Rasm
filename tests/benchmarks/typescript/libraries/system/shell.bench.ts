@@ -49,32 +49,30 @@ describe('@rasm/shell', () => {
                 });
                 return Effect.map(parse(`printf '%s\\n' ${written.map(Struct.get('word')).join(' ')}`, { dialect }), (script) => [written.length, { script, words: script.tree.nodes('CallExpr').flatMap(({ args }) => args.slice(2)), fields: written.flatMap(Struct.get('fields')) }] as const);
             });
-            yield* Effect.promise(async () => {
-                await Workload.measure(bench, scripts, (workload) => [
-                    workload(`shell.parse+script.invocations ${name} lines`, {
-                        work: ({ source }) => run(Effect.flatMap(parse(source, { dialect }), Struct.get('invocations'))),
-                        verify: (invocations, { argv }) => {
-                            assert.deepStrictEqual(Array.getSomes(invocations.map(Struct.get('argv'))), argv);
-                            const copies = invocations.filter((call) => call.runs('cp'));
-                            assert.deepStrictEqual(
-                                copies.map((call) => [call.hasFlag('-R'), call.arguments.operands.length]),
-                                Array.replicate([true, 2], argv.filter(([program]) => program === 'cp').length),
-                            );
-                        },
-                        digest: Array.map(({ argv }) => Option.getOrNull(argv)),
-                    }),
-                ]);
-                await Workload.measure(bench, words, (workload) => [
-                    workload(`script.expand ${name} words`, {
-                        work: (input) => input.words.map((word) => input.script.expand(word)),
-                        verify: (expansions, { fields }) =>
-                            assert.deepStrictEqual(
-                                expansions.flatMap((expansion) => expansion.fields.map(({ text }) => Option.getOrNull(text))),
-                                fields,
-                            ),
-                    }),
-                ]);
-            });
+            yield* Workload.effect(bench, scripts, (workload) => [
+                workload(`shell.parse+script.invocations ${name} lines`, {
+                    work: ({ source }) => run(Effect.flatMap(parse(source, { dialect }), Struct.get('invocations'))),
+                    verify: (invocations, { argv }) => {
+                        assert.deepStrictEqual(Array.getSomes(invocations.map(Struct.get('argv'))), argv);
+                        const copies = invocations.filter((call) => call.runs('cp'));
+                        assert.deepStrictEqual(
+                            copies.map((call) => [call.hasFlag('-R'), call.arguments.operands.length]),
+                            Array.replicate([true, 2], argv.filter(([program]) => program === 'cp').length),
+                        );
+                    },
+                    digest: Array.map(({ argv }) => Option.getOrNull(argv)),
+                }),
+            ]);
+            yield* Workload.effect(bench, words, (workload) => [
+                workload(`script.expand ${name} words`, {
+                    work: (input) => input.words.map((word) => input.script.expand(word)),
+                    verify: (expansions, { fields }) =>
+                        assert.deepStrictEqual(
+                            expansions.flatMap((expansion) => expansion.fields.map(({ text }) => Option.getOrNull(text))),
+                            fields,
+                        ),
+                }),
+            ]);
         }).pipe(Effect.provide(layer), Effect.scoped, Effect.runPromise),
     );
 });

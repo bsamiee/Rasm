@@ -43,15 +43,14 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
     }
     applyPath(path: Path, tolerance: typeof Path.Tolerance.Type): Option.Option<Path> {
         return pipe(
-            Array.zipWith(path.contours, path.toBeziers(), ({ start, segments, closed }, curves) =>
-                Option.liftPredicate(
-                    curves,
-                    Array.every((curve) => isClearOfHorizon(curve.map((control) => [lift(this, { ...Point.fromTuple(control), w: 1 }).w, 0]))),
-                ).pipe(
-                    Option.flatMap((visible) => Option.all({ start: this.apply(start), pieces: Option.all(visible.slice(0, segments.length).map((curve) => split(this, curve, tolerance))) })),
-                    Option.map((image) => ({ start: image.start, segments: Path.fromBeziers([image.pieces.flat()]).contours.flatMap(Struct.get('segments')), closed })),
-                ),
-            ),
+            Array.zipWith(path.contours, path.toBeziers(), ({ start, segments, closed }, curves) => {
+                const visible = curves.every((curve) => isClearOfHorizon(curve.map((control) => [lift(this, { ...Point.fromTuple(control), w: 1 }).w, 0])));
+                const pieces = curves
+                    .values()
+                    .take(segments.length)
+                    .map((curve) => split(this, curve, tolerance));
+                return visible ? Option.zipWith(this.apply(start), Option.all(pieces), (origin, images) => ({ start: origin, segments: Path.fromBeziers([images.flat()]).contours.flatMap(Struct.get('segments')), closed })) : Option.none();
+            }),
             Option.all,
             Option.map((contours) => Path.make({ contours })),
         );
@@ -87,7 +86,7 @@ const isClearOfHorizon = (weights: number[][]): boolean => {
 
 const split = (homography: Homography, piece: number[][], tolerance: number): Option.Option<number[][][]> =>
     pipe(
-        Option.liftPredicate(piece, Array.isReadonlyArrayNonEmpty<number[]>),
+        Option.liftPredicate(piece, Array.isArrayNonEmpty<number[]>),
         Option.map((controls) => Array.map(controls, (control) => lift(homography, { ...Point.fromTuple(control), w: 1 }))),
         Option.filter((images) => hasOneSign(images.map(Struct.get('w')))),
         Option.flatMap((images) => Option.map(Option.all(Array.map(images, project)), (points) => ({ weights: Array.map(images, ({ w }) => Math.abs(w)), points }))),
@@ -100,12 +99,7 @@ const split = (homography: Homography, piece: number[][], tolerance: number): Op
             return Predicate.isTupleOf(points, 2) || (Array.max(standard, Number.Order) / Array.min(standard, Number.Order) - 1) * diameter <= Math.max(tolerance, Path.Tolerance.binary32(maxAbsCoordinate(points.map(Point.toTuple))));
         }),
         Option.map(({ points }) => [points.map(Point.toTuple)]),
-        Option.orElse(() =>
-            pipe(
-                Option.liftPredicate(piece, Predicate.not(isReallyPoint)),
-                Option.flatMap((controls) => Option.zipWith(split(homography, fromTo(controls, 0, 0.5), tolerance), split(homography, fromTo(controls, 0.5, 1), tolerance), (left, right) => [...left, ...right])),
-            ),
-        ),
+        Option.orElse(() => (isReallyPoint(piece) ? Option.none() : Option.flatMap(split(homography, fromTo(piece, 0, 0.5), tolerance), (left) => Option.map(split(homography, fromTo(piece, 0.5, 1), tolerance), (right) => [...left, ...right])))),
     );
 
 const square = (quad: Quad): Option.Option<Homography> =>

@@ -3,7 +3,7 @@ import process, { type ProcessEventMap } from 'node:process';
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { ATTR_SERVICE_INSTANCE_ID } from '@opentelemetry/semantic-conventions';
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, Cause, Config, Context, type Duration, Effect, Exit, FiberDiagnostics, Formatter, Function, Layer, Logger, LogLevel, Match, Option, Predicate, References, Runtime, Schema, SchemaTransformation, Struct, Supervisor, flow } from 'effect';
+import { Array, Cause, Config, Context, type Duration, Effect, Exit, FiberDiagnostics, Formatter, Function, Layer, Logger, LogLevel, Match, Option, Predicate, Record, References, Runtime, Schema, SchemaTransformation, Struct, Supervisor, flow } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Headers, type HttpClient, HttpTraceContext } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
@@ -38,22 +38,11 @@ const logDirectory = (serviceName: string) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const parentContext = Config.all({ traceparent: Config.option(Config.String('TRACEPARENT')), baggage: Config.option(Config.String('BAGGAGE')) }).pipe(
-    Effect.map(({ traceparent, baggage }) =>
-        Layer.mergeAll(
-            Layer.empty,
-            ...traceparent.pipe(
-                Option.flatMap((header) => HttpTraceContext.fromHeaders(Headers.fromInput({ traceparent: header }))),
-                Option.map(Layer.parentSpan),
-                Option.toArray,
-            ),
-            ...baggage.pipe(
-                Option.map(HttpTraceContext.baggageFromHeader),
-                Option.filter(({ size }) => size > 0),
-                Option.map(Layer.succeed(HttpTraceContext.CurrentBaggage)),
-                Option.toArray,
-            ),
-        ),
-    ),
+    Effect.map(({ traceparent, baggage }) => {
+        const parent = HttpTraceContext.fromHeaders(Headers.fromInput(Record.getSomes({ traceparent })));
+        const entries = Option.map(baggage, HttpTraceContext.baggageFromHeader);
+        return Layer.merge(Option.match(parent, { onNone: () => Layer.empty, onSome: (value) => Layer.parentSpan(value) }), Option.isSome(entries) && entries.value.size > 0 ? Layer.succeed(HttpTraceContext.CurrentBaggage, entries.value) : Layer.empty);
+    }),
     Effect.orDie,
     Layer.unwrap,
 );
@@ -117,18 +106,11 @@ const reportEnd = Effect.fnUntraced(function* (path: Option.Option<string>, inva
                 Object.assign(process.report, previousReport);
             }),
     );
-    yield* Effect.addFinalizer((exit) =>
-        exit.pipe(
-            Exit.getCause,
-            Option.filter(Predicate.not(Cause.hasInterruptsOnly)),
-            Option.flatMap((cause) => {
-                const error = Cause.squash(cause);
-                return Predicate.isObject(error) && Runtime.getErrorReported(error) ? Option.some(cause.pipe(Effect.logError, Effect.andThen(Effect.sync(() => Reflect.set(error, Runtime.errorReported, false))))) : Option.none();
-            }),
-            Effect.transposeOption,
-        ),
-    );
-    yield* Effect.addFinalizer((exit) => (exit.pipe(Exit.getCause, Option.exists(Cause.hasInterruptsOnly)) ? Effect.logInfo('process interrupted') : Effect.void));
+    const reportFailure = (cause: Cause.Cause<unknown>) => {
+        const error = Cause.squash(cause);
+        return Predicate.isObject(error) && Runtime.getErrorReported(error) ? Effect.tap(Effect.logError(cause), () => Effect.sync(() => Reflect.set(error, Runtime.errorReported, false))) : Effect.void;
+    };
+    yield* Effect.addFinalizer(Exit.match({ onSuccess: () => Effect.void, onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.logInfo('process interrupted') : reportFailure(cause)) }));
     yield* LogRecord.warnInvalidSettings(invalidSettings);
 });
 
@@ -170,10 +152,10 @@ const NodeTelemetry = {
     environment: ({ file, loggers, ...options }: NodeOptions): Config.Config<NodeOptions> =>
         Config.all({
             shared: Telemetry.environment(options),
-            target: LogRecord.setting('target', (name) => Config.schema(LogTarget, name)),
-            size: LogRecord.setting('size', (name) => Config.schema(RotatingFile.Size, name)),
-            age: LogRecord.setting('age', (name) => Config.schema(RotatingFile.Age, name)),
-            backups: LogRecord.setting('backups', (name) => Config.schema(RotatingFile.Backups, name)),
+            target: LogRecord.setting('target', Config.schema(LogTarget)),
+            size: LogRecord.setting('size', Config.schema(RotatingFile.Size)),
+            age: LogRecord.setting('age', Config.schema(RotatingFile.Age)),
+            backups: LogRecord.setting('backups', Config.schema(RotatingFile.Backups)),
         }).pipe(
             Config.map(({ shared, target, size, age, backups }) => {
                 const rotatedFile = { ...file, size: size.value ?? file?.size, age: age.value ?? file?.age, backups: backups.value ?? file?.backups };

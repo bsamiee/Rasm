@@ -76,6 +76,7 @@ const uploadObject = Effect.fnUntraced(function* <E = never, R = never>({
         const listedParts = yield* (uploadId === undefined ? Stream.empty : Stream.paginate(undefined, listParts)).pipe(
             Stream.filter((part) => part.PartNumber <= partCount && part.Size === slice(part.PartNumber).size),
             Stream.runCollect,
+            Effect.map((parts) => new Map(parts.map((part) => [part.PartNumber, part]))),
         );
 
         // --- [MISSING_PARTS]
@@ -91,12 +92,11 @@ const uploadObject = Effect.fnUntraced(function* <E = never, R = never>({
                 Effect.flatMap((body) => send(CompleteMultipartUpload.make(upload), HttpBody.text(body, 'application/xml'))),
                 Effect.flatMap(decodeResponse('CompleteMultipartUploadResult', () => Effect.void)),
             );
-        const listedNumbers = new Set(listedParts.map(Struct.get('PartNumber')));
         return Stream.range(1, partCount).pipe(
-            Stream.filter((partNumber) => !listedNumbers.has(partNumber)),
+            Stream.filter((partNumber) => !listedParts.has(partNumber)),
             Stream.mapEffect(sendPart, { concurrency, unordered: true }),
             Stream.scan(
-                () => ({ parts: Chunk.fromIterable(listedParts), uploaded: Number.sumAll(listedParts.map(Struct.get('Size'))) }),
+                () => ({ parts: Chunk.fromIterable(listedParts.values()), uploaded: Number.sumAll(listedParts.values().map(Struct.get('Size'))) }),
                 ({ parts, uploaded }, part) => ({ parts: Chunk.append(parts, part), uploaded: uploaded + part.Size }),
             ),
             Stream.tap(({ parts }) => (Chunk.size(parts) === partCount ? complete(Chunk.toReadonlyArray(parts)) : Effect.void)),

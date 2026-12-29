@@ -1,36 +1,24 @@
-import { Effect, flow, Match, Option, Record, Result, Schema, SchemaIssue, SchemaTransformation, String, Struct } from 'effect';
+import { flow, Match, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { Base64 } from 'effect/encoding';
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Event = Schema.Record(Schema.String, Schema.Unknown).pipe(
-    Schema.check(Schema.makeFilter((record) => !Record.has(record, 'data') || !Record.has(record, 'data_base64'), { expected: 'object holding data or data_base64, not both' })),
-    Schema.decodeTo(
-        Schema.toType(CloudEvent),
-        SchemaTransformation.transformEffect({
-            decode: (record) =>
-                Result.transposeMapOption(Option.fromNullishOr(record['data_base64']), decodeBase64).pipe(
-                    Result.flatMap((bytes) =>
-                        CloudEvent.fromAttributes(
-                            Struct.omit(record, ['data', 'data_base64']),
-                            Option.orElse(bytes, () => Record.get(record, 'data')),
-                        ),
-                    ),
-                    Result.mapError(Struct.get('issue')),
-                    Effect.fromResult,
-                ),
-            encode: (event, options) =>
-                Result.mapBoth(event.payload(), {
-                    onSuccess: (payload) => ({
-                        ...Record.map(event.attributes(), CloudEvent.canonicalValue),
-                        ...payload.pipe(Option.map(Match.valueTags({ Binary: ({ bytes }) => ({ data_base64: Base64.encode(bytes) }), Json: ({ value }) => ({ data: value }), Text: ({ text }) => ({ data: text }) })), Option.getOrUndefined),
-                    }),
-                    onFailure: ({ message }) => new SchemaIssue.InvalidValue({ message }, event, options),
-                }).pipe(Effect.fromResult),
-        }),
-    ),
+const Event = EventFormat.record(
+    Schema.Record(Schema.String, Schema.Unknown).check(Schema.makeFilter((record) => !Record.has(record, 'data') || !Record.has(record, 'data_base64'), { expected: 'object holding data or data_base64, not both' })),
+    (record) =>
+        Result.flatMap(Result.transposeMapOption(Option.fromNullishOr(record['data_base64']), decodeBase64), (bytes) =>
+            CloudEvent.fromAttributes(
+                Struct.omit(record, ['data', 'data_base64']),
+                Option.orElse(bytes, () => Record.get(record, 'data')),
+            ),
+        ),
+    (event) =>
+        Result.map(event.payload(), (payload) => ({
+            ...Record.map(event.attributes(), CloudEvent.canonicalValue),
+            ...payload.pipe(Option.map(Match.valueTags({ Binary: ({ bytes }) => ({ data_base64: Base64.encode(bytes) }), Json: ({ value }) => ({ data: value }), Text: ({ text }) => ({ data: text }) })), Option.getOrUndefined),
+        })),
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

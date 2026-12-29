@@ -18,7 +18,6 @@ const STATES = new Map([
 const conditions = [
     defineRule('no-unmatched-scroll-state', {
         messages: { rejected: 'No element declares "container-type: scroll-state", so this scroll-state() query never matches' },
-        options: {},
         check: ({ sheet, sheets, report }) => {
             const queries = new Set(sheet.calls('scroll-state').map(({ value }) => value));
             const unnamedQueries = [...queries].filter(({ node, parts: [first] }) => Nodes.isAt('container')(node) && (Value.ident(first) === undefined || Value.isIdent('and', 'not', 'or')(first)));
@@ -30,7 +29,6 @@ const conditions = [
     defineRule('prefer-state-pseudo-class', {
         fixable: true,
         messages: { rejected: (attribute: string, pseudo: string) => `Use "${pseudo}" for the equivalent "[${attribute}]" state` },
-        options: {},
         check: ({ sheet, report }) => {
             const prefixes = sheet
                 .at('namespace')

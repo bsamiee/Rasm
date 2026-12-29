@@ -33,6 +33,9 @@ const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Dur
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
 const Access = Schema.Struct({ allowedEmails: Schema.NonEmptyArray(Schema.NonEmptyString) });
 
+type Options<E = App['env'], A = App['access'], S = Record.ReadonlyRecord<string, string>> = Pick<App, 'name'> &
+    Partial<Pick<App, 'domains' | 'responses' | 'limits'>> & { readonly env?: E; readonly access?: A; readonly schedules?: S; readonly cache?: Partial<App['cache']>; readonly gracefulShutdownTimeout?: Duration.Input };
+
 class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, const A extends typeof Access.Type | undefined = typeof Access.Type | undefined, const S extends Record.ReadonlyRecord<string, Cron.Cron> = Record.ReadonlyRecord<string, Cron.Cron>> extends Data.Class<{
     readonly name: string;
     readonly env: E;
@@ -78,20 +81,8 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
         super(props);
     }
 
-    static make<const B extends Record.ReadonlyRecord<string, Binding> = Readonly<Record<never, Binding>>, const C extends typeof Access.Type | undefined = undefined, const T extends Record.ReadonlyRecord<string, string> = Readonly<Record<never, string>>>(
-        props: Pick<App, 'name'> & Partial<Pick<App, 'domains' | 'responses' | 'limits'>> & { readonly env?: B; readonly access?: C; readonly schedules?: T; readonly cache?: Partial<App['cache']>; readonly gracefulShutdownTimeout?: Duration.Input },
-    ): App<B, C, { readonly [K in keyof T]: Cron.Cron }>;
-    static make({
-        name,
-        env = {},
-        access,
-        schedules = {},
-        domains = [],
-        cache,
-        responses = ResponsePolicy.make({}),
-        limits,
-        gracefulShutdownTimeout = Duration.seconds(20),
-    }: Pick<App, 'name'> & Partial<Pick<App, 'env' | 'access' | 'domains' | 'responses' | 'limits'>> & { readonly schedules?: Record.ReadonlyRecord<string, string>; readonly cache?: Partial<App['cache']>; readonly gracefulShutdownTimeout?: Duration.Input }): App {
+    static make<const B extends App['env'] = Readonly<Record<never, Binding>>, const C extends App['access'] = undefined, const T extends Record.ReadonlyRecord<string, string> = Readonly<Record<never, string>>>(props: Options<B, C, T>): App<B, C, { readonly [K in keyof T]: Cron.Cron }>;
+    static make({ name, env = {}, access, schedules = {}, domains = [], cache, responses = ResponsePolicy.make({}), limits, gracefulShutdownTimeout = Duration.seconds(20) }: Options): App {
         return Result.gen(function* () {
             const app = new App({
                 name,

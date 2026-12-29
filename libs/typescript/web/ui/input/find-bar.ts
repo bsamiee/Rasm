@@ -105,7 +105,7 @@ const createRange = (textNodes: ReturnType<typeof readText>['textNodes'], { star
     return Option.map(Option.all([locate(start), locate(Number.max(start, end - 1))]), ([startPoint, [endNode, endOffset]]) => {
         const range = new Range();
         range.setStart(...startPoint);
-        range.setEnd(endNode, endOffset + Number.min(1, end - start));
+        range.setEnd(endNode, Number.min(endNode.textContent?.length ?? 0, endOffset + Number.min(1, end - start)));
         return range;
     });
 };
@@ -119,63 +119,62 @@ const scrollToRange = (range: Range): void =>
         container.scrollBy({ top: measureOverflow(top, bottom, frame.top, frame.bottom), left: measureOverflow(left, right, frame.left, frame.right) });
     });
 
-const updateHighlight = (name: string, previousRanges: readonly Range[], ranges: readonly Range[]) => {
+const highlightRanges = (name: string) => {
     const register = () => {
-        const rangesForName = new Highlight();
-        CSS.highlights.set(name, rangesForName);
-        return rangesForName;
+        const created = new Highlight();
+        CSS.highlights.set(name, created);
+        return created;
     };
     const highlight = CSS.highlights.get(name) ?? register();
-    previousRanges.forEach((range) => {
-        highlight.delete(range);
-    });
-    ranges.forEach((range) => {
-        highlight.add(range);
-    });
+    const drawn = MutableRef.make<readonly Range[]>([]);
+    return (ranges: readonly Range[]) => {
+        const previous = MutableRef.getAndSet(drawn, ranges);
+        previous.forEach((range) => {
+            highlight.delete(range);
+        });
+        ranges.forEach((range) => {
+            highlight.add(range);
+        });
+        return previous;
+    };
 };
 
-const MatchHighlight = Mount.makeStream('FindBar.Highlight', { args: { query: FindQuery, selection: Schema.optional(Schema.Array(FindQuery.Span)) } }, (node: HTMLElement, initialArgs, changes) =>
+const MatchHighlight = Mount.makeStream('FindBar.Highlight', { args: { query: FindQuery, selection: Schema.optional(Schema.Array(FindQuery.Span)) } }, (node: HTMLElement, _, changes) =>
     Stream.unwrap(
         Effect.gen(function* () {
-            const args = MutableRef.make(initialArgs);
-            const empty = { matches: Array.empty<Range>(), active: Array.empty<Range>() };
-            const highlightedRanges = MutableRef.make(empty);
-            const highlight = (ranges: typeof empty) => {
-                const previousRanges = MutableRef.getAndSet(highlightedRanges, ranges);
-                updateHighlight('find', previousRanges.matches, ranges.matches);
-                updateHighlight('find-active', previousRanges.active, ranges.active);
-                return previousRanges;
-            };
-            const refresh = Effect.sync(() => {
-                const { query, selection } = MutableRef.get(args);
-                const { text, textNodes } = readText(node);
-                const { spans, activeIndex } = Result.getOrElse(query.search(text, selection), () => new FindQuery.Result({ matches: [], ranges: [], activeIndex: null }));
-                const ranges = spans.map((span) => createRange(textNodes, span));
-                const active = activeIndex === null ? [] : Array.fromNullishOr(ranges[activeIndex]).flatMap(Option.toArray);
-                const previousRanges = highlight({ matches: ranges.flatMap(Option.toArray), active });
-                active.filter((range) => !previousRanges.active.some((previousRange) => previousRange.compareBoundaryPoints(Range.START_TO_START, range) === 0)).forEach(scrollToRange);
-                return { text };
-            });
-            yield* Effect.addFinalizer(() => Effect.sync(() => highlight(empty)));
-            const mutations = Stream.callback<void>((queue) =>
-                Effect.acquireRelease(
-                    Effect.sync(() => {
-                        const observer = new MutationObserver(() => {
+            const mark = highlightRanges('find');
+            const select = highlightRanges('find-active');
+            yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                    mark([]);
+                    select([]);
+                }),
+            );
+            const mutations = Stream.callback<void>(
+                (queue) =>
+                    Effect.acquireRelease(
+                        Effect.sync(() => {
+                            const observer = new MutationObserver(() => {
+                                Queue.offerUnsafe(queue, undefined);
+                            });
+                            observer.observe(node, { subtree: true, childList: true, characterData: true });
                             Queue.offerUnsafe(queue, undefined);
-                        });
-                        observer.observe(node, { subtree: true, childList: true, characterData: true });
-                        return observer;
-                    }),
-                    (observer) => Effect.sync(() => observer.disconnect()),
-                ),
+                            return observer;
+                        }),
+                        (observer) => Effect.sync(() => observer.disconnect()),
+                    ),
+                { bufferSize: 1, strategy: 'sliding' },
             );
-            const argChanges = Stream.map(changes, (next) => {
-                MutableRef.set(args, next);
-            });
-            return Stream.merge(argChanges, mutations).pipe(
-                Stream.mapEffect(() => refresh),
-                Stream.changes,
-            );
+            return Stream.zipLatestWith(changes, mutations, ({ query, selection }) => {
+                const { text, textNodes } = readText(node);
+                const { spans, activeIndex } = Result.getOrElse(query.search(text, selection), () => ({ spans: [], activeIndex: null }));
+                const ranges = spans.map((span) => createRange(textNodes, span));
+                const active = activeIndex === null ? [] : Option.toArray(ranges[activeIndex] ?? Option.none());
+                mark(Array.getSomes(ranges));
+                const [previous] = select(active);
+                active.filter((range) => previous?.compareBoundaryPoints(Range.START_TO_START, range) !== 0).forEach(scrollToRange);
+                return { text };
+            }).pipe(Stream.changes);
         }),
     ),
 );

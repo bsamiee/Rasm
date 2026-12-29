@@ -11,9 +11,7 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const descendingFirst: ReadonlySet<string> = new Set(['Flag', 'Instant', 'Number']);
-
-const unprintable: ReadonlySet<string> = new Set(['File', 'List', 'Opaque', 'Record', 'Union']);
+const descendingFirst: Record.ReadonlyRecord<string, boolean> = { Flag: true, Instant: true, Number: true, Choice: false, Choices: false, Text: false };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -80,52 +78,21 @@ const ColumnResize = Mount.makeStream('ColumnResize', { args: Width }, (node: HT
     const measure = () => node.closest('th')?.getBoundingClientRect().width ?? 0;
     const widths = MutableRef.make(initial);
     const limit = (width: number) => Math.round(Number.clamp(width, MutableRef.get(widths)));
-    const preview = (offset: number | undefined) => {
-        node.style.setProperty('--column-resize-offset', offset === undefined ? null : `${offset}px`);
-    };
     const drags = Move.stream(node, { axis: 'inline', threshold: 0 }).pipe(
-        Stream.filterMap((event) =>
-            Move.Event.matchOrElse(
-                event,
-                {
-                    Moved: ({ offset }) => {
-                        const width = measure();
-                        preview(limit(width + offset.inline) - width);
-                        return Result.failVoid;
-                    },
-                    Ended: ({ offset }) => {
-                        preview(undefined);
-                        return offset.inline === 0 ? Result.failVoid : Result.succeed(limit(measure() + offset.inline));
-                    },
-                    Cancelled: () => {
-                        preview(undefined);
-                        return Result.failVoid;
-                    },
-                },
-                () => Result.failVoid,
-            ),
-        ),
+        Stream.filterMap((event) => {
+            const width = measure();
+            const preview = Move.Event.is('Moved')(event) ? limit(width + event.offset.inline) - width : undefined;
+            node.style.setProperty('--column-resize-offset', preview === undefined ? null : `${preview}px`);
+            return Move.Event.is('Ended')(event) && event.offset.inline !== 0 ? Result.succeed(limit(width + event.offset.inline)) : Result.failVoid;
+        }),
     );
-    const presses = track<null, null, number | null>(
-        {
-            initial: null,
-            listeners: [
-                [
-                    node,
-                    {
-                        keydown: (state, { key }) => {
-                            const { minimum, maximum, step } = MutableRef.get(widths);
-                            const delta = node.matches(':dir(rtl)') ? -step : step;
-                            const byKey: Record.ReadonlyRecord<string, () => number | null> = { ArrowLeft: () => limit(measure() - delta), ArrowRight: () => limit(measure() + delta), Home: () => minimum, End: () => maximum, Enter: () => null };
-                            return Option.getOrUndefined(Option.map(Record.get(byKey, key), (read) => ({ state, emit: [read()], consume: true })));
-                        },
-                        dblclick: (state) => ({ state, emit: [null] }),
-                    },
-                ],
-            ],
-        },
-        null,
-    );
+    const keydown = (state: null, { key }: KeyboardEvent) => {
+        const { minimum, maximum, step } = MutableRef.get(widths);
+        const delta = node.matches(':dir(rtl)') ? -step : step;
+        const byKey: Record.ReadonlyRecord<string, () => number | null> = { ArrowLeft: () => limit(measure() - delta), ArrowRight: () => limit(measure() + delta), Home: () => minimum, End: () => maximum, Enter: () => null };
+        return Option.getOrUndefined(Option.map(Record.get(byKey, key), (read) => ({ state, emit: [read()], consume: true })));
+    };
+    const presses = track<null, null, number | null>({ initial: null, listeners: [[node, { keydown, dblclick: (state) => ({ state, emit: [null] }) }]] }, null);
     return SynchronousStream.merge([drags, presses, Stream.fromEffectDrain(Stream.runForEach(changes, (next) => Effect.sync(() => MutableRef.set(widths, next))))]);
 });
 
@@ -137,7 +104,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
     draw: (h: Localized<Msg>, collection: Collection<Item, Msg, R>): View.Input<Msg, R> => {
         const { fields, lists, query, rows, title } = collection;
         const messages = texts(h.reads.locale);
-        const ids = Struct.keys(fields).filter((id) => !unprintable.has(fields[id]?.control._tag ?? ''));
+        const ids = Struct.keys(fields).filter((id) => Record.has(descendingFirst, fields[id]?.control._tag ?? ''));
         const columns = query.resolveColumns(ids);
         const {
             start = [],
@@ -147,23 +114,30 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
             columns.filter(({ isVisible }) => isVisible),
             ({ pin }) => pin ?? 'middle',
         );
-        const visible = [...start, ...middle, ...end];
         const pinnedWidth = Number.clamp(pinned, { minimum, maximum });
         const offsets = (line: typeof columns) => Array.mapAccum(line, 0, (offset, { id, width }) => [offset + (width ?? pinnedWidth), [id, offset] as const] as const)[1];
         const offsetById = new Map([...offsets(start), ...offsets(end.toReversed())]);
         const cellRenderers: Record.ReadonlyRecord<string, ((item: Item, text: View.Input<Msg>) => View.Input<Msg, R>) | undefined> = cells ?? {};
         const totalReaders: Record.ReadonlyRecord<string, ((items: readonly Item[]) => string) | undefined> = totals ?? {};
         const readLabel = (id: string) => fields[id]?.title ?? id;
-        const isNumeric = (id: string) => fields[id]?.control._tag === 'Number';
-        const columnAttributes = ({ id, pin }: CollectionQuery['columns'][number]) => ({ 'data-pinned': pin ?? undefined, 'data-numeric': isNumeric(id) ? '' : undefined });
-        const columnTracks = visible.map(({ id, pin, width }) => {
+        const visible = [...start, ...middle, ...end].map(({ id, pin, width }) => {
+            const kind = fields[id]?.control._tag;
             const size = width ?? (pin === null ? undefined : pinnedWidth);
-            const { trackMinimum, share } = fields[id]?.control._tag === 'Text' ? { trackMinimum: '10rem', share: 2 } : { trackMinimum: '7rem', share: 1 };
-            return size === undefined ? { minimum: trackMinimum, track: `minmax(${trackMinimum}, ${share}fr)` } : { minimum: `${size}px`, track: `${size}px` };
+            const minimumSize = kind === 'Text' ? '10rem' : '7rem';
+            const trackSize = size === undefined ? `minmax(${minimumSize}, ${kind === 'Text' ? 2 : 1}fr)` : `${size}px`;
+            return {
+                id,
+                pin,
+                width,
+                trackSize,
+                minimum: size === undefined ? minimumSize : trackSize,
+                descending: descendingFirst[kind ?? ''] ?? false,
+                attrs: { 'data-pinned': pin ?? undefined, 'data-numeric': kind === 'Number' ? '' : undefined },
+                style: pin === null ? {} : { '--column-offset': `${offsetById.get(id) ?? 0}px` },
+            };
         });
-        const columnStyle = ({ id, pin }: CollectionQuery['columns'][number]) => (pin === null ? {} : { '--column-offset': `${offsetById.get(id) ?? 0}px` });
-        const menuItem = (label: string, next: CollectionQuery) => collection.queryTrigger(Part(h.button, 'item', { variant: 'ghost' }).key(label).attr('type', 'button'), next).children(label);
-        const header = (column: CollectionQuery['columns'][number], index: number) => {
+        const menuItem = (label: string, next: () => CollectionQuery) => collection.queryTrigger(Part(h.button, 'item', { variant: 'ghost' }).key(label).attr('type', 'button'), next).children(label);
+        const header = (column: (typeof visible)[number], index: number) => {
             const { id, pin, width } = column;
             const label = readLabel(id);
             const sort = query.sort.find(({ field }) => field === id);
@@ -174,25 +148,25 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
             const later = visible[index + 1];
             return h.th
                 .key(id)
-                .attrs({ scope: 'col', role: 'columnheader', 'aria-label': label, 'aria-sort': sort === undefined ? undefined : direction, ...columnAttributes(column) })
-                .style(columnStyle(column))
+                .attrs({ scope: 'col', role: 'columnheader', 'aria-label': label, 'aria-sort': sort === undefined ? undefined : direction, ...column.attrs })
+                .style(column.style)
                 .children(
-                    collection.queryTrigger(h.button.key('sort').attrs({ type: 'button', class: 'part-CollectionTable-sort' }), query.toggleSort(id, { descending: descendingFirst.has(fields[id]?.control._tag ?? '') })).children(label),
+                    collection.queryTrigger(h.button.key('sort').attrs({ type: 'button', class: 'part-CollectionTable-sort' }), () => query.toggleSort(id, { descending: column.descending })).children(label),
                     h.button.key('menu').attrs({ type: 'button', class: 'part-CollectionTable-menuButton', 'aria-label': messages.options({ label }), popovertarget: menuId }),
                     h.div
                         .key('options')
                         .attrs({ id: menuId, popover: 'auto', class: 'part-popup part-CollectionTable-menu', role: 'group', 'aria-label': messages.options({ label }) })
                         .children(
-                            menuItem(messages.ascending, query.with({ sort: [{ field: id, descending: false }] })),
-                            menuItem(messages.descending, query.with({ sort: [{ field: id, descending: true }] })),
-                            others.length === 0 ? undefined : menuItem(messages.addSort, query.with({ sort: [...others, { field: id, descending: sort?.descending ?? false }] })),
-                            UndefinedOr.map(earlier, (neighbor) => menuItem(messages.moveEarlier, query.withColumn(ids, id, { before: neighbor.id }))),
-                            UndefinedOr.map(later, (neighbor) => menuItem(messages.moveLater, query.withColumn(ids, neighbor.id, { before: id }))),
-                            pin === 'start' ? undefined : menuItem(messages.pinStart, query.withColumn(ids, id, { pin: 'start' })),
-                            pin === 'end' ? undefined : menuItem(messages.pinEnd, query.withColumn(ids, id, { pin: 'end' })),
-                            pin === null ? undefined : menuItem(messages.unpin, query.withColumn(ids, id, { pin: null })),
-                            width === null ? undefined : menuItem(messages.resetWidth, query.withColumn(ids, id, { width: null })),
-                            visible.length === 1 ? undefined : menuItem(messages.hide, query.withColumn(ids, id, { isVisible: false })),
+                            menuItem(messages.ascending, () => query.with({ sort: [{ field: id, descending: false }] })),
+                            menuItem(messages.descending, () => query.with({ sort: [{ field: id, descending: true }] })),
+                            others.length === 0 ? undefined : menuItem(messages.addSort, () => query.with({ sort: [...others, { field: id, descending: sort?.descending ?? false }] })),
+                            UndefinedOr.map(earlier, (neighbor) => menuItem(messages.moveEarlier, () => query.withColumn(ids, id, { before: neighbor.id }))),
+                            UndefinedOr.map(later, (neighbor) => menuItem(messages.moveLater, () => query.withColumn(ids, neighbor.id, { before: id }))),
+                            pin === 'start' ? undefined : menuItem(messages.pinStart, () => query.withColumn(ids, id, { pin: 'start' })),
+                            pin === 'end' ? undefined : menuItem(messages.pinEnd, () => query.withColumn(ids, id, { pin: 'end' })),
+                            pin === null ? undefined : menuItem(messages.unpin, () => query.withColumn(ids, id, { pin: null })),
+                            width === null ? undefined : menuItem(messages.resetWidth, () => query.withColumn(ids, id, { width: null })),
+                            visible.length === 1 ? undefined : menuItem(messages.hide, () => query.withColumn(ids, id, { isVisible: false })),
                         ),
                     collection
                         .queryMount(
@@ -218,8 +192,8 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                         const element = column.id === title ? h.th.attr('scope', 'row') : h.td;
                         return element
                             .key(column.id)
-                            .attrs({ role: column.id === title ? 'rowheader' : 'gridcell', ...columnAttributes(column) })
-                            .style(columnStyle(column))
+                            .attrs({ role: column.id === title ? 'rowheader' : 'gridcell', ...column.attrs })
+                            .style(column.style)
                             .children(index === 0 ? h.div.class('part-CollectionTable-lead').children(collection.controls(id), h.div.class('part-Collection-item').children(content)) : content);
                     }),
                 );
@@ -236,7 +210,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
             ...list.chunks.map((chunk) => collection.chunk(collection.list(h.tbody.key(chunk.id), list.id), chunk.rows).children(chunk.rows.map(row))),
         ];
         const columnsId = h.id('columns', collection.label);
-        const hasTotals = Record.keys(totalReaders).length > 0;
+        const totalItems = Record.isEmptyReadonlyRecord(totalReaders) ? undefined : rows.map(({ item }) => item);
         return h.div.class('part-CollectionTable-container').children(
             h.div
                 .key('columns')
@@ -250,32 +224,32 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                                     Part(h.button, 'item', { variant: 'ghost' })
                                         .key(id)
                                         .attrs({ type: 'button', role: 'checkbox', 'aria-checked': `${isVisible}`, disabled: isVisible && visible.length === 1 ? '' : undefined }),
-                                    query.withColumn(ids, id, { isVisible: !isVisible }),
+                                    () => query.withColumn(ids, id, { isVisible: !isVisible }),
                                 )
                                 .children(readLabel(id)),
                         ),
-                        query.columns.length === 0 ? undefined : menuItem(messages.reset, query.with({ columns: [] })),
+                        query.columns.length === 0 ? undefined : menuItem(messages.reset, () => query.with({ columns: [] })),
                     ),
                 ),
             Part(h.div, 'scroller')
                 .key('scroller')
                 .children(
-                    collection.root(Part(h.table.attr('role', 'grid'), 'table').style({ '--columns': columnTracks.map(Struct.get('track')).join(' '), '--columns-size': `calc(${columnTracks.map(Struct.get('minimum')).join(' + ')})` })).children(
+                    collection.root(Part(h.table.attr('role', 'grid'), 'table').style({ '--columns': visible.map(Struct.get('trackSize')).join(' '), '--columns-size': `calc(${visible.map(Struct.get('minimum')).join(' + ')})` })).children(
                         h.thead.attr('role', 'rowgroup').children(h.tr.attr('role', 'row').children(visible.map(header))),
                         lists.filter(({ count }) => count > 0).flatMap(group),
-                        hasTotals
-                            ? h.tfoot.attr('role', 'rowgroup').children(
+                        totalItems === undefined
+                            ? undefined
+                            : h.tfoot.attr('role', 'rowgroup').children(
                                   h.tr.attr('role', 'row').children(
                                       visible.map((column, index) =>
                                           h.td
                                               .key(column.id)
-                                              .attrs({ role: 'gridcell', ...columnAttributes(column) })
-                                              .style(columnStyle(column))
-                                              .children(UndefinedOr.match(totalReaders[column.id], { onUndefined: () => (index === 0 ? messages.total : undefined), onDefined: (read) => read(rows.map(({ item }) => item)) })),
+                                              .attrs({ role: 'gridcell', ...column.attrs })
+                                              .style(column.style)
+                                              .children(UndefinedOr.match(totalReaders[column.id], { onUndefined: () => (index === 0 ? messages.total : undefined), onDefined: (read) => read(totalItems) })),
                                       ),
                                   ),
-                              )
-                            : undefined,
+                              ),
                     ),
                 ),
         );

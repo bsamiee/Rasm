@@ -2,12 +2,13 @@ import { constants } from 'node:fs';
 import process from 'node:process';
 import { systemError } from '@rasm/errors/system-error';
 import { ProcessTable } from '@rasm/process/table';
-import { Array, Duration, Effect, Exit, flow, Layer, Option, type PlatformError, String, Struct } from 'effect';
+import { Array, Duration, Effect, Exit, Layer, Option, type PlatformError, String, Struct } from 'effect';
 import { Processes } from '#/processes';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const unlessGone = <A, R>(read: Effect.Effect<A, PlatformError.PlatformError, R>) => Effect.asSome(read).pipe(Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
+const collect = <A>(processes: readonly (typeof Processes.Instance.Type)[], read: (process: typeof Processes.Instance.Type) => Effect.Effect<readonly A[], PlatformError.PlatformError>) =>
+    Effect.forEach(processes, (running) => read(running).pipe(Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeed([]), PermissionDenied: () => Effect.succeed([]) }))).pipe(Effect.map(Array.flatten));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -17,8 +18,7 @@ const table = ProcessTable.driver(
         return {
             instance: (pid) =>
                 kernel.instance(pid).pipe(
-                    Effect.map(Struct.get('instance')),
-                    Effect.asSome,
+                    Effect.map(({ instance, stat }) => (stat === 'SZOMB' ? Option.none<string>() : Option.some(instance))),
                     Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
                 ),
             processes: Effect.flatMap(
@@ -36,18 +36,11 @@ const table = ProcessTable.driver(
                     })),
                 ),
             ),
-            cpuTime: flow(
-                Effect.forEach((running) => unlessGone(kernel.resourceUsage(running))),
-                Effect.map((usages) => Duration.ReducerSum.combineAll(Array.getSomes(usages).flatMap(({ ri_user_time, ri_system_time }) => [ri_user_time, ri_system_time]))),
-            ),
+            cpuTime: (processes) => collect(processes, (running) => Effect.map(kernel.resourceUsage(running), ({ ri_user_time, ri_system_time }) => [ri_user_time, ri_system_time])).pipe(Effect.map(Duration.ReducerSum.combineAll)),
             filesOpenForWrite: (processes, paths) =>
-                Effect.forEach(processes, (running) =>
-                    Effect.map(unlessGone(kernel.openFiles(running)), (opened) =>
-                        Option.getOrElse(opened, () => [])
-                            .filter(({ writable, links, mode }) => writable && links > 0 && (mode & constants.S_IFMT) === constants.S_IFREG)
-                            .flatMap(({ path }) => Option.toArray(Option.filter(path, (file) => paths?.has(file) ?? true)).map((file) => ({ pid: running.pid, path: file }))),
-                    ),
-                ).pipe(Effect.map(Array.flatten)),
+                collect(processes, (running) =>
+                    Effect.map(kernel.openFiles(running), (files) => files.flatMap(({ writable, links, mode, path }) => (writable && links > 0 && (mode & constants.S_IFMT) === constants.S_IFREG && Option.isSome(path) && (paths?.has(path.value) ?? true) ? [{ pid: running.pid, path: path.value }] : []))),
+                ),
             signal: (processes, signal) =>
                 Effect.forEach(processes, (running) =>
                     kernel.verify(running).pipe(

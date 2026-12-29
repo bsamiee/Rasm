@@ -28,7 +28,7 @@ const EditorProps = Object.assign(
         disabled: Schema.optionalKey(Schema.Boolean),
         invalid: Schema.optionalKey(Schema.Boolean),
     }),
-    { Selection, Event: UiSchema.TaggedEnum({ Mounted: {}, Updated: { value: Schema.String }, SelectionChanged: { selection: Selection }, BreakpointsChanged: { breakpoints: Schema.Array(Schema.Natural) }, LinkOpened: { url: Schema.String }, Submitted: {}, FocusChanged: { focused: Schema.Boolean } }) },
+    { Event: UiSchema.TaggedEnum({ Mounted: {}, Updated: { value: Schema.String }, SelectionChanged: { selection: Selection }, BreakpointsChanged: { breakpoints: Schema.Array(Schema.Natural) }, LinkOpened: { url: Schema.String }, Submitted: {}, FocusChanged: { focused: Schema.Boolean } }) },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

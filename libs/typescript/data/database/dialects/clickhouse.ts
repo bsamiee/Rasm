@@ -279,15 +279,11 @@ const plan: SqlDialect['Service']['plan'] = Effect.fnUntraced(
         });
         const [rebuilt, altered] = Array.separate(changes);
         return yield* resolved.plan({
-            findings: [],
             replaced: rebuilt.map(Struct.get('replaced')),
             populated,
-            runConcurrent: Effect.void,
             drifted: (entry, field) => Option.isSome(entry.live.identity) && !Option.contains(field.recordedDigest, field.definition.digest) && !hasDomainDrift(field),
-            preamble: [],
             prerequisites: altered.flatMap(Struct.get('prerequisites')),
             statements: [...observed.staging.map((name) => sql`DROP TABLE ${sql(name)} SYNC`), ...createdElements.flatMap((entry) => buildTable(sql, entry, { target: entry.table })), ...[...altered, ...rebuilt].flatMap(Struct.get('statements'))],
-            concurrent: [],
             undeclared: { indexes: changes.flatMap((change) => Result.merge(change).undeclaredIndexes), references: [] },
         });
     },

@@ -1,5 +1,6 @@
 import '@rasm/web-charts/charts.css';
 import { Workload } from '@rasm/bench/workload';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { chart } from '@rasm/web-charts/chart';
 import { downsample } from '@rasm/web-charts/downsample';
 import { ChartProvider } from '@rasm/web-charts/provider';
@@ -47,18 +48,7 @@ const LinePage = Html.component({ name: 'LinePage', props: Schema.Struct({ rows:
     view: (h) => ChartProvider(h, { props: { locale }, view: () => Line(h, { props: { data: h.props.rows, label: 'Price' }, view: (parts) => parts.figure(h) }) }),
 });
 
-const container = Effect.acquireRelease(
-    Effect.sync(() => {
-        const node = document.createElement('div');
-        node.style.inlineSize = '720px';
-        document.body.append(node);
-        return node;
-    }),
-    (node) =>
-        Effect.sync(() => {
-            node.remove();
-        }),
-);
+const container = attachElement('div').pipe(Effect.tap((node) => Effect.sync(() => node.style.setProperty('inline-size', '720px'))));
 
 const steppedFrames = Effect.acquireRelease(
     Effect.sync(() => vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })),
@@ -96,25 +86,23 @@ describe('@rasm/web-charts', () => {
                     return [count, { node, root, here, there: samples(count, 7) }] as const;
                 }),
             );
-            yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload(`chart ${drawing} points`, {
-                        work: ({ node, root, here, there }) =>
-                            Effect.forEach([there, here], (rows) =>
-                                Effect.sync(() => {
-                                    root.setProps({ rows, markBudget });
-                                }).pipe(
-                                    Effect.andThen(waitForRender),
-                                    Effect.map(() => ({ circles: node.querySelectorAll('.part-Chart-marks svg > g:not([data-ending-style]) circle').length, painted: node.querySelector('canvas') !== null })),
-                                ),
-                            ).pipe(run),
-                        verify: (drawn, { here }) => {
-                            const expected = drawing === 'SVG' ? { circles: here.length, painted: false } : { circles: 0, painted: true };
-                            assert.deepStrictEqual(drawn, [expected, expected]);
-                        },
-                    }),
-                ]),
-            );
+            yield* Workload.effect(bench, inputs, (workload) => [
+                workload(`chart ${drawing} points`, {
+                    work: ({ node, root, here, there }) =>
+                        Effect.forEach([there, here], (rows) =>
+                            Effect.sync(() => {
+                                root.setProps({ rows, markBudget });
+                            }).pipe(
+                                Effect.andThen(waitForRender),
+                                Effect.map(() => ({ circles: node.querySelectorAll('.part-Chart-marks svg > g:not([data-ending-style]) circle').length, painted: node.querySelector('canvas') !== null })),
+                            ),
+                        ).pipe(run),
+                    verify: (drawn, { here }) => {
+                        const expected = drawing === 'SVG' ? { circles: here.length, painted: false } : { circles: 0, painted: true };
+                        assert.deepStrictEqual(drawn, [expected, expected]);
+                    },
+                }),
+            ]);
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 
@@ -133,30 +121,28 @@ describe('@rasm/web-charts', () => {
                     return [count, { node, root, earlier, later: quotes(count, 1000) }] as const;
                 }),
             );
-            yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload('chart ten frames of a feed, rows', {
-                        work: ({ node, root, earlier, later }) =>
-                            Effect.forEach([earlier, later], (rows) =>
-                                Effect.andThen(
-                                    Effect.sync(() => {
-                                        root.setProps({ rows });
-                                    }),
-                                    Effect.forEach(Array.range(1, 5), () =>
-                                        Effect.sync(() => vi.advanceTimersToNextFrame()).pipe(
-                                            Effect.andThen(waitForRender),
-                                            Effect.map(() => node.querySelector('path[data-series]')?.getAttribute('d')),
-                                        ),
+            yield* Workload.effect(bench, inputs, (workload) => [
+                workload('chart ten frames of a feed, rows', {
+                    work: ({ node, root, earlier, later }) =>
+                        Effect.forEach([earlier, later], (rows) =>
+                            Effect.andThen(
+                                Effect.sync(() => {
+                                    root.setProps({ rows });
+                                }),
+                                Effect.forEach(Array.range(1, 5), () =>
+                                    Effect.sync(() => vi.advanceTimersToNextFrame()).pipe(
+                                        Effect.andThen(waitForRender),
+                                        Effect.map(() => node.querySelector('path[data-series]')?.getAttribute('d')),
                                     ),
                                 ),
-                            ).pipe(run),
-                        verify: (lines) => {
-                            assert.strictEqual(new Set(lines.flat()).size, 10);
-                        },
-                        digest: (lines) => lines.flat().length,
-                    }),
-                ]),
-            );
+                            ),
+                        ).pipe(run),
+                    verify: (lines) => {
+                        assert.strictEqual(new Set(lines.flat()).size, 10);
+                    },
+                    digest: (lines) => lines.flat().length,
+                }),
+            ]);
         }).pipe(Effect.scoped, Effect.runPromise));
 
     it('a long line thinned to the pixels of its window', ({ bench }) => {

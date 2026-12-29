@@ -1,4 +1,4 @@
-import { Array, Effect, Number, Option, pipe, Record, Schema, SchemaIssue, SchemaTransformation, String } from 'effect';
+import { Array, Effect, Number, Option, Record, Schema, SchemaIssue, SchemaTransformation, String } from 'effect';
 import { Path } from '#/path';
 import { Point } from '#/primitives/point';
 import { Transform } from '#/primitives/transform';
@@ -49,37 +49,19 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
             Schema.Record(Schema.String.check(Schema.isPattern(NAME)), Pattern.pipe(Schema.decodeTo(Hatch, SchemaTransformation.passthroughSupertype()))),
             SchemaTransformation.transformEffect({
                 decode: (text, options): Effect.Effect<Record<string, typeof Pattern.Encoded>, SchemaIssue.Issue> => {
-                    const [orphans, patternLines] = Array.span(
-                        text
-                            .split(LINE_BREAK)
-                            .values()
-                            .map(String.trim)
-                            .filter((line) => line !== '' && !line.startsWith(';')),
-                        (line) => !line.startsWith('*'),
-                    );
-                    return Array.match(orphans, {
-                        onEmpty: () =>
-                            pipe(
-                                Array.chop(patternLines, ([header, ...lines]) => {
-                                    const [name, ...rest] = String.split(header.slice(1), ',');
-                                    const [families, next] = Array.span(lines, (line) => !line.startsWith('*'));
-                                    const description = String.trim(rest.join(','));
-                                    return [[String.trim(name), { families, ...(String.isNonEmpty(description) && { description }) }] as const, next];
-                                }),
-                                Array.dedupeWith((a, b) => a[0] === b[0]),
-                                Record.fromEntries,
-                                Effect.succeed,
-                            ),
-                        onNonEmpty: ([orphan]) => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'PAT *NAME header before family lines' }, orphan, options)),
+                    const lines = text
+                        .split(LINE_BREAK)
+                        .map(String.trim)
+                        .filter((line) => line !== '' && !line.startsWith(';'));
+                    const headers = lines.flatMap((line, index) => (line.startsWith('*') ? [index] : []));
+                    const patterns = Array.window([...headers, lines.length], 2).map(([start, end]) => {
+                        const [name, ...rest] = String.split(Array.getUnsafe(lines, start).slice(1), ',');
+                        const description = String.trim(rest.join(','));
+                        return [String.trim(name), { families: lines.slice(start + 1, end), ...(String.isNonEmpty(description) && { description }) }] as const;
                     });
+                    return lines.length > 0 && headers[0] !== 0 ? Effect.fail(new SchemaIssue.InvalidValue({ expected: 'PAT *NAME header before family lines' }, lines[0], options)) : Effect.succeed(Record.fromEntries(Array.dedupeWith(patterns, ([left], [right]) => left === right)));
                 },
-                encode: (patterns) =>
-                    Effect.succeed(
-                        Record.collect(patterns, (name, { families, description }) => [description === undefined ? `*${name}` : `*${name}, ${description}`, ...families])
-                            .flat()
-                            .map((line) => `${line}\n`)
-                            .join(''),
-                    ),
+                encode: (patterns) => Effect.succeed(Record.collect(patterns, (name, { families, description }) => [description === undefined ? `*${name}` : `*${name}, ${description}`, ...families, ''].join('\n')).join('')),
             }),
         ),
     );

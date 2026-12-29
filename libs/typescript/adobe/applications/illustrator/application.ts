@@ -7,7 +7,7 @@ import { SearchError } from '@rasm/search/errors';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Array, Context, Effect, Layer, Path, Predicate, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Path, Predicate, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
 
     // --- [LAYER]
 
-    static readonly layer = UxpApplication.layer({ bundle: Illustrator.bundle, execute: Illustrator.execute, render: Illustrator.render, suppressDialogs: Illustrator.suppressDialogs }).pipe(Layer.provideMerge(Layer.effect(Illustrator, Illustrator.make)));
+    static readonly layer = UxpApplication.host(this);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

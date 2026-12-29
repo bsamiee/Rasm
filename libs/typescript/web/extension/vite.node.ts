@@ -57,28 +57,22 @@ class BuildManifest extends ExtensionManifest.extend<BuildManifest>('BuildManife
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
 
-    get chunks() {
-        const pages = [this.action?.default_popup, this.options_page, this.options_ui, this.side_panel, this.devtools_page, this.chrome_url_overrides, this.mime_types_handler, this.sandbox, listPaths(this.web_accessible_resources).filter((path) => /^[^*]+\.html$/v.test(path))];
-        return [...listPaths(this.background?.service_worker).map((fileName) => ({ id: sourceOf(fileName), fileName })), ...listPaths(pages).map((id) => ({ id }))];
-    }
-
-    get scripts() {
-        return listPaths(this.content_scripts.map(Struct.get('js')));
-    }
-
-    get files() {
-        const emittedPaths = [...listPaths([this.icons, this.action?.default_icon, this.background?.service_worker, this.scripts]), ...this.chunks.map(Struct.get('id'))];
-        const referencedPaths = listPaths([this.content_scripts.map(Struct.get('css')), this.storage, this.declarative_net_request, this.web_accessible_resources]);
-        return Array.difference(referencedPaths, emittedPaths).filter((path) => !path.includes('*'));
+    sources(publicDir: string) {
+        const resources = listPaths(this.web_accessible_resources).filter((path) => !path.includes('*'));
+        const pages = listPaths([this.action?.default_popup, this.options_page, this.options_ui, this.side_panel, this.devtools_page, this.chrome_url_overrides, this.mime_types_handler, this.sandbox, resources.filter((path) => path.endsWith('.html'))]);
+        const chunks = [...Array.fromNullishOr(this.background?.service_worker).map(scriptEntry), ...pages.map((id) => ({ id }))];
+        const scripts = listPaths(this.content_scripts.map(Struct.get('js')));
+        const emitted = new Set([...listPaths([this.icons, this.action?.default_icon, this.background?.service_worker]), ...scripts, ...chunks.map(Struct.get('id'))]);
+        const files = listPaths([this.content_scripts.map(Struct.get('css')), this.storage, this.declarative_net_request, resources]).filter((path) => !emitted.has(path) && !path.includes('*'));
+        const sources = [...scripts.map((fileName) => ({ ...scriptEntry(fileName), bundle: compile })), ...files.map((id) => ({ id, fileName: id, bundle: undefined }))];
+        return FileSystem.FileSystem.use((fs) => (publicDir === '' ? Effect.succeed(sources) : Effect.filter(sources, ({ fileName }) => Effect.map(fs.exists(join(publicDir, fileName)), (isPublic) => !isPublic)))).pipe(Effect.map((assets) => ({ chunks, assets })));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const listPaths = (value: unknown): readonly string[] => Array.dedupe(Predicate.isString(value) ? [value] : Object.values(Predicate.isObjectOrArray(value) ? value : {}).flatMap(listPaths));
-const sourceOf = (script: string): string => script.replace(/\.js$/v, '');
-
-const withoutPublic = (paths: readonly string[], publicDir: string) => (publicDir === '' ? Effect.succeed(paths) : FileSystem.FileSystem.use((fs) => Effect.filter(paths, (path) => Effect.map(fs.exists(join(publicDir, path)), (isPublic) => !isPublic))));
+const scriptEntry = (fileName: string) => ({ id: fileName.replace(/\.js$/v, ''), fileName });
 
 const compile = (context: Rolldown.PluginContext, entry: string, plugins: () => readonly PluginOption[], output: Pick<Rolldown.OutputOptions, 'name' | 'exports'> = {}) => {
     const { config } = context.environment;
@@ -136,12 +130,8 @@ const findSources = Effect.fnUntraced(function* (root: string, manifest: BuildMa
     const config = yield* ExtensionError.call(root, () => resolveConfig({ root, configLoader: 'native', logLevel: 'silent' }, 'build'), { _tag: 'Unreadable' });
     const resolveId = createIdResolver(config);
     const environment = new BuildEnvironment('client', config);
-    const [scripts, files] = yield* Effect.all([withoutPublic(manifest.scripts, config.publicDir), withoutPublic(manifest.files, config.publicDir)]);
-    return yield* Effect.forEach(
-        [...manifest.chunks.map(Struct.get('id')), ...scripts.map(sourceOf), ...files],
-        (id) => ExtensionError.call(id, () => resolveId(environment, join(root, id)), { _tag: 'Unreadable' }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))),
-        { concurrency: 'unbounded' },
-    );
+    const { chunks, assets } = yield* manifest.sources(config.publicDir);
+    return yield* Effect.forEach([...chunks, ...assets], ({ id }) => ExtensionError.call(id, () => resolveId(environment, join(root, id)), { _tag: 'Unreadable' }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), { concurrency: 'unbounded' });
 });
 
 const extensionVite = Object.assign(
@@ -197,22 +187,29 @@ const extensionVite = Object.assign(
                         this.addWatchFile(join(root, path));
                     });
                     const manifest = yield* BuildManifest.read(root);
-                    manifest.chunks.forEach((chunk) => {
+                    const { chunks, assets } = yield* manifest.sources(publicDir);
+                    chunks.forEach((chunk) => {
                         this.emitFile({ type: 'chunk', ...chunk, id: join(root, chunk.id) });
                     });
-                    const scripts = yield* Effect.flatMap(
-                        withoutPublic(manifest.scripts, publicDir),
-                        Effect.forEach((fileName) => Effect.map(compile(this, join(root, sourceOf(fileName)), plugins), ({ code }) => ({ type: 'asset', fileName, source: code }) as const), { concurrency: 'unbounded' }),
-                    );
-                    const files = yield* Effect.flatMap(
-                        withoutPublic(manifest.files, publicDir),
-                        Effect.forEach((fileName) => {
-                            this.addWatchFile(join(root, fileName));
-                            return FileSystem.FileSystem.use((fs) => fs.readFile(join(root, fileName))).pipe(Effect.map((source) => ({ type: 'asset', fileName, source }) as const));
-                        }),
+                    const fs = yield* FileSystem.FileSystem;
+                    const files = yield* Effect.forEach(
+                        assets,
+                        ({ id, fileName, bundle }) =>
+                            Effect.gen({ self: this }, function* () {
+                                const path = join(root, id);
+                                const source =
+                                    bundle === undefined
+                                        ? yield* Effect.andThen(
+                                              Effect.sync(() => this.addWatchFile(path)),
+                                              fs.readFile(path),
+                                          )
+                                        : (yield* bundle(this, path, plugins)).code;
+                                return { type: 'asset', fileName, source } as const;
+                            }),
+                        { concurrency: 'unbounded' },
                     );
                     const hasNoIcons = manifest.action?.default_icon === undefined && Record.isEmptyReadonlyRecord(manifest.icons);
-                    [...scripts, ...files, ...(hasNoIcons ? [] : yield* drawIcons(root, manifest, { file, ...painting }))].forEach((asset) => {
+                    [...files, ...(hasNoIcons ? [] : yield* drawIcons(root, manifest, { file, ...painting }))].forEach((asset) => {
                         this.emitFile(asset);
                     });
                 }).pipe(Effect.provide(layer), Effect.runPromise);

@@ -33,16 +33,28 @@ const texts = translate(
     { ar: { previousItems: (count, format) => `${format.number(count)} من العناصر السابقة`, nextItems: (count, format) => `${format.number(count)} من العناصر التالية` }, fa: { previousItems: (count, format) => `${format.number(count)} مورد قبلی`, nextItems: (count, format) => `${format.number(count)} مورد بعدی` } },
 );
 
-const computeLayout = (
-    { width, neighborScale, gap, initialCapacity = 7, align = 'nearest', margin = 1 }: typeof Geometry.Type,
-    { count, activeIndex, availableSize = null, startIndex: previousStart = 0, isPair }: { readonly count: number; readonly activeIndex: number; readonly availableSize?: number | null | undefined; readonly startIndex?: number | undefined; readonly isPair?: ((previous: number, next: number) => boolean) | undefined },
-) => {
+interface Viewport {
+    readonly count: number;
+    readonly activeIndex: number;
+    readonly availableSize?: number | null | undefined;
+    readonly startIndex?: number | undefined;
+    readonly isPair?: ((previous: number, next: number) => boolean) | undefined;
+}
+
+const fit = ({ width, neighborScale, gap, initialCapacity = 7, align = 'nearest', margin = 1 }: typeof Geometry.Type, { count, activeIndex, availableSize = null, startIndex: previousStart = 0 }: Viewport) => {
     const gaps = Predicate.isNumber(gap) ? { hero: gap, neighbors: gap } : gap;
     const capacity = availableSize === null ? initialCapacity : Number.max(1, Math.floor((availableSize - width - 2 * gaps.hero + 2 * gaps.neighbors) / (width * neighborScale + gaps.neighbors)) + 1);
     const inSight = Number.min(margin, Math.floor((capacity - 1) / 2));
     const nearestStart = Number.clamp(previousStart, { minimum: activeIndex - capacity + 1 + inSight, maximum: activeIndex - inSight });
     const startIndex = Number.clamp(align === 'center' ? activeIndex - Math.floor(capacity / 2) : nearestStart, { minimum: 0, maximum: Number.max(0, count - capacity) });
     const visibleCount = Number.min(capacity, count - startIndex);
+    return { gaps, capacity, startIndex, visibleCount };
+};
+
+const computeLayout = (geometry: typeof Geometry.Type, viewport: Viewport) => {
+    const { width, neighborScale, align } = geometry;
+    const { activeIndex, count, availableSize = null, isPair } = viewport;
+    const { gaps, capacity, startIndex, visibleCount } = fit(geometry, viewport);
     const [size, boxes] = Array.mapAccum(
         Array.Array.from({ length: visibleCount }, (_, index) => startIndex + index),
         0,
@@ -73,12 +85,12 @@ const computeLayout = (
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const HeroViewport = Html.component({ name: 'CollectionHero', props: Schema.Struct({ geometry: Geometry, count: Schema.Int, activeIndex: Schema.Int }), model: Schema.Struct({ availableSize: Schema.NullOr(Schema.Finite), startIndex: Schema.Int, pressedIndex: Schema.NullOr(Schema.Int) }), message: Message }).make({
-    init: ($) => ({ availableSize: null, startIndex: computeLayout($.props.geometry, $.props).startIndex, pressedIndex: null }),
+    init: ($) => ({ availableSize: null, startIndex: fit($.props.geometry, $.props).startIndex, pressedIndex: null }),
     onPropsChange: () => Message.ChangedProps(),
     update: ($, message) => {
         const { geometry, count, activeIndex } = $.props;
         const model = Message.match(message, { Resized: ({ width, height }) => ({ ...$.model, availableSize: geometry.axis === 'block' ? height : width }), ChangedProps: () => $.model, StartedPress: () => ({ ...$.model, pressedIndex: activeIndex }), EndedPress: () => ({ ...$.model, pressedIndex: null }) });
-        return $.set({ ...model, startIndex: model.pressedIndex === null ? computeLayout(geometry, { ...model, count, activeIndex }).startIndex : model.startIndex });
+        return $.set({ ...model, startIndex: model.pressedIndex === null ? fit(geometry, { ...model, count, activeIndex }).startIndex : model.startIndex });
     },
     parts: (p, { availableSize, startIndex, pressedIndex }) => ({
         availableSize,

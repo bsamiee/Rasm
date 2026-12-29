@@ -1,9 +1,1 @@
-{
-    "manifestVersion": 5,
-    "id": "app.rasm.atelier.premierepro",
-    "name": "Atelier Premiere Pro",
-    "version": "0.1.0",
-    "host": { "app": "premierepro", "minVersion": "27.1.0", "data": { "loadEvent": "startup" } },
-    "entrypoints": [],
-    "requiredPermissions": { "localFileSystem": "fullAccess", "allowCodeGenerationFromStrings": true }
-}
+{ "manifestVersion": 5, "id": "app.rasm.atelier.premierepro", "name": "Atelier Premiere Pro", "version": "0.1.0", "host": { "app": "premierepro", "minVersion": "27.1.0" }, "entrypoints": [], "requiredPermissions": { "localFileSystem": "fullAccess", "allowCodeGenerationFromStrings": true } }

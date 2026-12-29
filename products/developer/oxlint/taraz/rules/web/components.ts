@@ -96,15 +96,13 @@ const components = defineRules(import.meta.url, {
         type: 'problem',
         description: 'Report an Intl formatter constructed during render',
         messages: { allocated: '`{{name}}` constructs an Intl formatter during `{{callback}}`, reuse a formatter or cache it by a stable key' },
-        check: {
-            Program: (_, program) => {
-                const lifecycles = Lifecycle.of(program, RERUN);
-                return (lifecycles.length === 0 ? [] : program.globals(new Set(['Intl'])))
-                    .flatMap(({ node }) => program.accesses(node))
-                    .filter(({ name }) => FORMATTERS.has(name))
-                    .flatMap(({ node, name }) => program.uses(node).flatMap((use) => Node.owner(use, 'NewExpression', 'callee') ?? (CALLABLE.has(name) ? Node.call(use) : undefined) ?? []))
-                    .flatMap((node) => lifecycles.map((lifecycle) => allocates(program, lifecycle, node) && { node, messageId: 'allocated' as const, data: { name: program.source.getText(node.callee), callback: lifecycle.callback } }));
-            },
+        program: (program) => {
+            const lifecycles = Lifecycle.of(program, RERUN);
+            return (lifecycles.length === 0 ? [] : program.globals(new Set(['Intl'])))
+                .flatMap(({ node }) => program.accesses(node))
+                .filter(({ name }) => FORMATTERS.has(name))
+                .flatMap(({ node, name }) => program.uses(node).flatMap((use) => Node.owner(use, 'NewExpression', 'callee') ?? (CALLABLE.has(name) ? Node.call(use) : undefined) ?? []))
+                .flatMap((node) => lifecycles.map((lifecycle) => allocates(program, lifecycle, node) && { node, messageId: 'allocated' as const, data: { name: program.source.getText(node.callee), callback: lifecycle.callback } }));
         },
     },
     'no-impure-ui-callback': {
@@ -120,26 +118,24 @@ const components = defineRules(import.meta.url, {
         },
         schema: [{ type: 'object', properties: { tables: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } } } }, additionalProperties: false }],
         defaultOptions: [{ tables: {} }],
-        check: {
-            Program: (_, program, { options: [option] }) => {
-                const lifecycles = Lifecycle.of(program, ['init', ...RERUN]);
-                const definitions = Lifecycle.definitions(program).map(({ callee }) => callee);
-                const findCallees = (selector: Parameters<Program['members']>[0]) => program.members(selector).filter((member) => Node.call(member) !== undefined);
-                const [browser = [], hosted = []] = lifecycles.length === 0 ? [] : [BROWSER, GLOBALS].map((names) => program.globals(names).filter(({ node }) => isValue(node)));
-                const reads = { global: browser.map(({ node }) => node), ambient: hosted.flatMap((access) => ambientReads(program, access)), definition: [...definitions, ...findCallees(DEFINERS)], run: effectRuns(program) };
-                const callbackReads = (['global', 'ambient', 'definition', 'run'] as const).flatMap((messageId) => reads[messageId].map((node) => lifecycles.map((lifecycle) => lifecycle.evaluates(node) && { node, messageId, data: { name: program.source.getText(node), callback: lifecycle.callback } })));
-                const factories = definitions.map((node) => {
-                    const closure = lifecycles.some(({ value }) => Node.contains(value, node)) ? undefined : Node.closest(node, Node.isCallable);
-                    return closure !== undefined && (closure.typeParameters ?? null) === null && { node, messageId: 'factory' as const, data: { name: program.source.getText(node) } };
-                });
-                const tableFindings = tables(program, option).map(
-                    ({ node, name, table }) =>
-                        ((table?.type === 'ArrayExpression' && table.elements.length > 0) || (table?.type === 'ObjectExpression' && table.properties.length > 0)) &&
-                        !program.isSuspended(table) &&
-                        lifecycles.map((lifecycle) => RENDER.has(lifecycle.callback) && lifecycle.evaluates(node) && isConstant(program, table, lifecycle) && { node, messageId: 'table' as const, data: { name, callback: lifecycle.callback } }),
-                );
-                return [callbackReads, factories, tableFindings];
-            },
+        program: (program, { options: [option] }) => {
+            const lifecycles = Lifecycle.of(program, ['init', ...RERUN]);
+            const definitions = Lifecycle.definitions(program).map(({ callee }) => callee);
+            const findCallees = (selector: Parameters<Program['members']>[0]) => program.members(selector).filter((member) => Node.call(member) !== undefined);
+            const [browser = [], hosted = []] = lifecycles.length === 0 ? [] : [BROWSER, GLOBALS].map((names) => program.globals(names).filter(({ node }) => isValue(node)));
+            const reads = { global: browser.map(({ node }) => node), ambient: hosted.flatMap((access) => ambientReads(program, access)), definition: [...definitions, ...findCallees(DEFINERS)], run: effectRuns(program) };
+            const callbackReads = (['global', 'ambient', 'definition', 'run'] as const).flatMap((messageId) => reads[messageId].map((node) => lifecycles.map((lifecycle) => lifecycle.evaluates(node) && { node, messageId, data: { name: program.source.getText(node), callback: lifecycle.callback } })));
+            const factories = definitions.map((node) => {
+                const closure = lifecycles.some(({ value }) => Node.contains(value, node)) ? undefined : Node.closest(node, Node.isCallable);
+                return closure !== undefined && (closure.typeParameters ?? null) === null && { node, messageId: 'factory' as const, data: { name: program.source.getText(node) } };
+            });
+            const tableFindings = tables(program, option).map(
+                ({ node, name, table }) =>
+                    ((table?.type === 'ArrayExpression' && table.elements.length > 0) || (table?.type === 'ObjectExpression' && table.properties.length > 0)) &&
+                    !program.isSuspended(table) &&
+                    lifecycles.map((lifecycle) => RENDER.has(lifecycle.callback) && lifecycle.evaluates(node) && isConstant(program, table, lifecycle) && { node, messageId: 'table' as const, data: { name, callback: lifecycle.callback } }),
+            );
+            return [callbackReads, factories, tableFindings];
         },
     },
 });

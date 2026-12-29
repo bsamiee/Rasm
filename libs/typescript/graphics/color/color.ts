@@ -142,17 +142,17 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     static readonly fromPlain = ({ space, coords, alpha = 1 }: { readonly space: ColorSpace; readonly coords: readonly (number | null | undefined)[]; readonly alpha?: number | null | undefined }): Color =>
         Color.make({ space, coords: [finite(coords[0]), finite(coords[1]), finite(coords[2])], alpha: alpha === null ? null : Color.clampUnit(finite(alpha) ?? 1) }, { disableChecks: true });
 
-    static readonly channelRamps = (levels: number): Array.NonEmptyReadonlyArray<readonly [red: number, green: number, blue: number]> =>
-        Array.flatMap(
-            Array.makeBy(levels, (step) => zdiv(step, levels - 1)),
-            (level) =>
-                [
-                    [level, 0, 0],
-                    [0, level, 0],
-                    [0, 0, level],
-                    [level, level, level],
-                ] as const,
-        );
+    static readonly rgbBasis = [
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+    ] as const;
+
+    static readonly channelRamps = (levels: number): Array.NonEmptyReadonlyArray<readonly [red: number, green: number, blue: number]> => {
+        const directions = [...Color.rgbBasis, [1, 1, 1]] as const;
+        const shares = Array.makeBy(levels, (step) => zdiv(step, levels - 1));
+        return Array.flatMap(shares, (level) => Array.map(directions, ([r, g, b]) => [r * level, g * level, b * level] as const));
+    };
 
     static readonly parse = (input: string): Result.Result<Color, ColorError> => Result.try({ try: () => Color.fromPlain(getColor(input.trim())), catch: ColorError.from({ _tag: 'Parse' }, input) });
 
@@ -277,27 +277,26 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return CONTRAST_ALGORITHMS[algorithm](view(background.withAlpha(1)), view(this.compositeOver(background)));
     }
 
-    #readings<A>(backdrops: readonly Color[], { requirement = Color.contrastRequirements.text, view = Function.identity }: ContrastOptions, read: (index: number, measure: Algorithms, required: number, reached: number) => A): A[] {
+    readings(backdrops: readonly Color[], { requirement = Color.contrastRequirements.text, view = Function.identity }: ContrastOptions = {}) {
         const required = readMinimums(requirement);
         const opaque = this.alpha === 1 ? view(this) : undefined;
-        return backdrops.flatMap((backdrop, index) => {
+        return backdrops.values().flatMap((backdrop, index) => {
             const back = view(backdrop.withAlpha(1));
             const front = opaque ?? view(this.compositeOver(backdrop));
-            return required.map(({ algorithm, measure, minimum }) => read(index, algorithm, minimum, Math.abs(measure(back, front))));
+            return required.values().map(({ algorithm, measure, minimum }) => ({ index, measure: algorithm, required: minimum, reached: Math.abs(measure(back, front)) }));
         });
     }
 
-    margin(backdrops: readonly Color[], reading: ContrastOptions = {}): number {
-        return Number.ReducerMin.combineAll(this.#readings(backdrops, reading, (_index, _measure, required, reached) => reached / required));
+    margin(backdrops: readonly Color[], reading?: ContrastOptions): number {
+        return Number.ReducerMin.combineAll(this.readings(backdrops, reading).map(share));
     }
 
-    weakest(backdrops: readonly Color[], reading: ContrastOptions = {}): Option.Option<{ readonly index: number; readonly measure: Algorithms; readonly required: number; readonly reached: number }> {
-        const measurements = this.#readings(backdrops, reading, (index, measure, required, reached) => ({ index, measure, required, reached }));
-        return Array.match(measurements, { onEmpty: Option.none, onNonEmpty: (candidates) => Option.some(Array.min(candidates, BY_SHARE)) });
+    weakest(backdrops: readonly Color[], reading?: ContrastOptions): Option.Option<{ readonly index: number; readonly measure: Algorithms; readonly required: number; readonly reached: number }> {
+        return Array.match(this.readings(backdrops, reading).toArray(), { onEmpty: Option.none, onNonEmpty: (candidates) => Option.some(Array.min(candidates, BY_SHARE)) });
     }
 
     meetsMinimum(backdrops: readonly Color[], reading?: ContrastOptions): boolean {
-        return this.margin(backdrops, reading) >= 1;
+        return this.readings(backdrops, reading).every((measurement) => share(measurement) >= 1);
     }
 
     conformance(background: Color) {
@@ -421,7 +420,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
 const BY_FITNESS = Order.mapInput(Order.Tuple([Boolean.Order, Number.Order]), ({ margin, distance }: { readonly margin: number; readonly distance: number }) => [margin < 1, margin >= 1 ? distance : -margin] as const);
 
-const BY_SHARE = Order.mapInput(Number.Order, ({ reached, required }: { readonly reached: number; readonly required: number }) => reached / required);
+const share = ({ reached, required }: { readonly reached: number; readonly required: number }) => reached / required;
+const BY_SHARE = Order.mapInput(Number.Order, share);
 
 const readMinimums = Function.memoize((requirement: ContrastRequirement) => Struct.keys(requirement).flatMap((algorithm) => Array.fromNullishOr(requirement[algorithm]).map((minimum) => ({ algorithm, measure: CONTRAST_ALGORITHMS[algorithm], minimum }))));
 

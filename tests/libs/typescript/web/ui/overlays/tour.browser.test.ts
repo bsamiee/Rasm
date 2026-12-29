@@ -8,8 +8,6 @@ import { TourCases } from '#/overlays/tour.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const press = (name: string) => Effect.promise(() => page.getByRole('button', { name, exact: true }).click());
-
 const expectStep = (name: string) => Effect.promise(() => expect.element(page.getByRole('heading', { name })).toHaveFocus());
 
 const expectSpotlightOn = (id: string) =>
@@ -31,18 +29,18 @@ const expectSpotlightOn = (id: string) =>
 it.live(
     'goes from target to target in sight, passes one that is hidden, both ways, and tells how it ended',
     Effect.fnUntraced(function* () {
-        const { expectStatus } = yield* openCase(TourCases.page);
+        const { expectStatus, pressButton } = yield* openCase(TourCases.page);
         yield* expectStep('Pick a tool');
         yield* expectSpotlightOn('tools');
-        yield* press('Next');
+        yield* pressButton('Next');
         yield* expectStep('Name a layer');
         yield* expectSpotlightOn('layers');
-        yield* press('Back');
+        yield* pressButton('Back');
         yield* expectStep('Pick a tool');
         yield* expectSpotlightOn('tools');
-        yield* press('Next');
+        yield* pressButton('Next');
         yield* expectStep('Name a layer');
-        yield* press('Done');
+        yield* pressButton('Done');
         yield* expectStatus('Steps', '0 2 0 2 finished');
         yield* Effect.promise(() => expect.element(page.getByRole('dialog')).not.toBeInTheDocument());
 
@@ -53,13 +51,13 @@ it.live(
 it.live(
     'lets the target be used, closes by Escape, and speaks the language of its region',
     Effect.fnUntraced(function* () {
-        const { keyboard, expectStatus } = yield* openCase(TourCases.persian);
+        const { keyboard, expectStatus, pressButton } = yield* openCase(TourCases.persian);
         yield* expectStep('Pick a tool');
         yield* Effect.promise(() => expect.element(page.getByText(/۱ از ۳/v)).toBeVisible());
-        yield* press('Tools');
+        yield* pressButton('Tools');
         yield* expectStatus('Presses', '1');
         yield* Effect.promise(() => expect.element(page.getByRole('heading', { name: 'Pick a tool' })).toBeVisible());
-        yield* press('بعدی');
+        yield* pressButton('بعدی');
         yield* expectStep('Name a layer');
         yield* keyboard('{Escape}');
         yield* expectStatus('Steps', '0 2 dismissed');

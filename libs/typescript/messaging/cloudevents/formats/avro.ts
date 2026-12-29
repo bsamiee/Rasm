@@ -1,5 +1,5 @@
 import avsc from 'avsc';
-import { DateTime, Effect, flow, Option, Predicate, Record, Result, Schema, SchemaIssue, SchemaTransformation, Struct } from 'effect';
+import { DateTime, flow, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 
@@ -24,35 +24,22 @@ const Nested = Schema.suspend((): Schema.Codec<JsonRecord, unknown> => JsonRecor
 const Entries = map(Schema.Union([...Scalars, Schema.Array(Nested), map(Nested)]));
 const JsonRecord = Schema.Struct({ value: Entries }).pipe(Schema.decodeTo(Schema.toType(Entries), SchemaTransformation.transform({ decode: ({ value }) => value, encode: (value) => ({ value }) })));
 const EventData = Schema.Union([Schema.Uint8Array, ...Scalars, Schema.Array(JsonRecord), map(Schema.Union([...Scalars, JsonRecord]))]);
-const EventRecord = Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Unknown), data: Schema.Unknown }).pipe(
-    Schema.decodeTo(
-        Schema.toType(CloudEvent),
-        SchemaTransformation.transformEffect({
-            decode: (record, options) =>
-                Result.gen(function* () {
-                    const { attribute } = record;
-                    const data = yield* decodeData(record.data);
-                    const contentType = attribute['datacontenttype'];
-                    return yield* CloudEvent.fromAttributes(attribute, Predicate.isUint8Array(data) && Predicate.isString(contentType) ? Option.some(yield* CloudEvent.decodeData(data, contentType)) : Option.fromNullOr(data));
-                }).pipe(
-                    Result.mapError((error) => (Schema.isSchemaError(error) ? error.issue : new SchemaIssue.InvalidValue({ message: error.message }, record, options))),
-                    Effect.fromResult,
-                ),
-            encode: (event, options) => {
-                const avroData = event.data.pipe(Option.filter(Predicate.isNotNull), Option.flatMap(encodeData));
-                return Result.mapBoth(Option.isSome(avroData) ? Result.succeedNone : event.body(), {
-                    onSuccess: (body) => ({
-                        attribute: { ...Record.map(event.attributes(), (value) => (DateTime.isDateTime(value) ? DateTime.formatIso(value) : value)), ...Record.getSomes({ datacontenttype: Option.map(body, Struct.get('contentType')) }) },
-                        data: avroData.pipe(
-                            Option.orElse(() => Option.map(body, Struct.get('bytes'))),
-                            Option.getOrNull,
-                        ),
-                    }),
-                    onFailure: ({ message }) => new SchemaIssue.InvalidValue({ message }, event, options),
-                }).pipe(Effect.fromResult);
-            },
+const EventRecord = EventFormat.record(
+    Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Unknown), data: Schema.Unknown }),
+    ({ attribute, data }) =>
+        Result.gen(function* () {
+            const value = yield* decodeData(data);
+            const contentType = attribute['datacontenttype'];
+            return yield* CloudEvent.fromAttributes(attribute, Predicate.isUint8Array(value) && Predicate.isString(contentType) ? Option.some(yield* CloudEvent.decodeData(value, contentType)) : Option.fromNullOr(value));
         }),
-    ),
+    (event) => {
+        const attribute = Record.map(event.attributes(), (value) => (DateTime.isDateTime(value) ? DateTime.formatIso(value) : value));
+        const data = event.data.pipe(Option.filter(Predicate.isNotNull), Option.flatMap(encodeData));
+        return Option.match(data, {
+            onSome: (value) => Result.succeed({ attribute, data: value }),
+            onNone: () => Result.map(event.body(), (body) => ({ attribute: { ...attribute, ...Record.getSomes({ datacontenttype: Option.map(body, Struct.get('contentType')) }) }, data: Option.getOrNull(Option.map(body, Struct.get('bytes'))) })),
+        });
+    },
 );
 
 class AvroEventFormat extends EventFormat<Uint8Array, typeof definition> {

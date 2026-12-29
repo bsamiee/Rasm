@@ -170,24 +170,22 @@ it.effect('views a window number or a container it read without reading the inte
 );
 
 it.effect('reports the seconds recorded to a client that asks for progress, until the recording ends', () =>
-    withSupervisor((settle) =>
-        Effect.gen(function* () {
-            const { client, target: choose } = yield* viewing({ client: { capture: ({ mode }) => Effect.as(Effect.sleep(mode._tag === 'recording' ? mode.duration : 0), { frames: [Result.succeed(frame)] }) } });
-            const { handle } = yield* choose;
-            const recording = yield* Effect.forkChild(client.callTool({ name: 'view', arguments: { handle, duration: 2500 }, _meta: { progressToken: 'clip' } }));
-            yield* settle;
-            yield* TestClock.adjust('1 second');
-            yield* TestClock.adjust('1 second');
-            yield* settle;
-            assertUndefined(recording.pollUnsafe());
-            yield* TestClock.adjust('500 millis');
-            yield* Fiber.join(recording);
-            assert.deepStrictEqual<unknown>(
-                Array.map(yield* Queue.clear(client.notifications), Struct.get('payload')),
-                [0, 1, 2].map((progress) => ({ progressToken: 'clip', progress, total: 2.5, message: `recorded ${progress} of 2.5 s` })),
-            );
-        }),
-    ),
+    withSupervisor(function* (settle) {
+        const { client, target: choose } = yield* viewing({ client: { capture: ({ mode }) => Effect.as(Effect.sleep(mode._tag === 'recording' ? mode.duration : 0), { frames: [Result.succeed(frame)] }) } });
+        const { handle } = yield* choose;
+        const recording = yield* Effect.forkChild(client.callTool({ name: 'view', arguments: { handle, duration: 2500 }, _meta: { progressToken: 'clip' } }));
+        yield* settle;
+        yield* TestClock.adjust('1 second');
+        yield* TestClock.adjust('1 second');
+        yield* settle;
+        assertUndefined(recording.pollUnsafe());
+        yield* TestClock.adjust('500 millis');
+        yield* Fiber.join(recording);
+        assert.deepStrictEqual<unknown>(
+            Array.map(yield* Queue.clear(client.notifications), Struct.get('payload')),
+            [0, 1, 2].map((progress) => ({ progressToken: 'clip', progress, total: 2.5, message: `recorded ${progress} of 2.5 s` })),
+        );
+    }),
 );
 
 it.effect.each([{ duration: 200 }, { text: true }])('refuses %j of the whole screen, which no target is held for', (parameters) =>
@@ -243,14 +241,17 @@ it.effect('keeps the windows of a document when another process fails to capture
         const second = Instance.Watched.make({ ...showing({ ...window, number: 9, document: id }), instance: Instance.fields.instance.make('321@654') });
         const { call } = yield* open({
             running: [first, second],
-            client: { capture: (request) => request.instance === second.instance ? AutomationError.of({ _tag: 'noBackingStore' }, 'window 9') : Effect.succeed({ frames: [Result.succeed({ ...frame, windows: request.source._tag === 'windows' ? request.source.numbers : [] })] }) },
+            client: { capture: (request) => (request.instance === second.instance ? AutomationError.of({ _tag: 'noBackingStore' }, 'window 9') : Effect.succeed({ frames: [Result.succeed({ ...frame, windows: request.source._tag === 'windows' ? request.source.numbers : [] })] })) },
         });
         const { value, content } = yield* call('view', { of: 'document', id });
         const result = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ instance: Schema.String, frames: Schema.NonEmptyArray(Schema.JsonObject) })))(value['captures']);
-        assert.deepStrictEqual(result.map(({ instance: owner, frames: [image] }) => [owner, image['windows'], image['$error']]), [
-            [first.instance, [7], undefined],
-            [second.instance, undefined, { _tag: 'AutomationError', reason: 'noBackingStore', values: [], message: 'window 9 no backing store' }],
-        ]);
+        assert.deepStrictEqual(
+            result.map(({ instance: owner, frames: [image] }) => [owner, image['windows'], image['$error']]),
+            [
+                [first.instance, [7], undefined],
+                [second.instance, undefined, { _tag: 'AutomationError', reason: 'noBackingStore', values: [], message: 'window 9 no backing store' }],
+            ],
+        );
         assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
         assert.strictEqual((yield* Effect.flip(call('view', { of: 'document', id: 'file:///synthetic/none.sketch' }))).message, 'file:///synthetic/none.sketch not open');
     }),

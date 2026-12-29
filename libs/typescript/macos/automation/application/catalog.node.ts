@@ -138,19 +138,11 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
                 const known = latest.byBundle[application.url.href];
                 return known === undefined ? [application, Option.some(toListing(latest.source, latest.listed, [...latest.unlisted, application]))] : [known, Option.none()];
             });
-        const instanceURL = (instance: Instance['instance']) =>
-            Effect.flatMap(Ref.get(urlsByInstance), (urls) =>
-                HashMap.get(urls, instance).pipe(
-                    Option.match({
-                        onSome: Effect.succeed,
-                        onNone: () =>
-                            client.instances.get.pipe(
-                                Effect.map((instances) => Option.map(instances.get(instance), Struct.get('url'))),
-                                Effect.flatMap(Effect.fromOption(SearchError.from({ _tag: 'Missing' }, 'application instance', { query }))),
-                            ),
-                    }),
-                ),
-            );
+        const instanceURL = Effect.fnUntraced(function* (instance: Instance['instance']) {
+            const known = HashMap.get(yield* Ref.get(urlsByInstance), instance);
+            const url = Option.isSome(known) ? known : Option.map((yield* client.instances.get).get(instance), Struct.get('url'));
+            return yield* Effect.fromOption(url, SearchError.from({ _tag: 'Missing' }, 'application instance', { query }));
+        });
         const location = yield* Option.match(decodeInstance(query), { onNone: () => Effect.succeed(decodeLocation(query)), onSome: (instance) => Effect.asSome(instanceURL(instance)) });
         const bundle = location.pipe(
             Option.filter(({ protocol }) => protocol === 'file:'),
@@ -161,18 +153,10 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
             const known = new Set([...Struct.keys(byBundle), ...installations.map(hrefOf)]);
             const candidates = Result.match(live, { onFailure: () => [], onSuccess: ({ running }) => running.filter(({ url }) => !known.has(url.href)) });
             const ranked = rankInstances(Array.dedupeWith(candidates, sameBundle), query);
-            const active = yield* Effect.forEach(
-                ranked,
-                ({ item: { url } }) =>
-                    client.installation({ url }).pipe(
-                        Effect.tapError((error) => Effect.logWarning(Cause.fail(error))),
-                        Effect.result,
-                    ),
-                { concurrency: 'unbounded' },
-            );
-            const offered = Array.dedupeWith([...installations, ...Array.getSuccesses(active)], sameBundle).filter(({ url }) => !Record.has(byBundle, url.href));
+            const [active, failures] = yield* Effect.partition(ranked, ({ item: { url } }) => client.installation({ url }).pipe(Effect.tapError((error) => Effect.logWarning(Cause.fail(error)))), { concurrency: 'unbounded' });
+            const offered = Array.dedupeWith([...installations, ...active], sameBundle).filter(({ url }) => !Record.has(byBundle, url.href));
             const found = yield* Array.isReadonlyArrayEmpty(offered) ? Effect.succeed([]) : identifyInstallations(offered);
-            return { applications: found, failure: Array.getFailures([live, ...active])[0] ?? unreadable[0] };
+            return { applications: found, failure: Result.match(live, { onFailure: (failure) => failure, onSuccess: () => failures[0] ?? unreadable[0] }) };
         });
         const locate = Effect.fnUntraced(function* (url: URL) {
             const installation = yield* client.installation({ url }).pipe(Effect.filterOrFail(Predicate.not(isBackground), (entry) => new Cause.IllegalArgumentError(`${entry.name}: activation policy ${entry.activationPolicy}, no window to drive`)));

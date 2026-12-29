@@ -1,10 +1,10 @@
-import { Array, Option, Record, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FAULT_TOKENS = new Set(['error', 'errors', 'exception', 'exceptions', 'alloc', 'allocs', 'allocation', 'allocations', 'fault', 'faults', 'miss', 'misses', 'drop', 'drops', 'gc', 'leak', 'leaks', 'contention']);
 const HIGHER_TOKENS = new Set(['throughput', 'bandwidth', 'bw', 'gflops', 'tflops', 'gbps', 'mbps', 'kbps', 'tbps', 'bps', 'fps', 'ipc', 'ops', 'qps', 'rps']);
-const TIME_UNIT_NS: Record.ReadonlyRecord<string, number> = { ns: 1, us: 1e3, µs: 1e3, μs: 1e3, ms: 1e6, s: 1e9 };
+const TIME_UNIT_NS = new Map(Object.entries({ ns: 1, us: 1e3, µs: 1e3, μs: 1e3, ms: 1e6, s: 1e9 }));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,10 +35,10 @@ const inferPolarity = (metric: string): typeof Series.fields.polarity.Type => {
 const completeSeries = (reading: typeof Reading.Type, metric: string): typeof Series.Type => {
     const { unit, polarity = inferPolarity(metric), budget = 'latency', sampling = 'sampled' } = reading;
     const rounds = 'rounds' in reading ? reading.rounds : Array.of(reading.samples);
-    const scale = unit === undefined ? undefined : TIME_UNIT_NS[unit];
+    const scale = TIME_UNIT_NS.get(unit ?? '');
     const traits = { polarity, budget, sampling };
     return scale === undefined
-        ? { ...traits, rounds, ...(unit !== undefined && { unit }) }
+        ? { ...traits, rounds, ...Struct.pick(reading, ['unit']) }
         : {
               ...traits,
               unit: 'ns',
@@ -64,21 +64,17 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     static readonly Case = Case;
     static readonly Measurement = Schema.Struct({ benchmarks: Suite.fields.benchmarks, host: Schema.optionalKey(Host.mapFields(Struct.map(Schema.optionalKey))) });
 
-    static readonly isTiming = (metric: string, { unit = '' }: { readonly unit?: string }): boolean => unit in TIME_UNIT_NS || /(?:^|_)(?:cycles|energy_nj|ns)$/v.test(metric);
+    static readonly isTiming = (metric: string, { unit = '' }: { readonly unit?: string }): boolean => TIME_UNIT_NS.has(unit) || /(?:^|_)(?:cycles|energy_nj|ns)$/v.test(metric);
 
-    static readonly regime = (metric: string, series: typeof Series.Type): 'context' | 'timing' | 'zero-tolerance' | 'exact' | 'sampled' =>
-        Array.findFirst(
-            [
-                ['context', series.budget === 'residency' || series.sampling === 'context' || /(?:^|_)(?:(?:per_)?second|per_sec|ratio|throughput)$/v.test(metric) || /\/(?:s|sec|second)$/v.test(series.unit ?? '')],
-                ['timing', Suite.isTiming(metric, series)],
-                ['zero-tolerance', series.budget === 'zero-tolerance'],
-                ['exact', series.sampling === 'exact'],
-            ] as const,
-            ([, holds]) => holds,
-        ).pipe(
-            Option.map(([regime]) => regime),
-            Option.getOrElse(() => 'sampled' as const),
-        );
+    static readonly regime = (metric: string, series: typeof Series.Type) => {
+        const regimes = [
+            ['context', series.budget === 'residency' || series.sampling === 'context' || /(?:^|_)(?:(?:per_)?second|per_sec|ratio|throughput)$/v.test(metric) || /\/(?:s|sec|second)$/v.test(series.unit ?? '')],
+            ['timing', Suite.isTiming(metric, series)],
+            ['zero-tolerance', series.budget === 'zero-tolerance'],
+            ['exact', series.sampling === 'exact'],
+        ] as const;
+        return regimes.find(([, holds]) => holds)?.[0] ?? 'sampled';
+    };
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

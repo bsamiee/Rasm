@@ -1,5 +1,5 @@
 import { Locale } from '@rasm/intl/locale';
-import { Array, Boolean, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, DateTime, Effect, Function, Optic, Option, pipe, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { PDFDocument } from 'mupdf';
 import { Standard } from '#/conformance/standard';
@@ -106,32 +106,37 @@ class Metadata extends Schema.Class<Metadata, { readonly brand: unique symbol }>
     static readonly write = Effect.fn('Metadata.write')(function* (document: PdfDocument, { info, language, claims, displayTitle }: typeof Changes.Type) {
         const writeProperties = Effect.fnUntraced(function* (changes: typeof Info.Type) {
             const { packet, size, described, info: stored } = yield* readBoth(document);
-            const claimTime = yield* Option.match(Option.firstSomeOf([Option.fromUndefinedOr(changes.ModDate), Option.fromUndefinedOr(stored.ModDate)]), { onNone: () => DateTime.now, onSome: Effect.succeed });
-            const entries = yield* encodeEntries(changes).pipe(Effect.orDie);
-            const statements = yield* encodeStatements(changes).pipe(Effect.orDie);
-            const withdrawnClaims = (claims === undefined ? [] : identifications(described)).map((identification) => ({ ...identification, mirror: isInInfoDictionary(identification.standard) }));
-            const newClaims = (claims ?? []).map((standard) => ({ claim: Standard.claim(standard, claimTime), mirror: isInInfoDictionary(standard) }));
-            const replacedNamespaces = new Set([...withdrawnClaims.map(({ namespace }) => namespace), ...newClaims.map(({ claim }) => claim.namespace)]);
+            const claimTime = changes.ModDate ?? stored.ModDate ?? (yield* DateTime.now);
+            const [entries, statements] = yield* Effect.all([encodeEntries(changes), encodeStatements(changes)]).pipe(Effect.orDie);
+            const withdrawn = claims === undefined ? [] : identifications(described);
+            const newClaims = (claims ?? []).map((standard) => ({ standard, ...Standard.claim(standard, claimTime) }));
+            const replacedNamespaces = new Set([...withdrawn, ...newClaims].map(Struct.get('namespace')));
+            const properties = Struct.keys(FIELDS).map((key) => ({ key, field: FIELDS[key], entry: entries[key], statement: statements[key] }));
             yield* document.use('document information', (pdf) => {
-                withdrawnClaims
-                    .filter(({ mirror }) => mirror)
-                    .forEach(({ properties }) => {
-                        Record.keys(properties).forEach((key) => {
-                            pdf.getTrailer().get('Info').delete(key);
-                        });
+                const trailer = pdf.getTrailer();
+                const dictionary = trailer.get('Info');
+                withdrawn
+                    .filter(isInInfoDictionary)
+                    .flatMap((claim) => Record.keys(claim.properties))
+                    .forEach((key) => {
+                        dictionary.delete(key);
                     });
-                const infoEntries = [...rows(entries).map(({ key, value, field }) => [key, ENTRIES[field.entry].write(pdf, value)] as const), ...newClaims.filter(({ mirror }) => mirror).flatMap(({ claim }) => Record.toEntries(claim.properties).map(([key, value]) => [key, pdf.newString(value)] as const))];
-                if (infoEntries.length > 0) {
-                    const dictionary = Option.getOrElse(PdfObject.present(pdf.getTrailer().get('Info')), () => pdf.addObject({}));
-                    infoEntries.forEach(([key, value]) => {
-                        dictionary.put(key, value);
-                    });
-                    pdf.getTrailer().put('Info', dictionary);
-                }
+                const values = [
+                    ...properties.flatMap(({ key, field, entry }) => Array.fromNullishOr(entry).map((value) => [key, ENTRIES[field.entry].write(pdf, value)] as const)),
+                    ...newClaims.filter(isInInfoDictionary).flatMap((claim) => Record.collect(claim.properties, (key, value) => [key, pdf.newString(value)] as const)),
+                ];
+                Array.match(values, {
+                    onEmpty: Function.constVoid,
+                    onNonEmpty: (items) =>
+                        PdfObject.put(
+                            PdfObject.ensure(trailer, 'Info', () => pdf.addObject({})),
+                            Record.fromEntries(items),
+                        ),
+                });
             });
-            const { prolog, root, epilog } = yield* Option.match(packet, { onNone: () => decodePacket(EMPTY_PACKET), onSome: Effect.succeed });
-            const { optic, rdf } = yield* Effect.fromOption(findRdf(root), () => PdfError.of({ _tag: 'Malformed' }, 'XMP metadata'));
-            const prepared = Array.match(Optic.getAll(rdf, DESCRIPTIONS), {
+            const { prolog, root, epilog, focus } = yield* Option.match(packet, { onNone: () => decodePacket(EMPTY_PACKET), onSome: Effect.succeed });
+            const { optic, rdf } = yield* Effect.fromOption(focus, () => PdfError.of({ _tag: 'Malformed' }, 'XMP metadata'));
+            const prepared = Array.match(described, {
                 onEmpty: () => {
                     const { prefix, declarations } = binding(bindings(rdf.namespaces), NAMESPACES.rdf, 'rdf');
                     const description = declareNamespaces({ name: `${prefix}:Description`, namespace: NAMESPACES.rdf, localName: 'Description', attributes: { [`${prefix}:about`]: '' }, children: [], namespaces: rdf.namespaces }, declarations);
@@ -146,25 +151,19 @@ class Metadata extends Schema.Class<Metadata, { readonly brand: unique symbol }>
                         .flatMap(Xml.children(qualified(NAMESPACES.pdfaExtension, 'schemas')))
                         .flatMap(Xml.children(qualified(NAMESPACES.rdf, 'Bag')))
                         .flatMap(Xml.children(qualified(NAMESPACES.rdf, 'li')))
-                        .filter((item) =>
-                            [item, ...Xml.children(item, qualified(NAMESPACES.rdf, 'Description'))].every((resource) =>
-                                Xml.attribute(resource, NAMESPACES.pdfaSchema, 'namespaceURI').pipe(
-                                    Option.orElse(() => Option.map(Xml.child(resource, qualified(NAMESPACES.pdfaSchema, 'namespaceURI')), Xml.text)),
-                                    Option.exists((uri) => replacedNamespaces.has(uri)),
-                                    Boolean.not,
-                                ),
-                            ),
-                        ),
+                        .filter((item) => [item, ...Xml.children(item, qualified(NAMESPACES.rdf, 'Description'))].every((resource) => !Option.exists(schemaURI(resource), (uri) => replacedNamespaces.has(uri)))),
                 })),
             );
             const editedDescriptions = [
-                ...rows(statements).map(({ value, field }) => ({
-                    namespace: NAMESPACES[field.prefix],
-                    prefix: field.prefix,
-                    name: field.name,
-                    value: Option.match(field.container, { onNone: () => value, onSome: (kind) => ({ kind, items: (bound: string, namespaces: Xml.Namespaces | undefined) => [{ name: `${bound}:li`, namespace: NAMESPACES.rdf, localName: 'li', attributes: CONTAINERS[kind], namespaces, children: [value] }] }) }),
-                })),
-                ...newClaims.flatMap(({ claim }) => Record.toEntries(claim.properties).map(([name, value]) => ({ namespace: claim.namespace, prefix: claim.prefix, name, value }))),
+                ...properties.flatMap(({ statement, field }) =>
+                    Array.fromNullishOr(statement).map((value) => ({
+                        namespace: NAMESPACES[field.prefix],
+                        prefix: field.prefix,
+                        name: field.name,
+                        value: Option.match(field.container, { onNone: () => value, onSome: (kind) => ({ kind, items: (bound: string, namespaces: Xml.Namespaces | undefined) => [{ name: `${bound}:li`, namespace: NAMESPACES.rdf, localName: 'li', attributes: CONTAINERS[kind], namespaces, children: [value] }] }) }),
+                    })),
+                ),
+                ...newClaims.flatMap(({ namespace, prefix, properties: values }) => Record.collect(values, (name, value) => ({ namespace, prefix, name, value }))),
                 ...Option.toArray(schemas)
                     .filter(({ added, foreign }) => added.length + foreign.length > 0)
                     .map(({ added, foreign }) => ({
@@ -220,7 +219,7 @@ class Metadata extends Schema.Class<Metadata, { readonly brand: unique symbol }>
                 },
                 Array.map(
                     prepared.described,
-                    withoutProperties(({ namespace, localName }) => withdrawnClaims.some((identification) => identification.namespace === namespace) || (Option.isSome(schemas) && namespace === NAMESPACES.pdfaExtension && localName === 'schemas')),
+                    withoutProperties(({ namespace, localName }) => withdrawn.some((identification) => identification.namespace === namespace) || (Option.isSome(schemas) && namespace === NAMESPACES.pdfaExtension && localName === 'schemas')),
                 ),
             );
             const events = [...prolog, ...Xml.toEvents(optic.replace(DESCRIPTIONS.replace(editedDescriptions, prepared.rdf), root))];
@@ -230,7 +229,7 @@ class Metadata extends Schema.Class<Metadata, { readonly brand: unique symbol }>
             yield* document.use('XMP metadata', (pdf) => {
                 const catalog = pdf.getTrailer().get('Root');
                 Option.match(
-                    Option.liftPredicate(catalog.get('Metadata'), (stream) => stream.isStream()),
+                    Option.liftPredicate(catalog.get('Metadata'), (value) => value.isStream()),
                     {
                         onSome: (stream) => {
                             stream.writeStream(bytes);
@@ -264,18 +263,10 @@ const decodeStatements = Schema.decodeEffect(Statements);
 const encodeEntries = Schema.encodeEffect(Entries);
 const encodeStatements = Schema.encodeEffect(Statements);
 
-const isInInfoDictionary = (standard: Standard) => {
+const isInInfoDictionary = ({ standard }: { readonly standard: Standard }) => {
     const { family } = Standard.attributes[standard];
     return family === 'X' || family === 'E';
 };
-
-const rows = (encoded: Partial<Record<keyof typeof FIELDS, string>>) =>
-    Struct.keys(FIELDS).flatMap((key) =>
-        Option.fromUndefinedOr(encoded[key]).pipe(
-            Option.map((value) => ({ value, field: FIELDS[key], key })),
-            Option.toArray,
-        ),
-    );
 
 const qualified = (namespace: string, localName: string) => `{${namespace}}${localName}`;
 
@@ -291,11 +282,10 @@ const hasAttributes = (attributes: Record.ReadonlyRecord<string, string>) => (it
 const resolveName = (holder: Xml.Element, key: string) => Option.filter(Xml.resolveQName(holder, key), ({ localName }) => localName !== key);
 
 const bindings = (scope: Xml.Namespaces | undefined): Record.ReadonlyRecord<string, string> =>
-    pipe(
-        Array.unfold(scope, (level) => Option.fromUndefinedOr(level).pipe(Option.map(({ declarations, parent }) => [declarations, parent] as const))),
-        Array.reverse,
-        Array.flatMap(Record.toEntries),
-        Record.fromEntries,
+    Record.fromEntries(
+        Array.unfold(scope, (level) => Option.map(Option.fromUndefinedOr(level), ({ declarations, parent }) => [declarations, parent] as const))
+            .toReversed()
+            .flatMap(Record.toEntries),
     );
 
 const binding = (scope: Record.ReadonlyRecord<string, string>, namespace: string, prefix: string): { readonly prefix: string; readonly declarations: Record.ReadonlyRecord<string, string> } =>
@@ -345,42 +335,49 @@ const findRdf = (root: Xml.Element) =>
         ),
     );
 
-const identifications = (described: readonly Xml.Element[]) =>
-    pipe(
-        described.flatMap((description) => [
-            ...Record.toEntries(description.attributes).flatMap(([qualifiedName, text]) =>
-                resolveName(description, qualifiedName).pipe(
-                    Option.map((name) => ({ ...name, text })),
-                    Option.toArray,
-                ),
-            ),
-            ...Xml.children(description, '*')
-                .filter(({ children }) => children.every(Predicate.isString))
-                .flatMap((property) =>
-                    Option.all({ namespace: Option.fromUndefinedOr(property.namespace), localName: Option.fromUndefinedOr(property.localName) }).pipe(
-                        Option.map((name) => ({ ...name, text: Xml.text(property) })),
-                        Option.toArray,
-                    ),
-                ),
-        ]),
-        Array.groupBy(({ namespace }) => namespace),
-        Record.collect((namespace, group) => ({ namespace, properties: Record.fromIterableWith(group, ({ localName, text }) => [localName, text]) })),
-        Array.flatMap((claim) =>
-            Standard.of(claim).pipe(
-                Option.map((standard) => ({ ...claim, standard })),
-                Option.toArray,
-            ),
-        ),
-    );
+const identifications = (described: readonly Xml.Element[]) => {
+    const values = described.flatMap((description) => [
+        ...Record.toEntries(description.attributes).flatMap(([key, text]) => Option.toArray(resolveName(description, key)).map(({ namespace, localName }) => ({ namespace, localName, text }))),
+        ...Xml.children(description, '*').flatMap((property) => {
+            const { namespace, localName, children } = property;
+            return namespace !== undefined && localName !== undefined && children.every(Predicate.isString) ? [{ namespace, localName, text: Xml.text(property) }] : [];
+        }),
+    ]);
+    return Record.collect(Array.groupBy(values, Struct.get('namespace')), (namespace, group) => {
+        const properties = Record.fromIterableWith(group, ({ localName, text }) => [localName, text]);
+        return Option.toArray(Standard.of({ namespace, properties })).map((standard) => ({ namespace, properties, standard }));
+    }).flat();
+};
 
 const withoutProperties =
     (isRemoved: (name: Pick<Xml.Element, 'namespace' | 'localName'>) => boolean) =>
     (description: Xml.Element): Xml.Element => ({ ...description, attributes: Record.filter(description.attributes, (_, key) => !Option.exists(resolveName(description, key), isRemoved)), children: description.children.filter((node) => Predicate.isString(node) || !isRemoved(node)) });
 
+const propertyReader = (namespace: string, name: string, read: (property: Xml.Element) => Option.Option<string>) => {
+    const key = qualified(namespace, name);
+    return (description: Xml.Element) => Option.orElse(Xml.attribute(description, namespace, name), () => Option.flatMap(Xml.child(description, key), read));
+};
+
+const schemaURI = propertyReader(NAMESPACES.pdfaSchema, 'namespaceURI', (property) => Option.some(Xml.text(property)));
+const readers = Record.map(FIELDS, ({ prefix, name }) =>
+    propertyReader(NAMESPACES[prefix], name, (property) =>
+        Option.match(Array.head(containers(property)), {
+            onNone: () => Option.some(Xml.text(property)),
+            onSome: (list) => {
+                const items = Xml.children(list, qualified(NAMESPACES.rdf, 'li'));
+                return Option.map(
+                    Option.orElse(Array.findFirst(items, hasAttributes(CONTAINERS.Alt)), () => Array.head(items)),
+                    Xml.text,
+                );
+            },
+        }),
+    ),
+);
+
 const decodePacket = Effect.fnUntraced(function* (bytes: Uint8Array) {
     const events = yield* Stream.make(bytes).pipe(Stream.pipeThroughChannel(Xml.decode({ namespaces: 'strict' })), Stream.runCollect);
     const root = yield* Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(['*'])), Stream.runHead, Effect.flatMap(Effect.fromOption));
-    return { prolog: Array.takeWhile(events, Predicate.not(Predicate.isTagged('StartElement'))), root, epilog: pipe(events, Array.reverse, Array.takeWhile(Predicate.not(Predicate.isTagged('EndElement'))), Array.reverse) };
+    return { focus: findRdf(root), prolog: Array.takeWhile(events, Predicate.not(Predicate.isTagged('StartElement'))), root, epilog: pipe(events, Array.reverse, Array.takeWhile(Predicate.not(Predicate.isTagged('EndElement'))), Array.reverse) };
 }, Effect.mapError(MALFORMED));
 
 const readBoth = Effect.fnUntraced(function* (document: PdfDocument) {
@@ -390,31 +387,8 @@ const readBoth = Effect.fnUntraced(function* (document: PdfDocument) {
         return { stored: Option.map(packet, (stream) => own(stream.readStream()).asUint8Array().slice()), entries: Record.getSomes(Record.map(FIELDS, ({ entry }, key) => ENTRIES[entry].read(trailer.get('Info', key)))) };
     });
     const packet = yield* Effect.transposeOption(Option.map(stored, decodePacket));
-    const described = pipe(
-        packet,
-        Option.flatMap(({ root }) => findRdf(root)),
-        Option.match({ onNone: () => [], onSome: ({ rdf }) => Optic.getAll(rdf, DESCRIPTIONS) }),
-    );
-    const statements = Record.map(FIELDS, ({ prefix, name }) =>
-        Array.findFirst(described, (description) =>
-            Xml.attribute(description, NAMESPACES[prefix], name).pipe(
-                Option.orElse(() =>
-                    Option.flatMap(Xml.child(description, qualified(NAMESPACES[prefix], name)), (property) =>
-                        Option.match(Array.head(containers(property)), {
-                            onNone: () => Option.some(Xml.text(property)),
-                            onSome: (list) => {
-                                const items = Xml.children(list, qualified(NAMESPACES.rdf, 'li'));
-                                return Option.map(
-                                    Option.orElse(Array.findFirst(items, hasAttributes(CONTAINERS.Alt)), () => Array.head(items)),
-                                    Xml.text,
-                                );
-                            },
-                        }),
-                    ),
-                ),
-            ),
-        ),
-    );
+    const described = Option.match(Option.flatMap(packet, Struct.get('focus')), { onNone: () => [], onSome: ({ rdf }) => Optic.getAll(rdf, DESCRIPTIONS) });
+    const statements = Record.map(readers, (read) => Array.findFirst(described, read));
     const [dictionary, xmp] = yield* Effect.all([decodeEntries(entries), decodeStatements(Record.getSomes(statements))]).pipe(Effect.mapError(MALFORMED));
     return { packet, size: Option.match(stored, { onNone: () => 0, onSome: ({ length }) => length }), described, info: Info.make({ ...dictionary, ...xmp }) };
 });

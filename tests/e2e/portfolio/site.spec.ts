@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
+import { publication } from '#/publication';
 import { it } from '#/test';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -104,9 +105,9 @@ it('frames the hero photograph around its focus point of 20 across and 80 down',
     await expect(page.getByRole('main').getByRole('img', { name: 'Reading room' })).toHaveCSS('object-position', '20% 80%');
 });
 
-it('holds the 1600 by 1000 shape of a cover from before its image arrives until after', ENGINES, async ({ page, app }) => {
+it('holds the 1600 by 1000 shape of a cover from before its image arrives until after', ENGINES, async ({ page }) => {
     const released = Promise.withResolvers<void>();
-    await page.route(`**/api/assets/${app.content.library.placed.id}`, (route) => released.promise.then(() => route.continue()));
+    await page.route(`**/api/assets/${publication.library.section.asset.id}`, (route) => released.promise.then(() => route.continue()));
     await visit(page);
     const cover = page.getByRole('region', { name: 'Tide Archive', exact: true }).getByRole('figure');
     await cover.scrollIntoViewIfNeeded();
@@ -291,8 +292,8 @@ it('moves a zoomed sheet under a dragging pointer with Pan on, and leaves the pa
     }),
 );
 
-it('says that an enlarged sheet is loading, why it failed, and opens it on a second try', { tag: ['@engines', '@webkit'] }, async ({ app, page, problems }) => {
-    const file = `**/api/assets/${app.content.files[3].asset.id}`;
+it('says that an enlarged sheet is loading, why it failed, and opens it on a second try', { tag: ['@engines', '@webkit'] }, async ({ page, problems }) => {
+    const file = `**/api/assets/${publication.library.drawings.asset.id}`;
     const waiting = Promise.withResolvers<undefined>();
     problems.expect(/^GET .*\/api\/assets\//v);
     await page.goto('/');

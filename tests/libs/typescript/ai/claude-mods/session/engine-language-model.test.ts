@@ -2,7 +2,7 @@ import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { expect, layer } from '@effect/vitest';
 import { serveModel } from '@rasm/testing-claude-mods/serve-model';
-import { Array, Context, Deferred, Effect, Formatter, Layer, Predicate, Queue, Schema } from 'effect';
+import { Array, Context, Deferred, Effect, Formatter, Function, Layer, Order, Predicate, Queue, Schema, Struct } from 'effect';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { PluginSession } from '#/plugin-session';
 
@@ -36,16 +36,13 @@ class Studio extends Context.Service<Studio>()('@rasm/test-claude-mods/session/e
             'Show your picture.': show('mcp__sample__swatch', 'image/png'),
             'Show your document.': show('mcp__sample__swatch', 'application/pdf'),
         };
-        const { url, requests } = yield* serveModel(({ unanswered }) => {
-            const matches = Object.entries(answers).map(([words, answer]) => ({ position: unanswered.lastIndexOf(words), answer }));
-            return (
-                matches
-                    .filter(({ position }) => position !== -1)
-                    .toSorted((left, right) => left.position - right.position)
-                    .at(-1)?.answer ?? Effect.succeed({ text: ['noted'] })
-            );
+        const { env, requests } = yield* serveModel(({ unanswered }) => {
+            const matches = Object.entries(answers)
+                .map(([words, answer]) => ({ position: unanswered.lastIndexOf(words), answer }))
+                .filter(({ position }) => position >= 0);
+            return Array.match(matches, { onEmpty: Function.constUndefined, onNonEmpty: (found) => Array.max(found, Order.mapInput(Order.Number, Struct.get('position'))).answer });
         });
-        const { evaluate, prompt } = yield* PluginSession.make({ plugin: 'sample-plugin', env: { ANTHROPIC_BASE_URL: url }, flags: ['--allowedTools', 'mcp__sample__swatch'] });
+        const { evaluate, prompt } = yield* PluginSession.make({ plugin: 'sample-plugin', env, flags: ['--allowedTools', 'mcp__sample__swatch'] });
         const sentRequests = Queue.clear(requests).pipe(Effect.flatMap(Effect.forEach(({ body }) => decodeSent(body))), Effect.map(Array.map(({ messages, system, tools }) => ({ messages, system: system.slice(1), tools: tools.map(({ name }) => name) }))));
         return { address, evaluate, isGone, isWaiting, prompt, sentRequests };
     }),

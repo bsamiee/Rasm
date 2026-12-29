@@ -1,6 +1,6 @@
 import type { RecordFields } from '@rasm/records/fields';
 import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
-import { Array, DateTime, Match, Option, Predicate, Record, Redacted, Schema } from 'effect';
+import { Array, DateTime, Function, Match, Option, Predicate, Record, Redacted, Schema } from 'effect';
 import type { View } from 'effect/ui';
 import { InputCheckbox } from '#/input/checkbox';
 import { InputChoice } from '#/input/choice';
@@ -35,9 +35,9 @@ interface SchemaInput<Msg> extends InputField<unknown, Msg> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const createParser = ({ text: codec }: RecordFields[string]) => {
+const parserFor = Function.memoize(({ text: codec }: RecordFields[string]) => {
     const decode = Schema.decodeUnknownOption(codec);
-    const encode = (value: unknown) => Option.filter(Schema.encodeUnknownOption(codec)(value), Predicate.isString);
+    const encode = Function.flow(Schema.encodeUnknownOption(codec), Option.filter(Predicate.isString));
     return {
         format: (value: unknown): string => Option.getOrElse(encode(value), () => (Predicate.isString(value) ? value : '')),
         parse: (text: string): unknown => Option.getOrElse(decode(text), () => text),
@@ -52,7 +52,7 @@ const createParser = ({ text: codec }: RecordFields[string]) => {
                 Option.getOrElse(() => instant),
             ),
     };
-};
+});
 
 const toInstant = (value: unknown): Option.Option<DateTime.DateTime> => (DateTime.isDateTime(value) ? Option.some(value) : Option.filter(Option.some(value), Predicate.isDate).pipe(Option.flatMap(DateTime.make)));
 
@@ -71,7 +71,7 @@ const drawGroup = <Msg>(h: Localized<Msg>, { value: _value, onUpdate: _onUpdate,
 
 const SchemaInput = <Msg>(h: Localized<Msg>, field: SchemaInput<Msg>): View.Input<Msg> => {
     const { definition, precision = 'minute', timeZone, options = definition.options, fields = {}, tag, cases = {}, rows = [], add, value, onUpdate, onCommit, ...frame } = field;
-    const parser = createParser(definition);
+    const parser = parserFor(definition);
     const drawText = () => InputText(h, { ...frame, value: parser.format(value), onUpdate: onUpdate && ((text) => onUpdate(parser.parseUnfinished(text))), onCommit: onCommit && ((text) => onCommit(parser.parse(text))) });
     const drawFields = (entries: Record.ReadonlyRecord<string, SchemaInput<Msg>>) => Record.values(entries).map((entry) => SchemaInput(h, entry));
     const drawFiles = (files: readonly unknown[], multiple: boolean, toValue: (files: readonly File[]) => unknown) => {

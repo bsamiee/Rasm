@@ -1,11 +1,9 @@
 import { CodePointMapData8, CodePointSetData, GeneralCategoryGroup, GraphemeClusterBreak, JoiningType } from '@rasm/icu/icu4x';
 import { median } from 'd3-array';
-import { Array, Cache, Effect, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
+import { Array, Effect, Number, Option, Order, Record, Result, Struct } from 'effect';
 import { TypesettingError } from '#/errors';
-import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
 import { KerningProfile } from '#/kerning/profile';
-import type { CharacterStyle } from '#/style/character';
 import { CursiveJoin } from '#/text/cursive-join';
 import { ScriptRun } from '#/text/script-run';
 import { Span } from '#/text/span';
@@ -24,8 +22,6 @@ const BEARINGS = { left: { facing: 'right', of: ({ left }: KerningProfile) => Nu
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Optical = Extract<CharacterStyle['kerning'], { readonly _tag: 'Optical' }>;
-type Subject = Pick<FontInstance, 'character' | 'synthesis'> & { readonly script: string };
 type Pair = { readonly text: string; readonly preceding: { readonly span: Span; readonly font: FontInstance }; readonly following: { readonly span: Span }; readonly left: KerningProfile; readonly right: KerningProfile; readonly side: 'left' | 'right'; readonly metricsKerning: number; readonly scale: number };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -51,8 +47,8 @@ const measure = (font: FontInstance, script: string) => {
         });
     return { isJoined: dual.some((letter) => !glyphs(letter.repeat(3)).isSubsetOf(glyphs(letter))), floor };
 };
-const SPACINGS = Function.memoize((face: FontFace) => Effect.runSync(Cache.make({ capacity: Infinity, lookup: ({ character, synthesis, script }: Subject) => Effect.sync(() => measure(face.at(character, synthesis), script)) })));
-const kern = ({ rows, fallback, rise }: Optical['joins'], { text, preceding, following, left, right, side, metricsKerning, scale }: Pair, floor: (side: Pair['side']) => Option.Option<number>) => {
+const analyze = KerningProfile.analyze((font, script) => Effect.sync(() => measure(font, script)));
+const kern = ({ rows, fallback, rise }: Parameters<typeof analyze>[0]['joins'], { text, preceding, following, left, right, side, metricsKerning, scale }: Pair, floor: (side: Pair['side']) => Option.Option<number>) => {
     const unit = following.span.slice(text);
     const lettersOf = (part: string) => CursiveJoin.of(part).flatMap(Struct.get('letters'));
     const facingLetters = { following: lettersOf(unit).slice(0, 2), preceding: lettersOf(preceding.span.slice(text)).slice(-1) };
@@ -61,11 +57,11 @@ const kern = ({ rows, fallback, rise }: Optical['joins'], { text, preceding, fol
     const limit = { slant: boundary.slant * scale, top: Option.getOrElse(boundary.top, () => ascender) * scale, bottom: Option.getOrElse(boundary.bottom, () => descender) * scale };
     const [placedLeft, placedRight] = side === 'right' ? [left.bound('right', limit), right] : [left, right.bound('left', limit)];
     const reach = Math.round(rise * left.bandsPerEm);
-    const fits = Array.filterMap(Array.range(-reach, reach), (lift) => {
-        const gaps = [...KerningProfile.measureGaps(placedLeft, placedRight, { following: side, rise: lift }).values()];
-        return Array.isArrayNonEmpty(gaps) ? Result.succeed({ gap: Array.min(gaps, Order.Number), rise: lift / left.bandsPerEm }) : Result.failVoid;
+    const fits = Array.filterMap(LONE_PUNCTUATION.test(unit) ? [] : Array.range(-reach, reach), (lift) => {
+        const minimum = KerningProfile.minimumGap(placedLeft, placedRight, side === 'left' ? lift : -lift);
+        return minimum === Infinity ? Result.failVoid : Result.succeed({ gap: minimum, rise: lift / left.bandsPerEm });
     });
-    return Array.match(LONE_PUNCTUATION.test(unit) ? [] : fits, {
+    return Array.match(fits, {
         onEmpty: Option.none,
         onNonEmpty: (candidates) => {
             const fit = Array.max(candidates, BY_FIT);
@@ -83,11 +79,7 @@ const JoinKerning = {
             .map(([start, end]) => Span.between(start, end))
             .filter((span, index) => index % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
     separators: /^\p{Zs}?$/v,
-    calibrate: ({ face, joins, ...subject }: Subject & Optical & { readonly face: FontFace }) =>
-        SPACINGS(face).pipe(
-            Cache.get(Struct.pick(subject, ['character', 'synthesis', 'script'])),
-            Effect.flatMap(({ isJoined, floor }) => (isJoined ? Effect.succeed({ fit: Option.none(), kern: (pair: Pair) => kern(joins, pair, floor) }) : TypesettingError.of({ _tag: 'Unsupported' }, `cursive joins of ${face.name()}`))),
-        ),
+    calibrate: (subject: Parameters<typeof analyze>[0]) => Effect.flatMap(analyze(subject), ({ isJoined, floor }) => (isJoined ? Effect.succeed({ fit: Option.none(), kern: (pair: Pair) => kern(subject.joins, pair, floor) }) : TypesettingError.of({ _tag: 'Unsupported' }, `cursive joins of ${subject.face.name()}`))),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

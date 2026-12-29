@@ -5,32 +5,16 @@ import { PdfDocument } from '@rasm/pdf/document';
 import { Annotation } from '@rasm/pdf/interactive/annotation';
 import { FormField } from '@rasm/pdf/interactive/form-field';
 import { Box } from '@rasm/vector/primitives/box';
-import { Effect, Option } from 'effect';
+import { Effect, Function, Option, Record, Struct } from 'effect';
 import { pageTexts } from '#/page-texts';
 import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const values = (document: PdfDocument) =>
-    FormField.list(document).pipe(
-        Effect.map((fields) =>
-            Object.fromEntries(
-                fields.map((field) => [
-                    field.name,
-                    FormField.match(field, {
-                        Text: ({ value }) => value,
-                        Checkbox: ({ checked }) => checked,
-                        Radio: ({ selected }) => Option.getOrUndefined(selected),
-                        ComboBox: ({ selected }) => Option.getOrUndefined(selected),
-                        ListBox: ({ selected }) => selected,
-                        Signature: ({ signed }) => signed,
-                        Button: () => undefined,
-                    }),
-                ]),
-            ),
-        ),
-    );
+const selectedValue = ({ selected }: Pick<typeof FormField.cases.Radio.Type, 'selected'>) => Option.getOrUndefined(selected);
+const valueOf = FormField.match({ Text: Struct.get('value'), Checkbox: Struct.get('checked'), Radio: selectedValue, ComboBox: selectedValue, ListBox: Struct.get('selected'), Signature: Struct.get('signed'), Button: Function.constUndefined });
+const values = (document: PdfDocument) => Effect.map(FormField.list(document), (fields) => Record.fromIterableWith(fields, (field) => [field.name, valueOf(field)]));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

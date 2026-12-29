@@ -1,22 +1,21 @@
-import { readFileSync } from 'node:fs';
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { FontFace } from '@rasm/typesetting/font/face';
 import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Array, Effect, flow, Option, Order, Schema, Struct } from 'effect';
+import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const DIGITS_AV = [...Array.range(0x30, 0x39), 0x41, 0x56];
 const decodePlan = Schema.decodeEffect(Schema.fromJsonString(FontFace.SubsetPlan));
-const opened = (data: Uint8Array) => FontLoader.use(({ open }) => open(data));
-const inter = opened(readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'))));
+const inter = fonts.open(fonts.inter);
 const subset = (plan: Parameters<FontLoader['Service']['subset']>[1]) => FontLoader.use((loader) => Effect.flatMap(inter, (face) => loader.subset(face, plan)));
-const subsetted = flow(subset, Effect.flatMap(opened));
+const subsetted = flow(subset, Effect.flatMap(fonts.open));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.subset', (methods) => {
+fonts.suite('FontLoader.subset', (methods) => {
     methods.effect.each([
         { unicodes: { _tag: 'Text', text: 'Hello' }, codePoints: [0x48, 0x65, 0x6c, 0x6f] },
         { unicodes: { _tag: 'Set', codePoints: [0x41, 0x56, 0x10_ff_fd] }, codePoints: [0x41, 0x56] },
@@ -37,7 +36,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.subset', (
         'writes a $container file under its signature that opens to the subset code points',
         Effect.fnUntraced(function* ({ container, signature }) {
             const bytes = yield* subset({ unicodes: { _tag: 'Set', codePoints: [0x41] }, container });
-            assert.deepStrictEqual({ signature: [...bytes.subarray(0, 4)], codePoints: [...(yield* opened(bytes)).codePoints] }, { signature, codePoints: [0x41] });
+            assert.deepStrictEqual({ signature: [...bytes.subarray(0, 4)], codePoints: [...(yield* fonts.open(bytes)).codePoints] }, { signature, codePoints: [0x41] });
         }),
     );
 
@@ -127,7 +126,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.subset', (
     ] as const)(
         'slices the code points $codePoints by Script_Extensions of the letters the face holds into CSS unicode-range lists',
         Effect.fnUntraced(function* ({ codePoints, slices }) {
-            const face = yield* opened(sampleFont({ family: 'Scripts', glyphs: codePoints.map((unicode) => ({ name: `u${unicode.toString(16)}`, unicode, advance: 600, right: 500, top: 700 })) }));
+            const face = yield* fonts.open(sampleFont({ family: 'Scripts', glyphs: codePoints.map((unicode) => ({ name: `u${unicode.toString(16)}`, unicode, advance: 600, right: 500, top: 700 })) }));
             assert.sameDeepMembers<(typeof slices)[number] | ReturnType<typeof face.slices>[number]>(face.slices(), [...slices]);
         }),
     );

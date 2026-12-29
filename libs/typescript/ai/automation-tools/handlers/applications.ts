@@ -10,7 +10,7 @@ import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Ref, Result, type Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Equivalence, HashSet, Number, Option, Record, Ref, Result, type Schema, Stream, Struct } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import type { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
@@ -26,8 +26,6 @@ const CONJUNCTION = new Intl.ListFormat('en');
 
 type ApplicationsParameters = Tool.Parameters<(typeof AutomationTools)['tools']['applications']>;
 type ApplicationsResult = Tool.Success<(typeof AutomationTools)['tools']['applications']>;
-
-const noInstances = new Instances({ entries: [] });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -140,18 +138,25 @@ const close = Effect.fnUntraced(function* ({ application, ...options }: Applicat
             }),
     );
     yield* target.lease(leaving.map(({ instance, name, identifier }) => ({ _tag: 'quitting', instance, name: name ?? identifier })));
-    const outcomes = yield* Effect.forEach(leaving, ({ instance }) => client.quit({ instance, ...Struct.renameKeys(Struct.pick(options, ['quitMode', 'wait']), { quitMode: 'mode', wait: 'within' }) }).pipe(AutomationError.toResult), { concurrency: 'unbounded' });
-    const exited = Array.zipWith(leaving, outcomes, ({ instance }, outcome) => (Option.exists(Result.getSuccess(outcome), Predicate.not(Instance.isRunning)) ? [instance] : [])).flat();
-    const present = yield* Array.isReadonlyArrayEmpty(exited) && outcomes.every(Result.isSuccess)
+    const request = Struct.renameKeys(Struct.pick(options, ['quitMode', 'wait']), { quitMode: 'mode', wait: 'within' });
+    const outcomes = yield* Effect.forEach(
+        leaving,
+        (each) =>
+            client.quit({ instance: each.instance, ...request }).pipe(
+                AutomationError.toResult,
+                Effect.map((outcome) => ({ each, outcome })),
+            ),
+        { concurrency: 'unbounded' },
+    );
+    const exited = outcomes.flatMap(({ each, outcome }) => (Result.isSuccess(outcome) && !Instance.isRunning(outcome.success) ? [each.instance] : []));
+    const present = yield* Array.isReadonlyArrayEmpty(exited) && outcomes.every(({ outcome }) => Result.isSuccess(outcome))
         ? Effect.succeed(instances)
         : client.instances.changes.pipe(
               Stream.filter((now) => !exited.some((instance) => now.isRunning(instance))),
               Stream.runHead,
               Effect.map(Option.getOrElse(() => instances)),
           );
-    return {
-        quit: Array.zipWith(leaving, outcomes, (each, outcome) => ({ instance: { ...each, state: Result.match(outcome, { onSuccess: Struct.get('state'), onFailure: () => Option.getOrElse(present.get(each.instance), () => each).state }) }, outcome: Result.map(outcome, Struct.pick(['released'])) })),
-    } satisfies ApplicationsResult;
+    return { quit: outcomes.map(({ each, outcome }) => ({ instance: { ...each, state: Result.match(outcome, { onSuccess: Struct.get('state'), onFailure: () => Option.getOrElse(present.get(each.instance), () => each).state }) }, outcome: Result.map(outcome, Struct.pick(['released'])) })) } satisfies ApplicationsResult;
 }, Effect.scoped);
 
 // --- [LISTING]
@@ -169,7 +174,7 @@ const describe = Effect.fnUntraced(function* (application: string) {
         { concurrency: 'unbounded' },
     );
     const installation = Result.getOrElse(detail, () => row);
-    const instances = Result.getOrElse(listed, () => noInstances);
+    const instances = Result.getOrElse(listed, () => Instances.empty);
     const openCommand = Option.flatMap(Option.flatMap(dictionary, Result.getSuccess), Struct.get('open'));
     const scripted = Option.contains(row.scriptable, true) ? dictionary : Option.none();
     return {
@@ -185,24 +190,20 @@ const describe = Effect.fnUntraced(function* (application: string) {
 const list = Effect.fnUntraced(function* ({ documents = [], installed = false }: ApplicationsParameters) {
     const [catalog, client, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Handle]);
     const [bundles, listedInstances, target, listings, registered] = yield* Effect.all([catalog.byBundle, Effect.result(client.instances.get), handle.get(TargetState.Current), openersFor(documents), client.installed.get], { concurrency: 'unbounded' });
-    const instances = Result.getOrElse(listedInstances, () => noInstances);
-    const discovered = Record.values(
-        Record.fromIterableBy(
-            listings.flatMap(Struct.get('installations')).filter(({ url }) => !Record.has(bundles, url.href)),
-            ({ url }) => url.href,
-        ),
+    const instances = Result.getOrElse(listedInstances, () => Instances.empty);
+    const openers = Array.groupBy(
+        listings.flatMap(({ installations, document }) => installations.map((installation) => ({ installation, document }))),
+        ({ installation }) => installation.url.href,
     );
+    const discovered = Record.toEntries(openers).flatMap(([href, matches]) => (Record.has(bundles, href) ? [] : [Array.lastNonEmpty(matches).installation]));
     const additional = yield* Array.match(discovered, { onEmpty: () => Effect.succeed([]), onNonEmpty: catalog.identifyInstallations });
     const offered = { ...bundles, ...Record.fromIterableBy(additional, ({ url }) => url.href) };
     const entries = Record.values(offered);
-    const openers = Array.groupBy(
-        listings.flatMap(({ installations, document }) => installations.map(({ url }) => ({ bundle: url.href, document }))),
-        Struct.get('bundle'),
-    );
     const opening = Record.values(Record.intersection(openers, offered, (matches, row) => ({ row, opens: matches.map(Struct.get('document')) })));
-    const scope = Array.isReadonlyArrayEmpty(documents) ? entries.map((row) => ({ row, opens: Array.empty<URL>() })) : opening;
+    const all = Array.isReadonlyArrayEmpty(documents);
+    const scope = all ? entries.map((row) => ({ row, opens: Array.empty<URL>() })) : opening;
     const subject = `application opening ${CONJUNCTION.format(documents.map(Struct.get('href')))}`;
-    yield* Array.isReadonlyArrayNonEmpty(documents) && Array.isReadonlyArrayEmpty(opening) ? SearchError.from({ _tag: 'Missing' }, subject, { candidates: entries.map(Struct.get('name')) })() : Effect.void;
+    yield* !all && Array.isReadonlyArrayEmpty(opening) ? SearchError.from({ _tag: 'Missing' }, subject, { candidates: entries.map(Struct.get('name')) })() : Effect.void;
 
     const registeredBundles = new Set(registered.installations.map(({ url }) => url.href));
     const rows = scope
@@ -213,12 +214,12 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
         .filter(({ opens, matched }) => opens.length + matched.length > 0);
     const listed = new Set(rows.map(({ row }) => row.url.href));
     const shownInstances = new Set(rows.flatMap(({ matched }) => matched.map(Struct.get('instance'))));
-    const unlistedInstances = Array.isReadonlyArrayEmpty(documents) ? instances.entries.filter(({ instance, url, state }) => !shownInstances.has(instance) && !Record.has(bundles, url.href) && isPresenting(state)) : [];
+    const unlistedInstances = all ? instances.entries.filter(({ instance, url, state }) => !shownInstances.has(instance) && !Record.has(bundles, url.href) && isPresenting(state)) : [];
     const unlisted = yield* Effect.forEach(Record.values(Array.groupBy(unlistedInstances, ({ url }) => url.href)), (group) => {
         const [{ name, identifier, url }] = group;
         return Effect.map(catalog.drivenBy(identifier), (drivenBy) => ({ name: name ?? identifier, url, instances: group, drivenBy, opens: [] }));
     });
-    const outermost = Array.isReadonlyArrayEmpty(documents)
+    const outermost = all
         ? entries.filter(({ url }) => {
               const folders = Array.unfold(new URL('..', url), (folder) => (folder.pathname === '/' ? Option.none() : Option.some([folder.href, new URL('..', folder)] as const)));
               return !folders.some((href) => Record.has(bundles, href));
@@ -228,7 +229,7 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
         ...targetOf(target, instances),
         applications: [...rows.map(({ row, opens, matched }) => ({ ...Struct.pick(row, ['name', 'url', 'drivenBy']), instances: matched, opens })), ...unlisted],
         unreadable: [...Array.getFailures([listedInstances]), ...listings.flatMap(({ unreadable }) => unreadable)],
-        ...(Array.isReadonlyArrayEmpty(documents) && { installed: installed ? outermost.filter(({ url }) => !listed.has(url.href)).map(Struct.get('name')) : outermost.length }),
+        ...(all && { installed: installed ? outermost.filter(({ url }) => !listed.has(url.href)).map(Struct.get('name')) : outermost.length }),
     } satisfies ApplicationsResult;
 });
 

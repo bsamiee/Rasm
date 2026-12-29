@@ -27,7 +27,6 @@ const Move = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeStepOptions = Schema.decodeUnknownEffect(Options);
-const isMove = Schema.is(Move);
 
 const replaceEnvironment = (next: NodeJS.ProcessEnv) =>
     Effect.sync(() => {
@@ -79,13 +78,8 @@ const upgradeExecutor = executor(
         commands: Schema.NonEmptyArray(Schema.Union([Move, Step])).annotate({ description: 'Argument lists and executor steps of every tool run in order up to the first failure, a dry run running preview in place of apply, printing apply where no preview is given, and passing dryRun to each executor step' }),
     }).annotate({ description: 'Runs the upgrade commands and executor steps of every tool of a project' }),
     function* ({ commands, dryRun }, context) {
-        yield* Effect.forEach(
-            commands,
-            Effect.fnUntraced(function* (entry) {
-                yield* isMove(entry) ? move(entry, dryRun, context.root) : step(entry, dryRun, context);
-            }),
-            { discard: true },
-        ).pipe(Effect.scoped);
+        const steps = commands.map((entry) => ('apply' in entry ? move(entry, dryRun, context.root) : step(entry, dryRun, context)));
+        yield* Effect.scoped(Effect.all(steps, { discard: true }));
     },
 );
 

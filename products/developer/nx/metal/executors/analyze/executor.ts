@@ -114,6 +114,7 @@ const analyzeExecutor = executor.batch(
             // --- [SELECTION]
 
             const parser = yield* Effect.cached(ExecutorCommand.parse);
+            const includeFlags = (folders: readonly string[]) => folders.map((folder) => `-I${resolve(root, folder)}`);
             const packageOptions = Effect.fnUntraced(function* (name: string) {
                 const { stdout } = yield* runProcess(['pkg-config', '--cflags', name], { cwd: root });
                 const flags = String.hasNonWhitespace(stdout) ? yield* Effect.fromOption((yield* parser)(stdout), NxError.undecodable(name)) : [];
@@ -161,7 +162,7 @@ const analyzeExecutor = executor.batch(
                         Effect.fnUntraced(function* ({ units, includes, pkgConfig, options }) {
                             const remaining = units.filter((unit) => !compiled.has(unit));
                             const flags = remaining.length === 0 ? [] : yield* Effect.forEach(pkgConfig, (name) => Cache.get(packages, name));
-                            const words = ['--config', resolve(root, config), ...deployment, ...includes.map((at) => `-I${resolve(root, at)}`), ...flags.flat(), ...options];
+                            const words = ['--config', resolve(root, config), ...deployment, ...includeFlags(includes), ...flags.flat(), ...options];
                             return remaining.map((unit) => ({ unit, words }));
                         }),
                     );
@@ -185,25 +186,27 @@ const analyzeExecutor = executor.batch(
                 });
                 return { id, total: all.size, found, units: paths.length === 0 ? all : indexed(found.flatMap(Struct.get('shaders'))) };
             });
-            const found = Map.groupBy(tasks.flatMap(Struct.get('found')), Struct.get('path'));
-            const uncovered = found
-                .entries()
-                .filter(([, rows]) => rows.every(({ shaders }) => shaders.length === 0))
-                .map(([path]) => path)
-                .toArray();
+            const found = tasks.flatMap(Struct.get('found'));
+            const coveredPaths = new Set(found.filter(({ shaders }) => shaders.length > 0).map(Struct.get('path')));
+            const uncovered = new Set(found.map(Struct.get('path'))).difference(coveredPaths);
             const owners = new Set(batch.map(({ project }) => project.name));
-            const peers = Record.values(requested).filter(({ target }) => !owners.has(target.project) && batch.some((task) => task.target === target.target));
-            const missing = uncovered.filter(
+            const targets = new Set(batch.map(Struct.get('target')));
+            const peers = (uncovered.size === 0 ? [] : Record.values(requested))
+                .filter(({ target }) => !owners.has(target.project) && targets.has(target.target))
+                .flatMap(({ target: { project, target, configuration }, overrides }) => {
+                    const configured = projectGraph.nodes[project]?.data.targets?.[target];
+                    return Option.toArray(readers({ ...configured?.options, ...configured?.configurations?.[configuration ?? ''], ...overrides }));
+                })
+                .flatMap(({ groups, __overrides_unparsed__ }) => __overrides_unparsed__.map((file) => ({ path: relative(root, resolve(root, file)), groups })));
+            const byPath = Map.groupBy(peers, Struct.get('path'));
+            const missing = [...uncovered].filter(
                 (path) =>
-                    !peers.some(({ target: { project, target, configuration }, overrides }) => {
-                        const configured = projectGraph.nodes[project]?.data.targets?.[target];
-                        const peer = readers({ ...configured?.options, ...configured?.configurations?.[configuration ?? ''], ...overrides });
-                        return Option.exists(
-                            peer,
-                            ({ groups, __overrides_unparsed__ }) =>
-                                __overrides_unparsed__.some((file) => relative(root, resolve(root, file)) === path) && groups.some(({ units, includes, options }) => units.some((unit) => reads(path)({ unit, words: [...includes.map((folder) => `-I${resolve(root, folder)}`), ...options] }))),
-                        );
-                    }),
+                    !(byPath.get(path) ?? []).some(({ groups }) =>
+                        groups.some(({ units, includes, options }) => {
+                            const words = [...includeFlags(includes), ...options];
+                            return units.some((unit) => reads(path)({ unit, words }));
+                        }),
+                    ),
             );
             yield* missing.length === 0 ? Effect.void : NxError.of({ _tag: 'Refused', detail: `no shader of ${[...owners].join(', ')} is there or includes a file there` }, missing.join(', '));
 
@@ -216,8 +219,8 @@ const analyzeExecutor = executor.batch(
                     .keys()
                     .flatMap((key) => Array.fromNullishOr(analyzed.get(key)))
                     .toArray();
-                const headers = covered.filter(({ unit }) => HEADERS.has(extname(unit))).length;
-                const kept = covered.filter(Struct.get('reused')).length;
+                const headers = Array.countBy(covered, ({ unit }) => HEADERS.has(extname(unit)));
+                const kept = Array.countBy(covered, Struct.get('reused'));
                 const stopped = covered.filter(({ findings }) => findings.length > 0);
                 return { task: id, result: { success: stopped.length === 0, terminalOutput: `${gathered(stopped).join('')}Shaders ${covered.length - headers}/${total}, header contexts ${headers}. Compiled ${covered.length - kept}, unchanged ${kept}, refused ${stopped.length}\n` } };
             });

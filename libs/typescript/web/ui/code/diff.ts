@@ -1,7 +1,7 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
-import { Array, Equal, Function, HashSet, Iterable, Option, Predicate, Record, Schema, TextDiff, UndefinedOr } from 'effect';
+import { Array, Equal, Function, HashSet, Iterable, Option, Predicate, Record, Schema, Struct, TextDiff, UndefinedOr } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
@@ -82,7 +82,7 @@ const messages = translate(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Tag = Schema.Literals(['Equal', 'Delete', 'Insert']);
+const Tag = Schema.Literals(Struct.keys(rowKinds));
 
 const Row = Schema.Struct({ _tag: Tag, text: Schema.String, before: Schema.Natural, after: Schema.Natural });
 
@@ -121,65 +121,53 @@ type Hunk = typeof Hunk.Type;
 
 type Count = Omit<Hunk, 'rows'>;
 
-type Change = Array.NonEmptyReadonlyArray<Row>;
-
 type Line = typeof CodeLine.Type;
 
 type Marks = readonly (typeof CodeLine.Mark.Type)[];
 
 type MarksByRow = ReadonlyMap<Row, Marks>;
 
-type ClassifiedLine = { readonly line: string; readonly hunk?: Hunk; readonly row?: Tag; readonly startsFile?: boolean };
+type ClassifiedLine = { readonly line: string; readonly hunk?: Count; readonly row?: TextDiff.HunkLine; readonly startsFile?: boolean };
 
-type ClassifierState = { readonly remaining: Count; readonly isHeader: boolean };
+type ClassifierState = Count & { readonly isHeader: boolean };
 
 // --- [PATCH] ---------------------------------------------------------------------------
 
-const numberRows = (start: Count, lines: readonly { readonly _tag: Tag; readonly text: string }[]): Hunk => ({
-    ...start,
-    rows: Array.mapAccum(lines, start, (position, { _tag, text }) => [
-        { before: position.before + rowKinds[_tag].before, after: position.after + rowKinds[_tag].after },
-        { _tag, text, before: position.before, after: position.after },
-    ])[1],
-});
+const advance = ({ before, after }: Count, tag: Tag) => ({ before: before + rowKinds[tag].before, after: after + rowKinds[tag].after });
 
-const classifyHunkLine = ({ remaining, isHeader }: ClassifierState, line: string): readonly [ClassifierState, ClassifiedLine] => {
-    const row = tagsBySign[line.charAt(0)] ?? 'Equal';
-    return line.startsWith('\\')
-        ? [{ remaining, isHeader }, { line }]
-        : [
-              { remaining: { before: remaining.before - rowKinds[row].before, after: remaining.after - rowKinds[row].after }, isHeader },
-              { line, row },
-          ];
-};
+const numberRows = (start: Count, lines: readonly TextDiff.HunkLine[]): Hunk => ({ ...start, rows: Array.mapAccum(lines, start, (position, { _tag, text }) => [advance(position, _tag), { _tag, text, ...position }])[1] });
 
-const classifyHeaderLine = ({ remaining, isHeader }: ClassifierState, line: string, next = ''): readonly [ClassifierState, ClassifiedLine] => {
+const classifyHeader = ({ isHeader }: ClassifierState, line: string, next = ''): readonly [ClassifierState, ClassifiedLine] => {
+    const start = HUNK.exec(line)?.groups;
+    const before = Number(start?.['beforeLines'] ?? 1);
+    const after = Number(start?.['afterLines'] ?? 1);
     const isGit = line.startsWith('diff --git ');
     const isPair = line.startsWith('--- ') && next.startsWith('+++ ');
     const isBinary = BINARY.test(line);
-    return [
-        { remaining, isHeader: isGit || isPair || (isHeader && !isBinary) },
-        { line, startsFile: isGit || ((isPair || isBinary) && !isHeader) },
-    ];
+    return start === undefined
+        ? [
+              { before: 0, after: 0, isHeader: isGit || isPair || (isHeader && !isBinary) },
+              { line, startsFile: isGit || (!isHeader && (isPair || isBinary)) },
+          ]
+        : [
+              { before, after, isHeader: false },
+              { line, hunk: { before: Number(start['before']) + Number(before === 0), after: Number(start['after']) + Number(after === 0) } },
+          ];
 };
 
-const startHunk = (line: string): Option.Option<readonly [ClassifierState, ClassifiedLine]> =>
-    Option.map(Option.fromNullishOr(HUNK.exec(line)?.groups), ({ before, beforeLines = '1', after, afterLines = '1' }) => {
-        const remaining = { before: Number(beforeLines), after: Number(afterLines) };
-        const hunk = { before: Number(before) + (remaining.before === 0 ? 1 : 0), after: Number(after) + (remaining.after === 0 ? 1 : 0), rows: [] };
-        return [
-            { remaining, isHeader: false },
-            { line, hunk },
-        ];
-    });
+const classifyLines = (lines: readonly string[]) =>
+    Array.mapAccum(lines, { before: 0, after: 0, isHeader: false }, (state: ClassifierState, line, index): readonly [ClassifierState, ClassifiedLine] => {
+        const tag = tagsBySign[line.charAt(0)] ?? 'Equal';
+        const row: readonly [ClassifierState, ClassifiedLine] = line.startsWith('\\')
+            ? [state, { line }]
+            : [
+                  { before: state.before - rowKinds[tag].before, after: state.after - rowKinds[tag].after, isHeader: false },
+                  { line, row: { _tag: tag, text: line.slice(1) } },
+              ];
+        return state.before > 0 || state.after > 0 ? row : classifyHeader(state, line, lines[index + 1]);
+    })[1];
 
-const classifyLines = (lines: readonly string[]): readonly ClassifiedLine[] =>
-    Array.mapAccum(lines, { remaining: { before: 0, after: 0 }, isHeader: false }, (state: ClassifierState, line, index) => (state.remaining.before > 0 || state.remaining.after > 0 ? classifyHunkLine(state, line) : Option.getOrElse(startHunk(line), () => classifyHeaderLine(state, line, lines[index + 1]))))[1];
-
-const splitBefore = <A>(items: readonly A[], startsGroup: (item: A) => boolean): readonly Array.NonEmptyReadonlyArray<A>[] => {
-    const starts = items.flatMap((item, index) => (startsGroup(item) ? [index] : []));
-    return Array.zip(starts, [...starts.slice(1), items.length]).flatMap(([from, to]) => Array.liftPredicate<readonly A[], Array.NonEmptyReadonlyArray<A>>(Array.isReadonlyArrayNonEmpty)(items.slice(from, to)));
-};
+const splitBefore = (lines: readonly ClassifiedLine[], starts: (line: ClassifiedLine) => boolean) => Iterator.from(Iterable.groupWith(lines, (_, next) => !starts(next))).filter(([first]) => starts(first));
 
 const unquotePath = (quotedPath: string): string => {
     const [path = ''] = quotedPath.split('\t', 1);
@@ -207,13 +195,16 @@ const createFile = (lines: Array.NonEmptyReadonlyArray<ClassifiedLine>): typeof 
     const after = parsePath(findHeader('rename to ') ?? findHeader('copy to '), statedPaths.after);
     const mode = Option.all({ before: Option.fromUndefinedOr(findHeader('old mode ')), after: Option.fromUndefinedOr(findHeader('new mode ')) });
     const status = statusHeaders.find(([name]) => findHeader(name) !== undefined)?.[1] ?? 'changed';
-    const hunks = splitBefore(lines, ({ hunk }) => hunk !== undefined).flatMap(([{ hunk = { before: 1, after: 1, rows: [] } }, ...rows]) => {
-        const { before: first, after: second } = hunk;
-        return numberRows(
-            { before: first, after: second },
-            rows.flatMap(({ row, line }) => Array.fromNullishOr(row).map((_tag) => ({ _tag, text: line.slice(1) }))),
-        );
-    });
+    const hunks = splitBefore(lines, ({ hunk }) => hunk !== undefined)
+        .flatMap(([{ hunk }, ...body]) =>
+            Array.fromNullishOr(hunk).map((start) =>
+                numberRows(
+                    start,
+                    body.flatMap(({ row }) => Array.fromNullishOr(row)),
+                ),
+            ),
+        )
+        .toArray();
     const rows = hunks.flatMap((hunk) => hunk.rows);
     return {
         ...(before !== undefined && status !== 'added' && { before }),
@@ -229,45 +220,57 @@ const createFile = (lines: Array.NonEmptyReadonlyArray<ClassifiedLine>): typeof 
 
 const parsePatch = (patch: string): readonly (typeof PatchFile.Type)[] => {
     const lines = classifyLines(CodeLine.splitLines(patch.replace(/\r?\n$/v, '')));
-    const first = lines.findIndex(({ hunk }) => hunk !== undefined);
-    const files = splitBefore(lines, ({ startsFile = false }) => startsFile);
-    const headerlessFiles = splitBefore(lines.slice(Math.max(0, first)), (line) => line === lines[first]);
-    return (files.length === 0 ? headerlessFiles : files).map(createFile);
+    const files = splitBefore(lines, ({ startsFile }) => startsFile === true)
+        .map(createFile)
+        .toArray();
+    return files.length > 0
+        ? files
+        : Array.match(
+              Array.dropWhile(lines, ({ hunk }) => hunk === undefined),
+              { onEmpty: () => [], onNonEmpty: (body) => [createFile(body)] },
+          );
 };
 
 // --- [TEXTS] ---------------------------------------------------------------------------
 
-const createHunks = (before: string, after: string, { context, maxEdits }: { readonly context?: number | undefined; readonly maxEdits?: number | undefined } = {}): readonly Hunk[] =>
-    TextDiff.hunks(TextDiff.lines(before, after, { maxEdits }), { context }).map(({ beforeStart, afterStart, lines }) =>
-        numberRows(
-            { before: beforeStart + 1, after: afterStart + 1 },
-            lines.map(({ _tag, text }) => ({ _tag, text: text.replace(/\r?\n$/v, '') })),
-        ),
-    );
+const getHunks = Function.memoize((source: typeof Source.Type): readonly Hunk[] =>
+    'file' in source
+        ? source.file.hunks
+        : TextDiff.hunks(TextDiff.lines(source.before, source.after), { context: source.context }).map(({ beforeStart, afterStart, lines }) =>
+              numberRows(
+                  { before: beforeStart + 1, after: afterStart + 1 },
+                  lines.map(({ _tag, text }) => ({ _tag, text: text.replace(/\r?\n$/v, '') })),
+              ),
+          ),
+);
 
-const diffWords = (before: string, after: string) => {
-    const wordsBefore = before.match(PIECES) ?? [];
-    const wordsAfter = after.match(PIECES) ?? [];
-    const edits = TextDiff.diff(wordsBefore, wordsAfter);
-    const countNonSpace = (pieces: readonly string[]) => pieces.join('').replaceAll(/\s/gv, '').length;
-    const equalLength = countNonSpace(edits.flatMap((edit) => (edit._tag === 'Equal' ? edit.items : [])));
-    const isRelated = equalLength > 0 && 2 * equalLength >= Math.min(countNonSpace(wordsBefore), countNonSpace(wordsAfter));
-    const ranges = (side: Tag) => {
-        const sideEdits = edits.filter(({ _tag }) => _tag === 'Equal' || _tag === side);
-        return Array.mapAccum(sideEdits, 0, (start, { _tag, items }) => {
-            const text = items.join('');
-            const end = start + text.length;
-            return [end, _tag === side && text.trim() !== '' ? Option.some({ start, end }) : Option.none()];
-        })[1];
-    };
-    return { before: isRelated ? Array.getSomes(ranges('Delete')) : [], after: isRelated ? Array.getSomes(ranges('Insert')) : [] };
+const diffWords = (before: Row, after: Row): readonly (readonly [Row, Marks])[] => {
+    const edits = TextDiff.diff(before.text.match(PIECES) ?? [], after.text.match(PIECES) ?? []);
+    const count = (text: string) => text.replaceAll(/\s/gv, '').length;
+    const common = edits.reduce((length, edit) => length + (edit._tag === 'Equal' ? count(edit.items.join('')) : 0), 0);
+    const ranges = (side: 'Delete' | 'Insert'): Marks =>
+        Array.getSomes(
+            Array.mapAccum(
+                edits.filter(({ _tag }) => _tag === 'Equal' || _tag === side),
+                0,
+                (start, { _tag, items }) => {
+                    const text = items.join('');
+                    const end = start + text.length;
+                    return [end, _tag === side && text.trim() !== '' ? Option.some({ start, end, kind: rowKinds[side].label }) : Option.none()];
+                },
+            )[1],
+        );
+    return common > 0 && 2 * common >= Math.min(count(before.text), count(after.text))
+        ? [
+              [before, ranges('Delete')],
+              [after, ranges('Insert')],
+          ]
+        : [];
 };
 
 // --- [ROWS] ----------------------------------------------------------------------------
 
 const getAddress = ({ _tag, before, after }: Row): typeof Address.Type => (_tag === 'Delete' ? { side: 'before', line: before } : { side: 'after', line: after });
-
-const getHunks = Function.memoize((source: typeof Source.Type): readonly Hunk[] => ('file' in source ? source.file.hunks : createHunks(source.before, source.after, { context: source.context })));
 
 const getSideTexts = Function.memoize((source: typeof Source.Type) => {
     const joinRows = ({ rows }: Hunk, omittedTag: Tag) => rows.flatMap(({ _tag, text }) => (_tag === omittedTag ? [] : [text])).join('\n');
@@ -279,52 +282,43 @@ const getSideTexts = Function.memoize((source: typeof Source.Type) => {
         : (['before', 'after'] as const).map((side) => ({ side, first: 1, code: source[side] }));
 });
 
-const groupRuns = (rows: readonly Row[]): readonly Change[] => Array.fromIterable(Iterable.groupWith(rows, (row, next) => (row._tag === 'Equal') === (next._tag === 'Equal')));
+const arrange = Function.memoize((rows: readonly Row[]) => {
+    const runs = Iterator.from(Iterable.groupWith(rows, (row, next) => (row._tag === 'Equal') === (next._tag === 'Equal')))
+        .map((run) => {
+            const sides = Array.groupBy(run, ({ _tag }) => _tag);
+            return { first: run[0], before: sides.Delete ?? sides.Equal ?? [], after: sides.Insert ?? sides.Equal ?? [] };
+        })
+        .toArray();
+    const changes = runs.flatMap(({ first, before, after }) => (first._tag === 'Equal' ? [] : [{ first, before: before.length, after: after.length }]));
+    const pairs = runs.flatMap(({ before, after }) => Array.makeBy(Math.max(before.length, after.length), (index) => [before[index], after[index]] as const));
+    const marks: MarksByRow = new Map(pairs.flatMap(([before, after]) => (before === undefined || after === undefined || before === after ? [] : diffWords(before, after))));
+    return { changes, pairs, marks };
+});
 
-const getChanges = Function.memoize((source: typeof Source.Type): readonly Change[] => getHunks(source).flatMap(({ rows }) => groupRuns(rows).filter(([{ _tag }]) => _tag !== 'Equal')));
+const getChanges = Function.memoize((source: typeof Source.Type) => getHunks(source).flatMap(({ rows }) => arrange(rows).changes));
 
-const countSides = (change: Change): Count => ({ before: change.filter(({ _tag }) => _tag !== 'Insert').length, after: change.filter(({ _tag }) => _tag !== 'Delete').length });
-
-const decideChange = ({ before, after }: typeof Texts.Type, change: Change, isKept: boolean): typeof Texts.Type => {
-    const [first] = change;
-    const count = countSides(change);
-    const splitSide = (text: string, start: number, length: number) => {
-        const lines = text.split(/(?<=\n)/v);
-        const end = start - 1 + length;
-        return { head: lines.slice(0, start - 1), part: lines.slice(start - 1, end), tail: lines.slice(end) };
+const decideChange = (texts: typeof Texts.Type, change: ReturnType<typeof getChanges>[number], isKept: boolean): typeof Texts.Type => {
+    const apply = (target: keyof Count, other: keyof Count) => {
+        const lines = texts[target].split(/(?<=\n)/v);
+        const start = change.first[target] - 1;
+        const from = change.first[other] - 1;
+        const part = texts[other].split(/(?<=\n)/v).slice(from, from + change[other]);
+        return [...lines.slice(0, start), ...part, ...lines.slice(start + change[target])].join('');
     };
-    const sides = { before: splitSide(before, first.before, count.before), after: splitSide(after, first.after, count.after) };
-    const join = (side: 'before' | 'after', source: 'before' | 'after') => [...sides[side].head, ...sides[source].part, ...sides[side].tail].join('');
-    return isKept ? { before: join('before', 'after'), after } : { before, after: join('after', 'before') };
+    return isKept ? { before: apply('before', 'after'), after: texts.after } : { before: texts.before, after: apply('after', 'before') };
 };
-
-const pairRows = (rows: readonly Row[]): readonly (readonly [before: Row | undefined, after: Row | undefined])[] =>
-    groupRuns(rows).flatMap((run) => {
-        const before = run.filter(({ _tag }) => _tag !== 'Insert');
-        const after = run.filter(({ _tag }) => _tag !== 'Delete');
-        return Array.makeBy(Math.max(before.length, after.length), (index) => [before[index], after[index]] as const);
-    });
-
-const createWordMarks = (before: Row, after: Row): readonly (readonly [Row, Marks])[] => {
-    const ranges = diffWords(before.text, after.text);
-    return [
-        [before, ranges.before.map((range) => ({ ...range, kind: 'deleted' }))],
-        [after, ranges.after.map((range) => ({ ...range, kind: 'inserted' }))],
-    ];
-};
-
-const getWordMarks = Function.memoize((rows: readonly Row[]): MarksByRow => new Map(pairRows(rows).flatMap(([before, after]) => (before === undefined || after === undefined || before === after ? [] : createWordMarks(before, after)))));
 
 const createSections = (source: typeof Source.Type, expandedGaps: HashSet.HashSet<number>) => {
     const allLines = 'file' in source ? [] : CodeLine.splitLines(source.after);
     const hunks = getHunks(source);
     return [...hunks, undefined].map((hunk, index) => {
         const last = hunks[index - 1]?.rows.at(-1);
-        const from = { before: last === undefined ? 1 : last.before + rowKinds[last._tag].before, after: last === undefined ? 1 : last.after + rowKinds[last._tag].after };
+        const from = last === undefined ? { before: 1, after: 1 } : advance(last, last._tag);
         const count = Math.max(0, (hunk?.after ?? ('file' in source ? from.after : allLines.length + 1)) - from.after);
         const isExpanded = HashSet.has(expandedGaps, from.after);
         const hiddenRows = isExpanded && count > 0 ? Array.makeBy(count, (offset): Row => ({ _tag: 'Equal', text: allLines[from.after - 1 + offset] ?? '', before: from.before + offset, after: from.after + offset })) : [];
-        return { gap: count === 0 || isExpanded ? undefined : { from: from.after, count }, rows: [...hiddenRows, ...(hunk?.rows ?? [])], marks: getWordMarks(hunk?.rows ?? []) };
+        const { pairs, marks } = arrange(hunk?.rows ?? []);
+        return { gap: count === 0 || isExpanded ? undefined : { from: from.after, count }, rows: [...hiddenRows, ...(hunk?.rows ?? [])], pairs: [...hiddenRows.map((row) => [row, row] as const), ...pairs], marks };
     });
 };
 
@@ -351,8 +345,7 @@ const Diff = Html.component({
             const { source } = $.props;
             const changes = getChanges(source);
             const change = changes[index];
-            const count = change === undefined ? { before: 0, after: 0 } : countSides(change);
-            return 'file' in source || change === undefined ? $.model : $.evolve({ decided: { index, line: change[0].after, offset: isKept ? 0 : count.before - count.after } }).emit(Events.ChangeDecided({ ...decideChange(source, change, isKept), isKept, remainingCount: changes.length - 1 }));
+            return 'file' in source || change === undefined ? $.model : $.evolve({ decided: { index, line: change.first.after, offset: isKept ? 0 : change.before - change.after } }).emit(Events.ChangeDecided({ ...decideChange(source, change, isKept), isKept, remainingCount: changes.length - 1 }));
         },
         SourceChanged: ($) => {
             const { decided, expandedGaps } = $.model;
@@ -372,7 +365,7 @@ const Diff = Html.component({
         const changes = hasDecisions ? getChanges(source) : [];
         const digits = `${sections.reduce((most, { rows }) => rows.reduce((last, { before, after }) => Math.max(last, before, after), most), 1)}`.length;
         return {
-            changeIndexes: new Map(changes.map(([row], index) => [row, index] as const)),
+            changeIndexes: new Map(changes.map(({ first }, index) => [first, index] as const)),
             sections,
             layout,
             text,
@@ -432,9 +425,9 @@ const renderDiff = <Msg>(
         return [...annotatedRows.map(renderDecision), renderCell(before, 'before'), renderCell(after, 'after'), ...annotatedRows.map((row) => renderAnnotation?.(getAddress(row)))];
     };
     return root(h.section).children(
-        sections.flatMap(({ gap: hiddenRange, rows, marks }) => [
+        sections.flatMap(({ gap: hiddenRange, rows, marks, pairs }) => [
             hiddenRange === undefined ? undefined : (gap?.(h.button, hiddenRange) ?? h.div.attrs({ class: 'part-CodeDiff-expand' })).children(text.unchanged(hiddenRange.count)),
-            ...(layout === 'split' ? pairRows(rows).flatMap((pair) => renderPair(pair, marks)) : rows.flatMap((row) => [renderDecision(row), renderRow(row, getAddress(row), marks, ['before', 'after']), renderAnnotation?.(getAddress(row))])),
+            ...(layout === 'split' ? pairs.flatMap((pair) => renderPair(pair, marks)) : rows.flatMap((row) => [renderDecision(row), renderRow(row, getAddress(row), marks, ['before', 'after']), renderAnnotation?.(getAddress(row))])),
         ]),
     );
 };

@@ -65,8 +65,8 @@ const readFamilies = (rule: Rule): readonly string[] => {
     const selector = Selector.of(rule);
     const isRefined = selector.ast?.every((parts) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some(isDirection));
     const variants = selector.families((node) => (isDirection(node) && selectorParser.isRoot(node.parent?.parent) ? { wildcard: '', variant: node.value } : undefined));
-    const parents = isRefined === true ? Nodes.rules(rule).slice(0, 1) : [];
-    return parents.length > 0 ? parents.map((parent) => Selector.of(parent).canonical) : variants.map(({ family }) => family);
+    const parent = isRefined === true ? Nodes.owner(rule) : undefined;
+    return parent === undefined ? variants.map(({ family }) => family) : [Selector.of(parent).canonical];
 };
 
 const hasPrecedence = (later: Declaration, own: Declaration | undefined): boolean => own?.important !== true || later.important === true;
@@ -131,7 +131,6 @@ const layout = [
 
     defineRule('no-logical-physical-translate', {
         messages: { rejected: (selector: string, translation: string) => `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir()` },
-        options: {},
         check: ({ lexer, sheet, sheets, report }) => {
             const translations = sheet.declared(...TRANSLATIONS).flatMap((decl) => (Nodes.isRule(decl.parent) && !Selector.of(decl.parent).isDirected ? [{ decl, rule: decl.parent }] : []));
             const rules = translations.length === 0 ? [] : sheets.flatMap((entry) => entry.rules).filter((rule) => Selector.of(rule).isDirected);
@@ -200,34 +199,29 @@ const layout = [
                 });
             const lists = [...sheet.declared('grid', 'grid-template').map((decl) => ({ decl, nodes: splitAxes(Value.of(decl).nodes).flatMap((entry) => axes.map((axis) => entry[axis])) })), ...sheet.declared(...axes.flatMap((axis) => TRACKS[axis])).map((decl) => ({ decl, nodes: [Value.of(decl).nodes] }))];
             return lists
-                .filter(
-                    ({ decl }) =>
-                        !Nodes.rules(decl)
-                            .slice(0, 1)
-                            .some((rule) => options.ignoreSelectors(rule.selector) || options.ignoreSelectors(Selector.of(rule).canonical)),
-                )
+                .filter(({ decl }) => {
+                    const rule = Nodes.owner(decl);
+                    return rule === undefined || !(options.ignoreSelectors(rule.selector) || options.ignoreSelectors(Selector.of(rule).canonical));
+                })
                 .flatMap(({ decl, nodes }) => nodes.flatMap((list) => tracks(Value.of(decl), list)));
         },
     }),
 
     defineRule('no-unbounded-field-sizing', {
         messages: { rejected: 'A field sized by its content grows with every character. Give it a maximum size, such as "max-inline-size: 40ch"' },
-        options: {},
         check: ({ sheet, report }) =>
             sheet
                 .declared('field-sizing')
                 .filter((decl) => Value.of(decl).idents.has('content'))
-                .filter((decl) =>
-                    Nodes.rules(decl)
-                        .slice(0, 1)
-                        .some((owner) => Selector.of(owner).subjects?.isSubsetOf(new Set(['select'])) !== true && !sheet.related(owner).element.flatMap(Nodes.declarations).some(isBound)),
-                )
+                .filter((decl) => {
+                    const owner = Nodes.owner(decl);
+                    return owner !== undefined && Selector.of(owner).subjects?.isSubsetOf(new Set(['select'])) !== true && !sheet.related(owner).element.some((rule) => Nodes.declarations(rule).some(isBound));
+                })
                 .map((decl) => report('rejected', decl)),
     }),
 
     defineRule('require-ellipsis-overflow', {
         messages: { rejected: 'Set non-visible inline overflow to make "text-overflow: ellipsis" take effect' },
-        options: {},
         check: ({ sheet, sheets, report }) =>
             sheet
                 .declared('text-overflow')

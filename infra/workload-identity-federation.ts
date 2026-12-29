@@ -11,15 +11,17 @@ const decodePolicy = Schema.decodeUnknownPromise(Schema.fromJsonString(Schema.St
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createWorkloadIdentityFederation = ({ key, provider, repoId, repository, environments }: Pick<Effect.Success<ReturnType<typeof createRepositories>>, 'key' | 'provider' | 'repoId' | 'repository' | 'environments'>, project: string, { publisherId }: Inventory['chromeWebStore']) => {
+const createWorkloadIdentityFederation = ({ key, provider, repository, environments }: Pick<Effect.Success<ReturnType<typeof createRepositories>>, 'key' | 'provider' | 'repository' | 'environments'>, project: string, { publisherId }: Inventory['chromeWebStore']) => {
     const dependsOn = ['serviceusage', 'cloudresourcemanager', 'iam', 'iamcredentials', 'sts', 'chromewebstore'].map((api) => new projects.Service(`${project}-${api}`, { service: `${api}.googleapis.com`, disableOnDestroy: false }));
-    const pool = new iam.WorkloadIdentityPool(`${project}-github`, { workloadIdentityPoolId: 'github', displayName: 'GitHub Actions' }, { dependsOn });
-    const poolProvider = new iam.WorkloadIdentityPoolProvider(`${project}-github`, {
+    const providerId = 'github';
+    const poolName = `${project}-${providerId}`;
+    const pool = new iam.WorkloadIdentityPool(poolName, { workloadIdentityPoolId: providerId, displayName: 'GitHub Actions' }, { dependsOn });
+    const poolProvider = new iam.WorkloadIdentityPoolProvider(poolName, {
         workloadIdentityPoolId: pool.workloadIdentityPoolId,
-        workloadIdentityPoolProviderId: 'github',
+        workloadIdentityPoolProviderId: providerId,
         displayName: key,
         attributeMapping: { 'google.subject': 'assertion.sub', 'attribute.environment': 'assertion.environment' },
-        attributeCondition: interpolate`assertion.repository_id == '${repoId}'`,
+        attributeCondition: interpolate`assertion.repository_id == '${repository.repoId}'`,
         oidc: { issuerUri: 'https://token.actions.githubusercontent.com' },
     });
     const serviceAccounts = {
@@ -28,19 +30,21 @@ const createWorkloadIdentityFederation = ({ key, provider, repoId, repository, e
     };
     const accounts = Record.map(serviceAccounts, ({ accountId, displayName, roles, variables }, purpose) => {
         const { environment } = environments[purpose];
-        const account = new serviceaccount.Account(`${project}-${accountId}`, { accountId, displayName }, { dependsOn });
+        const resource = `${project}-${accountId}`;
+        const account = new serviceaccount.Account(resource, { accountId, displayName }, { dependsOn });
         return {
-            account,
-            workloadIdentityUser: new serviceaccount.IAMMember(`${project}-${accountId}-github`, { serviceAccountId: account.name, role: 'roles/iam.workloadIdentityUser', member: interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.environment/${environment}` }),
-            roles: roles.map((role) => new projects.IAMMember(`${project}-${accountId}-${role}`, { project, role, member: account.member })),
+            resource,
+            serviceAccountId: account.name,
+            workloadIdentityUser: new serviceaccount.IAMMember(`${resource}-${providerId}`, { serviceAccountId: account.name, role: 'roles/iam.workloadIdentityUser', member: interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.environment/${environment}` }),
+            roles: roles.map((role) => new projects.IAMMember(`${resource}-${role}`, { project, role, member: account.member })),
             variables: Record.collect<string, Input<string>, github.ActionsEnvironmentVariable>(
                 { ...variables, GOOGLE_WORKLOAD_IDENTITY_PROVIDER: poolProvider.name, GOOGLE_SERVICE_ACCOUNT: account.email },
-                (variableName, value) => new github.ActionsEnvironmentVariable(`${key}-${purpose}-${variableName}`, { repository, environment, variableName, value }, { provider }),
+                (variableName, value) => new github.ActionsEnvironmentVariable(`${key}-${purpose}-${variableName}`, { repository: repository.name, environment, variableName, value }, { provider }),
             ),
         };
     });
-    return new serviceaccount.IAMBinding(`${project}-${serviceAccounts.release.accountId}-owners`, {
-        serviceAccountId: accounts.release.account.name,
+    return new serviceaccount.IAMBinding(`${accounts.release.resource}-owners`, {
+        serviceAccountId: accounts.release.serviceAccountId,
         role: 'roles/iam.serviceAccountTokenCreator',
         members: projects
             .getIamPolicyOutput({ project }, { dependsOn })

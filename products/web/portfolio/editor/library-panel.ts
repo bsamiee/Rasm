@@ -6,6 +6,7 @@ import { Component, Mount, type Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { FileText, Film } from 'lucide';
+import { EditorMessage } from '#/editor/message';
 import { PlacementFigure } from '#/media/placement-figure';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
@@ -20,22 +21,11 @@ const deleteConfirmation = Labels.confirm('Delete file', 'Deletion is permanent'
 
 const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [Labels.format.bytes(size), Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' })] }, ({ size }) => [Labels.format.bytes(size)]);
 
-const LibraryPanel = <Msg>(
-    h: Html.H<Msg>,
-    options: {
-        readonly assets: typeof Asset.Library.Service;
-        readonly portfolio: Portfolio;
-        readonly published: Portfolio;
-        readonly selectedId: typeof Asset.Id.Type | null;
-        readonly filesRef: Renderer.Ref<HTMLDivElement>;
-        readonly detailRef: Renderer.Ref<HTMLHeadingElement>;
-        readonly onSelect: (id: typeof Asset.Id.Type | null) => Msg;
-        readonly onAddToEntry: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
-        readonly onUseHero: (placement: typeof Placement.Type) => Msg;
-        readonly onDelete: (prompt: ReturnType<typeof Labels.confirm>, id: typeof Asset.Id.Type) => Msg;
-    },
+const LibraryPanel = (
+    h: Html.H<typeof EditorMessage.Type>,
+    options: { readonly assets: typeof Asset.Library.Service; readonly portfolio: Portfolio; readonly published: Portfolio; readonly selectedId: typeof Asset.Id.Type | null; readonly filesRef: Renderer.Ref<HTMLDivElement>; readonly detailRef: Renderer.Ref<HTMLHeadingElement> },
 ) => {
-    const { assets, portfolio, published, selectedId, filesRef, detailRef, onSelect, onAddToEntry, onUseHero, onDelete } = options;
+    const { assets, portfolio, published, selectedId, filesRef, detailRef } = options;
     const selectedAsset = selectedId === null ? Option.none() : Record.get(assets, selectedId);
     const items = Record.values(assets);
     return h.section
@@ -54,7 +44,7 @@ const LibraryPanel = <Msg>(
                                 RovingFocus.Event.isAnyOf(['Picked', 'Toggled'])(event)
                                     ? Option.match(
                                           Array.findFirst(items, ({ id }) => id === event.id),
-                                          { onNone: () => Component.noop, onSome: ({ id }) => onSelect(id) },
+                                          { onNone: () => Component.noop, onSome: ({ id }) => EditorMessage.SelectedAsset({ id }) },
                                       )
                                     : Component.noop,
                             ),
@@ -67,7 +57,7 @@ const LibraryPanel = <Msg>(
                                 .key(asset.id)
                                 .class('library-file')
                                 .attrs({ role: 'option', 'aria-selected': `${isSelected}`, 'data-selected': isSelected ? '' : undefined, [RovingFocus.item]: asset.id })
-                                .on('click', onSelect(asset.id))
+                                .on('click', EditorMessage.SelectedAsset({ id: asset.id }))
                                 .children(
                                     h.div
                                         .class('library-thumb')
@@ -87,7 +77,7 @@ const LibraryPanel = <Msg>(
                             .class('library-detail')
                             .attr('data-stack', '')
                             .children(
-                                Button(h, { onPress: onSelect(null) })
+                                Button(h, { onPress: EditorMessage.SelectedAsset({ id: null }) })
                                     .class('button', 'button-ghost')
                                     .children('Back to files'),
                                 h.h4.ref(detailRef).attr('tabindex', '-1').children(asset.name),
@@ -101,9 +91,9 @@ const LibraryPanel = <Msg>(
                                             key: `add-entry-${asset.id}`,
                                             label: 'Add to entry',
                                             trigger: h.button.class('button', 'button-outline').children('Add to entry'),
-                                            actions: portfolio.entries.map((entry) => ({ id: entry.id, label: Portfolio.Entry.label(entry), message: onAddToEntry(entry.id, asset.id) })),
+                                            actions: portfolio.entries.map((entry) => ({ id: entry.id, label: Portfolio.Entry.label(entry), message: EditorMessage.OpenedPicker({ entryId: entry.id, assetId: asset.id }) })),
                                         }),
-                                    Button(h, { onPress: onUseHero(placement) })
+                                    Button(h, { onPress: EditorMessage.SetHero({ placement }) })
                                         .class('button', 'button-ghost')
                                         .children('Use as hero'),
                                 ),
@@ -111,7 +101,7 @@ const LibraryPanel = <Msg>(
                                 h.details.class('hint').children(
                                     h.summary('Deletion'),
                                     usedIn.length > 0 ? h.p('Remove its placements and publish before deleting') : undefined,
-                                    Button(h, { props: { disabled: usedIn.length > 0 }, onPress: onDelete(deleteConfirmation, asset.id) })
+                                    Button(h, { props: { disabled: usedIn.length > 0 }, onPress: EditorMessage.RequestedConfirmation({ prompt: deleteConfirmation, action: EditorMessage.ConfirmedDeleteAsset({ id: asset.id }) }) })
                                         .class('button', 'button-ghost')
                                         .children(deleteConfirmation.title),
                                 ),

@@ -1,8 +1,9 @@
 import { join, posix } from 'node:path';
-import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Filter, Option, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
+import type { stackExecutor } from '#/executors/stack/executor';
 import { PulumiProject } from '#/project';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -11,7 +12,7 @@ const RUNS = {
     install: { options: { scope: 'local' }, describe: (stacks: string) => `Applies ${stacks} on the local machine` },
     deploy: { options: { scope: 'cloud' }, parallelism: false, describe: (stacks: string) => `Applies ${stacks} in the cloud` },
     'dry-run': { options: { scope: 'cloud', dryRun: true }, describe: (stacks: string) => `Refreshes provider state and previews ${stacks} in the cloud` },
-};
+} as const;
 const BUILT_INPUT = { dependentTasksOutputFiles: '**/*', transitive: true };
 const PACKAGES_INPUT = { json: posix.join('{projectRoot}', PulumiProject.file), fields: ['packages'] };
 
@@ -30,19 +31,6 @@ const plugin = Plugin({
         const { workspaceRoot, isProject, targetName, readProjectName, glob } = context;
         const build = targetName('build');
         const codegen = targetName('codegen');
-        const runs = (spec: { readonly options: object; readonly stacks: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly prerequisites: NonNullable<TargetConfiguration['dependsOn']>; readonly program?: string }) =>
-            Record.collect(RUNS, (verb, { options, describe, ...configured }) => ({
-                verb,
-                target: {
-                    executor: context.executor('stack'),
-                    options: { ...spec.options, ...options },
-                    cache: false,
-                    dependsOn: [...spec.prerequisites, ...('dryRun' in options ? [] : [`^${targetName(verb)}`]), ...(options.scope === 'local' ? Array.fromNullishOr(spec.program).map((program) => ({ projects: [program], target: targetName(verb) })) : [])],
-                    inputs: spec.inputs,
-                    ...configured,
-                    metadata: { description: describe(spec.stacks) },
-                } satisfies TargetConfiguration,
-            }));
         const buildNode = Effect.fnUntraced(function* (file: string, root: string) {
             const manifestFile = posix.join(root, 'package.json');
             const [manifest, { packages }] = yield* Effect.all([NxWorkspace.decodeOptionalFile(Manifest, manifestFile, { root: workspaceRoot }), NxWorkspace.decodeFile(PulumiProject.Json, file, { root: workspaceRoot })], { concurrency: 'unbounded' });
@@ -76,55 +64,50 @@ const plugin = Plugin({
                         const program = yield* inspect(posix.join(root, main));
                         const hostedInspections = yield* Effect.forEach(configs, inspect);
                         const inspections = [program, ...hostedInspections];
-                        const buildsOf = (members: typeof inspections) => Array.match(Array.dedupe(members.flatMap(Struct.get('builders'))), { onEmpty: () => [], onNonEmpty: (owners) => [{ projects: owners.map((owner) => readProjectName(owner)), target: build }] });
-                        const compilers = hasPackages
-                            ? Array.take(
-                                  ['@typescript/native', 'typescript'].flatMap((name) => Array.fromNullishOr(NxWorkspace.findManifest(name, join(workspaceRoot, manifestFile))).map((installed) => ({ name, installed }))),
-                                  1,
-                              )
-                            : [];
+                        const compilers = hasPackages ? Option.toArray(Array.findFirst(['@typescript/native', 'typescript'], (name) => Option.map(Option.fromUndefinedOr(NxWorkspace.findManifest(name, join(workspaceRoot, manifestFile))), (installed) => ({ name, installed })))) : [];
                         const programInputs = [NxWorkspace.fileset(file), ...program.inputs];
-                        const builds = buildsOf(inspections);
-                        const programProject: Plugin['ProjectDefinition'] = {
-                            targets: [
-                                ...(hasPackages
-                                    ? [
-                                          (yield* context.codegen({ root, module: `${context.pluginName}/sdks`, options: { packages }, dependsOn: [], inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compilers.map(Struct.get('name'))] }] })).row,
-                                          ...(program.builders.includes(root) ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : []),
-                                      ]
-                                    : []),
-                                ...(hasPackages || !Record.isEmptyRecord(assets)
-                                    ? [
-                                          context.upgrade({
-                                              options: { commands: [{ executor: context.executor('upgrade'), options: {} }] },
-                                              parallelism: false,
-                                              inputs: [PACKAGES_INPUT, { json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.assets'] }],
-                                              description: `Upgrades Pulumi package and Terraform provider versions in ${PulumiProject.file}, and GitHub release asset digests in package.json`,
-                                          }),
-                                      ]
-                                    : []),
-                                ...runs({
-                                    options: { cwd: root, hosted: hostedInspections.map(Struct.get('entry')) },
-                                    stacks: `the ${projectName} Pulumi stacks`,
-                                    inputs: [...programInputs, ...hostedInspections.flatMap(Struct.get('inputs')), ...builds.map(() => BUILT_INPUT)],
-                                    prerequisites: [...(hasPackages ? [codegen] : []), ...builds],
-                                }),
-                            ],
-                        };
-                        const hostedProjects = Record.fromIterableWith(hostedInspections, (host): readonly [string, Plugin['ProjectDefinition']] => [
-                            posix.dirname(host.entry),
-                            {
-                                targets: runs({
-                                    options: { cwd: root, app: { config: host.entry, build } },
-                                    stacks: `the ${readProjectName(posix.dirname(host.entry))} hosting stack of ${projectName}`,
-                                    inputs: [...host.inputs, ...programInputs, BUILT_INPUT],
-                                    prerequisites: [...(hasPackages ? [{ projects: [projectName], target: codegen }] : []), build, ...buildsOf([program, host])],
-                                    program: projectName,
-                                }),
-                            },
-                        ]);
+                        const programTargets = [
+                            ...(hasPackages
+                                ? [
+                                      (yield* context.codegen({ root, module: `${context.pluginName}/sdks`, options: { packages }, dependsOn: [], inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compilers.map(Struct.get('name'))] }] })).row,
+                                      ...(program.builders.includes(root) ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : []),
+                                  ]
+                                : []),
+                            ...(hasPackages || !Record.isEmptyRecord(assets)
+                                ? [
+                                      context.upgrade({
+                                          options: { commands: [{ executor: context.executor('upgrade'), options: {} }] },
+                                          parallelism: false,
+                                          inputs: [PACKAGES_INPUT, { json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.assets'] }],
+                                          description: `Upgrades Pulumi package and Terraform provider versions in ${PulumiProject.file}, and GitHub release asset digests in package.json`,
+                                      }),
+                                  ]
+                                : []),
+                        ];
+                        const projects = Record.fromIterableWith(inspections, (member): readonly [string, Plugin['ProjectDefinition']] => {
+                            const hosted = member !== program;
+                            const folder = hosted ? posix.dirname(member.entry) : root;
+                            const stacks = hosted ? `the ${readProjectName(folder)} hosting stack of ${projectName}` : `the ${projectName} Pulumi stacks`;
+                            const selection = hosted ? { app: { config: member.entry, build } } : { hosted: hostedInspections.map(Struct.get('entry')) };
+                            const builders = Array.dedupe((hosted ? [program, member] : inspections).flatMap(Struct.get('builders')));
+                            const prerequisites = [...(hasPackages ? [hosted ? { projects: [projectName], target: codegen } : codegen] : []), ...(hosted ? [build] : []), ...(builders.length > 0 ? [{ projects: builders.map((owner) => readProjectName(owner)), target: build }] : [])];
+                            const inputs = hosted ? [...member.inputs, ...programInputs, BUILT_INPUT] : [...programInputs, ...hostedInspections.flatMap(Struct.get('inputs')), ...(builders.length > 0 ? [BUILT_INPUT] : [])];
+                            const runs = Record.collect(RUNS, (verb, { options, describe, ...configured }) => ({
+                                verb,
+                                target: {
+                                    executor: context.executor('stack'),
+                                    options: { cwd: root, ...selection, ...options } satisfies (typeof stackExecutor)['options']['Encoded'],
+                                    cache: false,
+                                    dependsOn: [...prerequisites, ...('dryRun' in options ? [] : [`^${targetName(verb)}`]), ...(hosted && options.scope === 'local' ? [{ projects: [projectName], target: targetName(verb) }] : [])],
+                                    inputs,
+                                    ...configured,
+                                    metadata: { description: describe(stacks) },
+                                },
+                            }));
+                            return [folder, { targets: hosted ? runs : [...programTargets, ...runs] }];
+                        });
                         return {
-                            projects: { [root]: programProject, ...hostedProjects },
+                            projects,
                             folders: unowned.map(posix.dirname),
                             sources: [program.entry, ...inspections.flatMap(Struct.get('trackedFiles'))].map(escapeGlob),
                             listings: [...listings, ...inspections.flatMap(Struct.get('builders')).map((builderRoot) => posix.join(escapeGlob(builderRoot), '**/*'))],

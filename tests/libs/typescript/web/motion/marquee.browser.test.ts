@@ -1,21 +1,15 @@
-import '@rasm/web-motion/styles/motion.css';
 import { assert, expect, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
-import { attachElement } from '@rasm/testing/web/attach-element';
-import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Effect } from 'effect';
-import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { MarqueeCases } from '#/marquee.cases';
+import { motion } from '#/mount.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const open = Effect.fnUntraced(function* (state: (typeof MarqueeCases)[keyof typeof MarqueeCases], policy: string) {
-    yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
-    const container = yield* attachElement('main');
-    container.dataset['motion'] = policy;
-    yield* BrowserCase.mount(state, container);
+    yield* motion.standard(state, policy);
     const band = page.getByRole('region', { name: 'Band' }).element();
     yield* Effect.promise(() => userEvent.unhover(band));
     const strips = () => [...band.querySelectorAll('[data-strip]')];

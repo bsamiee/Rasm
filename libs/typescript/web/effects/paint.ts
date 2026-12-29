@@ -52,6 +52,7 @@ const gradient = (kind: 'linear' | 'radial' | 'conic', geometry: string, { stops
 const Paint = Object.assign(Kinds, {
     Stop,
     levels: LEVELS,
+    rampColors: (computed: string): readonly string[] => computed.match(/[\w#\-]+(?:\([^\)]*\))?/gv) ?? [],
     blurExtent: (deviation: number): number => deviation * Math.sqrt(2 * Math.log(LEVELS / 2)),
     fadeEdges: ({ x = 0, y = 0 }: { readonly x?: number; readonly y?: number }) => {
         const color = { toCss: () => '#000' };

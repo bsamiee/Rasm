@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -39,12 +38,7 @@ it.for([
     { edited: 'environment/uv.lock', added: LOCKED_PACKAGE, apart: { pack: true, check: false } },
     { edited: 'other/uv.lock', added: LOCKED_PACKAGE, apart: { pack: false, check: false } },
 ])('runs again after an edit to $edited: $apart', async ({ edited, added, apart }, { extension: { workspace, hashes, before } }) => {
-    const file = join(workspace.root, edited);
-    const original = readFileSync(file);
-
-    appendFileSync(file, added);
-    const after = await hashes();
-    workspace.write({ [edited]: original });
+    const after = await workspace.withEdit(edited, { append: added }, hashes);
 
     expect({ pack: after.pack !== before.pack, check: after.check !== before.check }).toStrictEqual(apart);
 });

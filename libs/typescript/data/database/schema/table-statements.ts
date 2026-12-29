@@ -41,23 +41,25 @@ const tableStatements = (definition: TableDefinition, writable: readonly Column[
     const find = (body: string) => sql`SELECT ${projection()} FROM ${table} WHERE ${among(body)} ORDER BY ${keys(prefix)}`;
     const context = { sql, name, table, prefix, aliases, keys, projection, returnedKey: sql.csv(keyColumns.map((column) => rows.read(column, unscoped))), onConflict: (action: string | Statement.Fragment) => sql.join(' ', false)([sql`ON CONFLICT (${keys()})`, action]), insertInto, find };
     const ranked = (column: Column, operand: Statement.Fragment) => rows.ranked?.(column, operand) ?? operand;
-    const matching = (rules: Conditions) =>
-        sql.and(
-            columns.flatMap((column) => {
-                const subject = sql`${prefix}${sql(column.name)}`;
-                const castScalar = (scalar: Scalar) => ranked(column, rows.castText(column, sql`${`${scalar}`}`));
-                const member = (body: string) => {
-                    const source = rows.valueSource(body);
-                    return sql.or([sql`${subject} IN (SELECT ${rows.castText(column, sql.literal('e.value'))} FROM ${source})`, ...(column.nullable ? [sql`(${subject} IS NULL AND EXISTS (SELECT 1 FROM ${source} WHERE e.value IS NULL))`] : [])]);
-                };
-                const compared = ({ not, between, ...range }: Comparison) => [
-                    ...Array.fromNullishOr(not).map((body) => sql`NOT coalesce(${member(body)}, false)`),
-                    ...Array.fromNullishOr(between).map(([low, high]) => sql`${ranked(column, subject)} BETWEEN ${castScalar(low)} AND ${castScalar(high)}`),
-                    ...Struct.keys(TableDefinition.comparisons).flatMap((comparison) => Array.fromNullishOr(range[comparison]).map((scalar) => sql`${ranked(column, subject)} ${sql.literal(TableDefinition.comparisons[comparison])} ${castScalar(scalar)}`)),
-                ];
-                return Array.fromNullishOr(rules[column.name]).flatMap((rule) => (Predicate.isString(rule) ? [member(rule)] : compared(rule)));
-            }),
-        );
+    const conditions = (column: Column, rule: string | Comparison) => {
+        const subject = sql`${prefix}${sql(column.name)}`;
+        const member = (body: string) => {
+            const source = rows.valueSource(body);
+            return sql.or([sql`${subject} IN (SELECT ${rows.castText(column, sql.literal('e.value'))} FROM ${source})`, ...(column.nullable ? [sql`(${subject} IS NULL AND EXISTS (SELECT 1 FROM ${source} WHERE e.value IS NULL))`] : [])]);
+        };
+        const cast = (scalar: Scalar) => ranked(column, rows.castText(column, sql`${`${scalar}`}`));
+        return Predicate.isString(rule)
+            ? [member(rule)]
+            : [
+                  ...Array.fromNullishOr(rule.not).map((body) => sql`NOT coalesce(${member(body)}, false)`),
+                  ...Array.fromNullishOr(rule.between).map(([low, high]) => sql`${ranked(column, subject)} BETWEEN ${cast(low)} AND ${cast(high)}`),
+                  ...Struct.keys(TableDefinition.comparisons).flatMap((comparison) => Array.fromNullishOr(rule[comparison]).map((scalar) => sql`${ranked(column, subject)} ${sql.literal(TableDefinition.comparisons[comparison])} ${cast(scalar)}`)),
+              ];
+    };
+    const matching = (rules: Conditions) => sql.and(columns.flatMap((column) => Array.fromNullishOr(rules[column.name]).flatMap((rule) => conditions(column, rule))));
+    const inner = inList(columns.map(Struct.get('name')), prefix);
+    const outer = sql.literal('t.');
+    const position = sql('#position');
     const select = ({ where, order = [], limit, offset = 0, per }: Selection) => {
         const ordering = (scope: Statement.Fragment) => {
             const by = (part: string, direction = unscoped) => {
@@ -68,15 +70,13 @@ const tableStatements = (definition: TableDefinition, writable: readonly Column[
         };
         const count = limit ?? Number.MAX_SAFE_INTEGER;
         const paging = limit === undefined && offset === 0 ? unscoped : sql` LIMIT ${count} OFFSET ${offset}`;
-        const inner = inList(columns.map(Struct.get('name')), prefix);
-        const outer = sql.literal('t.');
-        const position = sql('#position');
         return per === undefined
             ? sql`SELECT ${projection()} FROM ${table} WHERE ${matching(where)} ORDER BY ${ordering(prefix)}${paging}`
             : sql`SELECT ${projection(outer)} FROM (SELECT ${inner}, ROW_NUMBER() OVER (PARTITION BY ${prefix}${sql(per)} ORDER BY ${ordering(prefix)}) AS ${position} FROM ${table} WHERE ${matching(where)}) t WHERE t.${position} > ${offset} AND t.${position} <= ${offset + count} ORDER BY ${outer}${sql(per)}, ${ordering(outer)}`;
     };
-    const insertion = (proposedRows: readonly SqlConnection.Row[]) => insertInto(Formatter.formatJson(proposedRows), ...(rows.append === undefined ? [sql`RETURNING ${projection()}`] : []));
-    const remove = (filter: Statement.Fragment) => sql`DELETE FROM ${table} WHERE ${filter} RETURNING ${projection()}`;
+    const returning = sql`RETURNING ${projection()}`;
+    const insertion = (proposedRows: readonly SqlConnection.Row[]) => insertInto(Formatter.formatJson(proposedRows), ...(rows.append === undefined ? [returning] : []));
+    const remove = (filter: Statement.Fragment) => sql`DELETE FROM ${table} WHERE ${filter} ${returning}`;
     const writing = (statement: Statement.Statement<SqlConnection.Row>) => SqlDialect.use(({ writes }) => (writes === undefined ? Effect.void : Effect.asVoid(statement)));
     return {
         find,
@@ -102,7 +102,7 @@ const tableStatements = (definition: TableDefinition, writable: readonly Column[
                     const value = patch[column.name];
                     return value === undefined ? [] : [sql`${sql(column.name)} = ${value === null ? sql.literal('NULL') : rows.castText(column, sql`${`${value}`}`)}`];
                 }),
-            )} WHERE ${matching(where)} RETURNING ${projection()}`,
+            )} WHERE ${matching(where)} ${returning}`,
         delete: (where: Conditions) => remove(matching(where)),
         deleteUnreadable: (body: string) => writing(remove(among(body))),
         replace: (names: readonly string[], previousColumn: (name: string) => string, body: string) => {

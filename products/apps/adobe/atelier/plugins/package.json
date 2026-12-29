@@ -1,0 +1,15 @@
+{
+    "name": "@rasm/atelier-plugins",
+    "private": true,
+    "description": "Vite configuration linking Atelier UXP plugins to their MCP server",
+    "type": "module",
+    "exports": {
+        "./vite": "./vite.ts"
+    },
+    "devDependencies": {
+        "@rasm/mcp": "workspace:*",
+        "@rasm/uxp": "workspace:*",
+        "@types/node": "catalog:",
+        "vite": "catalog:"
+    }
+}

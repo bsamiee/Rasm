@@ -1,12 +1,13 @@
 import { DiscordChat } from '@effect/chat-discord';
 import { assert, it } from '@effect/vitest';
 import { DiscordInteractions } from '@rasm/chat/platforms/discord-interactions';
+import { webHandler } from '@rasm/testing/server/web-handler';
 import { Discord } from '@rasm/webhooks/providers/discord';
 import { DiscordConfig, DiscordRESTMemoryLive } from 'dfx';
 import { Array, Clock, Config, Context, Deferred, Effect, Fiber, Layer, Logger, Redacted, Ref, Schema } from 'effect';
 import { Chat, ChatInteraction } from 'effect/chat';
 import { Digest, SecureRandom, Signature } from 'effect/crypto';
-import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter } from 'effect/http';
+import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -35,10 +36,7 @@ const openBot = Effect.gen(function* () {
     );
     const discord = DiscordChat.layer.pipe(Layer.provide(DiscordRESTMemoryLive), Layer.provide(DiscordConfig.layer({ token: Redacted.make('bot') })), Layer.provide(Layer.succeed(HttpClient.HttpClient, rest)), Layer.provide(Chat.layer));
     const routes = DiscordInteractions.layerConfig(Config.succeed({ path: '/discord', publicKey: keys.publicKey })).pipe(Layer.provideMerge(Layer.mergeAll(crypto, discord, handlers)), Layer.provideMerge(Logger.layer([])));
-    const { handler } = yield* Effect.acquireRelease(
-        Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
-        ({ dispose }) => Effect.promise(dispose),
-    );
+    const handler = yield* webHandler(routes);
     const clock = Context.make(Clock.Clock, yield* Clock.Clock);
     const send = Effect.fnUntraced(function* (payload: unknown, { privateKey }: { readonly privateKey: Signature.PrivateKey<Signature.Ed25519> } = keys) {
         const { sign } = yield* Discord.scheme.loadSigner([privateKey]);

@@ -122,12 +122,12 @@ const resolveValue = (node: Node): Resolution<unknown> => {
     );
 };
 
-const colorsOf = (node: Node, token: ReturnType<typeof tokenOf>) =>
+const colorsOf = (node: Node, token: ReturnType<typeof tokenOf>, name: string) =>
     Result.gen(function* () {
         const [{ content }] = node.definitions;
         const value = yield* step(node, '$value');
         const type = yield* Result.liftPredicate(has(content, '$type') ? content['$type'] : value.definitions[0].type, Predicate.isString, () => refuse('type, of its own, its reference or its group'));
-        return type === 'color' ? [yield* Result.mapError(token.decode({ $type: type, $value: yield* resolveValue(value), ...(has(content, '$extensions') && { $extensions: content['$extensions'] }) }), ({ issue }) => issue)] : [];
+        return type === 'color' ? [{ name, ...(yield* Result.mapError(token.decode({ $type: type, $value: yield* resolveValue(value), ...(has(content, '$extensions') && { $extensions: content['$extensions'] }) }), ({ issue }) => issue)) }] : [];
     });
 
 const read = (parent: Node, key: string, path: readonly string[], token: ReturnType<typeof tokenOf>): Resolution<{ readonly key: string; readonly type: string | undefined; readonly isToken: boolean; readonly isEmpty: boolean; readonly swatches: Palette['swatches'] }> =>
@@ -140,9 +140,10 @@ const read = (parent: Node, key: string, path: readonly string[], token: ReturnT
             ({ definitions }) => definitions.every(({ content }) => Predicate.isReadonlyObject(content)) && !(isToken && Array.isArrayNonEmpty(children)),
             () => refuse('token or a group, not both'),
         );
-        const ownColors = isToken ? yield* colorsOf(node, token) : [];
-        const nested = yield* Result.all(children.map((child) => read(node, child, [...path, child], token)));
-        return { key, type: node.definitions[0].type, isToken, isEmpty: Array.isArrayEmpty(children), swatches: [...ownColors.map((swatch) => ({ ...swatch, name: (key === '$root' ? path.slice(0, -1) : path).join('.') })), ...nested.flatMap(({ swatches }) => swatches)] };
+        const location = key === '$root' ? path.slice(0, -1) : path;
+        const name = path.length === 0 ? key : location.join('.');
+        const swatches = isToken ? yield* colorsOf(node, token, name) : (yield* Result.all(children.map((child) => read(node, child, [...path, child], token)))).flatMap((child) => child.swatches);
+        return { key, type: node.definitions[0].type, isToken, isEmpty: Array.isArrayEmpty(children), swatches };
     }).pipe(Result.mapError((issue) => new SchemaIssue.Pointer([key], issue)));
 
 const nest = (entries: readonly (readonly [path: readonly string[], token: unknown])[]): Record.ReadonlyRecord<string, unknown> =>
@@ -158,24 +159,17 @@ const Dtcg = ({ extension, indent }: { readonly extension?: string | undefined; 
             Schema.toType(Palette),
             SchemaTransformation.transformEffect({
                 decode: (document) =>
-                    openRoot(document).pipe(
-                        Result.flatMap((root) =>
-                            Result.all(
-                                members(root)
-                                    .filter((key) => !key.startsWith('$'))
-                                    .map((key) => read(root, key, [], token)),
-                            ),
-                        ),
-                        Result.map((entries) => {
-                            const [tokens, groups] = Array.partition(entries, (entry) => (entry.isToken ? Result.succeed(entry) : Result.fail(entry)));
-                            return Palette.make({
-                                ...(Predicate.isString(document['$description']) && { name: document['$description'] }),
-                                swatches: tokens.flatMap(({ key, swatches }) => swatches.map((swatch) => ({ ...swatch, name: key }))),
-                                groups: groups.filter(({ type, isEmpty, swatches }) => type === 'color' || (isEmpty && type === undefined) || Array.isReadonlyArrayNonEmpty(swatches)).map(({ key, swatches }) => ({ name: key, swatches })),
-                            });
-                        }),
-                        Effect.fromResult,
-                    ),
+                    Result.gen(function* () {
+                        const root = yield* openRoot(document);
+                        const keys = members(root).filter((key) => !key.startsWith('$'));
+                        const entries = yield* Result.all(keys.map((key) => read(root, key, [], token)));
+                        const [tokens, groups] = Array.partition(entries, (entry) => (entry.isToken ? Result.succeed(entry) : Result.fail(entry)));
+                        return Palette.make({
+                            ...(Predicate.isString(document['$description']) && { name: document['$description'] }),
+                            swatches: tokens.flatMap((entry) => entry.swatches),
+                            groups: groups.filter(({ type, isEmpty, swatches }) => type === 'color' || (isEmpty && type === undefined) || Array.isReadonlyArrayNonEmpty(swatches)).map(({ key, swatches }) => ({ name: key, swatches })),
+                        });
+                    }).pipe(Effect.fromResult),
                 encode: ({ name, swatches, groups }) => {
                     const outer = [...swatches, ...groups].map((entry) => [entry.name]);
                     const inner = groups.map((group) => group.swatches.map((swatch) => (String.isEmpty(swatch.name) ? [] : swatch.name.split('.'))));

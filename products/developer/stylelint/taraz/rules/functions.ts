@@ -51,7 +51,6 @@ const shortTemplates = Template.table([
 const functions = [
     defineRule('no-invalid-math', {
         messages: { rejected: (sum: string) => `Browsers drop "${sum}", as a number and a value with a unit have no sum. Write the unit of both` },
-        options: {},
         check: ({ sheet, report }) =>
             [...new Set(sheet.calls(...mathFunctionNames).map(({ value }) => value))].flatMap((value) =>
                 Value.within(value.nodes, Value.isMath)
@@ -68,7 +67,6 @@ const functions = [
     defineRule('no-nested-calc', {
         fixable: true,
         messages: { rejected: (outer: string) => `Unexpected calc() inside ${outer}(); math functions take calc sums directly` },
-        options: {},
         check: ({ sheet, lexer, report }) =>
             sheet.calls(...mathFunctionNames, 'calc-size').flatMap(({ value, call }) => Value.args(call).flatMap((nodes) => collectOperands(nodes).flatMap(({ part, rewrite }) => Option.toArray(rewrite(value, part, lexer)).map(({ message, edits }) => report(message, value.on(part, edits), call.getName()))))),
     }),
@@ -76,7 +74,6 @@ const functions = [
     defineRule('prefer-short-functions', {
         fixable: true,
         messages: { rejected: (name: string, equal: string) => `This ${name}() equals "${equal}"` },
-        options: {},
         check: ({ sheet, lexer, report }) => sheet.calls(...shortTemplates.callees).flatMap(({ value, call }) => Option.toArray(shortTemplates(value, call, lexer)).map(({ message, edits, text }) => report(message, value.on(call, edits), call.getName(), text))),
     }),
 ];

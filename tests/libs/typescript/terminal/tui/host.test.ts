@@ -60,9 +60,9 @@ describe('TuiHost', () => {
     it.live(
         'copies marked text on Ctrl+C, then quits on the next, a dialog open or not',
         Effect.fnUntraced(function* () {
-            const { setup, act, press, copied, provide } = yield* TestApp.rendered(Page, {}, { width: 40, height: 12 });
+            const { setup, act, press, copied, fork } = yield* TestApp.rendered(Page, {}, { width: 40, height: 12 });
             yield* act(() => setup.mockMouse.drag(0, 0, 8, 0));
-            yield* provide(TuiQuestion.ask({ description: 'Leave?', answers: [{ label: 'Stay', value: true }] }).pipe(Effect.forkChild({ startImmediately: true })));
+            yield* fork(TuiQuestion.ask({ description: 'Leave?', answers: [{ label: 'Stay', value: true }] }));
             yield* press('ctrl+c');
             assert.deepStrictEqual([copied(), setup.renderer.isDestroyed], ['Quarterly', false]);
             yield* press('ctrl+c');

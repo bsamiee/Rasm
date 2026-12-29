@@ -4,8 +4,7 @@ import { MediaConversion } from '@rasm/web-media/ingest/media-conversion';
 import { IngestWorker } from '@rasm/web-media/ingest/worker';
 import { Ladder } from '@rasm/web-media/ladder';
 import type { Rendition } from '@rasm/web-media/rendition';
-import { Array, ByteSize, Chunk, Effect, Layer, Match, Number, Record, Schedule, Schema, Semaphore, Stream, Struct, Unify } from 'effect';
-import { SecureRandom } from 'effect/crypto';
+import { Array, ByteSize, Chunk, Effect, Layer, Match, Number, Schedule, Schema, Semaphore, Stream, Struct, Unify } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientError } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
@@ -14,20 +13,10 @@ import { EditorState } from '#/editor/state';
 import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
-import { Portfolio } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const compositionsCodec: Schema.Codec<readonly (typeof Portfolio.Composition)['Type'][]> = Portfolio.Composition.pipe(Schema.toType, Schema.Array);
-
-const Event = Schema.Union([
-    EditorState.UploadStatus.cases.Converting,
-    EditorState.UploadStatus.cases.Reading,
-    EditorState.UploadStatus.cases.Uploading,
-    EditorState.UploadStatus.cases.Saving,
-    Schema.TaggedStruct('Completed', { asset: EditorState.Inspection.cases.Inspected.fields.asset, compositions: compositionsCodec }),
-    EditorState.UploadStatus.cases.Failed,
-]).pipe(Schema.toTaggedUnion('_tag'));
+const Event = Schema.TaggedUnion({ ...EditorState.UploadProgress, Completed: { asset: EditorState.Inspection.cases.Inspected.fields.asset, compositions: EditorState.Compositions } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,18 +44,23 @@ const inspectFile = (source: File, id: typeof Asset.Id.Type) => {
     const createInspected = (original: File, media: object, files: ReturnType<typeof describe>['files']) => Effect.map(decodeAsset({ ...media, id, name: original.name, size: original.size }), (asset) => Inspected.make({ asset, files: new Map([...files, [Asset.href(asset), original] as const]) }));
     const inspectPdf = (file: File) =>
         Effect.tryPromise({ try: () => import('@rasm/web-media/view/pdf/pdfjs'), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(
-            Effect.flatMap(({ Pdfjs }) =>
-                Effect.map(Pdfjs.readPages(file, { concurrency: 8 }), (pages) =>
-                    Pdfjs.drawPages(file, { size: 1600, ladder: Ladder.make({ widths: { _tag: 'Bytes', minimumWidth: 480, minimumStep: ByteSize.kilobytes(20), maximumCount: 2 }, formats: [{ mime: 'image/jpeg', quality: 0.8 }] }), concurrency: 2 }).pipe(
-                        Stream.scan(Chunk.empty<ReturnType<typeof describe>>, (sheets, pictures) => Chunk.append(sheets, describe(pictures, sheets.length + 1))),
-                        Stream.mapEffect((sheets): Effect.Effect<typeof EditorState.Inspection.Type, Schema.SchemaError> =>
-                            sheets.length === pages.length
-                                ? createInspected(file, { kind: 'pdf', mime: file.type, pages: Array.zipWith(pages, sheets, (page, { renditions }) => ({ ...page, renditions })) }, Chunk.toReadonlyArray(sheets).flatMap(Struct.get('files')))
-                                : Effect.succeed(Converting.make({ progress: sheets.length / pages.length })),
-                        ),
-                    ),
-                ),
-            ),
+            Effect.map(({ Pdfjs }) => {
+                const rendered = Pdfjs.renderPages(file, { size: 1600, ladder: Ladder.make({ widths: { _tag: 'Bytes', minimumWidth: 480, minimumStep: ByteSize.kilobytes(20), maximumCount: 2 }, formats: [{ mime: 'image/jpeg', quality: 0.8 }] }), concurrency: 2 });
+                const sheet = ({ pageNumber, encoded, count, ...page }: Stream.Success<typeof rendered>) => {
+                    const { renditions, files } = describe(encoded, pageNumber);
+                    return { page: { ...page, renditions }, files, count };
+                };
+                return rendered.pipe(
+                    Stream.map(sheet),
+                    Stream.mapAccumEffect(Chunk.empty<ReturnType<typeof sheet>>, (sheets, current) => {
+                        const next = Chunk.append(sheets, current);
+                        const completed = next.length === current.count ? Chunk.toReadonlyArray(next) : undefined;
+                        const result: Effect.Effect<typeof EditorState.Inspection.Type, Schema.SchemaError> =
+                            completed === undefined ? Effect.succeed(Converting.make({ progress: next.length / current.count })) : createInspected(file, { kind: 'pdf', mime: file.type, pages: completed.map(Struct.get('page')) }, completed.flatMap(Struct.get('files')));
+                        return Effect.map(result, (inspection) => [next, [inspection]] as const);
+                    }),
+                );
+            }),
             Stream.unwrap,
         );
     const inspectMedia = (file: File) =>
@@ -96,16 +90,18 @@ class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { ar
         Effect.map(
             Effect.all([IngestWorker, Semaphore.make(2), Effect.sync(() => new WeakMap<File, typeof EditorState.Inspection.cases.Inspected.Type>())]),
             ([worker, slots, inspections]) =>
-                ({ id: assetId, file, destination }) =>
+                ({ id, file, destination }) =>
                     Stream.unwrap(
                         Effect.gen(function* () {
                             yield* slots.takeScoped(1);
-                            const upload = Effect.fnUntraced(function* ({ asset, files }: typeof EditorState.Inspection.cases.Inspected.Type) {
+                            const upload = Effect.fnUntraced(function* (inspection: typeof Inspected.Type) {
+                                inspections.set(file, inspection);
+                                const { asset, files } = inspection;
                                 const { uploadObject } = yield* Effect.tryPromise({ try: () => import('@rasm/object-storage/upload-object'), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) });
-                                const [random, api] = yield* Effect.all([SecureRandom.SecureRandom, HttpApiClient.make(Api, { transformClient: HttpClient.retryTransient({ schedule: Schedule.exponential('250 millis').pipe(Schedule.jittered, Schedule.upTo({ times: 3 })) }) })]);
+                                const api = yield* HttpApiClient.make(Api, { transformClient: HttpClient.retryTransient({ schedule: Schedule.exponential('250 millis').pipe(Schedule.jittered, Schedule.upTo({ times: 3 })) }) });
                                 const { attempt, objects } = yield* api.assets.begin({ payload: asset });
                                 const params = { id: asset.id, attempt };
-                                const compositions = yield* Effect.forEach(destination._tag === 'Entry' && !Asset.guards.pdf(asset) ? Placement.fromAsset(asset) : [], (placement) => Effect.map(random.uuidV7(), (id) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(id), items: [placement] })));
+                                const compositions = yield* EditorState.compose(EditorState.UploadDestination.guards.Entry(destination) && !Asset.guards.pdf(asset) ? Placement.fromAsset(asset) : []);
                                 const missing = objects.flatMap((object) => Array.fromNullishOr(files.get(Asset.href(asset, object.width, object.sheet))).map((blob) => ({ ...object, blob })));
                                 const total = ByteSize.bytes(Number.sumAll(missing.map(({ blob }) => blob.size)));
                                 return Stream.fromIterable(missing).pipe(
@@ -113,34 +109,31 @@ class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { ar
                                         ({ key, uploadId, blob }) => {
                                             const send = (openUploadId?: string) => uploadObject({ key, file: blob, sign: (payload) => api.assets.sign({ params, payload }), concurrency: 3, uploadId: openUploadId, abortOnError: false });
                                             const progress = uploadId === undefined ? send() : Stream.catchIf(send(uploadId), isGone, () => send());
-                                            return Stream.map(progress, ({ uploaded }) => ({ key, uploaded }));
+                                            return progress.pipe(
+                                                Stream.mapAccum(
+                                                    () => 0n,
+                                                    (previous, { uploaded }) => {
+                                                        const bytes = ByteSize.toBigInt(uploaded);
+                                                        return [bytes, [bytes - previous]] as const;
+                                                    },
+                                                ),
+                                            );
                                         },
                                         { concurrency: 6 },
                                     ),
-                                    Stream.mapAccum(Record.empty<string, ByteSize.ByteSize>, (uploadedByKey, { key, uploaded }) => {
-                                        const next = Record.set(uploadedByKey, key, uploaded);
-                                        return [next, [Event.cases.Uploading.make({ uploaded: ByteSize.ReducerSum.combineAll(Record.values(next)), total })]] as const;
-                                    }),
+                                    Stream.mapAccum(
+                                        () => 0n,
+                                        (previous, delta) => {
+                                            const uploaded = previous + delta;
+                                            return [uploaded, [Event.cases.Uploading.make({ uploaded: ByteSize.bytes(uploaded), total })]] as const;
+                                        },
+                                    ),
                                     Stream.concat(Stream.make(Event.cases.Saving.make({}))),
                                     Stream.concat(Stream.fromEffect(api.assets.complete({ params }).pipe(Effect.as(Event.cases.Completed.make({ asset, compositions }))))),
                                 );
-                            });
-                            const cachedInspection = inspections.get(file);
-                            return cachedInspection === undefined
-                                ? inspectFile(file, assetId).pipe(
-                                      Stream.flatMap(
-                                          EditorState.Inspection.matchOrElse(
-                                              {
-                                                  Inspected: (inspection) => {
-                                                      inspections.set(file, inspection);
-                                                      return Stream.unwrap(upload(inspection));
-                                                  },
-                                              },
-                                              (status) => Stream.make(status),
-                                          ),
-                                      ),
-                                  )
-                                : Stream.unwrap(upload(cachedInspection));
+                            }, Stream.unwrap);
+                            const cached = inspections.get(file);
+                            return cached?.asset.id === id ? upload(cached) : inspectFile(file, id).pipe(Stream.flatMap(EditorState.Inspection.matchOrElse({ Inspected: upload }, (status) => Stream.make(status))));
                         }),
                     ).pipe(
                         Stream.catch((error) =>
@@ -169,7 +162,7 @@ class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { ar
                             ),
                         ),
                         Stream.provideService(IngestWorker, worker),
-                        Stream.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, AtomRegistry.layer, FetchHttpClient.layer)),
+                        Stream.provide(Layer.merge(AtomRegistry.layer, FetchHttpClient.layer)),
                     ),
         ),
     ).pipe(Layer.provide(IngestWorker.layer()));

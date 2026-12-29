@@ -148,13 +148,14 @@ const passes = defineRules(import.meta.url, {
         },
         methods: ['reduce', 'reduceRight'],
         call: ({ callee, arguments: [callback, seed] }, program) => program.isArray(callee.object) && growths(program, callback, seed, true).map((node) => ({ node, messageId: 'growing' })),
-        check: { Program: (_, program) => [...new Set(program.members({ Array: ['makeReducerConcat', 'getReadonlyReducerConcat'] }).flatMap((callee) => batches(program, Node.call(callee) ?? callee)))].map((node) => ({ node, messageId: 'concat' })) },
+        program: (program) => [...new Set(program.members({ Array: ['makeReducerConcat', 'getReadonlyReducerConcat'] }).flatMap((callee) => batches(program, Node.call(callee) ?? callee)))].map((node) => ({ node, messageId: 'concat' })),
     },
     'no-two-pass-array': {
         type: 'problem',
         description: 'Report a temporary array or copied sort that can be avoided by a single traversal',
         messages: {
             sorted: 'A copied sort only reads its {{edge}} element. Select the extreme in one pass, keeping the {{edge}} item on ties and preserving the empty result',
+            flatten: 'This callback returns each item unchanged. Use `flat()` to flatten the array one level',
             unboxed: { fix: 'The `Option` turns into a `Result` only to be dropped. Collect the projection with `Array.getSomes`' },
             resultPass: { fix: 'Use `Array.filterMap` to map and collect successful results in one traversal' },
             extreme: 'Spreading a growing iterable into `Math.{{name}}` can exceed the call argument limit. Fold it with the corresponding numeric reducer',
@@ -165,12 +166,20 @@ const passes = defineRules(import.meta.url, {
             const node = program.application(member)?.node ?? member;
             return program.is(member, { Array: ['map'] }) ? checkMap(program, node) : checkSort(program, node);
         },
-        methods: ['map', 'max', 'min', 'toSorted'],
+        methods: ['flatMap', 'map', 'max', 'min', 'toSorted'],
         call: (node, program) => {
             const { callee, arguments: inputs } = node;
             const name = program.key(callee) ?? '';
             const isPlain = !node.optional && !callee.optional;
-            const read = { map: checkMap, toSorted: checkSort }[name];
+            const read = {
+                map: checkMap,
+                toSorted: checkSort,
+                flatMap: () => {
+                    const callback = Node.as(Node.sole(inputs), 'ArrowFunctionExpression');
+                    const parameter = Node.as(Node.sole(callback?.params), 'Identifier');
+                    return callback?.async === false && parameter !== undefined && Node.as(Node.returnValue(callback), 'Identifier')?.name === parameter.name && { node, messageId: 'flatten' as const };
+                },
+            }[name];
             const isExtreme = read === undefined && isPlain && program.isGlobal(callee.object, 'Math') && inputs.some((argument) => argument.type === 'SpreadElement' && !isBounded(program, argument.argument));
             return [isExtreme ? { node, messageId: 'extreme', data: { name } } : undefined, read !== undefined && isPlain && program.isArray(callee.object) ? read(program, node) : undefined];
         },

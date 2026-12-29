@@ -13,6 +13,7 @@
         "@confluentinc/schemaregistry": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/schema-registry": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "avsc": "catalog:",
         "effect": "catalog:",

@@ -1,4 +1,4 @@
-import { Array, Effect, Queue, Record, Schema, Stream } from 'effect';
+import { Array, Effect, Queue, Record, Schema, Stream, Struct } from 'effect';
 import { ExtensionError } from '#/errors';
 import { listen } from '#/listen';
 
@@ -6,14 +6,15 @@ import { listen } from '#/listen';
 
 class ExtensionStorage<S extends Schema.Struct<Record.ReadonlyRecord<string, Schema.Top & Record<'DecodingServices' | 'EncodingServices', never>>>> {
     readonly #area: chrome.storage.AreaName;
-    readonly #fields: S['fields'];
     readonly #names;
     readonly get;
+    readonly set;
 
     constructor({ area, schema }: { readonly area: chrome.storage.AreaName; readonly schema: S }) {
         this.#area = area;
-        this.#fields = schema.fields;
         this.#names = Record.keys(schema.fields);
+        const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(schema.mapFields(Struct.map(Schema.optionalKey))));
+        this.set = (items: Partial<S['Type']>) => Effect.flatMap(encode(items), (encoded) => ExtensionError.call(`storage.${area} set`, () => browser.storage[area].set<typeof encoded>(encoded)));
         const readers = Record.collect(schema.fields, (key, field) => {
             const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.Struct({ [key]: field })));
             return (items: unknown) =>
@@ -35,10 +36,6 @@ class ExtensionStorage<S extends Schema.Struct<Record.ReadonlyRecord<string, Sch
 
     get values() {
         return this.#follow((queue) => Queue.offer(queue, undefined));
-    }
-
-    set(items: Partial<S['Type']>) {
-        return Effect.flatMap(Schema.encodeUnknownEffect(Schema.toCodecJson(Schema.Struct(Record.filter(this.#fields, (_, key) => key in items))))(items), (encodedItems) => ExtensionError.call(`storage.${this.#area} set`, () => browser.storage[this.#area].set<typeof encodedItems>(encodedItems)));
     }
 
     remove(names: readonly (keyof S['fields'] & string)[] = this.#names) {

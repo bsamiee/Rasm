@@ -16,23 +16,7 @@ const Settings = Schema.Struct({ buildSettings: Schema.Struct({ DSTROOT: Schema.
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const it = test
-    .extend('graph', { scope: 'file' }, ({ fileWorkspace, xcode, swiftpm, plist }) =>
-        fileWorkspace
-            .write({
-                ...xcode,
-                ...swiftpm({ 'packages/signer/Package.swift': 'let package = Package(name: "Signer", products: [.executable(name: "signer-cli", targets: ["Signer"])], targets: [.executableTarget(name: "Signer", exclude: ["Info.plist", "Signer.entitlements"])])\n' }),
-                'packages/signer/Sources/Signer/main.swift': 'print("signer")\n',
-                'packages/signer/Sources/Signer/Info.plist': plist({ CFBundleShortVersionString: '1.0.0' }),
-                'packages/signer/Sources/Signer/Signer.entitlements': plist({}),
-            })
-            .graph(swiftPlugin, { outputPath: 'dist' }),
-    )
-    .extend('benchmarked', { scope: 'file' }, async ({ benchmarks }, { onCleanup }) => {
-        const workspace = new Workspace();
-        onCleanup(() => workspace[Symbol.dispose]());
-        return { workspace, graph: await workspace.write(benchmarks).graph(swiftPlugin) };
-    });
+const it = test.extend('graph', { scope: 'file' }, ({ fileWorkspace, signed }) => fileWorkspace.write(signed).graph(swiftPlugin, { outputPath: 'dist' }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -205,7 +189,9 @@ describe('targets of native and shader modules', () => {
 });
 
 describe('targets of benchmark packages', () => {
-    it('checks the benchmark package and benches each executable with its imported modules', ({ benchmarked: { graph } }) => {
+    it('checks the benchmark package and benches each executable with its imported modules', async ({ workspace, benchmarks }) => {
+        const graph = await workspace.write(benchmarks).graph(swiftPlugin);
+
         expect({
             packaged: Array.intersection(['bench', 'check', 'install', 'pack'], Record.keys(graph.nodes['swift-benchmarks']?.data.targets ?? {})),
             suites: ['CoreBenchmarks', 'SmoothnessHost'].map((project) => Record.keys(graph.nodes[project]?.data.targets ?? {}).toSorted()),

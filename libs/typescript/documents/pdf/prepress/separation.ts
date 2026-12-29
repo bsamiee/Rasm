@@ -27,7 +27,7 @@ class Separation extends Schema.Class<Separation, { readonly brand: unique symbo
     static readonly render = Effect.fn('Separation.render')(function* (document: PdfDocument, options: typeof Options.Type) {
         const { resolution, pages = document.indices } = yield* decodeOptions(options).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'separation options')));
         const selected = Array.dedupe(Array.sort(pages, Order.Number));
-        yield* Effect.forEach(selected, (index) => Effect.scoped(document.page(index)), { discard: true });
+        yield* document.requirePages(selected);
         const { files } = yield* Ghostscript.run({ device: 'tiffsep', input: yield* document.decrypted, output: `${FILE.prefix}%d${FILE.suffix}`, parameters: { DEVICEXRESOLUTION: resolution, DEVICEYRESOLUTION: resolution, PageList: selected.map(Number.increment).join(',') } });
         const entries = Record.toEntries(files);
         const plates = Map.groupBy(

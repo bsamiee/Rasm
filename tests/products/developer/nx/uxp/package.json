@@ -5,7 +5,6 @@
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
-        "@nx/devkit": "catalog:",
         "@rasm/nx-uxp": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",

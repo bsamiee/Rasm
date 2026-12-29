@@ -34,12 +34,24 @@ const HK_FILES = [
 
 type Context = Parameters<typeof openNxSession>[0];
 type Session = Effect.Success<ReturnType<typeof openNxSession>>;
+type Measurement = Effect.Success<ReturnType<Session['measure']>>;
 
 const Projects = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
 const Plan = Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ tasks: Schema.Record(Schema.String, Schema.Struct({ target: Schema.Struct({ project: Schema.String }), outputs: Schema.Array(Schema.String) })) }) }));
 const HkRun = Schema.fromJsonString(Schema.Struct({ status: Schema.Literals(['passed', 'failed']), duration_ms: Schema.Finite, steps: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, status: Schema.String, duration_ms: Schema.Finite, diagnostics: Schema.Array(Schema.Unknown) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const measurePair = <E = never>(session: Session, suite: string, args: readonly string[], verify: (measured: Measurement) => Effect.Effect<unknown, E> = () => Effect.void) =>
+    Effect.forEach(
+        [
+            { name: `${suite}:cold`, args, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } },
+            { name: `${suite}:warm`, args },
+        ],
+        (request) => session.measure(request).pipe(Effect.tap(verify), Effect.map(Struct.get('benchmark'))),
+    );
+
+const transferMetrics = (sizes: readonly number[]) => ({ requests: { samples: [sizes.length], unit: 'count', sampling: 'context', budget: 'ceiling' }, bytes: { samples: [Number.sumAll(sizes)], unit: 'bytes', sampling: 'context', budget: 'ceiling' } }) as const;
 
 const verifyFileHash = (session: Session, clone: string, project: string, file: string, name: string) =>
     session.files.pipe(
@@ -104,7 +116,7 @@ const suites = {
         const loaded = yield* live.graph;
         const expected = new Set(Record.keys(loaded.nodes));
         const { leaf, edits } = yield* leafProjects(loaded, 'graph');
-        const verifyProjects = ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
+        const verifyProjects = ({ benchmark, output }: Measurement) =>
             Schema.decodeEffect(Projects)(output).pipe(
                 Effect.map((projects) => new Set(projects).symmetricDifference(expected)),
                 Effect.filterOrFail(
@@ -112,8 +124,7 @@ const suites = {
                     (differing) => NxError.of({ _tag: 'Mismatch', field: 'project list', expected: `${expected.size} projects`, actual: `differs in ${[...differing].join(', ')}` }, benchmark.name),
                 ),
             );
-        const cold = yield* live.measure({ name: 'graph:cold', args: SHOW, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } }).pipe(Effect.tap(verifyProjects));
-        const warm = yield* live.measure({ name: 'graph:warm', args: SHOW }).pipe(Effect.tap(verifyProjects));
+        const listing = yield* measurePair(live, 'graph', SHOW, verifyProjects);
         const plan = yield* live.measure({ name: 'graph:plan', args: ['run-many', TARGETS, '--graph=stdout'] }).pipe(
             Effect.tap(({ benchmark, output }) =>
                 Schema.decodeEffect(Plan)(output).pipe(
@@ -141,7 +152,7 @@ const suites = {
                 return measured.benchmark;
             }),
         );
-        return [cold.benchmark, warm.benchmark, plan.benchmark, ...edited];
+        return [...listing, plan.benchmark, ...edited];
     }, Effect.scoped),
 
     affected: Effect.fnUntraced(function* (context: Context) {
@@ -151,26 +162,21 @@ const suites = {
         const { leaf } = yield* leafProjects(yield* session.graph, 'affected');
         const target = join(clone, leaf.file);
         yield* fs.writeFileString(target, `${yield* fs.readFileString(target)}\n// bench-affected-probe\n`);
-        const containsLeaf = ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
+        const containsLeaf = ({ benchmark, output }: Measurement) =>
             Schema.decodeEffect(Projects)(output).pipe(
                 Effect.filterOrFail(
                     (projects) => projects.includes(leaf.project),
                     (projects) => NxError.of({ _tag: 'Mismatch', field: 'affected projects', expected: `includes ${leaf.project}`, actual: projects.join(', ') }, benchmark.name),
                 ),
             );
-        const args = ['show', 'projects', '--affected', '--base=HEAD', '--json'];
         yield* session.run(SHOW);
-        const cold = yield* session.measure({ name: 'affected:cold', args, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } }).pipe(Effect.tap(containsLeaf));
-        const warm = yield* session.measure({ name: 'affected:warm', args }).pipe(Effect.tap(containsLeaf));
-        return [cold.benchmark, warm.benchmark];
+        return yield* measurePair(session, 'affected', ['show', 'projects', '--affected', '--base=HEAD', '--json'], containsLeaf);
     }, Effect.scoped),
 
     sync: Effect.fnUntraced(function* (context: Context) {
         const session = yield* openNxSession(context);
         yield* session.run(SHOW);
-        const cold = yield* session.measure({ name: 'sync:cold', args: ['sync:check'], variables: { NX_CACHE_PROJECT_GRAPH: 'false' } });
-        const warm = yield* session.measure({ name: 'sync:warm', args: ['sync:check'] });
-        return [cold.benchmark, warm.benchmark];
+        return yield* measurePair(session, 'sync', ['sync:check']);
     }, Effect.scoped),
 
     conformance: Effect.fnUntraced(function* (context: Context) {
@@ -219,23 +225,11 @@ const suites = {
             const hit = yield* session.measure({ name: 'cache:remote:hit', args, prepare: clearLocalCache, variables: server.variables }).pipe(Effect.tap(restored));
             const afterHit = yield* server.transfers;
             yield* afterHit.served.length > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'remote cache hit', expected: 'entries served by the remote cache', actual: '0' }, 'cache:remote:hit'));
+            const uploads = transferMetrics(afterStore.stored);
+            const downloads = transferMetrics(afterHit.served);
             return [
-                {
-                    ...store.benchmark,
-                    metrics: {
-                        ...store.benchmark.metrics,
-                        remote_puts: { samples: [afterStore.stored.length] as const, unit: 'count', sampling: 'context' as const, budget: 'ceiling' as const },
-                        remote_bytes_stored: { samples: [Number.sumAll(afterStore.stored)] as const, unit: 'bytes', sampling: 'context' as const, budget: 'ceiling' as const },
-                    },
-                },
-                {
-                    ...hit.benchmark,
-                    metrics: {
-                        ...hit.benchmark.metrics,
-                        remote_hits: { samples: [afterHit.served.length] as const, unit: 'count', sampling: 'context' as const, polarity: 'higher' as const, budget: 'ceiling' as const },
-                        remote_bytes_served: { samples: [Number.sumAll(afterHit.served)] as const, unit: 'bytes', sampling: 'context' as const, budget: 'ceiling' as const },
-                    },
-                },
+                { ...store.benchmark, metrics: { ...store.benchmark.metrics, remote_puts: uploads.requests, remote_bytes_stored: uploads.bytes } },
+                { ...hit.benchmark, metrics: { ...hit.benchmark.metrics, remote_hits: { ...downloads.requests, polarity: 'higher' as const }, remote_bytes_served: downloads.bytes } },
             ];
         }).pipe(Effect.scoped);
         return [local.benchmark, ...remote];

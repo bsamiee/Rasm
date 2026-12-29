@@ -7,7 +7,6 @@ import { runProcess } from '@rasm/process/run';
 import { Config, Effect, FileSystem, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
-import { DockerHost } from '#/docker-host';
 import { Inventory } from '#/inventory';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -32,36 +31,30 @@ const localBackend = Effect.gen(function* () {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const program = Effect.fnUntraced(function* ({ scope, hosted, app }) {
-    const [
-        {
-            name: project,
-            description,
-            repository: {
-                url: [, organization, , name],
-            },
-        },
-        secrets,
-        inventory,
-    ] = yield* Effect.all([readPackageManifest, Effect.flatMap(runProcess(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', { local: 'dev', cloud: 'deploy' }[scope]], { cwd: workspaceRoot }), ({ stdout }) => decodeSecrets(stdout)), Inventory.read], { concurrency: 'unbounded' });
-    const localDomain = `${project}.localhost`;
+    const [manifest, secrets, inventory] = yield* Effect.all([readPackageManifest, Effect.flatMap(runProcess(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', { local: 'dev', cloud: 'deploy' }[scope]], { cwd: workspaceRoot }), ({ stdout }) => decodeSecrets(stdout)), Inventory.read], {
+        concurrency: 'unbounded',
+    });
+    const [, organization, , name] = manifest.repository.url;
+    const localDomain = `${manifest.name}.localhost`;
     const env = { ...secrets, CLOUDFLARE_ACCOUNT_ID: inventory.cloudflare.accountId };
-    const load = (config: string) =>
+    const load = (file: string) =>
         Effect.flatMap(
             Effect.promise(() => import('#/hosted-app')),
-            ({ HostedApp }) => HostedApp.load(config),
+            ({ HostedApp }) => HostedApp.load(file),
         );
     return yield* {
         local: Effect.gen(function* () {
-            const engine = yield* DockerHost.readEngine(localDomain, inventory.docker);
-            const stack = app === undefined ? DockerHost.createStack(engine) : (yield* load(app.config)).createContainerStack(engine, app.outputs);
-            return { ...stack, ...(engine.name === null ? { env: { ...env, ...(yield* localBackend) } } : { organization, env }) };
+            const { dockerHost } = yield* Effect.promise(() => import('#/docker-host'));
+            const { registered, application, infrastructure } = yield* dockerHost(localDomain, inventory.docker);
+            const stack = app === undefined ? infrastructure : application((yield* load(app.config)).app, app.outputs);
+            return { ...stack, ...(registered ? { organization, env } : { env: { ...env, ...(yield* localBackend) } }) };
         }),
         cloud: Effect.gen(function* () {
-            const googleProject = `${project}-release`;
+            const googleProject = `${manifest.name}-release`;
             const stack =
                 app === undefined
-                    ? { name: project, resources: (yield* Effect.promise(() => import('#/cloud-resources'))).createCloudResources(inventory, { description, owner: organization, name, project, googleProject, hosted, localDomain }) }
-                    : (yield* load(app.config)).createCloudflareStack(yield* environment, project);
+                    ? { name: manifest.name, resources: (yield* Effect.promise(() => import('#/cloud-resources'))).createCloudResources(inventory, { description: manifest.description, owner: organization, name, project: manifest.name, googleProject, hosted, localDomain }) }
+                    : (yield* load(app.config)).createCloudflareStack(yield* environment, manifest.name);
             return { ...stack, organization, env: { ...env, GOOGLE_PROJECT: googleProject, ...Record.getSomes({ DOPPLER_TOKEN: Record.get(secrets, 'DOPPLER_IAC_TOKEN') }) } };
         }),
     }[scope];

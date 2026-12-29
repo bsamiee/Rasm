@@ -1,6 +1,6 @@
 import type { ModelCompleteRequest, ModelCompleteResult, ModelForkResult } from 'claude-code';
-import { Array, Channel, Effect, Layer, Match, Option, Predicate, Record, Result, Schema, Stream } from 'effect';
-import { AiError, AnthropicStructuredOutput, LanguageModel, Prompt, type Response, Tool } from 'effect/ai';
+import { Array, Channel, Effect, Layer, Match, Option, Predicate, Record, Result, Schema, Stream, UndefinedOr } from 'effect';
+import { AiError, AnthropicStructuredOutput, LanguageModel, type Prompt, type Response, Tool } from 'effect/ai';
 import type { HttpClient } from 'effect/http';
 import type { ModError } from '#/errors';
 import { toContentSource } from '#/host/to-content-source';
@@ -15,8 +15,7 @@ const TEXT_PART = { id: 'text' } as const;
 
 type AnsweredResult = Extract<ModelCompleteResult, { readonly isAnswered: true }>;
 type Block = NonNullable<AnsweredResult['content']>[number];
-type Message = Exclude<Prompt.Message, { readonly role: 'system' }>;
-type Part = Message['content'][number];
+type Part = Exclude<Prompt.Message, { readonly role: 'system' }>['content'][number];
 
 const Anthropic = Schema.Struct({
     cacheControl: Schema.optional(Schema.Json),
@@ -34,8 +33,7 @@ const Reply = Schema.Union([
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeAnthropic = Schema.decodeUnknownOption(Anthropic);
-const checkAnthropic = Schema.decodeUnknownEffect(Schema.NullishOr(Anthropic));
+const decodeAnthropic = Schema.decodeUnknownEffect(Schema.NullishOr(Anthropic));
 const decodeJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json));
 const decodeReply = Schema.decodeUnknownResult(Reply);
 const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Json));
@@ -46,17 +44,24 @@ const invalidRequest = (description: string) => failure(new AiError.InvalidReque
 
 // --- [REQUESTS]
 
-const partsOf = (message: Prompt.Message): readonly Part[] => (message.role === 'system' ? [Prompt.textPart({ text: message.content })] : message.content);
+const readOptions = ({ options }: Pick<Prompt.Message, 'options'>) =>
+    decodeAnthropic(options['anthropic']).pipe(
+        Effect.mapError((error) => invalidInput(error.message)),
+        Effect.filterOrFail(
+            (value) => value?.citations?.enabled !== true,
+            () => invalidRequest('a reply through Claude Code names no citations'),
+        ),
+        Effect.map((value): typeof Anthropic.Type => value ?? {}),
+    );
 
-const optionsOf = ({ options }: Pick<Prompt.Message, 'options'>): Partial<typeof Anthropic.Type> => Option.getOrElse(decodeAnthropic(options['anthropic']), () => ({}));
+const readMessage = Effect.fnUntraced(function* (message: Prompt.Message) {
+    const { cacheControl } = yield* readOptions(message);
+    return message.role === 'system'
+        ? ({ role: message.role, system: { text: message.content, ...(Predicate.isNotNullish(cacheControl) && { cache: true as const }) } } as const)
+        : ({ role: message.role, cacheControl, parts: yield* Effect.forEach(message.content, (part: Part) => Effect.map(readOptions(part), (options) => ({ part, options }))) } as const);
+});
 
-const markLast = (owner: Pick<Prompt.Message, 'options'>, blocks: readonly Block[]): readonly Block[] => {
-    const { cacheControl } = optionsOf(owner);
-    return Predicate.isNullish(cacheControl) ? blocks : blocks.map((block, index) => (index === blocks.length - 1 ? { ...block, cache_control: cacheControl } : block));
-};
-
-const toFileBlock = (part: Prompt.FilePart): Effect.Effect<Block, AiError.AiError, HttpClient.HttpClient> => {
-    const { documentContext, documentTitle } = optionsOf(part);
+const toFileBlock = (part: Prompt.FilePart, { documentContext, documentTitle }: typeof Anthropic.Type): Effect.Effect<Block, AiError.AiError, HttpClient.HttpClient> => {
     const labels = Record.getSomes({ title: Option.fromNullishOr(documentTitle ?? part.fileName), context: Option.fromNullishOr(documentContext) });
     const content = Effect.mapError(toContentSource(part), ({ message }) => invalidInput(message));
     return Match.value(part.mediaType).pipe(
@@ -64,33 +69,35 @@ const toFileBlock = (part: Prompt.FilePart): Effect.Effect<Block, AiError.AiErro
             (type: string) => type.startsWith('image/'),
             () => Effect.map(content, (source) => ({ type: 'image', source })),
         ),
-        Match.when(
-            (type: string) => type === 'application/pdf' || type.startsWith('text/'),
+        Match.whenOr(
+            'application/pdf',
+            (type: string) => type.startsWith('text/'),
             () => Effect.map(content, (source) => ({ type: 'document', source, ...labels })),
         ),
         Match.orElse((other) => Effect.fail(invalidInput(`a model reads images, PDF and text, not ${other}`))),
     );
 };
 
-const toBlocks = Match.type<Part>().pipe(
-    Match.withReturnType<Effect.Effect<readonly Block[], AiError.AiError, HttpClient.HttpClient>>(),
+const toBlock = Match.fn((part: Part, _options: typeof Anthropic.Type) => part).pipe(
+    Match.withReturnType<Effect.Effect<Block | undefined, AiError.AiError, HttpClient.HttpClient>>(),
     Match.discriminators('type')({
-        text: ({ text }) => Effect.succeed(text === '' ? [] : [{ type: 'text', text }]),
-        file: (part) => Effect.map(toFileBlock(part), Array.of),
-        reasoning: (part) => Effect.succeed(Array.fromNullishOr(optionsOf(part).info).map((info) => (info.type === 'thinking' ? { type: info.type, thinking: part.text, signature: info.signature } : { type: info.type, data: info.redactedData }))),
-        'tool-call': ({ id, name, params }) => Effect.succeed([{ type: 'tool_use', id, name, input: params }]),
+        text: ({ text }) => Effect.succeed(text === '' ? undefined : { type: 'text', text }),
+        file: (part, _, options) => toFileBlock(part, options),
+        reasoning: ({ text }, _, { info }) => Effect.succeed(UndefinedOr.map(info, (detail) => (detail.type === 'thinking' ? { type: detail.type, thinking: text, signature: detail.signature } : { type: detail.type, data: detail.redactedData }))),
+        'tool-call': ({ id, name, params }) => Effect.succeed({ type: 'tool_use', id, name, input: params }),
         'tool-result': ({ id, result, isFailure, modelOutput }) => {
             const content: Effect.Effect<string | readonly Block[], AiError.AiError, HttpClient.HttpClient> =
-                modelOutput === undefined ? Effect.succeed(Predicate.isString(result) ? result : encodeJson(result)) : Effect.forEach(modelOutput, (part) => (part.type === 'text' ? Effect.succeed({ type: 'text', text: part.text }) : toFileBlock(part)));
-            return Effect.map(content, (text) => [{ type: 'tool_result', tool_use_id: id, content: text, is_error: isFailure }]);
+                modelOutput === undefined ? Effect.succeed(Predicate.isString(result) ? result : encodeJson(result)) : Effect.forEach(modelOutput, (part) => (part.type === 'text' ? Effect.succeed({ type: 'text', text: part.text }) : Effect.flatMap(readOptions(part), (options) => toFileBlock(part, options))));
+            return Effect.map(content, (text) => ({ type: 'tool_result', tool_use_id: id, content: text, is_error: isFailure }));
         },
     }),
-    Match.orElse(() => Effect.succeed([])),
+    Match.orElse(() => Effect.undefined),
 );
 
-const toMessage = Effect.fnUntraced(function* (message: Message) {
-    const blocks = yield* Effect.forEach(partsOf(message), (part) => Effect.map(toBlocks(part), (partBlocks) => markLast(part, partBlocks)));
-    return { role: message.role === 'assistant' ? ('assistant' as const) : ('user' as const), content: [...markLast(message, blocks.flat())] };
+const toMessage = Effect.fnUntraced(function* ({ role, cacheControl, parts }: Exclude<Effect.Success<ReturnType<typeof readMessage>>, { readonly role: 'system' }>) {
+    const blocks = yield* Effect.forEach(parts, ({ part, options }) => Effect.map(toBlock(part, options), (block) => (block === undefined || Predicate.isNullish(options.cacheControl) ? block : { ...block, cache_control: options.cacheControl })));
+    const content = blocks.filter(Predicate.isNotUndefined);
+    return { role: role === 'assistant' ? ('assistant' as const) : ('user' as const), content: Predicate.isNotNullish(cacheControl) && Array.isArrayNonEmpty(content) ? content.with(content.length - 1, { ...Array.lastNonEmpty(content), cache_control: cacheControl }) : content };
 });
 
 const toText = Match.type<Part>().pipe(
@@ -101,21 +108,15 @@ const toText = Match.type<Part>().pipe(
 );
 
 const refuse = (isRefused: boolean, description: string) => (isRefused ? Effect.fail(invalidRequest(description)) : Effect.void);
-const checkOptions = (message: Prompt.Message) =>
-    Effect.forEach(
-        [message, ...partsOf(message)],
-        ({ options }) =>
-            checkAnthropic(options['anthropic']).pipe(
-                Effect.mapError((error) => invalidInput(error.message)),
-                Effect.flatMap((anthropic) => refuse(anthropic?.citations?.enabled === true, 'a reply through Claude Code names no citations')),
-            ),
-        { discard: true },
-    );
-const isServed = ({ toolChoice }: LanguageModel.ProviderOptions) => toolChoice === 'auto' || (Predicate.hasProperty(toolChoice, 'oneOf') && toolChoice.mode !== 'required');
 
 // --- [ANSWERS]
 
-const readJson = (text: string) => Array.findFirst([text, ...FENCES.map((fence) => fence.exec(text)?.groups?.['json'] ?? '')], (candidate) => Option.isSome(decodeJson(candidate))).pipe(Option.getOrElse(() => text));
+const readJson = (text: string) =>
+    Option.isSome(decodeJson(text))
+        ? text
+        : (FENCES.values()
+              .map((fence) => fence.exec(text)?.groups?.['json'])
+              .find((candidate) => candidate !== undefined && Option.isSome(decodeJson(candidate))) ?? text);
 
 const toPart = Match.type<typeof Reply.Type>().pipe(
     Match.withReturnType<Response.TextPartEncoded | Response.ReasoningPartEncoded | Response.ToolCallPartEncoded>(),
@@ -129,8 +130,8 @@ const toPart = Match.type<typeof Reply.Type>().pipe(
 
 const toContent = ({ responseFormat }: LanguageModel.ProviderOptions, { content, text, isSchemaApplied }: AnsweredResult) => {
     const blocks = Array.filterMap(content ?? [{ type: 'text', text }], (block) => decodeReply(block));
-    const answer = { type: 'text' as const, text: isSchemaApplied === true ? text : readJson(text) };
-    return (responseFormat.type === 'json' ? [...blocks.filter(({ type }) => type !== 'text'), answer] : blocks).filter((block) => block.type !== 'text' || block.text !== '').map(toPart);
+    const parts = responseFormat.type === 'json' ? [...blocks.filter(({ type }) => type !== 'text'), { type: 'text' as const, text: isSchemaApplied === true ? text : readJson(text) }] : blocks;
+    return parts.filter((block) => block.type !== 'text' || block.text !== '').map(toPart);
 };
 
 const toEnding = ({ model, usage }: AnsweredResult, parts: ReturnType<typeof toContent>, cap: number | undefined): readonly (Response.ResponseMetadataPartEncoded | Response.FinishPartEncoded)[] => [
@@ -175,21 +176,20 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
     const target = from === undefined ? modelOptions : { ...options, from };
     const isNamed = from === undefined && model !== undefined;
     const mapRefusal = ({ message }: ModError) => (isNamed ? invalidRequest(message) : invalidInput(message));
-    const readShape = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions) {
-        yield* Effect.forEach(request.prompt.content, checkOptions, { discard: true });
-        const tools = request.toolChoice === 'none' ? [] : request.tools;
+    const readShape = Effect.fnUntraced(function* ({ prompt, responseFormat, toolChoice, tools: offered }: LanguageModel.ProviderOptions) {
+        const messages = yield* Effect.forEach(prompt.content, readMessage);
+        const tools = toolChoice === 'none' ? [] : offered;
         const asksTools = Array.isReadonlyArrayNonEmpty(tools);
         yield* refuse(asksTools && !isNamed, 'a request that continues a conversation takes no tools');
-        yield* refuse(asksTools && !isServed(request), 'Claude Code lets a model choose its tools alone');
+        const automatic = toolChoice === 'auto' || (Predicate.hasProperty(toolChoice, 'oneOf') && toolChoice.mode !== 'required');
+        yield* refuse(asksTools && !automatic, 'Claude Code lets a model choose its tools alone');
         yield* refuse(tools.some(Tool.isProviderDefined), 'Claude Code offers a model no tool its provider runs');
-        const { responseFormat } = request;
         const schema = responseFormat.type === 'json' ? AnthropicStructuredOutput.toCodecAnthropic(responseFormat.schema).jsonSchema : undefined;
-        return { tools, schema, schemaPrompt: Array.fromNullishOr(schema).map((shape) => `Reply with JSON alone, matching this schema:\n${encodeJson(shape)}`) };
+        return { messages, tools, schema, schemaPrompt: Array.fromNullishOr(schema).map((shape) => `Reply with JSON alone, matching this schema:\n${encodeJson(shape)}`) };
     });
     const toRequest = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions, modelRequest: NonNullable<typeof target>) {
-        const { schema, schemaPrompt, tools } = yield* readShape(request);
-        const [conversation, instructions] = Array.partition(request.prompt.content, (message) => (message.role === 'system' ? Result.fail(message) : Result.succeed(message)));
-        const system = instructions.map((message) => ({ text: message.content, ...(Predicate.isNotNullish(optionsOf(message).cacheControl) && { cache: true as const }) }));
+        const { schema, schemaPrompt, tools, messages: prompt } = yield* readShape(request);
+        const [conversation, system] = Array.partition(prompt, (message) => (message.role === 'system' ? Result.fail(message.system) : Result.succeed(message)));
         const messages = yield* Effect.forEach(conversation, toMessage);
         return {
             ...modelRequest,
@@ -200,43 +200,39 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
         };
     }, provide);
     const fork = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions) {
-        const { schemaPrompt } = yield* readShape(request);
-        const texts = yield* Effect.forEach(request.prompt.content, (message) => Effect.map(Effect.forEach(partsOf(message), toText), Array.flatten));
+        const { messages, schemaPrompt } = yield* readShape(request);
+        const texts = yield* Effect.forEach(messages, (message) =>
+            message.role === 'system'
+                ? Effect.succeed([message.system.text])
+                : Effect.map(
+                      Effect.forEach(message.parts, ({ part }) => toText(part)),
+                      Array.flatten,
+                  ),
+        );
         return yield* Effect.mapError(engine.model.fork({ prompt: [...texts.flat(), ...schemaPrompt].join('\n\n'), ...(effort !== undefined && { effort }) }), mapRefusal);
     });
-    const toAnswer = (request: LanguageModel.ProviderOptions, result: AnsweredResult) => {
+    const toAnswer = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions, reply: ModelForkResult) {
+        const result = yield* toAnsweredResult(reply);
         const content = toContent(request, result);
         return { content, ending: toEnding(result, content, target?.maxTokens) };
-    };
+    });
     const generate = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions) {
         const reply = yield* target === undefined ? fork(request) : Effect.mapError(engine.model.complete(yield* toRequest(request, target)), mapRefusal);
-        return toAnswer(request, yield* toAnsweredResult(reply));
+        return yield* toAnswer(request, reply);
     });
-    const streamLive = (request: LanguageModel.ProviderOptions, modelRequest: NonNullable<typeof target>) =>
-        Stream.unwrap(
-            Effect.map(toRequest(request, modelRequest), (payload) =>
-                engine.model.stream(payload).pipe(
-                    Channel.mapError(mapRefusal),
-                    Channel.map(({ text }) => Array.of<Response.StreamPartEncoded>({ type: 'text-delta', ...TEXT_PART, delta: text })),
-                    Channel.concatWith((result) =>
-                        Channel.fromEffect(
-                            Effect.map(toAnsweredResult(result), (answer) => {
-                                const { content, ending } = toAnswer(request, answer);
-                                return Array.prepend<Response.StreamPartEncoded, Response.StreamPartEncoded>([...content.filter((part) => part.type === 'tool-call'), ...ending], { type: 'text-end', ...TEXT_PART });
-                            }),
-                        ),
-                    ),
-                    Stream.fromChannel,
-                    Stream.prepend<Response.StreamPartEncoded>([{ type: 'text-start', ...TEXT_PART }]),
-                ),
-            ),
-        );
-    const streamWhole = (request: LanguageModel.ProviderOptions) => Stream.unwrap(Effect.map(generate(request), ({ content, ending }) => Stream.fromIterable<Response.StreamPartEncoded>([...content.flatMap(toStreamParts), ...ending])));
-    return yield* LanguageModel.make({
-        codecTransformer: AnthropicStructuredOutput.toCodecAnthropic,
-        generateText: (request) => Effect.map(generate(request), ({ content, ending }): Response.PartEncoded[] => [...content, ...ending]),
-        streamText: (request) => (target === undefined || thinking ? streamWhole(request) : streamLive(request, target)),
+    const stream = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions) {
+        const finish = (reply: ModelForkResult) => Effect.map(toAnswer(request, reply), ({ content, ending }): Array.NonEmptyArray<Response.StreamPartEncoded> => [{ type: 'text-end', ...TEXT_PART }, ...content.filter((part) => part.type === 'tool-call'), ...ending]);
+        return target === undefined || thinking
+            ? yield* Effect.map(generate(request), ({ content, ending }) => Stream.fromIterable<Response.StreamPartEncoded>([...content.flatMap(toStreamParts), ...ending]))
+            : engine.model.stream(yield* toRequest(request, target)).pipe(
+                  Channel.mapError(mapRefusal),
+                  Channel.map(({ text }) => Array.of<Response.StreamPartEncoded>({ type: 'text-delta', ...TEXT_PART, delta: text })),
+                  Channel.concatWith((reply) => Channel.fromEffect(finish(reply))),
+                  Stream.fromChannel,
+                  Stream.prepend<Response.StreamPartEncoded>([{ type: 'text-start', ...TEXT_PART }]),
+              );
     });
+    return yield* LanguageModel.make({ codecTransformer: AnthropicStructuredOutput.toCodecAnthropic, generateText: (request) => Effect.map(generate(request), ({ content, ending }): Response.PartEncoded[] => [...content, ...ending]), streamText: (request) => Stream.unwrap(stream(request)) });
 });
 
 const EngineLanguageModel = { make, layer: (options?: Parameters<typeof make>[0]) => Layer.effect(LanguageModel.LanguageModel, make(options)) };

@@ -118,41 +118,19 @@ const texts = translate(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Fields = RecordFields<Record.ReadonlyRecord<string, unknown>>;
-
-type Field = Fields[string];
-
 type Condition = CollectionQuery['conditions'][number];
 
 const Operator = Schema.Literals(['is', 'isNot', 'range', 'isEmpty', 'isPresent']);
 
 const Draft = Schema.Struct({ index: Schema.NullOr(Schema.Int), field: Schema.String, operator: Operator, values: Schema.Array(Schema.Unknown), minimum: Schema.Unknown, maximum: Schema.Unknown });
 
-const Message = UiSchema.TaggedEnum({ OpenedEditor: { index: Schema.NullOr(Schema.Int) }, ClosedEditor: {}, ChangedDraft: { draft: Draft }, Submitted: {}, Queried: { query: CollectionQuery } });
-
-const ruleSchema = CollectionQuery.fields.conditions.value.fields.rule;
-
-const isValues = Schema.is(ruleSchema.members[0]);
-
-const readRule = Schema.decodeUnknownOption(ruleSchema);
+const Message = UiSchema.TaggedEnum({ OpenedEditor: { index: Schema.NullOr(Schema.Int) }, ClosedEditor: {}, ChangedDraft: { draft: Draft }, Submitted: {}, ...QueryKey.fields });
 
 const operators: Record.ReadonlyRecord<string, readonly (typeof Operator.Type)[]> = { Choice: ['is', 'isNot'], Flag: ['is'], Instant: ['range'], Number: ['range', 'is', 'isNot'], Text: ['is', 'isNot'] };
 
 const parentValue = <A>(isValue: (value: unknown) => value is A) => Schema.declare(isValue).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'fields come from the parent'), encode: SchemaGetter.succeed(null) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const createCodecs = Function.memoize((schema: RowSchema) => Record.map(schema.fields, (field) => Schema.toCodecJson(field)));
-
-const listOperators = ({ control, required }: Field): readonly (typeof Operator.Type)[] => [...(operators[control._tag] ?? []), ...(required ? [] : (['isEmpty', 'isPresent'] as const))];
-
-const readOperator = (rule: Condition['rule']): typeof Operator.Type => {
-    const hasValues = isValues(rule);
-    const values = hasValues ? rule : rule.not;
-    const [present, absent] = hasValues ? (['is', 'isEmpty'] as const) : (['isNot', 'isPresent'] as const);
-    const comparison = values?.every(Predicate.isNull) === true ? absent : present;
-    return values === undefined ? 'range' : comparison;
-};
 
 const toInstant = (value: unknown): Option.Option<DateTime.DateTime> => (DateTime.isDateTime(value) ? Option.some(value) : Option.flatMap(Option.liftPredicate(value, Predicate.isDate), DateTime.make));
 
@@ -165,96 +143,96 @@ const toEndOfDay = (value: unknown, zone: DateTime.TimeZone): unknown => {
     );
 };
 
-class ConditionField {
-    readonly definition: Field;
-
-    readonly #codec: Schema.Codec<unknown, Schema.Json>;
-
-    constructor(definition: Field, codec: Schema.Codec<unknown, Schema.Json>) {
-        this.definition = definition;
-        this.#codec = codec;
-    }
-
-    listOptions(text: ReturnType<typeof texts>): readonly { readonly value: unknown; readonly label: string }[] {
-        const answers = [
-            { value: true, label: text.yes },
-            { value: false, label: text.no },
-        ];
-        return this.definition.control._tag === 'Flag' ? answers : this.definition.options;
-    }
-
-    createDraft(index: number | null, rule?: Condition['rule']): typeof Draft.Type {
-        const decode = (json: Schema.Json | undefined): unknown => Option.getOrNull(Option.flatMap(Option.fromNullishOr(json), Schema.decodeOption(this.#codec)));
-        const bounds = rule === undefined || isValues(rule) ? {} : rule;
-        const values = rule !== undefined && isValues(rule) ? rule : (bounds.not ?? []);
-        return { index, field: this.definition.name, operator: rule === undefined ? (listOperators(this.definition)[0] ?? 'is') : readOperator(rule), values: values.map(decode).filter(Predicate.isNotNull), minimum: decode(bounds.gte ?? bounds.gt), maximum: decode(bounds.lte ?? bounds.lt) };
-    }
-
-    createRule({ operator, values, minimum, maximum }: typeof Draft.Type, zone: DateTime.TimeZone): Option.Option<Condition['rule']> {
-        const encode = (value: unknown) =>
-            Option.flatMap(
-                Option.liftPredicate(value, (entered) => entered !== null && entered !== ''),
-                Schema.encodeUnknownOption(this.#codec),
-            );
-        const included = Array.getSomes(values.map(encode));
-        const range = Record.getSomes({ gte: encode(minimum), lte: encode(toEndOfDay(maximum, zone)) });
-        return readRule({ is: included, isNot: { not: included }, range, isEmpty: [null], isPresent: { not: [null] } }[operator]);
-    }
-
-    describe({ rule }: Condition, text: ReturnType<typeof texts>, format: Format, zone: DateTime.TimeZone): string {
-        const { title } = this.definition;
-        const { operator, minimum, maximum, ...draft } = this.createDraft(null, rule);
-        const options = this.listOptions(text);
+const conditionField = (definition: RecordFields[string], codec: Schema.Codec<unknown, Schema.Json>) => {
+    const { name, title, control, required } = definition;
+    const decodeValue = Schema.decodeOption(codec);
+    const encodeValue = Schema.encodeUnknownOption(codec);
+    const encodeText = Schema.encodeUnknownOption(definition.text);
+    const decode = (json: Schema.Json | undefined): unknown => Option.getOrNull(Option.flatMap(Option.fromNullishOr(json), decodeValue));
+    const encode = (value: unknown) => (value === null || value === '' ? Option.none<Schema.Json>() : encodeValue(value));
+    const choices = operators[control._tag] ?? [];
+    const available: readonly (typeof Operator.Type)[] = required ? choices : [...choices, 'isEmpty', 'isPresent'];
+    const listOptions = (text: ReturnType<typeof texts>) =>
+        control._tag === 'Flag'
+            ? [
+                  { value: true, label: text.yes },
+                  { value: false, label: text.no },
+              ]
+            : definition.options;
+    const read = Function.memoize((rule: Condition['rule']) => {
+        const included = CollectionQuery.isValues(rule);
+        const bounds = included ? undefined : rule;
+        const values = included ? rule : bounds?.not;
+        const [present, absent] = included ? (['is', 'isEmpty'] as const) : (['isNot', 'isPresent'] as const);
+        const comparison = values?.every(Predicate.isNull) === true ? absent : present;
+        return { operator: values === undefined ? ('range' as const) : comparison, values: (values ?? []).map(decode).filter(Predicate.isNotNull), minimum: decode(bounds?.gte ?? bounds?.gt), maximum: decode(bounds?.lte ?? bounds?.lt) };
+    });
+    const createDraft = (index: number | null, rule?: Condition['rule']): typeof Draft.Type => ({ index, field: name, ...(rule === undefined ? { operator: available[0] ?? 'is', values: [], minimum: null, maximum: null } : read(rule)) });
+    const createRule = ({ operator, values, minimum, maximum }: typeof Draft.Type, zone: DateTime.TimeZone) => {
+        const included = () => Array.getSomes(values.map(encode));
+        return CollectionQuery.readRule({ is: included, isNot: () => ({ not: included() }), range: () => Record.getSomes({ gte: encode(minimum), lte: encode(toEndOfDay(maximum, zone)) }), isEmpty: () => [null], isPresent: () => ({ not: [null] }) }[operator]());
+    };
+    const describeRule = ({ rule }: Condition, text: ReturnType<typeof texts>, format: Format, zone: DateTime.TimeZone): string => {
+        const { operator, minimum, maximum, values } = read(rule);
+        const options = listOptions(text);
         const formatValue = (value: unknown): string =>
             options.find((option) => Equal.equals(option.value, value))?.label ??
-            Option.match(toInstant(value), {
-                onSome: (instant) => format.date(instant, { dateStyle: 'medium', timeZone: DateTime.zoneToString(zone) }),
-                onNone: () => (Predicate.isNumber(value) ? format.number(value) : Option.getOrElse(Option.filter(Schema.encodeUnknownOption(this.definition.text)(value), Predicate.isString), () => '')),
-            });
-        const values = draft.values.map(formatValue);
-        const bound = minimum === null ? text.atMost({ label: title, maximum: formatValue(maximum) }) : text.atLeast({ label: title, minimum: formatValue(minimum) });
+            Option.match(toInstant(value), { onSome: (instant) => format.date(instant, { dateStyle: 'medium', timeZone: DateTime.zoneToString(zone) }), onNone: () => (Predicate.isNumber(value) ? format.number(value) : Option.getOrElse(Option.filter(encodeText(value), Predicate.isString), () => '')) });
+        const list = () => ({ label: title, values: values.map(formatValue) });
         return {
-            is: () => text.includes({ label: title, values }),
-            isNot: () => text.excludes({ label: title, values }),
-            range: () => (minimum === null || maximum === null ? bound : text.between({ label: title, minimum: formatValue(minimum), maximum: formatValue(maximum) })),
+            is: () => text.includes(list()),
+            isNot: () => text.excludes(list()),
+            range: () =>
+                Match.value({ minimum, maximum }).pipe(
+                    Match.when(
+                        (bounds) => bounds.minimum === null,
+                        () => text.atMost({ label: title, maximum: formatValue(maximum) }),
+                    ),
+                    Match.when(
+                        (bounds) => bounds.maximum === null,
+                        () => text.atLeast({ label: title, minimum: formatValue(minimum) }),
+                    ),
+                    Match.orElse(() => text.between({ label: title, minimum: formatValue(minimum), maximum: formatValue(maximum) })),
+                ),
             isEmpty: () => text.empty({ label: title }),
             isPresent: () => text.present({ label: title }),
         }[operator]();
-    }
-}
-
-const describeField = (schema: RowSchema, fields: Fields, name: string): ConditionField | undefined => {
-    const field = fields[name];
-    const codec = createCodecs(schema)[name];
-    return field === undefined || codec === undefined ? undefined : new ConditionField(field, codec);
+    };
+    return { definition, available, listOptions, createDraft, createRule, describeRule };
 };
 
-const listFilterable = (fields: Fields): readonly Field[] => Record.values(fields).filter(({ control }) => operators[control._tag] !== undefined && !(control._tag === 'Text' && control.secret));
+const describe = Function.memoize((schema: RowSchema) =>
+    Function.memoize((fields: RecordFields) => {
+        const entries = Record.values(fields);
+        const byName = new Map(entries.flatMap((field) => Array.fromNullishOr(schema.fields[field.name]).map((codec) => [field.name, conditionField(field, Schema.toCodecJson(codec))] as const)));
+        const options = entries.filter(({ control }) => operators[control._tag] !== undefined && !(control._tag === 'Text' && control.secret)).map(({ name, title }) => ({ value: name, label: title }));
+        return { byName, options };
+    }),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Events = UiSchema.TaggedEnum({ Queried: { query: CollectionQuery } });
+const Props = Schema.Struct({ schema: parentValue((value): value is RowSchema => Predicate.hasProperty(value, 'fields')), fields: parentValue((value): value is RecordFields => Predicate.isObject(value)), query: CollectionQuery, timeZone: Schema.optionalKey(Schema.TimeZone) });
 
-const Props = Schema.Struct({ schema: parentValue((value): value is RowSchema => Predicate.hasProperty(value, 'fields')), fields: parentValue((value): value is Fields => Predicate.isObject(value)), query: CollectionQuery, timeZone: Schema.optionalKey(Schema.TimeZone) });
-
-const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Struct({ draft: Schema.NullOr(Draft), isOpen: Schema.Boolean }), message: Message, events: Events, reads: Localized.reads }).make({
+const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Struct({ draft: Schema.NullOr(Draft), isOpen: Schema.Boolean }), message: Message, events: QueryKey.Message, reads: Localized.reads }).make({
     init: () => ({ draft: null, isOpen: false }),
     update: ($, message) => {
         const { schema, fields, query, timeZone = DateTime.zoneMakeLocal() } = $.props;
+        const { byName, options } = describe(schema)(fields);
         const { draft } = $.model;
-        const publish = (next: CollectionQuery) => $.evolve({ isOpen: false }).emit(Events.Queried({ query: next }));
+        const publish = (next: CollectionQuery) => $.evolve({ isOpen: false }).emit(QueryKey.Queried({ query: next }));
         return Message.match(message, {
             OpenedEditor: ({ index }) => {
                 const condition = index === null ? undefined : query.conditions[index];
-                const field = describeField(schema, fields, condition?.field ?? listFilterable(fields)[0]?.name ?? '');
+                const field = byName.get(condition?.field ?? options[0]?.value ?? '');
                 return field === undefined ? $.model : $.set({ draft: field.createDraft(index, condition?.rule), isOpen: true });
             },
             ClosedEditor: () => $.evolve({ isOpen: false }),
             ChangedDraft: ({ draft: next }) => $.evolve({ draft: next }),
             Submitted: () =>
                 Option.fromNullishOr(draft).pipe(
-                    Option.flatMap((submitted) => Option.map(describeField(schema, fields, submitted.field)?.createRule(submitted, timeZone) ?? Option.none(), (rule) => ({ index: submitted.index ?? query.conditions.length, field: submitted.field, rule }))),
-                    Option.match({ onNone: () => $.model, onSome: ({ index, field, rule }) => publish(query.with({ conditions: query.conditions.toSpliced(index, 1, { ...query.conditions[index], field, rule }) })) }),
+                    Option.flatMap((submitted) => Option.map(byName.get(submitted.field)?.createRule(submitted, timeZone) ?? Option.none(), (rule) => ({ index: submitted.index ?? query.conditions.length, field: submitted.field, rule }))),
+                    Option.match({ onNone: () => $.model, onSome: ({ index, field, rule }) => publish(query.withCondition(index, { ...query.conditions[index], field, rule })) }),
                 ),
             Queried: ({ query: next }) => publish(next),
         });
@@ -263,11 +241,12 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
         const { schema, fields, query, timeZone = DateTime.zoneMakeLocal() } = h.props;
         const text = texts(h.reads.locale);
         const format = Format.of(h.reads.locale ?? text.locale);
+        const { byName, options: fieldOptions } = describe(schema)(fields);
         const { conditions, match } = query;
-        const replace = (index: number, ...next: readonly Condition[]) => Message.Queried({ query: query.with({ conditions: conditions.toSpliced(index, 1, ...next) }) });
+        const replace = (index: number, ...next: readonly Condition[]) => Message.Queried({ query: query.withCondition(index, ...next) });
         const triggerId = (index: number | null) => h.id('trigger', `${index ?? 'new'}`);
         const drawEditor = (current: typeof Draft.Type) => {
-            const field = describeField(schema, fields, current.field);
+            const field = byName.get(current.field);
             const condition = current.index === null ? undefined : conditions[current.index];
             const change = (changes: Partial<typeof Draft.Type>) => Message.ChangedDraft({ draft: { ...current, ...changes } });
             const key = `${current.index ?? 'new'}-${current.field}`;
@@ -278,10 +257,8 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
                 options.length > 0 ? InputChoice(h, { key: `${key}-values`, label: text.value, size: 's', options, multiple: true, value: current.values, onUpdate: (values) => change({ values }) }) : drawInput('value', text.value, current.values[0] ?? null, (value) => ({ values: value === null ? [] : [value] }));
             const editors = { range: () => [drawInput('minimum', text.from, current.minimum, (minimum) => ({ minimum })), drawInput('maximum', text.to, current.maximum, (maximum) => ({ maximum }))], is: () => [drawValues()], isNot: () => [drawValues()], isEmpty: () => [], isPresent: () => [] };
             return [
-                condition === undefined
-                    ? InputSelect(h, { key: 'field', label: text.field, size: 's', value: current.field, options: listFilterable(fields).map(({ name, title }) => ({ value: name, label: title })), onUpdate: (name) => Message.ChangedDraft({ draft: describeField(schema, fields, name)?.createDraft(null) ?? current }) })
-                    : undefined,
-                InputSelect(h, { key: 'operator', label: text.condition, size: 's', value: current.operator, options: (field === undefined ? [] : listOperators(field.definition)).map((operator) => ({ value: operator, label: text[operator] })), onUpdate: (operator) => change({ operator }) }),
+                condition === undefined ? InputSelect(h, { key: 'field', label: text.field, size: 's', value: current.field, options: fieldOptions, onUpdate: (name) => Message.ChangedDraft({ draft: byName.get(name)?.createDraft(null) ?? current }) }) : undefined,
+                InputSelect(h, { key: 'operator', label: text.condition, size: 's', value: current.operator, options: (field?.available ?? []).map((operator) => ({ value: operator, label: text[operator] })), onUpdate: (operator) => change({ operator }) }),
                 ...editors[current.operator](),
                 Part(h.div.key('actions'), 'stack', { axis: 'inline', gap: '2xs' }).children(
                     Part(h.button.attr('type', 'submit'), 'button', { size: 's', variant: 'solid', tone: 'accent' }).children(text.apply),
@@ -303,7 +280,7 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
                 h.div.attrs({ class: 'part-FilterBar', role: 'group', 'aria-label': text.filters }).children(
                     conditions.length > 1 ? InputSelect(h, { key: 'match', label: text.match, labelHidden: true, size: 's', value: match, options: { all: text.all, any: text.any }, onUpdate: (next) => Message.Queried({ query: query.with({ match: next }) }) }) : undefined,
                     conditions.map((condition, index) => {
-                        const label = describeField(schema, fields, condition.field)?.describe(condition, text, format, timeZone) ?? condition.field;
+                        const label = byName.get(condition.field)?.describeRule(condition, text, format, timeZone) ?? condition.field;
                         const isPaused = condition.paused === true;
                         const { paused: _, ...active } = condition;
                         return Part(h.span.key(`${index}`).attrs({ role: 'group', 'aria-label': label, 'data-paused': isPaused ? '' : undefined }), 'group', { axis: 'inline' }).children(
@@ -325,21 +302,15 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
     },
 });
 
-const CollectionFilterBar = Html.component({ name: 'CollectionFilterBar', props: Props, model: Schema.Null, message: Events }).make({ init: () => null, update: { Queried: ($, { query }) => $.send(QueryKey, QueryKey.Queried({ query })) }, view: (h) => Bar(h, { props: h.props, onEmit: { Queried: Events.Queried } }) });
+const CollectionFilterBar = Html.component({ name: 'CollectionFilterBar', props: Props, model: Schema.Null, message: QueryKey.Message }).make({ init: () => null, update: ($, message) => $.send(QueryKey, message), view: (h) => Bar(h, { props: h.props, onEmit: Function.identity }) });
 
-interface Options {
-    readonly key?: string | undefined;
-    readonly schema: RowSchema;
-    readonly fields: Fields;
-    readonly query: CollectionQuery;
-    readonly timeZone?: DateTime.TimeZone;
-}
+type Options = typeof Props.Type & { readonly key?: string | undefined };
 
 function FilterBar<Msg>(h: Localized<Msg>, options: Options & { readonly onQuery: (query: CollectionQuery) => Msg }): ReturnType<typeof Bar<Msg>>;
 function FilterBar<Msg>(h: Localized<Msg>, options: Options): ReturnType<typeof CollectionFilterBar<Msg>>;
-function FilterBar<Msg>(h: Localized<Msg>, { key, onQuery, ...props }: Options & { readonly onQuery?: (query: CollectionQuery) => Msg }): unknown {
-    const identity = key === undefined ? {} : { key };
-    return onQuery === undefined ? CollectionFilterBar(h, { ...identity, props }) : Bar(h, { ...identity, props, onEmit: { Queried: ({ query }) => onQuery(query) } });
+function FilterBar<Msg>(h: Localized<Msg>, { key, onQuery, ...props }: Options & { readonly onQuery?: (query: CollectionQuery) => Msg }) {
+    const options = { ...(key !== undefined && { key }), props };
+    return onQuery === undefined ? CollectionFilterBar(h, options) : Bar(h, { ...options, onEmit: { Queried: ({ query }) => onQuery(query) } });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

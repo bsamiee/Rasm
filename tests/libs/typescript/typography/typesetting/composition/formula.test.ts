@@ -1,11 +1,11 @@
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { MathConstant } from '@rasm/harfbuzz/types';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { formula } from '@rasm/typesetting/composition/formula';
 import { Drawing } from '@rasm/typesetting/drawing';
-import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Order, Record } from 'effect';
+import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -50,12 +50,12 @@ const MATH_FONT = sampleFont({
     ],
     tables: { MATH: [1, 0, 10, 0, 0, ...Record.toEntries(MathConstant).flatMap(([name, index]) => (index <= MathConstant.DISPLAY_OPERATOR_MIN_HEIGHT || index === MathConstant.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT ? [MATH_CONSTANTS[name] ?? 0] : [MATH_CONSTANTS[name] ?? 0, 0]))] },
 });
-const MATH_FACE = FontLoader.use((loader) => loader.open(MATH_FONT));
+const MATH_FACE = fonts.open(MATH_FONT);
 const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('formula', (methods) => {
+fonts.suite('formula', (methods) => {
     methods.effect.each([
         {
             layout: 'a display fraction',

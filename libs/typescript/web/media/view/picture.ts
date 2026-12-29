@@ -1,5 +1,5 @@
 import { Localized } from '@rasm/web-ui/localized';
-import { Effect, Function, Schema, Struct, UndefinedOr } from 'effect';
+import { Effect, Function, Number, Schema, Struct, UndefinedOr } from 'effect';
 import { Component, Mount } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
@@ -30,6 +30,15 @@ const Still = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const source = ({ image, src, sources }: typeof Still.Type, pixels: number) =>
+    sources.reduceRight(
+        (best, candidate) => {
+            const fits = best.width >= pixels ? Number.between(candidate.width, { minimum: pixels, maximum: best.width }) : candidate.width > best.width;
+            return candidate.mime === image.mime && fits ? candidate : best;
+        },
+        { width: image.width, mime: image.mime, src },
+    ).src;
+
 const readSources = ({ image, src, sources }: typeof Still.Type) => {
     const original = { width: image.width, mime: image.mime, src };
     const srcset = (renditions: readonly (typeof original)[]) => Rendition.srcset(renditions, Struct.get('src'));
@@ -41,51 +50,48 @@ const readSources = ({ image, src, sources }: typeof Still.Type) => {
 const preload = (still: typeof Still.Type, { sizes, fetchpriority }: { readonly sizes: string; readonly fetchpriority: (typeof PRIORITIES)[typeof Priority.Type]['fetchpriority'] }) =>
     readSources(still).preloads.map(({ media, mime, srcset }) => HtmlHead.link({ rel: 'preload', as: 'image', href: still.src, type: mime, media, imagesrcset: srcset, imagesizes: srcset === undefined ? undefined : sizes, fetchpriority, key: `${mime} ${media ?? 'all'} ${still.src}` }));
 
-const PictureLoad = Mount.make('PictureLoad', {}, (node: HTMLImageElement) =>
-    Effect.succeed(node).pipe(
-        Effect.filterOrFail(Struct.get('complete'), () => Component.noop),
-        Effect.andThen(Effect.tryPromise({ try: () => node.decode(), catch: () => LoadState.Message.FailedLoad() })),
-        Effect.match({ onFailure: Function.identity, onSuccess: () => LoadState.Message.Loaded() }),
-    ),
+const PictureLoad = Mount.make('PictureLoad', {}, (node: HTMLImageElement): Effect.Effect<typeof LoadState.Message.Type | Component.Noop> =>
+    node.complete ? Effect.tryPromise({ try: () => node.decode(), catch: () => LoadState.Message.FailedLoad() }).pipe(Effect.match({ onFailure: Function.identity, onSuccess: () => LoadState.Message.Loaded() })) : Effect.succeed(Component.noop),
 );
 
-const Picture = Object.assign(
-    Html.component({
-        name: 'Picture',
-        props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority, retained: Schema.optionalKey(Schema.Boolean), failure: Schema.optionalKey(LoadState.Failure) }),
-        model: LoadState,
-        message: LoadState.Message,
-        events: LoadState.Message,
-        reads: Localized.reads,
-    }).make({
-        init: () => LoadState.initial,
-        onPropsChange: LoadState.reload(Struct.get('src')),
-        update: ($, message) => $.evolve(LoadState.next($.model, message, $.props)).emit(message),
-        subscriptions: ({ model }) => [LoadState.reconnected(model)],
-        head: ({ props: { sizes, priority, ...still } }) => (priority === 'critical' ? preload(still, { sizes, fetchpriority: PRIORITIES[priority].fetchpriority }) : []),
-        view: (h, { attempt, status }) => {
-            const { image, src, alt, focalPoint, sizes, priority, failure } = h.props;
-            const attributes = PRIORITIES[priority];
-            const name = Alt.guards.Described(alt) ? alt.text : undefined;
-            const sizesAttribute = attributes.loading === undefined ? sizes : `auto, ${sizes}`;
-            return status === 'error'
-                ? LoadState.failure(h, { kind: 'image', name, href: src, form: failure, extent: image, locale: h.reads.locale })
-                : h.picture
-                      .key(`${attempt}`)
-                      .attrs({ class: 'part-root part-Picture-root', 'data-status': status })
-                      .children(
-                          ...readSources(h.props).sources.map(({ media, mime, srcset }) => h.source.attrs({ media, type: mime, srcset, sizes: sizesAttribute })),
-                          h.img
-                              .attrs({ src, alt: name ?? '', width: `${image.width}`, height: `${image.height}`, ...attributes })
-                              .style({ '--media-object-position': focalPoint === undefined ? undefined : `${focalPoint.x * 100}% ${focalPoint.y * 100}%`, ...MediaAsset.placeholderStyle(status === 'loading' ? image : undefined) })
-                              .on('load', LoadState.Message.Loaded())
-                              .on('error', LoadState.Message.FailedLoad())
-                              .onMount(PictureLoad()),
-                      );
-        },
-    }),
-    { Priority, Still, preload },
-);
+const ImageView = Html.component({
+    name: 'Picture',
+    props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority, retained: Schema.optionalKey(Schema.Boolean), failure: Schema.optionalKey(LoadState.Failure) }),
+    model: LoadState,
+    message: LoadState.Message,
+    events: LoadState.Message,
+    reads: Localized.reads,
+}).make({
+    init: () => LoadState.initial,
+    onPropsChange: LoadState.reload(Struct.get('src')),
+    update: ($, message) => $.evolve(LoadState.next($.model, message, $.props)).emit(message),
+    subscriptions: ({ model }) => [LoadState.reconnected(model)],
+    head: ({ props: { sizes, priority, ...still } }) => (priority === 'critical' ? preload(still, { sizes, fetchpriority: PRIORITIES[priority].fetchpriority }) : []),
+    view: (h, { attempt, status }) => {
+        const { image, src, alt, focalPoint, sizes, priority, failure } = h.props;
+        const attributes = PRIORITIES[priority];
+        const name = Alt.guards.Described(alt) ? alt.text : undefined;
+        const sizesAttribute = attributes.loading === undefined ? sizes : `auto, ${sizes}`;
+        return status === 'error'
+            ? LoadState.failure(h, { kind: 'image', name, href: src, form: failure, extent: image, locale: h.reads.locale })
+            : h.picture
+                  .key(`${attempt}`)
+                  .attrs({ class: 'part-root part-Picture-root', 'data-status': status })
+                  .children(
+                      ...readSources(h.props).sources.map(({ media, mime, srcset }) => h.source.attrs({ media, type: mime, srcset, sizes: sizesAttribute })),
+                      h.img
+                          .attrs({ src, alt: name ?? '', width: `${image.width}`, height: `${image.height}`, ...attributes })
+                          .style({ '--media-object-position': focalPoint === undefined ? undefined : `${focalPoint.x * 100}% ${focalPoint.y * 100}%`, ...MediaAsset.placeholderStyle(status === 'loading' ? image : undefined) })
+                          .on('load', LoadState.Message.Loaded())
+                          .on('error', LoadState.Message.FailedLoad())
+                          .onMount(PictureLoad()),
+                  );
+    },
+});
+
+const poster = <Msg>(h: Html.H<Msg>, still: typeof Still.Type | undefined, width: number | undefined) => (still === undefined || width === undefined ? undefined : h.div.attr('slot', 'poster').children(ImageView(h, { key: 'poster', props: { ...still, sizes: `${Math.ceil(width)}px`, priority: 'visible' } })));
+
+const Picture = Object.assign(ImageView, { Priority, Still, preload, source, poster });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

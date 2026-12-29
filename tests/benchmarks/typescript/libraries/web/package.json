@@ -6,6 +6,7 @@
     "devDependencies": {
         "@rasm/bench": "workspace:*",
         "@rasm/portfolio": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@rasm/web-charts": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@rasm/web-media": "workspace:*",

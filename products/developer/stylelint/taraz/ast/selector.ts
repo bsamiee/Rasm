@@ -25,7 +25,7 @@ class Selector extends NodeText<Rule> {
     readonly ast = Result.getOrUndefined(this.#parsed);
 
     get #resolution(): Result.Result<selectorParser.Root, unknown> {
-        const [owner] = Nodes.rules(this.node);
+        const owner = Nodes.owner(this.node);
         return owner === undefined ? this.#parsed : Result.flatMap(Selector.of(owner).#resolution, this.#nested);
     }
 
@@ -132,12 +132,19 @@ class Selector extends NodeText<Rule> {
         const enclosing = [...outer, ...listed].map((selector) => ({ text: normalize(String(selector)), size: selector.length }));
         return (
             this.resolved?.every(({ nodes }) => {
-                const column = nodes.findLastIndex((node) => selectorParser.isCombinator(node) && node.value === '||');
-                const ends = nodes.flatMap((node, index) => {
-                    const cut = nodes.findIndex((later, position) => position > index && selectorParser.isCombinator(later));
-                    return !selectorParser.isCombinator(node) && cut > column && (nodes[cut]?.value === ' ' || nodes[cut]?.value === '>') ? [index + 1] : [];
+                const cuts = nodes.flatMap((node, index) => (selectorParser.isCombinator(node) ? [{ index, value: node.value }] : []));
+                const column = cuts.findLastIndex(({ value }) => value === '||');
+                return cuts.some(({ index, value }, position) => {
+                    const start = (cuts[position - 1]?.index ?? -1) + 1;
+                    return (
+                        position > column &&
+                        (value === ' ' || value === '>') &&
+                        nodes.slice(start, index).some((_, offset) => {
+                            const end = start + offset + 1;
+                            return enclosing.some(({ text, size }) => normalize(nodes.slice(Math.max(0, end - size), end).join('')) === text);
+                        })
+                    );
                 });
-                return ends.some((end) => enclosing.some(({ text, size }) => normalize(nodes.slice(Math.max(0, end - size), end).join('')) === text));
             }) === true
         );
     }

@@ -2,10 +2,10 @@ import { createRequire, findPackageJSON } from 'node:module';
 import { availableParallelism, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
 import process, { platform } from 'node:process';
-import { escapeGlob, type NxJsonConfiguration, normalizePath, workspaceRoot } from '@nx/devkit';
-import type { PackageJsonDependencySection } from '@nx/devkit/internal';
+import { escapeGlob, type NxJsonConfiguration, normalizePath, type ProjectGraphProjectNode, type Task, workspaceRoot } from '@nx/devkit';
+import { createTaskId, type PackageJsonDependencySection } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
-import { Array, Context, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { Array, Context, Effect, FileSystem, Function, flow, Match, Option, Predicate, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
 import { readParallelFromArgsAndEnv } from 'nx/src/command-line/yargs-utils/shared-options';
@@ -65,11 +65,11 @@ const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PL
 
 Reflect.deleteProperty(process.env, 'NAVGAN_ROUTE');
 
-const findManifest = (specifier: string, base?: string | URL) =>
-    Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)(specifier, base)).pipe(
-        Option.filter((f) => basename(f) === 'package.json'),
-        Option.getOrUndefined,
-    );
+const locateManifest = UndefinedOr.liftThrowable(findPackageJSON);
+const findManifest = (specifier: string, base?: string | URL) => {
+    const file = locateManifest(specifier, base);
+    return file !== undefined && basename(file) === 'package.json' ? file : undefined;
+};
 const findName =
     <Name extends string>(spellings: Record.ReadonlyRecord<Name, RegExp>) =>
     (text: string): Option.Option<Name> =>
@@ -82,12 +82,20 @@ const normalizeRoot = (root: string): string => posix.normalize(normalizePath(ro
 const ancestors = (path: string): readonly string[] => Array.unfold(isAbsolute(path) ? path : normalizeRoot(path), (p) => Option.liftPredicate((isAbsolute(p) ? dirname : posix.dirname)(p), (parent) => parent !== p).pipe(Option.map((parent) => [parent, parent] as const)));
 const decode = <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) => {
     const decodeValue = Schema.decodeUnknownEffect(schema);
-    return (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> => Result.match(parse(input), { onFailure: (e) => Effect.fail(NxError.undecodable(file)(e)), onSuccess: (parsed) => decodeValue(parsed, options).pipe(Effect.mapError(NxError.undecodable(file))) });
+    const undecodable = NxError.undecodable(file);
+    return (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> => Result.match(parse(input), { onFailure: (cause) => Effect.fail(undecodable(cause)), onSuccess: (parsed) => Effect.mapError(decodeValue(parsed, options), undecodable) });
 };
 const readPackageManifest = (moduleUrl: string) =>
-    Result.fromOption(Option.fromUndefinedOr(findManifest(moduleUrl)), () => NxError.of({ _tag: 'Missing', expected: 'package.json' }, moduleUrl)).pipe(
+    Result.fromNullishOr(findManifest(moduleUrl), () => NxError.of({ _tag: 'Missing', expected: 'package.json' }, moduleUrl)).pipe(
         Result.flatMap((m) => decodePackageManifest(createRequire(moduleUrl)(m))),
         Result.getOrThrow,
+    );
+
+const exportTargets = (value: unknown): readonly string[] =>
+    Match.value(value).pipe(
+        Match.when(Predicate.isObjectOrArray, (entries) => Object.values(entries).flatMap(exportTargets)),
+        Match.when(Predicate.isString, (target) => (target.startsWith('./') ? [target] : [])),
+        Match.orElse(Array.empty<string>),
     );
 
 const NxWorkspace = {
@@ -96,6 +104,7 @@ const NxWorkspace = {
     ownManifest: readPackageManifest(import.meta.url),
     listOf: <S extends Schema.Constraint>(item: S) => Schema.Array(item).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     dependencyFields,
+    exportTargets,
     dependencyNames: (manifest: Schema.Struct.Type<typeof dependencyFields>, sections: readonly PackageJsonDependencySection[] = Struct.keys(dependencyFields)): readonly string[] => Array.dedupe(sections.flatMap((section) => Record.keys(manifest[section]))),
     findManifest,
     isContained,
@@ -127,6 +136,14 @@ const NxWorkspace = {
     cacheRoot: (root: string, { pluginsConfig }: Pick<NxJsonConfiguration, 'pluginsConfig'>): string => NxWorkspace.relativize(root, resolve(root, decodeSettings(pluginsConfig?.[NxWorkspace.ownManifest.name] ?? {}).cacheDirectory ?? process.env['CACHE_DIR'] ?? '.cache')),
     parallel: (): number => readParallelFromArgsAndEnv({}) ?? availableParallelism(),
     projectSelector: (root: string): string => `directory:${escapeGlob(root)}`,
+    targets: (node: ProjectGraphProjectNode) =>
+        Record.collect(node.data.targets ?? {}, (target, configuration) => ({
+            node,
+            target,
+            configuration,
+            id: createTaskId(node.name, target, undefined),
+            variants: [undefined, ...Record.keys(configuration.configurations ?? {})].map((name): Task['target'] => ({ project: node.name, target, ...(name !== undefined && { configuration: name }) })),
+        })),
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
     Platform,
@@ -137,26 +154,15 @@ const NxWorkspace = {
     caller: (root: string) =>
         Option.map(calling(), ({ system, remote, commands }) => {
             const handBack = (line: string) => FileSystem.FileSystem.use((fs) => fs.writeFileString(commands, `${line} || exit; `, { flag: 'a' }));
-            const words = (argv: readonly string[]) =>
-                Result.map(
-                    Result.all(
-                        argv.map((each) =>
-                            Option.match(
-                                Array.findFirst(
-                                    isAbsolute(each)
-                                        ? ([
-                                              ['"$top"', relative(root, each)],
-                                              ['"$HOME"', relative(homedir(), each)],
-                                          ] as const)
-                                        : [],
-                                    ([, relativePath]) => isContained(relativePath),
-                                ),
-                                { onNone: () => CommandLine.quote(each), onSome: ([base, relativePath]) => Result.map(CommandLine.quote(relativePath), (rest) => `${base}/${rest}`) },
-                            ),
-                        ),
-                    ),
-                    Array.join(' '),
-                );
+            const roots = [
+                ['"$top"', root],
+                ['"$HOME"', homedir()],
+            ] as const;
+            const quote = (word: string) => {
+                const match = isAbsolute(word) ? roots.map(([base, folder]) => ({ base, path: relative(folder, word) })).find(({ path }) => isContained(path)) : undefined;
+                return match === undefined ? CommandLine.quote(word) : Result.map(CommandLine.quote(match.path), (rest) => `${match.base}/${rest}`);
+            };
+            const words = (argv: readonly string[]) => Result.map(Result.all(argv.map(quote)), Array.join(' '));
             const fetched = (file: string, destination: string) => Result.map(Result.all([words(['mkdir', '-p', dirname(destination)]), words(['navgan', 'fetch', relative(root, file), destination])]), Array.join(' && '));
             const hand = (steps: readonly ReturnType<typeof words>[]) =>
                 Result.all(steps).pipe(
@@ -186,11 +192,7 @@ const NxWorkspace = {
         const { platforms, local, configurations } = Option.getOrElse(decodePlacement(metadata), () => UNPLACED);
         const called = Option.toArray(calling());
         const caller = called.map(Struct.get('system'));
-        const selected = Option.fromUndefinedOr(configuration).pipe(
-            Option.flatMap((name) => Record.get(configurations, name)),
-            Option.map(Struct.get('platforms')),
-            Option.getOrElse(() => platforms),
-        );
+        const selected = configuration === undefined ? platforms : (configurations[configuration]?.platforms ?? platforms);
         const supported = Array.match(selected, { onEmpty: () => Platform.literals, onNonEmpty: Function.identity });
         const eligible = local && caller.length > 0 ? Array.intersection(supported, caller) : supported;
         const runner = Record.findFirst({ own: [platform], caller, remote: called.flatMap(Struct.get('remote')) }, (systems) => systems.some((system) => eligible.some((candidate) => candidate === system)));

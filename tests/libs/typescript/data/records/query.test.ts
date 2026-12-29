@@ -3,23 +3,24 @@ import { SqliteClient } from '@effect/sql-sqlite-node';
 import { assert, it, layer } from '@effect/vitest';
 import { RecordQuery } from '@rasm/records/query';
 import manifest from '@rasm/testing/package.json' with { type: 'json' };
+import { Container } from '@rasm/testing/server/container';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { Array, Effect, Layer, Option, Order, Predicate, Record, Redacted, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Layer, Option, Order, Record, Redacted, Result, Schema, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const symbols: Record.ReadonlyRecord<string, string> = { gt: '>', gte: '>=', lt: '<', lte: '<=' };
+const symbols = { gt: '>', gte: '>=', lt: '<', lte: '<=' };
+const operators = ['not', ...Struct.keys(symbols)] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Word = Schema.Literals(['', 'a', 'B', 'null', 'é', '～', '😀']);
-const Stored = Schema.Struct({ id: Schema.Int, total: Schema.NullOr(Schema.Literals([0, 1, 2])), name: Word, note: Schema.NullOr(Word), at: Schema.NullOr(Schema.Literals([0, 1000, 2000])), on: Schema.Literals([0, 1]) });
+const Stored = Schema.Struct({ total: Schema.NullOr(Schema.Literals([0, 1, 2])), name: Word, note: Schema.NullOr(Word), at: Schema.NullOr(Schema.Literals([0, 1000, 2000])), on: Schema.Literals([0, 1]) });
 const Row = Schema.Struct({ id: Schema.Int, total: Schema.OptionFromNullOr(Schema.Int), name: Schema.String, note: Schema.NullOr(Schema.String), at: Schema.NullOr(Schema.DateTimeUtcFromMillis), on: Schema.BooleanFromBit });
 const RowQuery = RecordQuery(Row);
-const StoredQuery = RecordQuery(Stored);
-const Field = Schema.Literals(['total', 'name', 'note', 'at', 'on']);
-const Condition = Schema.Struct({ field: Field, listed: Schema.NonEmptyArray(Schema.Natural).check(Schema.isMaxLength(2)), parts: Schema.Array(Schema.Struct({ part: Schema.Literals(['not', 'gt', 'gte', 'lt', 'lte']), position: Schema.Natural })).check(Schema.isMaxLength(2)) });
+const Field = Schema.Literals(Struct.keys(Stored.fields));
+const Condition = Schema.Struct({ field: Field, listed: Schema.NonEmptyArray(Schema.Natural).check(Schema.isMaxLength(2)), parts: Schema.Array(Schema.Struct({ part: Schema.Literals(operators), position: Schema.Natural })).check(Schema.isMaxLength(2)) });
 const Drawn = Schema.Struct({
     rows: Schema.NonEmptyArray(Stored).check(Schema.isMaxLength(8)),
     where: Schema.Array(Schema.NonEmptyArray(Condition).check(Schema.isMaxLength(2))).check(Schema.isMaxLength(2)),
@@ -30,38 +31,38 @@ const Drawn = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const queryOf = ({ rows, where, order, limit, offset }: typeof Drawn.Type) => {
-    const conditions = where.map((fields) =>
-        Record.fromEntries(
-            fields.map(({ field, listed, parts }) => {
-                const valueAt = (position: number) => rows[position % rows.length]?.[field] ?? null;
-                const rule = Record.fromEntries(parts.map(({ part, position }) => [part, valueAt(position)] as const).filter(([part, operand]) => part === 'not' || operand !== null));
-                return [field, Record.isEmptyRecord(rule) ? listed.map(valueAt) : rule];
-            }),
-        ),
-    );
-    return Schema.decodeUnknownEffect(StoredQuery)({
-        ...Array.match(conditions, { onEmpty: () => ({}), onNonEmpty: ([first, ...others]) => ({ where: others.length === 0 ? first : [first, ...others] }) }),
-        order: order.map(({ field, descending }) => (descending ? { descending: field } : field)),
-        ...(limit !== undefined && { limit: limit % rows.length }),
-        offset: offset % rows.length,
-    });
-};
+const decodeRows = Schema.decodeEffect(Schema.Array(Row));
+const decodeQuery = Schema.decodeUnknownEffect(RowQuery);
+const decodeIds = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Row.fields.id })));
 
-const select = Effect.fnUntraced(function* (rows: (typeof Drawn.Type)['rows'], { where = {}, order = [], limit = rows.length, offset = 0 }: typeof StoredQuery.Type) {
+const queryOf = ({ rows, where, order, limit, offset }: typeof Drawn.Type) => ({
+    rows: Array.map(rows, (row, id) => ({ ...row, id })),
+    conditions: where.map((fields) =>
+        Record.fromIterableWith(fields, ({ field, listed, parts }) => {
+            const valueAt = (position: number) => Array.getUnsafe(rows, position % rows.length)[field];
+            const rule = Record.fromEntries(parts.map(({ part, position }) => [part, valueAt(position)] as const).filter(([part, operand]) => part === 'not' || operand !== null));
+            return [field, Record.isEmptyRecord(rule) ? listed.map(valueAt) : rule];
+        }),
+    ),
+    order,
+    ...(limit !== undefined && { limit: limit % rows.length }),
+    offset: offset % rows.length,
+});
+
+const select = Effect.fnUntraced(function* ({ rows, conditions, order, limit = rows.length, offset }: ReturnType<typeof queryOf>) {
     const sql = yield* SqlClient.SqlClient;
     const compared = (column: string) => (column === 'name' || column === 'note' ? sql.onDialectOrElse({ pg: () => sql`${sql(column)} COLLATE "C"`, orElse: () => sql`${sql(column)}` }) : sql`${sql(column)}`);
     const among = (column: string, listed: unknown) => {
         const [values, nulls] = Array.partition(Array.ensure(listed), (value) => (value === null ? Result.fail(value) : Result.succeed(value)));
         return sql`coalesce(${sql.or([sql.in(column, values), ...nulls.map(() => sql`${sql(column)} IS NULL`)])}, false)`;
     };
-    const parts = (column: string, rule: object) => Record.toEntries<string, unknown>({ ...rule }).map(([part, operand]) => (part === 'not' ? sql`NOT ${among(column, operand)}` : sql`${compared(column)} ${sql.literal(symbols[part] ?? '')} ${operand}`));
-    const conditions = Array.ensure(where).map((condition) => sql.and(Record.toEntries<string, unknown>(condition).flatMap(([column, rule]) => (Predicate.isObject(rule) ? parts(column, rule) : [among(column, rule)]))));
-    const terms = order.map((term) => (Predicate.isString(term) ? sql`${compared(term)} ASC NULLS LAST` : sql`${compared(term.descending)} DESC NULLS LAST`));
+    const parts = (column: string, rule: Record.ReadonlyRecord<string, unknown>) => sql.and(operators.filter((part) => part in rule).map((part) => (part === 'not' ? sql`NOT ${among(column, rule[part])}` : sql`${compared(column)} ${sql.literal(symbols[part])} ${rule[part]}`)));
+    const clauses = conditions.map((condition) => sql.and(Record.collect(condition, (column, rule) => (Array.isArray(rule) ? among(column, rule) : parts(column, rule)))));
+    const terms = order.map(({ field, descending }) => (descending ? sql`${compared(field)} DESC NULLS LAST` : sql`${compared(field)} ASC NULLS LAST`));
     yield* sql`DELETE FROM stored`;
-    yield* sql`INSERT INTO stored ${sql.insert(Array.map(rows, (row) => ({ ...row })))}`;
-    const result = yield* sql`SELECT id FROM stored WHERE ${sql.or(conditions)} ORDER BY ${sql.csv([...terms, sql`id`])} LIMIT ${limit} OFFSET ${offset}`;
-    return (yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.Int })))(result)).map(Struct.get('id'));
+    yield* sql`INSERT INTO stored ${sql.insert(rows)}`;
+    const result = yield* sql`SELECT id FROM stored WHERE ${sql.or(clauses)} ORDER BY ${sql.csv([...terms, sql`id`])} LIMIT ${limit} OFFSET ${offset}`;
+    return (yield* decodeIds(result)).map(Struct.get('id'));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -73,11 +74,16 @@ const agreesWith = (engine: string, text: string, client: Layer.Layer<SqlClient.
             'finds the rows a loaded list finds, in the same order',
             { input: Drawn },
             Effect.fnUntraced(function* ({ input }) {
-                const rows = Array.map(input.rows, (row, id) => ({ ...row, id }));
-                const query = yield* queryOf({ ...input, rows });
-                const { where, order, offset = 0, limit = rows.length } = yield* Schema.decodeEffect(RowQuery)(query);
-                const matches = (yield* Schema.decodeEffect(Schema.Array(Row))(rows)).filter(RowQuery.matches(where)).toSorted(Order.combine(RowQuery.order(order), Order.mapInput(Order.Number, Struct.get('id'))));
-                assert.deepStrictEqual(matches.slice(offset, offset + limit).map(Struct.get('id')), yield* select(rows, query));
+                const query = queryOf(input);
+                const { rows, conditions, ...options } = query;
+                const {
+                    where,
+                    order,
+                    offset = 0,
+                    limit = rows.length,
+                } = yield* decodeQuery({ ...options, ...Array.match(conditions, { onEmpty: () => ({}), onNonEmpty: (filters) => ({ where: filters.length === 1 ? filters[0] : filters }) }), order: options.order.map(({ field, descending }) => (descending ? { descending: field } : field)) });
+                const matches = (yield* decodeRows(rows)).filter(RowQuery.matches(where)).toSorted(Order.combine(RowQuery.order(order), Order.mapInput(Order.Number, Struct.get('id'))));
+                assert.deepStrictEqual(matches.slice(offset, offset + limit).map(Struct.get('id')), yield* select(query));
             }),
             { arbitrary: { runs: 400 } },
         );
@@ -89,8 +95,7 @@ agreesWith('SQLite', 'TEXT', SqliteClient.layer({ filename: ':memory:' }));
 agreesWith(
     'PostgreSQL under the collation of a language',
     'TEXT COLLATE "en-x-icu"',
-    Effect.promise(() => new PostgreSqlContainer(manifest.nx.metadata.docker.images.postgres).withCommand(['postgres', '-c', 'fsync=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()).pipe(
-        Effect.acquireDisposable,
+    Container.start(() => new PostgreSqlContainer(manifest.nx.metadata.docker.images.postgres).withCommand(['postgres', '-c', 'fsync=off']).withTmpFs({ '/var/lib/postgresql': 'rw' })).pipe(
         Effect.map((container) => PgClient.layer({ url: Redacted.make(container.getConnectionUri()), maxConnections: 1 })),
         Layer.unwrap,
     ),

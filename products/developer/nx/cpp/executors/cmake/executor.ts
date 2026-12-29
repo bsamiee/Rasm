@@ -19,7 +19,7 @@ const cmakeExecutor = executor.batch(
     }).annotate({ description: 'Configures CMake presets, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands' }),
     (tasks, { root, taskGraph }) => {
         const byId = new Map(tasks.map((task) => [task.id, task] as const));
-        const required = Function.memoize((task: (typeof tasks)[number]) => new Set((taskGraph?.dependencies[task.id] ?? []).flatMap(({ id }) => Array.fromNullishOr(byId.get(id)))));
+        const required = Function.memoize((task: (typeof tasks)[number]) => new Set(Array.flatMapNullishOr(taskGraph?.dependencies[task.id] ?? [], ({ id }) => byId.get(id))));
         const steps = Traversal(
             tasks,
             tasks.flatMap((task) => Array.fromIterable(required(task)).map((dependency) => [dependency, task] as const)),

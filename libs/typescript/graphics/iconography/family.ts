@@ -48,28 +48,18 @@ class IconFamily extends Schema.Class<IconFamily, { readonly brand: unique symbo
         const files = yield* IconFamily.findFiles(directory);
         const missing = Array.difference(names ?? [], Record.keys(files));
         yield* Array.isArrayNonEmpty(missing) ? IconographyError.of({ _tag: 'Missing', names: missing }, directory) : Effect.void;
-        const selection = new Set(names ?? Record.keys(files));
+        const requested = names === undefined ? undefined : new Set(names);
+        const selection = requested === undefined ? files : Record.filter(files, (_, name) => requested.has(name));
         return yield* Effect.all(
-            Record.map(
-                Record.filter(files, (_, name) => selection.has(name)),
-                (drawings) => IconFamily.fromFiles(...drawings),
-            ),
+            Record.map(selection, (drawings) => IconFamily.fromFiles(...drawings)),
             { concurrency: 'unbounded' },
         );
     });
 
     select(targetWidth = Number.POSITIVE_INFINITY): Master {
-        return Array.match(
-            Array.takeWhile(this.masters, ({ size }) => size.width <= targetWidth),
-            {
-                onEmpty: () => Array.headNonEmpty(this.masters),
-                onNonEmpty: (candidates) =>
-                    Array.max(
-                        candidates,
-                        Order.mapInput(Order.Tuple([Order.Number, Order.Number]), ({ size: { width } }) => [Math.floor(targetWidth / width) * width, width] as const),
-                    ),
-            },
-        );
+        const sizes = this.masters.values().map((master) => ({ master, width: master.size.width }));
+        const candidates = Array.takeWhile(sizes, ({ width }) => width <= targetWidth).map(({ master, width }) => ({ master, width, pixels: Math.floor(targetWidth / width) * width }));
+        return Array.isArrayNonEmpty(candidates) ? Array.max(candidates, Order.Struct({ pixels: Order.Number, width: Order.Number })).master : Array.headNonEmpty(this.masters);
     }
 }
 

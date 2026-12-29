@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Paragraph } from '@rasm/typesetting/paragraph';
 import type { CharacterStyle } from '@rasm/typesetting/style/character';
 import { Span } from '@rasm/typesetting/text/span';
 import { Effect, Option, Predicate } from 'effect';
+import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -20,14 +20,14 @@ const UNREFERENCED = sampleFont({ glyphs: LOWERCASE });
 const PRIOR = { depth: 0.25, scale: 0.5, residual: 0 };
 
 const kerned = Effect.fnUntraced(function* (font: Uint8Array, kerning: (typeof CharacterStyle.Kerning)['Encoded']) {
-    const face = yield* FontLoader.use((loader) => loader.open(font));
+    const face = yield* fonts.open(font);
     const { kerning: runs } = yield* Paragraph.of('xo', { families: [[face]], character: { size: 20, language: 'en', kerning }, paragraph: { direction: 'LTR' } });
     return { face, runs };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FontLoader.layer, { excludeTestServices: true })('optical kerning', (methods) => {
+fonts.suite('optical kerning', (methods) => {
     methods.effect(
         'calibrates a face with no kerned pairs from the prior, its depth in x-heights, and adds nothing between rectangles of equal sidebearings',
         Effect.fnUntraced(function* () {
@@ -58,7 +58,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('optical kerning', (me
         'keeps the pairs a serif face kerns itself and tightens the f after an o it leaves open, at its place in a source whose spaces collapse',
         Effect.fnUntraced(function* () {
             const source = 'A   WAVE of  AVIATION';
-            const face = yield* FontLoader.use((loader) => loader.open(SOURCE_SERIF));
+            const face = yield* fonts.open(SOURCE_SERIF);
             const { kerning } = yield* Paragraph.of(source, { families: [[face]], character: { size: 20, language: 'en', kerning: { _tag: 'Optical' } } });
             const [row] = yield* Effect.fromOption(
                 Option.liftPredicate(
@@ -76,7 +76,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('optical kerning', (me
         'kerns the letters after the unjoined ones of a Persian word and leaves joined letters alone',
         Effect.fnUntraced(function* () {
             const source = 'در آزادراه';
-            const face = yield* FontLoader.use((loader) => loader.open(NASKH));
+            const face = yield* fonts.open(NASKH);
             const { kerning } = yield* Paragraph.of(source, { families: [[face]], character: { size: 20, language: 'fa', kerning: { _tag: 'Optical' } } });
             const places = kerning.flatMap(({ rows }) => rows.map(({ index }) => source[index - 1]));
             assert.isNotEmpty(places);

@@ -34,7 +34,7 @@ const FontSubset = Effect.gen(function* () {
                 const passthroughTables = Record.map(SHAPED, (tags) => tags.filter((tag) => tables.has(tag)));
                 const passed = Record.values(passthroughTables).flat();
                 Match.valueTags(plan.unicodes, {
-                    All: () => unicodes.invert(),
+                    All: () => unicodes.all(),
                     Text: ({ text }) => {
                         const buffer = new Buffer();
                         buffer.addText(text);
@@ -47,24 +47,12 @@ const FontSubset = Effect.gen(function* () {
                 });
                 yield* Array.isArrayNonEmpty(passthroughTables.substitution) && plan.unicodes._tag !== 'Text'
                     ? Effect.sync(() => {
-                          glyphs.clear();
-                          glyphs.invert();
-                          drops.clear();
-                          drops.add(['DSIG']);
+                          glyphs.all();
+                          drops.replace(['DSIG']);
                       })
                     : Effect.void;
                 glyphs.add(plan.glyphs);
-                Match.valueTags(plan.features, {
-                    Default: ({ added }) => features.add(added),
-                    Retain: () => {
-                        features.clear();
-                        features.invert();
-                    },
-                    Only: ({ tags }) => {
-                        features.clear();
-                        features.add(tags);
-                    },
-                });
+                Match.valueTags(plan.features, { Default: ({ added }) => features.add(added), Retain: () => features.all(), Only: ({ tags }) => features.replace(tags) });
                 drops.delete(passed);
                 input.setFlags(GLYPH_IDS[plan.glyphIds] | (Array.isArrayNonEmpty(passed) ? SubsetFlags.RETAIN_GIDS | SubsetFlags.PASSTHROUGH_UNRECOGNIZED : SubsetFlags.DEFAULT));
                 yield* Effect.forEach(

@@ -55,42 +55,39 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
             stop,
             Effect.map(DateTime.now, (end) => report(state, end, lines)),
         );
-    const reportOutcome = (exit: Effect.Success<ReturnType<typeof detached.wait>>) =>
-        Option.match(exit, {
-            onNone: () =>
-                Effect.ensuring(
-                    Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])),
-                    cleanup,
-                ),
-            onSome: (outcome) =>
-                'code' in outcome
-                    ? Effect.gen(function* () {
-                          const { code, end } = outcome;
-                          const writes = yield* command.describeWrites(child.start);
-                          const last = yield* code === 0
-                              ? Effect.succeedNone
-                              : fs.stream(child.stderr).pipe(
-                                    Stream.decodeText,
-                                    Stream.splitLines,
-                                    Stream.map((line) => line.trim()),
-                                    Stream.filter((line) => line !== ''),
-                                    Stream.runLast,
-                                );
-                          return report(`exited ${code}`, end, [...writes, ...Option.toArray(last).map((line) => `last stderr line: ${line}`)]);
-                      }).pipe(Effect.ensuring(cleanup))
-                    : stopAndReport('ended idle', [
-                          `${FORMAT.count(outcome.count, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(outcome.cpu)} of cpu time over ${Duration.format(input.quiet)}`,
-                          ...Array.fromNullishOr(outcome.write).map(({ path, modified }) => `last write to ${path} at ${DateTime.formatIso(modified)}`),
-                      ]),
-        });
-    const elapsed = Effect.map(DateTime.now, (now) => DateTime.distance(child.start, now));
-    const outcome = yield* Effect.raceAll([
-        detached
-            .wait(child, input.quiet)
-            .pipe(Effect.retry({ while: (error) => error._tag === 'ProcessError' && error.reason._tag === 'Signaled' }), Effect.match({ onSuccess: reportOutcome, onFailure: ({ message }) => Effect.andThen(cleanup, Effect.fail(`${command.label} as pid ${child.pid} is no longer watched: ${message}`)) })),
-        Effect.flatMap(elapsed, (elapsedTime) => input.timeout.pipe(Duration.subtract(elapsedTime), Duration.max(Duration.zero), Effect.sleep)).pipe(Effect.as(stopAndReport('ended at its timeout'))),
-    ]);
-    return yield* outcome;
+    const elapsed = DateTime.distance(child.start, yield* DateTime.now);
+    const watched = yield* detached.wait(child, input.quiet).pipe(
+        Effect.retry({ while: (error) => error._tag === 'ProcessError' && error.reason._tag === 'Signaled' }),
+        Effect.timeoutOption(input.timeout.pipe(Duration.subtract(elapsed), Duration.max(Duration.zero))),
+        Effect.tapError(() => cleanup),
+        Effect.mapError(({ message }) => `${command.label} as pid ${child.pid} is no longer watched: ${message}`),
+    );
+    return yield* Option.match(watched, {
+        onNone: () => stopAndReport('ended at its timeout'),
+        onSome: (exit) =>
+            Option.match(exit, {
+                onNone: () => Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])).pipe(Effect.ensuring(cleanup)),
+                onSome: (outcome) =>
+                    'code' in outcome
+                        ? Effect.gen(function* () {
+                              const writes = yield* command.describeWrites(child.start);
+                              const last = yield* outcome.code === 0
+                                  ? Effect.succeedNone
+                                  : fs.stream(child.stderr).pipe(
+                                        Stream.decodeText,
+                                        Stream.splitLines,
+                                        Stream.map((line) => line.trim()),
+                                        Stream.filter((line) => line !== ''),
+                                        Stream.runLast,
+                                    );
+                              return report(`exited ${outcome.code}`, outcome.end, [...writes, ...Option.toArray(last).map((line) => `last stderr line: ${line}`)]);
+                          }).pipe(Effect.ensuring(cleanup))
+                        : stopAndReport('ended idle', [
+                              `${FORMAT.count(outcome.count, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(outcome.cpu)} of cpu time over ${Duration.format(input.quiet)}`,
+                              ...Array.fromNullishOr(outcome.write).map(({ path, modified }) => `last write to ${path} at ${DateTime.formatIso(modified)}`),
+                          ]),
+            }),
+    });
 });
 
 const answerStep = Effect.fnUntraced(function* (agentId: string, index: number) {

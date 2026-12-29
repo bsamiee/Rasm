@@ -28,17 +28,15 @@ const PlacementMediaMessage = UiSchema.TaggedEnum({ FailedLoad: {}, ClickedRetry
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const pictured = (image: typeof Asset.cases.image.Type) => ({ image, src: Asset.href(image), sources: (image.renditions ?? []).map(({ width, mime }) => ({ width, mime, src: Asset.href(image, width) })) });
+const source =
+    (asset: typeof Asset.Type, sheet?: number) =>
+    ({ width, mime }: Pick<Rendition, 'width' | 'mime'>) => ({ width, mime, src: Asset.href(asset, width, sheet) });
+const pictured = (image: typeof Asset.cases.image.Type, whole = false) => ({ image, src: Asset.href(image), sources: whole ? [] : (image.renditions ?? []).map(source(image)) });
 
 const picturedSheet = (asset: typeof Asset.cases.pdf.Type, { number, width, height }: typeof Asset.Sheet.Type, renditions: NonNullable<(typeof Asset.Sheet.Type)['renditions']>) => {
     const [widest, ...narrower] = Array.sortWith(renditions, Struct.get('width'), Order.flip(Order.Number));
-    return { image: { mime: widest.mime, width: widest.width, height: Math.ceil((widest.width * height) / width) }, src: Asset.href(asset, widest.width, number), sources: narrower.map((rendition) => ({ width: rendition.width, mime: rendition.mime, src: Asset.href(asset, rendition.width, number) })) };
+    return { image: { mime: widest.mime, width: widest.width, height: Math.ceil((widest.width * height) / width) }, src: Asset.href(asset, widest.width, number), sources: narrower.map(source(asset, number)) };
 };
-
-const readFocalPoint = Match.type<Extract<typeof Placement.Type, { readonly kind: 'image' }>>().pipe(
-    Match.when({ role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { x, y } }) => ({ focalPoint: Rendition.FocalPoint.make({ x: x / Placement.focalPointRange.maximum, y: y / Placement.focalPointRange.maximum }) })),
-    Match.orElse(() => ({})),
-);
 
 const LazyPdfSheet = Component.lazy('PdfSheet', () => import('#/media/pdf-sheet').then((module) => module.PdfSheet));
 
@@ -58,9 +56,10 @@ const PlacementMedia = Object.assign(
         view: (h, model) => {
             const { placement, active, priority = false, presentation } = h.props;
             const settings = presentations[presentation];
-            const load = active ? settings.priority : 'hidden';
             const label = settings.decorative ? '' : Placement.describe(placement);
             const alt = settings.decorative ? Alt.cases.Decorative.make({}) : Alt.cases.Described.make({ text: label });
+            const load = active ? settings.priority : 'hidden';
+            const picture = { alt, sizes: '100vw', priority: priority ? 'critical' : load } as const;
             return model.failed
                 ? MediaStatus.failure(h, { asset: placement.asset, message: 'Video failed to play', onRetry: PlacementMediaMessage.ClickedRetry() })
                 : Match.value(placement).pipe(
@@ -72,10 +71,10 @@ const PlacementMedia = Object.assign(
                                         props: { asset, page, expanded: settings.whole },
                                         fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load', onRetry: PlacementMediaMessage.ClickedRetry(), attempt: model.attempt }) : MediaStatus.loading(h)),
                                     })
-                                  : Picture(h, { key: `${asset.id}-${page.number}`, props: { ...picturedSheet(asset, page, page.renditions), alt, sizes: '100vw', priority: priority ? 'critical' : load } }),
+                                  : Picture(h, { key: `${asset.id}-${page.number}`, props: { ...picture, ...picturedSheet(asset, page, page.renditions) } }),
                           video: ({ poster, asset }) =>
                               settings.still && poster !== undefined
-                                  ? Picture(h, { key: poster.id, props: { ...pictured(poster), alt, sizes: '100vw', priority: 'deferred' } })
+                                  ? Picture(h, { key: poster.id, props: { ...picture, ...pictured(poster), priority: 'deferred' } })
                                   : h.video
                                         .key(`${model.attempt}`)
                                         .attrs({
@@ -91,12 +90,16 @@ const PlacementMedia = Object.assign(
                                         .style({ backgroundImage: asset.placeholder && `url("${asset.placeholder.dataUrl()}")`, backgroundSize: 'cover' })
                                         .on('error', PlacementMediaMessage.FailedLoad())
                                         .onMount(PauseInactive({ active })),
-                          image: (image) => Picture(h, { key: image.asset.id, props: { ...pictured(image.asset), ...(settings.whole && { sources: [] }), ...readFocalPoint(image), alt, sizes: '100vw', priority: priority ? 'critical' : load } }),
+                          image: ({ asset }) => {
+                              const crop = Placement.crop(placement);
+                              const focalPoint = crop && Rendition.FocalPoint.make({ x: crop.x / Placement.focalPointRange.maximum, y: crop.y / Placement.focalPointRange.maximum });
+                              return Picture(h, { key: asset.id, props: { ...picture, ...pictured(asset, settings.whole), ...(focalPoint && { focalPoint }) } });
+                          },
                       }),
                   );
         },
     }),
-    { Presentation, presentations },
+    { Presentation, presentations, fields: PlacementMediaProps.fields },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,21 +1,17 @@
-import '@rasm/web-motion/styles/motion.css';
 import { assert, it } from '@effect/vitest';
-import { attachElement } from '@rasm/testing/web/attach-element';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
-import { MotionScheme } from '@rasm/web-motion/scheme';
-import { Transition } from '@rasm/web-motion/transition';
-import { Array, Duration, Effect, MutableRef, Option, Record } from 'effect';
-import { BrowserCase } from 'effect/ui/html/testing';
+import { Array, Effect, MutableRef, Option, Record } from 'effect';
 import { vi } from 'vitest';
 import { page, server, userEvent } from 'vitest/browser';
+import { motion } from '#/mount.browser';
 import { TextTransitionCases } from '#/text/transition.cases';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LAYER = '[data-moving-text]';
 
-const LENGTH = Duration.toMillis('10 minutes');
+const LENGTH = motion.slow.timing().duration;
 
 const LIMIT = { chromium: 1, firefox: 1, webkit: 1.5 }[server.browser] ?? 1;
 
@@ -71,9 +67,7 @@ const straysOf = (drawn: readonly Glyph[], expected: readonly Glyph[]): readonly
 
 const open = Effect.fnUntraced(function* (state: (typeof TextTransitionCases)[keyof typeof TextTransitionCases]) {
     yield* Effect.promise(() => page.viewport(800, 600));
-    yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier(LENGTH, [0.4, 0, 0.6, 1]) }).toCss() });
-    const container = yield* attachElement('main');
-    yield* BrowserCase.mount(state, container);
+    yield* motion.measured(state);
     const status = page.getByRole('status').element();
     assert.instanceOf(status, HTMLElement);
     const clock = MutableRef.make(Number(document.timeline.currentTime));

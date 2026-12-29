@@ -1,10 +1,11 @@
 import { translate } from '@rasm/intl/translate';
+import { Pacing } from '@rasm/web-effects/pacing';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import { resolveFocusPresentation, resolveMarkStateScene } from '@tanstack/charts/cursor/host';
 import type { ChartDefinition, ChartFocusState, ChartPoint, ChartScene, ChartValue } from '@tanstack/charts/types';
-import { Array, DateTime, Effect, Equal, Function, Number, Option, Predicate, Queue, Record, Schema, SchemaGetter, Stream, UndefinedOr } from 'effect';
+import { Array, DateTime, Equal, Function, Number, Option, Predicate, Record, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
 import { Command, Renderer, Subscription, UiSchema } from 'effect/ui';
-import { Html, HtmlCommand, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
+import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
 import { ChartControl } from '#/control';
 import { ChartInspection } from '#/inspection';
 import { LiveWindow } from '#/live-window';
@@ -14,7 +15,7 @@ import { Drawing } from '#/scene/drawing';
 import { SceneRaster } from '#/scene/raster';
 import { remember } from '#/scene/remember';
 import { SceneSeries } from '#/scene/series';
-import { ChartWindow } from '#/scene/window';
+import type { ChartWindow } from '#/scene/window';
 import { ChartSound } from '#/sound';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -49,7 +50,7 @@ const localize = translate(
 
 type Environment = (typeof ChartProvider.Environment)['Type'];
 
-const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite });
+const Size = Schema.Struct(Struct.pick(ChartControl.messages.Measured, ['width', 'height']));
 
 const Layout = Schema.Struct({ ...Size.fields, font: Schema.optionalKey(ChartControl.messages.Measured.font) });
 
@@ -61,7 +62,7 @@ const Options = {
     selection: Schema.optionalKey(ChartInspection.Interval),
     hidden: Schema.optionalKey(Schema.Array(Schema.String)),
     brush: Schema.optionalKey(ChartInspection.Axes),
-    zoom: Schema.optionalKey(Schema.Struct({ axes: ChartInspection.Axes, step: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(1))), wheelSpeed: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) })),
+    zoom: Schema.optionalKey(ChartControl.Zoom),
     window: Schema.optionalKey(ChartInspection.Interval),
     paused: Schema.optionalKey(Schema.Boolean),
     pending: Schema.optionalKey(Schema.Boolean),
@@ -107,23 +108,6 @@ const messages = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const asPart = (part: string, ...kinds: readonly string[]): Readonly<Record<string, string>> => ({ class: [...kinds, part, `Chart-${part}`].map((name) => `part-${name}`).join(' ') });
-
-const frames = (interval: number) =>
-    HtmlSubscription.AnimationFrames.pipe(
-        Effect.map(({ now, listen }) =>
-            Stream.callback<number>((queue) =>
-                Effect.acquireRelease(
-                    Effect.sync(() =>
-                        listen((time) => {
-                            Queue.offerUnsafe(queue, time);
-                        }),
-                    ),
-                    (stop) => Effect.sync(stop),
-                ),
-            ).pipe(Stream.mapAccum(now, (last, time) => (time - last < interval ? [last, []] : [time, [time]]))),
-        ),
-        Stream.unwrap,
-    );
 
 const openingOf = ({ scales, chart, width, height }: Pick<ChartScene, 'scales' | 'chart' | 'width' | 'height'>, measure: 'x' | 'y') => {
     const edges = { x: { low: chart.x, high: chart.x + chart.width, whole: width }, y: { low: chart.y, high: chart.y + chart.height, whole: height } };
@@ -198,7 +182,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                     };
                     return remember((hidden: readonly string[] | undefined = []) => {
                         const whole = draw(hidden, WHOLE);
-                        const range = new ChartWindow(whole.scene);
+                        const { range } = whole.inspection;
                         return { whole, range, drawWindow: Function.memoize((window: typeof WHOLE) => (Equal.equals(window, WHOLE) ? whole : draw(hidden, window, (scales) => range.over(scales, window)))) };
                     });
                 }),
@@ -216,7 +200,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const previous = compileOf(rows)(model.layout)(model.live)(hidden);
             return previous.drawWindow(previous.range.fit(requestedWindow));
         });
-        const target = props.inspected === undefined ? model.inspected : props.inspected;
+        const { inspected: target = model.inspected } = props;
         return { ...compiled, leaving, whole, range, window, drawWindow, target, reading: Option.flatMap(Option.fromNullOr(target), (inspected) => compiled.inspection.locate(inspected)) };
     };
 
@@ -247,7 +231,9 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
         subscriptions: ({ model: { live, layout, paused, isOnScreen }, props }) =>
             live.pipe(
                 Option.filter(({ pace }) => isOnScreen && !(pace === 'resting' && (props.paused ?? paused))),
-                Option.map(({ pace, span }) => Subscription.make('ChartFrames', (props.paused ?? paused) ? 0 : { moving: 0, resting: 0, scrolling: Math.exp(span.to) / layout.width / devicePixelRatio, stepping: 1000 }[pace], (interval) => frames(interval).pipe(Stream.map((time) => Message.Ticked({ time }))))),
+                Option.map(({ pace, span }) =>
+                    Subscription.make('ChartFrames', (props.paused ?? paused) ? 0 : { moving: 0, resting: 0, scrolling: Math.exp(span.to) / layout.width / devicePixelRatio, stepping: 1000 }[pace], (interval) => Pacing.timestamps(interval).pipe(Stream.map((time) => Message.Ticked({ time })))),
+                ),
                 Option.toArray,
             ),
         update: ($, message) => {
@@ -257,7 +243,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const { chart: plot } = scene;
             const show = (next: typeof reading, { source = 'pointer', pinned = false }: Partial<Pick<typeof Model.Type, 'source' | 'pinned'>> = {}) => {
                 const points = Option.match(next, { onNone: () => [], onSome: (stop) => stop.points });
-                const target = Option.match(next, { onNone: () => null, onSome: (stop) => ({ value: stop.value, ...Record.getSomes({ key: Option.map(Array.head(points), ({ key }) => key) }) }) });
+                const target = Option.getOrNull(Option.map(next, ChartInspection.target));
                 const moved = Equal.equals(target, inspected) ? $.evolve({ pinned, source }) : $.evolve({ inspected: target, pinned, source }).emit(Events.Inspected({ value: target?.value ?? null, points }));
                 return pinned ? moved.emit(Events.Picked({ points })) : moved;
             };
@@ -288,7 +274,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                     onSome: (stop) => {
                         const revealed = zoom === undefined ? window : range.reveal(window, stop);
                         const next = Equal.equals(revealed, window) ? window : revealed;
-                        const visibleStop = next === window && whole.scene === scene ? Option.some(stop) : drawWindow(next).inspection.locate({ value: stop.value, ...Record.getSomes({ key: Option.map(Array.head(stop.points), (own) => own.key) }) });
+                        const visibleStop = next === window && whole.scene === scene ? Option.some(stop) : drawWindow(next).inspection.locate(ChartInspection.target(stop));
                         const { x, y } = Option.getOrElse(visibleStop, () => stop);
                         const origin = Option.getOrElse(reading, () => stop);
                         const { from, grip } = $.model.drag ?? { from: { x: origin.x, y: origin.y }, grip: GRIP.fine };
@@ -325,7 +311,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                         Ended: ({ local }) => applyDrag(local, true),
                         Cancelled: () => ($.model.drag === null ? leave() : cancelDrag()),
                     }),
-                Pressed: ({ position }) => ($.model.pinned ? show(inspection.probe(position)).evolve({ pointer: position }) : show(inspection.probe(position), { pinned: true }).evolve({ pointer: null })),
+                Pressed: ({ position }) => show(inspection.probe(position), { pinned: !$.model.pinned }).evolve({ pointer: $.model.pinned ? position : null }),
                 Zoomed: ({ ended, ...change }) => (ended && $.model.before === null ? $.model : changeWindow(moveWindow(start, change), ended)),
                 Reset: () => changeWindow(WHOLE),
                 Magnified: ({ steps }) => changeWindow(moveWindow(window, { origin: Option.getOrElse(reading, () => ({ x: plot.x + plot.width / 2, y: plot.y + plot.height / 2 })), factor: step ** steps })),
@@ -381,8 +367,9 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                 const ticks = presentation === false ? undefined : presentation?.ticks;
                 const print: (value: ChartValue) => string = ticks === false || ticks?.format === undefined ? text : ticks.format;
                 const write = (own: ChartValue) => (globalThis.Number.isNaN(own) ? words.missing : print(own));
-                const [low, high] = textAxis === 'y' ? [point.y1Value, point.y2Value] : [point.x1Value, point.x2Value];
-                const isRange = (textAxis === 'y' ? point.yInterval : point.xInterval) === 'range' && low !== undefined && high !== undefined && !Equal.equals(low, high);
+                const low = point[`${textAxis}1Value`];
+                const high = point[`${textAxis}2Value`];
+                const isRange = point[`${textAxis}Interval`] === 'range' && low !== undefined && high !== undefined && !Equal.equals(low, high);
                 return isRange ? Array.dedupe([write(low), write(high)]).join(' – ') : write(point[`${textAxis}Value`]);
             };
             const read = (stop: Pick<(typeof stops)[number], 'value' | 'points'>) => {
@@ -433,13 +420,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                         ...asPart('control'),
                         'data-pans': zoom === undefined ? undefined : '',
                     })
-                    .onMount(
-                        ChartControl({
-                            axes: brush ?? axis,
-                            inside: reads ? `[id="${p.id('figure')}"]` : null,
-                            zoom: zoom === undefined ? null : { ...(zoom.wheelSpeed !== undefined && { wheelSpeed: zoom.wheelSpeed }), room: { x: zoom.axes.includes('x') ? range.room(window, 'x') : { minimum: 0, maximum: 0 }, y: zoom.axes.includes('y') ? range.room(window, 'y') : { minimum: 0, maximum: 0 } } },
-                        }),
-                    )
+                    .onMount(ChartControl({ axes: brush ?? axis, inside: reads ? `[id="${p.id('figure')}"]` : null, zoom: zoom === undefined ? null : { ...Struct.pick(zoom, ['wheelSpeed']), room: range.room(window, zoom.axes) } }))
                     .on('focus', ({ focusVisible }) => Message.Focused({ visible: focusVisible }))
                     .on('keydown', HtmlKeyboard.shortcuts(shortcuts), { preventDefault: true }),
             );

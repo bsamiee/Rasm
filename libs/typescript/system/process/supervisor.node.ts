@@ -5,7 +5,7 @@ import { createConnection, createServer, type Socket } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { convertProcessSignalToExitCode } from 'node:util';
-import { Array, ByteSize, Cause, Clock, DateTime, Deferred, Duration, Effect, Equal, Exit, Function, Layer, Match, Predicate, Record, Result, Schedule, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, ByteSize, Cause, Clock, Deferred, Duration, Effect, Equal, Exit, Function, Layer, Match, Predicate, Record, Result, Schedule, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { ChildProcess } from 'effect/process';
 import { ProcessStat } from '#/process-stat';
 import { Supervision } from '#/supervision';
@@ -14,7 +14,6 @@ import { ProcessTree } from '#/tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const EXIT = 'exit';
 const FILES = Supervision.files();
 const INTERVALS = 4;
 const ROW = /^\s*(?<pid>\d+)\s+(?<group>\d+)\s+(?<session>\S+)\s+(?<state>\S+)\s+(?<start>\S.*)$/v;
@@ -54,20 +53,20 @@ const publish = (file: string, record: object, pending?: string) => {
     return bytes;
 };
 const owns = (folder: string, file = '.') => {
-    const held = attempt(() => lstatSync(file, { bigint: true }), 'ENOENT');
-    const target = attempt(() => lstatSync(folder, { bigint: true }), 'ENOENT');
+    const held = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    const target = lstatSync(folder, { bigint: true, throwIfNoEntry: false });
     return held !== undefined && target !== undefined && target.ino === held.ino && target.dev === held.dev;
 };
 
 // --- [PROCESS_GROUPS]
 
 const linux = function* (target?: number) {
-    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf-8');
-    const list = () => new Set(readdirSync('/proc').filter((name) => /^\d+$/v.test(name)));
+    const boot = readFileSync(ProcessStat.bootId, 'utf-8');
+    const list = () => new Set(readdirSync(ProcessStat.root).filter(ProcessStat.isPid));
     const scan = (pids: ReadonlySet<string>) =>
         pids
             .values()
-            .map((pid) => UndefinedOr.map(read(`/proc/${pid}/stat`), (stat) => Result.getOrThrow(ProcessStat.parse(stat, boot))))
+            .map((pid) => UndefinedOr.map(read(ProcessStat.file(pid, 'stat')), (stat) => Result.getOrThrow(ProcessStat.parse(stat, boot))))
             .filter(Predicate.isNotUndefined);
     const initial = target === undefined ? list() : new Set([String(target)]);
     yield* scan(initial);
@@ -80,7 +79,7 @@ const darwin = () =>
         .values()
         .map((line) => {
             const { start, ...row } = decodeRow(ROW.exec(line)?.groups);
-            return { ...row, instance: `${DateTime.toEpochSeconds(start)}` };
+            return { ...row, instance: ProcessStat.instanceOf(start) };
         });
 const processes = process.platform === 'linux' ? linux : darwin;
 const find = (pid: number) => processes(pid).find((row) => row.pid === pid);
@@ -113,12 +112,12 @@ const launch = Effect.fnUntraced(function* ({ command, args, destination, cwd, e
     const claimed = Effect.suspend(() => (owns(root) && (pending === undefined || owns(pending, FILES.reserved)) ? Effect.void : Effect.fail(new Cause.UnknownError({ code: 'launch cancelled' }))));
     const rollback = Effect.sync(() => {
         const reservation = pending !== undefined && owns(pending, FILES.reserved) ? [pending] : [];
-        [...reservation, FILES.reserved, FILES.stdout, FILES.stderr, EXIT].forEach((file) => rmSync(file, { force: true }));
+        [...reservation, FILES.reserved, FILES.stdout, FILES.stderr, FILES.exit].forEach((file) => rmSync(file, { force: true }));
         return owns(root) ? attempt(() => rmdirSync(root), 'ENOENT') : undefined;
     });
     const worker = Effect.gen(function* () {
         yield* pending === undefined ? Effect.void : Effect.sync(() => linkSync(pending, FILES.reserved));
-        yield* Effect.promise((signal) => once(server.listen(EXIT), 'listening', { signal }));
+        yield* Effect.promise((signal) => once(server.listen(FILES.exit), 'listening', { signal }));
         const owner = yield* Effect.fromNullishOr(find(process.pid));
         yield* claimed;
         const start = yield* Clock.currentTimeMillis;
@@ -157,7 +156,7 @@ const launch = Effect.fnUntraced(function* ({ command, args, destination, cwd, e
         yield* Effect.ignoreCause(respond(reply));
         const outcome = yield* Deferred.await(exited);
         const members = Result.getOrUndefined(Result.try(() => workers(owner.pid, owner.session)));
-        return { reply: publish('status', { ...outcome, members }), session: owner.session, members };
+        return { reply: publish(FILES.status, { ...outcome, members }), session: owner.session, members };
     }).pipe(
         Effect.onExit((exit) =>
             Effect.sync(() => {
@@ -183,15 +182,15 @@ const same = Schema.toEquivalence(Supervision.fields.owner);
 const unchanged = Schema.toEquivalence(Members);
 const wait = Effect.fnUntraced(function* ({ owner }: Supervision) {
     const record =
-        read('status') ??
-        (yield* Effect.tryPromise({ try: (signal) => text(createConnection({ path: EXIT, signal })), catch: (cause) => new Cause.UnknownError(cause) }).pipe(
+        read(FILES.status) ??
+        (yield* Effect.tryPromise({ try: (signal) => text(createConnection({ path: FILES.exit, signal })), catch: (cause) => new Cause.UnknownError(cause) }).pipe(
             Effect.catchIf(
                 ({ cause }) => hasCode(cause, 'ENOENT', 'ECONNREFUSED', 'ECONNRESET'),
                 () => Effect.succeed(''),
             ),
         ));
     const parent = record === '' ? find(owner.pid) : undefined;
-    const result = UndefinedOr.map(record === '' ? read('status') : record, decodeStatus);
+    const result = UndefinedOr.map(record === '' ? read(FILES.status) : record, decodeStatus);
     return result === undefined && parent !== undefined && !ProcessStat.isDead(parent.state) && same(parent, owner) && read(FILES.receipt) !== undefined ? yield* new Cause.UnknownError({ code: 'exit unavailable' }) : result;
 });
 
@@ -211,7 +210,7 @@ const idle = Effect.fnUntraced(function* ({ pid, instance }: Supervision, quiet:
         Effect.provide(Layer.provide(ProcessTable.layer, layer)),
     );
     return (
-        read('status') ??
+        read(FILES.status) ??
         (yield* Effect.fromResult(first).pipe(
             Effect.mapBoth({
                 onFailure: (error) => new Cause.UnknownError({ code: `Cannot observe process ${pid}: ${error.message}` }),
@@ -229,59 +228,54 @@ const observe = Effect.fnUntraced(function* (job: Supervision) {
     const members = workers(owner.pid, session);
     const anchor = members.length === 0 ? undefined : find(owner.pid);
     const active = anchor === undefined || same(anchor, owner) ? members : [];
-    const previous = UndefinedOr.map(read('members'), decodeMembers) ?? [];
-    const completed = UndefinedOr.map(read('status'), decodeStatus);
+    const previous = UndefinedOr.map(read(FILES.members), decodeMembers) ?? [];
+    const completed = UndefinedOr.map(read(FILES.status), decodeStatus);
     const known = new Map([...(completed?.members ?? []), ...previous]);
     const identified = anchor !== undefined || active.length === 0 || active.some(([id, birth]) => known.get(id) === birth || (id === pid && birth === instance && completed === undefined));
     yield* identified ? Effect.void : new Cause.UnknownError({ code: 'unknown group' });
-    yield* active.length > 0 && !unchanged(previous, active) ? Effect.sync(() => attempt(() => publish('members', active), 'ENOENT')) : Effect.void;
+    yield* active.length > 0 && !unchanged(previous, active) ? Effect.sync(() => attempt(() => publish(FILES.members, active), 'ENOENT')) : Effect.void;
     return active;
 });
 
-const signalGroup = (job: Supervision, signal?: ChildProcess.Signal) =>
-    Effect.map(observe(job), (members) => {
-        const targets =
-            signal === undefined
-                ? attempt(
-                      () => {
-                          linkSync(FILES.receipt, 'stop');
-                          return members;
-                      },
-                      'EEXIST',
-                      'ENOENT',
-                  )
-                : members;
-        targets
-            ?.values()
-            .filter(([pid, instance]) => {
-                const row = find(pid);
-                return row?.group === job.owner.pid && row.session === job.session && row.instance === instance;
-            })
-            .forEach(([pid]) => {
-                attempt(() => process.kill(pid, signal ?? 'SIGTERM'), 'ESRCH');
-            });
+const signalGroup = Effect.fnUntraced(function* (job: Supervision, signal?: ChildProcess.Signal) {
+    const members = yield* observe(job);
+    const claim = () => {
+        linkSync(FILES.receipt, FILES.stop);
         return members;
-    });
+    };
+    const targets = signal === undefined ? attempt(claim, 'EEXIST', 'ENOENT') : members;
+    const send = ([pid, instance]: (typeof members)[number]) =>
+        Effect.sync(() => {
+            const row = find(pid);
+            const current = row?.group === job.owner.pid && row.session === job.session && row.instance === instance;
+            return current ? attempt(() => process.kill(pid, signal ?? 'SIGTERM'), 'ESRCH') : undefined;
+        });
+    yield* Effect.forEach(targets ?? [], (member) => Effect.exit(send(member))).pipe(
+        Effect.flatMap(Exit.asVoidAll),
+        Effect.onError(() => (signal === undefined && targets !== undefined && owns(FILES.stop, FILES.receipt) ? Effect.sync(() => rmSync(FILES.stop, { force: true })) : Effect.void)),
+    );
+    return members;
+});
 
 const release = Effect.fnUntraced(function* (job: Supervision, grace?: Duration.Duration) {
     const empty = { until: Array.isReadonlyArrayEmpty, schedule: Schedule.spaced('50 millis') };
     const drain = Effect.andThen(wait(job), Effect.repeat(observe(job), empty));
     yield* grace === undefined ? drain : Effect.andThen(signalGroup(job), Effect.timeoutOrElse(drain, { duration: grace, orElse: () => Effect.andThen(Effect.repeat(signalGroup(job, 'SIGKILL'), empty), wait(job)) }));
-    yield* owns(job.folder) ? Effect.sync(() => attempt(() => renameSync(FILES.receipt, 'released'), 'ENOENT')) : Effect.void;
+    yield* owns(job.folder) ? Effect.sync(() => attempt(() => renameSync(FILES.receipt, FILES.released), 'ENOENT')) : Effect.void;
 });
 
 const remove = Effect.fnUntraced(function* (folder: string, record: string) {
     const removed =
         owns(folder) &&
-        read('released') === record &&
+        read(FILES.released) === record &&
         attempt(() => {
             readdirSync('.')
-                .filter((name) => name !== 'released')
+                .filter((name) => name !== FILES.released)
                 .forEach((name) => rmSync(name, { recursive: true, force: true }));
-            unlinkSync('released');
+            unlinkSync(FILES.released);
             return owns(folder);
         }, 'ENOENT');
-    yield* removed === true ? Effect.sync(() => attempt(() => rmdirSync(folder), 'ENOENT')).pipe(Effect.onError(() => Effect.sync(() => writeFileSync('released', record, { flag: 'wx' })))) : Effect.void;
+    yield* removed === true ? Effect.sync(() => attempt(() => rmdirSync(folder), 'ENOENT')).pipe(Effect.onError(() => Effect.sync(() => writeFileSync(FILES.released, record, { flag: 'wx' })))) : Effect.void;
     return '';
 });
 
@@ -289,7 +283,7 @@ const attach = Effect.fnUntraced(function* (request: Exclude<typeof Supervision.
     const stored = attempt(() => {
         process.chdir(request.process.folder);
         const receipt = read(FILES.receipt);
-        return { receipt, record: receipt ?? (Supervision.Request.isAnyOf(['Stop', 'Release'])(request) ? read('released') : undefined) };
+        return { receipt, record: receipt ?? (Supervision.Request.isAnyOf(['Stop', 'Release'])(request) ? read(FILES.released) : undefined) };
     }, 'ENOENT');
     const record = stored?.record;
     const job = record === undefined ? undefined : yield* decodeJob(record);
@@ -319,12 +313,7 @@ const exchange = Effect.fnUntraced(function* (input?: string) {
     const owner = input === undefined ? undefined : fork(import.meta.filename, { detached: true, execArgv: [], stdio: 'ignore' });
     const peer = owner ?? process;
     const messages = peer.connected ? Stream.fromAsyncIterable<readonly unknown[], Cause.UnknownError>(on(peer, 'message', { close: ['disconnect'] }), (cause) => new Cause.UnknownError(cause)) : Stream.empty;
-    const dispatch =
-        input === undefined
-            ? Effect.void
-            : Effect.sync(() => {
-                  owner?.send(input);
-              });
+    const dispatch = input === undefined ? Effect.void : Effect.sync(() => owner?.send(input));
     const reply = yield* Effect.andThen(dispatch, Stream.runHead(messages)).pipe(
         Effect.ensuring(
             Effect.sync(() => {

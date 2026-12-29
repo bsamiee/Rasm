@@ -59,16 +59,14 @@ const matchAny = (values: unknown): Predicate.Predicate<Option.Option<unknown>> 
     return (value) => HashSet.has(options, value);
 };
 
-const compareWith =
-    (compare: (order: Order.Order<unknown>) => (that: unknown) => Predicate.Predicate<unknown>) =>
-    (limit: unknown): Predicate.Predicate<Option.Option<unknown>> =>
-        Option.exists(compare(byValue)(Option.getOrThrow(toOption(limit))));
-
-const bounds = { gt: compareWith(Order.isGreaterThan), gte: compareWith(Order.isGreaterThanOrEqualTo), lt: compareWith(Order.isLessThan), lte: compareWith(Order.isLessThanOrEqualTo) };
+const bounds = Record.map({ gt: Order.isGreaterThan(byValue), gte: Order.isGreaterThanOrEqualTo(byValue), lt: Order.isLessThan(byValue), lte: Order.isLessThanOrEqualTo(byValue) }, (compare) => (limit: unknown) => Option.exists(compare(Option.getOrThrow(toOption(limit)))));
 
 const matchers = { ...bounds, not: Function.flow(matchAny, Predicate.not) };
 
 // --- [QUERY]
+
+const ascending = Order.flip(Option.makeOrder(Order.flip(byValue)));
+const descending = Order.flip(Option.makeOrder(byValue));
 
 const makeExactStruct = <const F extends Schema.Struct.Fields>(fields: F) => Named.check(Schema.isPropertyNames(Schema.Literals(Struct.keys(fields)))).pipe(Schema.decodeTo(Schema.Struct(fields)));
 
@@ -78,7 +76,7 @@ const RecordQuery = <const F extends Schema.Struct.Fields>({ fields }: { readonl
         const single = value.check(Schema.makeFilter((candidate) => !Array.isArray(candidate), { expected: 'one value, or a list of values' }));
         const limit = single.check(Schema.makeFilter((candidate) => Option.isSome(toOption(candidate)), { expected: 'a value to compare with' }));
         const listed = Schema.Union([Schema.NonEmptyArray(value), single]);
-        const compared = makeExactStruct({ not: Schema.optionalKey(listed), ...Record.map(bounds, Function.constant(Schema.optionalKey(limit))) }).check(Schema.isMinProperties(1));
+        const compared = makeExactStruct({ not: Schema.optionalKey(listed), ...Struct.Record(Struct.keys(bounds), Schema.optionalKey(limit)) }).check(Schema.isMinProperties(1));
         return { rule: Schema.Union([listed, compared]), isListed: Schema.is(Schema.toType(listed)) };
     });
     const names = Schema.Literals(Struct.keys(fields));
@@ -99,8 +97,8 @@ const RecordQuery = <const F extends Schema.Struct.Fields>({ fields }: { readonl
         order: (terms: RecordQuery<Record.ReadonlyRecord<string, unknown>>['order'] = []) =>
             Order.combineAll(
                 terms.map((term) => {
-                    const { name, order } = Predicate.isString(term) ? { name: term, order: Order.flip(byValue) } : { name: term.descending, order: byValue };
-                    return Order.mapInput(Order.flip(Option.makeOrder(order)), (row: Record.ReadonlyRecord<string, unknown>) => toOption(row[name]));
+                    const [field, order] = Predicate.isString(term) ? ([term, ascending] as const) : ([term.descending, descending] as const);
+                    return Order.mapInput(order, (row: Record.ReadonlyRecord<string, unknown>) => toOption(row[field]));
                 }),
             ),
     };

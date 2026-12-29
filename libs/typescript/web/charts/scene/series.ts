@@ -1,6 +1,6 @@
 import type { ChartKey, ChartPoint, ResolvedColorScale, SceneGroup, SceneNode, SceneStyle } from '@tanstack/charts/types';
 import { quantile } from 'd3-array';
-import { Array, Function, Number, Order, Predicate, UndefinedOr } from 'effect';
+import { Array, Number, Order, Predicate, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -22,29 +22,27 @@ class SceneSeries {
 
     readonly legend: readonly { readonly key: string; readonly value: ChartKey | undefined; readonly color: string }[];
 
-    readonly samples = Function.memoize((nodes: readonly SceneNode[]): ReadonlyMap<string, readonly SceneNode[]> => {
-        const shapes = SceneSeries.unitsOf(nodes).filter(({ kind }) => kind !== 'label');
-        const shapesByName = Array.groupBy(shapes, (unit) => this.ofNode(unit) ?? '');
-        return new Map(Object.entries(shapesByName).map(([name, units]) => [name, Object.values(Array.groupBy(units, ({ kind }) => kind)).map((alike) => Array.max(alike, byOpacity))]));
-    });
-
     constructor({ domain, range, thresholds, map, kind = 'categorical' }: ResolvedColorScale) {
         const names = kind === 'categorical' ? domain : [];
-        this.#slots = new Map(names.map((name, slot) => [`${name}`, slot]));
-        this.#painted = new Map(names.map((name) => [map(name), `${name}`]));
+        const categories = names.map((value) => ({ key: `${value}`, value, color: map(value) }));
+        this.#slots = new Map(categories.map(({ key }, slot) => [key, slot]));
+        this.#painted = new Map(categories.map(({ key, color }) => [color, key]));
         const numbers = domain.filter(Predicate.isNumber);
-        this.legend = kind === 'categorical' ? names.map((value) => ({ key: `${value}`, value, color: map(value) })) : range.map((color, index) => ({ key: `${index}`, value: thresholds === undefined ? LOWER[kind](numbers, index, range.length) : thresholds[index - 1], color }));
+        this.legend = kind === 'categorical' ? categories : range.map((color, index) => ({ key: `${index}`, value: thresholds === undefined ? LOWER[kind](numbers, index, range.length) : thresholds[index - 1], color }));
     }
 
     static unitsOf(nodes: readonly SceneNode[]): readonly SceneNode[] {
-        return nodes.flatMap((node) => {
-            const inner = node.kind === 'group' && node.focus === undefined ? node.children : [];
-            return node.kind !== 'group' || isPlaced(node) ? [node] : SceneSeries.unitsOf(inner);
-        });
+        return nodes.flatMap((node) => (node.kind !== 'group' || isPlaced(node) ? [node] : SceneSeries.unitsOf(node.focus === undefined ? node.children : [])));
+    }
+
+    samples(nodes: readonly SceneNode[]): ReadonlyMap<string, readonly SceneNode[]> {
+        const shapes = SceneSeries.unitsOf(nodes).filter(({ kind }) => kind !== 'label');
+        const shapesByName = Array.groupBy(shapes, (unit) => this.ofNode(unit) ?? '');
+        return new Map(Object.entries(shapesByName).map(([name, units]) => [name, Object.values(Array.groupBy(units, ({ kind }) => kind)).map((alike) => Array.max(alike, byOpacity))]));
     }
 
     static leavesOf(nodes: readonly SceneNode[]): readonly Leaf[] {
-        return SceneSeries.unitsOf(nodes).flatMap((unit) => (unit.kind === 'group' ? SceneSeries.leavesOf(unit.children) : [unit]));
+        return nodes.flatMap((node) => (node.kind === 'group' ? SceneSeries.leavesOf(node.focus === undefined || isPlaced(node) ? node.children : []) : [node]));
     }
 
     static ownersOf(node: SceneNode): readonly ChartPoint[] {
@@ -55,7 +53,8 @@ class SceneSeries {
     static adopt(nodes: readonly SceneNode[], points: readonly ChartPoint[]): readonly SceneNode[] {
         return nodes.map((node) => {
             const isOrphan = (node.kind === 'area' || node.kind === 'polyline') && SceneSeries.ownersOf(node).length === 0;
-            return node.kind === 'group' ? { ...node, children: SceneSeries.adopt(node.children, points) } : { ...node, ...(isOrphan && { pointOwners: points.filter(({ key }) => key.startsWith(`${node.key}:`)) }) };
+            const adopted = isOrphan ? { ...node, pointOwners: points.filter(({ key }) => key.startsWith(`${node.key}:`)) } : node;
+            return node.kind === 'group' ? { ...node, children: SceneSeries.adopt(node.children, points) } : adopted;
         });
     }
 
@@ -72,9 +71,8 @@ class SceneSeries {
     }
 
     ofNode(node: SceneNode): string | undefined {
-        const [leaf] = SceneSeries.leavesOf([node]);
-        const [owner] = leaf === undefined ? [] : SceneSeries.ownersOf(leaf);
-        return owner === undefined ? undefined : this.nameOf(owner);
+        const leaf = node.kind === 'group' ? SceneSeries.leavesOf([node])[0] : node;
+        return UndefinedOr.map(leaf === undefined ? undefined : SceneSeries.ownersOf(leaf)[0], (owner) => this.nameOf(owner));
     }
 
     restyle(nodes: readonly SceneNode[], change: (leaf: Leaf, name: string) => SceneStyle): readonly SceneNode[] {

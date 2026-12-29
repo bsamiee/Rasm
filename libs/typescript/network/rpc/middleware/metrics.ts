@@ -18,7 +18,7 @@ class RpcMetrics extends RpcMiddleware.Service<RpcMetrics>()('@rasm/rpc/middlewa
     };
 
     static measure<Client extends Readonly<Record<string, (...args: readonly never[]) => unknown>>>(client: Client, options?: Pick<OperationMetrics, 'boundaries'>): Client;
-    static measure(client: Parameters<typeof mapCalls>[0], options?: Pick<OperationMetrics, 'boundaries'>): object {
+    static measure<E, R>(client: Parameters<typeof mapCalls<E, R>>[0], options?: Pick<OperationMetrics, 'boundaries'>): object {
         const calls = callDuration(METRIC_RPC_CLIENT_CALL_DURATION, options);
         return mapCalls(client, (call, method) => calls.measure(call, { [ATTR_RPC_METHOD]: method }));
     }

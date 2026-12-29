@@ -84,25 +84,23 @@ const isAdaptive = (lexer: Lexer, decl: Declaration, values: readonly Value['nod
 const painting = [
     defineRule('no-nested-backdrop-filter', {
         messages: { rejected: (property: string) => `This backdrop-filter reads the group its ancestor's "${property}" isolates, not the page. Move one of the two to ::before or ::after` },
-        options: {},
         check: ({ sheet, report }) =>
             sheet
                 .declared('backdrop-filter')
                 .filter(isActive)
-                .flatMap((decl) =>
-                    Nodes.rules(decl)
-                        .slice(0, 1)
-                        .flatMap((owner) => sheet.related(owner).enclosing.filter((outer) => Selector.of(owner).descendsFrom(Selector.of(outer)) && !Selector.of(outer).has('::before', '::after', ':before', ':after')))
+                .flatMap((decl) => {
+                    const owner = Nodes.owner(decl);
+                    const enclosing = owner === undefined ? [] : sheet.related(owner).enclosing.filter((outer) => Selector.of(owner).descendsFrom(Selector.of(outer)) && !Selector.of(outer).has('::before', '::after', ':before', ':after'));
+                    const root = enclosing
+                        .values()
                         .flatMap(Nodes.declarations)
-                        .filter((outer) => [outer, ...sheet.frames(outer)].some(isBackdropRoot))
-                        .slice(0, 1)
-                        .map(({ prop }) => report('rejected', decl, prop)),
-                ),
+                        .find((outer) => isBackdropRoot(outer) || sheet.frames(outer).some(isBackdropRoot));
+                    return root === undefined ? [] : [report('rejected', decl, root.prop)];
+                }),
     }),
 
     defineRule('no-out-of-gamut-colors', {
         messages: { rejected: (color: string) => `"${color}" lies outside the colors of an sRGB screen, which shows another one. Lower its chroma, or set it under "@media (color-gamut: p3)" beside an sRGB value` },
-        options: {},
         check: ({ sheet, sheets, report }) => {
             const customMedia = new Map(sheets.flatMap(Stylesheet.customMedia).map(({ name, queries }) => [name, queries]));
             const findOutOfGamut = (nodes: readonly ComponentValue[], gamut: number): readonly ComponentValue[] =>
@@ -131,7 +129,6 @@ const painting = [
 
     defineRule('prefer-light-dark', {
         messages: { scheme: '"prefers-color-scheme" reads the OS setting. Use "light-dark(<light>, <dark>)" where appearance follows the element’s "color-scheme"', pair: (stem: string) => `Combine "${stem}-light" and "${stem}-dark" through "${stem}: light-dark(<light>, <dark>)"` },
-        options: {},
         check: ({ sheet, lexer, report }) => {
             const guardingRules = new Set(sheet.calls('light-dark').map(({ value }) => value.node));
             const schemes = sheet.mediaFeatures

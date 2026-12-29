@@ -1,6 +1,7 @@
-import { join, parse, posix } from 'node:path';
+import { join, posix } from 'node:path';
+import { msbuildReport } from '@rasm/testing-nx/msbuild-report';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record, Struct } from 'effect';
+import { Record, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -30,58 +31,7 @@ ${body}`,
         command();
         return { folder, report, command };
     })
-    .extend('report', ({ analyzer }) => (projects: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown> & { readonly evaluated?: Record.ReadonlyRecord<string, unknown> }>) => ({
-        ...Struct.Record(Record.keys(projects), '<Project Sdk="Microsoft.NET.Sdk" />\n'),
-        [analyzer.report]: Formatter.formatJson({
-            nodes: Record.toEntries(projects).map(([file, { evaluated, ...node }]) => ({
-                file,
-                name: parse(file).name,
-                projectType: 'library',
-                language: 'C#',
-                platform: 'AnyCPU',
-                targetExt: '.dll',
-                evaluated: { configuration: 'Debug', outputs: [], documents: [], packed: '', platforms: [], ...evaluated },
-                artifacts: '.artifacts/dotnet',
-                ...Struct.Record(['test', 'packable', 'publishable', 'portable'], false),
-                ...Struct.Record(['testHost', 'benchHost', 'version', 'releases'], null),
-                ...Struct.Record(['testResults', 'artifactsName'], ''),
-                assets: posix.join(posix.dirname(file), 'obj/project.assets.json'),
-                ...Struct.Record(
-                    [
-                        'benchmarks',
-                        'declared',
-                        'references',
-                        'inputs',
-                        'imports',
-                        'testInputs',
-                        'supplied',
-                        'assemblies',
-                        'bases',
-                        'packages',
-                        'locks',
-                        'restored',
-                        'platforms',
-                        'implicit',
-                        'nativeAssets',
-                        'nativeContent',
-                        'nativeRuntimes',
-                        'boundLibraries',
-                        'testPackages',
-                        'environment',
-                        'runtime',
-                        'externalPaths',
-                        'checks',
-                        'workloads',
-                    ],
-                    [],
-                ),
-                lookups: Struct.Record(['missing', 'present', 'variables'], []),
-                ...node,
-            })),
-            solutions: {},
-            failures: [],
-        }),
-    }));
+    .extend('report', ({ analyzer }) => (projects: Parameters<typeof msbuildReport>[0]) => ({ ...Struct.Record(Record.keys(projects), '<Project Sdk="Microsoft.NET.Sdk" />\n'), [analyzer.report]: msbuildReport(projects) }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -38,15 +38,15 @@ class Justification extends Data.Class<Settled & { readonly kashida: Option.Opti
     static readonly measure = (item: Item, paragraph: ParagraphStyle, spacing: Spacing) => {
         const plan = spacing.plan(item, { line: item.shaped.span, bounds: Span.of(item.shaped.text) });
         const open = prepare(item, paragraph, plan);
-        const width = open.width();
-        const closed = (ending: readonly Feature[]) => (plan.enclosed.length === plan.kerns.length && ending.length === 0 ? width : prepare(item, paragraph, { ...plan, features: [...plan.features, ...ending], kerns: plan.enclosed }).width());
+        const { width, ranks } = open;
+        const closed = (ending: readonly Feature[]) => (plan.enclosed.length === plan.kerns.length && ending.length === 0 ? width : prepare(item, paragraph, { ...plan, features: [...plan.features, ...ending], kerns: plan.enclosed }).width);
         const ended = closed(plan.end.trimmed);
-        const room = (sign: number) => Record.map(open.ranks(), (ranks, mechanism) => Number.sumAll(ranks.flatMap((rank) => OPPORTUNITIES[mechanism](open, sign, rank)).map(Struct.get('capacity'))));
+        const room = (sign: number) => Record.map(ranks, (priorities, mechanism) => Number.sumAll(priorities.flatMap((rank) => OPPORTUNITIES[mechanism](open, sign, rank)).map(Struct.get('capacity'))));
         return {
             width,
             capacity: { stretch: room(1), shrink: room(-1) },
             edges: {
-                start: (first: boolean) => Array.match(plan.start(first), { onEmpty: () => 0, onNonEmpty: (opening) => width - prepare(item, paragraph, { ...plan, features: [...plan.features, ...opening] }).width() }),
+                start: (first: boolean) => Array.match(plan.start(first), { onEmpty: () => 0, onNonEmpty: (opening) => width - prepare(item, paragraph, { ...plan, features: [...plan.features, ...opening] }).width }),
                 end: { removed: width - ended, released: plan.end.released.length === 0 ? 0 : ended - closed(plan.end.released) },
             },
         };
@@ -61,7 +61,7 @@ class Justification extends Data.Class<Settled & { readonly kashida: Option.Opti
         const natural = Array.map(lineup, ({ ends, set }) => set(ends.trimmed));
         const { ends, set } = Array.lastNonEmpty(lineup);
         const unjustified = ends.released.length > 0 && width < lineWidth(natural) ? Array.append(Array.initNonEmpty(natural), set(ends.released)) : natural;
-        const order = justified || width < lineWidth(unjustified) ? Array.dedupeAdjacent(unjustified.flatMap((state) => Record.values(state.ranks()).flat()).toSorted(Order.Number)) : [];
+        const order = justified || width < lineWidth(unjustified) ? Array.dedupeAdjacent(unjustified.flatMap((state) => Record.values(state.ranks).flat()).toSorted(Order.Number)) : [];
         const sharedStates = order.reduce<Array.NonEmptyReadonlyArray<Justification>>((states, rank) => share(states, rank, width), unjustified);
         const residual = width - lineWidth(sharedStates);
         const spaces = Math.sumPrecise(sharedStates.map(({ base }) => base.word));
@@ -70,7 +70,7 @@ class Justification extends Data.Class<Settled & { readonly kashida: Option.Opti
         return { runs: finished, addedWidths: Record.map(Justification.unadded, (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism]))) };
     };
 
-    ranks(): Record.ReadonlyRecord<Mechanism, readonly number[]> {
+    get ranks(): Record.ReadonlyRecord<Mechanism, readonly number[]> {
         const { script, shaped, paragraph, kashida } = this;
         return {
             ...SPACE_RANKS[script.spacing](paragraph),
@@ -80,20 +80,14 @@ class Justification extends Data.Class<Settled & { readonly kashida: Option.Opti
             kashida: Option.match(kashida, { onNone: () => [], onSome: Struct.get('ranks') }),
         };
     }
-    widths() {
-        const { base, paragraph, added } = this;
-        return Record.map(EXTENTS, (extent, axis) => extent(base) * paragraph.spacing[axis].desired + added[axis]);
-    }
-    width() {
-        const { word, letter, glyph } = this.widths();
-        return this.base.advance + word - this.base.word + letter + glyph - this.base.glyph;
-    }
+    readonly #widths = Record.map(EXTENTS, (extent, axis) => extent(this.base) * this.paragraph.spacing[axis].desired + this.added[axis]);
+    readonly width = this.base.advance + this.#widths.word - this.base.word + this.#widths.letter + this.#widths.glyph - this.base.glyph;
     reshape(request: Parameters<ShapedText['reshape']>[0], change: Partial<Pick<Justification, 'words' | 'scales'>> = {}): Justification {
         return settle({ ...this, ...change, shaped: this.shaped.reshape(request) });
     }
     applyFeature(feature: Feature, limit: number) {
         const next = this.reshape({ features: [...this.shaped.features, feature] });
-        const lineGain = next.width() - this.width();
+        const lineGain = next.width - this.width;
         const fits = lineGain * Math.sign(limit) > 0 && Math.abs(lineGain) <= Math.abs(limit) + roundingOf(this, next);
         return fits ? Option.some({ next, gain: next.base.advance - this.base.advance, lineGain }) : Option.none();
     }
@@ -129,7 +123,7 @@ class Justification extends Data.Class<Settled & { readonly kashida: Option.Opti
     }
     finish() {
         const { spacing } = this.paragraph;
-        const measured = this.widths();
+        const measured = this.#widths;
         const { base, shaped } = this.widen(measured.glyph);
         const scale = ratio(measured.glyph, base.glyph, 1);
         const wordRatio = ratio(measured.word, base.word, spacing.word.desired);
@@ -161,8 +155,8 @@ const alternate = ({ features }: CharacterStyle) => Option.filter(Record.get(fea
 const rescaled = (glyph: ShapedText['glyphs'][number], factor: number): ShapedText['glyphs'][number] => ({ ...glyph, xOffset: glyph.xOffset * factor, scale: { ...glyph.scale, x: glyph.scale.x * factor } });
 const isWordSpace = (text: string, cluster: number) => CharacterStyle.separators.has(text.codePointAt(cluster) ?? 0);
 const isLetter = (text: string, { class: kind, xAdvance, cluster }: ShapedText['glyphs'][number]) => kind !== 'MARK' && xAdvance !== 0 && !SPACES.has(text.codePointAt(cluster) ?? 0);
-const lineWidth = (line: Array.NonEmptyReadonlyArray<Justification>) => Math.sumPrecise(line.map((state) => state.width()));
-const roundingOf = (before: Justification, after: Justification) => globalThis.Number.EPSILON * (Math.abs(before.width()) + Math.abs(after.width()));
+const lineWidth = (line: Array.NonEmptyReadonlyArray<Justification>) => Math.sumPrecise(line.map(Struct.get('width')));
+const roundingOf = (before: Justification, after: Justification) => globalThis.Number.EPSILON * (Math.abs(before.width) + Math.abs(after.width));
 const settle = ({ shaped: raw, scales, lead, ...fields }: Settled): Justification => {
     const { text, span, font } = raw;
     const { script, words, paragraph } = fields;
@@ -193,7 +187,7 @@ const share = (states: Array.NonEmptyReadonlyArray<Justification>, rank: number,
     const slack = width - before;
     const sign = Math.sign(slack);
     const opportunities = Array.map(states, (state) => {
-        const offered = Record.collect(state.ranks(), (mechanism, ranks) => (ranks.includes(rank) ? OPPORTUNITIES[mechanism](state, sign, rank) : [])).flat();
+        const offered = Record.collect(state.ranks, (mechanism, ranks) => (ranks.includes(rank) ? OPPORTUNITIES[mechanism](state, sign, rank) : [])).flat();
         const [stretching, reshaping] = Array.partition(
             offered.filter(({ capacity }) => capacity > 0),
             Result.liftPredicate(({ mechanism }: Opportunity) => mechanism in EXTENTS, Function.identity),
@@ -208,7 +202,7 @@ const share = (states: Array.NonEmptyReadonlyArray<Justification>, rank: number,
         reshaping.reduce((prior, { capacity, apply }) => {
             const amount = (target * capacity) / total;
             const next = apply(prior, amount);
-            const gain = sign * (next.width() - prior.width());
+            const gain = sign * (next.width - prior.width);
             return gain > 0 && gain <= amount + roundingOf(prior, next) ? next : prior;
         }, state),
     );
@@ -247,7 +241,7 @@ const OPPORTUNITIES: Record<Mechanism, (state: Justification, sign: number, rank
             {
                 mechanism: 'ligatures',
                 capacity: Math.sumPrecise(toggles.map(({ change }) => sign * change)),
-                apply: (current, amount) => toggles.reduce((applied, { feature }) => Option.match(applied.applyFeature(feature, sign * (amount - Math.abs(applied.width() - current.width()))), { onNone: () => applied, onSome: ({ next, gain }) => next.gain('ligatures', gain) }), current),
+                apply: (current, amount) => toggles.reduce((applied, { feature }) => Option.match(applied.applyFeature(feature, sign * (amount - Math.abs(applied.width - current.width))), { onNone: () => applied, onSome: ({ next, gain }) => next.gain('ligatures', gain) }), current),
             },
         ];
     },

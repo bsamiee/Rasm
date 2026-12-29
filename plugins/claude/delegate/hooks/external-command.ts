@@ -25,12 +25,12 @@ class ExternalCommand extends Data.Class<{ readonly label: string; readonly mode
                     words,
                     arguments: { usage, flags },
                 } = call;
-                const unknown = () =>
-                    Option.flatMap(
-                        Array.findFirst(flags, ({ spelling }) => MODEL.has(spelling)),
-                        ({ word, spelling, values: [attached] }) => attached?.text ?? Option.filter(words[words.indexOf(word) + 1]?.text ?? Option.none(), (text) => word.spells(spelling) && !text.startsWith('-')),
-                    );
-                return Option.isSome(usage) ? (call.flagValues('--model')[0]?.text ?? Option.none()) : unknown();
+                return Option.isSome(usage)
+                    ? (call.flagValues('--model')[0]?.text ?? Option.none())
+                    : Option.flatMap(
+                          Array.findFirst(flags, ({ spelling }) => MODEL.has(spelling)),
+                          ({ word, spelling, values: [attached] }) => attached?.text ?? Option.filter(words[words.indexOf(word) + 1]?.text ?? Option.none(), (text) => word.spells(spelling) && !text.startsWith('-')),
+                      );
             });
             const fields = [...wrappers.flatMap(Struct.get('writes')), ...targets.flatMap(({ words: [, ...args], arguments: { writes } }) => [...writes, ...args.map(Struct.get('field'))])];
             return new ExternalCommand({ label: target?.label ?? source, model, cwd: shell.path.resolve(), files: Array.dedupe(Array.getSomes(fields.map(({ text }) => text)).map((word) => shell.path.resolve(word))), process: command });
@@ -42,13 +42,14 @@ class ExternalCommand extends Data.Class<{ readonly label: string; readonly mode
         const { cwd, files } = this;
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const from = since.pipe(DateTime.startOf('second'), DateTime.toDate);
-        const stats = yield* Effect.forEach(files, (file) => Effect.option(Effect.map(fs.stat(file), ({ type, mtime, size }) => ({ file, size, isFresh: type === 'File' && Option.exists(mtime, (date) => date >= from) }))));
+        const [entries] = yield* Effect.partition(files, (file) => Effect.map(fs.stat(file), ({ type, mtime, size }) => ({ file, type, mtime, size })));
+        const fresh = entries.filter(({ type, mtime }) => type === 'File' && Option.exists(mtime, (date) => date >= from));
         return yield* Effect.forEach(
-            Array.getSomes(stats).filter(({ isFresh }) => isFresh),
+            fresh,
             Effect.fnUntraced(function* ({ file, size }) {
                 const facts = yield* ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.map(fs.readFileString(file), summarize) : Effect.succeed([]);
                 const relative = path.relative(cwd, file);
-                return [`wrote ${Option.match(path.resolveWithin(cwd, relative), { onNone: () => file, onSome: () => relative })}`, ByteSize.format(size), ...facts].join(', ');
+                return [`wrote ${Option.isSome(path.resolveWithin(cwd, relative)) ? relative : file}`, ByteSize.format(size), ...facts].join(', ');
             }),
         );
     });

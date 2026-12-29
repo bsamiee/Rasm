@@ -1,4 +1,4 @@
-import { Array, Context, Effect, MutableRef, Schema, Stream } from 'effect';
+import { Array, Effect, Function, MutableRef, Schema, Stream } from 'effect';
 import { Component, Mount } from 'effect/ui';
 import { createFocusTrap, type FocusTrap } from 'focus-trap';
 import { isFocusable } from 'tabbable';
@@ -15,9 +15,9 @@ interface Region {
     readonly trap: FocusTrap;
 }
 
-const OpenRegions = Context.Reference<MutableRef.MutableRef<readonly Region[]>>('@rasm/web-interaction/focus/scope/OpenRegions', { defaultValue: () => MutableRef.make<readonly Region[]>([]) });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const regionsOf = Function.memoize((_document: Document) => MutableRef.make<readonly Region[]>([]));
 
 const arrange = (open: MutableRef.MutableRef<readonly Region[]>, change: (regions: readonly Region[]) => readonly Region[]): void => {
     const regions = MutableRef.updateAndGet(open, change);
@@ -27,32 +27,23 @@ const arrange = (open: MutableRef.MutableRef<readonly Region[]>, change: (region
     });
 };
 
-const recover = (node: HTMLElement): Stream.Stream<never> =>
-    track<undefined, { readonly control?: Element }, never>(
-        {
-            initial: {},
-            listeners: [
-                [
-                    node.ownerDocument,
-                    {
-                        focusin: (_, event) => {
-                            const [control] = event.composedPath();
-                            return { state: event.composedPath().includes(node) && control instanceof Element ? { control } : {} };
-                        },
-                        pointerdown: ({ control }, event) => (control === undefined || event.composedPath().includes(control) ? undefined : { state: {} }),
-                    },
-                    { capture: true },
-                ],
-            ],
-            onFlush: ({ control }) => (control === undefined || isFocusable(control, { displayCheck: 'full-native' }) ? undefined : { state: {}, act: () => node.focus({ preventScroll: true }) }),
-        },
+const recover = (node: HTMLElement) => {
+    const focusin = (_: Element | undefined, event: FocusEvent) => {
+        const path = event.composedPath();
+        const [control] = path;
+        return { state: path.includes(node) && control instanceof Element ? control : undefined };
+    };
+    const pointerdown = (control: Element | undefined, event: PointerEvent) => (control !== undefined && !event.composedPath().includes(control) ? { state: undefined } : undefined);
+    return track<undefined, Element | undefined, never>(
+        { initial: undefined, listeners: [[node.ownerDocument, { focusin, pointerdown }, { capture: true }]], onFlush: (control) => (control === undefined || isFocusable(control, { displayCheck: 'full-native' }) ? undefined : { state: undefined, act: () => node.focus({ preventScroll: true }) }) },
         undefined,
     );
+};
 
 const FocusScope = Object.assign(
     Mount.make('FocusScope', { args: Args }, (node: HTMLElement, { initial, contain = true, restore = true }) =>
         Effect.gen(function* () {
-            const open = yield* OpenRegions;
+            const open = regionsOf(node.ownerDocument);
             const root = node.getRootNode();
             const active = () => (root instanceof ShadowRoot ? root.activeElement : null) ?? node.ownerDocument.activeElement;
             const initialElement = MutableRef.make(initial === undefined ? null : node.querySelector<HTMLElement>(initial));
@@ -62,6 +53,7 @@ const FocusScope = Object.assign(
                 Effect.sync(() => {
                     const opener = active();
                     const trap = createFocusTrap(node, {
+                        document: node.ownerDocument,
                         allowOutsideClick: true,
                         delayInitialFocus: false,
                         escapeDeactivates: false,
@@ -77,13 +69,13 @@ const FocusScope = Object.assign(
                 }),
                 (trap) =>
                     Effect.suspend(() => {
-                        const opener = MutableRef.get(open).find((region) => region.node === node)?.opener;
+                        const opener = MutableRef.get(open).find((region) => region.trap === trap)?.opener;
                         const around = ancestors(node);
                         const giveBack = Effect.sync(() => {
                             const now = active() ?? node;
                             (restore && (node.contains(now) || around.includes(now)) ? opener : undefined)?.focus({ preventScroll: true });
                         });
-                        arrange(open, (regions) => regions.filter((region) => region.node !== node).map((region) => (region.opener !== undefined && node.contains(region.opener) ? { ...region, opener } : region)));
+                        arrange(open, (regions) => regions.filter((region) => region.trap !== trap).map((region) => (region.opener !== undefined && node.contains(region.opener) ? { ...region, opener } : region)));
                         trap.pause();
                         return giveBack.pipe(Effect.andThen(Effect.yieldNow), Effect.andThen(giveBack), Effect.andThen(Effect.sync(() => trap.deactivate())));
                     }),

@@ -159,7 +159,7 @@ it('checks and fixes each project with the checkers its files call for, leaving 
             'libs/plain/index.ts': 'export {};',
             '.config/stylelint.config.ts': "import { Stylelint } from '@test/stylelint-plugin';\n\nexport default { plugins: [...Stylelint.plugins], rules: {} };\n",
         })
-        .install(pathToFileURL(join(workspace.root, 'libs/stylelint-plugin/package.json')).href)
+        .install({ root: 'libs/stylelint-plugin' })
         .graph(plugin, { stylelintConfig: '.config/stylelint.config.ts' });
     const nested: unknown = expect.stringContaining("--ignore-pattern 'child/**'");
 

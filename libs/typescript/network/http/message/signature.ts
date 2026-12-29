@@ -1,4 +1,4 @@
-import { Array, Cause, Context, DateTime, Duration, Effect, Equivalence, Function, Layer, Match, Option, Order, Predicate, Record, Redacted, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Context, DateTime, Duration, Effect, Equivalence, Layer, Match, Option, Order, Predicate, Record, Redacted, Result, Schema, String, Struct } from 'effect';
 import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
 import { Headers, type HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpEffect, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -132,7 +132,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
             return {
                 sign: (request: HttpClientRequest.HttpClientRequest, { nonce }: { readonly nonce?: string | undefined } = {}) =>
                     Effect.map(
-                        signatureHeaders(request, (fields) => ({ ...requestOf(request), fields }), nonce),
+                        signatureHeaders(request, (fields) => requestOf(request, fields), nonce),
                         (addedHeaders) => HttpClientRequest.setHeaders(request, addedHeaders),
                     ),
                 signResponse: (response: HttpServerResponse.HttpServerResponse, { nonce, request }: { readonly nonce?: string | undefined; readonly request?: HttpServerRequest.HttpServerRequest | undefined } = {}) =>
@@ -149,13 +149,8 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
         return Effect.gen({ self: this }, function* () {
             const { digest } = yield* Digest.Digest;
             const loadedKeys = yield* Effect.forEach(keys, (input) => loadKey(algorithm, input));
-            const candidatesOf = (keyid: string | undefined) =>
-                keyid === undefined
-                    ? loadedKeys
-                    : Array.match(
-                          loadedKeys.filter((key) => key.keyid === keyid),
-                          { onEmpty: () => loadedKeys.filter((key) => key.keyid === undefined), onNonEmpty: Function.identity },
-                      );
+            const byId = Map.groupBy(loadedKeys, Struct.get('keyid'));
+            const candidatesOf = (keyid: string | undefined) => (keyid === undefined ? loadedKeys : (byId.get(keyid) ?? byId.get(undefined) ?? []));
             const check = <EBody>({ headers, arrayBuffer }: { readonly headers: Headers.Headers; readonly arrayBuffer: Effect.Effect<ArrayBuffer, EBody> }, descriptor: MessageDescriptor, { tolerance = '5 minutes' }: Tolerance = {}) =>
                 Effect.gen({ self: this }, function* () {
                     const policy = { algorithms: [algorithm], requiredComponents: this.#coveredComponents, requiredParameters: ['created'], now: DateTime.toEpochSeconds(yield* DateTime.now), clockSkew: Number.MAX_SAFE_INTEGER };
@@ -261,10 +256,10 @@ const loadKey = Effect.fnUntraced(function* (algorithm: MessageSignature['algori
 
 const fieldsOf = (headers: Headers.Headers) => Array.flatMap(Record.toEntries(headers), ([name, value]) => (Predicate.isString(value) ? [{ name, value }] : []));
 
-const requestOf = (request: HttpClientRequest.HttpClientRequest | HttpServerRequest.HttpServerRequest): RequestDescriptor => {
+const requestOf = (request: HttpClientRequest.HttpClientRequest | HttpServerRequest.HttpServerRequest, fields = fieldsOf(request.headers)): RequestDescriptor => {
     const [url, sentUrl] = HttpClientRequest.isHttpClientRequest(request) ? [HttpClientRequest.toUrl(request), request.url] : [HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), request.originalUrl];
     const { origin, requestTarget } = Option.match(url, { onNone: () => ({ origin: '', requestTarget: sentUrl }), onSome: ({ origin: host, pathname, search }) => ({ origin: host, requestTarget: `${pathname}${search}` }) });
-    return { kind: 'request', method: request.method, targetUri: `${origin}${requestTarget}`, requestTarget, fields: fieldsOf(request.headers) };
+    return { kind: 'request', method: request.method, targetUri: `${origin}${requestTarget}`, requestTarget, fields };
 };
 
 const dictionaryOf = (headers: Headers.Headers, name: string) => Effect.fromOption(Headers.get(headers, name), () => HttpError.of({ _tag: 'Unsigned' }, name)).pipe(Effect.flatMap((raw) => Effect.try({ try: () => parseDictionary(raw), catch: HttpError.from({ _tag: 'Unsigned' }, name) })));

@@ -23,22 +23,20 @@ type Scope = { readonly transform: Transform; readonly opacity: number; readonly
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inkFromUsvg = (tree: usvg.Tree, master: Master, { paintOf, isExact }: Pick<Scope, 'paintOf' | 'isExact'>): Result.Result<Ink, IconographyError> => {
-    using size = tree.size();
-    using root = tree.root();
-    return master.design({ width: size.width(), height: size.height() }).pipe(
+const inkFromUsvg = (root: usvg.Group, master: Master, design: Option.Option<Transform>, options: Pick<Scope, 'paintOf' | 'isExact'>): Result.Result<Ink, IconographyError> =>
+    design.pipe(
         Result.fromOption(() => IconographyError.of({ _tag: 'Render' }, master.subject)),
-        Result.flatMap((transform) => groupLayers(root, { transform, opacity: 1, clips: [], surface: Ink.Layer.cases.Fill, paintOf, isExact, subject: master.subject })),
+        Result.flatMap((transform) => groupLayers(root, { transform, opacity: 1, clips: [], surface: Ink.Layer.cases.Fill, ...options, subject: master.subject })),
         Result.map((layers) => Ink.make({ canvas: master.viewBox, layers, tolerance: ARC_TOLERANCE })),
     );
-};
 
 const groupLayers = (group: usvg.Group, scope: Scope): Layers => {
     using resources = new DisposableStack();
-    const effects = [...Array.fromNullishOr(resources.use(group.mask())).map(() => 'mask'), ...group.filters().map((filter) => resources.adopt('filter', () => filter.dispose()))];
-    const refuseFirst = (variants: readonly string[]) => Array.match(variants, { onEmpty: () => Result.void, onNonEmpty: ([variant]) => Result.fail(IconographyError.of({ _tag: 'Unsupported', format: 'svg', variant }, scope.subject)) });
+    const refuse = (variant: string | undefined) => (variant === undefined ? Result.void : Result.fail(IconographyError.of({ _tag: 'Unsupported', format: 'svg', variant }, scope.subject)));
     return Result.gen(function* () {
-        yield* refuseFirst(effects);
+        yield* resources.use(group.mask()) === null ? Result.void : refuse('mask');
+        const filters = group.filters().map((filter) => resources.adopt('filter', () => filter.dispose()));
+        yield* refuse(filters[0]);
         const clips = yield* clipsOf(resources.use(group.clipPath()), group, scope);
         const childScope = { ...scope, opacity: scope.opacity * group.opacity(), clips: [...scope.clips, ...clips] };
         const children = group
@@ -56,23 +54,17 @@ const groupLayers = (group: usvg.Group, scope: Scope): Layers => {
                 ),
             );
         const layers = Array.flatten(yield* Result.all(children));
-        yield* refuseFirst(scope.isExact ? losses(group, layers) : []);
+        yield* scope.isExact && group.blendMode() !== 'normal' ? refuse('blend') : Result.void;
+        yield* scope.isExact ? refuse(layers.values().map(Struct.get('paint')).find(Ink.Paint.guards.Server)?.kind) : Result.void;
+        yield* scope.isExact && group.opacity() < 1 && layers.length > 1 && overlaps(layers) ? refuse('opacity') : Result.void;
         return layers;
     });
 };
 
-const losses = (group: usvg.Group, layers: readonly (typeof Ink.Layer.Type)[]): readonly string[] => {
-    const regions = group.opacity() < 1 && layers.length > 1 ? layers.map(Ink.regionOf) : [];
-    const unionArea = regions.length === 0 ? 0 : Region.unionAll(regions).area();
-    const overlap = Number.sumAll(regions.map((region) => region.area())) - unionArea;
-    return [
-        ...(group.blendMode() === 'normal' ? [] : ['blend']),
-        ...layers
-            .map(({ paint }) => paint)
-            .filter(Ink.Paint.guards.Server)
-            .map(Struct.get('kind')),
-        ...(overlap > Path.Tolerance.binary32(unionArea) ? ['opacity'] : []),
-    ];
+const overlaps = (layers: readonly (typeof Ink.Layer.Type)[]): boolean => {
+    const regions = layers.map(Ink.regionOf);
+    const union = Region.unionAll(regions).area();
+    return Number.sumAll(regions.map((region) => region.area())) - union > Path.Tolerance.binary32(union);
 };
 
 const pictureLayers = (image: Extract<usvg.Node, { readonly kind: 'image' }>, { transform, clips, opacity }: Scope): readonly (typeof Ink.Layer.Type)[] =>

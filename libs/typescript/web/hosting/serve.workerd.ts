@@ -15,18 +15,16 @@ import { ReservedNames } from '#/reserved-names';
 const declareBinding = <T>(member: keyof T & string, expected: string) => Schema.declare((value): value is T => Predicate.hasProperty(value, member) && Predicate.isFunction(value[member]), { expected });
 
 const Assets = declareBinding<Fetcher>('fetch', 'Fetcher');
-const Database = declareBinding<D1Database>('prepare', 'D1Database');
-const Bucket = declareBinding<R2Bucket>('head', 'R2Bucket');
-const Kv = declareBinding<KVNamespace>('getWithMetadata', 'KVNamespace');
-const Images = declareBinding<ImagesBinding>('input', 'ImagesBinding');
-const Limiter = declareBinding<RateLimit>('limit', 'RateLimit');
 const Postgres = Schema.declare((value): value is Hyperdrive => Predicate.hasProperty(value, 'connectionString') && Predicate.isString(value.connectionString), { expected: 'Hyperdrive' });
 
 const decodeClusterObjects = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(Record.values(ReservedNames.clusterObjects), declareBinding<DurableObjectNamespace>('getByName', 'DurableObjectNamespace'))));
 
-const decode = <S extends Schema.Decoder<unknown>>(schema: S, variable: string) => Schema.decodeUnknownEffect(schema)(Reflect.get(env, variable)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`)));
+const read = <S extends Schema.Decoder<unknown>>(schema: S) => {
+    const decode = Schema.decodeUnknownEffect(schema);
+    return ({ variable }: { readonly variable: string }) => decode(Reflect.get(env, variable)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`)));
+};
 
-const cluster = Effect.suspend(() => decodeClusterObjects(exports)).pipe(
+const openCluster = Effect.suspend(() => decodeClusterObjects(exports)).pipe(
     Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'exports')),
     Effect.zipWith(
         Effect.promise(() => import('#/cloudflare/cluster-bindings')),
@@ -39,15 +37,25 @@ const cluster = Effect.suspend(() => decodeClusterObjects(exports)).pipe(
 const serveApp = Function.flow(
     WebHost.runtime(({ app, options }) =>
         Effect.gen(function* () {
-            const assetsBinding = yield* decode(Schema.NullishOr(Schema.NonEmptyString), ReservedNames.variables.assetsBinding);
-            const assets = assetsBinding === null ? undefined : yield* decode(assetsBinding === undefined ? Schema.UndefinedOr(Assets) : Assets, assetsBinding ?? ReservedNames.workerAssets.binding);
+            const assetsBinding = yield* read(Schema.NullishOr(Schema.NonEmptyString))({ variable: ReservedNames.variables.assetsBinding });
+            const assets = assetsBinding === null ? undefined : yield* read(assetsBinding === undefined ? Schema.UndefinedOr(Assets) : Assets)({ variable: assetsBinding ?? ReservedNames.workerAssets.binding });
+            const cluster = yield* Effect.cached(openCluster);
+            const readBucket = read(declareBinding<R2Bucket>('head', 'R2Bucket'));
+            const readLimiter = read(declareBinding<RateLimit>('limit', 'RateLimit'));
+            const json = read(Schema.UndefinedOr(Schema.Json));
             return {
-                bindings: (variable: string) => ({
-                    Sqlite: () => Effect.all([decode(Database, variable), Effect.promise(() => import('@rasm/database/dialects/sqlite/d1.workerd'))]).pipe(Effect.map(([db, { D1 }]) => D1.layer({ db }))),
-                    Bucket: () =>
+                bindings: {
+                    Sqlite: Function.flow(
+                        read(declareBinding<D1Database>('prepare', 'D1Database')),
+                        Effect.zipWith(
+                            Effect.promise(() => import('@rasm/database/dialects/sqlite/d1.workerd')),
+                            (db, { D1 }) => D1.layer({ db }),
+                        ),
+                    ),
+                    Bucket: ({ variable }: { readonly variable: string }) =>
                         Effect.all([
                             Config.Literals(Struct.keys(App.environments), ReservedNames.variables.environment).pipe(Config.withDefault('production')),
-                            decode(Bucket, variable),
+                            readBucket({ variable }),
                             Effect.promise(() => import('@rasm/object-storage/signature-v4')),
                             Effect.promise(() => import('@rasm/object-storage/providers/r2.workerd')),
                         ]).pipe(
@@ -59,16 +67,19 @@ const serveApp = Function.flow(
                                 ),
                             ),
                         ),
-                    Postgres: () => Effect.map(decode(Postgres, variable), ({ connectionString }) => Redacted.make(connectionString)),
-                    Kv: () => Effect.map(decode(Kv, variable), WorkersKv.layer),
-                    Json: ({ value }: Parameters<typeof App.Binding.Json>[0]) => Effect.map(decode(Schema.UndefinedOr(Schema.Json), variable), (json) => json ?? value),
-                    Images: () => decode(Images, variable),
+                    Postgres: Function.flow(
+                        read(Postgres),
+                        Effect.map(({ connectionString }) => Redacted.make(connectionString)),
+                    ),
+                    Kv: Function.flow(read(declareBinding<KVNamespace>('getWithMetadata', 'KVNamespace')), Effect.map(WorkersKv.layer)),
+                    Json: ({ variable, value }: Parameters<typeof App.Binding.Json>[0] & { readonly variable: string }) => Effect.map(json({ variable }), (configured) => configured ?? value),
+                    Images: read(declareBinding<ImagesBinding>('input', 'ImagesBinding')),
                     Queue: () => Effect.flatMap(cluster, ({ Queue }) => Queue()),
                     Workflow: () => Effect.flatMap(cluster, ({ Workflow }) => Workflow()),
                     DurableObject: (binding: Parameters<typeof App.Binding.DurableObject>[0]) => Effect.flatMap(cluster, ({ DurableObject }) => DurableObject(binding)),
-                    RateLimit: ({ period }: Parameters<typeof App.Binding.RateLimit>[0]) =>
+                    RateLimit: ({ variable, period }: Parameters<typeof App.Binding.RateLimit>[0] & { readonly variable: string }) =>
                         Effect.map(
-                            decode(Limiter, variable),
+                            readLimiter({ variable }),
                             (limiter) => (key: string) =>
                                 Effect.tryPromise({ try: () => limiter.limit({ key }), catch: HostingError.from({ _tag: 'Unavailable' }, variable) }).pipe(
                                     Effect.filterOrFail(
@@ -78,7 +89,7 @@ const serveApp = Function.flow(
                                     Effect.asVoid,
                                 ),
                         ),
-                }),
+                },
                 services: HtmlRenderer.layer(
                     (path: string) =>
                         HttpClient.HttpClient.use((client) => HttpClient.withScope(client).get(new URL(path, 'http://localhost'))).pipe(
@@ -116,12 +127,12 @@ const serveApp = Function.flow(
             };
         }),
     ),
-    ({ app, options, appLayer, state }) =>
-        CloudflareWorker.handler(Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/telemetry')).pipe(Effect.map(({ Telemetry }) => Telemetry.layer({ resource: { serviceName: app.name } })))).pipe(Layer.provideMerge([layer, FetchHttpClient.layer]), Layer.merge(state)), {
+    ({ app: { name, cronTriggers }, options, appLayer, state }) =>
+        CloudflareWorker.handler(Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/telemetry')).pipe(Effect.map(({ Telemetry }) => Telemetry.layer({ resource: { serviceName: name } })))).pipe(Layer.provideMerge([layer, FetchHttpClient.layer]), Layer.merge(state)), {
             ...options.worker,
             fetchMiddleware: HttpMiddleware.decompression(),
             fetch: appLayer,
-            ...(!Record.isEmptyRecord(app.schedules) && { scheduled: ({ cron }: ScheduledController) => WebHost.trigger(app.cronTriggers[cron] ?? []) }),
+            ...(!Record.isEmptyRecord(cronTriggers) && { scheduled: ({ cron }: ScheduledController) => WebHost.trigger(cronTriggers[cron] ?? []) }),
         }),
 );
 

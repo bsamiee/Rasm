@@ -17,10 +17,9 @@ const EntrySectionProps = Schema.Struct({ entry: Schema.revealCodec(Schema.toTyp
 
 const EntrySectionModel = Schema.Struct({ near: Schema.Boolean, visible: Schema.Boolean, attempt: Schema.Int });
 
-const EntrySectionMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, MovedSlide: { slide: Schema.Int }, PressedOverview: {}, RequestedClose: {}, PickedSlide: { slide: Schema.Int }, PressedPicture: { slot: Schema.Int }, ClickedRetry: {} });
+const EntrySectionMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, MovedSlide: { id: Schema.String }, PressedOverview: {}, RequestedClose: {}, PressedPicture: { slot: Schema.Int }, ClickedRetry: {} });
 
-const selection = { project: Portfolio.Entry.fields.id, composition: SiteRoute.routes.Work.search.composition };
-const EntrySectionEvents = UiSchema.TaggedEnum({ SelectedComposition: selection, OpenedContactSheet: selection, OpenedPicture: { ...selection, slot: Schema.Int }, ClosedLayer: {} });
+const EntrySectionEvents = UiSchema.TaggedEnum(SiteRoute.navigation);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,7 +27,7 @@ const LazyContactSheet = Component.lazy('ContactSheet', () => import('#/site/con
 
 const findSlide = ({ entry, selected }: typeof EntrySectionProps.Type) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
 
-const slideAt = (props: typeof EntrySectionProps.Type, slide = findSlide(props)) => ({ project: props.entry.id, composition: props.entry.compositions[slide]?.id });
+const selection = (props: typeof EntrySectionProps.Type) => ({ project: props.entry.id, composition: props.entry.compositions[findSlide(props)]?.id });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -37,11 +36,14 @@ const EntrySection = Html.component({ name: 'EntrySection', props: EntrySectionP
     update: {
         ChangedNear: ($, { near }) => $.evolve({ near }),
         ChangedVisible: ($, { visible }) => $.evolve({ visible }),
-        MovedSlide: ($, { slide }) => $.emit(...(slide === findSlide($.props) ? [] : [EntrySectionEvents.SelectedComposition(slideAt($.props, slide))])),
-        PressedOverview: ($) => $.emit(EntrySectionEvents.OpenedContactSheet(slideAt($.props))),
-        PressedPicture: ($, { slot }) => $.emit(EntrySectionEvents.OpenedPicture({ ...slideAt($.props), slot })),
+        MovedSlide: ($, { id }) => {
+            const { entry } = $.props;
+            const next = entry.compositions.find((composition) => composition.id === id);
+            return next === undefined || next.id === selection($.props).composition ? $.model : $.emit(EntrySectionEvents.SelectedComposition({ project: entry.id, composition: next.id }));
+        },
+        PressedOverview: ($) => $.emit(EntrySectionEvents.OpenedContactSheet(selection($.props))),
+        PressedPicture: ($, { slot }) => $.emit(EntrySectionEvents.OpenedPicture({ ...selection($.props), slot })),
         RequestedClose: ($) => $.emit(EntrySectionEvents.ClosedLayer()),
-        PickedSlide: ($, { slide }) => $.emit(slide === findSlide($.props) ? EntrySectionEvents.ClosedLayer() : EntrySectionEvents.SelectedComposition(slideAt($.props, slide))),
         ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1 }),
     },
     view: (h, model) => {
@@ -86,7 +88,7 @@ const EntrySection = Html.component({ name: 'EntrySection', props: EntrySectionP
                                         }),
                                     })),
                                     current: compositions[selected]?.id,
-                                    onCurrent: (id) => EntrySectionMessage.MovedSlide({ slide: compositions.findIndex((composition) => composition.id === id) }),
+                                    onCurrent: (id) => EntrySectionMessage.MovedSlide({ id }),
                                     leading:
                                         compositions.length === 1
                                             ? undefined
@@ -96,8 +98,8 @@ const EntrySection = Html.component({ name: 'EntrySection', props: EntrySectionP
                                     ? undefined
                                     : LazyContactSheet(h, {
                                           key: `contact-sheet-${model.attempt}`,
-                                          props: { open: overview === 'open', popupId: contactSheetId, title, compositions, selected },
-                                          onEmit: { RequestedClose: () => EntrySectionMessage.RequestedClose(), Selected: ({ slide }) => EntrySectionMessage.PickedSlide({ slide }) },
+                                          props: { open: overview === 'open', popupId: contactSheetId, title, compositions, selected: (compositions[selected] ?? compositions[0]).id },
+                                          onEmit: (event) => event,
                                           fallback: (result) =>
                                               result._tag === 'Failure'
                                                   ? h.div.attrs({ role: 'alert', 'data-row': '', hidden: overview === 'open' ? undefined : '' }).children(h.span('Contact sheet failed to load'), MediaStatus.retry(h, { attempt: model.attempt, onRetry: EntrySectionMessage.ClickedRetry() }))

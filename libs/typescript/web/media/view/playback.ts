@@ -62,17 +62,18 @@ const controlPlayer = (player: string, run: (node: HTMLMediaElement) => Effect.E
 
 const isInterrupted = ({ cause }: WebMediaError) => cause instanceof DOMException && cause.name === 'AbortError';
 
-const awaitMetadata = (node: HTMLMediaElement, player: string) =>
-    Effect.callback<void, WebMediaError>((resume, signal) => {
-        node.addEventListener('loadedmetadata', () => resume(Effect.void), { signal });
-        node.addEventListener('error', () => resume(Effect.fail(WebMediaError.of({ _tag: 'Unreadable' }, player))), { signal });
-    });
-
-const seek = (node: HTMLMediaElement, player: string, time: number) =>
-    Effect.suspend(() => {
-        const move = Effect.sync(() => Object.assign(node, { currentTime: time }));
-        return node.readyState === node.HAVE_NOTHING ? Effect.all([move, awaitMetadata(node, player), move], { discard: true }) : Effect.asVoid(move);
-    });
+const seek = Effect.fnUntraced(function* (node: HTMLMediaElement, player: string, time: number) {
+    const signal = yield* Effect.abortSignal;
+    const waitFor = (event: 'loadedmetadata' | 'seeked', ready: () => boolean) =>
+        Effect.callback<void, WebMediaError>((resume) => {
+            node.addEventListener(event, () => (ready() ? resume(Effect.void) : undefined), { signal });
+            node.addEventListener('error', () => resume(WebMediaError.of({ _tag: 'Unreadable' }, player)), { signal });
+        });
+    const move = Effect.sync(() => Object.assign(node, { currentTime: time }));
+    const hasMetadata = () => node.readyState !== node.HAVE_NOTHING;
+    yield* hasMetadata() ? move : Effect.all([move, waitFor('loadedmetadata', hasMetadata), move], { discard: true });
+    yield* node.seeking ? waitFor('seeked', () => !node.seeking) : Effect.void;
+}, Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

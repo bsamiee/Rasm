@@ -1,12 +1,12 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createContext, runInContext, runInNewContext } from 'node:vm';
+import { createContext, runInContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { McpConfig } from '@rasm/mcp/config';
 import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { uxpVite } from '@rasm/uxp/vite.node';
-import { Array, Cause, Effect, FileSystem, Formatter, Path, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, Formatter, Number, Path, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';
 import sharp from 'sharp';
 import { build, mergeConfig } from 'vite';
 
@@ -24,6 +24,7 @@ const Written = Schema.fromJsonString(Schema.Struct({ icons: Schema.Array(Row), 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeManifest = Schema.decodeEffect(UxpManifest.Json);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -34,7 +35,7 @@ const ROW = { path: 'art/stated.png', width: 23, height: 23, scale: [1, 2], them
 const LINK = { server: 'atelier', url: 'http://localhost:8080/', domain: 'ws://localhost:8080' } as const;
 const MODERN = "[[1, 2].values().map((each) => each * 2).toArray(), [...new Set([1, 2]).union(new Set([3]))], Promise.withResolvers().promise instanceof Promise && Promise.try(() => 1) instanceof Promise, Iterator.from([3, 4]).reduce((sum, each) => sum + each)].join('|')";
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 11.5H18.75"/></svg>';
-const buildPlugin = Effect.fnUntraced(function* (manifest: object, main: string, options?: { readonly link?: URL | undefined; readonly icon?: string; readonly encodings?: NonNullable<Parameters<typeof uxpVite>[0]>['encodings'] }) {
+const buildPlugin = Effect.fnUntraced(function* (manifest: object, source: string, options?: { readonly link?: URL | undefined; readonly icon?: string; readonly encodings?: NonNullable<Parameters<typeof uxpVite>[0]>['encodings'] }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();
     yield* fs.makeDirectory(path.join(folder, 'icons'));
@@ -44,7 +45,7 @@ const buildPlugin = Effect.fnUntraced(function* (manifest: object, main: string,
         [
             fs.writeFileString(path.join(folder, UxpManifest.file), yield* encodeJson(manifest)),
             fs.writeFileString(path.join(folder, 'package.json'), yield* encodeJson({ name: MANIFEST.id, version: MANIFEST.version })),
-            fs.writeFileString(path.join(folder, 'main.ts'), main),
+            fs.writeFileString(path.join(folder, 'main.ts'), source),
             fs.writeFileString(path.join(folder, 'icons', `${PANEL.id}.svg`), options?.icon ?? ICON),
             ...Array.fromNullishOr(link).map((url) => Effect.flatMap(encodeJson({ mcpServers: { [LINK.server]: { url: url.href } } }), (text) => fs.writeFileString(config, text))),
         ],
@@ -56,8 +57,16 @@ const buildPlugin = Effect.fnUntraced(function* (manifest: object, main: string,
             build(mergeConfig(uxpVite({ encodings: options?.encodings, link: UndefinedOr.map(link, () => McpConfig.serverUrl(pathToFileURL(config), LINK.server)), watch: Array.fromNullishOr(link).map(() => pathToFileURL(config)) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
         catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)),
     });
-    return { out, text: yield* fs.readFileString(path.join(out, UxpManifest.file)) };
+    const text = yield* fs.readFileString(path.join(out, UxpManifest.file));
+    const plugin = decodeManifest(text);
+    const script = Effect.flatMap(plugin, ({ main }) => Effect.flatMap(Effect.fromNullishOr(main), (file) => fs.readFileString(path.join(out, file))));
+    return { out, text, plugin, script };
 });
+
+const engineFor = (globals: object = {}) => {
+    const module = { exports: {} };
+    return createContext({ module, exports: module.exports, ...globals });
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -76,19 +85,18 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
             assert.sameMembers(Array.flatMap(writtenManifest.icons, Struct.get('theme')), Struct.keys(TONES));
             assert.sameMembers(Array.flatMap(panel.icons, Struct.get('theme')), Struct.keys(TONES));
             const variants = Array.cartesianWith(rows, SCALES, (row, scale) => ({ file: join(out, row.path.replace(/\.png$/v, `@${scale}x.png`)), side: ADOBE[row.species[0]] * scale, tone: Array.dedupe(Array.map(row.theme, (each) => TONES[each])) }));
-            const images = yield* Effect.forEach(variants, ({ file }) => Effect.promise(() => sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })));
+            const images = yield* Effect.forEach(variants, ({ file }) =>
+                Effect.promise(async () => {
+                    const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+                    const pixels = Array.chunksOf(Array.fromIterable(data), 4);
+                    const tone = Array.dedupe(Array.filterMap(pixels, ([red, green, blue, alpha = 0]) => (alpha > 0 ? Result.succeed(`${red},${green},${blue}`) : Result.failVoid)));
+                    return [file, info.width, info.height, tone, Number.ReducerMax.combineAll(pixels.values().map((pixel) => pixel[3] ?? 0))];
+                }),
+            );
             assert.deepStrictEqual(
-                Array.zipWith(variants, images, ({ file }, { data, info }) => [file, info.width, info.height, Array.dedupe(Array.filterMap(Array.chunksOf(Array.fromIterable(data), 4), ([red, green, blue, alpha = 0]) => (alpha > 0 ? Result.succeed(`${red},${green},${blue}`) : Result.failVoid)))]),
-                Array.map(variants, ({ file, side, tone }) => [file, side, side, tone]),
+                images,
+                variants.map(({ file, side, tone }) => [file, side, side, tone, opacity]),
             );
-            const strongest = yield* Effect.forEach(variants, ({ file }) =>
-                Effect.promise(() =>
-                    sharp(file)
-                        .stats()
-                        .then(({ channels }) => channels[3]?.max),
-                ),
-            );
-            assert.deepStrictEqual(Array.dedupe(strongest), [opacity]);
         }),
     );
 
@@ -101,8 +109,8 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
     ] as const)(
         'replaces the stated network domains with the WebSocket origin of link $link, keeping them with no link, and loads $app at $loadEvent',
         Effect.fnUntraced(function* ({ app, link, domains, loadEvent }) {
-            const { text } = yield* buildPlugin({ ...MANIFEST, entrypoints: [PANEL], host: { app, minVersion: '27.11.0', data: { loadEvent: 'use' } }, requiredPermissions: { network: { domains: ['https://already.test'] } } }, 'export {};\n', { link });
-            const pluginManifest = yield* Schema.decodeEffect(UxpManifest.Json)(text);
+            const { plugin } = yield* buildPlugin({ ...MANIFEST, entrypoints: [PANEL], host: { app, minVersion: '27.11.0', data: { loadEvent: 'use' } }, requiredPermissions: { network: { domains: ['https://already.test'] } } }, 'export {};\n', { link });
+            const pluginManifest = yield* plugin;
             assert.deepStrictEqual([pluginManifest.requiredPermissions.network?.domains, pluginManifest.host.data?.loadEvent, pluginManifest.featureFlags], [domains, loadEvent, { unhandledRejection: true, uncaughtException: true }]);
         }),
     );
@@ -110,12 +118,9 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
     suite.effect(
         'names a main script that requires an adobe: host module by its bare UXP name and bundles the WHATWG encodings the host lacks',
         Effect.fnUntraced(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const { out, text } = yield* buildPlugin({ ...MANIFEST, entrypoints: [] }, "import { entrypoints } from 'adobe:uxp';\nexport const ready = entrypoints;\nexport const decode = (bytes: Uint8Array) => new TextDecoder('windows-1252').decode(bytes);\n");
-            const { main } = yield* Schema.decodeEffect(UxpManifest.Json)(text);
+            const { script } = yield* buildPlugin({ ...MANIFEST, entrypoints: [] }, "import { entrypoints } from 'adobe:uxp';\nexport const ready = entrypoints;\nexport const decode = (bytes: Uint8Array) => new TextDecoder('windows-1252').decode(bytes);\n");
             const entrypoints = { setup: () => undefined };
-            const module = { exports: {} };
-            const result: unknown = runInNewContext(`${yield* fs.readFileString(path.join(out, main ?? ''))}\n[module.exports.ready, module.exports.decode(new Uint8Array([128]))];`, { module, exports: module.exports, require: fakeRequire({ uxp: { entrypoints } }) });
+            const result: unknown = runInContext(`${yield* script}\n[module.exports.ready, module.exports.decode(new Uint8Array([128]))];`, engineFor({ require: fakeRequire({ uxp: { entrypoints } }) }));
             assert.deepStrictEqual(result, [entrypoints, '€']);
         }),
     );
@@ -124,8 +129,8 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
         'keeps the icons a manifest states, and asks no drawing for them',
         Effect.fnUntraced(function* () {
             const pluginIcon = { ...ROW, width: 24, height: 24 };
-            const { text } = yield* buildPlugin({ ...MANIFEST, icons: [pluginIcon], entrypoints: [{ ...PANEL, id: 'undrawn', icons: [ROW] }] }, 'export {};\n');
-            const { icons, entrypoints } = yield* Schema.decodeEffect(UxpManifest.Json)(text);
+            const { plugin } = yield* buildPlugin({ ...MANIFEST, icons: [pluginIcon], entrypoints: [{ ...PANEL, id: 'undrawn', icons: [ROW] }] }, 'export {};\n');
+            const { icons, entrypoints } = yield* plugin;
             assert.deepStrictEqual([icons, entrypoints[0]], [[pluginIcon], { ...PANEL, id: 'undrawn', icons: [ROW] }]);
         }),
     );
@@ -136,23 +141,17 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
     ] as const)(
         'reads Shift JIS as $expected with the encodings $encodings',
         Effect.fnUntraced(function* ({ encodings, expected }) {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const { out, text } = yield* buildPlugin({ ...MANIFEST, entrypoints: [] }, "export const decode = (bytes: Uint8Array) => new TextDecoder('shift_jis').decode(bytes);\n", { encodings });
-            const { main } = yield* Schema.decodeEffect(UxpManifest.Json)(text);
-            const module = { exports: {} };
-            const code = `${yield* fs.readFileString(path.join(out, main ?? ''))}\n(() => { try { return module.exports.decode(new Uint8Array([147, 250, 150, 123])); } catch { return 'no such encoding'; } })();`;
-            assert.strictEqual(runInNewContext(code, { module, exports: module.exports }), expected);
+            const { script } = yield* buildPlugin({ ...MANIFEST, entrypoints: [] }, "export const decode = (bytes: Uint8Array) => new TextDecoder('shift_jis').decode(bytes);\n", { encodings });
+            const code = `${yield* script}\n(() => { try { return module.exports.decode(new Uint8Array([147, 250, 150, 123])); } catch { return 'no such encoding'; } })();`;
+            assert.strictEqual(runInContext(code, engineFor()), expected);
         }),
     );
 
     suite.effect(
         'gives code that runs in the host the iterator, set and promise methods its engine lacks',
         Effect.fnUntraced(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const { out, text } = yield* buildPlugin({ ...MANIFEST, entrypoints: [] }, `export { UxpHost } from ${Formatter.formatJson(fileURLToPath(import.meta.resolve('@rasm/uxp/host')))};\n`);
-            const { main } = yield* Schema.decodeEffect(UxpManifest.Json)(text);
-            const module = { exports: {} };
-            const engine = createContext({ module, exports: module.exports, URL, performance, console, fetch, Blob, ReadableStream, Headers, Request, Response, FormData, URLSearchParams, AbortController, require: fakeRequire({}) });
+            const { script } = yield* buildPlugin({ ...MANIFEST, entrypoints: [] }, `export { UxpHost } from ${Formatter.formatJson(fileURLToPath(import.meta.resolve('@rasm/uxp/host')))};\n`);
+            const engine = engineFor({ URL, performance, console, fetch, Blob, ReadableStream, Headers, Request, Response, FormData, URLSearchParams, AbortController, require: fakeRequire({}) });
             runInContext(
                 `
     const iterators = Object.getPrototypeOf(Object.getPrototypeOf([].values()));
@@ -166,7 +165,7 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
             assert.throws(() => {
                 runInContext(MODERN, engine);
             });
-            runInContext(yield* fs.readFileString(path.join(out, main ?? '')), engine);
+            runInContext(yield* script, engine);
             assert.strictEqual(runInContext(MODERN, engine), '2,4|1,2,3|true|7');
         }),
     );

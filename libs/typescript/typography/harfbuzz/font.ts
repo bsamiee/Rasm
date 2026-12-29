@@ -24,10 +24,8 @@ class Font extends EngineFont {
     }
 
     override subFont(): Font {
-        const pointer = wasm.hb_font_create_sub_font(this.ptr);
-        const font = new Font(pointer);
-        wasm.hb_font_destroy(pointer);
-        return font;
+        using scope = new DisposableStack();
+        return new Font(Memory.adopt(scope, wasm.hb_font_create_sub_font(this.ptr), wasm.hb_font_destroy));
     }
 
     setPtem(ptem: number): void {
@@ -51,7 +49,7 @@ class Font extends EngineFont {
     // --- [LAYOUT]
 
     enabledFeatures(buffer: Buffer, features: readonly Feature[] = []): string[] {
-        return memory.words(6 + features.length * 4, (properties, view) => {
+        return memory.words(6 + features.length * 4, (properties, view, scope) => {
             const count = properties + 20;
             const settings = properties + 24;
             features.forEach((feature, index) => {
@@ -59,10 +57,8 @@ class Font extends EngineFont {
             });
             wasm.hb_buffer_get_segment_properties(buffer.ptr, properties);
             const coordinates = wasm.hb_font_get_var_coords_normalized(this.ptr, count);
-            const plan = wasm.hb_shape_plan_create_cached2(this.face.ptr, properties, settings, features.length, coordinates, view().getUint32(20, true), 0);
-            const tags = memory.rows(wasm.hb_ot_shape_plan_get_feature_tags, [plan]).flat().map(hb_untag);
-            wasm.hb_shape_plan_destroy(plan);
-            return tags;
+            const plan = Memory.adopt(scope, wasm.hb_shape_plan_create_cached2(this.face.ptr, properties, settings, features.length, coordinates, view().getUint32(20, true), 0), wasm.hb_shape_plan_destroy);
+            return Array.from(memory.collect(wasm.hb_ot_shape_plan_get_feature_tags, [plan]), hb_untag);
         });
     }
 
@@ -101,17 +97,17 @@ class Font extends EngineFont {
     }
 
     mathKernings(glyph: number, corner: MathKern): readonly { readonly maxCorrectionHeight: number; readonly kernValue: number }[] {
-        return memory.rows(wasm.hb_ot_math_get_glyph_kernings, [this.ptr, glyph, corner], { width: 2 }).map(([maxCorrectionHeight = 0, kernValue = 0]) => ({ maxCorrectionHeight, kernValue }));
+        return memory.collect(wasm.hb_ot_math_get_glyph_kernings, [this.ptr, glyph, corner], { width: 2 }).map(([maxCorrectionHeight = 0, kernValue = 0]) => ({ maxCorrectionHeight, kernValue }));
     }
 
     mathVariants(glyph: number, direction: Direction): readonly { readonly glyph: number; readonly advance: number }[] {
-        return memory.rows(wasm.hb_ot_math_get_glyph_variants, [this.ptr, glyph, direction], { width: 2 }).map(([variant = 0, advance = 0]) => ({ glyph: variant, advance }));
+        return memory.collect(wasm.hb_ot_math_get_glyph_variants, [this.ptr, glyph, direction], { width: 2 }).map(([variant = 0, advance = 0]) => ({ glyph: variant, advance }));
     }
 
     mathAssembly(glyph: number, direction: Direction): { readonly italicsCorrection: number; readonly parts: readonly { readonly glyph: number; readonly startConnectorLength: number; readonly endConnectorLength: number; readonly fullAdvance: number; readonly extender: boolean }[] } {
         return memory.words(1, (pointer, view) => {
             const parts = memory
-                .rows(wasm.hb_ot_math_get_glyph_assembly, [this.ptr, glyph, direction], { width: 5, rest: [pointer] })
+                .collect(wasm.hb_ot_math_get_glyph_assembly, [this.ptr, glyph, direction], { width: 5, rest: [pointer] })
                 .map(([part = 0, startConnectorLength = 0, endConnectorLength = 0, fullAdvance = 0, flags = 0]) => ({ glyph: part, startConnectorLength, endConnectorLength, fullAdvance, extender: flags % 2 === 1 }));
             return { italicsCorrection: view().getInt32(0, true), parts };
         });

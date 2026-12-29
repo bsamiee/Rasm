@@ -93,26 +93,24 @@ const hosts = defineRules(import.meta.url, {
         type: 'problem',
         description: 'Report text run as code that is put together where it runs',
         messages: { composed: 'This text is put together where it runs, so a value in it can become code. Run constant text and pass values as arguments, or take the whole text as a parameter', timer: 'A string given to `{{name}}` runs as code. Pass a function' },
-        check: {
-            Program: (_, program) => {
-                const isConstant = (text: Node): boolean => {
-                    const origin = program.origin(text);
-                    return typeof program.value(origin)?.value === 'string' || (origin?.type === 'BinaryExpression' && origin.operator === '+' && [origin.left, origin.right].every(isConstant));
-                };
-                const isWhole = (text: Node): boolean => {
-                    const origin = program.origin(text);
-                    return isConstant(origin) || (program.parameter(origin) !== undefined && program.isFixed(origin));
-                };
-                const run = (name: string) =>
-                    program
-                        .globals(new Set([name]))
-                        .flatMap(({ node }) => program.uses(node))
-                        .map((use) => (Node.owner(use, 'SequenceExpression', 'expressions')?.expressions.at(-1) === use ? use.parent : use))
-                        .flatMap((callee) => Node.invocation(callee) ?? []);
-                const compositions = ['eval', 'Function'].flatMap(run).map((node) => node.arguments.some((text) => !isWhole(text)) && { node, messageId: 'composed' as const });
-                const timers = ['setInterval', 'setTimeout'].flatMap((name) => run(name).map((node) => typeof program.value(node.arguments[0])?.value === 'string' && { node, messageId: 'timer' as const, data: { name } }));
-                return [compositions, timers];
-            },
+        program: (program) => {
+            const isConstant = (text: Node): boolean => {
+                const origin = program.origin(text);
+                return typeof program.value(origin)?.value === 'string' || (origin?.type === 'BinaryExpression' && origin.operator === '+' && [origin.left, origin.right].every(isConstant));
+            };
+            const isWhole = (text: Node): boolean => {
+                const origin = program.origin(text);
+                return isConstant(origin) || (program.parameter(origin) !== undefined && program.isFixed(origin));
+            };
+            const run = (name: string) =>
+                program
+                    .globals(new Set([name]))
+                    .flatMap(({ node }) => program.uses(node))
+                    .map((use) => (Node.owner(use, 'SequenceExpression', 'expressions')?.expressions.at(-1) === use ? use.parent : use))
+                    .flatMap((callee) => Node.invocation(callee) ?? []);
+            const compositions = ['eval', 'Function'].flatMap(run).map((node) => node.arguments.some((text) => !isWhole(text)) && { node, messageId: 'composed' as const });
+            const timers = ['setInterval', 'setTimeout'].flatMap((name) => run(name).map((node) => typeof program.value(node.arguments[0])?.value === 'string' && { node, messageId: 'timer' as const, data: { name } }));
+            return [compositions, timers];
         },
     },
     'no-eval-worker': {
@@ -138,33 +136,31 @@ const hosts = defineRules(import.meta.url, {
         type: 'problem',
         description: 'Report listeners on global hosts with no matching cleanup',
         messages: { attached: 'Remove the listener from `{{target}}` with the same event and listener, and match the capture option when present', unmatched: 'A newly allocated listener cannot remove the registered listener, pass the registered listener' },
-        check: {
-            Program: ({ body }, program) => {
-                const targets = [...program.globals(new Set(EVENT_TARGETS)), ...body.flatMap((statement) => processes(program, statement)).map((node) => ({ node, name: 'process' }))];
-                const callees = [...program.globals(new Set(DOM.keys())).map(({ node }) => [node, 'globalThis'] as const), ...targets.flatMap(({ node, name }) => program.accesses(node).map((access) => [access.node, name] as const))];
-                const listeners = Map.groupBy(
-                    callees.flatMap(([callee, target]) => readListener(program, callee, target)),
-                    ({ isAdded }) => isAdded,
+        program: (program) => {
+            const targets = [...program.globals(new Set(EVENT_TARGETS)), ...program.source.ast.body.flatMap((statement) => processes(program, statement)).map((node) => ({ node, name: 'process' }))];
+            const callees = [...program.globals(new Set(DOM.keys())).map(({ node }) => [node, 'globalThis'] as const), ...targets.flatMap(({ node, name }) => program.accesses(node).map((access) => [access.node, name] as const))];
+            const listeners = Map.groupBy(
+                callees.flatMap(([callee, target]) => readListener(program, callee, target)),
+                ({ isAdded }) => isAdded,
+            );
+            const removals = listeners.get(false) ?? [];
+            const isRemoved = ({ call, target, event, capture, identity }: ReturnType<typeof readListener>[number], registration: ESTree.Node): boolean =>
+                removals.some(
+                    (removal) =>
+                        removal.target === target &&
+                        (registration.type === 'FunctionDeclaration' || removal.call.range[0] > registration.range[0] || Node.closest(removal.call, Node.isCallable) !== undefined) &&
+                        removal.call !== call &&
+                        agrees(removal.event, event) &&
+                        agrees(removal.capture, capture) &&
+                        agrees(removal.identity, identity),
                 );
-                const removals = listeners.get(false) ?? [];
-                const isRemoved = ({ call, target, event, capture, identity }: ReturnType<typeof readListener>[number], registration: ESTree.Node): boolean =>
-                    removals.some(
-                        (removal) =>
-                            removal.target === target &&
-                            (registration.type === 'FunctionDeclaration' || removal.call.range[0] > registration.range[0] || Node.closest(removal.call, Node.isCallable) !== undefined) &&
-                            removal.call !== call &&
-                            agrees(removal.event, event) &&
-                            agrees(removal.capture, capture) &&
-                            agrees(removal.identity, identity),
-                    );
-                return [
-                    (listeners.get(true) ?? []).map((listener) => {
-                        const registration = Node.closest(listener.call, Node.isCallable);
-                        return !listener.canDetach && registration !== undefined && !isRemoved(listener, registration) && { node: listener.call, messageId: 'attached' as const, data: { target: listener.target } };
-                    }),
-                    removals.map(({ handler }) => (handler.type === 'ObjectExpression' || Node.isCallable(handler)) && { node: handler, messageId: 'unmatched' as const }),
-                ];
-            },
+            return [
+                (listeners.get(true) ?? []).map((listener) => {
+                    const registration = Node.closest(listener.call, Node.isCallable);
+                    return !listener.canDetach && registration !== undefined && !isRemoved(listener, registration) && { node: listener.call, messageId: 'attached' as const, data: { target: listener.target } };
+                }),
+                removals.map(({ handler }) => (handler.type === 'ObjectExpression' || Node.isCallable(handler)) && { node: handler, messageId: 'unmatched' as const }),
+            ];
         },
     },
 });

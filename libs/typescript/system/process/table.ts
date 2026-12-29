@@ -12,8 +12,6 @@ const READS = { concurrency: 'navigator' in globalThis ? navigator.hardwareConcu
 
 // --- [PROCFS]
 
-const PROC = '/proc';
-const BOOT_ID = `${PROC}/sys/kernel/random/boot_id`;
 const BOOT_TIME = /^btime (?<seconds>\d+)$/mv;
 const WRITABLE = /^flags:\s*[0-7]*[1256]\n(?:mnt_id:\s*\d+\n)?ino:\s*(?<inode>\d+)$/mv;
 
@@ -54,22 +52,24 @@ class ProcessTable extends Context.Service<ProcessTable, Table<readonly string[]
                 filesOpenForWrite: Effect.fnUntraced(function* (processes: readonly Instance[], paths?: readonly string[]) {
                     const selected = paths && new Set(Array.getSomes(yield* Effect.forEach(new Set(paths), (path) => unlessGone(fs.realPath(path)), READS)));
                     const openFiles = selected?.size === 0 ? [] : yield* table.filesOpenForWrite(instances(processes), selected);
+                    const owners = Map.groupBy(openFiles, Struct.get('path'));
                     const files = yield* Effect.forEach(
-                        Map.groupBy(openFiles, Struct.get('path')),
-                        ([path, owners]) =>
-                            Effect.map(
-                                unlessGone(fs.stat(path)),
-                                Option.flatMap(({ type, mtime, size, dev, ino }) => {
-                                    const inode = Option.getOrUndefined(ino);
-                                    const pids = owners.flatMap((owner) => ((owner.dev ?? dev) === dev && (inode === undefined || (owner.inode ?? inode) === inode) ? [owner.pid] : []));
-                                    return type === 'File' ? Option.map(mtime, (date) => ({ path, pids, size, modified: DateTime.fromDateUnsafe(date) })) : Option.none();
-                                }),
-                            ),
+                        owners,
+                        ([path, descriptors]) =>
+                            Effect.map(unlessGone(fs.stat(path)), (entry) => {
+                                const file = Option.getOrUndefined(entry);
+                                return file?.type === 'File'
+                                    ? Option.toArray(file.mtime).flatMap((date) => {
+                                          const modified = DateTime.fromDateUnsafe(date);
+                                          const inode = Option.getOrUndefined(file.ino);
+                                          const pids = descriptors.flatMap((owner) => ((owner.dev ?? file.dev) === file.dev && (inode === undefined || (owner.inode ?? inode) === inode) ? [owner.pid] : []));
+                                          return Array.dedupe(pids).map((pid) => ({ pid, path, modified, size: file.size }));
+                                      })
+                                    : [];
+                            }),
                         READS,
                     );
-                    return Array.getSomes(files)
-                        .flatMap(({ pids, ...file }) => Array.dedupe(pids).map((pid) => ({ pid, ...file })))
-                        .toSorted(Order.Struct({ modified: Order.flip(DateTime.Order), path: Order.String, pid: Order.Number }));
+                    return files.flat().toSorted(Order.Struct({ modified: Order.flip(DateTime.Order), path: Order.String, pid: Order.Number }));
                 }),
             })),
         );
@@ -79,7 +79,7 @@ class ProcessTable extends Context.Service<ProcessTable, Table<readonly string[]
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const provide = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, yield* ChildProcessSpawner.ChildProcessSpawner);
-            const self = yield* unlessGone(Effect.all([fs.readFileString(BOOT_ID), fs.readFileString(`${PROC}/self/stat`)]));
+            const self = yield* unlessGone(Effect.all([fs.readFileString(ProcessStat.bootId), fs.readFileString(ProcessStat.file('self', 'stat'))]));
             const table = Option.isSome(self) ? yield* readProc(fs) : fromCommands();
             return {
                 instance: flow(table.instance, provide),
@@ -154,12 +154,12 @@ const auxClockRate = (bytes: Uint8Array) => {
 
 const readProc = Effect.fnUntraced(function* (fs: FileSystem.FileSystem) {
     const clockRate = yield* Effect.gen(function* () {
-        const aux = yield* unlessGone(fs.readFile(`${PROC}/self/auxv`));
+        const aux = yield* unlessGone(fs.readFile(ProcessStat.file('self', 'auxv')));
         const rate = Option.getOrUndefined(Option.flatMap(aux, auxClockRate)) ?? (yield* runProcess(['getconf', 'CLK_TCK'])).stdout.trim();
         return yield* Effect.mapError(decodeClockRate(rate), invalidData('clockRate'));
     }).pipe(Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)));
     const readFiles = Effect.fnUntraced(function* (pids: readonly number[], field: 'stat' | 'cmdline') {
-        const path = (pid: number) => `${PROC}/${pid}/${field}`;
+        const path = (pid: number) => ProcessStat.file(pid, field);
         const files = yield* Effect.forEach(
             pids,
             (pid) =>
@@ -171,18 +171,16 @@ const readProc = Effect.fnUntraced(function* (fs: FileSystem.FileSystem) {
             READS,
         );
         const [read, denied] = Array.separate(Array.getSomes(files));
-        return yield* Array.match(denied, {
-            onEmpty: () => Effect.succeed(new Map(read)),
-            onNonEmpty: Effect.fnUntraced(function* (missing: Array.NonEmptyReadonlyArray<number>) {
-                const { stdout } = yield* runProcess(['sh', '-c', 'for file; do { row=$(base64 -w0) && printf %s "$row" || [ ! -e "$file" ] || exit 1; } < "$file"; echo; done', 'sh', ...missing.map(path)]);
-                const decode = Schema.decodeEffect(ProcFiles.check(Schema.isBetweenLength(missing.length, missing.length)));
-                const rows = yield* Effect.mapError(decode([...String.linesIterator(stdout)]), invalidData('processes'));
-                return new Map([...read, ...Array.zip(missing, rows).filter(([, row]) => String.isNonEmpty(row))]);
-            }),
+        const fallback = Effect.gen(function* () {
+            const { stdout } = yield* runProcess(['sh', '-c', 'for file; do { row=$(base64 -w0) && printf %s "$row" || [ ! -e "$file" ] || exit 1; } < "$file"; echo; done', 'sh', ...denied.map(path)]);
+            const decode = Schema.decodeEffect(ProcFiles.check(Schema.isBetweenLength(denied.length, denied.length)));
+            const rows = yield* Effect.mapError(decode([...String.linesIterator(stdout)]), invalidData('processes'));
+            return Array.zip(denied, rows).filter(([, row]) => String.isNonEmpty(row));
         });
+        return new Map(denied.length === 0 ? read : [...read, ...(yield* fallback)]);
     });
     const readStats = Effect.fnUntraced(function* (pids: readonly number[]) {
-        const boot = yield* fs.readFileString(BOOT_ID);
+        const boot = yield* fs.readFileString(ProcessStat.bootId);
         const files = yield* readFiles(pids, 'stat');
         return yield* Effect.fromResult(Result.all(Array.flatMapNullishOr(pids, (pid) => files.get(pid)).map((text) => ProcessStat.parse(text, boot)))).pipe(Effect.mapError(invalidData('processes')));
     });
@@ -191,9 +189,9 @@ const readProc = Effect.fnUntraced(function* (fs: FileSystem.FileSystem) {
         find,
         instance: (pid: number) => Effect.map(readStats([pid]), (rows) => Array.findFirst(rows, ({ state, instance }) => (ProcessStat.isDead(state) ? Option.none() : Option.some(instance)))),
         processes: Effect.gen(function* () {
-            const stats = yield* Effect.flatMap(fs.readDirectory(PROC), (names) => readStats(names.filter((name) => /^\d+$/v.test(name)).map(Number)));
-            const system = yield* fs.readFileString(`${PROC}/stat`);
-            const boot = yield* Effect.mapError(decodeBoot(BOOT_TIME.exec(system)?.groups?.['seconds']), invalidData('processes', `${PROC}/stat`));
+            const stats = yield* Effect.flatMap(fs.readDirectory(ProcessStat.root), (names) => readStats(names.filter(ProcessStat.isPid).map(Number)));
+            const system = yield* fs.readFileString(`${ProcessStat.root}/stat`);
+            const boot = yield* Effect.mapError(decodeBoot(BOOT_TIME.exec(system)?.groups?.['seconds']), invalidData('processes', `${ProcessStat.root}/stat`));
             const perSecond = yield* clockRate;
             const commands = yield* readFiles(stats.map(Struct.get('pid')), 'cmdline');
             return (yield* find(stats)).map(({ pid, instance, name, parentPid, start }) => ({
@@ -208,16 +206,16 @@ const readProc = Effect.fnUntraced(function* (fs: FileSystem.FileSystem) {
             Effect.flatMap(find(processes), Array.match({ onEmpty: () => Effect.succeed(Duration.zero), onNonEmpty: (stats) => Effect.map(clockRate, (perSecond) => Duration.nanos((stats.reduce((total, { cpu }) => total + cpu, 0n) * Duration.toNanosUnsafe('1 second')) / perSecond)) })),
         filesOpenForWrite: Effect.fnUntraced(function* (processes: readonly Instance[], paths: ReadonlySet<string> | undefined) {
             const readDescriptor = Effect.fnUntraced(function* (pid: number, descriptor: string) {
-                const link = `${PROC}/${pid}/fd/${descriptor}`;
+                const link = ProcessStat.file(pid, `fd/${descriptor}`);
                 const path = yield* fs.readLink(link);
                 const selected = paths?.has(path) ?? path.startsWith('/');
-                const inode = selected ? WRITABLE.exec(yield* fs.readFileString(`${PROC}/${pid}/fdinfo/${descriptor}`))?.groups?.['inode'] : undefined;
+                const inode = selected ? WRITABLE.exec(yield* fs.readFileString(ProcessStat.file(pid, `fdinfo/${descriptor}`)))?.groups?.['inode'] : undefined;
                 const identity = inode === undefined ? undefined : yield* fs.stat(link);
                 const matches = identity !== undefined && (Option.isSome(identity.ino) ? `${identity.ino.value}` === inode : (yield* runProcess(['test', link, '-ef', path], OUTPUT)).hasExitCode(0));
                 return matches && inode !== undefined ? [{ pid, path, dev: identity.dev, inode: BigInt(inode) }] : [];
             });
             const opened = ({ pid }: Instance) =>
-                fs.readDirectory(`${PROC}/${pid}/fd`).pipe(
+                fs.readDirectory(ProcessStat.file(pid, 'fd')).pipe(
                     Effect.flatMap(Effect.forEach((descriptor) => unlessGone(readDescriptor(pid, descriptor)))),
                     Effect.map((results) => Array.getSomes(results).flat()),
                     unlessGone,
@@ -244,9 +242,8 @@ const decodeRusage = Schema.decodeEffect(
 );
 
 const decodeStarted = Schema.decodeEffect(Schema.DateTimeUtcFromString);
-const instanceOf = (started: DateTime.Utc) => `${DateTime.toEpochSeconds(started)}`;
 const listProcesses = (...selection: Array.NonEmptyReadonlyArray<string>) =>
-    Effect.map(runProcess(['ps', ...selection, '-ww', '-o', 'pid=,ppid=,lstart=,args='], OUTPUT), ({ stdout }) => Array.getSomes(stdout.matchAll(ROWS).map(({ groups }) => decodeProcess(groups))).map((row) => ({ ...row, instance: instanceOf(row.started) })));
+    Effect.map(runProcess(['ps', ...selection, '-ww', '-o', 'pid=,ppid=,lstart=,args='], OUTPUT), ({ stdout }) => Array.getSomes(stdout.matchAll(ROWS).map(({ groups }) => decodeProcess(groups))).map((row) => ({ ...row, instance: ProcessStat.instanceOf(row.started) })));
 
 const readTimes = findInstances(
     Effect.fnUntraced(function* (pids: Array.NonEmptyReadonlyArray<number>) {
@@ -273,12 +270,12 @@ const readTimes = findInstances(
             Effect.catchIf(missingCommand, () => Effect.undefined),
         );
         const { stdout } = yield* runProcess(['ps', '-p', pids.join(','), '-o', 'pid=,lstart=,time='], OUTPUT);
-        return Array.getSomes(stdout.matchAll(TIMES).map(({ groups }) => decodeTime(groups))).map(({ pid, started, ...time }) => ({ pid, instance: instanceOf(started), cpu: precise?.get(pid) ?? Duration.fromInputUnsafe(time) }));
+        return Array.getSomes(stdout.matchAll(TIMES).map(({ groups }) => decodeTime(groups))).map(({ pid, started, ...time }) => ({ pid, instance: ProcessStat.instanceOf(started), cpu: precise?.get(pid) ?? Duration.fromInputUnsafe(time) }));
     }),
 );
 
-const listDescriptors = (pids: Array.NonEmptyReadonlyArray<string>, paths: ReadonlySet<string> | undefined) =>
-    Effect.map(runProcess(['lsof', '-w', '-n', '-P', '+L', '-F', 'pftaikn0', '-p', pids.join(','), ...(paths === undefined ? ['-b'] : ['-a', ...paths])], OUTPUT), ({ stdout }) => {
+const listDescriptors = (processes: Array.NonEmptyReadonlyArray<Instance>, paths: ReadonlySet<string> | undefined) =>
+    Effect.map(runProcess(['lsof', '-w', '-n', '-P', '+L', '-F', 'pftaikn0', '-p', processes.map(Struct.get('pid')).join(','), ...(paths === undefined ? ['-b'] : ['-a', ...paths])], OUTPUT), ({ stdout }) => {
         const [, openFiles] = Array.mapAccum(stdout.split('\0\n'), '', (previous, line) => {
             const fields = Record.fromIterableWith(line.split('\0').filter(String.isNonEmpty), (field) => [field.charAt(0), field.slice(1)]);
             const owner = fields['p'] ?? previous;
@@ -297,7 +294,7 @@ const fromCommands = () => {
     const instance = Effect.fnUntraced(function* (pid: number) {
         const result = yield* runProcess(['ps', '-p', `${pid}`, '-o', 'stat=,lstart='], OUTPUT);
         const [state = '', ...started] = result.stdout.trim().split(/\s+/v);
-        return yield* (result.hasExitCode(1) && state === '') || ProcessStat.isDead(state) ? Effect.succeedNone : Effect.mapBoth(decodeStarted(started.join(' ')), { onFailure: invalidData('instance'), onSuccess: flow(instanceOf, Option.some) });
+        return yield* (result.hasExitCode(1) && state === '') || ProcessStat.isDead(state) ? Effect.succeedNone : Effect.mapBoth(decodeStarted(started.join(' ')), { onFailure: invalidData('instance'), onSuccess: flow(ProcessStat.instanceOf, Option.some) });
     });
     const find = findInstances((pids) => listProcesses('-p', pids.join(',')));
     return {
@@ -308,15 +305,7 @@ const fromCommands = () => {
             readTimes,
             Effect.map((rows) => Duration.ReducerSum.combineAll(rows.map(Struct.get('cpu')))),
         ),
-        filesOpenForWrite: (processes: readonly Instance[], paths?: ReadonlySet<string>) =>
-            Array.match(processes, {
-                onEmpty: () => Effect.succeed([]),
-                onNonEmpty: (selected) =>
-                    listDescriptors(
-                        Array.map(selected, ({ pid }) => `${pid}`),
-                        paths,
-                    ),
-            }),
+        filesOpenForWrite: (processes: readonly Instance[], paths?: ReadonlySet<string>) => Array.match(processes, { onEmpty: () => Effect.succeed([]), onNonEmpty: (selected) => listDescriptors(selected, paths) }),
     };
 };
 

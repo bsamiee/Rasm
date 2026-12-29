@@ -9,7 +9,7 @@ Node strips TypeScript type annotations by default and loads workspace source mo
 - Workspace packages export `.ts` source, so Node, `tsc`, and Vite resolve sibling packages without a build
 - Workspace packages link by pnpm symlink, so Node strips their real paths outside `node_modules` without `--experimental-strip-private-modules`
 - `^codegen` prepares `@rasm/harfbuzz` engine modules and `@rasm/icu` distribution files before downstream tasks read them
-- Vite `build` runs after each upstream `build`, as a package can export built files
+- Vite waits for implicit dependencies and packages with no exports or with exports missing from both source and generated files
 - Nx resolves workspace plugin executors from source before `executors.json` `./dist/...` paths (`schema-utils.js` `resolveImplementation`)
 - Nx loads plugin `.ts` through native stripping, so `./dist/` paths serve only the published tarball and no setup build exists
 - [Nx pack executor](../TypeScript.md#05-publishing) points package exports and imports at compiled modules

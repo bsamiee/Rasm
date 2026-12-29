@@ -1,10 +1,11 @@
 import { expect, type Page } from '@playwright/test';
+import { publication } from '#/publication';
 import { it } from '#/test';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const projects = { harbour: '7f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f', timber: '0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d', quay: '3c1f0e52-8a47-4d19-b6c3-2e5d7a9f1b04', tide: '9d2e4b61-5f38-4c07-a1d4-6b8c0e2f3a15', removed: 'b7c8d9e0-f1a2-4b3c-8d4e-5f6a7b8c9d0e' } as const;
-const compositions = { second: '4c0d1e2f-5a6b-4c7d-8e9f-000000000001', fourth: '4c0d1e2f-5a6b-4c7d-8e9f-000000000010', fifth: '4c0d1e2f-5a6b-4c7d-8e9f-000000000011' } as const;
+const { projects, composition } = publication;
+const REMOVED = 'b7c8d9e0-f1a2-4b3c-8d4e-5f6a7b8c9d0e';
 const ENGINES = { tag: '@engines' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -23,7 +24,7 @@ const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio ed
 it('tells a reader without scripts what each address holds, in its status, title, description and picture', async ({ browser, app, problems }) => {
     problems.expect(/^GET .*\.js csp$/v);
     problems.expect(/^GET .*\/works\/harbour 404$/v);
-    problems.expect(new RegExp(`^GET .*project=${projects.removed} 404$`, 'v'));
+    problems.expect(new RegExp(`^GET .*project=${REMOVED} 404$`, 'v'));
     await using context = await browser.newContext({ baseURL: app.origin, javaScriptEnabled: false });
     const reader = await context.newPage();
     const says = async (address: string) => {
@@ -40,22 +41,22 @@ it('tells a reader without scripts what each address holds, in its status, title
             };
         }, response?.status() ?? null);
     };
-    const [section, room, panorama] = app.content.files.map(({ asset }) => `/api/assets/${asset.id}`);
-    const introduction = 'Housing, civic buildings, and studies of timber construction.';
+    const { section, room, panorama } = publication.library;
+    const { introduction } = publication.portfolio;
 
     expect({
         site: await says('/'),
         cover: await says(`/?project=${projects.tide}`),
-        composition: await says(`/?project=${projects.harbour}&composition=${compositions.fourth}&edit=true`),
+        composition: await says(`/?project=${projects.harbour}&composition=${composition(4)}&edit=true`),
         bare: await says(`/?project=${projects.timber}`),
-        removed: await says(`/?project=${projects.removed}`),
+        removed: await says(`/?project=${REMOVED}`),
         unknown: await says('/works/harbour'),
     }).toStrictEqual({
-        site: { status: 200, title: 'Studio Rasm · Architecture', shared: 'Studio Rasm · Architecture', description: introduction, picture: room, canonical: '/' },
-        cover: { status: 200, title: 'Tide Archive · Studio Rasm', shared: 'Tide Archive · Studio Rasm', description: introduction, picture: section, canonical: `/?project=${projects.tide}` },
-        composition: { status: 200, title: 'Harbour Library · Studio Rasm', shared: 'Harbour Library · Studio Rasm', description: introduction, picture: panorama, canonical: `/?project=${projects.harbour}` },
-        bare: { status: 200, title: 'Timber Joints · Studio Rasm', shared: 'Timber Joints · Studio Rasm', description: introduction, picture: room, canonical: `/?project=${projects.timber}` },
-        removed: { status: 404, title: 'Studio Rasm · Architecture', shared: 'Studio Rasm · Architecture', description: introduction, picture: room, canonical: '/' },
+        site: { status: 200, title: 'Studio Rasm · Architecture', shared: 'Studio Rasm · Architecture', description: introduction, picture: `/api/assets/${room.asset.id}`, canonical: '/' },
+        cover: { status: 200, title: 'Tide Archive · Studio Rasm', shared: 'Tide Archive · Studio Rasm', description: introduction, picture: `/api/assets/${section.asset.id}`, canonical: `/?project=${projects.tide}` },
+        composition: { status: 200, title: 'Harbour Library · Studio Rasm', shared: 'Harbour Library · Studio Rasm', description: introduction, picture: `/api/assets/${panorama.asset.id}`, canonical: `/?project=${projects.harbour}` },
+        bare: { status: 200, title: 'Timber Joints · Studio Rasm', shared: 'Timber Joints · Studio Rasm', description: introduction, picture: `/api/assets/${room.asset.id}`, canonical: `/?project=${projects.timber}` },
+        removed: { status: 404, title: 'Studio Rasm · Architecture', shared: 'Studio Rasm · Architecture', description: introduction, picture: `/api/assets/${room.asset.id}`, canonical: '/' },
         unknown: { status: 404, title: 'Page not found · Studio Rasm', shared: null, description: introduction, picture: null, canonical: null },
     });
 });
@@ -76,14 +77,14 @@ it('tells a reader without scripts what each address holds, in its status, title
 
 (
     [
-        { link: 'an address', from: `/?project=${projects.harbour}&composition=${compositions.fifth}` },
-        { link: 'a link from before', from: `/#project=${projects.harbour}&composition=${compositions.fifth}` },
+        { link: 'an address', from: `/?project=${projects.harbour}&composition=${composition(5)}` },
+        { link: 'a link from before', from: `/#project=${projects.harbour}&composition=${composition(5)}` },
     ] as const
 ).forEach(({ link, from }) =>
     it(`shows the composition of ${link}`, async ({ page }) => {
         await page.goto(from);
         await expect(page.getByRole('region', { name: 'Harbour Library compositions' }).locator('[data-slide]:not([inert])')).toHaveAttribute('aria-label', '5 of 10');
-        await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.fifth}`);
+        await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${composition(5)}`);
     }),
 );
 
@@ -104,7 +105,7 @@ it('goes back, forward and over a reload to the place and composition of each ad
     await expect(index(page).locator('[aria-current="location"]')).toHaveCount(1);
     expect(await place(page)).toStrictEqual({ address: `/?project=${projects.quay}`, arrived: true, top: false });
     await page.goBack();
-    await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.second}`);
+    await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${composition(2)}`);
     await expect(shown).toHaveAttribute('aria-label', '2 of 10');
     await expect.poll(() => place(page).then(({ arrived }) => arrived)).toBe(false);
     await page.goBack();
@@ -118,15 +119,15 @@ it('goes back, forward and over a reload to the place and composition of each ad
 it('names in a link of the index the project it leads to, and the composition last shown there', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('region', { name: 'Harbour Library compositions' }).getByRole('button', { name: 'Next slide' }).click();
-    await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.second}`);
+    await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${composition(2)}`);
     const [harbour, timber] = await Promise.all(['Harbour Library', 'Timber Joints'].map((name) => index(page).getByRole('link', { name }).getAttribute('href')));
 
-    expect({ harbour, timber }).toStrictEqual({ harbour: `/?project=${projects.harbour}&composition=${compositions.second}#entry-${projects.harbour}`, timber: `/?project=${projects.timber}#entry-${projects.timber}` });
+    expect({ harbour, timber }).toStrictEqual({ harbour: `/?project=${projects.harbour}&composition=${composition(2)}#entry-${projects.harbour}`, timber: `/?project=${projects.timber}#entry-${projects.timber}` });
 });
 
 it('says that a project of an old link is not published, and leads to the work', async ({ page, problems }) => {
     problems.expect(/^GET .* 404$/v);
-    await page.goto(`/?project=${projects.removed}`);
+    await page.goto(`/?project=${REMOVED}`);
     const notice = page.getByText('This project is not published');
     await expect(notice).toBeVisible();
     await page.getByRole('link', { name: 'View work' }).first().click();
@@ -268,7 +269,7 @@ it('closes the contact sheet on Back, opens it from its address, and leaves no s
     await expect(sheet).toBeVisible();
     await sheet.getByRole('option', { name: 'Composition 02' }).click();
     await expect(sheet).toBeHidden();
-    await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.second}`);
+    await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${composition(2)}`);
 });
 
 it('loads the contact sheet again on Retry, and offers the whole page once that fails too', ENGINES, async ({ page, problems }) => {

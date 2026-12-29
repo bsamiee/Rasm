@@ -49,34 +49,41 @@ const FormField = Object.assign(Fields, {
         const writes = yield* Effect.forEach(Record.toEntries(entries), ([name, entry]) =>
             Effect.flatMap(
                 Effect.fromOption(Record.get(fields, name), () => PdfError.of({ _tag: 'Missing' }, `field ${name}`)),
-                ({ field, widgets }) => Effect.mapBoth(Schema.decodeEffect(valueSchema(field))(entry), { onFailure: PdfError.from({ _tag: 'Invalid' }, `field ${name}`), onSuccess: (value) => ({ field, widgets, value }) }),
+                ({ field, widgets }) => {
+                    const lead = Array.headNonEmpty(widgets);
+                    const prepare = <S extends Schema.Decoder<unknown>>(schema: S, plan: (value: S['Type']) => Parameters<PdfDocument['use']>[1]) => Effect.mapBoth(Schema.decodeEffect(schema)(entry), { onFailure: PdfError.from({ _tag: 'Invalid' }, `field ${name}`), onSuccess: plan });
+                    return Fields.matchOrElse(
+                        field,
+                        {
+                            Text: ({ maxLength }) => prepare(Option.match(maxLength, { onNone: () => Schema.String, onSome: (length) => Schema.String.check(Schema.isMaxLength(length)) }), (value) => () => lead.setTextValue(value)),
+                            Checkbox: ({ checked }) => prepare(Schema.Boolean, (value) => () => checked === value || lead.toggle()),
+                            Radio: ({ options, selected }) =>
+                                prepare(Schema.Literals(options), (value) => () => {
+                                    widgets
+                                        .filter((widget) => !Option.contains(selected, value) && readStates(widget).includes(value))
+                                        .forEach((widget) => {
+                                            widget.toggle();
+                                        });
+                                }),
+                            ComboBox: ({ options, editable }) => prepare(editable ? Schema.String : Schema.Literals(options.map(Struct.get('value'))), (value) => () => lead.setChoiceValue(value)),
+                            ListBox: ({ options, multiple }) => {
+                                const item = Schema.Literals(options.map(Struct.get('value')));
+                                return prepare(multiple ? Schema.Union([item, Schema.Array(item)]) : item, (value) => (pdf, library, own) => {
+                                    const selected = new Set(Predicate.isString(value) ? [value] : value);
+                                    const indices = options.flatMap((option, index) => (selected.has(option.value) ? [index] : []));
+                                    PdfObject.put(terminalField(lead), { V: !multiple && Predicate.isString(value) ? pdf.newString(value) : Array.fromIterable(selected).map((option) => pdf.newString(option)), I: indices });
+                                    widgets.forEach((widget) => drawChoices(widget, options, selected, appearance, library, own));
+                                });
+                            },
+                        },
+                        () => prepare(Schema.Never, (value) => value),
+                    );
+                },
             ),
         );
-        yield* document.use('form filling', (pdf, library, own) =>
-            writes.forEach(({ field, widgets, value }) => {
-                const lead = Array.headNonEmpty(widgets);
-                const text = Predicate.isString(value) ? value : '';
-                Fields.matchOrElse(
-                    field,
-                    {
-                        Text: () => lead.setTextValue(text),
-                        Checkbox: ({ checked }) => checked === value || lead.toggle(),
-                        Radio: ({ selected }) =>
-                            widgets
-                                .filter((widget) => !Option.contains(selected, text) && readStates(widget).includes(text))
-                                .forEach((widget) => {
-                                    widget.toggle();
-                                }),
-                        ComboBox: () => lead.setChoiceValue(text),
-                        ListBox: ({ options, multiple }) => {
-                            const selected = new Set(Array.ensure(value).filter(Predicate.isString));
-                            const indices = options.flatMap((option, index) => (selected.has(option.value) ? [index] : []));
-                            PdfObject.put(terminalField(lead), { V: multiple ? Array.fromIterable(selected).map((option) => pdf.newString(option)) : pdf.newString(text), I: indices });
-                            widgets.forEach((widget) => drawChoices(widget, options, selected, appearance, library, own));
-                        },
-                    },
-                    () => undefined,
-                );
+        yield* document.use('form filling', (...args) =>
+            writes.forEach((write) => {
+                write(...args);
             }),
         );
     }, Effect.scoped),
@@ -148,10 +155,7 @@ const readStates = (widget: PDFWidget): readonly string[] =>
         .map(([state]) => state)
         .filter((state) => state !== 'Off');
 
-const readChoices = (widget: PDFWidget) => {
-    const value = widget.getObject().getInheritable('V');
-    return { options: Array.zipWith(widget.getOptions(true), widget.getOptions(false), (exported, label) => ({ value: exported, label })), values: PdfObject.items(value).map((entry) => entry.asString()) };
-};
+const readChoices = (widget: PDFWidget) => ({ options: Array.zipWith(widget.getOptions(true), widget.getOptions(false), (value, label) => ({ value, label })), values: PdfObject.items(widget.getObject().getInheritable('V')).map((entry) => entry.asString()) });
 
 const KINDS: Partial<Record<string, (lead: PDFWidget, widgets: readonly PDFWidget[]) => { readonly _tag: (typeof Fields.Type)['_tag'] }>> = {
     text: (lead) => ({ _tag: 'Text', value: lead.getValue(), maxLength: Option.liftPredicate(lead.getMaxLen(), Number.isGreaterThan(0)) }),
@@ -173,8 +177,7 @@ const KINDS: Partial<Record<string, (lead: PDFWidget, widgets: readonly PDFWidge
 };
 
 const readFields = Effect.fnUntraced(function* (document: PdfDocument) {
-    const loaded = yield* Effect.forEach(document.indices, (index) => document.page(index));
-    const pageWidgets = yield* Effect.forEach(loaded, (page) => page.use((handle) => handle.getWidgets().map((widget) => ({ page: page.index, widget }))));
+    const pageWidgets = yield* Effect.forEach(document.indices, (index) => Effect.flatMap(document.page(index), (page) => page.use((handle) => handle.getWidgets().map((widget) => ({ page: index, widget })))));
     const read = yield* document.use('form fields', (_, { PDFWidget: flag }) =>
         Map.groupBy(pageWidgets.flat(), ({ widget }) => widget.getName())
             .values()
@@ -198,20 +201,6 @@ const readFields = Effect.fnUntraced(function* (document: PdfDocument) {
     );
     return yield* Effect.forEach(read, ({ widgets, facts }) => Effect.mapBoth(decodeField(facts), { onFailure: PdfError.from({ _tag: 'Malformed' }, `field ${facts.name}`), onSuccess: (field) => ({ field, widgets }) }));
 });
-
-const valueSchema = Fields.matchOrElse(
-    {
-        Text: ({ maxLength }): Schema.Codec<string | boolean | readonly string[]> => Option.match(maxLength, { onNone: () => Schema.String, onSome: (length) => Schema.String.check(Schema.isMaxLength(length)) }),
-        Checkbox: () => Schema.Boolean,
-        Radio: ({ options }) => Schema.Literals(options),
-        ComboBox: ({ options, editable }) => (editable ? Schema.String : Schema.Literals(options.map(Struct.get('value')))),
-        ListBox: ({ options, multiple }) => {
-            const item = Schema.Literals(options.map(Struct.get('value')));
-            return multiple ? Schema.Union([item, Schema.Array(item)]) : item;
-        },
-    },
-    () => Schema.Never,
-);
 
 const drawChoices = (
     widget: PDFWidget,

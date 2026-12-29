@@ -16,7 +16,7 @@ import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Annotations } from '@rasm/mcp/annotations';
 import { Handle } from '@rasm/mcp/handle';
 import { LogFile } from '@rasm/telemetry/logs/file';
-import { Array, Context, Match, Option, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
+import { Array, Context, Match, Option, Predicate, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -49,7 +49,7 @@ const Key = Schema.Union([Schema.String, Shortcut.KeyCode])
     .pipe(Schema.decodeTo(Shortcut.fields.key, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
 const Position = Schema.Union([ActionTarget, Sample]);
 const FileLocation = ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' }));
-const Wait = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
+const timeout = (description: string) => Schema.optionalKey(AutomationRpcs.Timeout.pipe(Schema.annotateEncoded({ description })));
 const timing = {
     hold: Schema.optionalKey(Action.PointerInput.fields.hold.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds from down to up' }))),
     every: Schema.optionalKey(Action.PointerInput.fields.every.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds between press starts' }))),
@@ -194,9 +194,9 @@ const applications = Tool.make('applications', {
         new: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Opens an instance beside running ones' })),
         activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front, which steps and views work without' })),
         openParameters: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
-        within: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for launch and document delivery' }))),
+        within: timeout('Maximum milliseconds to wait for launch and document delivery'),
         quitMode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
-        wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds close waits before it answers with the application still running, 30000 when absent' }))),
+        wait: timeout('Maximum milliseconds close waits before it answers with the application still running, 30000 when absent'),
     }).check(
         Schema.makeFilter(({ action = 'list', ...request }) => {
             const { reads } = REQUESTS[action === 'list' && request.application !== undefined ? 'describe' : action];
@@ -256,7 +256,7 @@ const InspectParameters = Schema.Struct({
     kind: Schema.optionalKey(InterfaceElement.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
     unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
     from: Schema.optionalKey(InterfaceTree.Scope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
-    wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
+    wait: timeout('Maximum milliseconds to wait for a change since the last read'),
     query: Schema.Struct(Struct.omit(InterfaceQuery.fields, ['root', 'inspection', 'parameterized']))
         .annotate({ description: 'Find native elements by role, identifier, label or value. Return attributes, requested details and writability on each match in the same call.' })
         .pipe(Schema.optionalKey),
@@ -374,7 +374,7 @@ const act = Tool.make('act', {
 );
 const executeScript = Tool.make('execute_script', {
     description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
-    parameters: Schema.Struct({ code: Schema.String, within: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for script discovery and execution' }))) }),
+    parameters: Schema.Struct({ code: Schema.String, within: timeout('Maximum milliseconds to wait for script discovery and execution') }),
     success: Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json), written: omitDefault(Action.WrittenFiles, [], { decode: 'absent' }), released: Schema.optionalKey(AutomationError.Thrown) }),
     ...toolOptions,
 }).annotate(Tool.OpenWorld, false);

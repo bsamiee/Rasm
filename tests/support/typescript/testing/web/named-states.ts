@@ -1,3 +1,4 @@
+import { assert, it } from '@effect/vitest';
 import type { CDPSession } from '@vitest/browser-playwright';
 import { Array, Effect, Predicate, Record, Struct } from 'effect';
 import { Case } from 'effect/ui/testing';
@@ -20,7 +21,7 @@ type State = Parameters<typeof openCase>[0];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isState = (value: unknown): value is State => Case.isCase(value);
+const members = (values: readonly unknown[]) => values.filter(Predicate.isObject).flatMap(Object.values<unknown>);
 
 const running = Effect.sync(() =>
     document
@@ -67,18 +68,23 @@ const countListeners = Effect.promise(async () => {
     await session.send('Performance.enable');
     await session.send('HeapProfiler.collectGarbage');
     const { metrics } = await session.send('Performance.getMetrics');
-    return metrics.find(({ name }) => name === 'JSEventListeners')?.value ?? Number.NaN;
+    return metrics.find(({ name }) => name === 'JSEventListeners')?.value ?? assert.fail('Missing JSEventListeners metric');
 });
 
+const from = async (modules: Readonly<Record<string, () => Promise<unknown>>>) => {
+    const loaded = await Promise.all(Record.values(modules).map((load) => load()));
+    return members(members(loaded)).filter((value): value is State => Case.isCase(value));
+};
+
 const NamedStates = {
-    from: async (modules: Readonly<Record<string, () => Promise<unknown>>>): Promise<readonly State[]> => {
-        const loaded = await Promise.all(Record.values(modules).map((load) => load()));
-        return loaded
-            .filter(Predicate.isObject)
-            .flatMap(Object.values<unknown>)
-            .filter(Predicate.isObject)
-            .flatMap(Object.values<unknown>)
-            .filter(isState);
+    from,
+    suite: async (modules: Parameters<typeof from>[0]) => {
+        it.live.each(await from(modules))(
+            '$name serves everyone, animates without layout and leaves nothing behind',
+            Effect.fnUntraced(function* (state) {
+                assert.deepStrictEqual(yield* NamedStates.faults(state), []);
+            }),
+        );
     },
     faults: Effect.fnUntraced(function* (state: State) {
         const opened = openCase(state);
@@ -90,13 +96,8 @@ const NamedStates = {
         const reduced = yield* emulateMedia({ reducedMotion: 'reduce' }).pipe(Effect.andThen(opened), Effect.andThen(pressEach(travelled)), Effect.scoped);
         const second = yield* countListeners;
         const openedAgain = opened.pipe(Effect.andThen(pressEach(Effect.succeed([]))), Effect.scoped, Effect.andThen(countListeners));
-        const third = yield* first < second ? openedAgain : Effect.succeed(second);
-        return [
-            ...scanned.filter(({ outcome }) => outcome === 'violations').map(({ rule, target }) => `${rule}: ${target}`),
-            ...layout.map((property) => `lays out each frame: ${property}`),
-            ...reduced.map((property) => `travels under reduced motion: ${property}`),
-            ...(first < second && second < third ? ['leaves a listener behind'] : []),
-        ];
+        const leaked = first < second && second < (yield* openedAgain);
+        return [...scanned.filter(({ outcome }) => outcome === 'violations').map(({ rule, target }) => `${rule}: ${target}`), ...layout.map((property) => `lays out each frame: ${property}`), ...reduced.map((property) => `travels under reduced motion: ${property}`), ...(leaked ? ['leaves a listener behind'] : [])];
     }),
 };
 

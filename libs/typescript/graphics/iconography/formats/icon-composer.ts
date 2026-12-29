@@ -2,7 +2,7 @@ import { Color } from '@rasm/color/color';
 import { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { Stroke } from '@rasm/vector/painting/stroke';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Effect, Equal, Filter, Match, Option, Record, Result, Schema, SchemaGetter, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Option, Record, Result, Schema, SchemaGetter, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { IconographyError } from '#/errors';
 import type { IconFamily } from '#/family';
 import { Ink } from '#/rendering/ink';
@@ -27,11 +27,7 @@ const DocumentColor = Schema.Union([
             SchemaTransformation.transform({
                 decode: (parts) => Color.of(SPACES[parts[0]], [parts[2], parts[4], parts[6]], parts[8]),
                 encode: (color) => {
-                    const spelling = Match.value({ srgb: color.inGamut(SPACES.srgb), p3: color.inGamut(SPACES['display-p3']) }).pipe(
-                        Match.when({ srgb: true }, () => 'srgb' as const),
-                        Match.when({ p3: true }, () => 'display-p3' as const),
-                        Match.orElse(() => 'extended-srgb' as const),
-                    );
+                    const spelling = Struct.keys(SPACES).find((space) => color.inGamut(SPACES[space])) ?? 'extended-srgb';
                     const [red, green, blue] = color.to(SPACES[spelling]).coords;
                     return [spelling, ':', red ?? 0, ',', green ?? 0, ',', blue ?? 0, ',', color.alpha ?? 0] as const;
                 },
@@ -89,7 +85,7 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         const { extent, stroke, theme, background } = yield* Effect.mapError(decodeOptions(options), IconographyError.from({ _tag: 'Attribute', name: 'options' }, subject));
         const ink = yield* Renderer.use((renderer) => renderer.ink(icon));
         const scale = extent / ink.canvas.width;
-        const [width, ...others] = Array.dedupe(Array.filterMap(ink.layers, Filter.tagged('Stroke')).map((layer) => layer.stroke.width));
+        const [width, ...others] = Array.dedupe(ink.layers.filter(Ink.Layer.guards.Stroke).map((layer) => layer.stroke.width));
         yield* others.length > 0 ? IconographyError.of({ _tag: 'Conflict', key: 'stroke-width' }, subject) : Effect.void;
         const scaledInk = width === undefined ? ink : ink.mapStrokes((original) => Stroke.make({ ...original, width: stroke * ink.canvas.width }));
         const layerPaints = yield* Effect.forEach(scaledInk.layers, (layer) => {
