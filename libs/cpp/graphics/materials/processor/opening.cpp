@@ -106,7 +106,7 @@ auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_sourc
         return catalog->read(source).and_then([&](const Listed& listed) {
             const auto native = source.shaders.path != nullptr ? native_beside(text_of(source.shaders.path)) : std::nullopt;
             const auto hold = [&](id<MTLLibrary> holder) { return matched(holders, holder, listed, listed.digest == digest).transform([&] { holders.push_back(holder); }); };
-            return native ? scheduling::library_of(MTLCreateSystemDefaultDevice(), {.path = native->c_str(), .bytes = nullptr, .size = 0U}).and_then(hold) : std::expected<void, Failure>{};
+            return native ? scheduling::library_of(MTLDevice::shared(), {.path = native->c_str(), .bytes = nullptr, .size = 0U}).and_then(hold) : std::expected<void, Failure>{};
         });
     };
     const auto open = [&] {

@@ -18,8 +18,6 @@
 #include "graphics/emulation/raster.hxx"
 #include "graphics/shading/textures.h"
 
-#define nil nullptr
-
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -40,7 +38,7 @@ struct MTLSize {
 };
 
 struct MTLResourceID {
-    std::uint64_t _impl;
+    std::uint64_t value;
 };
 
 struct MTL4UpdateSparseTextureMappingOperation {};
@@ -86,9 +84,13 @@ inline constexpr MTLTextureUsage MTLTextureUsageRenderTarget = 4U;
 inline constexpr MTLTextureUsage MTLTextureUsageShaderAtomic = 32U;
 inline constexpr MTLResourceOptions MTLResourceStorageModeShared = 0U;
 inline constexpr MTLResourceOptions MTLResourceStorageModePrivate = 32U;
-inline constexpr MTLTextureSwizzleChannels MTLTextureSwizzleChannelsDefault{MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha};
+inline constexpr MTLTextureSwizzleChannels MTLTextureSwizzleChannelsDefault{
+    .red = MTLTextureSwizzleRed, .green = MTLTextureSwizzleGreen, .blue = MTLTextureSwizzleBlue, .alpha = MTLTextureSwizzleAlpha
+};
 
 // --- [REFERENCES]
+
+inline constexpr std::nullptr_t nil = nullptr;
 
 class MTLTexture;
 
@@ -132,9 +134,13 @@ public:
         return id<Kind>{std::static_pointer_cast<Kind>(held_)};
     }
 
-    explicit operator void* _Nullable() const { return held_ != nullptr ? held_->handle() : nullptr; }
+    explicit operator void* _Nullable() const [[clang::lifetimebound]]
+        requires std::same_as<Object, MTLTexture>
+    {
+        return held_ != nullptr ? held_->handle() : nullptr;
+    }
 
-    auto object() const -> const std::shared_ptr<Object>& { return held_; }
+    auto object() const [[clang::lifetimebound]] -> const std::shared_ptr<Object>& { return held_; }
 
     friend auto operator==(const id& first, const id& second)->bool { return first.held_ == second.held_; }
 
@@ -171,8 +177,6 @@ public:
     NSObject(NSObject&&) = delete;
 
     virtual ~NSObject();
-
-    static auto handle() -> void* _Nullable { return nullptr; }
 };
 
 class NSURL;
@@ -180,6 +184,8 @@ class NSURL;
 class MTLDevice final : public NSObject {
 public:
     ~MTLDevice() override;
+
+    static auto shared() -> id<MTLDevice>;
 
     static auto maxBufferLength() -> std::uint64_t { return PTRDIFF_MAX; }
 
@@ -199,28 +205,28 @@ struct Occupied {
 
 class MTLAllocation : public NSObject {
 public:
-    virtual auto occupied() const -> Occupied { return {}; }
+    virtual auto occupied() const -> Occupied;
 
     auto allocatedSize() const -> std::uint64_t { return occupied().length; }
 };
 
-class MTLResource : public MTLAllocation {};
+class MTLResource : public MTLAllocation {
+public:
+    ~MTLResource() override;
+};
 
 class MTLBuffer final : public MTLResource {
 public:
     explicit MTLBuffer(std::size_t length)
         : bytes_{length} {}
 
-    auto contents() const -> void* { return bytes_.view().data(); }
+    auto contents() const [[clang::lifetimebound]] -> void* { return bytes_.view().data(); }
 
     auto length() const -> NSUInteger { return bytes_.view().size(); }
 
     auto gpuAddress() const -> std::uint64_t { return std::bit_cast<std::uint64_t>(contents()); }
 
-    auto occupied() const -> Occupied override {
-        const auto held = bytes_.view();
-        return {.first = held.data(), .length = held.size(), .row = held.size(), .width = held.size()};
-    }
+    auto occupied() const -> Occupied override;
 
 private:
     graphics::emulation::Bytes bytes_;
@@ -251,11 +257,11 @@ public:
 
     auto occupied() const -> Occupied override;
 
-    auto handle() -> void* { return &memory_; }
+    auto handle() [[clang::lifetimebound]] -> shading_texture_memory* { return &memory_; }
 
-    auto memory() const -> const shading_texture_memory& { return memory_; }
+    auto memory() const [[clang::lifetimebound]] -> const shading_texture_memory& { return memory_; }
 
-    auto image() const -> const graphics::emulation::Image& { return image_; }
+    auto image() const [[clang::lifetimebound]] -> const graphics::emulation::Image& { return image_; }
 
     auto view(std::size_t first, std::size_t count, std::optional<std::size_t> plane, const MTLTextureSwizzleChannels& channels) const -> std::shared_ptr<MTLTexture>;
 
@@ -281,6 +287,8 @@ public:
     explicit MTLLibrary(std::optional<const graphics::emulation::Kernel&> kernels)
         : kernels_{kernels} {}
 
+    ~MTLLibrary() override;
+
     auto kernel(std::string_view name) const -> std::optional<const graphics::emulation::Kernel&> { return graphics::emulation::kernel_named(name, kernels_); }
 
 private:
@@ -301,9 +309,7 @@ class MTL4ComputeCommandEncoder final : public NSObject {};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto MTLSizeMake(NSUInteger width, NSUInteger height, NSUInteger depth) -> MTLSize { return {width, height, depth}; }
-
-auto MTLCreateSystemDefaultDevice() -> id<MTLDevice>;
+constexpr auto MTLSizeMake(NSUInteger width, NSUInteger height, NSUInteger depth) -> MTLSize { return {.width = width, .height = height, .depth = depth}; }
 
 auto registered(std::shared_ptr<MTLTexture> made) -> std::shared_ptr<MTLTexture>;
 

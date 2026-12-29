@@ -322,6 +322,7 @@ Toolchain flags:
 Options of every target:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
 - Lint trees verify public and private file sets with `VERIFY_<SCOPE>_HEADER_SETS`
+- In lint and fix presets, folder-based suites and benchmarks compile as object libraries. Their private header checks inherit the same compiler options without linking test executables or their shader libraries. Other presets build the executables and discover the tests
 - An explicit source `LANGUAGE` wins there. Otherwise `.h` takes C, and `.hxx` takes Objective-C++ in a target with `.mm` units and C++ in others
 - `-Wno-align-mismatch` accepts packed vectors in templates, which drop the alignment of the typedef. Loads from a 4-byte address are safe on x86-64 and arm64
 - Sanitizer presets still stop at a reference to such a vector off its 8-byte boundary. Pass the vector by value there
@@ -354,6 +355,7 @@ Clang tooling:
 - Standalone sources take their language and dialect from the `compile_flags.txt` beside them. `.clangd` supplies it for SwiftPM headers
 - Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read
 - The shading suites and kernels share their input layouts in `probes.h` and `fields/noise_inputs.h`. CMake verifies both headers as C2y and publishes their compilation commands to clangd
+- The processor's Metal headers compile as C++. Their selectors and enum cases follow Apple's spelling. Pixel formats, data types and texture types keep the SDK's `NSUInteger` width, including values outside the named subset
 - It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `libs/cpp/graphics/emulation`, `products/cli/mahak` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `gersemi` reads the definitions of vcpkg, Catch2 and each list file of the tree declaring a function or macro, and formats their keyword arguments

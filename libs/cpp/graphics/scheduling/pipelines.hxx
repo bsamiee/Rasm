@@ -19,7 +19,7 @@
 #include <variant>
 #include <vector>
 
-#include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
 #include "errors.hxx"
 #include "pace.hxx"
 #include "queue.h"
@@ -59,11 +59,15 @@ public:
     explicit Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<double>> built = {});
 
     auto dispatched() const -> id<MTLComputePipelineState> _Nullable {
-        const auto* const pipeline = std::get_if<id<MTLComputePipelineState>>(&state_);
-        return pipeline != nullptr ? *pipeline : nil;
+        return state_.visit<id<MTLComputePipelineState> _Nullable>(
+            data::outcomes::Overloaded{[](id<MTLComputePipelineState> pipeline) static { return pipeline; }, [](const Raster_state&) static { return nil; }});
     }
 
-    auto raster() const [[clang::lifetimebound]] -> std::optional<const Raster_state&> { return data::outcomes::borrowed(std::get_if<Raster_state>(&state_)); }
+    auto raster() const [[clang::lifetimebound]] -> std::optional<const Raster_state&> {
+        return state_.visit<std::optional<const Raster_state&>>(data::outcomes::Overloaded{
+            [](const Raster_state& drawn [[clang::lifetimebound]]) static -> const Raster_state& { return drawn; }, [](id<MTLComputePipelineState>) static { return std::nullopt; }
+        });
+    }
 
     auto built() const -> std::optional<std::chrono::duration<double>> { return built_; }
 

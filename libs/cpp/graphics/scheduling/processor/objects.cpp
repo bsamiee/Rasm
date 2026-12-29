@@ -107,12 +107,23 @@ NSObject::~NSObject() = default;
 
 MTLDevice::~MTLDevice() = default;
 
-auto MTLCreateSystemDefaultDevice() -> id<MTLDevice> {
+auto MTLDevice::shared() -> id<MTLDevice> {
     [[clang::no_destroy]] static const id<MTLDevice> device{std::make_shared<MTLDevice>()};
     return device;
 }
 
+MTLLibrary::~MTLLibrary() = default;
+
 // --- [ALLOCATIONS]
+
+auto MTLAllocation::occupied() const -> Occupied { return {}; }
+
+MTLResource::~MTLResource() = default;
+
+auto MTLBuffer::occupied() const -> Occupied {
+    const auto held = bytes_.view();
+    return {.first = held.data(), .length = held.size(), .row = held.size(), .width = held.size()};
+}
 
 auto Occupied::overlaps(const Occupied& other) const -> bool {
     const auto left = std::bit_cast<std::uintptr_t>(first);
@@ -151,7 +162,7 @@ auto MTLTexture::gpuResourceID() -> MTLResourceID {
         pictured_.level = pictured_levels_.data();
         pictured_.levels = static_cast<std::uint32_t>(pictured_levels_.size());
     });
-    return {std::bit_cast<std::uint64_t>(&pictured_)};
+    return std::bit_cast<MTLResourceID>(&pictured_);
 }
 
 auto MTLTexture::view(std::size_t first, std::size_t count, std::optional<std::size_t> plane, const MTLTextureSwizzleChannels& channels) const -> std::shared_ptr<MTLTexture> {

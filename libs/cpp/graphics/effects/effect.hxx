@@ -108,9 +108,9 @@ inline auto tables_of(scheduling::Plan& plan, std::span<const Effect_table> tabl
 
 // --- [PASSES]
 
-inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look, std::span<const std::byte> chain = {}) -> void {
+inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look, const scheduling::Field_view& fields = {}) -> void {
     constexpr auto images_place = 3UZ;
-    const auto header = scheduling::header_of(chain.data());
+    const auto& [header, chain] = fields;
     const bool varies = header.steps > 0U;
     const auto own = look.own == scheduling::Resource::none ? 0U : 1U;
     const auto count = header.pictures + own;
@@ -139,10 +139,9 @@ struct Canvas {
     effect_canvas canvas{};
     scheduling_request request{};
     shading_kernel_origin whole = scheduling::whole_of(canvas, request);
-    field_chain_header header = scheduling::header_of(canvas.fields);
-    std::span<const std::byte> chain = data::outcomes::borrowed(static_cast<const std::byte*>(canvas.fields), header.bytes);
+    scheduling::Field_view chain = scheduling::fields_of(canvas.fields);
 
-    auto follows(std::size_t control) const -> bool { return header.steps > 0U && follower_of(chain, control).has_value(); }
+    auto follows(std::size_t control) const -> bool { return chain.header.steps > 0U && follower_of(chain.bytes, control).has_value(); }
 
     auto fits(std::size_t colors) const -> std::expected<void, scheduling_refusal> {
         const auto most = double{std::numeric_limits<std::uint64_t>::digits} - std::to_underlying(Followed);
@@ -150,7 +149,7 @@ struct Canvas {
             scheduling::within("canvas.origin.x", canvas.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
             scheduling::within("canvas.origin.y", canvas.origin.y, 0.0, static_cast<double>(whole.y) - request.height),
             scheduling::within("canvas.color_count", canvas.color_count, colors, canvas.colors == nullptr ? 0.0 : scheduling::greatest_finite),
-            scheduling::within("canvas.fields", header.pictures, 0.0, most),
+            scheduling::within("canvas.fields", chain.header.pictures, 0.0, most),
             scheduling::within("canvas.reach", canvas.reach, 0.0, std::numeric_limits<double>::infinity()));
     }
 

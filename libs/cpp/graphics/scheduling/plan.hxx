@@ -107,7 +107,7 @@ constexpr auto includes(std::uint64_t roles, std::uint32_t role) -> bool { retur
 
 constexpr auto step_at(const scheduling_resource& content, std::uint32_t level) -> std::uint32_t {
     const auto step = std::max(content.step, 1U);
-    return level <= static_cast<std::uint32_t>(std::countl_zero(step)) ? step << level : stands_whole;
+    return std::cmp_less_equal(level, std::countl_zero(step)) ? step << level : stands_whole;
 }
 
 class Digest {
@@ -821,15 +821,21 @@ struct Field_chain {
     }
 };
 
-inline auto header_of(const void* _Nullable fields) -> field_chain_header {
+struct Field_view {
+    field_chain_header header;
+    std::span<const std::byte> bytes;
+};
+
+inline constexpr auto fields_of = [](const void* _Nullable fields [[clang::lifetimebound]]) static {
+    const auto* const first = static_cast<const std::byte*>(fields);
     field_chain_header header{};
-    std::ranges::copy(data::outcomes::borrowed(static_cast<const std::byte*>(fields), sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
-    return header;
-}
+    std::ranges::copy(data::outcomes::borrowed(first, sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
+    return Field_view{.header = header, .bytes = data::outcomes::borrowed(first, header.bytes)};
+};
 
 inline constexpr auto chain_of = [](const void* _Nullable fields) static {
-    const auto header = header_of(fields);
-    std::vector<std::byte> bytes(std::from_range, data::outcomes::borrowed(static_cast<const std::byte*>(fields), header.bytes));
+    const auto [header, chain] = fields_of(fields);
+    std::vector<std::byte> bytes(std::from_range, chain);
     bytes.resize(std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t));
     const auto form = header.steps == 0U ? field_chain_form_none : header.form;
     struct Steps {

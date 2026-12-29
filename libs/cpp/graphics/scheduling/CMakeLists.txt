@@ -13,11 +13,16 @@ target_link_libraries(${PROJECT_NAME}-abi PUBLIC rasm-outcomes rasm-parameters r
 
 # --- [PROCESSOR]
 
-file(GLOB_RECURSE stand_ins CONFIGURE_DEPENDS processor/host/*.h)
 file(GLOB processor CONFIGURE_DEPENDS processor/*.cpp)
+file(GLOB_RECURSE stand_ins CONFIGURE_DEPENDS processor/host/*.h)
+set_source_files_properties(${stand_ins} PROPERTIES LANGUAGE CXX)
 add_library(${PROJECT_NAME}-processor STATIC ${processor})
-target_sources(${PROJECT_NAME}-processor PUBLIC FILE_SET HEADERS BASE_DIRS "${native_include_root}" FILES processor/plans.hxx queue.hxx transients.hxx)
-target_sources(${PROJECT_NAME}-processor INTERFACE FILE_SET stand_ins TYPE SOURCES BASE_DIRS "${native_include_root}" FILES ${stand_ins})
+target_sources(
+    ${PROJECT_NAME}-processor
+    PUBLIC FILE_SET HEADERS BASE_DIRS "${native_include_root}" FILES processor/plans.hxx queue.hxx transients.hxx
+    PRIVATE FILE_SET host TYPE HEADERS BASE_DIRS processor/host FILES ${stand_ins}
+    INTERFACE FILE_SET stand_ins TYPE SOURCES BASE_DIRS "${native_include_root}" FILES ${stand_ins}
+)
 target_include_directories(
     ${PROJECT_NAME}-processor
     SYSTEM

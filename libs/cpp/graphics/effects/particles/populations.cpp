@@ -77,7 +77,7 @@ auto accepted(const effect_population& asked, const scheduling_request& request,
     const bool emits = request.wanted == 0U || includes(request.wanted, effect_population_role_elements) || includes(request.wanted, effect_population_role_marks);
     return every(within_limits(asked, emission.tile, emission.clearance, emission.contact),
         within("emission.tiles", emission.tiles, 1.0, std::floor(std::sqrt(most / deep))),
-        within("fields", scheduling::header_of(asked.fields).pictures, 0.0, most_pictures),
+        within("fields", scheduling::fields_of(asked.fields).header.pictures, 0.0, most_pictures),
         within("emission.capacity", emission.capacity, emits ? 1.0 : 0.0, most));
 }
 

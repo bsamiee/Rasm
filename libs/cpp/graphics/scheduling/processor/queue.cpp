@@ -22,7 +22,6 @@
 #include <string_view>
 #include <thread>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
@@ -106,11 +105,13 @@ auto grid_of(const Pass& pass, std::optional<const emulation::Kernel&> kernel) -
 
 auto work_of(const Pass& pass, const std::array<std::uint32_t, 3>& grid) -> double { return std::ranges::fold_left(grid, pass.weight > 0.0 ? pass.weight : 1.0, std::multiplies<double>{}); }
 
-auto passes_of(std::span<const Step> steps) -> std::vector<std::reference_wrapper<const Pass>> {
-    return steps
-           | std::views::transform([](const Step& step [[clang::lifetimebound]]) static { return borrowed(std::get_if<Pass>(&step)); })
-           | std::views::join
-           | std::ranges::to<std::vector<std::reference_wrapper<const Pass>>>();
+auto passes_of(std::span<const Step> steps) {
+    return steps | std::views::transform([](const Step& step [[clang::lifetimebound]]) static {
+        return step.visit<std::optional<const Pass&>>(Overloaded{
+            [](const Pass& pass [[clang::lifetimebound]]) static -> const Pass& { return pass; },
+            [](const One_of<Fill, Copy, Command, Framework, Mapping, Drawing> auto&) static { return std::nullopt; }
+        });
+    }) | std::views::join;
 }
 
 auto bound(const Pass& pass, std::optional<const emulation::Kernel&> kernel, const std::array<std::uint32_t, 3>& grid, std::vector<Argument>& arguments)
@@ -260,12 +261,13 @@ struct Queue::State {
 };
 
 auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
-    const auto open = [](const scheduling_shaders& shaders) static { return library_of(MTLCreateSystemDefaultDevice(), shaders); };
+    const auto processor = MTLDevice::shared();
+    const auto open = [&](const scheduling_shaders& shaders) { return library_of(processor, shaders); };
     return data::outcomes::traverse(opening.shaders, open).transform([&](const std::vector<id<MTLLibrary>>& opened) {
         std::vector<id<MTLLibrary>> libraries{std::make_shared<MTLLibrary>(emulation::emulation_kernels.first())};
         libraries.append_range(opened);
         libraries.append_range(opening.libraries);
-        const Memory memory{.device = MTLCreateSystemDefaultDevice(), .host = opening.memory, .caches = std::make_shared<Memory::Caches>()};
+        const Memory memory{.device = processor, .host = opening.memory, .caches = std::make_shared<Memory::Caches>()};
         return std::make_shared<Queue>(std::make_shared<State>(memory, std::move(libraries)), opening.limit(memory.device));
     });
 }
@@ -316,11 +318,11 @@ auto Queue::prepare(std::span<const Step> steps, const Submission& submission) c
 }
 
 auto Queue::encode(std::span<const Step> steps, scheduling_commands&, std::shared_ptr<const void>) const -> Lent {
-    const auto passes = passes_of(steps);
+    auto passes = passes_of(steps);
     const auto missing = std::ranges::find_if(passes, [this](const Pass& pass) { return library(pass.kernel.name) == nullptr; });
     return {
         .outcome = failure(
-            Cause::unsupported, missing == passes.end() ? "work written into a command buffer needs a GPU" : missing->get().kernel.name + " has no processor kernel and a command buffer needs a GPU")
+            Cause::unsupported, missing == passes.end() ? "work written into a command buffer needs a GPU" : (*missing).kernel.name + " has no processor kernel and a command buffer needs a GPU")
     };
 }
 

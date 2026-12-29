@@ -300,14 +300,14 @@ auto following_of(const Seen_sky& sky, std::size_t deck) -> std::optional<effect
 
 auto range_of(const Seen_sky& sky, std::size_t deck, float stated, std::size_t control) -> std::ranges::minmax_result<float> {
     const auto fields = following_of(sky, deck).value_or(effect_cloud_following{}).fields;
-    const auto chain = borrowed(static_cast<const std::byte*>(fields), scheduling::header_of(fields).bytes);
-    const std::ranges::minmax_result<float> fixed{stated, stated};
+    const auto chain = scheduling::fields_of(fields).bytes;
+    const std::ranges::minmax_result<float> fixed{.min = stated, .max = stated};
     const auto range = [&](std::size_t row) {
         const auto follower = read_at<field_follower>(chain, row);
         const auto levels = std::views::indices(std::size_t{follower.knots})
                             | std::views::transform([&](std::size_t knot) { return read_at<field_knot>(chain, row + follower.first + (knot * sizeof(field_knot))).value.x; });
         constexpr auto infinity = std::numeric_limits<float>::infinity();
-        return levels.empty() ? std::ranges::minmax_result<float>{-infinity, infinity} : std::ranges::minmax(levels);
+        return levels.empty() ? std::ranges::minmax_result<float>{.min = -infinity, .max = infinity} : std::ranges::minmax(levels);
     };
     return chain.empty() ? fixed : follower_of(chain, control).transform(range).value_or(fixed);
 }
@@ -363,7 +363,8 @@ auto shaped(const Seen_sky& sky, const scheduling_request& request, std::uint32_
     };
     const auto followed = following_of(sky, row - 1U).transform([&](const effect_cloud_following& held) {
         return entry_within_limits<&effect_cloud_drawing::following>(held, row).and_then([&] {
-            return data::outcomes::each(std::views::indices(scheduling::header_of(held.fields).pictures), [&](std::uint32_t slot) { return given("clouds.following.pictures", held.pictures + slot); });
+            return data::outcomes::each(
+                std::views::indices(scheduling::fields_of(held.fields).header.pictures), [&](std::uint32_t slot) { return given("clouds.following.pictures", held.pictures + slot); });
         });
     });
     return every(bodied(stated, row),
@@ -399,7 +400,7 @@ auto drawable(const effect_sky_scene& scene) -> std::expected<void, scheduling_r
             within("bodies.direction", std::hypot(shown.direction.x, shown.direction.y, shown.direction.z), least_normal, greatest_finite, row));
     };
     const auto fog = [](const effect_sky_fog& painted, std::uint32_t row) static {
-        const auto read = scheduling::header_of(painted.fields).pictures;
+        const auto read = scheduling::fields_of(painted.fields).header.pictures;
         return every(entry_within_limits<&effect_sky_scene::fogs>(painted, row),
             within("fogs.colors", painted.colors, 1U, effect_cloud_most_textures, row),
             within("fogs.glow", painted.glow, 0U, effect_cloud_most_textures, row),

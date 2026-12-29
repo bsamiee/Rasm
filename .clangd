@@ -39,11 +39,23 @@ CompileFlags: { Remove: -x, Add: -xobjective-c-header }
 If: { PathMatch: 'libs/swift/.*\.mm', PathExclude: '.*/NativeHeaders/include/.*' }
 CompileFlags: { Add: -std=c++2d }
 
+# --- [METAL] ----------------------------------------------------------------------------
+
+---
+If: { PathMatch: '.*/scheduling/processor/host/Metal/.*\.h' }
+Diagnostics:
+    ClangTidy:
+        CheckOptions:
+            readability-identifier-naming.MethodCase: camelBack
+            readability-identifier-naming.EnumConstantCase: CamelCase
+            performance-enum-size.EnumIgnoreList: '^MTL(DataType|PixelFormat|TextureType)$'
+
 # --- [EXCLUSIONS] -----------------------------------------------------------------------
 
 ---
 If:
-    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/(cpp|swift/.*/NativeHeaders/include)/graphics/(scheduling/processor/host/.+/.+\.h|emulation/(dispatch\.hxx|metal_[a-z_]+|.+/.*\.h))', 'products/cli/mahak/rendering/print\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
+    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/(cpp|swift/.*/NativeHeaders/include)/graphics/emulation/(dispatch\.hxx|metal_[a-z_]+|.+/.*\.h)', 'products/cli/mahak/rendering/print\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
+    PathExclude: '.*/scheduling/processor/host/.*\.h'
 Diagnostics: { Suppress: '*' }
 ---
 If: { PathMatch: '.*\.(h|hxx)' }
