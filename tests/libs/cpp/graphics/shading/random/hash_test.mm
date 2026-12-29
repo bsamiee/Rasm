@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "graphics/shading/dispatch.hxx"
+#include "graphics/shading/probes.h"
 #include "testing/tolerance.hxx"
 
 namespace {

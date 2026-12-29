@@ -67,7 +67,7 @@ struct Stated_plan {
 
 struct Prepared_views {
     std::vector<vector_view> views;
-    std::uint64_t scratch;
+    std::uint64_t scratch{};
     std::vector<std::byte> counts{};
     std::vector<Bound> resources{};
     std::vector<Stated_plan> plans{};

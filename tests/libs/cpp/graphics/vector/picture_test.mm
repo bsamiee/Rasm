@@ -26,10 +26,15 @@
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/picture.h"
+#include "metal/compute.hxx"
+#include "metal/compute_harness.hxx"
 #include "testing/tolerance.hxx"
 
 namespace {
 
+using test::metal::checked;
+using test::metal::Compute_failure;
+using test::metal::present;
 using test::vector::answered;
 using test::vector::Canvas;
 using test::vector::done;
@@ -92,10 +97,11 @@ auto on_metal_3(const Canvas& canvas, std::invocable<id<MTLCommandBuffer>> auto 
 }
 
 auto on_metal_4(const Canvas& canvas, id<MTLTexture> output, std::invocable<id<MTL4CommandBuffer>> auto encode) -> void {
-    const id<MTL4CommandAllocator> allocator = [canvas.device newCommandAllocator];
-    const id<MTL4CommandBuffer> commands = [canvas.device newCommandBuffer];
-    const id<MTLSharedEvent> ended = [canvas.device newSharedEvent];
-    const id<MTLResidencySet> resident = [canvas.device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil];
+    const id<MTL4CommandAllocator> allocator = checked(present([canvas.device newCommandAllocator], Compute_failure::command, "Cannot create a command allocator"));
+    const id<MTL4CommandBuffer> commands = checked(present([canvas.device newCommandBuffer], Compute_failure::command, "Cannot create a Metal 4 command buffer"));
+    const id<MTLSharedEvent> ended = checked(present([canvas.device newSharedEvent], Compute_failure::command, "Cannot create a completion event"));
+    const id<MTLResidencySet> resident =
+        checked(present([canvas.device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil], Compute_failure::binding, "Cannot create a residency set"));
     [resident addAllocation:output];
     [resident commit];
     [commands beginCommandBufferWithAllocator:allocator];

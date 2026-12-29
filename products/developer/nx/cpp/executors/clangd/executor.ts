@@ -2,7 +2,7 @@ import { relative, resolve } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Console, Effect, Number, Schema, Struct } from 'effect';
+import { Array, Console, Effect, Schema, Struct } from 'effect';
 import { Clangd } from '#/clangd';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -12,7 +12,7 @@ const clangdExecutor = executor(
         description: 'Reports clangd diagnostics, including hints, for C, C++ and Objective-C inputs. Workspace-relative paths select the files below them',
     }),
     function* ({ __unparsed__: words, database }, { root, parallel }) {
-        const { capacity, files, diagnose } = yield* Clangd(root, database);
+        const { files, diagnose } = yield* Clangd(root, parallel, database);
         const matches = yield* Effect.validate(Array.dedupe(words), (word) => {
             const path = relative(root, resolve(root, word));
             return Array.match(
@@ -21,7 +21,7 @@ const clangdExecutor = executor(
             );
         });
         const chosen = Array.match(matches, { onEmpty: () => files, onNonEmpty: (groups) => Array.dedupe(groups.flat()) });
-        const told = yield* Effect.forEach(chosen, diagnose, { concurrency: Number.min(parallel, capacity) });
+        const told = yield* Effect.forEach(chosen, diagnose, { concurrency: parallel });
         const reused = told.filter(Struct.get('reused')).length;
         yield* Console.log(`${chosen.length} files covered: ${chosen.length - reused} read, ${reused} unchanged`);
         yield* Array.match(

@@ -1,5 +1,5 @@
 #include <CoreFoundation/CoreFoundation.h>
-#import <Foundation/NSProcessInfo.h>
+#import <Foundation/Foundation.h>
 #include <IOKit/ps/IOPSKeys.h>
 #include <IOKit/ps/IOPowerSources.h>
 #include <benchmark/benchmark_api.h>
@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -113,11 +114,13 @@ auto reset_footprint() noexcept -> bool { return proc_reset_footprint_interval(g
 auto main(int argc, char** const argv) -> int {
     @autoreleasepool {
         auto* const process = NSProcessInfo.processInfo;
+        NSString* const folder = process.environment[@"METAL_PIPELINE_SCRIPTS"];
         return bench::run(std::views::counted(argv, argc),
             {.describe = [process] { bench::describe_host(process); },
                 .recorder = &bench_heap_recorder == nullptr ? std::nullopt : std::optional<const bench::Heap_recorder&>{bench_heap_recorder},
                 .thermal_state = [process] { return bench::thermal_state(process.thermalState); },
-                .thread_counters = bench::thread_counters},
+                .thread_counters = bench::thread_counters,
+                .capture_directory = folder == nil ? std::nullopt : std::optional{std::filesystem::path{folder.fileSystemRepresentation}}},
             [](std::string_view message) static { std::println(stderr, "{}", message); });
     }
 }

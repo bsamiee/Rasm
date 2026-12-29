@@ -90,7 +90,7 @@ TEST_CASE("Even Tri-X at a density of 1 has the rms granularity of 17 its data s
         const auto scanned = [&](std::uint32_t pixel) {
             auto photograph = photographed(imaging_film_stock_tri_x_400);
             photograph.whole = {.x = 36'000U / pixel, .y = 24'000U / pixel};
-            photograph.camera.grain = {1.0F, 1.0F, 1.0F};
+            photograph.camera.grain = {.x = 1.0F, .y = 1.0F, .z = 1.0F};
             return stage.picture(imaging_film_plan, photograph, imaging_film_role_negative, {{.role = imaging_film_role_light, .object = light}});
         };
         const auto coarse = scanned(8U);

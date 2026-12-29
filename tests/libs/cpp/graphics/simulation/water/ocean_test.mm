@@ -33,7 +33,7 @@ constexpr auto side = 32U;
 
 auto blown(float speed) -> simulation_ocean_sea {
     return {
-        .wind = {.velocity = {speed, 0.0F, 0.0F}},
+        .wind = {.velocity = {.x = speed}},
         .fetch = 2e5F,
         .depth = 80.0F,
         .peak_enhancement = 3.3F,

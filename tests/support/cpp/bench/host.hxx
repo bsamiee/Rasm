@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <span>
@@ -17,6 +18,7 @@ struct Host {
     std::optional<const Heap_recorder&> recorder{};
     std::function<std::string_view()> thermal_state{[] static { return std::string_view{}; }};
     std::function<std::function<Counters()>()> thread_counters{[] static { return [] static { return Counters{}; }; }};
+    std::optional<std::filesystem::path> capture_directory{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

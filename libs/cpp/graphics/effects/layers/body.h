@@ -64,6 +64,7 @@ typedef struct SUBJECT(light) effect_layer_body {
     shading_surface_properties material MEANING("What the body is made of and how rough its front is, its lengths in points");
     effect_layer_backing backing;
     effect_layer_light light;
+    uint32_t tile MEANING("Place of the shading_surface_tile behind all other rows, in bytes from the first row, counted from 1. 0 for an even material");
     effect_layer_outline outline;
     effect_layer_face front;
     effect_layer_face back MEANING("Figures of the back, raised away from the viewer");
@@ -76,7 +77,6 @@ typedef struct SUBJECT(light) effect_layer_body {
     uint32_t styles PARAMETER(parameter_unit_one, 0U, effect_layer_most_styles, "effect_layer_style rows after the regions, drawn in order from the bottom up");
     uint32_t lines MEANING("effect_layer_line rows after the styles, before the lamps. The knots of the styles follow the lamps");
     packed_float2 lean PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Slope the whole sheet leans by, right and down, as a card turned in the hand") USUAL(-0.5F, 0.5F);
-    uint32_t tile MEANING("Place of the shading_surface_tile behind all other rows, in bytes from the first row, counted from 1. 0 for an even material");
 } effect_layer_body;
 
 typedef struct effect_layer_styles {

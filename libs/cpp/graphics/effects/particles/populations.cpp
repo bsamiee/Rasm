@@ -157,7 +157,7 @@ auto outlined(const effect_population_layer_scene& scene) -> std::span<const std
 
 auto planned(const effect_population_layer_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr Population_controls controls{.elements = "layer.population.elements.spacing", .clusters = "layer.population.clusters.spacing", .members = "layer.population.clusters.gain"};
-    const Canvas canvas{scene.canvas, request, effect_population_layer_role_picture, effect_population_layer_role_scene, effect_population_layer_role_followed};
+    const Canvas<effect_population_layer_role_picture, effect_population_layer_role_scene, effect_population_layer_role_followed> canvas{.canvas = scene.canvas, .request = request};
     const auto& sprite = scene.layer.sprite;
     constexpr auto elements = offsetof(effect_population_layer, population.elements);
     constexpr auto clusters = offsetof(effect_population_layer, population.clusters);

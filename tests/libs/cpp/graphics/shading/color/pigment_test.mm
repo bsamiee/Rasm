@@ -8,41 +8,37 @@
 #include <cmath>
 #include <ranges>
 
+#include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
+#include "graphics/shading/probes.h"
 #include "testing/tolerance.hxx"
 
 namespace {
 
 using Catch::Matchers::WithinRel;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-struct Two_flux {
-    double absorption;
-    double scattering;
-    double ground;
-
-    auto reflected() const -> double {
-        const auto turned = [this] {
-            const auto a = 1.0 + absorption / scattering;
-            const auto b = std::sqrt(a * a - 1.0);
-            const auto c = b / std::tanh(b * scattering);
-            return (1.0 - ground * (a - c)) / (a - ground + c);
+auto two_flux(const std::array<float, 3>& film) -> std::array<double, 2> {
+    const auto absorption = double{film[0]};
+    const auto scattering = double{film[1]};
+    const auto ground = double{film[2]};
+    const auto pigmented = [&] {
+        const auto extinction_ratio = 1.0 + absorption / scattering;
+        const auto attenuation_ratio = std::sqrt(extinction_ratio * extinction_ratio - 1.0);
+        const auto depth = attenuation_ratio * scattering;
+        const auto scaled_coth = attenuation_ratio / std::tanh(depth);
+        return std::array{
+            (1.0 - ground * (extinction_ratio - scaled_coth)) / (extinction_ratio - ground + scaled_coth),
+            attenuation_ratio / (extinction_ratio * std::sinh(depth) + attenuation_ratio * std::cosh(depth))
         };
-        const auto clear = [this] { return ground * std::exp(-2.0 * absorption); };
-        const auto white = [this] { return (scattering * (1.0 - ground) + ground) / (scattering * (1.0 - ground) + 1.0); };
-        return scattering == 0.0 ? clear() : absorption == 0.0 ? white() : turned();
-    }
-
-    auto passed() const -> double {
-        const auto turned = [this] {
-            const auto a = 1.0 + absorption / scattering;
-            const auto b = std::sqrt(a * a - 1.0);
-            return b / (a * std::sinh(b * scattering) + b * std::cosh(b * scattering));
-        };
-        return scattering == 0.0 ? std::exp(-absorption) : absorption == 0.0 ? 1.0 / (1.0 + scattering) : turned();
-    }
-};
+    };
+    const auto white = [&] {
+        const auto loss = scattering * (1.0 - ground);
+        return std::array{(loss + ground) / (loss + 1.0), 1.0 / (1.0 + scattering)};
+    };
+    return scattering == 0.0 ? std::array{ground * std::exp(-2.0 * absorption), std::exp(-absorption)} : absorption == 0.0 ? white() : pigmented();
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -55,9 +51,9 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A film turns back and passes the tw
     std::ranges::for_each(std::views::zip(films, result), [](const auto& entry) static {
         const auto& [film, actual] = entry;
         CAPTURE(film);
-        const Two_flux want{.absorption = double{film[0]}, .scattering = double{film[1]}, .ground = double{film[2]}};
-        CHECK_THAT(double(actual[0]), WithinRel(want.reflected(), 1e-4));
-        CHECK_THAT(double(actual[1]), WithinRel(want.passed(), 1e-4));
+        const auto [reflectance, transmittance] = two_flux(film);
+        CHECK_THAT(double(actual[0]), WithinRel(reflectance, 1e-4));
+        CHECK_THAT(double(actual[1]), WithinRel(transmittance, 1e-4));
     });
 }
 

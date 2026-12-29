@@ -1,6 +1,6 @@
 #include "appearance.hxx"
 
-#include <Accelerate/Accelerate.h>
+#include <vecLib/vDSP.h>
 
 #include <algorithm>
 #include <array>
@@ -17,7 +17,6 @@
 #include <ranges>
 #include <span>
 #include <type_traits>
-#include <utility>
 #include <vector>
 
 namespace test::appearance {
@@ -191,17 +190,20 @@ auto repetition(const Plane& band) -> float {
     constexpr std::size_t near = 16U;
     const auto order = static_cast<vDSP_Length>(std::bit_width(band.side)) - 1U;
     const std::unique_ptr<std::remove_pointer_t<FFTSetup>, std::constant_wrapper<vDSP_destroy_fftsetup>> setup{vDSP_create_fftsetup(order, kFFTRadix2)};
-    std::vector<float> echoes(band.values);
-    std::vector<float> imaginary(echoes.size());
-    const DSPSplitComplex grid{.realp = echoes.data(), .imagp = imaginary.data()};
-    vDSP_fft2d_zip(setup.get(), &grid, 1, 0, order, order, kFFTDirection_Forward);
-    vDSP_zvmags(&grid, 1, echoes.data(), 1, echoes.size());
-    std::ranges::fill(imaginary, 0.0F);
-    vDSP_fft2d_zip(setup.get(), &grid, 1, 0, order, order, kFFTDirection_Inverse);
-    const auto wrapped = [&](std::size_t lag) { return std::min(lag, band.side - lag); };
-    const auto apart = [&](std::size_t at) { return wrapped(at % band.side) > near || wrapped(at / band.side) > near; };
-    const float loudest = std::ranges::fold_left(std::views::indices(echoes.size()), 0.0F, [&](float peak, std::size_t at) { return apart(at) ? std::max(peak, echoes[at]) : peak; });
-    return loudest / std::max(echoes.front(), std::numeric_limits<float>::min());
+    const auto correlate = [&](FFTSetup plan) {
+        std::vector<float> echoes(band.values);
+        std::vector<float> imaginary(echoes.size());
+        const DSPSplitComplex grid{.realp = echoes.data(), .imagp = imaginary.data()};
+        vDSP_fft2d_zip(plan, &grid, 1, 0, order, order, kFFTDirection_Forward);
+        vDSP_zvmags(&grid, 1, echoes.data(), 1, echoes.size());
+        std::ranges::fill(imaginary, 0.0F);
+        vDSP_fft2d_zip(plan, &grid, 1, 0, order, order, kFFTDirection_Inverse);
+        const auto wrapped = [&](std::size_t lag) { return std::min(lag, band.side - lag); };
+        const auto apart = [&](std::size_t at) { return wrapped(at % band.side) > near || wrapped(at / band.side) > near; };
+        const float loudest = std::ranges::fold_left(std::views::indices(echoes.size()), 0.0F, [&](float peak, std::size_t at) { return apart(at) ? std::max(peak, echoes[at]) : peak; });
+        return loudest / std::max(echoes.front(), std::numeric_limits<float>::min());
+    };
+    return setup ? correlate(setup.get()) : unmeasured;
 }
 
 auto quantiles(std::vector<float> values) -> std::array<float, levels> {

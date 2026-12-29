@@ -113,7 +113,7 @@ const buildExecutor = executor.batch(
                         const left = group.filter((each) => !reported.has(each) && !requires(each, (dependency) => groupMembers.has(dependency) && !passed.has(dependency)));
                         yield* Effect.forEach(left, (each) => Deferred.succeed(each.result, Option.some({ success: passed.has(each), terminalOutput: single ? [execution.stdout, unattributed].filter(String.isNonEmpty).join('\n') : '' })), { discard: true });
                         const shared = !single && left.length > 0 && String.isEmpty(unattributed) ? execution.stdout : unattributed;
-                        return yield* succeeded || (execution.status._tag === 'Exited' && passed.size < group.length) ? Effect.as(!single && String.isNonEmpty(shared) ? Console.error(shared) : Effect.void, passed) : execution.toError().withOutput({ stderr: unattributed });
+                        return yield* succeeded || (execution.status._tag === 'Exited' && passed.size < group.length) ? Effect.as((!single || left.length === 0) && String.isNonEmpty(shared) ? Console.error(shared) : Effect.void, passed) : execution.toError().withOutput({ stderr: unattributed });
                     }, Effect.scoped);
                     yield* Stream.unfold(members, (left) => {
                         const waiting = new Set(left);

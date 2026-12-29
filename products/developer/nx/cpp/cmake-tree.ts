@@ -109,7 +109,9 @@ const Registries = Schema.Struct({
 }).pipe(Schema.fromJsonString);
 const CompileCommands = Schema.Struct({ output: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String, dependencies: Dependencies }));
-const decodePools = Schema.String.pipe(Schema.decodeTo(Schema.Record(Schema.String, Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), SchemaTransformation.splitKeyValue({ separator: ';' })), Schema.decodeEffect);
+const Jobs = Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0));
+const decodeJobs = Schema.decodeUnknownOption(Jobs);
+const decodePools = Schema.String.pipe(Schema.decodeTo(Schema.Record(Schema.String, Jobs), SchemaTransformation.splitKeyValue({ separator: ';' })), Schema.decodeEffect);
 
 // --- [CONFIGURATION]
 
@@ -129,8 +131,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
     configure(preset: string, args: readonly string[] = []) {
         const { workspaceRoot, tree } = this;
         const cwd = join(workspaceRoot, tree);
-        const parallel = NxWorkspace.parallel();
-        const commandOptions = { cwd, env: { NINJA_STATUS: '[%f/%t] ', CMAKE_BUILD_PARALLEL_LEVEL: `${parallel}`, ...this.environment } };
+        const commandOptions = { cwd, env: { NINJA_STATUS: '[%f/%t] ', ...this.environment } };
         return Effect.gen({ self: this }, function* () {
             const presets = yield* this.presets;
             const fs = yield* FileSystem.FileSystem;
@@ -157,14 +158,14 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const parent = dirname(folder);
             const retired = (yield* fs.glob(posix.join('*', markers, '*'), { root: parent })).filter((marker) => !presets.configurePresets.has(basename(marker))).map((marker) => resolve(parent, marker.slice(0, marker.indexOf(owned))));
             yield* Effect.forEach(retired, (retiredTree) => Effect.andThen(NxRuntime.lock(join(retiredTree, owned, 'build.lock')), fs.remove(retiredTree, { recursive: true, force: true })), { discard: true });
-            return { cwd, commandOptions, presets, folder, parallel };
+            return { cwd, commandOptions, presets, folder };
         });
     }
 
     open(preset: string, build: readonly string[] = []) {
         const { workspaceRoot } = this;
         return Effect.gen({ self: this }, function* () {
-            const { cwd, commandOptions, presets, folder, parallel } = yield* this.configure(preset);
+            const { cwd, commandOptions, presets, folder } = yield* this.configure(preset);
             const { ninja, buildFile, projects, targets, fixes, ...configured } = yield* loadReply(workspaceRoot, cwd, folder, presets.configuration(build));
             const relativeToBuild = (output: string) => NxWorkspace.relativize(folder, resolve(folder, output));
             const analyzing = presets.tidy(preset).length > 0;
@@ -175,6 +176,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const query = (...asked: readonly string[]) => Effect.map(runProcess(['ninja', '-C', folder, '-f', join(folder, buildFile), ...asked], commandOptions), Struct.get('stdout'));
             const pending = (units: readonly string[]) => Effect.map(query('-n', ...units), (stdout) => stepsOf(stdout).map(Struct.get('name')));
             const buildTogether = Effect.fnUntraced(function* <M extends { readonly root: string; readonly units: readonly string[] }>(command: readonly [string, ...string[]], members: readonly M[], report: (member: M, exit: Exit.Exit<string, Error>) => Effect.Effect<unknown>) {
+                const parallel = NxWorkspace.parallel();
                 const total = tally(yield* pending(members.flatMap(Struct.get('units'))));
                 const waiting = yield* Effect.forEach(members, (member) => Effect.map(pending(member.units), (names) => ({ member, names })), { concurrency: parallel });
                 const progress = yield* Ref.make({ tail: '', done: Record.empty<string, number>(), waiting });
@@ -215,12 +217,17 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 );
                 const batched = new Set<string | undefined>(members.map(Struct.get('root')));
                 const settle = Effect.fnUntraced(function* (member: M) {
-                    const reached = new Set([...member.units, ...(yield* query('-t', 'inputs', ...member.units)).split('\n')]);
-                    const blocking = failures.filter(({ failed, root }) => root === member.root || failed.some((output) => reached.has(output)));
-                    const own = blocking.filter(({ root }) => root === member.root);
-                    return yield* Array.match(own.length === 0 ? blocking : own, {
+                    const own = failures.filter(({ root }) => root === member.root);
+                    const blocking =
+                        own.length > 0
+                            ? own
+                            : yield* Effect.map(query('-t', 'inputs', ...member.units), (inputs) => {
+                                  const reached = new Set([...member.units, ...inputs.split('\n')]);
+                                  return failures.filter(({ failed }) => failed.some((output) => reached.has(output)));
+                              });
+                    return yield* Array.match(blocking, {
                         onEmpty: () => Effect.flatMap(pending(member.units), (left) => (left.length === 0 ? Effect.succeed('') : buildExit)),
-                        onNonEmpty: (steps) => (own.length === 0 && blocking.some(({ root }) => batched.has(root)) ? Effect.interrupt : Effect.fail(Array.headNonEmpty(steps).error.withOutput({ stdout: steps.map(Struct.get('text')).join('') }))),
+                        onNonEmpty: (steps) => (steps.some(({ root }) => root !== member.root && batched.has(root)) ? Effect.interrupt : Effect.fail(Array.headNonEmpty(steps).error.withOutput({ stdout: steps.map(Struct.get('text')).join('') }))),
                     });
                 });
                 return yield* Effect.forEach(
@@ -364,6 +371,7 @@ const overlayPorts = Effect.fnUntraced(function* (directory: string) {
 
 const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, variables: Record.ReadonlyRecord<string, string | undefined>) {
     const sourceDir = join(workspaceRoot, tree);
+    const buildLevel = Option.getOrUndefined(decodeJobs(variables['CMAKE_BUILD_PARALLEL_LEVEL']));
     const hostSystemName = type().replace(/^Windows_NT$/v, 'Windows');
     const baseMacros = (fileDir: string): Record.ReadonlyRecord<string, string> => ({ sourceDir, sourceParentDir: dirname(sourceDir), sourceDirName: basename(sourceDir), fileDir, hostSystemName, pathListSep: delimiter, dollar: '$' });
     const expandMacros = (text: string, macros: Record.ReadonlyRecord<string, string>, environment: Record.ReadonlyRecord<string, string | null> = {}, expandedKeys: ReadonlySet<string> = new Set()): string => {
@@ -546,7 +554,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             const { cache, env, environment, install } = effective.get(name) ?? {};
             return hashObject([sourceDir, name, ...args, (['generator', 'architecture', 'toolset'] as const).map((key) => presetField('configure', name, key)), cache, environment, install, [...IDENTITY, ...INITIAL].map((key) => env?.(key)), files.map((file) => hashFile(join(workspaceRoot, file)))]);
         },
-        buildJobs: (name = '') => Array.fromNullishOr(presetField('build', name, 'jobs')).find((jobs) => jobs > 0),
+        buildJobs: (name = '') => buildLevel ?? Array.fromNullishOr(presetField('build', name, 'jobs')).find((jobs) => jobs > 0),
         testJobs: (name: string) => {
             const jobs = lineage('test', name).find(({ preset }) => preset.execution?.jobs !== undefined)?.preset.execution?.jobs ?? 1;
             return jobs === '' || jobs === 0 ? undefined : jobs;
@@ -564,6 +572,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
                 ]),
             ),
             ...Record.values(OVERLAYS),
+            'CMAKE_BUILD_PARALLEL_LEVEL',
             'CMAKE_TOOLCHAIN_FILE',
         ]),
     };

@@ -33,7 +33,7 @@ static_assert(sizeof(effect_caustics) == 80U && alignof(effect_caustics) == 16U 
 
 #ifndef __METAL_VERSION__
 
-#if defined(__cplusplus)
+#ifdef __cplusplus
 extern "C" {
 #endif
 
@@ -68,7 +68,7 @@ static_assert(sizeof(effect_light_net) == 44U && alignof(effect_light_net) == 4U
 [[gnu::nothrow]] MEANING("Draws the net of light that waves throw on the ground under them, over a picture of that ground") size_t effect_light_net_plan(
     const effect_light_net_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-#if defined(__cplusplus)
+#ifdef __cplusplus
 }
 #endif
 

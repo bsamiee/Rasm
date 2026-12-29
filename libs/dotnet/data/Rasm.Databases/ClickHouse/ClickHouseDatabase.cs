@@ -14,11 +14,11 @@ namespace Rasm.Databases.ClickHouse;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-file sealed class CommandOptionsInterceptor(Option<string> queryId, Option<int> mutationsSync) : CommandInterceptor {
+file sealed class CommandOptionsInterceptor(Option<string> queryId, Option<ClickHouseMutationMode> mode) : CommandInterceptor {
     public override DbCommand CommandInitialized(CommandEventData eventData, DbCommand command) {
         _ = Optional(command as ClickHouseCommand).Iter(ch => {
             _ = queryId.Iter(id => ch.QueryId = id);
-            _ = mutationsSync.Iter(sync => ch.CustomSettings["mutations_sync"] = sync);
+            _ = mode.Iter(sync => ch.CustomSettings["mutations_sync"] = (int)sync);
         });
 
         return command;
@@ -57,20 +57,14 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
 
     internal bool Writable { get; }
 
-    internal IO<DataConnection> Rows => IO.lift(() => new DataConnection(_rows));
+    internal IO<DataConnection> Rows(Option<string> queryId = default, Option<ClickHouseMutationMode> mode = default)
+        => IO.lift(() => new DataConnection(queryId.IsNone && mode.IsNone
+            ? _rows
+            : _rows.UseInterceptor(new CommandOptionsInterceptor(queryId, mode))));
 
     internal IO<DataConnection> Reconciliation
         => IO.lift(() => new DataConnection(_rows.UseConnectionFactory(ClickHouseTypes.Provider,
             _ => new ClickHouseConnection(new ClickHouseClientSettings(Source.Settings) { UseSession = true, SessionId = null }))));
-
-    internal IO<DataConnection> RowsWith(Option<string> queryId = default, Option<int> mutationsSync = default)
-        => queryId.IsNone && mutationsSync.IsNone
-            ? Rows
-            : IO.lift(() => {
-                DataConnection connection = new(_rows);
-                connection.AddInterceptor(new CommandOptionsInterceptor(queryId, mutationsSync));
-                return connection;
-            });
 
     internal Fin<Func<IEnumerable<TRow>, IO<long>>> CopyRows<TRow>() where TRow : class
         => Insertion<TRow>().Map<Func<IEnumerable<TRow>, IO<long>>>(insert => rows =>
@@ -120,16 +114,11 @@ internal sealed class ClickHouseBatch(DataConnection connection) {
 
     internal DataConnection Rows { get; } = connection;
 
-    internal IO<IO<long>> Insert<TRow>(Seq<TRow> rows, Func<IEnumerable<TRow>, IO<long>> copy) where TRow : class {
-        InsertGroup NewGroup() => new(typeof(TRow), Seq<IEnumerable<object>>(rows.AsEnumerable()), items => copy(items.Cast<TRow>()));
-
-        return _pending.SwapIO(held => held.Head.Match(
-                Some: first => first.Row == typeof(TRow)
-                    ? (first with { Inputs = first.Inputs.Add(rows.AsEnumerable()) }).Cons(held.Tail)
-                    : NewGroup().Cons(held),
-                None: () => Seq(NewGroup())))
+    internal IO<IO<long>> Insert<TRow>(Seq<TRow> rows, Func<IEnumerable<TRow>, IO<long>> copy) where TRow : class
+        => _pending.SwapIO(held => held.Head.Filter(static first => first.Row == typeof(TRow)).Match(
+                Some: first => (first with { Inputs = first.Inputs.Add(rows.AsEnumerable()) }).Cons(held.Tail),
+                None: () => new InsertGroup(typeof(TRow), [rows.AsEnumerable()], items => copy(items.Cast<TRow>())).Cons(held)))
             .Map(_ => IO.pure((long)rows.Count));
-    }
 
     internal IO<Seq<object>> Flush()
         => _pending.ValueIO.Bind(pending => pending.Rev().FoldM(Seq<object>(), (sent, group) =>

@@ -36,12 +36,12 @@ auto rectangle(std::array<double, 2> low, std::array<double, 2> high) -> std::ve
 auto outline(std::span<const simd_double2> corners) -> std::vector<Edge> {
     return std::views::indices(corners.size()) | std::views::transform([&](std::size_t at) {
         const auto next = corners[(at + 1UZ) % corners.size()];
-        return Edge{corners[at], 0.5 * (corners[at] + next), next};
+        return Edge{.start = corners[at], .control = 0.5 * (corners[at] + next), .end = next};
     }) | std::ranges::to<std::vector>();
 }
 
 auto tree_of(std::span<const std::vector<Edge>> outlines, double seam) -> std::vector<std::byte> {
-    const auto packed = [](simd_double2 at) { return packed_float3{static_cast<float>(at.x), static_cast<float>(at.y), 0}; };
+    const auto packed = [](simd_double2 at) static { return packed_float3{.x = static_cast<float>(at.x), .y = static_cast<float>(at.y), .z = 0}; };
     const auto leaves = std::views::indices(static_cast<std::uint32_t>(outlines.size()))
                         | std::views::transform([&](std::uint32_t shape) {
                               return outlines[shape] | std::views::transform([&, shape](const Edge& edge) {
@@ -77,7 +77,7 @@ auto tree_of(std::span<const std::vector<Edge>> outlines, double seam) -> std::v
 
 TEST_CASE_METHOD(graphics::shading::Probes, "A point beside the border two units share lies inside its own", "[gpu][shading][paths]") {
     const std::vector outlines{outline(rectangle({0, 0}, {1, 1})), outline(rectangle({1, 0}, {2, 1}))};
-    const std::vector points{packed_float3{0.9F, 0.5F, 0}, packed_float3{1.1F, 0.5F, 0}};
+    const std::vector points{packed_float3{.x = 0.9F, .y = 0.5F, .z = 0}, packed_float3{.x = 1.1F, .y = 0.5F, .z = 0}};
     const auto found = probe<field_nearest>("nearest_probe", points.size(), tree_of(outlines, 1e-6), points);
     std::ranges::for_each(std::views::zip(std::views::indices(2U), found), [](const auto& pair) static {
         const auto& [unit, answer] = pair;
@@ -97,8 +97,16 @@ TEST_CASE_METHOD(graphics::shading::Probes, "A point outside a shape stays outsi
     constexpr double seam = 0x1p-7;
     constexpr double thin = 0.5 * seam;
     const auto sliver = outline(rectangle({0, 0}, {10, thin}));
-    const std::vector<Edge> cusp{{{-1, -1}, {-0.5, 0}, {0, 0}}, {{0, 0}, {-0.5, 0}, {-1, 1}}, {{-1, 1}, {-1, 0}, {-1, -1}}};
-    const std::vector<Edge> notch{{{0, 0}, {-0.5, 0}, {-1, -1}}, {{-1, -1}, {0, -1}, {1, -1}}, {{1, -1}, {1, 0}, {1, 1}}, {{1, 1}, {0, 1}, {-1, 1}}, {{-1, 1}, {-0.5, 0}, {0, 0}}};
+    const std::vector<Edge> cusp{
+        {.start = {-1, -1}, .control = {-0.5, 0}, .end = {0, 0}}, {.start = {0, 0}, .control = {-0.5, 0}, .end = {-1, 1}}, {.start = {-1, 1}, .control = {-1, 0}, .end = {-1, -1}}
+    };
+    const std::vector<Edge> notch{
+        {.start = {0, 0}, .control = {-0.5, 0}, .end = {-1, -1}},
+        {.start = {-1, -1}, .control = {0, -1}, .end = {1, -1}},
+        {.start = {1, -1}, .control = {1, 0}, .end = {1, 1}},
+        {.start = {1, 1}, .control = {0, 1}, .end = {-1, 1}},
+        {.start = {-1, 1}, .control = {-0.5, 0}, .end = {0, 0}}
+    };
     const auto [shape, point, distance] = GENERATE_COPY(values<Row>({
         {sliver, {3.3F, 1, 0}, 1 - thin},
         {sliver, {3.3F, -1, 0}, 1},

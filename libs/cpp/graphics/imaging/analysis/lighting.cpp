@@ -7,7 +7,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <expected>
 #include <functional>
 #include <iterator>
@@ -22,6 +21,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/filters/downsampling.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
@@ -685,36 +685,36 @@ extern "C" auto imaging_rig_follow(const shading_light_rig* rig,
     std::size_t accent_count,
     std::uint32_t most,
     shading_light_rig_lamp* lamps,
-    shading_light_rig_card* cards) noexcept -> shading_light_rig try {
-    const auto own = lamps_of(*rig, *daylight);
-    const bool turned = light->steepest > 0.0F;
-    const auto standing = turned ? followed_by(*rig, own, *light, data::outcomes::borrowed(accents, accent_count)) : std::vector<shading_light_rig_lamp>{};
-    const auto count = std::min(standing.size(), std::size_t{most});
-    std::ranges::copy_n(standing.begin(), static_cast<std::ptrdiff_t>(count), data::outcomes::borrowed(lamps, count).begin());
-    const auto key = data::outcomes::borrowed(std::ranges::find(own, shading_light_rig_role_key, &shading_light_rig_lamp::role), own.end());
-    const auto side = rig->mirrored != 0U ? -1.0F : 1.0F;
-    const auto turn = turned ? std::atan2(light->direction.x, light->direction.z) - key.transform([](const shading_light_rig_lamp& lamp) static { return lamp.azimuth; }).value_or(0.0F) : 0.0F;
-    std::ranges::transform(data::outcomes::borrowed(rig->cards.first, rig->cards.count), data::outcomes::borrowed(cards, rig->cards.count).begin(), [=](shading_light_rig_card card) {
-        card.azimuth = side * card.azimuth + turn;
-        return card;
-    });
-    const auto even = [&] { return shading_light_sky{.level = 1.0F, .horizon = 1.0F, .ground = 1.0F, .gel = gel_through(*rig, light->key)}; };
-    const auto around = [&] {
-        const auto level = over(shading_luminance(light->ambient), shading_luminance(light->key));
-        return shading_light_sky{.level = level, .horizon = rig->sky.horizon, .ground = rig->sky.ground, .gel = gel_through(*rig, light->ambient)};
-    };
-    auto followed = *rig;
-    followed.illuminance = shading_light_rig_exposed(rig, daylight).illuminance;
-    followed.mirrored = 0U;
-    followed.sky = !turned ? even() : rig->sky.level > 0.0F ? around() : rig->sky;
-    followed.sky.sun = 0.0F;
-    followed.lamps = {.first = lamps, .count = static_cast<std::uint32_t>(count)};
-    followed.cards = {.first = cards, .count = rig->cards.count};
-    followed.gradient = {};
-    followed.rim.amount = 0.0F;
-    return followed;
-} catch (const std::exception&) {
-    return *rig;
+    shading_light_rig_card* cards) noexcept -> shading_light_rig {
+    return scheduling::contain([&] -> std::expected<shading_light_rig, scheduling::Failure> {
+        const auto own = lamps_of(*rig, *daylight);
+        const bool turned = light->steepest > 0.0F;
+        const auto standing = turned ? followed_by(*rig, own, *light, data::outcomes::borrowed(accents, accent_count)) : std::vector<shading_light_rig_lamp>{};
+        const auto count = std::min(standing.size(), std::size_t{most});
+        std::ranges::copy_n(standing.begin(), static_cast<std::ptrdiff_t>(count), data::outcomes::borrowed(lamps, count).begin());
+        const auto key = data::outcomes::borrowed(std::ranges::find(own, shading_light_rig_role_key, &shading_light_rig_lamp::role), own.end());
+        const auto side = rig->mirrored != 0U ? -1.0F : 1.0F;
+        const auto turn = turned ? std::atan2(light->direction.x, light->direction.z) - key.transform([](const shading_light_rig_lamp& lamp) static { return lamp.azimuth; }).value_or(0.0F) : 0.0F;
+        std::ranges::transform(data::outcomes::borrowed(rig->cards.first, rig->cards.count), data::outcomes::borrowed(cards, rig->cards.count).begin(), [=](shading_light_rig_card card) {
+            card.azimuth = side * card.azimuth + turn;
+            return card;
+        });
+        const auto even = [&] { return shading_light_sky{.level = 1.0F, .horizon = 1.0F, .ground = 1.0F, .gel = gel_through(*rig, light->key)}; };
+        const auto around = [&] {
+            const auto level = over(shading_luminance(light->ambient), shading_luminance(light->key));
+            return shading_light_sky{.level = level, .horizon = rig->sky.horizon, .ground = rig->sky.ground, .gel = gel_through(*rig, light->ambient)};
+        };
+        auto followed = *rig;
+        followed.illuminance = shading_light_rig_exposed(rig, daylight).illuminance;
+        followed.mirrored = 0U;
+        followed.sky = !turned ? even() : rig->sky.level > 0.0F ? around() : rig->sky;
+        followed.sky.sun = 0.0F;
+        followed.lamps = {.first = lamps, .count = static_cast<std::uint32_t>(count)};
+        followed.cards = {.first = cards, .count = rig->cards.count};
+        followed.gradient = {};
+        followed.rim.amount = 0.0F;
+        return followed;
+    }).value_or(*rig);
 }
 
 }

@@ -94,13 +94,12 @@ auto over(const std::array<Eigen::Vector3f, 2>& ends, const Eigen::Matrix3f& cor
 
 auto crossing(const Eigen::Matrix3f& own, const Eigen::Matrix3f& other, const Eigen::Vector3f& face) -> std::optional<std::array<Eigen::Vector3f, 2>> {
     const Eigen::Vector3f heights = (face.transpose() * (own.colwise() - other.col(0))).transpose();
-    const auto cut = [&](int corner) -> std::optional<Eigen::Vector3f> {
+    auto edges = std::views::indices(3) | std::views::filter([&](int corner) { return (heights[corner] < 0.0F) != (heights[(corner + 1) % 3] < 0.0F); });
+    const auto cut = [&](int corner) -> Eigen::Vector3f {
         const int next = (corner + 1) % 3;
-        const bool parted = (heights[corner] < 0.0F) != (heights[next] < 0.0F);
-        return parted ? std::optional<Eigen::Vector3f>{own.col(corner) + (heights[corner] / (heights[corner] - heights[next])) * (own.col(next) - own.col(corner))} : std::nullopt;
+        return own.col(corner) + (heights[corner] / (heights[corner] - heights[next])) * (own.col(next) - own.col(corner));
     };
-    const auto ends = std::array{cut(0), cut(1), cut(2)} | std::views::join | std::ranges::to<std::vector>();
-    return ends.size() == 2UZ ? std::optional{std::array<Eigen::Vector3f, 2>{ends[0], ends[1]}} : std::nullopt;
+    return edges.empty() ? std::nullopt : std::optional{std::array{cut(edges.front()), cut(edges.back())}};
 }
 
 auto meetings(const Scene& scene, std::uint32_t receiver, std::uint32_t triangle, float gap) -> std::vector<Piece> {
@@ -142,10 +141,10 @@ auto contacts(const Scene& scene, const mesh_edge_search& search, const Progress
         const auto triangle = static_cast<std::uint32_t>(index);
         const float rounding = 8.0F * std::numeric_limits<float>::epsilon() * (1.0F + body.corners(triangle).cwiseAbs().maxCoeff());
         auto pieces = meetings(scene, search.body, triangle, std::max(search.gap, rounding));
-        parts.local().append_range(pieces.empty() ? std::nullopt : std::optional{Meetings{.triangle = index, .pieces = std::move(pieces)}});
+        parts.local().append_range((pieces.empty() ? std::nullopt : std::optional{Meetings{.triangle = index, .pieces = std::move(pieces)}}) | std::views::as_rvalue);
     };
     return each(body.shape->triangles.size(), sites_per_task, progress, meet).transform([&] {
-        auto ordered = parts | std::views::join | std::ranges::to<std::vector>();
+        auto ordered = parts | std::views::join | std::views::as_rvalue | std::ranges::to<std::vector>();
         std::ranges::sort(ordered, {}, &Meetings::triangle);
         return ordered | std::views::transform(&Meetings::pieces) | std::views::join | std::ranges::to<std::vector>();
     });

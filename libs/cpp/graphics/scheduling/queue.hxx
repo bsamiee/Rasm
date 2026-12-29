@@ -223,15 +223,18 @@ struct Bound {
 class Stream {
 public:
     struct Pair {
-        scheduling_resource content;
         id<MTLResource> held;
+        std::uint64_t bytes;
+        std::uint64_t identity;
+        std::uint32_t number;
+        std::uint32_t role;
         id<MTLResource> _Nullable spare{};
     };
 
     auto pairs() const [[clang::lifetimebound]] -> std::span<const Pair> { return pairs_; }
 
     auto resource(std::uint32_t role) const -> id<MTLResource> _Nullable {
-        const auto found = std::ranges::find(pairs_, role, [](const Pair& pair) static { return pair.content.role; });
+        const auto found = std::ranges::find(pairs_, role, &Pair::role);
         return found != pairs_.end() ? found->held : nil;
     }
 

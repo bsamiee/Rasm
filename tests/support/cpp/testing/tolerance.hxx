@@ -18,7 +18,8 @@ struct Tolerance {
         const auto reference = static_cast<double>(expected);
         const auto margin = Catch::Matchers::WithinAbs(reference, absolute);
         const auto ratio = Catch::Matchers::WithinRel(reference, relative);
-        return std::isfinite(actual) && std::isfinite(expected) && (margin || ratio).match(static_cast<double>(actual));
+        const auto value = static_cast<double>(actual);
+        return std::isfinite(actual) && std::isfinite(expected) && (margin.match(value) || ratio.match(value));
     }
 };
 

@@ -62,7 +62,7 @@ TEST_CASE("A cell holds the sum of its numbers, and a row without a number or a 
         .lattice = lattice,
         .statistic = chart_statistic_sum
     };
-    const auto bins = stage.items<chart_bin>(chart_bins_plan, binning, chart_bins_role_bins, lattice.columns * lattice.rows, {}, {numbers});
+    const auto bins = stage.items<chart_bin>(chart_bins_plan, binning, chart_bins_role_bins, std::size_t{lattice.columns} * lattice.rows, {}, {numbers});
     const auto filled = bins | std::views::filter([](const chart_bin& bin) static { return bin.count > 0U; }) | std::ranges::to<std::vector>();
     REQUIRE(filled.size() == 1U);
     CHECK(filled.front().count == 3U);

@@ -53,7 +53,7 @@ auto drawable(const effect_star_field& field, std::uint32_t width, std::uint32_t
 
 auto planned(const effect_star_field_scene& scene, const scheduling_request& request) -> std::expected<scheduling::Plan, scheduling_refusal> {
     constexpr Population_controls controls{.elements = "field.stars.spacing", .clusters = "field.clusters.spacing", .members = "field.clusters.gain"};
-    const Canvas canvas{scene.canvas, request, effect_star_field_role_picture, effect_star_field_role_scene, effect_star_field_role_followed};
+    const Canvas<effect_star_field_role_picture, effect_star_field_role_scene, effect_star_field_role_followed> canvas{.canvas = scene.canvas, .request = request};
     constexpr auto stars = offsetof(effect_star_field, stars);
     constexpr auto clusters = offsetof(effect_star_field, clusters);
     constexpr auto spread = offsetof(effect_star_field, spread);

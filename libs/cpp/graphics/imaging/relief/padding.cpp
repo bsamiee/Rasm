@@ -71,8 +71,16 @@ auto accepted(const imaging_padding& asked, const scheduling_request& request) -
 auto padded(const imaging_padding& asked, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_padding_role_padded};
     const auto whole = laid_out(asked, request);
-    constexpr std::array nearest{"chart_padding", "chart_padding_integer", "chart_padding_counts"};
-    constexpr std::array continued{"imaging_chart_continuation", "imaging_chart_continuation_integer", "imaging_chart_continuation_counts"};
+    const auto [nearest, continued] = [&] {
+        switch (asked.numbers) {
+        case imaging_padding_numbers_real:
+            return std::pair{"chart_padding", "imaging_chart_continuation"};
+        case imaging_padding_numbers_signed:
+            return std::pair{"chart_padding_integer", "imaging_chart_continuation_integer"};
+        case imaging_padding_numbers_unsigned:
+            return std::pair{"chart_padding_counts", "imaging_chart_continuation_counts"};
+        }
+    }();
     const auto each_plane = [](auto held) static { return std::views::indices(std::uint32_t{imaging_relief_planes}) | std::views::transform(held) | std::ranges::to<std::vector>(); };
     const auto wanted = [&](std::uint32_t index) { return plan.wants(imaging_padding_role_padded + index); };
     const auto covered = texels_above(asked.channel, asked.threshold);
@@ -94,7 +102,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
         arguments.append_range(bound(2U * imaging_relief_planes + 1U, there.planes, scheduling_access_read));
         plan.add({.function = function, .grid = {grid[0], grid[1], grid[2]}, .cut = scheduling_axis_flags_all}, std::move(arguments), {.records = {Record{settings}}});
     };
-    pass(nearest[asked.numbers], {request.width, request.height, 1U}, scheduling_access_written, {}, asked, Resource::none);
+    pass(nearest, {request.width, request.height, 1U}, scheduling_access_written, {}, asked, Resource::none);
     const auto links = asked.continuations > 0U ? std::optional{buffer(asked.continuations * sizeof(imaging_continuation))} : std::nullopt;
     std::ranges::for_each(links, [&](const scheduling_resource& content) {
         const bool leaves = plan.holds(imaging_padding_role_far_mask);
@@ -102,7 +110,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
         auto carried = asked;
         carried.beyond = leaves ? asked.beyond : packed_float2{static_cast<float>(asked.corner.x), static_cast<float>(asked.corner.y)};
         const auto rows = plan.required(imaging_padding_role_continuations, content);
-        pass(continued[asked.numbers], {asked.continuations, 1U, 1U}, scheduling_access_updated, there, carried, rows);
+        pass(continued, {asked.continuations, 1U, 1U}, scheduling_access_updated, there, carried, rows);
     });
     return plan;
 }

@@ -869,7 +869,7 @@ const Plugin = Object.assign(
             const graph = memory();
             const host = {
                 cores: graph.cores,
-                parallel: NxWorkspace.parallel(() => graph.cores),
+                parallel: NxWorkspace.parallel(),
                 cacheRoot: NxWorkspace.cacheRoot(workspaceRoot, context.nxJsonConfiguration),
                 read: new Set<'cores' | 'parallel'>(),
                 commands: () => graph.commands.getOrInsertComputed(workspaceRoot, (root) => getPackageManagerCommand(detectPackageManager(root), root)),

@@ -188,11 +188,13 @@ auto picked(test::metal::Picture_run& picture, id<MTLTexture> /*target*/, const 
     @autoreleasepool {
         const Extent extent = extent_of(state);
         const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-        const id<MTLTexture> target = picture_of(device, extent);
+        const id<MTLTexture> target = device != nil ? picture_of(device, extent) : nil;
         const auto artwork = stated.made(extent, static_cast<std::uint32_t>(state.range(2)));
         std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_destroy>> session{};
-        const auto measured = call<graphics_session_open>([device newMTL4CommandQueue], nullptr, std::out_ptr(session))
-                                  .and_then([&] { return test::metal::block_of(artwork.stated()); })
+        const id<MTL4CommandQueue> queue = [device newMTL4CommandQueue];
+        const auto opened = queue != nil && target != nil ? call<graphics_session_open>(queue, nullptr, std::out_ptr(session))
+                                                          : std::expected<void, std::string>{std::unexpect, "Cannot create a Metal 4 queue or drawing target"};
+        const auto measured = opened.and_then([&] { return test::metal::block_of(artwork.stated()); })
                                   .and_then([&](const std::vector<std::byte>& block) {
                                       test::metal::Picture_run picture{*session, device, block, {stated.seen(extent)}, extent.width, extent.height};
                                       return again(picture, target, artwork).and_then([&] {

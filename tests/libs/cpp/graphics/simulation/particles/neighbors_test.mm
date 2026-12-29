@@ -45,7 +45,7 @@ TEST_CASE("every point stands in the span of its own cell, in the order of the p
     std::ranges::sort(expected);
     @autoreleasepool {
         const Operation_stage stage{1U, 1U, SIMULATION_SHADERS};
-        const std::initializer_list<test::metal::Supplied> supplied{{simulation_neighbors_role_points, stage.buffer(points)}};
+        const std::initializer_list<test::metal::Supplied> supplied{{.role = simulation_neighbors_role_points, .object = stage.buffer(points)}};
         const auto order = stage.items<std::array<std::uint32_t, 2>>(simulation_neighbors_plan, neighbors, simulation_neighbors_role_order, count, supplied);
         const auto starts = stage.items<std::uint32_t>(simulation_neighbors_plan, neighbors, simulation_neighbors_role_starts, cells + 1UZ, supplied);
         const auto first = [&](std::uint32_t cell) { return static_cast<std::uint32_t>(std::ranges::count_if(expected, [cell](const auto& pair) { return pair[0] < cell; })); };

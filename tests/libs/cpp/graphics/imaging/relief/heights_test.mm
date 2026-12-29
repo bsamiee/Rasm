@@ -46,9 +46,11 @@ TEST_CASE("A normal map gives back the heights it was made from, on a tile of an
     const auto found = stage.picture(imaging_relief_plan, relief, imaging_relief_role_heights, {{.role = imaging_relief_role_normals, .object = normals}});
     const auto mean = std::ranges::fold_left(found | std::views::transform([](const auto& texel) static { return double{texel[0]}; }), 0.0, std::plus{}) / (width * height);
     std::ranges::for_each(std::views::indices(width * height), [&](std::uint32_t at) {
-        const double u = turn * (at % width) / width;
-        const double v = turn * (at / width) / height;
-        CAPTURE(at % width, at / width);
+        const auto x = at % width;
+        const auto y = at / width;
+        const double u = turn * x / width;
+        const double v = turn * y / height;
+        CAPTURE(x, y);
         CHECK(std::abs(double{found[at][0]} - mean - amplitude * (std::sin(u + v) + 0.5 * std::cos(2.0 * u - v) + 0.25 * std::sin(3.0 * v))) < 0.02 * amplitude);
     });
 }

@@ -136,9 +136,9 @@ inline auto crossing_of(const ON_Line& line, const ON_Plane& plane) -> std::opti
 
 // --- [OVERLAPS]
 
-template <std::predicate<std::size_t> Goes_on>
-auto visit_overlaps(const ON_RTree& tree, const ON_BoundingBox& box, Goes_on goes_on) -> void {
-    tree.Search2d(box.m_min, box.m_max, [](void* context, ON__INT_PTR id) { return std::invoke(*static_cast<Goes_on*>(context), static_cast<std::size_t>(id)); }, &goes_on);
+template <std::predicate<std::size_t> Visitor>
+auto visit_overlaps(const ON_RTree& tree, const ON_BoundingBox& box, Visitor visit) -> void {
+    tree.Search2d(box.m_min, box.m_max, [](void* context, ON__INT_PTR id) { return std::invoke(*static_cast<Visitor*>(context), static_cast<std::size_t>(id)); }, &visit);
 }
 
 auto any_overlap(const ON_RTree& tree, const ON_BoundingBox& box, std::predicate<std::size_t> auto holds) -> bool {

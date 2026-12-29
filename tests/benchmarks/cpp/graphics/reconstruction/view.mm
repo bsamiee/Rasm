@@ -93,6 +93,13 @@ auto view_of(id<MTLDevice> device, Extent extent) -> std::expected<View, std::st
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto submit(id<MTLCommandBuffer> commands) -> std::expected<double, std::string> {
+    [commands commit];
+    [commands waitUntilCompleted];
+    return commands.status == MTLCommandBufferStatusCompleted ? std::expected<double, std::string>{commands.GPUEndTime - commands.GPUStartTime}
+                                                              : std::unexpected{std::string{graphics::scheduling::text(commands.error.localizedDescription)}};
+}
+
 auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, std::string> {
     @autoreleasepool {
         const reconstruction_guides guides{.diffuse_albedo = view.albedo, .specular_albedo = view.albedo, .normal = view.normal, .roughness = view.roughness};
@@ -115,34 +122,33 @@ auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, s
             return commands != nil ? call<reconstruction_scaler_encode>(view.scaler.get(), &stated, static_cast<id<NSObject>>(commands), static_cast<void**>(nullptr))
                                    : std::expected<void, std::string>{std::unexpect, "Cannot create a reconstruction command buffer"};
         };
-        return encode(frame).and_then([&] { return interpolates ? encode(between) : std::expected<void, std::string>{}; }).and_then([&] -> std::expected<double, std::string> {
-            [commands commit];
-            [commands waitUntilCompleted];
-            return commands.status == MTLCommandBufferStatusCompleted ? std::expected<double, std::string>{commands.GPUEndTime - commands.GPUStartTime}
-                                                                      : std::unexpected{std::string{graphics::scheduling::text(commands.error.localizedDescription)}};
-        });
+        return encode(frame).and_then([&] { return interpolates ? encode(between) : std::expected<void, std::string>{}; }).and_then([&] { return submit(commands); });
     }
 }
 
-auto light_of(const View& view, id<MTLTexture> picture) -> double {
+auto light_of(const View& view, id<MTLTexture> picture) -> std::expected<double, std::string> {
     const auto row = picture.width * sizeof(Texel);
     const id<MTLBuffer> bytes = [picture.device newBufferWithLength:row * picture.height options:MTLResourceStorageModeShared];
     const id<MTLCommandBuffer> commands = [view.queue commandBuffer];
     const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
-    [encoder copyFromTexture:picture
-                     sourceSlice:0U
-                     sourceLevel:0U
-                    sourceOrigin:MTLOriginMake(0U, 0U, 0U)
-                      sourceSize:MTLSizeMake(picture.width, picture.height, 1U)
-                        toBuffer:bytes
-               destinationOffset:0U
-          destinationBytesPerRow:row
-        destinationBytesPerImage:row * picture.height];
-    [encoder endEncoding];
-    [commands commit];
-    [commands waitUntilCompleted];
-    const auto texels = test::metal::buffer_span<const Texel>(bytes);
-    return std::ranges::fold_left(texels | std::views::transform([](const Texel& texel) static { return static_cast<double>(texel.lanes[0]); }), 0.0, std::plus{}) / static_cast<double>(texels.size());
+    const auto read = [&](id<MTLBuffer> target) -> std::expected<double, std::string> {
+        [encoder copyFromTexture:picture
+                         sourceSlice:0U
+                         sourceLevel:0U
+                        sourceOrigin:MTLOriginMake(0U, 0U, 0U)
+                          sourceSize:MTLSizeMake(picture.width, picture.height, 1U)
+                            toBuffer:target
+                   destinationOffset:0U
+              destinationBytesPerRow:row
+            destinationBytesPerImage:row * picture.height];
+        [encoder endEncoding];
+        return submit(commands).transform([&](double) {
+            const auto texels = test::metal::buffer_span<const Texel>(target);
+            return std::ranges::fold_left(texels | std::views::transform([](const Texel& texel) static { return static_cast<double>(texel.lanes[0]); }), 0.0, std::plus{})
+                   / static_cast<double>(texels.size());
+        });
+    };
+    return bytes != nil && encoder != nil ? read(bytes) : std::expected<double, std::string>{std::unexpect, "Cannot create a readback buffer or encoder"};
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -151,9 +157,10 @@ auto reconstruct(benchmark::State& state, bool interpolates) -> void {
     const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     auto prepared = device != nil ? view_of(device, extent_of(state)) : std::expected<View, std::string>{std::unexpect, "Cannot find a Metal device"};
     const auto measured = prepared.and_then([&](View& view) {
-        return measure_gpu(state, [&] { return draw(view, interpolates, false); }).and_then([&] { return draw(view, interpolates, true); }).transform([&](double) {
-            return std::abs(light_of(view, interpolates ? view.between : view.enlarged) - double{level}) < 0.1 * double{level};
-        });
+        return measure_gpu(state, [&] { return draw(view, interpolates, false); })
+            .and_then([&] { return draw(view, interpolates, true); })
+            .and_then([&](double) { return light_of(view, interpolates ? view.between : view.enlarged); })
+            .transform([](double light) static { return std::abs(light - double{level}) < 0.1 * double{level}; });
     });
     verify(state, measured.value_or(false), measured.error_or("The view lost the light it was drawn with"));
 }

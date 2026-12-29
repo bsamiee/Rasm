@@ -49,7 +49,7 @@ struct Bench {
     test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
     test::material::Library library = checked(test::material::Library::open());
 
-    auto lighting(material_light_sources rig) const {
+    auto lighting(material_light_sources rig = {.backdrop = {.sky = {.x = 1, .y = 1, .z = 1}, .ground = 1, .horizon_width = 0.1F, .softbox_width = 0.1F}}) const {
         rig.gain = {.x = 1, .y = 1, .z = 1};
         rig.size = 1;
         rig.side = 128;
@@ -106,8 +106,6 @@ auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_
     return shot;
 }
 
-auto surface_of(const material_texel& texel) -> material_surface { return {.texel = texel}; }
-
 auto shape_of(material_form form, const material_surface& surface [[clang::lifetimebound]], float side) -> material_shape {
     return {.surfaces = &surface, .surface_count = 1, .form = form, .cells = 128, .size = {side, side}, .thickness = 0.1F * side, .rounding = 0.2F};
 }
@@ -124,8 +122,7 @@ auto mean_where(std::span<const std::array<float, 4>> pixels, auto chosen) -> fl
 
 TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is made of", "[gpu][materials][lighting]") {
     const Bench bench;
-    const auto room = bench.lighting(
-        {.backdrop = {.sky = {.x = 1, .y = 1, .z = 1}, .ground = 1, .horizon = {}, .horizon_height = 0, .softbox = {}, .softbox_side = 0, .horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto room = bench.lighting();
     const std::array substances{
         Substance{.name = "diffuse", .texel = neutral()},
         Substance{.name = "rough diffuse", .texel = changed([](auto& surface) { surface.diffuse_roughness = 1; })},
@@ -155,7 +152,7 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
     std::ranges::for_each(std::array{material_form_sphere, material_form_cube}, [&](material_form form) {
         std::ranges::for_each(substances, [&](const Substance& substance) {
             CAPTURE(form, substance.name);
-            const auto surface = surface_of(substance.texel);
+            const material_surface surface{.texel = substance.texel};
             const auto seen = bench.lit(shape_of(form, surface, 1), *room, shot_from(simd_float3{1.1F, -1.7F, 1.2F}, 0.12F, 64));
             CHECK_THAT(mean_where(seen, [](const std::array<float, 4>& pixel) static { return pixel[3] > 0.5F; }), WithinAbs(1.0, 0.02));
         });
@@ -169,7 +166,7 @@ TEST_CASE("A slope that falls to the right turns its light side to a lamp on the
     const auto lit = [&](float across, float down) {
         auto texel = changed([](auto& surface) { surface.specular.w = 0; });
         texel.slope = texel.coat_slope = packed_float2{across, down};
-        const auto surface = surface_of(texel);
+        const material_surface surface{.texel = texel};
         return mean_where(bench.lit(shape_of(material_form_plane, surface, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 16)), [](const std::array<float, 4>&) static { return true; });
     };
     const auto expected = [flat = lit(0, 0)](float across, float down) { return flat * (1 - across) / std::sqrt(1 + (across * across) + (down * down)); };
@@ -191,7 +188,7 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
         .radiance = {.x = radiance, .y = radiance, .z = radiance}
     };
     const auto room = bench.lighting({.lights = {.first = &softbox, .count = 1U}, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
-    const auto matte = surface_of(changed([](auto& surface) { surface.specular.w = 0; }));
+    const material_surface matte{.texel = changed([](auto& surface) { surface.specular.w = 0; })};
     const auto seen = bench.lit(shape_of(material_form_plane, matte, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));
     const float slope = half / std::hypot(half, distance);
     const float form = 4 * std::numbers::inv_pi_v<float> * slope * std::atan(slope);
@@ -200,14 +197,16 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
 
 TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it had or, where the file cut it off, the light of a clear sky", "[gpu][materials][lighting]") {
     static constexpr std::size_t height = 1024;
+    static constexpr auto width = 2 * height;
     static constexpr float half_width = 0.00465F;
     static constexpr float flux = 5;
-    static const simd_float3 toward = simd_normalize(simd_float3{-0.5F, 0.5F, std::numbers::sqrt2_v<float> / 2});
+    const auto toward = simd_normalize(simd_float3{-0.5F, 0.5F, std::numbers::sqrt2_v<float> / 2});
     const Bench bench;
-    const auto sky = [](float most) {
-        return std::views::indices(2 * height * height) | std::views::transform([most](std::size_t texel) {
-            const float turn = 2 * std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel % (2 * height)) + 0.5F) / static_cast<float>(2 * height)));
-            const float rise = std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel / (2 * height)) + 0.5F) / static_cast<float>(height)));
+    const auto sky = [toward](float most) {
+        return std::views::indices(width * height) | std::views::transform([most, toward](std::size_t texel) {
+            const auto row = texel / width;
+            const float turn = 2 * std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel % width) + 0.5F) / static_cast<float>(width)));
+            const float rise = std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(row) + 0.5F) / static_cast<float>(height)));
             const simd_float3 seen{std::cos(rise) * std::cos(turn), std::cos(rise) * std::sin(turn), std::sin(rise)};
             const float off = std::acos(std::min(simd_dot(seen, toward), 1.0F)) / half_width;
             const float light = float(rise > 0) + (flux * std::numbers::inv_pi_v<float> / (half_width * half_width) * std::exp(-off * off));
@@ -216,11 +215,12 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     };
     const auto lit = [&](float most, float sun) {
         const auto pixels = sky(most);
-        const auto panorama = checked(bench.gpu.texture(MTLSizeMake(2 * height, height, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixels})));
+        const auto panorama = checked(bench.gpu.texture(MTLSizeMake(width, height, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixels})));
         const auto room = bench.lighting({.panorama = panorama, .sun = sun});
         shading_light lamp{};
-        material_lighting_environment_read(room.get(), nullptr, nullptr, &lamp);
-        const auto matte = surface_of(changed([](auto& surface) { surface.specular.w = 0; }));
+        const auto environment = material_lighting_environment_read(room.get(), nullptr, nullptr, &lamp);
+        CAPTURE(environment.radiance.handle, environment.filtered.handle);
+        const material_surface matte{.texel = changed([](auto& surface) { surface.specular.w = 0; })};
         const auto seen = bench.lit(shape_of(material_form_plane, matte, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));
         const float spread = std::numbers::pi_v<float> * std::sin(lamp.angular_radius) * std::sin(lamp.angular_radius);
         CHECK(simd_dot(simd_float3{lamp.center.x, lamp.center.y, lamp.center.z}, toward) > std::cos(0.002F));
@@ -235,7 +235,7 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
 
 TEST_CASE("A grain bed beside a solid lets no light through at any share", "[gpu][materials][lighting]") {
     const Bench bench;
-    const auto room = bench.lighting({.backdrop = {.sky = {1, 1, 1}, .ground = 1, .horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto room = bench.lighting();
     const auto black = changed([](auto& surface) {
         surface.subsurface = {0, 0, 0, 1};
         surface.specular = {};
@@ -264,14 +264,13 @@ TEST_CASE("A grain bed beside a solid lets no light through at any share", "[gpu
 
 TEST_CASE("Light entering dark stone crosses the relief before it comes out again", "[gpu][materials][lighting]") {
     const Bench bench;
-    const auto room = bench.lighting({.backdrop = {.sky = {1, 1, 1}, .ground = 1, .horizon_width = 0.1F, .softbox_width = 0.1F}});
-    constexpr auto side = Bench::side;
+    const auto room = bench.lighting();
     constexpr float rise = 0.06F;
-    const auto heights = std::views::indices(side * side) | std::views::transform([](NSUInteger index) static {
-        const auto across = (static_cast<float>(index % side) + 0.5F) / static_cast<float>(side);
+    const auto heights = std::views::indices(Bench::side * Bench::side) | std::views::transform([](NSUInteger index) static {
+        const auto across = (static_cast<float>(index % Bench::side) + 0.5F) / static_cast<float>(Bench::side);
         return std::array{rise * (across - 0.5F), rise, 0.0F, 0.0F};
     }) | std::ranges::to<std::vector>();
-    const auto rows = checked(bench.gpu.texture(MTLSizeMake(side, side, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{heights}), {.slices = 1U}));
+    const auto rows = checked(bench.gpu.texture(MTLSizeMake(Bench::side, Bench::side, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{heights}), {.slices = 1U}));
     const auto stone = changed([](auto& surface) {
         surface.subsurface = {0.06F, 0.06F, 0.06F, 1};
         surface.subsurface_radius = {0.0003F, 0.0003F, 0.0003F, 0};

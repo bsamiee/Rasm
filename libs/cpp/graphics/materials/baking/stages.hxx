@@ -12,7 +12,6 @@
 #include <span>
 #include <string>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 #include "domain.hxx"
@@ -48,6 +47,11 @@ struct Cut_place {
 };
 
 struct Stages {
+    struct Pending_tile {
+        std::size_t steps;
+        decltype(Surface_cut::tiles)::key_type key;
+    };
+
     Stages(Recorder& into, const Domain& over, const Environment& around, const Surveys& measured)
         : recorder{into}, domain{over}, environment{around}, surveys{measured} {}
 
@@ -57,16 +61,8 @@ struct Stages {
     const Domain& domain;
     const Environment& environment;
     const Surveys& surveys;
-    Evaluations evaluations{recorder, domain};
     std::shared_ptr<const Program> program{};
-    std::optional<Placement_maps> placement{};
-    std::uint32_t side{};
-    std::uint32_t parts MEANING("Times smaller a tile beside a cut is, whose surface is formed four times"){1U};
-    bool keeping MEANING("Forms the finished surface, which the next call can go on from"){};
-    bool bare MEANING("Forms it for the search of a cut, which reads nothing measured of its relief"){};
-    bool pricing MEANING("States passes alone, without room for what they write"){};
-    bool sampling{};
-    bool identifying{};
+    Evaluations evaluations{recorder, domain};
 
     // --- [PLANS]
 
@@ -76,16 +72,24 @@ struct Stages {
     std::vector<std::uint64_t> workloads{};
     std::vector<std::uint64_t> field_workloads{};
     std::size_t place_size{};
-    bool losing{};
     std::vector<float> sunken MEANING("Depth every texel of a stage is known to lose, 0 where they differ"){};
-    bool sampled{};
 
     // --- [STORAGE]
 
     std::unordered_map<std::string, id<MTLBuffer>> scratched{};
     std::vector<Surface_cut> cuts MEANING("Steps after which tiles are kept, the fewest first"){};
     Cut_place cut_place MEANING("What those tiles are of, by the tiles it is formed in"){};
-    std::vector<std::pair<std::size_t, std::array<std::uint32_t, 6U>>> unsettled MEANING("Tiles kept by passes the GPU has not ended"){};
+    std::vector<Pending_tile> unsettled MEANING("Tiles kept by passes the GPU has not ended"){};
+    std::optional<Placement_maps> placement{};
+    std::uint32_t side{};
+    std::uint32_t parts MEANING("Times smaller a tile beside a cut is, whose surface is formed four times"){1U};
+    bool keeping MEANING("Forms the finished surface, which the next call can go on from"){};
+    bool bare MEANING("Forms it for the search of a cut, which reads nothing measured of its relief"){};
+    bool pricing MEANING("States passes alone, without room for what they write"){};
+    bool sampling{};
+    bool identifying{};
+    bool losing{};
+    bool sampled{};
 
     // --- [OPENING]
 

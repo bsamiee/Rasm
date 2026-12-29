@@ -60,11 +60,11 @@ internal sealed class BarColumns(Figure.Bars bars, PlotFrame frame) {
             : None;
         (int start, int end) = reached.IfNone((_drawn.First, last));
         return (along == PhysicalAxis.Horizontal ? At(local).Map(static bar => bar.Datum).Find(datum => admitted(datum.Value)) : None)
-            || toSeq(from column in Enumerable.Range(start, int.Max(0, end - start))
-                     from bar in From(column * _drawn.Stride)
-                     where admitted(bar.Datum.Value)
-                     let point = frame.Point(bar.Datum.Value)
-                     orderby float.Abs(along.Of(local) - along.Of(point)), float.Abs(along.Cross.Of(local) - along.Cross.Of(point))
-                     select bar.Datum).Head;
+            || (from column in Enumerable.Range(start, int.Max(0, end - start))
+                from bar in From(column * _drawn.Stride)
+                where admitted(bar.Datum.Value)
+                let point = frame.Point(bar.Datum.Value)
+                select (Datum: Some(bar.Datum), Distance: (float.Abs(along.Of(local) - along.Of(point)), float.Abs(along.Cross.Of(local) - along.Cross.Of(point)))))
+                .DefaultIfEmpty().MinBy(static held => held.Distance).Datum;
     }
 }

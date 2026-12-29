@@ -104,7 +104,7 @@ struct Frame_engine final : CRhinoDisplayEngine_GDI {
         ++calls;
         contents[std::to_underlying(Frame_buffer::depth)] = 0;
         clears.push_back({.camera = VP().CameraLocation().z, .lights = light_elevations()});
-        std::ranges::for_each(clear_failure, [](const std::runtime_error& failure) static { throw failure; });
+        std::ranges::for_each(clear_failure, [] [[noreturn]] (const std::runtime_error& failure) static { throw failure; });
     }
 
     auto PushColorWriting(bool enabled) -> void override {

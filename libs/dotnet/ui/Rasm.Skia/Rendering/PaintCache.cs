@@ -145,7 +145,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
     internal Option<SKPicture> Glyph(ResourceLease resources, OutlineKey key, SKColorF color)
         => Outline.Keyed(this, resources, key).Map(outline => Glyphs.GetOrAdd(resources, (key, color),
-            () => Recorded(key.Frame, canvas => outline.Draw(canvas, Solid(resources, color)))));
+            () => Recorded(key.Frame, canvas => canvas.DrawPath(outline.Path, Solid(resources, color)))));
 
     // --- [IMAGES]
 

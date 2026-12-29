@@ -196,7 +196,7 @@ private:
 };
 
 struct Answer {
-    scheduling_status status;
+    scheduling_status status{};
     NSError* error;
 };
 

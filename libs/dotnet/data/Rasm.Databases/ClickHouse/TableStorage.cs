@@ -200,14 +200,14 @@ public sealed record TableStorage<T>(MergeEngine<T> Engine, Seq<ColumnRef<T>> Or
 
         return (
                 Engine.Resolve(Described),
-                OrderBy.Traverse(Named).As().Bind(columns => Fault.Unless(
-                    columns.Distinct().Count == columns.Count, StorageReason.Invalid, (Row: typeof(T), OrderBy)).Map(_ => columns)),
+                OrderBy.Traverse(Described).As().Bind(columns => Fault.Unless(
+                    columns.Map(static column => column.ColumnName).Distinct().Count == columns.Count, StorageReason.Invalid, (Row: typeof(T), OrderBy)).Map(_ => columns)),
                 Partition.Traverse(expr => expr.Sql(Quoted)).As(),
                 Ttl.Traverse(rule => rule.Sql(Quoted)).As()
                     .Map(static rendered => rendered.IsEmpty ? Option<string>.None : Some(string.Join(", ", rendered))),
                 codecs)
             .Apply(static (engine, sorted, partition, ttl, compression) => {
-                string order = sorted.Map(ClickHouseTypes.Quoted) switch {
+                string order = sorted.Map(static column => ClickHouseTypes.Quoted(column.ColumnName)) switch {
                     [] => "tuple()",
                     [var name] => name,
                     var names => $"({string.Join(", ", names)})",
@@ -220,7 +220,7 @@ public sealed record TableStorage<T>(MergeEngine<T> Engine, Seq<ColumnRef<T>> Or
     }
 }
 
-internal sealed record ReplacementLayout(Seq<string> SortKey, Option<ColumnDescriptor> Version, Option<ColumnDescriptor> Deleted);
+internal sealed record ReplacementLayout(Seq<ColumnDescriptor> SortKey, Option<ColumnDescriptor> Version, Option<ColumnDescriptor> Deleted);
 
 internal sealed record TableLayout(Option<ReplacementLayout> Replacement, string Structure, Option<string> Ttl, HashMap<string, string> Codecs) {
     internal string Clauses => Ttl.Map(ttl => $"{Structure} TTL {ttl}").IfNone(Structure);

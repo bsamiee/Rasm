@@ -1005,7 +1005,7 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
                 .worth = answer.worth,
                 .closeness = answer.closeness,
                 .kind = named ? material_answer_kind_layer : answer.kind,
-                .text = named ? found.look->title : std::move(answer.text),
+                .text = named ? std::string{found.look->title} : std::move(answer.text),
                 .place = named                             ? around
                          : answer.place.starts_with(alone) ? around + answer.place.substr(alone.size())
                                                            : std::move(answer.place),

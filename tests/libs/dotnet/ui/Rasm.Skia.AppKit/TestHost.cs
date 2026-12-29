@@ -9,7 +9,7 @@ namespace Rasm.Skia.AppKit.Tests;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-public sealed class TestHost {
+public sealed class TestHost : IAsyncLifetime {
     internal sealed class Window : NSWindow {
         internal Window(CGRect frame) : base(frame, NSWindowStyle.Borderless, NSBackingStore.Buffered, deferCreation: false) => ReleaseWhenClosed(value: false);
 
@@ -29,10 +29,12 @@ public sealed class TestHost {
         }
     }
 
-    public TestHost() => RunAsync(static () => {
+    public ValueTask InitializeAsync() => new(RunAsync(static () => {
         NSApplication.Init();
         NSApplication.SharedApplication.ActivationPolicy = NSApplicationActivationPolicy.Prohibited;
-    }).GetAwaiter().GetResult();
+    }));
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     internal static Task RunAsync(Action work) {
         Task done = new(work, TaskCreationOptions.RunContinuationsAsynchronously);

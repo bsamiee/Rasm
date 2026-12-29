@@ -58,56 +58,60 @@ struct Crystal_ray {
     float3 direction;
     uint face;
     bool inside;
-    bool escaped;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] auto advanced(const Sphere_waves held, const float order, const float3 size, const float3 index, const float cosine) -> Sphere_waves {
-    const float3 last = size + 4.0F * metal::powr(size, 1.0F / 3.0F) + 2.0F;
-    const auto live = order <= last;
-    const float3 inner = order / (index * size);
-    const float3 regular = (2.0F * order - 1.0F) / size * held.regular - held.before;
-    const float3 irregular = (2.0F * order - 1.0F) / size * held.irregular - held.behind;
-    const float3 logarithmic = 1.0F / (inner - held.logarithmic) - inner;
-    const auto coefficient = [&](const float3 slope) {
-        const float3 joined = slope + order / size;
-        const float3 above = joined * regular - held.regular;
-        const float3 beside = joined * irregular - held.irregular;
-        const float3 whole = above * above + beside * beside;
-        return metal::float2x3(metal::select(float3(0.0F), above * above / whole, live), metal::select(float3(0.0F), above * beside / whole, live));
-    };
-    const metal::float2x3 electric = coefficient(logarithmic / index);
-    const metal::float2x3 magnetic = coefficient(logarithmic * index);
-    const float bent = order * cosine * held.angular.y - (order + 1.0F) * held.angular.x;
-    const float weight = (2.0F * order + 1.0F) / (order * (order + 1.0F));
-    const float next = ((2.0F * order + 1.0F) * cosine * held.angular.y - (order + 1.0F) * held.angular.x) / order;
-    const Amplitudes sum{
-        held.summed.perpendicular + weight * (held.angular.y * electric + bent * magnetic),
-        held.summed.parallel + weight * (bent * electric + held.angular.y * magnetic),
-        held.summed.whole + (2.0F * order + 1.0F) * (electric[0] + magnetic[0])
-    };
-    return {
-        metal::select(held.before, held.regular, live),
-        metal::select(held.regular, regular, live),
-        metal::select(held.behind, held.irregular, live),
-        metal::select(held.irregular, irregular, live),
-        metal::select(held.logarithmic, logarithmic, live),
-        float2(held.angular.y, next),
-        sum
-    };
-}
-
 auto scattered_by(const float diameter, const float3 index, const float angle) -> Amplitudes {
     const float3 size = M_PI_F * 1.0e6F * diameter / rgb_wavelengths;
-    const float widest = metal::max3(size.x, size.y, size.z);
-    const float3 inner = index * size;
+    const float3 last = size + 4.0F * metal::powr(size, 1.0F / 3.0F) + 2.0F;
+    const float3 refracted = index * size;
     const float cosine = metal::cos(angle);
     const Sphere_waves first{
-        metal::cos(size), metal::sin(size), -metal::sin(size), metal::cos(size), metal::cos(inner) / metal::sin(inner), float2(0.0F, 1.0F), {metal::float2x3(0.0F), metal::float2x3(0.0F), float3(0.0F)}
+        metal::cos(size),
+        metal::sin(size),
+        -metal::sin(size),
+        metal::cos(size),
+        metal::cos(refracted) / metal::sin(refracted),
+        float2(0.0F, 1.0F),
+        {metal::float2x3(0.0F), metal::float2x3(0.0F), float3(0.0F)}
     };
-    const Steps<effect_halo_most_terms> terms(widest + 4.0F * metal::powr(widest, 1.0F / 3.0F) + 2.0F);
-    return fold(terms, first, [&](const uint term, const Sphere_waves& held) { return advanced(held, float(term + 1U), size, index, cosine); }).summed;
+    const Steps<effect_halo_most_terms> terms(metal::max3(last.x, last.y, last.z));
+    return fold(terms, first, [&](const uint term, const Sphere_waves& held) __attribute__((always_inline)) -> Sphere_waves {
+        const float order = float(term + 1U);
+        const auto live = order <= last;
+        const float3 inner = order / refracted;
+        const float3 scale = (2.0F * order - 1.0F) / size;
+        const float3 regular = scale * held.regular - held.before;
+        const float3 irregular = scale * held.irregular - held.behind;
+        const float3 logarithmic = 1.0F / (inner - held.logarithmic) - inner;
+        const auto coefficient = [&](const float3 slope) {
+            const float3 joined = slope + order / size;
+            const float3 above = joined * regular - held.regular;
+            const float3 beside = joined * irregular - held.irregular;
+            const float3 whole = above * above + beside * beside;
+            return metal::float2x3(metal::select(float3(0.0F), above * above / whole, live), metal::select(float3(0.0F), above * beside / whole, live));
+        };
+        const metal::float2x3 electric = coefficient(logarithmic / index);
+        const metal::float2x3 magnetic = coefficient(logarithmic * index);
+        const float bent = order * cosine * held.angular.y - (order + 1.0F) * held.angular.x;
+        const float weight = (2.0F * order + 1.0F) / (order * (order + 1.0F));
+        const float next = ((2.0F * order + 1.0F) * cosine * held.angular.y - (order + 1.0F) * held.angular.x) / order;
+        const Amplitudes sum{
+            held.summed.perpendicular + weight * (held.angular.y * electric + bent * magnetic),
+            held.summed.parallel + weight * (bent * electric + held.angular.y * magnetic),
+            held.summed.whole + (2.0F * order + 1.0F) * (electric[0] + magnetic[0])
+        };
+        return {
+            metal::select(held.before, held.regular, live),
+            metal::select(held.regular, regular, live),
+            metal::select(held.behind, held.irregular, live),
+            metal::select(held.irregular, irregular, live),
+            metal::select(held.logarithmic, logarithmic, live),
+            float2(held.angular.y, next),
+            sum
+        };
+    }).summed;
 }
 
 auto node_weight(const uint node, const uint last) -> float {
@@ -122,15 +126,15 @@ auto gathered(const metal::texture2d<float, metal::access::read> raw, const uint
     constexpr uint most = 65U;
     const float reach = radius * M_1_PI_F * float(last);
     const int span = metal::min(int(metal::ceil(reach)), int(most / 2U));
-    const metal::float2x4 sum = fold(Steps<most>(uint(2 * span + 1)), metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
+    const float4 sum = fold(Steps<most>(uint(2 * span + 1)), float4(0.0F), [&](const uint tap, const float4 held) {
         const float offset = float(int(tap) - span);
         const float away = offset / metal::max(reach, 1.0F);
         const int place = metal::abs(int(node) + int(tap) - span);
         const uint at = uint(place > int(last) ? 2 * int(last) - place : place);
         const float share = metal::sqrt(metal::max(1.0F - away * away, 0.0F));
-        return at == 0U ? held : held + metal::float2x4(share * raw.read(uint2(at, 0U)), float4(share));
+        return at == 0U ? held : held + float4(share * raw.read(uint2(at, 0U)).rgb, share);
     });
-    return safe_div(sum[0].rgb, sum[1].rgb);
+    return safe_div(sum.rgb, float3(sum.w));
 }
 
 auto crossed(const Prism prism, const Crystal_ray ray, const float index, const float draw) -> Crystal_ray {
@@ -150,7 +154,7 @@ auto crossed(const Prism prism, const Crystal_ray ray, const float index, const 
     const float cosine = metal::dot(normal, ray.direction);
     const bool leaves = draw >= dielectric_fresnel(cosine, 1.0F, index);
     const float3 direction = leaves ? metal::refract(ray.direction, -normal, index) : metal::reflect(ray.direction, normal);
-    return {point, direction, met.face, !leaves, leaves};
+    return {point, direction, met.face, !leaves};
 }
 
 auto turned_crystal(const effect_halo_population kind, const float2 strayed, const float3 draw) -> metal::float3x3 {
@@ -233,7 +237,7 @@ auto turned_crystal(const effect_halo_population kind, const float2 strayed, con
     each(Steps<3U>(), [&](const uint lane) {
         const float index = ice.index[lane];
         const bool enters = place.z >= dielectric_fresnel(-metal::dot(normal, incident), index);
-        const Crystal_ray first{point, enters ? metal::refract(incident, normal, 1.0F / index) : metal::reflect(incident, normal), entry, enters, !enters};
+        const Crystal_ray first{point, enters ? metal::refract(incident, normal, 1.0F / index) : metal::reflect(incident, normal), entry, enters};
         const Crystal_ray last = fold(
             Steps<effect_halo_most_bounces>(),
             first,
@@ -246,7 +250,7 @@ auto turned_crystal(const effect_halo_population kind, const float2 strayed, con
             metal::atomic_fetch_add_explicit(&bins[3U * (cell.y * extent.x + cell.x) + lane], 1U, metal::memory_order_relaxed);
             metal::atomic_fetch_add_explicit(&bins[3U * cells + lane], 1U, metal::memory_order_relaxed);
         };
-        (bent && last.escaped) ? counted() : void();
+        (bent && !last.inside) ? counted() : void();
     });
 }
 

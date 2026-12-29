@@ -6,6 +6,7 @@
 
 #include <concepts>
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -37,6 +38,8 @@ public:
     Measurement(Measurement&&) = delete;
     auto operator=(Measurement&&) -> Measurement& = delete;
     ~Measurement();
+
+    static auto capture_directory() noexcept -> const std::optional<std::filesystem::path>&;
 
     auto resume() -> void;
     auto pause() -> void;

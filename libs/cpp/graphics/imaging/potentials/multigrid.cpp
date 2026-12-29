@@ -36,10 +36,12 @@ constexpr auto longest_bottom = std::uint32_t{multigrid_most_sweeps} / 2U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto named = [](const Multigrid::Level& level, const auto& deep, const auto& flat) static { return scheduling_pass{.function = level.kind == scheduling_resource_kind_plane ? flat : deep}; };
+constexpr auto named = [](const Multigrid::Level& level, std::span<const char> deep, std::span<const char> flat) static {
+    return scheduling_pass{.function = (level.kind == scheduling_resource_kind_plane ? flat : deep).data()};
+};
 
-constexpr auto kernel = [](const Multigrid::Level& level, const auto& deep, const auto& flat, const auto& lanes) static {
-    return level.format == scheduling_format_rgba32_float ? scheduling_pass{.function = lanes} : named(level, deep, flat);
+constexpr auto kernel = [](const Multigrid::Level& level, std::span<const char> deep, std::span<const char> flat, std::span<const char> lanes) static {
+    return level.format == scheduling_format_rgba32_float ? scheduling_pass{.function = lanes.data()} : named(level, deep, flat);
 };
 
 auto count_of(const std::array<std::uint32_t, 3>& cells) -> std::uint32_t { return std::ranges::fold_left(cells, 1U, std::multiplies{}); }

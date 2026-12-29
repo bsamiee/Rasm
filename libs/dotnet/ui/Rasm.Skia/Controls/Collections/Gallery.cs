@@ -39,20 +39,21 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         internal bool Searched { get; init; }
 
         internal Bands Banded() {
-            Columns columns = Layout.Fit.Filter(_ => !Rows.Rows.IsEmpty).Bind(fit => {
+            Columns columns = Layout.Fit.Filter(_ => !Rows.Rows.IsEmpty).Map(fit => {
                 int items = Rows.Rows.Count;
                 float gap = Spacing;
                 float room = Theme.Points(fit.Height);
                 float caption = Theme.Points(fit.Caption);
                 float aspect = (float)fit.Aspect;
                 int cross = Across(1) < Down(1) ? 1 : Crossing(1, items);
-                return toSeq(Seq(1, (items - 1) / Lines(cross) + 1, cross, int.Min(items, cross + 1)).Distinct()
+                (int tracks, float width) = Seq(1, (items - 1) / Lines(cross) + 1, cross, int.Min(items, cross + 1)).Distinct()
                     .Map(count => (Count: count, Width: float.Max(0f, float.Min(Across(count), Down(count)))))
-                    .OrderByDescending(static grid => grid.Width)).Head.Map(grid => new Columns(grid.Count, grid.Width, gap, _ => grid.Width / aspect + caption) {
-                        Track = new Sizing.Fixed(new StyleLength(grid.Width)),
-                        Fixed = true,
-                        Captioned = caption > 0f,
-                    });
+                    .MaxBy(static grid => grid.Width);
+                return new Columns(tracks, width, gap, _ => width / aspect + caption) {
+                    Track = new Sizing.Fixed(new StyleLength(width)),
+                    Fixed = true,
+                    Captioned = caption > 0f,
+                };
 
                 int Lines(int count) => (items - 1) / count + 1;
                 float Across(int count) => Extents.WithoutGaps(Width, gap, count) / count;

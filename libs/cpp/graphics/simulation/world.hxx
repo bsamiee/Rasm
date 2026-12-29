@@ -112,14 +112,19 @@ template <typename Solver>
 class Track;
 
 struct Step {
-    std::reference_wrapper<const scheduling::Queue> queue;
-    std::reference_wrapper<scheduling::Schedule> schedule;
-    std::reference_wrapper<Pool> pool;
-    std::reference_wrapper<std::vector<std::shared_ptr<const void>>> retained;
+    const scheduling::Queue& queue;
+    scheduling::Schedule& schedule;
+    Pool& pool;
+    std::vector<std::shared_ptr<const void>>& retained;
     Moment moment;
     std::uint64_t order;
     bool begins{};
     std::size_t bytes{};
+
+    Step(const scheduling::Queue& work, scheduling::Schedule& commands, Pool& storage, std::vector<std::shared_ptr<const void>>& recordings, Moment time, std::uint64_t position)
+        : queue{work}, schedule{commands}, pool{storage}, retained{recordings}, moment{time}, order{position} {}
+
+    Step(const Step&) = delete;
 
     auto run(scheduling::Operation operation, scheduling::Stream frames = {}) -> std::expected<Results, scheduling::Failure>;
 
@@ -249,7 +254,7 @@ private:
 };
 
 template <typename Solver>
-concept Solves = requires(const Solver& solver, Step& step, const typename Solver::Scene& scene, const typename Solver::State& before) {
+concept Solves = requires(const Solver& solver, Step& step, const Solver::Scene& scene, const Solver::State& before) {
     { solver.stepped(step, scene, before) } -> std::same_as<std::expected<typename Solver::State, scheduling::Failure>>;
     { scene.needs } -> std::convertible_to<const Needs&>;
 };
@@ -260,7 +265,7 @@ auto began(const Solver&, Step&, const typename Solver::Scene&) -> std::expected
 }
 
 template <Solves Solver>
-    requires requires(const Solver& solver, Step& step, const typename Solver::Scene& scene) { solver.blank(step, scene); }
+    requires requires(const Solver& solver, Step& step, const Solver::Scene& scene) { solver.blank(step, scene); }
 auto began(const Solver& solver, Step& step, const typename Solver::Scene& scene) -> std::expected<typename Solver::State, scheduling::Failure> {
     return solver.blank(step, scene);
 }
@@ -302,18 +307,18 @@ public:
 private:
     friend class World;
 
-    static auto stored(typename Solver::Scene scene) -> Scene_entry {
+    static auto stored(Solver::Scene scene) -> Scene_entry {
         const auto held = std::make_shared<const typename Solver::Scene>(std::move(scene));
         const std::shared_ptr<const Needs> needs{held, &held->needs};
         return {.held = held, .needs = needs, .bytes = sizeof(typename Solver::Scene)};
     }
 
-    static auto scene_of(const Scene_entry& entry) -> const typename Solver::Scene& { return *static_cast<const typename Solver::Scene*>(entry.held.get()); }
+    static auto scene_of(const Scene_entry& entry) -> const Solver::Scene& { return *static_cast<const Solver::Scene*>(entry.held.get()); }
 
-    static auto state_of(const std::shared_ptr<const void>& held) -> const typename Solver::State& { return *static_cast<const typename Solver::State*>(held.get()); }
+    static auto state_of(const std::shared_ptr<const void>& held) -> const Solver::State& { return *static_cast<const Solver::State*>(held.get()); }
 
     auto solved(Step& step, const Scene_entry& scene, const std::shared_ptr<const void>& before) const -> std::expected<State_entry, scheduling::Failure> override {
-        return (before != nullptr ? solver_.stepped(step, scene_of(scene), state_of(before)) : began(solver_, step, scene_of(scene))).transform([&](typename Solver::State state) {
+        return (before != nullptr ? solver_.stepped(step, scene_of(scene), state_of(before)) : began(solver_, step, scene_of(scene))).transform([&](Solver::State state) {
             return State_entry{.held = std::make_shared<const typename Solver::State>(std::move(state)), .bytes = step.bytes};
         });
     }
@@ -352,11 +357,11 @@ public:
 
     template <Solves Solver, typename Stated>
     auto scene(const Solver& solver, const Stated& stated) const -> std::expected<typename Solver::Scene, scheduling::Failure> {
-        return solver.scene(stated, clock_->frame).and_then([this](typename Solver::Scene made) { return lease(made.needs).transform([&made] { return std::move(made); }); });
+        return solver.scene(stated, clock_->frame).and_then([this](Solver::Scene made) { return lease(made.needs).transform([&made] { return std::move(made); }); });
     }
 
     template <Solves Solver>
-    auto make(Solver solver, typename Solver::Scene scene) -> std::shared_ptr<Track<Solver>> {
+    auto make(Solver solver, Solver::Scene scene) -> std::shared_ptr<Track<Solver>> {
         const std::unique_lock held{access_};
         auto track = std::make_shared<Track<Solver>>(orders_++, std::move(solver));
         pending_.push_back([this, track, first = Track<Solver>::stored(std::move(scene))](std::int64_t) {
@@ -367,7 +372,7 @@ public:
     }
 
     template <Solves Solver>
-    auto edit(const std::shared_ptr<Track<Solver>>& track, typename Solver::Scene scene) -> void {
+    auto edit(const std::shared_ptr<Track<Solver>>& track, Solver::Scene scene) -> void {
         const std::unique_lock held{access_};
         pending_.push_back([this, track, next = Track<Solver>::stored(std::move(scene))](std::int64_t target) {
             const auto frame = track->opens(standing_, target);
@@ -429,7 +434,7 @@ struct Handle {
     std::shared_ptr<World> world;
     std::shared_ptr<Track<Solver>> track;
 
-    Handle(std::shared_ptr<World> home, Solver solver, typename Solver::Scene scene)
+    Handle(std::shared_ptr<World> home, Solver solver, Solver::Scene scene)
         : world{std::move(home)}, track{world->make(std::move(solver), std::move(scene))} {}
 
     Handle(Handle&&) = default;
@@ -440,19 +445,19 @@ struct Handle {
 
     template <typename Stated>
     auto edit(const Stated& stated) const -> std::expected<void, scheduling::Failure> {
-        return world->scene(track->solver(), stated).transform([this](typename Solver::Scene next) { world->edit(track, std::move(next)); });
+        return world->scene(track->solver(), stated).transform([this](Solver::Scene next) { world->edit(track, std::move(next)); });
     }
 
     auto state(const simulation_frame& frame) const -> std::expected<std::reference_wrapper<const typename Solver::State>, scheduling::Failure> {
         const auto& [clock, _, states] = *frame.held;
         const auto found = clock == world->clock() ? states.find(track->order()) : states.end();
-        return found != states.end() ? std::expected<std::reference_wrapper<const typename Solver::State>, scheduling::Failure>{*static_cast<const typename Solver::State*>(found->second.get())}
+        return found != states.end() ? std::expected<std::reference_wrapper<const typename Solver::State>, scheduling::Failure>{*static_cast<const Solver::State*>(found->second.get())}
                                      : scheduling::failure(scheduling::Cause::missing, "the frame lies before the solver began, or belongs to another world");
     }
 
     template <typename Field>
     auto read(const simulation_frame& frame, auto quantity, Field& field) const -> std::expected<void, scheduling::Failure> {
-        return state(frame).and_then([&](const typename Solver::State& held) { return track->solver().field(held, quantity, frame.held->time()); }).transform([&](Field made) {
+        return state(frame).and_then([&](const Solver::State& held) { return track->solver().field(held, quantity, frame.held->time()); }).transform([&](Field made) {
             made.picture.slot = field.picture.slot;
             field = made;
         });
@@ -482,9 +487,7 @@ auto created(const simulation_world& world, const Stated& stated, Held* _Nullabl
     return scheduling::reported(error, [&] {
         return [&]<typename Solver>(std::type_identity<Handle<Solver>>) {
             Solver solver{controls...};
-            return world.held->scene(solver, stated).transform([&](typename Solver::Scene first) {
-                *made = std::make_unique<Held>(Held{.held = {world.held, std::move(solver), std::move(first)}}).release();
-            });
+            return world.held->scene(solver, stated).transform([&](Solver::Scene first) { *made = std::make_unique<Held>(Held{.held = {world.held, std::move(solver), std::move(first)}}).release(); });
         }(std::type_identity<decltype(Held::held)>{});
     });
 }

@@ -66,9 +66,9 @@ const frames = (held: Buffer, piece: Uint8Array) => {
     return [chunk.subarray(messages.at(-1)?.next ?? 0), Array.getSomes(messages.map(Struct.get('message')))] as const;
 };
 
-const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
+const Clangd = Effect.fnUntraced(function* (root: string, parallel: number, database?: string) {
     const fs = yield* FileSystem.FileSystem;
-    const { capacity, withPermit, getOrCompute } = yield* CompilerCache(root);
+    const { getOrCompute } = yield* CompilerCache(root);
     const { stdout } = yield* runProcess(['clangd', '--version'], { cwd: root });
     const { stdout: listed } = yield* runProcess(['git', 'ls-files', '-coz', '--exclude-standard', '--', ...Includes.extensions.map((extension) => `*.${extension}`)], { cwd: root });
     const { roots, located } = new Includes({ root });
@@ -136,7 +136,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
             );
         });
     });
-    const workers = yield* Pool.makeWithTTL({ acquire: ScopedCache.make({ capacity: 1, lookup: openWorker }), min: 0, max: capacity, timeToLive: Duration.infinity });
+    const workers = yield* Pool.makeWithTTL({ acquire: ScopedCache.make({ capacity: 1, lookup: openWorker }), min: 0, max: parallel, timeToLive: Duration.infinity });
     const diagnosed = Effect.fnUntraced(function* (file: string, config?: string) {
         const directory = UndefinedOr.map(config, (path) => dirname(resolve(root, path)));
         const { params } = yield* Pool.use(workers, (worker) =>
@@ -157,7 +157,6 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
     });
 
     return {
-        capacity,
         files: Array.dedupe([...listed.split('\0'), ...shaders]).filter((file) => file !== '' && NxWorkspace.isContained(file) && existsSync(join(root, file))),
         diagnose: Effect.fnUntraced(function* (file: string) {
             const configs = NxWorkspace.ancestors(file)
@@ -171,7 +170,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
             });
             const read = diagnosed(file, config);
             const report = yield* Option.match(invocation, {
-                onNone: () => Effect.map(withPermit(read), (text) => ({ text, reused: false })),
+                onNone: () => Effect.map(read, (text) => ({ text, reused: false })),
                 onSome: ({ directory, flags }) =>
                     getOrCompute(hashObject([identity, file, configs, located(directory), flags.map(normalized)]), () =>
                         Effect.gen(function* () {

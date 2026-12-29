@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <ranges>
@@ -25,6 +24,15 @@ constexpr std::array<std::int64_t, 3> fold_counts{0, 3, 24};
 constexpr std::array swatch{Extent{.width = 256U, .height = 256U}};
 constexpr std::array<std::int64_t, 3> plate_counts{4, 12, 32};
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto offset(Extent extent) -> imaging_print_proof {
+    auto proof = imaging_print_proof_offset;
+    proof.columns = extent.width;
+    proof.rows = extent.height;
+    return proof;
+}
+
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto crumpled(const benchmark::State& state) -> Work {
@@ -33,12 +41,10 @@ auto crumpled(const benchmark::State& state) -> Work {
         imaging_print_proof proof;
     };
 
-    const auto [width, height] = extent_of(state);
+    const auto count = static_cast<std::uint32_t>(state.range(2));
     const shading_sheet_crease crease{.from = {-0.5F, 0.0F}, .to = {0.5F, 0.02F}, .angle = 0.22F, .radius = 1.8e-4F, .wear = 0.55F, .band = 7.0e-4F, .crossing = shading_sheet_crossing_turning};
-    const auto sheet = std::make_shared<Sheet>(Sheet{.folds = std::vector(static_cast<std::size_t>(state.range(2)), crease), .proof = print_proof_offset});
-    sheet->proof.columns = width;
-    sheet->proof.rows = height;
-    sheet->proof.sheet.folds = {.first = sheet->folds.data(), .count = static_cast<std::uint32_t>(sheet->folds.size())};
+    const auto sheet = std::make_shared<Sheet>(Sheet{.folds = std::vector(count, crease), .proof = offset(extent_of(state))});
+    sheet->proof.sheet.folds = {.first = sheet->folds.data(), .count = count};
     sheet->proof.sheet.paper.crushing = {.size = 0.055F, .ratio = 0.62F, .count = 6U, .slope = 0.085F, .evenness = 0.15F, .patch = 0.1F, .width = 2.0e-4F, .wear = 0.35F, .seed = 5U};
     return {
         .plan = {imaging_print_plan, std::shared_ptr<const imaging_print_proof>{sheet, &sheet->proof}},
@@ -57,18 +63,21 @@ auto separated(const benchmark::State& state) -> Work {
         imaging_print_proof proof;
     };
 
-    const auto [width, height] = extent_of(state);
-    const auto inks = std::span{print_proof_offset.plates.first, print_proof_offset.plates.count};
-    const auto plate = [inks](std::int64_t at) { return inks[static_cast<std::size_t>(at) % inks.size()]; };
-    const auto job = std::make_shared<Job>(Job{.plates = std::views::indices(state.range(2)) | std::views::transform(plate) | std::ranges::to<std::vector>(), .proof = print_proof_offset});
-    job->proof.plates = {.first = job->plates.data(), .count = static_cast<std::uint32_t>(job->plates.size())};
-    job->proof.columns = width;
-    job->proof.rows = height;
+    const auto count = static_cast<std::uint32_t>(state.range(2));
+    const auto proof = offset(extent_of(state));
+    const auto inks = std::span{proof.plates.first, proof.plates.count};
+    const auto plate = [inks](std::uint32_t at) { return inks[at % inks.size()]; };
+    const auto job = std::make_shared<Job>(Job{.plates = std::views::indices(count) | std::views::transform(plate) | std::ranges::to<std::vector>(), .proof = proof});
+    job->proof.plates = {.first = job->plates.data(), .count = count};
     return {
         .plan = {imaging_print_plan, std::shared_ptr<const imaging_print_proof>{job, &job->proof}},
         .given = {{.role = imaging_print_role_picture, .content = shaded}},
         .wanted = imaging_print_role_sheet,
-        .expected = [](std::span<const Texel> texels) static { return varied(texels) && mean_of(texels) > 0.02 && mean_of(texels) < 1.0; },
+        .expected =
+            [](std::span<const Texel> texels) static {
+                const auto light = mean_of(texels);
+                return varied(texels) && light > 0.02 && light < 1.0;
+            },
         .renewed = true
     };
 }

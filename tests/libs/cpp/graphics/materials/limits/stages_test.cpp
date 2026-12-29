@@ -167,7 +167,8 @@ auto settings(const material_parameter& parameter) -> std::vector<double> {
     auto values =
         parameter.case_count > 0U ? choices | std::ranges::to<std::vector>() : numbers | std::views::filter([](double value) static { return std::isfinite(value); }) | std::ranges::to<std::vector>();
     const bool flags = (parameter.flags & material_parameter_flags_combined) != 0U;
-    const auto mask = std::ranges::fold_left(span_of(parameter.cases, parameter.case_count), std::int64_t{}, [](std::int64_t bits, const material_case& entry) static { return bits | entry.value; });
+    const auto mask = std::ranges::fold_left(
+        span_of(parameter.cases, parameter.case_count), std::uint32_t{}, [](std::uint32_t bits, const material_case& entry) static { return bits | static_cast<std::uint32_t>(entry.value); });
     values.append_range(std::array{0.0, static_cast<double>(mask)} | std::views::take(flags ? 2 : 0));
     std::ranges::sort(values);
     values.erase(std::ranges::unique(values).begin(), values.end());
