@@ -29,7 +29,7 @@ public sealed class KeptFrameTests(Studio studio) {
         (RhinoDoc doc, CameraView camera, Seq<KeptGeneration> kept) = await studio.PhotographAsync(keep, remove);
         StateSource<ViewList> queue = ViewList.Of(doc);
 
-        (Seq<Guid> remaining, Seq<Guid> restored, Seq<int> moments, Seq<(Plane Frame, Point3d Target, CameraLens Lens)> survivors) = await RhinoHost.RunAsync((
+        (Seq<Guid> remaining, Seq<Guid> restored, Seq<int> moments, Seq<(Rhino.Geometry.Plane Frame, Point3d Target, CameraLens Lens)> survivors) = await RhinoHost.RunAsync((
             from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
             from scheduled in queue.Write(new Commit<ViewList>("Queue both", current => current.Added(keep, remove)))
             from print in Studio.Opened(doc, kept[1])

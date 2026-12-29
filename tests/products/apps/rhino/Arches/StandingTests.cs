@@ -189,7 +189,8 @@ public sealed class StandingTests {
     [Fact]
     public async Task GrowingTheWallAddsOnlyTheStripAboveTheSameLoadedRing() {
         Arch arch = Semicircle with { Ring = new ArchRing(2d, 2d) { Count = 40 }, Stilt = 1.5 };
-        using Brep wall = Assert.IsType<Brep>(Brep.CreateFromBox(new BoundingBox(-10d, 0d, 0d, 10d, 2d, 10d)));
+        using Brep wall = Brep.CreateFromBox(new BoundingBox(-10d, 0d, 0d, 10d, 2d, 10d));
+        Assert.IsType<Brep>(wall);
         ArchWall fit = ArchWall.Around(wall, arch, ModelGrid.Model).ToFin().ThrowIfFail();
         ArchWall taller = fit with {
             Top = fit.Top + 3d,

@@ -7,6 +7,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
 using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling;
@@ -51,7 +52,8 @@ public sealed class DocumentTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ABoxExtrusionSuppliesFourPlanarSidesAndBothCapsForTheCut() {
-        using Extrusion wall = Assert.IsType<Extrusion>(Extrusion.CreateBoxExtrusion(new Box(new BoundingBox(-5d, 0d, -2d, 5d, 8d, 0d)), cap: true));
+        using Extrusion wall = Extrusion.CreateBoxExtrusion(new Box(new BoundingBox(-5d, 0d, -2d, 5d, 8d, 0d)), cap: true);
+        Assert.IsType<Extrusion>(wall);
         await RhinoHost.RunAsync(Interior.Solid.Of(wall).Map(static solid => {
             Assert.True(solid.Brep.IsSolid);
             Assert.Equal(6, solid.Brep.Faces.Count);

@@ -18,7 +18,7 @@ public enum PointerMotion {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory(nameof(Mounting), nameof(Input))]
+[BenchmarkCategory(nameof(Sessions), nameof(Input))]
 public class PointersBenchmarks : IDisposable {
     private const uint TargetRow = 6u;
     private const float ScrollStep = 36f;

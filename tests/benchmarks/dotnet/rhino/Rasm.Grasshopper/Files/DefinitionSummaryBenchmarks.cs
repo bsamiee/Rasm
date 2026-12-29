@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
@@ -51,7 +52,7 @@ public class DefinitionSummaryBenchmarks {
 
     private void Verify()
         => DigestValidator.Require("Every recorded file is listed in object order",
-            Of().Files.Map(static file => file.Recorded).SequenceEqual(Enumerable.Range(0, Objects).Select(Recorded)));
+            Of().Files.Map(static file => file.Recorded).SequenceEqual(Enumerable.Range(0, Objects).Select(Recorded), StringComparer.Ordinal));
 
-    private static string Recorded(int index) => $"/studio/panels/{index}.3dm";
+    private static string Recorded(int index) => string.Create(CultureInfo.InvariantCulture, $"/studio/panels/{index}.3dm");
 }

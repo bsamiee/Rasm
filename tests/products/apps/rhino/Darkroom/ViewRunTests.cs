@@ -67,7 +67,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
         RenderView facing = RenderView.Named("Facing");
 
         Seq<RenderFinding> found = await RhinoHost.RunAsync((
-            from scene in IO.lift(() => {
+            IO.lift(() => {
                 using Material stone = new();
                 using Texture picture = new() { FileName = absent };
                 Assert.True(stone.SetTexture(picture, TextureType.Bitmap));
@@ -79,9 +79,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
                 viewport.SetCameraLocations(Point3d.Origin, eye);
                 _ = doc.NamedViews.Add(facing.Name, viewport.Id);
                 viewport.SetCameraLocations(new Point3d(0, -40, 10), eye);
-            })
-            from findings in QueueChecks.Preflight(doc, ViewList.Empty.Added(QueuedRender.Of(RenderView.Active), QueuedRender.Of(facing)))
-            select findings).OnMainThread);
+            }) >> QueueChecks.Preflight(doc, ViewList.Empty.Added(QueuedRender.Of(RenderView.Active), QueuedRender.Of(facing)))).OnMainThread);
 
         RenderFinding missing = Assert.Single(found, finding => finding.Asset.Exists(path => string.Equals(Path.GetFileName(path), Path.GetFileName(absent), StringComparison.Ordinal)));
         Assert.Equal((true, Seq(1)), (missing.Refuses, missing.Jobs));
@@ -194,7 +192,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
             from read in index.MapM(print => Studio.Opened(doc, print).Map(static opened => opened.Stamp))
             select (index, read)).OnMainThread);
         Assert.Equal(Seq(0, 1, 2), kept.Map(static print => print.Moment.To()));
-        Assert.Equal(Assert.Single(stopped.Committed.Values), kept[0]);
+        Assert.Equal(Assert.Single(toSeq(stopped.Committed.Values)), kept[0]);
         Assert.All(stamps, stamp => Assert.True(Assert.Single(stamp.ToSeq()).Objects.ContainsKey(sphere)));
         Assert.Equal(3, Directory.EnumerateFiles(folder.To(), "*.png", SearchOption.AllDirectories).Count());
 

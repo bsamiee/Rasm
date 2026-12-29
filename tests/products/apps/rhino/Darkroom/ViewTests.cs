@@ -113,7 +113,7 @@ public sealed class ViewTests(Fixtures fixtures) {
                 RhinoViewport viewport = Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false).ActiveViewport;
                 _ = viewport.ChangeToPerspectiveProjection(symmetricFrustum: true, lensLength: 50d);
                 viewport.SetCameraLocations(Point3d.Origin, new Point3d(-20, -10, 5));
-                _ = doc.NamedViews.Add(left.View, viewport.Id);
+                _ = doc.NamedViews.Add(left.Name, viewport.Id);
                 viewport.SetCameraLocations(Point3d.Origin, new Point3d(20, -10, 5));
                 Assert.True(viewport.GetFrustum(out double low, out double high, out _, out _, out double near, out _));
                 return (low, high, near);

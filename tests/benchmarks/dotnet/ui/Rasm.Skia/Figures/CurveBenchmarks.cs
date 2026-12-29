@@ -20,7 +20,7 @@ public enum PlotWindow {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory(nameof(Plotting))]
+[BenchmarkCategory(nameof(Figures))]
 public class CurveBenchmarks {
     private const int DetailSamples = 4_096;
     private const int DropoutPeriod = 2_048;

@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Events;
@@ -38,7 +39,7 @@ public class ContentRowsBenchmarks {
     public void Prepare()
         => _scope = RhinoBenchHost.OpenSession(
             from doc in RhinoBenchHost.HeadlessDocument
-            from made in Range(0, Materials).ToSeq().MapM(index => Contents.Create(doc, new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType), Some($"Brick {index % 8}")))
+            from made in Range(0, Materials).ToSeq().MapM(index => Contents.Create(doc, new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType), Some(string.Create(CultureInfo.InvariantCulture, $"Brick {index % 8}"))))
             from added in Contents.Attach(doc, made)
             from rows in s_materials.Read(doc)
             from raised in atomIO(Seq<Func<Seq<(Guid Id, (string Name, uint Hash) Row)>, IO<Seq<(Guid Id, (string Name, uint Hash) Row)>>>>())

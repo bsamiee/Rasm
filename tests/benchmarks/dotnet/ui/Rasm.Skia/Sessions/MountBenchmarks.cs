@@ -7,7 +7,7 @@ namespace Rasm.Skia.Benchmarks.Sessions;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory(nameof(Mounting))]
+[BenchmarkCategory(nameof(Sessions))]
 public class MountBenchmarks : IDisposable {
     private MountedPanel? _panel;
     private Mount? _start;

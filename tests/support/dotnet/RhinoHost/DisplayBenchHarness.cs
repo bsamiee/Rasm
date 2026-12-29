@@ -66,9 +66,9 @@ internal static class DisplayBenchHarness {
                 _pending = request;
                 viewport.SetCameraLocations(target, request.Camera);
                 _view.Redraw();
-                return request.Completed.Task;
+                return request.Completed;
             }).OnMainThread
-                .Bind(painted => Session.Waited(cancellation => painted.WaitAsync(timeout, TimeProvider.System, cancellation), nameof(DisplayPipeline.DrawOverlay)));
+                .Bind(painted => Session.Waited(cancellation => painted.Task.WaitAsync(timeout, TimeProvider.System, cancellation), nameof(DisplayPipeline.DrawOverlay)));
 
         private void Painted(object? sender, DrawEventArgs args)
             => ignore(_pending is { } request

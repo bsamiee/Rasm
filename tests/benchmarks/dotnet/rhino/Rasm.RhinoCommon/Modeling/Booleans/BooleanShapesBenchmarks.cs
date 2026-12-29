@@ -48,12 +48,12 @@ public class BooleanShapesBenchmarks {
     [IterationCleanup]
     public void Verify() {
         BooleanShapes<Brep> cut = DigestValidator.Required(_cut);
-        double section = Width * Height;
+        const double Section = Width * Height;
         DigestValidator.Require(nameof(Updated), cut.Refused.IsEmpty && cut.Pieces.Count == Stones
             && toSeq(Range(0, Stones)).ForAll(at => {
                 double length = Length - Joint / 2d * ((at > 0 ? 1 : 0) + (at < Stones - 1 ? 1 : 0))
                     + _place * Shift * (at == Stones / 2 - 1 ? 1d : at == Stones / 2 ? -1d : 0d);
-                return cut.From(at) is [var stone] && stone.IsSolid && double.Abs(stone.GetVolume() - length * section) <= length * section * 1e-6d;
+                return cut.From(at) is [var stone] && stone.IsSolid && double.Abs(stone.GetVolume() - length * Section) <= length * Section * 1e-6d;
             }));
     }
 

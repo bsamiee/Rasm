@@ -21,7 +21,7 @@ public sealed class GeometryTests {
             static async (radius, count, thickness, depth, mortar) => {
                 double outer = radius + thickness / 10d;
                 double width = depth / 10d;
-                Arch arch = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(new(-radius, 0d, 0d), new(radius, 0d, 0d), Vector3d.ZAxis)) {
+                Arch arch = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Validated(new(-radius, 0d, 0d), new(radius, 0d, 0d), Vector3d.ZAxis).ThrowIfFail()) {
                     Ring = new ArchRing(outer - radius, width) { Count = count, Joint = mortar },
                 };
                 using Shapes<Brep> stones = await RhinoHost.RunAsync(ArchGeometry.Stones(ModelGrid.Model, arch));

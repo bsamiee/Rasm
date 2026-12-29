@@ -122,22 +122,21 @@ public class ComponentSolveBenchmarks {
             select unit);
 
     private IO<Unit> Validated(ModularComponent component, LoadCase load, SolutionReport report)
-        => (IO.lift(() => report.Valid.Map(static _ => unit)) >> IO.lift(environment => {
+        => IO.lift(environment => report.Valid().Bind(solution => {
             SolutionData data = DigestValidator.Required(component.State.Data);
-            DigestValidator.Require("Component output belongs to the reported solution", data.Id == report.Id);
+            DigestValidator.Require("Component output belongs to the reported solution", data.Id == solution.Id);
             (string Name, Func<BayForces, double> Read)[] ports = [
                 (nameof(BayForces.Moment), static row => row.Moment),
                 (nameof(BayForces.Shear), static row => row.Shear),
                 (nameof(BayForces.Deflection), static row => row.Deflection),
             ];
             DigestValidator.Require("The solve returned the structural result ports", component.Parameters.OutputCount == ports.Length);
-            toSeq(ports.Index()).Iter(port => {
-                Tree<double> tree = component.Parameters.Output(port.Index).Solved<double>(environment.Token).ThrowIfFail();
+            return toSeq(ports.Index()).Traverse(port => component.Parameters.Output(port.Index).Solved<double>(environment.Token).Map(tree => {
                 DigestValidator.Require($"{port.Item.Name} retained the input branch shape", tree.PathCount == Branches
                     && tree.AllTwigs.All(twig => twig.LeafCount == Items / Branches));
                 DigestValidator.Require($"{port.Item.Name} matched the current load", tree.NonNullItems.SequenceEqual(load.Expected.Select(port.Item.Read)));
-            });
-            return unit;
+                return unit;
+            })).As().Map(static _ => unit);
         })).OnMainThread;
 
     private Tree<double> TreeOf(ImmutableArray<StructuralBay> bays, Func<StructuralBay, double> select)

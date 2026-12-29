@@ -1,7 +1,6 @@
 using System.Globalization;
 using Rasm.Benchmarking;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -56,11 +55,13 @@ internal sealed class MountedPanel : IDisposable {
         try {
             HostAppearance appearance = new(
                 new ColorScheme(new Unicolour("#FFFFFF"), new Unicolour("#111111"), new Unicolour("#005FCC")),
-                new TextStyle { Family = s_typeface.FamilyName }, 13f, 22f, Rounding.Standard.Share, NodaTime.Duration.FromMilliseconds(50),
-                new QuantityFormat(CultureInfo.GetCultureInfo(script switch {
+                new TextStyle { Family = s_typeface.FamilyName }, fonts) {
+                Repeat = NodaTime.Duration.FromMilliseconds(50),
+                Format = new QuantityFormat(CultureInfo.GetCultureInfo(script switch {
                     TextScript.Latin => "en-US",
                     TextScript.MixedBidi => "fa-IR",
-                })), fonts);
+                })),
+            };
             SKRect bounds = SKRect.Create(size);
             Stage stage = new(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) };
             SolvedTheme theme = appearance.Solved().ThrowIfFail();
@@ -90,7 +91,7 @@ internal sealed class MountedPanel : IDisposable {
                 MaxLines = 1,
                 Width = Sizing.Fill,
             },
-            new View.Text($"{seed % 100}%") {
+            new View.Text(string.Create(CultureInfo.InvariantCulture, $"{seed % 100}%")) {
                 Style = StyleRole.Caption,
                 MaxLines = 1,
             }))];

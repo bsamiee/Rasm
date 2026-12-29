@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Editing;
@@ -8,6 +9,7 @@ using Rasm.Skia.Benchmarks.Sessions;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 
@@ -75,10 +77,10 @@ public class CollectionViewBenchmarks : IDisposable {
     private Seq<PaneContent> Library() {
         CollectionView<Key> gallery = new(new Bound<Seq<Key>>(new Key.Named("materials"), "Materials", Some(_materials), static _ => unitIO), Faced, identity) {
             Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(96f)), FillOdd = false },
-            Indexed = Some<Func<Key, IndexEntry>>(static key => new IndexEntry([key.Identifier]) { Section = $"Shelf {IndexOf(key) / Shelf}" }),
+            Indexed = Some<Func<Key, IndexEntry>>(static key => new IndexEntry([key.Identifier]) { Section = string.Create(CultureInfo.InvariantCulture, $"Shelf {IndexOf(key) / Shelf}") }),
             Matched = Regime switch {
                 CollectionViewRegime.Hovered => None,
-                CollectionViewRegime.Ranked => Some<Func<Key, Option<SearchMatch>>>(static key => new SearchMatch(Fraction.Create(IndexOf(key) % 97u / 97f)) { Facts = [new SearchFact("moss")] }),
+                CollectionViewRegime.Ranked => Some<Func<Key, Option<SearchMatch>>>(static key => new SearchMatch(Fraction.Clamped(IndexOf(key) % 97u / 97f)) { Facts = [new SearchFact("moss")] }),
             },
         };
         return [new PaneContent(MountedPanel.Pane, new Place.Panel(), Tier.Panel, gallery) { Width = Sizing.Fill, Height = Sizing.Fill }];
@@ -88,7 +90,7 @@ public class CollectionViewBenchmarks : IDisposable {
 
     private Item<Key> Faced(Key key)
         => new(_names[(int)IndexOf(key)]) {
-            Note = $"{IndexOf(key) + 1u} of {Materials}",
+            Note = string.Create(CultureInfo.InvariantCulture, $"{IndexOf(key) + 1u} of {Materials}"),
             Actions = [Row.Run<Key>("Apply", static _ => unitIO), Row.Run<Key>("Compare", static _ => unitIO), Row.Run<Key>("Select Its Uses", static _ => unitIO)],
         };
 

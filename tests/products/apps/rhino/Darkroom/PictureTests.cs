@@ -19,6 +19,7 @@ using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Units;
+using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.AppKit;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -87,18 +88,19 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
             from tolerances in Tolerances.Read(doc)
             from frames in Seq(new Vector4(0.25f, 0f, 0f, 1f), new Vector4(0f, 0.25f, 0f, 1f)).MapM(color => IO.lift(FrameSource.Of(Painted(color)))
                 .Bind(source => use(GradedFrame.Open(new StackRun(Some(doc), EffectChain.Empty), new RenderedView(source, doc, camera)))))
-            let picture = new PictureReading(Some(frames[0])) { Previous = Some(frames[1]), Tolerance = Some(tolerances) }
-            from shown in Seq(0.25f, 0.75f).MapM(position =>
-                from x in IO.lift(Fraction.Validated(position))
-                let split = new FrameKey.Line(new UnitLine(UnitPoint.Bottom with { X = x }, UnitPoint.Top with { X = x }))
-                let view = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) }
-                let room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
-                from drawn in use(RenderPicture.Shown(room, frames[0], room.Shown(session))(size))
-                from source in use(IO.lift(drawn.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held))))
-                from image in use(IO.lift(Assert.IsType<ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
-                from pixels in use(() => SKBitmap.FromImage(image))
-                select Seq(1, 4, 7).Map(i => pixels.GetPixel(i * size.Width / 8, size.Height / 2)).Strict())
-            select shown).OnMainThread);
+            select (Current: frames[0], Picture: new PictureReading(Some(frames[0])) { Previous = Some(frames[1]), Tolerance = Some(tolerances) }))
+            .Bind(pair => Seq(0.25f, 0.75f).MapM(position => IO.lift(Fraction.Validated(position)).Bind(x => {
+                FrameKey.Line split = new(new UnitLine(UnitPoint.Bottom with { X = x }, UnitPoint.Top with { X = x }));
+                WorkspaceView view = new() { Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) };
+                Workspace room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = pair.Picture, View = view };
+                return use(RenderPicture.Shown(room, pair.Current, room.Shown(session))(size)).Bind(Sampled);
+            }))).OnMainThread);
+
+        IO<Seq<SKColor>> Sampled(CameraFrame drawn)
+            => from source in use(IO.lift(drawn.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held))))
+               from image in use(IO.lift(Assert.IsType<ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
+               from pixels in use(() => SKBitmap.FromImage(image))
+               select Seq(1, 4, 7).Map(i => pixels.GetPixel(i * size.Width / 8, size.Height / 2)).Strict();
 
         Assert.Equal<int>([-1, 1, 1], samples[0].Map(static color => int.Sign(color.Green - color.Red)));
         Assert.Equal<int>([-1, -1, 1], samples[1].Map(static color => int.Sign(color.Green - color.Red)));
@@ -117,7 +119,8 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
         Task<int> first = ReadAsync(picture);
         Task<int> second = ReadAsync(picture);
         ready.SetResult(unit);
-        Assert.Equal([1, 1], await Task.WhenAll(first, second));
+        int[] together = await Task.WhenAll(first, second);
+        Assert.Equal([1, 1], together);
         Assert.Equal(2, await ReadAsync(picture with { SourceId = Guid.NewGuid() }));
         Assert.Equal(3, await ReadAsync(picture with { SourceRevision = 2 }));
         Assert.Equal(3, await ReadAsync(picture));

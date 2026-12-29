@@ -101,11 +101,13 @@ public class KeptIterationsBenchmarks {
             select unit);
 
     private static IO<Unit> Validated(ModularComponent component, Edit edit, SolutionReport report)
-        => (IO.lift(() => report.Valid.Map(static _ => unit)) >> IO.lift(environment => {
-            DigestValidator.Require("Component output belongs to the reported solution", DigestValidator.Required(component.State.Data).Id == report.Id);
-            double[] moments = [.. component.Parameters.Output(0).Solved<double>(environment.Token).ThrowIfFail().NonNullItems];
-            DigestValidator.Require("Every panel answered with the moment of its own span and load", moments.Length == edit.Moments.Length
-                && moments.Zip(edit.Moments).All(static pair => double.Abs(pair.First - pair.Second) <= Tolerance * pair.Second));
-            return unit;
+        => IO.lift(environment => report.Valid().Bind(solution => {
+            DigestValidator.Require("Component output belongs to the reported solution", DigestValidator.Required(component.State.Data).Id == solution.Id);
+            return component.Parameters.Output(0).Solved<double>(environment.Token).Map(tree => {
+                double[] moments = [.. tree.NonNullItems];
+                DigestValidator.Require("Every panel answered with the moment of its own span and load", moments.Length == edit.Moments.Length
+                    && moments.Zip(edit.Moments).All(static pair => double.Abs(pair.First - pair.Second) <= Tolerance * pair.Second));
+                return unit;
+            });
         })).OnMainThread;
 }

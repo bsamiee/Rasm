@@ -49,7 +49,8 @@ public class CodedVideoBenchmarks {
             => picture switch {
                 Picture.Generated { Generator: CodedFrame coded } => coded,
                 Picture.InputPass pass => Found(pass.Input),
-                _ => throw new InvalidOperationException($"{picture.GetType().Name} leads to no coded frame."),
+                Picture.Frame or Picture.Guide or Picture.Image or Picture.Generated or Picture.Pattern or Picture.Composited or Picture.Kernel
+                    => throw new InvalidOperationException($"{picture.GetType().Name} leads to no coded frame."),
             };
     }
 }

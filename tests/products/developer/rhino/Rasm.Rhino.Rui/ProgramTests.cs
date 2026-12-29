@@ -16,12 +16,12 @@ namespace Rasm.Rhino.Rui.Tests;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 internal abstract class PlotPlugIn : IDefined<PlugInDefinition> {
-    private static readonly CommandItem<Macro> s_open = new(
-        new CommandPresentation("Open") { Icon = Some<IconResource>(new IconResource.Embedded(typeof(IconResource).Assembly, "presets.svg")) },
-        new Macro("Open"));
-
     static PlugInDefinition IDefined<PlugInDefinition>.Definition { get; } = new() {
-        Toolbars = new RuiFile { Toolbars = [new("Files", [[s_open]])] },
+        Toolbars = new RuiFile {
+            Toolbars = [new("Files", [[new CommandItem<Macro>(
+                new CommandPresentation("Open") { Icon = Some<IconResource>(new IconResource.Embedded(typeof(IconResource).Assembly, "presets.svg")) },
+                new Macro("Open"))]])],
+        },
     };
 }
 
