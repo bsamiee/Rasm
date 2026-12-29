@@ -102,7 +102,7 @@ denoising_filter_reach_read(
 
 #define DENOISING_OPERATIONS(OPERATION) OPERATION(filter_create) OPERATION(filter_execute) OPERATION(filter_reach_read) OPERATION(filter_destroy)
 
-#define DENOISING_MEMBER(name) __typeof__(&denoising_##name) _Nonnull(name);
+#define DENOISING_MEMBER(name) __typeof__(&denoising_##name) _Nonnull name;
 
 typedef struct denoising_interface {
     DENOISING_OPERATIONS(DENOISING_MEMBER)
