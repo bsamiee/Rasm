@@ -304,16 +304,16 @@ auto controller_of(const CRhinoObject& object) -> std::expected<std::reference_w
 }
 
 auto captured_elsewhere(const CRhinoMorphControl& control) {
-    return in_controllers(control.DocumentRuntimeSerialNumber(), [&control](auto controls) {
+    ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> ids;
+    in_controllers(control.DocumentRuntimeSerialNumber(), [&control, &ids](auto controls) {
         auto others =
             std::move(controls) | std::views::filter([&control](const CRhinoMorphControl& candidate) { return &candidate != &control; }) | std::views::transform(captive_ids_of) | std::views::join;
-        ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> ids;
         std::ranges::for_each(others, [&ids](const ON_UuidList& held) {
             const auto rows = std::views::counted(held.Array(), held.Count());
             ids.insert(rows.begin(), rows.end());
         });
-        return ids;
     });
+    return ids;
 }
 
 auto stage_captive(const CRhinoObject& source) -> std::expected<Staged_captive, values::Rhino_error> {

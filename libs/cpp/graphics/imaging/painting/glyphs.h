@@ -8,6 +8,9 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/primitives.h"
 #else
+#include <stddef.h>
+#include <stdint.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus

@@ -27,27 +27,18 @@ namespace test::simulation {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CALLS]
-
-template <auto Destroy>
-auto made(auto create, auto... stated) {
-    return [&]<typename Handle>(void (*)(Handle*)) {
-        std::unique_ptr<Handle, std::constant_wrapper<Destroy>> value;
-        metal::done(create, stated..., std::out_ptr(value));
-        return value;
-    }(Destroy);
-}
-
 // --- [WORLDS]
 
 struct Library {
     metal::Compute_harness gpu = metal::checked(metal::Compute_harness::open({}));
-    std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held = [this] {
+    std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held;
+
+    Library() {
         const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
         NS_VALID_UNTIL_END_OF_SCOPE NSString* const script = metal::pipeline_script(NSProcessInfo.processInfo.environment[@"METAL_PIPELINE_SCRIPTS"]);
         const scheduling_opening opening{.script = script.fileSystemRepresentation};
-        return made<simulation_library_destroy>(simulation_library_open, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, &opening);
-    }();
+        metal::done(simulation_library_open, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, &opening, std::out_ptr(held));
+    }
 
     template <std::regular_invocable<NSUInteger, NSUInteger> Texel>
     auto filled(NSUInteger width, NSUInteger height, Texel texel, metal::Texture_layout layout = {}) const -> id<MTLTexture> {
@@ -108,7 +99,9 @@ struct World {
     std::unique_ptr<simulation_world, std::constant_wrapper<simulation_world_destroy>> held;
 
     World(const Library& owner, const simulation_clock& clock)
-        : library{owner}, held{made<simulation_world_destroy>(simulation_world_create, owner.held.get(), &clock)} {}
+        : library{owner} {
+        metal::done(simulation_world_create, owner.held.get(), &clock, std::out_ptr(held));
+    }
 
     auto reach(double time) const -> void { metal::done(simulation_world_advance, held.get(), time, scheduling_pace_shared, nullptr, nullptr); }
 
@@ -166,10 +159,10 @@ struct Fluid {
     std::unique_ptr<simulation_fluid, std::constant_wrapper<simulation_fluid_destroy>> held;
 
     Fluid(const Library& library, const Setting& setting)
-        : world{library, setting.clock}, held{[&] {
-              const auto scene = setting.stated();
-              return made<simulation_fluid_destroy>(simulation_fluid_create, world.held.get(), &setting.domain, &setting.resolution, &scene);
-          }()} {}
+        : world{library, setting.clock} {
+        const auto scene = setting.stated();
+        metal::done(simulation_fluid_create, world.held.get(), &setting.domain, &setting.resolution, &scene, std::out_ptr(held));
+    }
 
     auto edit(const Setting& setting) const -> void {
         const auto scene = setting.stated();

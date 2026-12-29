@@ -19,6 +19,7 @@
 #include <limits>
 #include <ranges>
 
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"

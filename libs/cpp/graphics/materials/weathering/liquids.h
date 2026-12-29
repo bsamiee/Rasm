@@ -4,11 +4,11 @@
 #include "data/parameters/vectors.h"
 #include "deposits.h"
 #include "fronts.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
-#include "graphics/materials/tooling/impressions.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 
@@ -182,6 +182,7 @@ static_assert(sizeof(material_spring) == 32U && sizeof(material_run) == 36U && s
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/tooling/impressions.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"

@@ -101,6 +101,17 @@ auto lane_of(MTLTextureSwizzle stated, const std::array<Image_lane, 4U>& held) -
 
 }
 
+// --- [OBJECTS]
+
+NSObject::~NSObject() = default;
+
+MTLDevice::~MTLDevice() = default;
+
+auto MTLCreateSystemDefaultDevice() -> id<MTLDevice> {
+    [[clang::no_destroy]] static const id<MTLDevice> device{std::make_shared<MTLDevice>()};
+    return device;
+}
+
 // --- [ALLOCATIONS]
 
 auto Occupied::overlaps(const Occupied& other) const -> bool {

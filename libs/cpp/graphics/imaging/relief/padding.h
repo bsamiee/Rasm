@@ -9,6 +9,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #else
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 #endif
 

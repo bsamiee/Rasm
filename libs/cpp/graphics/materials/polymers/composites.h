@@ -8,12 +8,14 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/layering.h"
-#include "graphics/materials/structure/solids.h"
+#include "graphics/materials/textiles/fibers.h"
 #include "graphics/materials/textiles/weave.h"
-#include "graphics/materials/textiles/yarn.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/solids.h"
+#include "graphics/materials/textiles/yarn.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"

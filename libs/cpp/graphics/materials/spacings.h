@@ -6,8 +6,8 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "design.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/repeats.h"
-#include "library.h"
 
 #ifdef __cplusplus
 extern "C" {

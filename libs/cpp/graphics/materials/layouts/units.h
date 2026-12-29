@@ -7,6 +7,7 @@
 #include "graphics/shading/primitives.h"
 #include "matching.h"
 #include "unit_list.h"
+#include "zones.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/relief/domain.h"

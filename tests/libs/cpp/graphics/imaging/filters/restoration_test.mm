@@ -54,8 +54,9 @@ TEST_CASE("Quieting photon noise evens a flat picture and keeps its mean light",
     @autoreleasepool {
         const Operation_stage stage{side, side};
         const imaging_noise settings{.reduction = {.noise = noise, .luminance = 2.0F, .chroma = 2.0F}, .measurement = {.share = 0.5F, .clipping = 100.0F}, .levels = 1U};
-        const auto quiet =
-            stage.picture(imaging_noise_plan, settings, imaging_noise_role_quiet, {{imaging_noise_role_picture, stage.plane([&](std::uint32_t x, std::uint32_t y) { return given[y * side + x]; })}});
+        const auto quiet = stage.picture(imaging_noise_plan, settings, imaging_noise_role_quiet, {{.role = imaging_noise_role_picture, .object = stage.plane([&](std::uint32_t x, std::uint32_t y) {
+                                                                                                       return given[y * side + x];
+                                                                                                   })}});
         const auto before = Moments::of(given);
         const auto after = Moments::of(quiet);
         CHECK_THAT(after.mean, Catch::Matchers::WithinRel(before.mean, 0.01));
@@ -71,7 +72,7 @@ TEST_CASE("Grain added against banding stays within one step of the output's cod
     constexpr NSUInteger side = 32;
     with_image(side, side, [&](const Image& image) {
         const imaging_debanding settings{
-            .deband = {.radius = 8.0F, .threshold = 0.02F, .dither = 1.0F, .step = step}, .output = {.law = shading_transfer_law_power, .exponent = {exponent, exponent, exponent}}
+            .deband = {.radius = 8.0F, .threshold = 0.02F, .dither = 1.0F, .step = step}, .output = {.law = shading_transfer_law_power, .exponent = {.x = exponent, .y = exponent, .z = exponent}}
         };
         const auto actual = image.pass("imaging_deband_picture", {image.solid(gray(light), side, side)}, {image.uniform(settings)});
         const auto code = [](float level) static { return std::pow(level, 1.0F / exponent); };

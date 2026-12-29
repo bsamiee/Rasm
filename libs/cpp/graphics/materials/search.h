@@ -6,6 +6,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/appearance.h"
+#include "graphics/scheduling/queue.h"
 #include "library.h"
 
 #ifdef __cplusplus

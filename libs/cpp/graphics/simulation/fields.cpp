@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <iterator>
+#include <ranges>
 #include <span>
 #include <utility>
 #include <vector>

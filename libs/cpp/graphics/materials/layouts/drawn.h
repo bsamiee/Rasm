@@ -1,15 +1,15 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
-#include "graphics/imaging/relief/regions.h"
-#include "graphics/shading/fields/paths.h"
-#include "graphics/shading/primitives.h"
 #include "unit_list.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/relief/regions.h"
 #include "graphics/materials/stage.h"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #else

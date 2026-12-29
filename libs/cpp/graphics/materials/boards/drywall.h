@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef __METAL_VERSION__
+#include <stdint.h>
+#endif
+
 #include "data/parameters/parameter.h"
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/breakage/detachment.h"
@@ -8,13 +12,13 @@
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/texel.h"
 #include "graphics/materials/tooling/application.h"
 #include "graphics/shading/fields/field.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/materials/texel.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"

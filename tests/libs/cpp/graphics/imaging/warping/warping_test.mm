@@ -15,6 +15,7 @@
 #include <span>
 #include <vector>
 
+#include "graphics/imaging/warping/maps.h"
 #include "graphics/imaging/warping/resampling.h"
 #include "graphics/imaging/warping/strokes.h"
 #include "graphics/scheduling/plan.hxx"

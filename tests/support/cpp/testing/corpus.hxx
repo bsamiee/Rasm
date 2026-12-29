@@ -31,7 +31,7 @@ inline auto bytes_of(const std::filesystem::path& seed) -> std::vector<std::uint
     std::vector<std::uint8_t> bytes(std::filesystem::file_size(seed));
     std::ranges::generate(bytes, [&file] {
         const auto byte = std::fgetc(file.get());
-        REQUIRE(byte != EOF);
+        REQUIRE(std::in_range<std::uint8_t>(byte));
         return static_cast<std::uint8_t>(byte);
     });
     return bytes;

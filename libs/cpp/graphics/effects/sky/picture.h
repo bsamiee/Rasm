@@ -11,6 +11,7 @@
 #include "graphics/shading/textures.h"
 #else
 #include <stddef.h>
+#include <stdint.h>
 
 #include "ephemeris.h"
 #include "fog.h"

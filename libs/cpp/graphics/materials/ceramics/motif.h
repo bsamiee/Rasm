@@ -1,13 +1,12 @@
 #pragma once
 
-#include "clay_forming.h"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/symmetry.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "clay_forming.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/noise.h"

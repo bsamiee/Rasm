@@ -11,6 +11,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+#else
+#include <stdint.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

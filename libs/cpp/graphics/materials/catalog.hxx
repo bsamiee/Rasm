@@ -26,9 +26,12 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
+#include "data/parameters/parameter.h"
 #include "design.h"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/shading/fields/control.h"
 #include "library.h"
+#include "stage.h"
 
 #pragma clang assume_nonnull begin
 

@@ -1,14 +1,16 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "bake.h"
 #include "data/parameters/parameter.h"
 #include "design.h"
 #include "graphics/materials/sampling/pages.h"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/primitives.h"
-#include "library.h"
+#include "texel.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -7,7 +7,7 @@
 
 scheduling_clock* scheduling_clock_of(id<MTL4CommandQueue> queue) {
     NSMutableData* const held = scheduling_associated(queue, @selector(schedulingClock), ^{
-        return [NSMutableData dataWithLength:sizeof(scheduling_clock)];
+        return scheduling_storage(sizeof(scheduling_clock));
     });
     return (scheduling_clock*)held.mutableBytes;
 }

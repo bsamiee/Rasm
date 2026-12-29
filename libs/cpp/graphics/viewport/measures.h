@@ -7,6 +7,8 @@
 #include "view.h"
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
+#else
+#include <stdint.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

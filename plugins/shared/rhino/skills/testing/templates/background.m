@@ -12,6 +12,7 @@
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFDictionary.h>
 #include <CoreFoundation/CFPreferences.h>
+#include <CoreFoundation/CFString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSCharacterSet.h>
@@ -94,8 +95,9 @@ static bool contain(void(NS_NOESCAPE ^ work)()) {
 }
 
 static bool locked(os_unfair_lock* lock, void(NS_NOESCAPE ^ work)()) {
+    bool completed = false;
     os_unfair_lock_lock(lock);
-    const bool completed = contain(work);
+    completed = contain(work);
     os_unfair_lock_unlock(lock);
     return completed;
 }
@@ -145,16 +147,13 @@ static const struct Host_application* _Nullable host_application() {
 // --- [PREFERENCES]
 
 static CFStringRef preference_domain(const struct Background_profile* _Nullable profile, CFStringRef app) {
-    if (profile == nullptr || app == nullptr || app == kCFPreferencesAnyApplication) {
-        return app;
+    if (profile != nullptr && app != nullptr && app != kCFPreferencesAnyApplication && CFEqual(app, (__bridge CFStringRef)profile->domain) == 0U) {
+        NSString* const name = (__bridge NSString*)app;
+        const bool current = app == kCFPreferencesCurrentApplication || [profile->process isEqualToString:name] || [profile->bundle_identifier isEqualToString:name];
+        const struct Host_application* const host = current ? nullptr : host_application();
+        return current || (host != nullptr && [host->identifier isEqualToString:name]) ? (__bridge CFStringRef)profile->domain : app;
     }
-    NSString* const name = (__bridge NSString*)app;
-    if ([profile->domain isEqualToString:name]) {
-        return app;
-    }
-    const bool current = app == kCFPreferencesCurrentApplication || [profile->process isEqualToString:name] || [profile->bundle_identifier isEqualToString:name];
-    const struct Host_application* const host = current ? nullptr : host_application();
-    return current || (host != nullptr && [host->identifier isEqualToString:name]) ? (__bridge CFStringRef)profile->domain : app;
+    return app;
 }
 
 static NSString* redirected_name(const struct Background_profile* profile, NSString* name) { return (__bridge NSString*)preference_domain(profile, (__bridge CFStringRef)name); }
@@ -252,23 +251,24 @@ static void report_refusal(const struct Background_profile* profile, NSString* _
     const bool on_main = NSThread.isMainThread;
     if (on_main) {
         record_refusal(profile, describe);
+        if (completion == nil) {
+            return;
+        }
     }
-    if (!on_main || completion != nil) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!on_main) {
-                record_refusal(profile, describe);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!on_main) {
+            record_refusal(profile, describe);
+        }
+        @autoreleasepool {
+            if (completion != nil && !contain(^{
+                    completion(NSModalResponseAbort);
+                })) {
+                record_refusal(profile, ^{
+                    return @"sheet cancellation callback failed";
+                });
             }
-            @autoreleasepool {
-                if (completion != nil && !contain(^{
-                        completion(NSModalResponseAbort);
-                    })) {
-                    record_refusal(profile, ^{
-                        return @"sheet cancellation callback failed";
-                    });
-                }
-            }
-        });
-    }
+        }
+    });
 }
 
 static void collect_text(NSView* _Nullable view, NSMutableArray<NSString*>* labels) {
@@ -327,8 +327,10 @@ static Class _Nullable document_class(NSArray<NSDictionary<NSString*, id>*>* _Nu
 
 static NSArray<NSString*>* _Nullable extension_tags(NSArray<NSDictionary<NSString*, id>*>* _Nullable declarations, NSString* type) {
     for (NSDictionary<NSString*, id>* row in declarations) {
-        if ([row[@"UTTypeIdentifier"] isEqualToString:type]) {
-            NSObject* const extensions = row[@"UTTypeTagSpecification"][@"public.filename-extension"];
+        NSString* const identifier = row[@"UTTypeIdentifier"];
+        if ([identifier isEqualToString:type]) {
+            NSDictionary<NSString*, id>* const tags = row[@"UTTypeTagSpecification"];
+            NSObject* const extensions = tags[@"public.filename-extension"];
             return [extensions isKindOfClass:NSString.class] ? @[ (NSString*)extensions ] : [extensions isKindOfClass:NSArray.class] ? (NSArray<NSString*>*)extensions : nil;
         }
     }
@@ -344,23 +346,23 @@ static Class _Nullable host_document_class(NSString* type) {
         NSArray<NSString*>* const identifiers = row[@"LSItemContentTypes"];
         return [name isEqualToString:type] || [identifiers containsObject:type];
     });
-    if (named != Nil) {
-        return named;
-    }
-    NSArray<NSString*>* const exported = extension_tags(info[@"UTExportedTypeDeclarations"], type);
-    NSArray<NSString*>* const extensions = exported != nil ? exported : extension_tags(info[@"UTImportedTypeDeclarations"], type);
-    return extensions.count == 0 ? Nil : document_class(rows, ^BOOL(NSDictionary<NSString*, id>* row) {
-        NSArray<NSString*>* const identifiers = row[@"LSItemContentTypes"];
-        NSArray<NSString*>* const legacy = identifiers.count == 0 ? row[@"CFBundleTypeExtensions"] : nil;
-        for (NSString* candidate in legacy) {
-            for (NSString* extension in extensions) {
-                if ([candidate caseInsensitiveCompare:extension] == NSOrderedSame) {
-                    return YES;
+    if (named == Nil) {
+        NSArray<NSString*>* const exported = extension_tags(info[@"UTExportedTypeDeclarations"], type);
+        NSArray<NSString*>* const extensions = exported != nil ? exported : extension_tags(info[@"UTImportedTypeDeclarations"], type);
+        return extensions.count == 0 ? Nil : document_class(rows, ^BOOL(NSDictionary<NSString*, id>* row) {
+            NSArray<NSString*>* const identifiers = row[@"LSItemContentTypes"];
+            NSArray<NSString*>* const legacy = identifiers.count == 0 ? row[@"CFBundleTypeExtensions"] : nil;
+            for (NSString* candidate in legacy) {
+                for (NSString* extension in extensions) {
+                    if ([candidate caseInsensitiveCompare:extension] == NSOrderedSame) {
+                        return YES;
+                    }
                 }
             }
-        }
-        return NO;
-    });
+            return NO;
+        });
+    }
+    return named;
 }
 
 static void order_document_behind(NSWindow* window, SEL selector, IMP _Nullable original) {
@@ -554,7 +556,7 @@ static bool install_profile(struct Installation* state, NSString* domain, NSStri
     return true;
 }
 
-static NSString* _Nullable utf8_string(const char* _Nullable text) { return text == nullptr ? nil : [NSString stringWithUTF8String:text]; }
+static NSString* _Nullable utf8_string(const char* _Nullable text) { return text == nullptr ? nil : CFBridgingRelease(CFStringCreateWithCString(kCFAllocatorDefault, text, kCFStringEncodingUTF8)); }
 
 static bool install_background(const char* _Nullable preferences, const char* _Nullable alerts, NSString* _Nonnull(NS_NOESCAPE ^ _Nonnull process)()) {
     struct Installation* const state = installation();

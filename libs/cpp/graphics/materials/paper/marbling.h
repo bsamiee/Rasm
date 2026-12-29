@@ -2,7 +2,7 @@
 
 #include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/primitives.h"
 
@@ -78,6 +78,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marbling {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/cellular.h"

@@ -2,7 +2,6 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
@@ -195,6 +194,7 @@ MEANING("The rim of an opening, ready to be measured in any direction") static i
 #endif
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
 
 inline auto imaging_iris_boundary::operator()(const float angle) const -> float { return imaging_iris_rim(*this, angle); }
 

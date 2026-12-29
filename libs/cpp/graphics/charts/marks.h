@@ -8,6 +8,7 @@
 #include "graphics/shading/fields/shapes.h"
 #else
 #include <stddef.h>
+#include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
 

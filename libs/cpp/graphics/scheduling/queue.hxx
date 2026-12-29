@@ -3,12 +3,10 @@
 #include <Foundation/Foundation.h>
 #include <Metal/Metal.h>
 #include <objc/objc.h>
-#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +25,7 @@
 #include <vector>
 
 #include "data/outcomes/overloaded.hxx"
+#include "data/parameters/vectors.h"
 #include "errors.hxx"
 #include "pace.h"
 #include "plan.h"

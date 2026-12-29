@@ -1,8 +1,14 @@
 #include <metal_stdlib>
 
+#include "frame.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/value_scale.h"
+#include "graphics/vector/ribbons.h"
 #include "series.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

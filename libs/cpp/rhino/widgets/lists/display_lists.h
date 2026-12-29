@@ -3,7 +3,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/guides.h"

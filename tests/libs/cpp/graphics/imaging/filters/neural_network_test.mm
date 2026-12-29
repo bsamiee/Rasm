@@ -42,7 +42,7 @@ auto evaluated(const imaging_neural_pass& pass, std::span<const float> weights, 
 
 auto passed(const Operation_stage& stage, const imaging_neural_layer& layer, std::span<const float> weights, id<MTLTexture> _Nonnull source) -> std::vector<std::array<float, 4>> {
     const imaging_neural_network network{.layers = &layer, .layer_count = 1U, .weights = weights.data(), .weight_count = weights.size()};
-    return stage.picture(imaging_neural_plan, network, imaging_neural_role_target, {{imaging_neural_role_guide, source}});
+    return stage.picture(imaging_neural_plan, network, imaging_neural_role_target, {{.role = imaging_neural_role_guide, .object = source}});
 }
 
 }

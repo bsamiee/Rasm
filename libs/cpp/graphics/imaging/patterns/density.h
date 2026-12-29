@@ -2,18 +2,18 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/textures.h"
-#include "noise.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/color/step_arguments.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/textures.h"
+#include "noise.h"
 #else
 #include <stddef.h>
 

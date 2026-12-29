@@ -27,9 +27,10 @@
 #include <variant>
 #include <vector>
 
+#ifdef __OBJC__
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
-#include "data/outcomes/traversal.hxx"
+#endif
 #include "queue.h"
 
 #pragma clang assume_nonnull begin

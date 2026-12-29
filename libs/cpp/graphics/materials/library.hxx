@@ -21,17 +21,18 @@
 #include <utility>
 #include <vector>
 
-#include "bake.h"
 #include "catalog.hxx"
+#include "data/parameters/parameter.h"
+#include "design.h"
 #include "design.hxx"
 #include "graphics/scheduling/errors.hxx"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/fields/pictures.h"
+#include "library.h"
 #include "loss.h"
-#include "records.hxx"
 #include "spacings.h"
-#include "stage.h"
 
 #pragma clang assume_nonnull begin
 

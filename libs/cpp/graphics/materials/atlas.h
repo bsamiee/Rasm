@@ -1,11 +1,10 @@
 #pragma once
 
-#include <stddef.h>
-#include <stdint.h>
-
 #include "bake.h"
+#include "data/parameters/parameter.h"
 #include "geometry/meshes/atlas.h"
 #include "geometry/meshes/body.h"
+#include "graphics/scheduling/queue.h"
 #include "library.h"
 
 #ifdef __cplusplus

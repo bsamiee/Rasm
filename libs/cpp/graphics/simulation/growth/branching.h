@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"

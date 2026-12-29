@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/parameters/parameter.h"
 #include "distance_transform.h"
 #include "graphics/imaging/relief/padding.h"
 #include "graphics/scheduling/plan.h"

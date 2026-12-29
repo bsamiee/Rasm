@@ -12,6 +12,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/kernel.h"
 #include "light_leaks.h"
+#include "stocks.h"
 
 #ifdef __cplusplus
 extern "C" {

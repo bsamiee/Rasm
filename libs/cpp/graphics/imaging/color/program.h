@@ -5,7 +5,6 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
-#include "step_arguments.h"
 
 #ifdef __METAL_VERSION__
 #include "channels.h"
@@ -19,6 +18,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "layers.h"
 #include "luts.h"
+#include "step_arguments.h"
 #include "tone.h"
 #else
 #include <stddef.h>

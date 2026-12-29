@@ -7,6 +7,8 @@
 #include "evaluation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/surfaces/location.h"
+#else
+#include <stdint.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

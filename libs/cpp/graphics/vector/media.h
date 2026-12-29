@@ -12,6 +12,8 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#else
+#include <stddef.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

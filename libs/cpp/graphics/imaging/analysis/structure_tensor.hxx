@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "graphics/imaging/filters/downsampling.hxx"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #endif
 

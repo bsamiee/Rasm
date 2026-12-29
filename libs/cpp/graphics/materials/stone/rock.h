@@ -10,10 +10,10 @@
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

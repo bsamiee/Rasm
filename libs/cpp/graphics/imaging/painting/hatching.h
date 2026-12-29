@@ -6,6 +6,8 @@
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/primitives.h"
 #ifndef __METAL_VERSION__
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 #endif
 

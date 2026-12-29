@@ -11,9 +11,11 @@
 #include <vector>
 
 #include "catalog.hxx"
+#include "data/parameters/parameter.h"
 #include "design.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/lowering.h"
 
 namespace graphics::materials {
@@ -66,7 +68,7 @@ struct Field_share {
     std::uint32_t field{};
     field_measure measure{};
 
-    auto operator<=>(const Field_share&) const = default;
+    auto operator<=>(const Field_share&) const -> std::strong_ordering = default;
 };
 
 struct Field_plan {

@@ -10,8 +10,10 @@
 #include "mixture.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
+#include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/motion.h"

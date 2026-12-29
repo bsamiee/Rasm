@@ -75,7 +75,7 @@ auto shaders_on(Scene& state, id<MTLDevice> device) -> std::expected<std::shared
 // --- [LIBRARY]
 
 Shaders::Shaders(id<MTLDevice> device, std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions)
-    : functions_{functions}, pipelines_{device} {}
+    : functions_{std::move(functions)}, pipelines_{device} {}
 
 auto Shaders::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Shaders>, values::Rhino_error> {
     return viewport::library_of(device).and_then([device](id<MTLLibrary> library) {
@@ -84,9 +84,9 @@ auto Shaders::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Shader
             NSString* const symbol = [[NSString alloc] initWithBytes:name.data() length:name.size() encoding:NSASCIIStringEncoding];
             return symbol != nil ? [library newFunctionWithName:symbol constantValues:[MTLFunctionConstantValues new] error:nil] : nil;
         };
-        const auto functions = std::apply([&load](auto... entries) { return std::array<id<MTLFunction>, sizeof...(entries)>{load(entries)...}; }, magic_enum::enum_values<Entry>());
+        auto functions = std::apply([&load](auto... entries) { return std::array<id<MTLFunction>, sizeof...(entries)>{load(entries)...}; }, magic_enum::enum_values<Entry>());
         return require(std::ranges::none_of(functions, [](id<MTLFunction> function) static { return function == nil; }), values::Rhino_error::missing).transform([&] {
-            return std::shared_ptr<Shaders>{new Shaders{device, functions}};
+            return std::shared_ptr<Shaders>{new Shaders{device, std::move(functions)}};
         });
     });
 }
@@ -185,8 +185,6 @@ auto with_depth(CRhinoDisplayPipeline& pipeline, viewport::Depth_test::Shown pas
         return std::invoke(drawn);
     };
     return pass == viewport::Depth_test::Shown::before ? std::invoke(drawn) : above();
-}
-
 }
 
 struct Drawing {
@@ -313,6 +311,8 @@ private:
         evaluation.get().points.push_back(point);
     }
 };
+
+}
 
 auto passes_of(bool always_in_front, const rhino_style& row) noexcept -> std::span<const viewport::Depth_test::Shown> {
     static constexpr auto order = magic_enum::enum_values<viewport::Depth_test::Shown>();

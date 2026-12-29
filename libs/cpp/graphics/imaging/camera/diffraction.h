@@ -10,6 +10,8 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
+#else
+#include <stddef.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -5,13 +5,16 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/random/sequences.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/camera.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/sequences.h"
 #else
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus

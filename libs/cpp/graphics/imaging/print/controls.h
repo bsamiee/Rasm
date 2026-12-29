@@ -1,13 +1,12 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "halftones.h"
 #include "processes.h"
-
-#ifdef __METAL_VERSION__
 
 // --- [VALUES] --------------------------------------------------------------------------
 

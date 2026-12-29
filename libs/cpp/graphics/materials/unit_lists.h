@@ -1,13 +1,13 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
-#include "bake.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "design.h"
 #include "graphics/materials/layouts/unit_list.h"
-#include "library.h"
+#include "graphics/scheduling/queue.h"
 
 #ifdef __cplusplus
 extern "C" {

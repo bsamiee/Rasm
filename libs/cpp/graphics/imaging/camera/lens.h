@@ -5,7 +5,6 @@
 #include "data/parameters/vectors.h"
 #include "exposure.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -204,6 +203,7 @@ MEANING("The lens at its f-number before a picture so many pixels large. As it c
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 

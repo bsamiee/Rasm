@@ -7,16 +7,17 @@
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "maps.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
+#include "maps.h"
 #else
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
+#include "strokes.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

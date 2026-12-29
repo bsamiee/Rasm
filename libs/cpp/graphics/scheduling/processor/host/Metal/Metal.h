@@ -170,7 +170,7 @@ public:
 
     NSObject(NSObject&&) = delete;
 
-    virtual ~NSObject() = default;
+    virtual ~NSObject();
 
     static auto handle() -> void* _Nullable { return nullptr; }
 };
@@ -179,6 +179,8 @@ class NSURL;
 
 class MTLDevice final : public NSObject {
 public:
+    ~MTLDevice() override;
+
     static auto maxBufferLength() -> std::uint64_t { return PTRDIFF_MAX; }
 
     static auto recommendedMaxWorkingSetSize() -> std::uint64_t { return graphics::emulation::available_memory() + currentAllocatedSize(); }
@@ -301,10 +303,7 @@ class MTL4ComputeCommandEncoder final : public NSObject {};
 
 constexpr auto MTLSizeMake(NSUInteger width, NSUInteger height, NSUInteger depth) -> MTLSize { return {width, height, depth}; }
 
-inline auto MTLCreateSystemDefaultDevice() -> id<MTLDevice> {
-    [[clang::no_destroy]] static const id<MTLDevice> device{std::make_shared<MTLDevice>()};
-    return device;
-}
+auto MTLCreateSystemDefaultDevice() -> id<MTLDevice>;
 
 auto registered(std::shared_ptr<MTLTexture> made) -> std::shared_ptr<MTLTexture>;
 

@@ -1,9 +1,11 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/control.h"
 #include "library.h"
 #include "texel.h"

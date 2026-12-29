@@ -3,7 +3,6 @@
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/print/inks.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,6 +38,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
 #ifdef __METAL_VERSION__
 
 #include "graphics/imaging/print/sheet_light.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"

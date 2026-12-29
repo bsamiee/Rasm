@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>

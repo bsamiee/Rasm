@@ -10,6 +10,7 @@
 
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/filters/downsampling.hxx"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/primitives.h"
 #include "pyramids.h"

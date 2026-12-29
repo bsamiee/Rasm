@@ -51,7 +51,7 @@ TEST_CASE("A filter weighs each clamped neighbor by the tap at its offset, up to
             .across = shading_texture_wrap_clamp,
             .down = shading_texture_wrap_clamp
         };
-        const auto actual = stage.picture(imaging_correlation_plan, correlation, imaging_correlation_role_answer, {{imaging_correlation_role_picture, picture}});
+        const auto actual = stage.picture(imaging_correlation_plan, correlation, imaging_correlation_role_answer, {{.role = imaging_correlation_role_picture, .object = picture}});
         std::ranges::for_each(std::views::indices(std::int32_t{width * height}), [&](std::int32_t at) {
             const auto x = at % width;
             const auto y = at / width;

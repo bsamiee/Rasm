@@ -4,7 +4,6 @@
 #include "data/parameters/vectors.h"
 #include "field.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/random/hash.h"
 #ifdef __METAL_VERSION__
 #include "cellular.h"
 #include "filtered.h"
@@ -12,6 +11,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "repeats.h"
 #endif

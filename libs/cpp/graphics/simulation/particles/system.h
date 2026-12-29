@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 #include "data/parameters/parameter.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/simulation/domain.h"

@@ -9,6 +9,7 @@
 #include "graphics/materials/structure/layering.h"
 #include "graphics/materials/tooling/impressions.h"
 #include "graphics/materials/weathering/deposits.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/primitives.h"
 

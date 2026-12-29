@@ -9,6 +9,9 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
 #else
+#include <stddef.h>
+#include <stdint.h>
+
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus

@@ -25,7 +25,7 @@ TEST_CASE("A guided average evens a ripple and keeps the edge between two colors
             return x < side / 2U ? std::array{level, 0.0F, 0.0F, 1.0F} : std::array{0.0F, green * level, 0.0F, 1.0F};
         });
         const imaging_guided_filter filter{.guide = {.light = {.rgb = weights}, .color = 1.0F}, .tolerance = 0.1F, .radius = 8U, .reduction = 1U};
-        const auto actual = stage.picture(imaging_guided_filter_plan, filter, imaging_guided_role_smoothed, {{imaging_guided_role_picture, source}});
+        const auto actual = stage.picture(imaging_guided_filter_plan, filter, imaging_guided_role_smoothed, {{.role = imaging_guided_role_picture, .object = source}});
         const auto at = [&](std::uint32_t x) { return actual[std::size_t{side / 2U} * side + x]; };
         const auto last_red = at(side / 2U - 1U);
         const auto first_green = at(side / 2U);

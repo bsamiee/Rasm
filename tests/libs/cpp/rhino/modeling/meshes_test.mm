@@ -60,8 +60,8 @@ auto combine(const ON_BoundingBox& lower, const ON_BoundingBox& upper, rhino_mes
     const rhino_rows pieces{.context = &answer, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
                                 const auto extent = static_cast<std::ptrdiff_t>(count);
                                 const auto made = std::views::zip(std::views::counted(static_cast<const rhino_mesh_boolean_result*>(rows), extent), std::views::counted(geometry, extent));
-                                std::ranges::for_each(made, [context](const auto& piece) {
-                                    const auto& [row, slot] = piece;
+                                std::ranges::for_each(made, [context](auto&& piece) {
+                                    auto& [row, slot] = piece;
                                     static_cast<Boolean_answer*>(context)->take(row, std::unique_ptr<ON_Geometry>{std::exchange(slot, nullptr)});
                                 });
                                 return rhino_status_done;

@@ -73,7 +73,7 @@ auto pack(std::span<Heap_block> blocks) -> std::size_t {
 // --- [CACHES]
 
 Memory::Registration::Registration(const Memory& memory, Cache cache)
-    : caches_{memory.caches}, entry_{[NSMutableData dataWithLength:sizeof(Entry)]} {
+    : caches_{memory.caches}, entry_{scheduling_storage(sizeof(Entry))} {
     std::construct_at(static_cast<Entry*>(entry_.mutableBytes), cache);
     @synchronized(caches_) {
         [caches_ addObject:entry_];
@@ -92,7 +92,7 @@ Memory::Registration::~Registration() {
 auto Memory::trim() const -> void {
     std::ranges::for_each(filled(caches), [](NSMutableArray<NSMutableData*>* list) static {
         NSMutableData* const gate = scheduling_associated(list, @selector(schedulingCacheSweep), ^{
-            NSMutableData* const storage = [NSMutableData dataWithLength:sizeof(Sweep)];
+            NSMutableData* const storage = scheduling_storage(sizeof(Sweep));
             std::construct_at(static_cast<Sweep*>(storage.mutableBytes));
             return storage;
         });

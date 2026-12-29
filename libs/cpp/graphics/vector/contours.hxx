@@ -3,7 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #ifndef __METAL_VERSION__
-#include <stdint.h>
+#include <cstdint>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

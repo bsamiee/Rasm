@@ -1,5 +1,6 @@
 #pragma once
 
+#include <embree4/rtcore_device.h>
 #include <embree4/rtcore_scene.h>
 
 #include <Eigen/Core>

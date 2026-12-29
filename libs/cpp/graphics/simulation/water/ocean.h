@@ -10,6 +10,7 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/simulation/world.h"
 #include "liquid.h"
 #include "shallow_water.h"

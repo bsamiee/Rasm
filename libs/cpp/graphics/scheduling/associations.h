@@ -11,6 +11,12 @@
 @property (nonatomic, readonly) NSMutableData* schedulingCacheSweep;
 @end
 
+static inline NSMutableData* scheduling_storage(NSUInteger length) {
+    NSMutableData* const storage = [NSMutableData new];
+    storage.length = length;
+    return storage;
+}
+
 static inline id scheduling_associated(id owner, SEL key, id (^open)(void)) {
     @synchronized(owner) {
         const id found = objc_getAssociatedObject(owner, key);

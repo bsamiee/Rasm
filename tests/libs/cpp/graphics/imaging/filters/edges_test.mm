@@ -50,7 +50,7 @@ TEST_CASE("A line along a mask is as wide as the field its width follows, here t
     const auto mask = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{x == spine ? 0.8F : 0.2F, 0.0F, 0.0F, 1.0F}; });
     const auto depth = stage.plane([&](std::uint32_t, std::uint32_t y) { return std::array{meters(y), 0.0F, 0.0F, 1.0F}; });
     const auto under = stage.plane([](std::uint32_t, std::uint32_t) static { return green; });
-    const field_ramp ahead{.shape = field_ramp_shape_linear, .past = field_repeat_continued, .basis = field_basis_site, .start = {}, .end = {0.0F, 0.0F, 1.0F}};
+    const field_ramp ahead{.shape = field_ramp_shape_linear, .past = field_repeat_continued, .basis = field_basis_site, .start = {}, .end = {.z = 1.0F}};
     const field_node node{.type = field_kind_ramp, .record = &ahead};
     const field_control follows{.field = 1U, .lane = field_lane_x, .reach = field_reach_texel, .offset = offsetof(imaging_contour_line, width), .lanes = 1U, .scalar = parameter_scalar_float32};
     imaging_contour_line line{.color = {1.0F, 0.0F, 0.0F, 1.0F}, .width = 4.0F};
@@ -60,7 +60,7 @@ TEST_CASE("A line along a mask is as wide as the field its width follows, here t
     const auto actual = stage.picture(imaging_contours_plan,
         lines(strokes, marks, kept),
         imaging_contour_role_drawing,
-        {{imaging_contour_role_depth, depth}, {imaging_contour_role_under, under}, {imaging_contour_role_guide, mask}});
+        {{.role = imaging_contour_role_depth, .object = depth}, {.role = imaging_contour_role_under, .object = under}, {.role = imaging_contour_role_guide, .object = mask}});
     std::ranges::for_each(std::views::indices(actual.size()), [&](std::size_t at) {
         const auto x = static_cast<std::uint32_t>(at) % width;
         const auto y = static_cast<std::uint32_t>(at) / width;
@@ -69,7 +69,7 @@ TEST_CASE("A line along a mask is as wide as the field its width follows, here t
         const float half = 0.5F * meters(y);
         const float ink = std::clamp(std::min(half, distance + 0.5F) - std::max(-half, distance - 0.5F), 0.0F, 1.0F);
         const float left = kept * (1.0F - ink);
-        CHECK_THAT(actual[at], Catch::Matchers::RangeEquals(std::array{ink, left, 0.0F, ink + left}, test::Tolerance{1e-5}));
+        CHECK_THAT(actual[at], Catch::Matchers::RangeEquals(std::array{ink, left, 0.0F, ink + left}, test::Tolerance{.absolute = 1e-5}));
     });
 }
 
@@ -87,7 +87,7 @@ TEST_CASE("A stroke follows all of its marks and keeps them from the strokes aft
     const auto actual = stage.picture(imaging_contours_plan,
         lines(std::span{strokes}.first(apart ? 2U : 1U), marks),
         imaging_contour_role_drawing,
-        {{imaging_contour_role_guide, lit(2U)}, {imaging_contour_role_guide + 1U, lit(6U)}});
+        {{.role = imaging_contour_role_guide, .object = lit(2U)}, {.role = imaging_contour_role_guide + 1U, .object = lit(6U)}});
     CHECK(actual == std::vector{paper, paper, red, paper, paper, paper, apart ? green : red, paper, paper});
 }
 

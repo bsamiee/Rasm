@@ -2,7 +2,6 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/breakage/fractures.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
@@ -11,6 +10,7 @@
 #include "lanes.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
