@@ -338,15 +338,14 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
         const std::array views{Site{.at = {}, .texel = record.width / static_cast<float>(extent)}, sites[1], sites[0], Site{.at = {}, .texel = sites[1].texel}};
         std::optional<decltype(compiled(*subject.design))> original;
         std::array<std::optional<decltype(measured(**original, views.front(), extent))>, views.size()> baseline{};
-        const auto observe = [&](const material_design& design, Observation& observed) {
-            const auto program = compiled(design);
+        const auto observe = [&](material_program& program, Observation& observed) {
             std::ranges::for_each(std::views::indices(views.size()) | std::views::take_while([&](std::size_t) { return !observed.visible; }), [&](std::size_t index) {
                 auto& still = baseline[index];
                 const auto before = [&] {
                     const auto& program_before = original ? *original : original.emplace(compiled(*subject.design));
                     return still.emplace(measured(*program_before, views[index], extent));
                 };
-                observed.visible = measured(*program, views[index], extent) != (still ? *still : before());
+                observed.visible = measured(program, views[index], extent) != (still ? *still : before());
             });
         };
         std::ranges::for_each(subject.controls, [&](const Control& control) {
@@ -368,10 +367,9 @@ auto limits::expect_controls_shown(std::string_view stage, std::initializer_list
             const auto needed = [&](double) { return !observed.visible && (!observed.shown() || !visible_stage()); };
             const auto change = [&](double value) {
                 const auto changed = with(subject, control, value);
-                std::ranges::for_each(data::outcomes::borrowed(changed.design.get()), [&](const material_design& design) {
-                    observed.readable = observed.readable || (!observed.varies && readable(design));
-                    observe(design, observed);
-                });
+                observed.readable = observed.readable || (!observed.varies && changed.design != nullptr && readable(*changed.design));
+                const auto program = data::outcomes::borrowed(changed.design.get()).transform(compiled);
+                std::ranges::for_each(program, [&](const auto& made) { observe(*made, observed); });
             };
             const auto& parameter = *control.parameter;
             const auto values = settings(parameter);
