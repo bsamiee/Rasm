@@ -24,7 +24,7 @@ from rasm.rasters.analysis.registration import magnified
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, srgb_oetf
 from rasm.rasters.files.buffers import applied, reduced
 from rasm.rasters.files.exif import Camera
-from rasm.rasters.files.images import cicp_to_srgb, CicpCode, read_display
+from rasm.rasters.files.images import cicp_to_srgb, CicpCode, DisplayPart
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped
@@ -54,7 +54,8 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def plays(cls, path: pathlib.Path, /) -> bool:
         """Whether a file is a clip: by its suffix, and by its header for a PNG or a WebP, which names a still and an animation alike."""
-        return path.suffix.lower() in cls.suffixes or (path.suffix.lower() in {".png", ".webp"} and catch(_animated, exception=OSError)(path).default_value(value=False))
+        suffix = path.suffix.lower()
+        return suffix in cls.suffixes or (suffix in {".png", ".webp"} and catch(_animated, exception=OSError)(path).default_value(value=False))
 
     @classmethod
     def read(cls, path: pathlib.Path, /) -> Outcome[Self]:
@@ -64,30 +65,25 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
             Clip, `ABSENT` fault for a file without video or pictures, or `UNREADABLE`.
         """
 
-        def measured() -> Outcome[Self]:
-            with av.open(path) as container:
-                if not container.streams.video:
-                    return Error(Fault.of(Reason.ABSENT, path, member="video stream"))
-                stream = container.streams.video[0]
-                make, model = (next(filter(None, (container.metadata.get(name, "") for name in (f"com.apple.quicktime.{key}", f"com.android.{key}", key))), "") for key in ("make", "model"))
-                fields, pictures = _presented(container)
-                rate = float(fields * stream.average_rate) or None
-                shape = float(stream.sample_aspect_ratio)
-                rows = tuple((frame.time or 0.0, float(frame.duration * frame.time_base), _extent(frame, shape), round(frame.rotation / 90) % 2, _cicp(frame)) for frame in pictures)
-            if not rows:
+        def measured(container: av.container.InputContainer, stream: av.VideoStream, fields: int, pictures: Iterator[av.VideoFrame]) -> Outcome[Self]:
+            first = next(pictures, None)
+            if first is None:
                 return Error(Fault.of(Reason.ABSENT, path, member="video pictures"))
-            (_, _, (across, down), turned, cicp), stamps = rows[0], sorted(time for time, *_ in rows)
-            times = tuple(time - stamps[0] for time in stamps)
-            last = rows[-1][1] or (0.0 if rate is None else 1.0 / rate)
+            make, model = (next(filter(None, (container.metadata.get(name, "") for name in (f"com.apple.quicktime.{key}", f"com.android.{key}", key))), "") for key in ("make", "model"))
+            rate = float(fields * (stream.average_rate or 0)) or None
+            size = _extent(first, float(stream.sample_aspect_ratio or 1))
+            stamps = tuple((frame.time or 0.0, float(frame.duration * frame.time_base)) for frame in chain((first,), pictures))
+            ordered = sorted(time for time, _ in stamps)
+            last = stamps[-1][1] or (0.0 if rate is None else 1.0 / rate)
             return Ok(
                 cls(
                     path=path,
-                    size=(down, across) if turned else (across, down),
+                    size=(size[1], size[0]) if round(first.rotation / 90) % 2 else size,
                     rate=rate,
-                    cicp=cicp,
+                    cicp=_cicp(first),
                     camera=Camera(make=make.strip(), model=model.strip()),
-                    times=times,
-                    durations=(*(after - before for before, after in pairwise(times)), last),
+                    times=tuple(time - ordered[0] for time in ordered),
+                    durations=(*(after - before for before, after in pairwise(ordered)), last),
                 )
             )
 
@@ -111,13 +107,12 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
         if any(after <= before for before, after in pairwise((-1, *chosen, len(self.times)))):
             return Error(Fault.of(Reason.OUTSIDE, self.path, chosen, member=f"ascending picture numbers below {len(self.times)}"))
 
-        def answered() -> Outcome[tuple[T, ...]]:
-            with av.open(self.path) as container:
-                shape, wanted = float(container.streams.video[0].sample_aspect_ratio), frozenset(chosen)
-                pictures = enumerate(islice(_presented(container)[1], max(chosen, default=-1) + 1))
-                return completed(use(number, _displayed(frame, shape)) for number, frame in pictures if number in wanted).filter_with(
-                    lambda answers: len(answers) == len(chosen), lambda answers: Fault.of(Reason.UNREADABLE, self.path, f"{len(answers)} of {len(chosen)} pictures decoded")
-                )
+        def answered(_container: av.container.InputContainer, stream: av.VideoStream, _fields: int, pictures: Iterator[av.VideoFrame]) -> Outcome[tuple[T, ...]]:
+            shape, wanted = float(stream.sample_aspect_ratio or 1), frozenset(chosen)
+            frames = enumerate(islice(pictures, max(chosen, default=-1) + 1))
+            return completed(use(number, _displayed(frame, shape)) for number, frame in frames if number in wanted).filter_with(
+                lambda answers: len(answers) == len(chosen), lambda answers: Fault.of(Reason.UNREADABLE, self.path, f"{len(answers)} of {len(chosen)} pictures decoded")
+            )
 
         return _decoded(self.path, answered)
 
@@ -231,19 +226,23 @@ def read_crops[T](parts: Iterable[Crop], use: Callable[[int, NDArray[numpy.uint8
         What came of each part in the order they were given, or the first fault.
     """
 
-    def still(path: pathlib.Path, at: int, part: Crop, /) -> Outcome[tuple[int, T]]:
-        left, top, width, height = part.region
-        x, y = math.floor(left), math.floor(top)
-        window = x, y, math.ceil(left + width - 1e-6) - x, math.ceil(top + height - 1e-6) - y
-        return read_display(path, window=window).bind(lambda codes: part.cut(codes, (x, y))).bind(partial(use, at)).map(lambda made: (at, made))
+    def cropped(at: int, part: Crop, codes: NDArray[numpy.uint8] | None = None, /) -> Outcome[tuple[int, T]]:
+        if codes is None:
+            left, top, width, height = part.region
+            x, y = math.floor(left), math.floor(top)
+            window = x, y, math.ceil(left + width - 1e-6) - x, math.ceil(top + height - 1e-6) - y
+            cut = DisplayPart.read(part.path, window=window).bind(lambda shown: part.cut(shown.codes, (x, y)))
+        else:
+            cut = part.cut(codes)
+        return cut.bind(partial(use, at)).map(lambda made: (at, made))
 
     def seen(path: pathlib.Path, group: tuple[tuple[int, Crop], ...], /) -> Outcome[tuple[tuple[int, T], ...]]:
         if not Clip.plays(path):
-            return completed(still(path, at, part) for at, part in group)
+            return completed(starmap(cropped, group))
         numbered = grouped((part.picture, (at, part)) for at, part in group)
 
         def each(number: int, codes: NDArray[numpy.uint8], /) -> Outcome[tuple[tuple[int, T], ...]]:
-            return completed(part.cut(codes).bind(partial(use, at)).map(lambda made, at=at: (at, made)) for at, part in numbered[number])
+            return completed(cropped(at, part, codes) for at, part in numbered[number])
 
         return clip(path).bind(lambda held: held.frames(sorted(numbered), each)).map(lambda rows: tuple(chain.from_iterable(rows)))
 
@@ -262,25 +261,20 @@ def _animated(path: pathlib.Path, /) -> bool:
                 return head[12:16] == b"VP8X" and int.from_bytes(head[20:]) & 2 != 0
 
 
-def _decoded[T](path: pathlib.Path, use: Callable[[], Outcome[T]], /) -> Outcome[T]:
+def _decoded[T](path: pathlib.Path, use: Callable[[av.container.InputContainer, av.VideoStream, int, Iterator[av.VideoFrame]], Outcome[T]], /) -> Outcome[T]:
+    """Presents each stored picture or interlaced field within its container lifetime."""
     try:
-        return use()
+        with av.open(path) as container:
+            if not container.streams.video:
+                return Error(Fault.of(Reason.ABSENT, path, member="video stream"))
+            stream = container.streams.video[0]
+            stream.cctx.thread_type = "AUTO"
+            stored = container.decode(stream)
+            first = next(stored, None)
+            pictures = chain((first,), stored) if first is not None else stored
+            return use(container, stream, 2, _fields(stream, pictures)) if first is not None and first.interlaced_frame else use(container, stream, 1, pictures)
     except av.FFmpegError as error:
         return Error(Fault.of(Reason.UNREADABLE, path, error))
-
-
-def _presented(container: av.container.InputContainer, /) -> tuple[int, Iterator[av.VideoFrame]]:
-    """Pictures a player shows for each stored one, and those pictures, a stream whose first is interlaced giving both fields."""
-    stream = container.streams.video[0]
-    stream.cctx.thread_type = "AUTO"
-    stored = container.decode(stream)
-    match next(stored, None):
-        case None:
-            return 1, stored
-        case first if not first.interlaced_frame:
-            return 1, chain((first,), stored)
-        case first:
-            return 2, _fields(stream, chain((first,), stored))
 
 
 def _fields(stream: av.VideoStream, stored: Iterable[av.VideoFrame], /) -> Generator[av.VideoFrame]:
@@ -304,13 +298,12 @@ def _cicp(frame: av.VideoFrame, /) -> CicpCode:
 
 
 def _extent(frame: av.VideoFrame, pixel_shape: float, /) -> tuple[int, int]:
-    """Columns and rows of a stored picture once its pixels of width over height `pixel_shape` are square, 0 for one that states none."""
-    shape = pixel_shape or 1.0
-    return round(frame.width * max(shape, 1.0)), round(frame.height / min(shape, 1.0))
+    """Columns and rows of a stored picture once its pixels of width over height `pixel_shape` are square."""
+    return round(frame.width * max(pixel_shape, 1.0)), round(frame.height / min(pixel_shape, 1.0))
 
 
 def _displayed(frame: av.VideoFrame, pixel_shape: float, /) -> NDArray[numpy.uint8]:
-    """Converts a picture to an sRGB display by its color tags, the matrix of BT.709 standing in from 720 rows and BT.601 below, upright and with square pixels. Transparent pixels blend as light over the gray `read_display` lays behind a still."""
+    """Converts a picture to an sRGB display by its color tags, the matrix of BT.709 standing in from 720 rows and BT.601 below, upright and with square pixels. Transparent pixels blend as light over the gray `DisplayPart.read` lays behind a still."""
     width, height = _extent(frame, pixel_shape)
     stated = frame.colorspace if frame.colorspace in Colorspace else Colorspace.ITU709 if frame.height >= 720 else Colorspace.ITU601
     smooth = Interpolation.BICUBIC | Interpolation.ACCURATE_RND | Interpolation.FULL_CHR_H_INT

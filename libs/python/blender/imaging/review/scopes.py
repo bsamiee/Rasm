@@ -1,9 +1,10 @@
 """Readings over the picture an Image Editor shows: scopes, clipping, exposure contours, pixel values, and a loupe on the pixels under the cursor."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from enum import IntEnum
 from functools import cached_property, partial
 import math
+from types import MappingProxyType
 from typing import Annotated, Final, Self
 
 import bpy
@@ -41,7 +42,6 @@ from rasm.image_data.color import display_view
 from rasm.rasters.analysis.scopes import Chromaticity, Clipping, density_trace, Histogram, Vectorscope
 from rasm.rasters.color.colorimetry import diagram_extent, spectral_locus
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.files.buffers import rgba
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.previews.feeds import PictureFeed
 from rasm.review.frames import Frame, Frames, FrameSource, IMAGE_AREA, PICTURE, Place, Plane
@@ -143,15 +143,13 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
     def charts(self) -> PictureFeed[Place, tuple[FrameSource, DisplayView], Plot]:
         """Charts by the picture on screen, counted between draws, the last few kept for looking back at one."""
 
-        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, _frame: Frame) -> Outcome[tuple[FrameSource, DisplayView] | None]:
-            view = context_member(editor, bpy.types.Scene).map(partial(display_view, adjusted=False))
-            return combined(self.enabled(addon, editor), view).map(lambda on, held: (source, held) if on else None)
+        def asked(addon: Addon, editor: bpy.types.Context) -> Outcome[DisplayView | None]:
+            return self.enabled(addon, editor).bind(lambda on: context_member(editor, bpy.types.Scene).map(partial(display_view, adjusted=False)) if on else Ok(None))
 
-        def plotted(addon: Addon, request: tuple[FrameSource, DisplayView]) -> Outcome[Plot]:
-            plot = self.frames.read(addon, request[0]).bind(lambda frame: self.scope(frame, request[1]))
-            return plot.map(lambda held: msgspec.structs.replace(held, width=self.units, height=held.height * self.units / held.width, anchor=self.anchor))
+        def plotted(frame: Frame, view: DisplayView) -> Outcome[Plot]:
+            return self.scope(frame, view).map(lambda held: msgspec.structs.replace(held, width=self.units, height=held.height * self.units / held.width, anchor=self.anchor))
 
-        return self.frames.feed(asked, plotted, limit=16)
+        return self.frames.projected(asked, plotted, limit=16)
 
     @property
     def prerequisites(self) -> Declarations:
@@ -180,7 +178,7 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def scopes(self) -> tuple[ScopeOverlay, ...]:
         """Each scope, on where its switch is."""
-        return tuple(ScopeOverlay(scope=scope, frames=self.frames, enabled=partial(switched_on, name), anchor=anchor) for name, scope, anchor in SCOPES)
+        return tuple(ScopeOverlay(scope=scope, frames=self.frames, enabled=partial(switched_on, name), anchor=anchor) for name, (scope, anchor) in SCOPES.items())
 
     @cached_property
     def clipped(self) -> PictureFeed[Place, FrameSource, Clipped | None]:
@@ -193,7 +191,7 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def contours(self) -> PictureFeed[Place, FrameSource, Plane]:
         """Lines of equal exposure, where they are on."""
         return self.frames.feed(
-            lambda addon, editor, source, _frame: switched_on("contours", addon, editor).map(lambda on: source if on else None),
+            lambda addon, editor, source, _frame: SETTINGS.read(addon, editor).map(lambda held: source if held.contours else None),
             lambda addon, source: self.frames.read(addon, source).map(lambda frame: Plane(frame.contours())),
         )
 
@@ -201,13 +199,10 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def displayed(self) -> PictureFeed[Place, tuple[FrameSource, DisplayView], Plane]:
         """Pictures in display colors, where the loupe is on."""
 
-        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, _frame: Frame) -> Outcome[tuple[FrameSource, DisplayView] | None]:
-            return switched_on("loupe", addon, editor).bind(lambda on: self.frames.view(editor).map(lambda view: (source, view)) if on else Ok(None))
+        def asked(addon: Addon, editor: bpy.types.Context) -> Outcome[DisplayView | None]:
+            return SETTINGS.read(addon, editor).bind(lambda held: self.frames.view(editor) if held.loupe else Ok(None))
 
-        def formed(addon: Addon, request: tuple[FrameSource, DisplayView]) -> Outcome[Plane]:
-            return self.frames.read(addon, request[0]).bind(lambda frame: frame.shown(request[1])).map(lambda file: Plane(rgba(file.pixels)))
-
-        return self.frames.feed(asked, formed)
+        return self.frames.projected(asked, lambda frame, view: frame.shown(view).map(lambda file: Plane(file.rgba())))
 
     # --- [READS]
 
@@ -266,7 +261,7 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Overlay(area=image_editors(PICTURE), read=self.tints, draw=draw_masks, triggers=triggers, draw_type="POST_VIEW"),
             Overlay(area=IMAGE_AREA, read=self.magnified, draw=LoupeState.drawn, triggers=triggers, cursor="IMAGE_EDITOR", respect_overlays=False),
             Overlay(area=IMAGE_AREA, read=self.values, draw=draw_values, triggers=triggers, cursor="IMAGE_EDITOR"),
-            Subscription(SETTINGS, (*(name for name, _, _ in SCOPES), "contours", "loupe"), switched),
+            Subscription(SETTINGS, (*SCOPES, "contours", "loupe"), switched),
             cycle_loupe,
             Keymap(
                 "Image",
@@ -284,7 +279,7 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             key=SETTINGS.key,
             use_property_split=False,
             items=(
-                Layout.row(*properties(SETTINGS, *(name for name, _, _ in SCOPES), toggle=True), align=True),
+                Layout.row(*properties(SETTINGS, *SCOPES, toggle=True), align=True),
                 *properties(SETTINGS, "pixel_values", "contours"),
                 Layout.row(Label("Clipping"), Layout.row(*properties(SETTINGS, "low", "high", toggle=True), align=True)),
                 Label(self.shares),
@@ -349,10 +344,10 @@ def vectorscope(
     frame: Frame, _view: DisplayView, /, *, cells: tuple[int, int] = (96, 96), zoom: float = 1.0, targets: tuple[tuple[str, float, float], ...] = (), skin_angle: float = math.radians(123.0)
 ) -> Outcome[Plot]:
     """Plots hue around the circle and saturation from its center, over rings, the skin tone line and named targets in Cb and Cr."""
-    turns, half = numpy.linspace(0.0, math.tau, 97), 0.015
+    turns, half = numpy.linspace(0.0, math.tau, max(cells) + 1), 0.015
     circle = numpy.column_stack((numpy.cos(turns), numpy.sin(turns)))
-    corners = numpy.array(((-half, -half), (half, -half), (half, half), (-half, half)))
-    outline = numpy.stack((corners, numpy.roll(corners, -1, axis=0)), axis=1).reshape(-1, 2)
+    corners = Rect.centered((0.0, 0.0), 2 * half, 2 * half).corners
+    outline = numpy.array((*corners, corners[0]))
 
     def charted(scope: Vectorscope) -> Plot:
         centers, weights = density_trace(scope.trace)
@@ -365,7 +360,7 @@ def vectorscope(
             geometry=(
                 *(Geometry.of("LINE_STRIP", circle * radius, _MAJOR if radius == 0.48 else (1.0, 1.0, 1.0, 0.2)) for radius in (0.12, 0.24, 0.36, 0.48)),
                 Geometry.of("LINES", ((0.0, 0.0), (0.48 * math.cos(skin_angle), 0.48 * math.sin(skin_angle))), (1.0, 0.72, 0.45, 0.6), width=1.25),
-                *(Geometry.of("LINES", outline + numpy.array((cb, cr)), _MAJOR) for _, cb, cr in targets),
+                *(Geometry.of("LINE_STRIP", numpy.add(outline, (cb, cr)), _MAJOR) for _, cb, cr in targets),
                 *_density(((centers - 0.5) / zoom)[:, ::-1], weights),
             ),
             labels=tuple(PlotLabel(text=name, x=cb, y=cr, anchor=0.5) for name, cb, cr in targets),
@@ -462,7 +457,7 @@ def cycle_loupe(call: Call) -> Outcome[OperatorResult]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-SCOPES: Final[tuple[tuple[str, Scope, float], ...]] = (("histogram", stop_histogram, 0.0), ("vectorscope", vectorscope, 1.0), ("chromaticity", chromaticity, 0.5))
+SCOPES: Final[Mapping[str, tuple[Scope, float]]] = MappingProxyType({"histogram": (stop_histogram, 0.0), vectorscope.__name__: (vectorscope, 1.0), chromaticity.__name__: (chromaticity, 0.5)})
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

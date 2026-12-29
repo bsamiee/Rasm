@@ -24,8 +24,8 @@ type Step = str | int | tuple[str]
 
 
 @lru_cache(maxsize=4096)
-def steps(path: str, /) -> Outcome[tuple[Step, ...]]:
-    """Reads a complete data path into attribute, index, and key steps."""
+def steps(path: str, /) -> Outcome[tuple[tuple[int, Step], ...]]:
+    """Reads a complete data path into attribute, index and key steps with their starting positions."""
 
     def step(found: re.Match[str]) -> Step:
         match found.group("attr", "index", "key"):
@@ -38,7 +38,7 @@ def steps(path: str, /) -> Outcome[tuple[Step, ...]]:
 
     tokens = tuple(TOKEN.finditer(path))
     return (
-        catch(tuple[Step, ...], exception=ValueError)(map(step, tokens)).map_error(partial(Fault.of, Reason.UNREADABLE, path))
+        catch(tuple[tuple[int, Step], ...], exception=ValueError)((token.start(), step(token)) for token in tokens).map_error(partial(Fault.of, Reason.UNREADABLE, path))
         if sum(found.end() - found.start() for found in tokens) == len(path)
         else Error(Fault.of(Reason.UNREADABLE, path))
     )
@@ -48,11 +48,10 @@ def steps(path: str, /) -> Outcome[tuple[Step, ...]]:
 def split(path: str, /) -> Option[tuple[str, str | tuple[str], tuple[int, ...]]]:
     """Splits the path of a member into the path of its struct, its identifier or the key of a custom property, and array coordinates, Nothing for a path that names none."""
     held = steps(path).default_value(())
-    match next(((at, step) for at, step in reversed(tuple(enumerate(held))) if not isinstance(step, int)), None):
-        case (at, name):
-            return Some((path[: tuple(TOKEN.finditer(path))[at].start()], name, tuple(step for step in held[at + 1 :] if isinstance(step, int))))
-        case _:
-            return NOTHING
+    for start, name in reversed(held):
+        if not isinstance(name, int):
+            return Some((path[:start], name, tuple(step for at, step in held if at > start and isinstance(step, int))))
+    return NOTHING
 
 
 # --- [TEXT]

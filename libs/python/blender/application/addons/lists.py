@@ -228,6 +228,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
 
     def _class(self, addon: Addon, name: str, collection: ResolvedPath[bpy.types.CollectionProperty], drag: Operator | None, /) -> Outcome[type[bpy.types.UIList]]:
         prop, title, cells = collection.descriptor.prop, _title(collection.descriptor.prop), drawing(addon, self.cells)
+        filters = property_definitions(self.filters) if self.filters is not None else None
         grip = None if drag is None else Button(drag, text="", icon="GRIP", emboss=False)
 
         def classed(icons: bpy.types.IntProperty | None, order: bpy.types.Property | None) -> type[bpy.types.UIList]:
@@ -283,15 +284,15 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                     sorts = line.row(align=True)
                     sorts.prop(ui, "use_filter_sort_alpha", toggle=True, icon_only=True)
                     sorts.prop(ui, "use_filter_sort_reverse", toggle=True, icon_only=True, icon="SORT_DESC" if ui.use_filter_sort_reverse else "SORT_ASC")
-                seq.iter(partial(layout.prop, ui))(() if self.filters is None else property_definitions(self.filters))
+                seq.iter(partial(layout.prop, ui))(filters or ())
 
             return native_class(
                 bpy.types.UIList,
                 name,
                 draw_item=draw_item,
                 filter_items=None if self.where is None and order is None else filter_items,
-                draw_filter=None if self.filters is None else draw_filter,
-                __annotations__=None if self.filters is None else property_definitions(self.filters),
+                draw_filter=None if filters is None else draw_filter,
+                __annotations__=filters,
             )
 
         return combined(_item_property(prop, self.icon_value, bpy.types.IntProperty), _item_property(prop, self.sort_by, bpy.types.Property)).map(classed)
@@ -317,7 +318,8 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
             def rows() -> tuple[int, ...]:
                 return tuple(row for row, item in enumerate(items) if item.as_pointer() in shown)[::step]
 
-            source, end = (rows()[row] for row in (start, target))
+            current = rows()
+            source, end = current[start], current[target]
             return (Ok(items.move(source, end)) if self.move is None else self.move(addon, context, source, end)).map(lambda _: select(rows()[target]))
 
         def began(call: Call, _travel: Travel) -> Outcome[_Drag]:

@@ -139,7 +139,7 @@ def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[Op
             live.note(item, held, identity, in_place=bake.filed)
         return shown.map(lambda held: _shown(held, bake.losses))
 
-    moved = MaterialDesign.active(call.context).bind(advanced) if form.advance else Ok(None)
+    moved = MaterialDesign.of(call.context).bind(advanced) if form.advance else Ok(None)
     items = Ok(wearers(call.context)) if stale else active_item(call.context).map(lambda item: (item,))
     return (yield from continued(moved.bind(lambda _: items), shown))
 
@@ -193,7 +193,7 @@ def export_material_textures(call: Call[SetChoices]) -> Generator[float, None, O
 
     if form.use_object:
         return (yield from continued(active_item(call.context).bind(partial(_read, call.addon)), worn))
-    return (yield from continued(combined(MaterialDesign.active(call.context), LIBRARY[call.addon]()).outcome, repeating))
+    return (yield from continued(combined(MaterialDesign.of(call.context), LIBRARY[call.addon]()).outcome, repeating))
 
 
 @Operator.of(condition=ACTIVE_OBJECT, invoke=SaveFile(extensions=(_EXR,)), icon="EXPORT")

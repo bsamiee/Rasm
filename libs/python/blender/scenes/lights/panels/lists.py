@@ -31,7 +31,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
-from rasm.lights.emitters import emitters, emitting, objects_in, strengths, TEMPERATURE
+from rasm.lights.emitters import emitters, objects_in, strengths, TEMPERATURE
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.transactions import commit
 
@@ -190,15 +190,9 @@ def light_bulk(call: Call[Bulk]) -> Outcome[OperatorResult]:
 @Operator.of(Emissives)
 def emissives_select(call: Call[Emissives]) -> Outcome[OperatorResult]:
     """Selects emissive objects in scope."""
-    return (
-        combined(context_member(call.context, bpy.types.ViewLayer), ScopeForm.chosen(call.properties))
-        .bind(
-            lambda view_layer, choice: choice.owners(call.context).bind(
-                lambda reached_owners: select_only(frozenset(item for item in objects_in(reached_owners) if not isinstance(item.data, bpy.types.Light) and emitting(item)), view_layer)
-            )
-        )
-        .map(lambda _: Finished())
-    )
+    owners = ScopeForm.chosen(call.properties).bind(lambda scope: scope.owners(call.context))
+    selected = owners.map(lambda scope: frozenset(item for item in emitters(*scope) if not isinstance(item.data, bpy.types.Light)))
+    return combined(selected, context_member(call.context, bpy.types.ViewLayer)).bind(select_only).map(lambda _: Finished())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

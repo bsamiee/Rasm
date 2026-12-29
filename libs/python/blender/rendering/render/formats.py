@@ -51,30 +51,26 @@ class OutputFormat(msgspec.Struct, frozen=True):
     @classmethod
     def exr(cls, output: Output, *, layered: bool) -> Outcome[Self]:
         """Returns the EXR an output class writes (multi-part when layered), half-float DWAB for beauty and full-float ZIP for data and mattes, refusing preview."""
-        match output:
-            case Output.PREVIEW:
-                return Error(Fault.of(Reason.OUTSIDE, "File Output class", output.name, member=", ".join(member.name for member in Output if member is not Output.PREVIEW)))
-            case _:
-                beauty = output is Output.BEAUTY
-                return Ok(
-                    cls({
-                        "media_type": "MULTI_LAYER_IMAGE" if layered else "IMAGE",
-                        "file_format": "OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
-                        **({"use_exr_interleave": False} if layered else {}),
-                        "color_depth": "16" if beauty else "32",
-                        "exr_codec": "DWAB" if beauty else "ZIP",
-                    })
-                )
+        if output is Output.PREVIEW:
+            return Error(Fault.of(Reason.OUTSIDE, "File Output class", output.name, member=", ".join(member.name for member in Output if member is not Output.PREVIEW)))
+        return Ok(cls(cls._exr(layered=layered, beauty=output is Output.BEAUTY)))
+
+    @staticmethod
+    def _exr(*, layered: bool, beauty: bool = False) -> Mapping[str, Value]:
+        return {
+            "media_type": "MULTI_LAYER_IMAGE" if layered else "IMAGE",
+            "file_format": "OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
+            **({"use_exr_interleave": False} if layered else {}),
+            "color_depth": "16" if beauty else "32",
+            "exr_codec": "DWAB" if beauty else "ZIP",
+        }
 
     @classmethod
     def lossless(cls, space: str | None = None, /, *, layered: bool = False) -> Self:
         """Returns the EXR that keeps every pixel as it is, with alpha and every view, in the working space of the scene or a linear space."""
         return cls({
-            "media_type": "MULTI_LAYER_IMAGE" if layered else "IMAGE",
-            "file_format": "OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
+            **cls._exr(layered=layered),
             "color_mode": "RGBA",
-            "color_depth": "32",
-            "exr_codec": "ZIP",
             "use_exr_interleave": False,
             "use_preview": False,
             "views_format": "MULTIVIEW",

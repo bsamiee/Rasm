@@ -3,10 +3,12 @@
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from functools import cached_property
-from itertools import chain, groupby
+from itertools import chain
 import os
 from pathlib import Path
 
+from expression import fst, snd
+from more_itertools import map_reduce
 import msgspec
 from mypy.checker import flatten
 from mypy.nodes import (
@@ -46,7 +48,9 @@ from mypy.nodes import (
     WhileStmt,
     WithStmt,
 )
+from mypy.operators import op_methods, op_methods_to_symbols, reverse_op_methods
 from mypy.patterns import AsPattern, MappingPattern, StarredPattern
+from mypy.types import CallableType, get_proper_type, Instance, ProperType, TupleType, Type, TypeAliasType, UnionType
 import refurb.types
 
 from refurb_taraz.edits import Edit, Source
@@ -82,12 +86,12 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
     def _kinds(self) -> Mapping[type, tuple[Node, ...]]:
         """Nodes by kind, less classes of unreachable code, which mypy leaves without members or bases."""
         resolvable = (node for node in walked(self.tree, Node) if not (isinstance(node, ClassDef) and node.info is CLASSDEF_NO_INFO))
-        return {kind: tuple(group) for kind, group in groupby(sorted(resolvable, key=lambda node: type(node).__name__), key=type)}
+        return map_reduce(resolvable, type, reducefunc=tuple)
 
     @cached_property
     def _calls(self) -> Mapping[str, tuple[CallExpr, ...]]:
         calls = ((owner, call) for call in self.nodes(CallExpr) if (owner := resolved(call.callee)))
-        return {owner: tuple(call for _, call in group) for owner, group in groupby(sorted(calls, key=lambda entry: entry[0]), key=lambda entry: entry[0])}
+        return map_reduce(calls, fst, snd, tuple)
 
     @cached_property
     def deferred(self) -> bool:
@@ -171,7 +175,7 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
     @cached_property
     def references(self) -> Mapping[SymbolNode | None, tuple[NameExpr, ...]]:
         """Name expressions indexed by the declaration they resolve to."""
-        return {node: tuple(group) for node, group in groupby(sorted(self.nodes(NameExpr), key=lambda name: id(name.node)), key=lambda name: name.node)}
+        return map_reduce(self.nodes(NameExpr), lambda name: name.node, reducefunc=tuple)
 
     @cached_property
     def truths(self) -> frozenset[Expression]:
@@ -198,14 +202,34 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
     @cached_property
     def populations(self) -> tuple[tuple[Expression, Expression, bool], ...]:
         """Comparisons of a count against zero or one, each with the count and whether it holds for a populated collection."""
-        return (
-            *((found, held["count"], True) for found, held in self.matches("count > 0", "count != 0", "count >= 1", "0 < count", "0 != count", "1 <= count")),
-            *((found, held["count"], False) for found, held in self.matches("count == 0", "count <= 0", "count < 1", "0 == count", "0 >= count", "1 > count")),
+        return tuple(
+            (found, held["count"], populated)
+            for limit, positive, negative in ((0, ">", "<="), (0, "!=", "=="), (1, ">=", "<"))
+            for op, populated in ((positive, True), (negative, False))
+            for reverse in (op_methods_to_symbols[reverse_op_methods[op_methods[op]]],)
+            for found, held in self.matches(f"count {op} {limit}", f"{limit} {reverse} count")
         )
 
     def nodes[N: Node](self, *kinds: type[N]) -> tuple[N, ...]:
         """Nodes of exactly the given kinds."""
         return tuple(found for kind in kinds for found in self._kinds.get(kind, ()) if isinstance(found, kind))
+
+    def unions(self, *kinds: type[FuncDef | AssignmentStmt]) -> Iterator[tuple[ProperType, ...]]:
+        """Members of each declared union, including those in signatures and type arguments, without descending into recursive aliases."""
+
+        def parts(declaration: Type) -> Iterable[Type]:
+            match declaration:
+                case TypeAliasType(is_recursive=False):
+                    return (get_proper_type(declaration),)
+                case Instance(args=items) | TupleType(items=items) | UnionType(items=items):
+                    return items
+                case CallableType(arg_types=arguments, ret_type=answer):
+                    return (*arguments, answer)
+                case _:
+                    return ()
+
+        declared = (node.type for node in self.nodes(*kinds) if node.type is not None)
+        return (tuple(map(get_proper_type, part.items)) for part in descended(declared, parts) if isinstance(part, UnionType))
 
     def calls(self, owners: Collection[str], /) -> tuple[tuple[str, CallExpr], ...]:
         """Calls reaching one of the given declarations, including calls through imported names."""

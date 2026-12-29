@@ -27,9 +27,7 @@ if sys.platform != "win32":
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
 _COUNTERS: Final = {"phys_footprint": 7, "logical_writes": 27, "lifetime_max_phys_footprint": 28, "instructions": 29, "cycles": 30, "pcycles": 39, "energy_nj": 40}
-_PERFORMANCE_SHARE: Final = 0.98
 _MEASURING: Final = ContextVar("measuring", default=True)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -83,13 +81,6 @@ def darwin_counters() -> dict[str, int]:
     if sys.platform != "darwin" or ctypes.CDLL("/usr/lib/libSystem.B.dylib").proc_pid_rusage(os.getpid(), 6, ctypes.byref(info)):
         return {}
     return {name: int(info.counters[place]) for name, place in _COUNTERS.items()}
-
-
-def _process_counters() -> dict[str, int]:
-    """Returns the counters of Darwin, or those Linux keeps of a process's reads and writes."""
-    if sys.platform == "linux":
-        return {name: int(count) for name, count in (line.split(": ") for line in Path("/proc/self/io").read_text(encoding="ascii").splitlines())}
-    return darwin_counters()
 
 
 def _spent(read: Callable[[], dict[str, int]], run: Callable[[], object], calls: int, /) -> dict[str, float]:
@@ -153,12 +144,12 @@ def _measuring[**P](measure: Callable[P, dict[str, float]], /) -> Callable[P, di
 
 
 @_measuring
-def counted(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
-    """Returns the instructions one call retires on Darwin, failing a pass the efficiency cores ran, and no metric elsewhere."""
+def counted(run: Callable[[], object], /, *, calls: int, performance_share: float = 0.98) -> dict[str, float]:
+    """Returns the instructions one call retires on Darwin, requiring the given share of cycles on performance cores, and no metric elsewhere."""
     match _spent(darwin_counters, run, calls):
         case {"instructions": instructions, "cycles": cycles, "pcycles": performance}:
-            if performance < _PERFORMANCE_SHARE * cycles:
-                pytest.fail(f"Performance cores ran {performance / cycles:.1%} of {calls} calls, under {_PERFORMANCE_SHARE:.0%}", pytrace=False)
+            if cycles > 0 and performance < performance_share * cycles:
+                pytest.fail(f"Performance cores ran {performance / cycles:.1%} of {calls} calls, under {performance_share:.0%}", pytrace=False)
             return {"instructions": instructions}
         case _:
             return {}
@@ -167,11 +158,11 @@ def counted(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
 @_measuring
 def written(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns the bytes one call hands to files, whatever drive they are on, and no metric on Windows."""
-    match _spent(_process_counters, run, calls):
-        case {"logical_writes": count} | {"wchar": count}:
-            return {"written_bytes": count}
-        case _:
-            return {}
+    if sys.platform == "linux":
+        process = psutil.Process()
+        return _spent(lambda: {"written_bytes": process.io_counters().write_chars}, run, calls)
+    count = _spent(darwin_counters, run, calls).get("logical_writes")
+    return {} if count is None else {"written_bytes": count}
 
 
 @_measuring
@@ -229,7 +220,7 @@ def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -
             raise
     if starter.returncode:
         pytest.fail(f"{command[0]} exited {starter.returncode}\n{errors[-DEFAULT_BUFFER_SIZE:].decode(errors='replace').strip()}", pytrace=False)
-    return {"resident_peak_bytes": float(int(printed) * _MAXRSS_BYTES)}
+    return {"resident_peak_bytes": float(printed) * (1 if sys.platform == "darwin" else 1024)}
 
 
 # --- [REPORTS]

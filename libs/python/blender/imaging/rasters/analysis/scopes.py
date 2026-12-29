@@ -80,23 +80,16 @@ class Histogram(ArrayRecord, frozen=True, kw_only=True, eq=False):
         bins: NDArray[numpy.intp] = numpy.searchsorted(self.edges[1:-1], values, side="right")
         return numpy.asarray((bins >= first) & (bins <= last) & ~numpy.isnan(values), dtype=numpy.bool)
 
-
-class Waveform(ArrayRecord, frozen=True, kw_only=True, eq=False):
-    """Covered pixels by image column and value, one plane for red, green, blue and luminance with values up its rows."""
-
-    trace: NDArray[numpy.float64]
-
-    @classmethod
-    def of(
-        cls,
+    @staticmethod
+    def waveform(
         config: PyOpenColorIO.Config,
         plane: NDArray[numpy.float32],
         cells: tuple[int, int],
         *,
         value_range: tuple[float, float] = (0.0, 1.0),
         working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
-    ) -> Outcome[Self]:
-        """Counts over `cells` columns and rows, outliers in the outer rows."""
+    ) -> Outcome[NDArray[numpy.float64]]:
+        """Counts covered pixels by column and value over `cells` columns and rows in red, green, blue and luminance order, outliers in the outer rows."""
         width = plane.shape[1]
         values = numpy.concatenate(([-numpy.inf], numpy.linspace(*value_range, cells[1] + 1)[1:-1], [numpy.inf]))
         columns = numpy.linspace(0.0, width, min(cells[0], width) + 1)
@@ -106,7 +99,7 @@ class Waveform(ArrayRecord, frozen=True, kw_only=True, eq=False):
             lanes = *samples.color[samples.covered].T, samples.luminance[samples.covered]
             return numpy.stack([numpy.histogram2d(lane, across, bins=(values, columns))[0] for lane in lanes])
 
-        return basis(config, working).map(lambda matrix: cls(trace=Samples.added(plane, matrix, counted)))
+        return basis(config, working).map(lambda matrix: Samples.added(plane, matrix, counted))
 
 
 class Vectorscope(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -125,7 +118,7 @@ class Vectorscope(ArrayRecord, frozen=True, kw_only=True, eq=False):
         def counted(samples: Samples) -> NDArray[numpy.float64]:
             chroma = samples.chroma(samples.covered)
             cb, cr = chroma[((chroma >= -reach) & (chroma < reach)).all(axis=-1)].T
-            return numpy.histogram2d(cr, cb, bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0]
+            return numpy.histogram2d(cr, cb, bins=cells[::-1], range=((-reach, reach),) * 2)[0]
 
         def traced(matrix: NDArray[numpy.float64]) -> Vectorscope:
             return cls(trace=Samples.added(plane, matrix, counted), inverse=numpy.asarray(colour.models.matrix_YCbCr(matrix[1, (0, 2)]), dtype=numpy.float64))
@@ -150,8 +143,9 @@ class ChromaticProfile(ArrayRecord, frozen=True, kw_only=True, eq=False):
         def profiled(matrix: NDArray[numpy.float64]) -> ChromaticProfile:
             def measured(rows: "slice[int, int, None]") -> tuple[NDArray[numpy.float64], NDArray[numpy.intp], NDArray[numpy.float64]]:
                 samples = Samples.in_basis(plane[rows], matrix)
-                cb, cr = samples.chroma(samples.finite).T
-                xy = coordinates(samples.color[samples.finite].astype(numpy.float64) @ matrix.T)
+                held = samples.finite
+                cb, cr = samples.chroma(held).T
+                xy = coordinates(samples.color[held].astype(numpy.float64) @ matrix.T)
                 valid = xy[numpy.isfinite(xy).all(axis=-1)]
                 return numpy.hypot(cb, cr), numpy.histogram(numpy.arctan2(cr, cb), bins=hue_edges)[0], numpy.append(valid.sum(axis=0), len(valid))
 
@@ -275,4 +269,4 @@ def density_trace(density: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float3
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bands", "ChromaticProfile", "Chromaticity", "Clipping", "Histogram", "Vectorscope", "Waveform", "density_trace", "stop_contours"]
+__all__ = ["Bands", "ChromaticProfile", "Chromaticity", "Clipping", "Histogram", "Vectorscope", "density_trace", "stop_contours"]

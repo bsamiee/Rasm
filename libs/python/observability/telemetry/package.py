@@ -47,10 +47,10 @@ class _WaitingSpans(SpanProcessor):
             allowed = self._allowed()
             with self._queue:
                 ended = self._ended
-                if ended is None:
+                if ended is None or not ended:
                     return True
-                if not ended or not allowed:
-                    return not ended
+                if not allowed:
+                    return False
                 self._ended = deque(maxlen=ended.maxlen)
             return self._exporter.export(tuple(ended)) is SpanExportResult.SUCCESS
 
@@ -120,7 +120,7 @@ def instrument_package(
     chosen, log = LogSettings() if settings is None else settings, logger(package)
     with ExitStack() as stack:
         handler = stack.enter_context(closing(chosen.handler(sink / f"{service}.log" if isinstance(sink, Path) else sink, service=service, version=version)))
-        provider = TracerProvider(resource=service_resource(service, version))
+        provider = TracerProvider(resource=service_resource(service, version), shutdown_on_exit=False)
         stack.callback(provider.shutdown)
         if exporter is not None:
             provider.add_span_processor(_WaitingSpans(exporter, export_allowed))

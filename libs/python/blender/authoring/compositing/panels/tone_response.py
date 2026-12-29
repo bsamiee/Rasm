@@ -34,7 +34,7 @@ from rasm.image_data.color import working_space
 from rasm.rasters.color.processors import first_transform, GRAY
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
-from rasm.records.faults import accumulated, combined, Outcome, present
+from rasm.records.faults import accumulated, combined, keyed, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.render.previews.feeds import PictureFeed
@@ -105,18 +105,16 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         window = compositing_log_window(config)
         levels = numpy.broadcast_to(numpy.asarray(self.levels, dtype=numpy.float32)[:, None], (len(self.levels), 3))
 
-        def asked(steps: ColorSteps) -> Outcome[tuple[int, ToneRequest]]:
-            scene = steps.scene
-
-            def request(state: ColorState, guide: tuple[DisplayView, PyOpenColorIO.Processor]) -> tuple[int, ToneRequest]:
+        def asked(steps: ColorSteps) -> Outcome[ToneRequest]:
+            def request(state: ColorState, guide: tuple[DisplayView, PyOpenColorIO.Processor]) -> ToneRequest:
                 codes = tuple(map(float, applied(guide[1].getDefaultCPUProcessor(), levels).mean(axis=1)))
-                return scene.session_uid, ToneRequest(state=state, samples=self.samples, window=window, codes=codes)
+                return ToneRequest(state=state, samples=self.samples, window=window, codes=codes)
 
-            return combined(steps.state(), self.encoding(addon, scene, config)).map(request)
+            return combined(steps.state(), self.encoding(addon, steps.scene, config)).map(request)
 
         def charted(shown: tuple[tuple[bpy.types.Scene, bool], ...]) -> Outcome[Mapping[int, ToneRequest]]:
-            chains = tuple(self.chain.steps(addon, scene) for scene in dict.fromkeys(scene for scene, on in shown if on))
-            return accumulated(asked(steps) for steps in chains if steps.entries and not steps.left).map(dict[int, ToneRequest])
+            chains = (self.chain.steps(addon, scene) for scene in dict.fromkeys(scene for scene, on in shown if on))
+            return keyed((steps.scene.session_uid, asked(steps)) for steps in chains if steps.entries and not steps.left)
 
         def switched(window: bpy.types.Window) -> Outcome[tuple[bpy.types.Scene, bool]]:
             return CHARTED.read(addon, window.screen).map(lambda held: (window.scene, held.shown))

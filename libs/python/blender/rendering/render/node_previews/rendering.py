@@ -43,7 +43,7 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
-from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
+from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, present, Reason
 from rasm.records.files import remove_file
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.dependencies import content_fingerprint
@@ -138,21 +138,21 @@ def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Th
 
             return combined(content_fingerprint(nodes), accumulated(upstream(row[0].target.editor) for row in fresh)).map(kept)
 
-        def pictured(row: Row) -> Outcome[tuple[Cell, Thumbnail]]:
+        def pictured(row: Row) -> Outcome[Thumbnail]:
             (cell, size, scene, _), (revision, content) = row, contents[row[0].target]
 
-            def keyed(basis: tuple[Snapshot, DisplayView, tuple[float, ...]], lit: tuple[PreviewLighting, Option[ContentHash]]) -> tuple[Cell, Thumbnail]:
+            def thumbnail(basis: tuple[Snapshot, DisplayView, tuple[float, ...]], lit: tuple[PreviewLighting, Option[ContentHash]]) -> Thumbnail:
                 (engine, view, frame), (lighting, image) = basis, lit
                 drawn = content_hash(PreviewTarget, cell.target.kind, cell.target.socket, engine, size, lighting, image.to_optional(), view.content_key, frame, *host)
                 key: Hashable = content_hash(Thumbnail, drawn, content) if isinstance(content, bytes) else (drawn, content)
-                return cell, Thumbnail(key=key, size=size, revision=revision, lighting=lighting, view=view)
+                return Thumbnail(key=key, size=size, revision=revision, lighting=lighting, view=view)
 
-            return combined(scened(scene), light(cell.target.kind)).map(keyed)
+            return combined(scened(scene), light(cell.target.kind)).map(thumbnail)
 
         views = node_views(addon) if settings.enabled else {}
         found = accumulated(_cells(addon, settings, metrics, editor, view) for editor, view in views.items())
         rows = found.map(lambda parts: tuple(sorted(chain.from_iterable(parts), key=lambda row: row[0].rank))[: settings.limit])
-        return rows.bind(lambda held: read(held).bind(lambda _: accumulated(map(pictured, held)))).map(dict[Cell, Thumbnail])
+        return rows.bind(lambda held: read(held).bind(lambda _: keyed((row[0], pictured(row)) for row in held)))
 
     return NODE_PREVIEWS.read(addon).bind(asked)
 

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
-from functools import cache, partial
+from functools import cache
 from typing import ClassVar, override, TYPE_CHECKING
 
 import bpy
@@ -18,7 +18,7 @@ from rasm.nodes.interfaces.items import DeclaredItems, Item, ItemCollection, Nod
 from rasm.nodes.trees.declarations import read_declaration, write_declaration
 from rasm.nodes.trees.editing import new_group, new_node
 from rasm.nodes.trees.links import links_of, nested
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import accumulated, keyed, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
 from rasm.render.formats import OutputFormat
@@ -105,7 +105,7 @@ class FileItems(DeclaredItems, frozen=True, kw_only=True):
             passes = {binding.identifier: label for binding in native.stored or () if binding.address is not None and (label := notes.passes.get(binding.address)) is not None}
             return notes.labels, tuple((item, passes.get(socket.identifier, item.name)) for item, socket in outputs)
 
-        return NodeItems.of(live, ItemCollection.FILE.value, namespace, partial(ItemCollection.FILE.owned, live)).map(named)
+        return ItemCollection.FILE.collection(live, namespace).map(named)
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -163,7 +163,7 @@ def render_layers[T](
                     .default_with(lambda: temporary().bind(lambda node: write(node, {"layer": layer.name}).bind(lambda _: read(layer, node))))
                 )
 
-            return accumulated(declared(layer).map(lambda found: (layer.name, found)) for layer in requested).map(dict[str, T])
+            return keyed((layer.name, declared(layer)) for layer in requested)
 
     requested = tuple(dict.fromkeys(layers))
     return accumulated(layer_of(scene, name) for name in requested).bind(observed) if requested else Ok({})

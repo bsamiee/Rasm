@@ -32,7 +32,7 @@ from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
-from rasm.render.capture.frames import CompletedRender, FrameCapture, picture_hash, RenderOrigin, source_file
+from rasm.render.capture.frames import CompletedRender, FrameCapture, RenderOrigin, source_file
 from rasm.render.capture.slots import active_slot, save_lossless, save_render, selected, shown_slot, slot_picture, slots_of
 from rasm.render.compositor_effects import render_effects
 from rasm.render.execution.render import is_private_render, rendering
@@ -130,17 +130,10 @@ class Renders:
     _started: dict[int, int] = field(default_factory=dict, init=False)
     _numbers: dict[int, int | None] = field(default_factory=dict, init=False)
     _captures: dict[int, FrameCapture] = field(default_factory=dict, init=False)
-    _pictures: dict[int, ContentHash] = field(default_factory=dict, init=False)
 
-    @property
-    def finishers(self) -> tuple[Finish, ...]:
-        """Changes to the files of each frame."""
-        return tuple(taker for taker in self.takers if isinstance(taker, Finish))
-
-    @property
-    def readers(self) -> tuple[ResultRead, ...]:
-        """Readers of each picture."""
-        return tuple(taker for taker in self.takers if isinstance(taker, ResultRead))
+    def registered[T: _Taker](self, kind: type[T], /) -> tuple[T, ...]:
+        """Returns the handlers of a given kind in registration order."""
+        return tuple(taker for taker in self.takers if isinstance(taker, kind))
 
     # --- [SLOTS]
 
@@ -179,10 +172,7 @@ class Renders:
                 with selected(scene, place) as shown:
                     return shown.bind(lambda _: save_lossless(scene, folder / "render.exr")).bind(Multilayer.read)
 
-            def completed(file: Multilayer) -> Outcome[CompletedRender]:
-                return option.of_optional(self._pictures.get(number)).map(Ok).default_with(lambda: picture_hash(file, capture.finished_layer(file))).map(partial(capture.completed, file))
-
-            return capture.scene.resolve().bind(opened).bind(completed)
+            return capture.scene.resolve().bind(opened).bind(capture.completed)
 
         match self._captures.get(number), address:
             case FrameCapture() as capture, int(place):
@@ -198,12 +188,11 @@ class Renders:
         self._numbers = {address: number for address, number in self._numbers.items() if address in filled}
         kept = frozenset(self._numbers.values())
         self._captures = {number: capture for number, capture in self._captures.items() if number in kept}
-        self._pictures = {number: picture for number, picture in self._pictures.items() if number in kept}
         return self._numbers
 
     def _identified(self, handle: IdReference[bpy.types.Scene], address: int, /) -> Outcome[None]:
         def named(picture: ContentHash) -> None:
-            self._numbers[address] = max((number for number, known in self._pictures.items() if known == picture), default=None)
+            self._numbers[address] = max((number for number, capture in self._captures.items() if capture.picture == picture), default=None)
             AreaQuery(space=bpy.types.SpaceImageEditor).redraw()
 
         return handle.resolve().bind(lambda scene: slot_picture(scene, address)).map(named)
@@ -241,17 +230,19 @@ class Renders:
 
     def finishes_animation(self, scene: bpy.types.Scene, /) -> Outcome[bool]:
         """Whether a registered finish takes a file an animation writes."""
-        return frame_files(scene, self.addon.manifest.id, animation=True).map(lambda files: any(finish.accepts(file) for file in files for finish in self.finishers))
+        return frame_files(scene, self.addon.manifest.id, animation=True).map(lambda files: any(finish.accepts(file) for finish in self.registered(Finish) for file in files))
 
     def _finished(self, scene: bpy.types.Scene, files: tuple[Written, ...], /) -> Outcome[None]:
+        finishes = self.registered(Finish)
+
         def finished(file: Written) -> Outcome[None]:
-            return reduce(lambda done, finish: done.bind(lambda _: finish.run(scene, file, self.addon)), (finish for finish in self.finishers if finish.accepts(file)), Ok(None))
+            return reduce(lambda done, finish: done.bind(lambda _: finish.run(scene, file, self.addon)), (finish for finish in finishes if finish.accepts(file)), Ok(None))
 
         def displayed(framing: Framing | None) -> Outcome[None]:
             display = None if framing is None else framing.bounds[1]
             return accumulated(finished(msgspec.structs.replace(file, display=display)) for file in files).map(lambda _: None)
 
-        return base_framing(scene, self.addon.manifest.id).bind(displayed) if files and self.finishers else Ok(None)
+        return base_framing(scene, self.addon.manifest.id).bind(displayed) if files and finishes else Ok(None)
 
     def _delivered(self, scene: bpy.types.Scene, files: tuple[Written, ...], request: _Request, /) -> Outcome[None]:
         if is_private_render(scene):
@@ -268,7 +259,7 @@ class Renders:
             return Error(Fault.of(Reason.UNMET, scene, member="native interface lock for automatic render capture"))
 
         config = PyOpenColorIO.GetCurrentConfig()
-        prepared = tuple((row.codes, row.capture(scene, config)) for row in self.readers if request.reaches(row))
+        prepared = tuple((row.codes, row.capture(scene, config)) for row in self.registered(ResultRead) if request.reaches(row))
         if not prepared:
             return Ok(None)
 
@@ -288,13 +279,13 @@ class Renders:
                 codes = finished.bind(lambda _: _codes_file(scene, folder, preview, partial(self._finished, scene))) if wants_codes else Ok(None)
                 exr = _lossless_file(scene, folder / "render.exr", preview)
 
-                def handed(file: Multilayer, picture: ContentHash) -> Outcome[None]:
-                    self._pictures[frame.number] = picture
-                    completed = frame.completed(file, picture, codes=codes, written=files)
+                def handed(completed: CompletedRender) -> Outcome[None]:
+                    if frame.number in self._captures:
+                        self._captures[frame.number] = msgspec.structs.replace(frame, picture=completed.picture)
                     return accumulated(reader.bind(lambda take: take(completed)) for _, reader in prepared).map(lambda _: None)
 
                 def read() -> Outcome[None]:
-                    return exr.bind(Multilayer.read).bind(lambda file: picture_hash(file, frame.finished_layer(file)).bind(partial(handed, file)))
+                    return exr.bind(Multilayer.read).bind(partial(frame.completed, codes=codes, written=files)).bind(handed)
 
                 if request.queued is not None:
                     return read()
@@ -312,11 +303,10 @@ class Renders:
         self._started.clear()
         self._numbers.clear()
         self._captures.clear()
-        self._pictures.clear()
         return self
 
     def _heard(self, scene: bpy.types.Scene, /) -> bool:
-        return bool(self.readers) and not is_private_render(scene) and not rendering(scene)
+        return bool(self.registered(ResultRead)) and not is_private_render(scene) and not rendering(scene)
 
     def _observed(self, scene: bpy.types.Scene, slot: int, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, /) -> Outcome[None]:
         """Reads the picture in a slot, leaving out one removed since it was rendered."""

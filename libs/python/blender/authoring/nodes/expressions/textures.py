@@ -14,7 +14,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input
 from rasm.nodes.interfaces.items import ItemCollection, SocketItem, SocketItems
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import Fault, keyed, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -49,9 +49,8 @@ class NodeRecord(msgspec.Struct, frozen=True, kw_only=True):
 
     def settled(self) -> Outcome[Self]:
         """Returns the record with every input left to the node at the value Blender gives it, one that reads a normal or coordinates while nothing is linked staying open."""
-        silent = {socket.key: source for socket in self.sockets if getattr(self, socket.key) is None for source in socket.source.to_list()}
-        declared = accumulated(source.declared().map(lambda socket: (field, socket.default_value if socket.default_input is None else None)) for field, source in silent.items())
-        return declared.map(lambda values: msgspec.structs.replace(self, **dict(values)))
+        silent = ((socket.key, source.declared()) for socket in self.sockets if getattr(self, socket.key) is None for source in socket.source.to_list())
+        return keyed(silent).map(lambda values: msgspec.structs.replace(self, **{field: socket.default_value for field, socket in values.items() if socket.default_input is None}))
 
     def node(self, *operands: Input, socket: str | int | None = None, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
         """Builds the node over its coordinates and stated fields, the reconciler leaving sockets the members disable unlinked."""

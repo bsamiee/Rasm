@@ -41,7 +41,6 @@ from rasm.render.view_layers.freestyle import Freestyle, LINE_STYLES
 from rasm.render.view_layers.line_art import DRAWINGS, INKS, LineArt
 from rasm.render.view_layers.overrides import Clay, LayerMaterial, ShaderAovs
 from rasm.render.view_layers.selection import (
-    colors,
     Extent,
     layer_of,
     LAYER_TAG,
@@ -164,7 +163,7 @@ def view_layer_tint(call: Call[Tinting]) -> Outcome[OperatorResult]:
     held = call.properties
     return combined(context_member(call.context, bpy.types.Scene), LAYER_TAG.bound(call.addon)).bind(
         lambda scene, bound: accumulated(
-            write(bound.struct(layer), {"color": color}) for layer, color in zip(scene.view_layers, colors(len(scene.view_layers), Palette[held.palette], saturation=held.saturation, value=held.value))
+            write(bound.struct(layer), {"color": color}) for layer, color in zip(scene.view_layers, Palette[held.palette].colors(len(scene.view_layers), saturation=held.saturation, value=held.value))
         ).map(lambda priors: Finished() if any(priors) else Cancelled(reason=f"View layers of {scene.name} hold palette tags"))
     )
 

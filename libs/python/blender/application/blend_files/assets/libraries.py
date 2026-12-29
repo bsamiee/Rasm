@@ -1,6 +1,7 @@
 """Asset libraries of the project, the preferences and Blender itself, and importing what they hold."""
 
 from collections.abc import Generator
+import copy
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
@@ -79,8 +80,8 @@ class AssetLibrary(msgspec.Struct, frozen=True, kw_only=True):
         folder = present(self.name, "local folder", option.of_optional(self.folder).filter(Path.is_dir))
         return folder.bind(lambda root: catch(lambda: tuple(sorted(visible_files(root, "*.blend"))), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, root)))
 
-    def load[T: bpy.types.ID](self, kind: type[T], name: str, /) -> Outcome[T]:
-        """Imports the first asset of that type and name below the folder, by the library's import method."""
+    def load[T: bpy.types.ID](self, kind: type[T], name: str, /, *, file: Path | None = None) -> Outcome[T]:
+        """Imports a named asset from a file, or the first one below the folder, by the library's import method."""
 
         def first(paths: tuple[Path, ...]) -> Outcome[Path]:
             """Stops at the asset, so a file nothing can read hides none before it, and answers for each such file where nothing holds the asset."""
@@ -94,7 +95,16 @@ class AssetLibrary(msgspec.Struct, frozen=True, kw_only=True):
             fault, *others = (*unread, *Fault.of(Reason.ABSENT, self.folder, member=name))
             return Error((fault, *others))
 
-        return self.files().bind(first).bind(lambda path: import_block(path, kind, name, self))
+        def imported(path: Path) -> Outcome[T]:
+            library, selection = LibraryFile(path), {kind: (name,)}
+            method = self.import_method or Descriptor.of(bpy.types.UserAssetLibrary, "import_method", bpy.types.EnumProperty).prop.default
+            if method in {"LINK", "PACK"}:
+                blocks = library.link(selection, pack=method == "PACK", relative=bool(self.use_relative_path))
+            else:
+                blocks = library.append(selection, recursive=True, clear_asset_data=True, reuse_local_id=method == "APPEND_REUSE")
+            return blocks.map(lambda held: held[0])
+
+        return self.files().bind(first).bind(imported) if file is None else imported(file)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -108,18 +118,6 @@ def asset_libraries(context: bpy.types.Context | None = None, /, *, data: bpy.ty
         *(AssetLibrary.of(row) for held in preferences.to_list() for row in held.filepaths.asset_libraries if isinstance(row, bpy.types.PreferencesAssetLibrary)),
         *(map(AssetLibrary.of, project.asset_libraries) if project is not None else ()),
     )
-
-
-def import_block[T: bpy.types.ID](path: Path, kind: type[T], name: str, library: AssetLibrary, /) -> Outcome[T]:
-    """Imports one asset of a file as Blender's asset browser does for its library."""
-    file, selection = LibraryFile(path), {kind: (name,)}
-    method = library.import_method or Descriptor.of(bpy.types.UserAssetLibrary, "import_method", bpy.types.EnumProperty).prop.default
-    match method:
-        case "LINK" | "PACK":
-            blocks = file.link(selection, pack=method == "PACK", relative=bool(library.use_relative_path))
-        case _:
-            blocks = file.append(selection, recursive=True, clear_asset_data=True, reuse_local_id=method == "APPEND_REUSE")
-    return blocks.map(lambda held: held[0])
 
 
 def import_asset[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T], /, *, timeout: timedelta = timedelta(minutes=2)) -> Generator[float, None, Outcome[T]]:
@@ -147,7 +145,7 @@ def import_asset[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: ty
                 if monotonic() >= deadline:
                     return Error(Fault.of(Reason.UNMET, path, timeout, member="completed asset download"))
                 yield 0.0
-        return import_block(path, kind, name, library)
+        return library.load(kind, name, file=path)
 
     if isinstance(local, kind):
         return Ok(local)
@@ -166,7 +164,7 @@ def _import_settings(asset: bpy.types.AssetRepresentation, /) -> Outcome[AssetLi
         case _:
             held = Error(Fault.of(Reason.ABSENT, asset.full_path, member="user_library"))
     preferred = asset.metadata.preferred_import_method if asset.metadata is not None and asset.metadata.use_preferred_import_method else None
-    return held.map(lambda library: library if preferred is None else msgspec.structs.replace(library, import_method=preferred))
+    return held if preferred is None else held.map(lambda library: copy.replace(library, import_method=preferred))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

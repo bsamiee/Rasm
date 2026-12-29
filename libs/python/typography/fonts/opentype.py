@@ -1,10 +1,9 @@
 """OpenType fonts as built: their characters, records, metrics and drawings, and text shaped with them through HarfBuzz."""
 
 from copy import copy, replace
-from dataclasses import dataclass, fields
 from datetime import datetime
 from functools import cache, cached_property, partial, reduce
-from typing import Annotated, Literal, override
+from typing import Annotated, Literal
 lazy from collections.abc import Callable, Collection, Mapping, Sequence
 lazy from datetime import UTC
 lazy from io import BytesIO
@@ -28,7 +27,7 @@ lazy from uharfbuzz import Buffer, Face, Font, OTLayoutGlyphClass, shape
 lazy from rasm.fonts.sources.features import LayoutCompiler
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Fault, Outcome, Reason
-lazy from rasm.records.files import read_bytes
+lazy from rasm.records.files import read_with
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -139,17 +138,11 @@ class GlyphRun(msgspec.Struct, frozen=True, kw_only=True):
         return tuple(tuple(group) for _, group in groupby(self.glyphs, key=lambda glyph: glyph.cluster))
 
 
-@dataclass(frozen=True, kw_only=True)
-class OpenTypeFont:
+class OpenTypeFont(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """TrueType or OpenType file contents, or one font of a collection by its number, with what HarfBuzz and fontTools read from them cached for as long as the font is held."""
 
     data: bytes
     number: int = 0
-
-    @override
-    def __getstate__(self) -> dict[str, object]:
-        """Returns the fields alone, as what HarfBuzz read stays in its process."""
-        return {field.name: getattr(self, field.name) for field in fields(self)}
 
     # --- [CONSTRUCTION]
 
@@ -174,11 +167,11 @@ class OpenTypeFont:
             Ok(font), `UNREADABLE` for a missing file, contents that are no font, or a UFO that does not compile.
         """
         if path.suffix.casefold() not in {".ufo", ".ufoz"}:
-            return read_bytes(path).bind(partial(OpenTypeFont.of, number=number))
+            return read_with(Path.read_bytes, path).bind(partial(OpenTypeFont.of, number=number))
         try:
-            ufo = ufoLib2.Font.open(path)
-            ufo.info.openTypeHeadCreated = ufo.info.openTypeHeadCreated or f"{datetime.fromtimestamp(0, UTC):%Y/%m/%d %H:%M:%S}"
-            tables = ufo2ft.compileTTF(ufo, featureCompilerClass=LayoutCompiler, useProductionNames=False)
+            with ufoLib2.Font.open(path) as ufo:
+                ufo.info.openTypeHeadCreated = ufo.info.openTypeHeadCreated or f"{datetime.fromtimestamp(0, UTC):%Y/%m/%d %H:%M:%S}"
+                tables = ufo2ft.compileTTF(ufo, featureCompilerClass=LayoutCompiler, useProductionNames=False)
             tables["head"].modified = tables["head"].created
             return Ok(OpenTypeFont.of_tables(tables))
         except (UFOLibError, ufo2ft.errors.Error, FeatureLibError) as error:

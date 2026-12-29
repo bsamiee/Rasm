@@ -5,7 +5,7 @@ from collections.abc import Callable, Collection, Generator, Iterable, Iterator,
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from functools import cache, partial, reduce
-from itertools import starmap
+from itertools import starmap, zip_longest
 from typing import Annotated, Final, Literal, Self
 
 import bpy
@@ -27,6 +27,7 @@ from rasm.nodes.geometry.fields import capture_attribute, EdgeFaces, POSITION
 from rasm.nodes.groups.definitions import node_group
 from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.iterables import grouped
 from rasm.records.progress import chained, each
 from rasm.records.transactions import unwrap
 from rasm.textures.geometry import EVERY, MeshAtlas, MeshBody, MeshPlacement, MeshScene, MeshShape, Openness, Space
@@ -158,11 +159,11 @@ class _Paint(msgspec.Struct, frozen=True, eq=False):
             return held
 
         numbers = (item for item in mesh.attributes if item.domain in rows and not item.name.startswith(".") and not isinstance(item, bpy.types.StringAttribute))
-        read = {item.name: (item.domain, lanes(item)) for item in numbers}
+        read = {item.name: (item.domain, held) for item in numbers if (held := lanes(item)).shape[1] <= 4}
         groups = {group.name: group.index for group in receiver.vertex_groups if wanted is None or group.name in wanted}
         kept = frozenset(groups.values())
         weights = [(vertex.index, held.group, held.weight) for vertex in mesh.vertices for held in vertex.groups if held.group in kept] if groups else []
-        return cls(rows, {name: held for name, held in read.items() if held[1].shape[1] <= 4}, groups, numpy.array(weights, numpy.float64).reshape(-1, 3).T, len(mesh.vertices))
+        return cls(rows, read, groups, numpy.array(weights, numpy.float64).reshape(-1, 3).T, len(mesh.vertices))
 
     def found(self, name: str, /) -> tuple[NDArray[numpy.float32], NDArray[numpy.int32]] | None:
         """Values painted under a name, attributes before vertex groups, and the row of each corner of each triangle among them."""
@@ -225,7 +226,7 @@ class UnwrappedMesh(MeshBody, frozen=True, kw_only=True, eq=False):
         across, up = numpy.floor(self.coordinates.mean(axis=1)).astype(numpy.int64).T
         standing = (across >= 0) & (across < 10) & (up >= 0)
         pairs = numpy.unique(numpy.column_stack((1001 + across + 10 * up, self.slots))[standing], axis=0)
-        return {int(tile): frozenset(pairs[pairs[:, 0] == tile, 1].tolist()) for tile in numpy.unique(pairs[:, 0])}
+        return {tile: frozenset(slots) for tile, slots in grouped((int(tile), int(slot)) for tile, slot in pairs).items()}
 
 
 class _Surroundings(msgspec.Struct, frozen=True, eq=False):
@@ -363,7 +364,8 @@ class UnwrappedObject:
             if not tiles:
                 return Error(Fault.of(Reason.ABSENT, receiver, member=f"faces on the UDIM tiles of {held.name}"))
             bodies = _nearby(((body, placed), *around), reach)
-            whole, stands, meters = space == "WORLD", _split(matrix, Vector(), unit)[1], numpy.diag((unit, unit, unit, 1.0))
+            whole, stands, meters = space == "WORLD", placed.copy(), numpy.diag((unit, unit, unit, 1.0))
+            stands[:3, 3] = numpy.asarray(matrix.translation, numpy.float64) * unit
             made = partial(
                 cls,
                 receiver=receiver,
@@ -707,8 +709,7 @@ def rendered_materials(context: bpy.types.Context, receiver: bpy.types.Object, /
 
 def slot_materials(evaluated: bpy.types.Object, mesh: bpy.types.Mesh, /) -> tuple[bpy.types.Material | None, ...]:
     """Material of each slot, the object's own choice before that of its mesh, with slots a modifier adds after them."""
-    chosen = {index: slot.material for index, slot in enumerate(evaluated.material_slots) if slot.link == "OBJECT"}
-    worn = (chosen.get(index, mesh.materials[index] if index < len(mesh.materials) else None) for index in range(max(len(evaluated.material_slots), len(mesh.materials))))
+    worn = (slot.material if slot is not None and slot.link == "OBJECT" else held for slot, held in zip_longest(evaluated.material_slots, mesh.materials))
     return tuple(held if isinstance(held := None if material is None else material.original, bpy.types.Material) else None for material in worn)
 
 
@@ -758,14 +759,14 @@ def _nearby(bodies: tuple[tuple[MeshBody, NDArray[numpy.float64]], ...], reach: 
     if reach is None or reach <= 0 or len(bodies) == 1:
         return bodies
 
+    @cache
     def box(body: MeshBody, /) -> NDArray[numpy.float64]:
         """Middle of a mesh and half its size, in meters along its own axes."""
         places = body.positions if body.frame is None else body.positions @ body.frame[:3, :3].T
         low, high = places.min(axis=0), places.max(axis=0)
         return numpy.stack(((low + high) / 2.0, (high - low) / 2.0)).astype(numpy.float64)
 
-    boxes = {mesh: box(mesh) for mesh in dict.fromkeys(body for body, _ in bodies)}
-    frames, (middles, halves) = numpy.stack([frame for _, frame in bodies]), numpy.stack([boxes[body] for body, _ in bodies], axis=1)
+    frames, (middles, halves) = numpy.stack([frame for _, frame in bodies]), numpy.stack([box(body) for body, _ in bodies], axis=1)
     places = numpy.einsum("nij,nj->ni", frames[:, :3, :3], middles) + frames[:, :3, 3]
     sizes = numpy.einsum("nij,nj->ni", numpy.abs(frames[:, :3, :3]), halves)
     gaps = numpy.linalg.norm(numpy.maximum(numpy.abs(places - places[0]) - sizes - sizes[0], 0.0), axis=1)
@@ -798,8 +799,10 @@ def _neighbors(
         key = (held.data.as_pointer(), numpy.round(stretch, 6).tobytes())
         if key not in meshes:
             mesh = held.to_mesh()
-            meshes[key] = None if mesh is None or not mesh.polygons else _body(mesh, _corner_rows(mesh), stretch)
-            held.to_mesh_clear()
+            try:
+                meshes[key] = None if mesh is None or not mesh.polygons else _body(mesh, _corner_rows(mesh), stretch)
+            finally:
+                held.to_mesh_clear()
         return meshes[key], frame
 
     return tuple((body, frame) for found in map(placed, graph.object_instances) if found is not None for body, frame in (found,) if body is not None)

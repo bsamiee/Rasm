@@ -46,9 +46,9 @@ class WriteReport(msgspec.Struct, frozen=True, kw_only=True):
     def join(cls, reports: Iterable[Self]) -> Self:
         """Concatenates reports in operation order, a path written twice keeping the value it held first."""
         held = tuple(reports)
-        rows = tuple(row for report in held for row in report.prior.items())
+        prior = grouped(row for report in held for row in report.prior.items())
         return cls(
-            prior=MappingProxyType({**dict(rows), **dict(reversed(rows))}),
+            prior=MappingProxyType({path: values[0] for path, values in prior.items()}),
             kept=tuple(path for report in held for path in report.kept),
             skipped=tuple(path for report in held for path in report.skipped),
             outcome=accumulated(report.outcome for report in held).map(lambda _: None),
@@ -78,7 +78,7 @@ class Reading(msgspec.Struct, frozen=True):
 
     held: Value | BpyStruct
     same: bool
-    rank: int
+    rank: tuple[bool, bool]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -145,20 +145,19 @@ def written(owner: RnaOwner, values: Mapping[str, Held], /) -> WriteReport:
     def pending(state: Mapping[str, Reading], /) -> dict[str, Value | BpyStruct]:
         return {path: found.held if found is not None else None for path in rows for found in (state.get(path),) if found is None or not found.same}
 
-    def settled(state: dict[str, Reading], passes: tuple[dict[str, Value | BpyStruct], ...], /) -> tuple[dict[str, Reading], dict[str, Faults]]:
-        if not passes[-1]:
-            return state, {}
-        refused = attempted(owner, rows, sorted(passes[-1], key=lambda path: state[path].rank if path in state else 3))
-        later = read() if len(rows) > 1 else state
-        left = pending(later)
-        if left in passes:
-            return later | state, {path: faults for path, faults in refused.items() if path in left}
-        seen, faults = settled(later, (*passes, left))
-        return seen | state, faults
-
     try:
-        first = read()
-        seen, faults = settled(first, (pending(first),))
+        state = seen = read()
+        passes: list[dict[str, Value | BpyStruct]] = []
+        refused: dict[str, Faults] = {}
+        while (left := pending(state)) and left not in passes:
+            passes.append(left)
+            order = sorted(left, key=lambda path, current=state: (False, *current[path].rank) if path in current else (True,))
+            refused = attempted(owner, rows, order)
+            if len(rows) == 1:
+                break
+            state = read()
+            seen = state | seen
+        faults = {path: errors for path, errors in refused.items() if path in left}
     except ReferenceError as error:
         return lost(owner, error)
     return WriteReport(
@@ -233,7 +232,7 @@ def resized(holder: RnaOwner, prop: bpy.types.CollectionProperty, names: tuple[s
 
 def item_names(path: str, paths: Iterable[str], /) -> tuple[str, ...]:
     """Returns the names by which paths reach the items of a collection, in the order they first do."""
-    firsts = (step for held in paths if held.startswith(f"{path}[") for step in steps(held.removeprefix(path)).default_value(())[:1])
+    firsts = (step for held in paths if held.startswith(f"{path}[") for _, step in steps(held.removeprefix(path)).default_value(())[:1])
     return tuple(dict.fromkeys(key for step in firsts if isinstance(step, tuple) for key in step))
 
 
@@ -291,13 +290,8 @@ def reading(owner: RnaOwner, path: str, value: Held, /) -> Option[Reading]:
     def read(at: tuple[RnaOwner, Descriptor | CustomProperty]) -> Reading:
         holder, member = at
         held = member.live(holder)
-        match member:
-            case Descriptor(prop=bpy.types.CollectionProperty()):
-                rank = 0
-            case Descriptor(prop=bpy.types.EnumProperty()):
-                rank = 1
-            case _:
-                rank = 2
+        prop = member.prop if isinstance(member, Descriptor) else None
+        rank = not isinstance(prop, bpy.types.CollectionProperty), not isinstance(prop, bpy.types.EnumProperty)
         return Reading(held, member.equal(held, value), rank)
 
     return member_at(owner, path).map(read)

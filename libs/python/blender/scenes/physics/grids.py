@@ -6,13 +6,13 @@ from pathlib import Path
 from typing import Final
 
 from expression import Error, NOTHING, Ok, Option, option
-import msgspec
 import numpy
 from numpy.typing import NDArray
 import openvdb
 
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import atomic_write
+from rasm.records.structs import ArrayRecord
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ _MARK: Final = "solved_from"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Grid(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class Grid(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Values over the cells of a box, slices, rows and columns first as a solver gives them, with three lanes last for a color or a velocity.
 
     - `outside`: Value where nothing is stored
@@ -56,10 +56,13 @@ def write_grids(path: Path, grids: Mapping[str, Grid], origin: NDArray[numpy.flo
     def placed(name: str, grid: Grid) -> object:
         cells = numpy.swapaxes(grid.values, 0, 2)
         step = size / cells.shape[:3]
-        made = openvdb.Vec3SGrid((grid.outside,) * 3) if cells.ndim == 4 else openvdb.FloatGrid(grid.outside)
-        made.name, made.saveFloatAsHalf, made.gridClass = name, True, openvdb.GridClass.UNKNOWN if cells.ndim == 4 else openvdb.GridClass.FOG_VOLUME
-        made.transform = openvdb.createLinearTransform(_placement(step, origin + step / 2.0))
-        made.copyFromArray(numpy.ascontiguousarray(cells, dtype=numpy.float32), tolerance=(grid.tolerance,) * 3 if cells.ndim == 4 else grid.tolerance)
+        if cells.ndim == 4:
+            made, kind, tolerance = openvdb.Vec3SGrid((grid.outside,) * 3), openvdb.GridClass.UNKNOWN, (grid.tolerance,) * 3
+        else:
+            made, kind, tolerance = openvdb.FloatGrid(grid.outside), openvdb.GridClass.FOG_VOLUME, grid.tolerance
+        made.name, made.saveFloatAsHalf, made.gridClass = name, True, kind
+        made.transform = openvdb.createLinearTransform(_placement(step, origin))
+        made.copyFromArray(numpy.ascontiguousarray(cells, dtype=numpy.float32), tolerance=tolerance)
         return made
 
     def stored(stage: Path) -> Outcome[Path]:
@@ -97,17 +100,17 @@ def mesh_distances(
     Returns:
         Slices, rows and columns.
     """
-    transform = openvdb.createLinearTransform(_placement(numpy.full(3, cell), origin + cell / 2.0))
+    transform = openvdb.createLinearTransform(_placement(numpy.full(3, cell), origin))
     surface = openvdb.FloatGrid.createLevelSetFromPolygons(points.astype(numpy.float32), triangles=triangles, transform=transform, halfWidth=3.0 + growth / cell)
     held = numpy.empty(shape, dtype=numpy.float32)
     surface.copyToArray(held)
     return numpy.ascontiguousarray(numpy.swapaxes(held, 0, 2)) - numpy.float32(growth)
 
 
-def _placement(step: NDArray[numpy.float64], first: NDArray[numpy.float64], /) -> list[list[float]]:
+def _placement(step: NDArray[numpy.float64], origin: NDArray[numpy.float64], /) -> list[list[float]]:
     """Rows of the matrix from cells to units, the place of the first cell last, as the library takes it."""
     matrix: numpy.ndarray[tuple[int, int], numpy.dtype[numpy.float64]] = numpy.diag((*step, 1.0))
-    matrix[3, :3] = first
+    matrix[3, :3] = origin + step / 2.0
     return matrix.tolist()
 
 

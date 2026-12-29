@@ -7,17 +7,15 @@ from typing import TYPE_CHECKING
 from bl_ui.node_add_menu import NodeMenu
 from bl_ui.space_node import NODE_MT_add, NODE_MT_swap
 import bpy
-from expression import Ok
 from expression.collections import seq
-import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Keymap
 from rasm.addons.layout.buttons import Button, JobProgress
+from rasm.addons.layout.items import Layout
 from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Draw, OperatorType
-from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.operators import OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.designs.baking import bake_materials, export_material_atlas, export_material_textures, import_material_atlas, receiving_maps
@@ -45,23 +43,23 @@ from rasm.materials.designs.nodes import ControlSocket, GroupNode, InputSocket, 
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Outcome
 from rasm.records.names import label
-from rasm.textures.materials.listing import Listing, packaged_listing, Role, Stage
+from rasm.textures.materials.listing import Listing, packaged_listing, Role, SlotKind, Stage
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 
-# --- [TYPES] ----------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-class DesignRows(msgspec.Struct, frozen=True):
-    """Design of the active material: its stages and fields, how it bakes, and what it is saved as."""
-
-    listing: Callable[[], Outcome[Listing]] = packaged_listing
-
-    def declarations(self, addon: Addon, /) -> Declarations:
-        """Registers the classes designs are saved with, the menus that add nodes, and every command the rows press."""
-        commands = (
+def design_rows(addon: Addon, listing: Callable[[], Outcome[Listing]] = packaged_listing, /) -> Layout:
+    """Panel rows and commands for editing, baking and sharing material designs."""
+    return Layout(
+        _drawn,
+        prerequisites=(
+            shared_definitions(listing),
+            LIBRARY,
+            JobProgress(),
             add_design_step,
             vary_material_design,
             move_design_stage,
@@ -80,24 +78,12 @@ class DesignRows(msgspec.Struct, frozen=True):
             export_material_textures,
             export_material_atlas,
             import_material_atlas,
-        )
-        return (
-            shared_definitions(self.listing),
-            LIBRARY,
-            JobProgress(),
-            *commands,
             Keymap("Node Editor", (({"type": "TAB"}, enter_design_group),)),
             *live_updates(addon),
-            *_menus(addon, self.listing),
-        )
+            *_menus(addon, listing),
+        ),
+    )
 
-    @staticmethod
-    def drawn(_addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
-        """Reads the design of the material the panel shows at each redraw."""
-        return Ok(_drawn)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [PANEL]
 
@@ -106,13 +92,12 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
     def press(under: bpy.types.UILayout, command: OperatorType, title: str = "", /, icon: "rna_enums.IconItems | None" = None, **values: OperatorValue) -> None:
         Button(OperatorCall(command, values), text=title, icon=icon).draw(under, context, addon)
 
-    def connect(node: StageNode | GroupNode, row: bpy.types.UILayout, path: str, /) -> None:
-        if isinstance(node, StageNode) and any(slot.name == path for slot in node.pictures):
+    def connect(node: StageNode | GroupNode, row: bpy.types.UILayout, path: str, kind: SlotKind | None = None, /) -> None:
+        if kind is SlotKind.PICTURE:
             press(row, paint_design_picture, "Paint", node=node.name, control=path)
             return
-        if isinstance(node, StageNode) and (strokes := next((slot for slot in node.strokes if slot.name == path), None)) is not None:
-            if strokes.drawn is None:
-                press(row, mark_design_edges, "Use Selected Edges" if context.mode == "EDIT_MESH" else "Mark Edges", node=node.name, control=path)
+        if kind is not None:
+            press(row, mark_design_edges, "Use Selected Edges" if context.mode == "EDIT_MESH" else "Mark Edges", node=node.name, control=path)
             return
         socket = next((held for held in node.inputs if held.identifier == path), None)
         if socket is not None and (socket.is_linked or isinstance(socket, ControlSocket)):
@@ -140,7 +125,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
         if isinstance(node, StageNode):
             node.draw_controls(context, body, partial(connect, node))
             return
-        body.template_ID(node, "node_tree")
+        node.draw_buttons(context, body)
         for socket in node.inputs:
             if isinstance(socket, InputSocket):
                 row = body.row(align=True)
@@ -159,7 +144,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
             layout.label(text="Fields")
             seq.iter(lambda node: step(node, None, measured=False))(fields)
 
-    design = MaterialDesign.active(context).to_option().to_optional()
+    design = MaterialDesign.of(context).to_option().to_optional()
     tree = None if design is None else design.design_tree
     if design is not None:
         layout.template_ID(design, "tree", text="Design")
@@ -252,4 +237,4 @@ def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Ap
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DesignRows"]
+__all__ = ["design_rows"]

@@ -25,15 +25,13 @@ from rasm.records.progress import portion
 from rasm.textures.errors import TextureReason
 from rasm.textures.materials.illumination import Illumination
 from rasm.textures.materials.listing import listed, Listing, Plane
-from rasm.textures.materials.maps import beside, COVERAGE, HIGHLIGHT, in_bands, MaterialFile, MaterialMaps, OpenPBR, Window
+from rasm.textures.materials.maps import beside, COVERAGE, HIGHLIGHT, in_bands, MaterialFile, MaterialMaps, OpenPBR, SLOPES, Window
 from rasm.textures.materials.texture_sets import BRIGHTNESS, color_config, Lane, LAYOUT, Levels, TextureFile
 from rasm.textures.materialx.surfaces import surface_document, SurfaceLane, Texture
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _INCH: Final = 0.0254
-_CHANNELS: Final[Mapping[int, tuple[str, ...]]] = MappingProxyType({1: ("Y",), 2: ("Y", "A"), 3: ("R", "G", "B"), 4: ("R", "G", "B", "A")})
-_SLOPES: Final[Mapping[str, str]] = MappingProxyType({"geometry_normal": "slope", "geometry_coat_normal": "coat_slope"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -58,9 +56,12 @@ class _Source(msgspec.Struct, frozen=True, eq=False):
     def read(self, wanted: tuple[str, ...], window: Window, /) -> Outcome[MaterialMaps]:
         """Reads some properties over a window. Normals that heights alone tell take one row more on each side, so no window has an edge in them."""
         relief = ("height", "coat_height", COVERAGE)
-        told = tuple(name for name, slope in _SLOPES.items() if name in wanted and not self.stated & {name, slope} and self.stated & {"height", "coat_height"})
+        told = tuple(name for name, slope in SLOPES.items() if name in wanted and not self.stated & {name, slope} and self.stated.intersection(relief[:2]))
+        source = self.fetch(wanted, window)
+        if not told:
+            return source
         (rows, columns), wraps = self.whole.extent, self.whole.uv_map is None and self.whole.repeats[0]
-        beyond = tuple(row for row in (window.top - 1, window.top + window.height) if told and (wraps or 0 <= row < rows))
+        beyond = tuple(row for row in (window.top - 1, window.top + window.height) if wraps or 0 <= row < rows)
 
         def turned(maps: MaterialMaps, edges: tuple[MaterialMaps, ...], /) -> MaterialMaps:
             above = window.top - 1 in beyond
@@ -70,7 +71,7 @@ class _Source(msgspec.Struct, frozen=True, eq=False):
             return msgspec.structs.replace(maps, values={**maps.values, **normals})
 
         edges = completed(self.fetch(relief, Window(0, row % rows, columns, 1)) for row in beyond)
-        return combined(self.fetch(wanted, window), edges).map(turned)
+        return combined(source, edges).map(turned)
 
 
 class _Sheet(msgspec.Struct, frozen=True, eq=False):
@@ -174,13 +175,14 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
 
         def sheet(file: TextureFile, /) -> Outcome[_Sheet]:
             held = tuple(msgspec.structs.replace(lane, name=outer.get(lane.name, lane.name)) for lane in file.lanes)
-            ends = zip(file.lanes, held, file.bounds(whole.listing), strict=True)
-            spans = {lane.field: msgspec.json.encode(bounds or whole.reach(shown.name)[:, shown.index].tolist()).decode() for lane, shown, bounds in ends}
+            ends = zip(held, file.bounds(whole.listing), strict=True)
+            ranges = tuple((float(low), float(high)) for shown, bounds in ends for low, high in (bounds or whole.reach(shown.name)[:, shown.index],))
+            spans = {lane.field: msgspec.json.encode(bounds).decode() for lane, bounds in zip(file.lanes, ranges, strict=True)}
+            levels = tuple(map(Lane.levels, file.lanes, ranges))
+            channels = tuple(("YA" if len(held) <= 2 else "RGBA")[: len(held)])
             texts, space = {**shared, LAYOUT: msgspec.json.encode(file).decode(), **spans}, "srgb_tx" if file.color else PyOpenColorIO.ROLE_DATA
-            opened = BandFile.open(
-                scope, folder / _filename(file, stem), whole.extent, _CHANNELS[len(file.lanes)], texts, storage=Storage(depth=Depth[file.depth]), colorspace=space, config=color_config()
-            )
-            return opened.map(lambda output: _Sheet(file, held, file.levels(whole.listing, spans), encode if file.color else None, output))
+            opened = BandFile.open(scope, folder / f"{stem}_{file.suffix}.png", whole.extent, channels, texts, storage=Storage(depth=Depth[file.depth]), colorspace=space, config=color_config())
+            return opened.map(lambda output: _Sheet(file, held, levels, encode if file.color else None, output))
 
         return completed(map(sheet, self.files)).map(partial(_Work, source, brightness))
 
@@ -233,7 +235,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         def placed(sheet: _Sheet, position: int, /) -> SurfaceLane:
             lane, ends = sheet.file.lanes[position], sheet.levels[position]
             scale = 1.0 / farthest if lane.name == "subsurface_radius_scale" else metric(lane.name)
-            return SurfaceLane(Texture(_filename(sheet.file, stem), len(sheet.lanes), sheet.file.color), position, ends.black * scale, ends.white * scale)
+            return SurfaceLane(Texture(sheet.output.path.name, len(sheet.lanes), sheet.file.color), position, ends.black * scale, ends.white * scale)
 
         packed = {lane.whole(listing): placed(sheet, position) for sheet in sheets for position, lane in enumerate(sheet.file.lanes)}
         fed = {term: (channel.exchange, 3 * index) for channel in listing.properties for index, term in enumerate(channel.inputs)}
@@ -264,7 +266,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         terms = {
             **{term: carried(term, plane) for term, plane in surface.terms.items()},
             **{name: values for lobe, _ in lobes for name, values in stretched(lobe, surface.axes[lobe]).items()},
-            **{term: tuple(packed[_SLOPES[term], index] for index in range(3)) for _, term in lobes if (_SLOPES[term], 0) in packed},
+            **{term: tuple(packed[SLOPES[term], index] for index in range(3)) for _, term in lobes if (SLOPES[term], 0) in packed},
         }
         height = next((packed[name, 0] for name in ("coat_height", "height") if (name, 0) in packed), None)
         metal, apart = maps["conductor"], maps.returned - maps["conductor"][..., :3] * maps["conductor_weight"]
@@ -288,22 +290,19 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _filename(file: TextureFile, stem: str, /) -> str:
-    return f"{stem}_{file.suffix}.png"
-
-
 def _daylit(maps: MaterialMaps, /) -> MaterialMaps:
     """Bakes the same unit daylight as the native writers into the two colors of a dielectric."""
     if maps.reach("fluorescence")[1, 3] <= 0.0:
         return maps
     glow = Illumination().colors(maps, maps.openpbr())["fluoresced"]
     base, scattered = maps["base_color"], maps["subsurface_color"]
-    values = {name: plane for name, plane in maps.values.items() if name not in {"color", "base_weight", "fluorescence", "fluorescence_band"}}
-    values["base_color"] = beside(numpy.minimum(base[..., :3] * base[..., 3:] + glow, 1.0), numpy.ones((1, 1, 1), numpy.float32))
-    values["subsurface_color"] = beside(numpy.minimum(scattered[..., :3] + glow, 1.0), scattered[..., 3:])
-    return msgspec.structs.replace(
-        maps, values=values, limits={name: ends for name, ends in maps.limits.items() if name not in {"color", "base_color", "base_weight", "subsurface_color", "fluorescence", "fluorescence_band"}}
-    )
+    replaced = {
+        "base_color": beside(numpy.minimum(base[..., :3] * base[..., 3:] + glow, 1.0), numpy.ones((1, 1, 1), numpy.float32)),
+        "subsurface_color": beside(numpy.minimum(scattered[..., :3] + glow, 1.0), scattered[..., 3:]),
+    }
+    folded = {"color", "base_weight", "fluorescence", "fluorescence_band", *replaced}
+    values, limits = ({name: plane for name, plane in source.items() if name not in folded} for source in (maps.values, maps.limits))
+    return msgspec.structs.replace(maps, values=values | replaced, limits=limits)
 
 
 def _dimmed(maps: MaterialMaps, brightness: float, /) -> MaterialMaps:

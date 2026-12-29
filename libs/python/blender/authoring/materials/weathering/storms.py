@@ -6,7 +6,7 @@ import bpy
 import msgspec
 
 from rasm.materials.forming.fields import Amount, Length, profile, ruggedness, Share, usual
-from rasm.materials.forming.processes import Coating, number, Process, SurfaceState
+from rasm.materials.forming.processes import Coating, Process, SurfaceState
 from rasm.materials.weathering.transport import Exposed, Flow, Packet, Pores, prefixed, Seconds, Solute, transport, Wetting
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.textures import WhiteNoise
@@ -51,7 +51,7 @@ class Water(Process, frozen=True, kw_only=True):
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Adds what the storm left on the mesh, whose depth the mesh takes and relief finer than the mesh parts, salt lying in crystals where there is little and as a crust where there is more."""
         salt, strength = self.salt, self.strength
-        left = Exposed.shaded(self.attribute) if self.attribute else Exposed.read(lambda _, kind: combine_xyz() if kind is bpy.types.NodeSocketVector else number(0.0))
+        left = Exposed.shaded(self.attribute)
         film, loading = left.film * strength + self.film, (left.residue + left.pore_solute + left.dissolved) * strength + salt.loading
         grown = positive(ruggedness(held.site, salt.crystal, 0.5, seed=seed, octaves=2.0) + 0.4) * 1.45
         crust = salt.layer(loading / salt.density * mix(salt.gathering, 1.0, grown))
@@ -139,7 +139,7 @@ def storm(
     world = transform_geometry(geometry, self_object_transform())
     above = raycast(Expr.of(bpy.types.GeometryNodeJoinGeometry, (world, roof, donor)), POSITION + normal * (0.001 / scale), vector_math("SCALE", vector_math("NORMALIZE", toward), reach))
     open_face = positive(vector_math("DOT_PRODUCT", normal, toward)) + (1.0 - abs(normal["Z"])) * gusts
-    world, falling = capture_attribute(world, "FACE", {"Rain": open_face * ~above})
+    world, (falling,) = capture_attribute(world, "FACE", (open_face * ~above,))
     numbered = Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, world, None, _FACE, Expr.of(bpy.types.FunctionNodeIntegerMath, INDEX, 1, operation="ADD"), domain="FACE")
 
     relayed, sent = compare("NOT_EQUAL", source.storm, ""), Packet.under(prefixed(source.storm, "packet"))
@@ -156,17 +156,18 @@ def storm(
         water, lasting = switch(relayed, source.rate * passing * given, sent.water), switch(relayed, passing, sent.duration)
         landed = math("MINIMUM", sent.start + fall.time, math("MAXIMUM", sent.start, begin + passing - lasting))
         packet = Packet(water=water * part, salt=switch(relayed, water * source.concentration, sent.salt) * part, start=switch(relayed, begin, landed), duration=lasting, face=fall.face)
+        rain_time = positive(duration - begin)
         return transport(
             geometry,
-            Expr.of(bpy.types.GeometryNodeSampleIndex, world, falling["Rain"], INDEX, domain="FACE") * (rain * scale / duration),
+            Expr.of(bpy.types.GeometryNodeSampleIndex, world, falling, INDEX, domain="FACE") * (rain * scale / duration),
             arrivals=packet.published(fall.drops, _ARRIVING, "POINT"),
             arriving=_ARRIVING,
             earlier=earlier,
             attribute=attribute,
             begin=begin,
             time=passing,
-            rain_time=positive(duration - begin),
-            wet_time=switch(relayed | (positive(source.rate) > 0.0), positive(duration - begin), passing),
+            rain_time=rain_time,
+            wet_time=switch(relayed | (positive(source.rate) > 0.0), rain_time, passing),
             step=step,
             evaporation=evaporation,
             flow=led,
@@ -178,12 +179,13 @@ def storm(
     begun = switch(playing, moment, positive(clock - frame_start) * clock.at("Seconds") / clock * pace)
     opened = weathered(None, 0.0, begun)
 
-    def advanced(elapsed: Expr, held: dict[str, Expr], /) -> dict[str, Expr]:
+    def advanced(elapsed: Expr, held: tuple[Expr, Expr, Expr], /) -> tuple[Expr, Expr, Expr]:
         """Goes on from the last frame, however many lie between, and keeps what the storm opened with where no time has passed."""
-        passing = elapsed * math("MAXIMUM", clock - held["frame"], 1.0) * pace
-        return {"geometry": switch(passing > 0.0, held["geometry"], weathered(held["geometry"], held["time"], passing)), "time": held["time"] + passing, "frame": clock}
+        mesh, time, frame = held
+        passing = elapsed * math("MAXIMUM", clock - frame, 1.0) * pace
+        return switch(passing > 0.0, mesh, weathered(mesh, time, passing)), time + passing, clock
 
-    played = simulation_zone({"geometry": opened, "time": begun, "frame": clock}, advanced)["geometry"]
+    played, _, _ = simulation_zone((opened, begun, clock), advanced)
     return Exposed.under(attribute).published(switch(playing, opened, played), attribute, "POINT")
 
 
@@ -213,9 +215,9 @@ def _fallen(drops: Expr, velocity: Expr, spread: Input[float], toward: Expr, rea
     nearest = Expr.of(bpy.types.GeometryNodeProximity, numbered, None, place, target_element="FACES")
     clear = ~(raycast(ways, POSITION, below) | raycast(roof, place, nearest - place))
     drips = (thrown < 0.5) * clear * (nearest.at("Distance", bpy.types.NodeSocketFloat) < spread)
-    start = {"place": nearest, "face": switch(drips > 0.0, 0, Expr.of(bpy.types.GeometryNodeSampleNearestSurface, numbered, face, None, place)), "time": math("SQRT", 2.0 * drop / pull) * drips}
+    landed = switch(drips > 0.0, 0, Expr.of(bpy.types.GeometryNodeSampleNearestSurface, numbered, face, None, place))
     segments = switch(Expr.of(bpy.types.GeometryNodeAttributeStatistic, drops, None, thrown, socket="Max", domain="POINT"), 1, 16)
-    drops, held = capture_attribute(drops, "POINT", start)
+    drops, (start, target, time) = capture_attribute(drops, "POINT", (nearest, landed, math("SQRT", 2.0 * drop / pull) * drips))
 
     launch = velocity / scale
     flight = (launch["Z"] + math("SQRT", launch["Z"] ** 2.0 + 2.0 * pull * reach)) / pull
@@ -225,35 +227,36 @@ def _fallen(drops: Expr, velocity: Expr, spread: Input[float], toward: Expr, rea
 
     def cast(step: Expr, held: Fall, /) -> Fall:
         begin, end = flight * step / segments, flight * (step + 1.0) / segments
-        way = flown(end) - flown(begin)
-        hit = raycast(ways, flown(begin), way, face)
+        origin = flown(begin)
+        way = flown(end) - origin
+        hit = raycast(ways, origin, way, face)
         caught, struck = hit & compare("EQUAL", held.face, 0), hit.at("Attribute", bpy.types.NodeSocketInt)
-        state = {
-            "place": switch(caught, held.place, hit.at("Hit Position", bpy.types.NodeSocketVector)),
-            "face": switch(caught, held.face, switch(compare("GREATER_THAN", struck, 0), -1, struck)),
-            "time": switch(caught, held.time, begin + (end - begin) * hit.at("Hit Distance", bpy.types.NodeSocketFloat) / vector_math("LENGTH", way)),
-        }
-        points, state = capture_attribute(held.drops, "POINT", state)
-        return Fall(drops=points, **state)
+        state = (
+            switch(caught, held.place, hit.at("Hit Position", bpy.types.NodeSocketVector)),
+            switch(caught, held.face, switch(compare("GREATER_THAN", struck, 0), -1, struck)),
+            switch(caught, held.time, begin + (end - begin) * hit.at("Hit Distance", bpy.types.NodeSocketFloat) / vector_math("LENGTH", way)),
+        )
+        points, (position, destination, arrival) = capture_attribute(held.drops, "POINT", state)
+        return Fall(drops=points, place=position, face=destination, time=arrival)
 
-    end = repeat_zone(segments, Fall(drops=drops, **held), cast)
+    end = repeat_zone(segments, Fall(drops=drops, place=start, face=target, time=time), cast)
     return msgspec.structs.replace(end, drops=Expr.of(bpy.types.GeometryNodeSeparateGeometry, end.drops, compare("GREATER_THAN", end.face, 0)))
 
 
 def _taken_in(fall: Fall, curves: Expr, hold: Length, numbered: Expr, /) -> tuple[Fall, Expr]:
     """Divides each drop among the curves whose heads it landed in reach of, the nearer taking more, and returns the share each copy of it has."""
     integer = bpy.types.NodeSocketInt
-    drops, state = capture_attribute(fall.drops, "POINT", {"place": fall.place, "face": fall.face, "time": fall.time, "drop": INDEX})
+    drops, (place, landed, time, drop) = capture_attribute(fall.drops, "POINT", (fall.place, fall.face, fall.time, INDEX))
     count = Expr.of(bpy.types.GeometryNodeAttributeDomainSize, curves, socket="Spline Count", socket_type=integer, component="CURVE")
     copies = Expr.of(bpy.types.GeometryNodeDuplicateElements, drops, None, Expr.of(bpy.types.FunctionNodeIntegerMath, count, 1, operation="ADD"), domain="POINT")
     copy = copies.at("Duplicate Index", integer)
     head = Expr(kind=bpy.types.GeometryNodeSampleCurve, inputs=(("Curves", curves), ("Curve Index", copy - 1.0)), socket="Position", socket_type=bpy.types.NodeSocketVector)
     guided = compare("GREATER_THAN", copy, 0)
-    pull = guided * clamp(1.0 - vector_math("DISTANCE", state["place"], head) / hold)
-    total = Expr.of(bpy.types.GeometryNodeAccumulateField, pull, state["drop"], socket="Total", domain="POINT")
+    pull = guided * clamp(1.0 - vector_math("DISTANCE", place, head) / hold)
+    total = Expr.of(bpy.types.GeometryNodeAccumulateField, pull, drop, socket="Total", domain="POINT")
     face = Expr.of(bpy.types.GeometryNodeSampleNearestSurface, numbered, named_attribute(_FACE, integer), None, head)
     part = switch(guided, 1.0 - (total > 0.0), pull / total)
-    return Fall(drops=copies, place=state["place"], face=switch(guided, state["face"], face), time=state["time"]), part
+    return Fall(drops=copies, place=place, face=switch(guided, landed, face), time=time), part
 
 
 def _guided(gravity: Input, curves: Expr, width: Length, /) -> Expr:

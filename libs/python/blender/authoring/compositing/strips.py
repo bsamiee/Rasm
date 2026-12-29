@@ -1,8 +1,8 @@
 """Effects on strips of the sequencer: placed, changed, moved, copied and removed as on a scene, and the commands an extension offers for them."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack
-from enum import Enum
+from enum import auto
 from functools import cached_property, partial
 from typing import Annotated, ClassVar, Final, final, override
 
@@ -30,7 +30,7 @@ from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.operators import call_operator, OperatorFunction
 from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.enums import DescribedEnum, enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, owning_id, struct_at
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.definitions import NodeGroup
@@ -90,14 +90,16 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
     def _added[R: CompositorRecord](self, effect: CompositorEffect[R], entry: Entry[R], index: int, name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]:
         def modified(group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[PlacedEffect[R]]:
             made = bpy_call(self.holder, self.holder.modifiers.new, name=name or effect.title, type="COMPOSITOR")
-            placed = self._taken(made, rollback).bind(lambda modifier: write(modifier, {"node_group": group}).bind(lambda _: self._moved(modifier.name, index)).map(lambda _: modifier))
-            return placed.map(lambda modifier: self._held(effect, modifier))
+            return self._taken(made, rollback, index, lambda modifier: write(modifier, {"node_group": group})).map(partial(self._held, effect))
 
         define = partial(_strip_group, whole=False, display=self.catalog.reads_display(effect.kind))
         return _picture_alone(effect, entry, self.scene).bind(lambda _: place_group(effect, entry, self.scene, self.namespace, modified, define=define, scope=scope))
 
-    def _taken(self, made: Outcome[bpy.types.StripModifier], rollback: ExitStack, /) -> Outcome[bpy.types.SequencerCompositorModifierData]:
-        return remove_on_exit(rollback, self.holder.modifiers.remove, made).bind(partial(typed, bpy.types.SequencerCompositorModifierData, self.holder))
+    def _taken(
+        self, made: Outcome[bpy.types.StripModifier], rollback: ExitStack, index: int, setup: Callable[[bpy.types.SequencerCompositorModifierData], Outcome[object]], /
+    ) -> Outcome[bpy.types.SequencerCompositorModifierData]:
+        held = remove_on_exit(rollback, self.holder.modifiers.remove, made).bind(partial(typed, bpy.types.SequencerCompositorModifierData, self.holder))
+        return held.bind(lambda owner: setup(owner).bind(lambda _: self._moved(owner.name, index)).map(lambda _: owner))
 
     @override
     def _moved(self, name: str, index: int, /) -> Outcome[bool]:
@@ -107,7 +109,7 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
     def _copied(self, held: PlacedEffect, rollback: ExitStack, /) -> Outcome[GroupUser]:
         name, modifiers = held.owner.name, self.holder.modifiers
         made = self._operated(bpy.ops.sequencer.strip_modifier_duplicate, name).map(lambda _: modifiers[-1])
-        return self._taken(made, rollback).bind(lambda owner: copy_animation(held.owner, owner).bind(lambda _: self._moved(owner.name, modifiers.find(name) + 1)).map(lambda _: owner))
+        return self._taken(made, rollback, modifiers.find(name) + 1, partial(copy_animation, held.owner))
 
     @override
     def _removed(self, held: PlacedEffect, /) -> Outcome[None]:
@@ -125,18 +127,18 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
             return editor.bind(lambda held: write(held, {"active_strip": self.holder}, scope=scope)).bind(lambda _: call_operator(operator, {"modifier": name, "index": index}))
 
 
-class Placement(Enum):
-    """What runs an effect on the active strip, valued by its description."""
+class Placement(DescribedEnum):
+    """What runs an effect on the active strip."""
 
-    MODIFIER = "Compositor strip modifier on the active strip"
-    STRIP = "Compositor strip over the active strip"
+    MODIFIER = auto(), "Compositor strip modifier on the active strip"
+    STRIP = auto(), "Compositor strip over the active strip"
 
 
 class StripChoice(bpy.types.PropertyGroup):
     """Effect to run on the active strip, and by what."""
 
     kind: Annotated[str, bpy.props.EnumProperty(name="Effect", description="Effect to add", items=())]
-    placement: Annotated[str, bpy.props.EnumProperty(name="Placement", items=enum_items((held.name, bpy.path.display_name(held.name.lower()), held.value) for held in Placement))]
+    placement: Annotated[str, bpy.props.EnumProperty(name="Placement", items=enum_items(Placement))]
 
 
 class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):

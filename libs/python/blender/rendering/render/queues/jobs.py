@@ -225,7 +225,8 @@ def save_job(scene: bpy.types.Scene, scope: JobScope, file: Path, outputs: dict[
     """
     render, layers, origin = scene.render, rendered_layers(scene), source_file(namespace)
     counts = tuple(count for layer in layers for count in samples(scene, layer).to_list())
-    passes = {flag.path for layer in layers for _, flag in PassFlags.of().every for owner in struct_at(layer, flag.owner).to_list() if flag.read(owner) is True}
+    flags = PassFlags.of().every
+    passes = {flag.path for layer in layers for _, flag in flags for owner in struct_at(layer, flag.owner).to_list() if flag.read(owner) is True}
 
     def described(digest: bytes) -> Job:
         return Job(

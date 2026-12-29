@@ -5,7 +5,7 @@ from contextlib import contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
 from types import MethodType
-from typing import Annotated, Final, TYPE_CHECKING, TypeIs
+from typing import Annotated, Final, TYPE_CHECKING
 
 import bpy
 from bpy_extras.io_utils import ExportHelper, ImportHelper, poll_file_object_drop
@@ -103,45 +103,40 @@ class SaveFile[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
         """Derive the operator class over `ExportHelper`."""
         destinations = self.destinations
 
-        def written(operator: _Saving) -> tuple[Path, ...]:
+        def written(operator: _Saving) -> tuple[Path, ...] | Outcome[Flags]:
+            """Resolve destinations once and retain those exact paths while Blender asks about replacements."""
             approved, operator.confirmed_paths = operator.confirmed_paths, ()
+            if approved:
+                return approved
             paths = _selected_paths(operator.filepath)
-            return approved or (paths if destinations is None else tuple(found for path in paths for found in destinations(path, body.properties(operator))))
-
-        def replaced(operator: _Saving, paths: tuple[Path, ...], found: tuple[Path, ...]) -> Outcome[Flags]:
+            if destinations is None:
+                return paths
+            paths = tuple(found for path in paths for found in destinations(path, body.properties(operator)))
+            if not operator.options.is_invoke or operator.options.is_repeat:
+                return paths
+            match _present(paths).merge():
+                case ():
+                    return paths
+                case OSError() as error:
+                    return Error(Fault.of(Reason.UNREADABLE, paths, error))
+                case found:
+                    message = "\n".join(map(str, found))
             operator.confirmed_paths = paths
             iface = bpy.app.translations.pgettext_iface
             try:
-                return Ok(
-                    bpy.types.WindowManager.invoke_confirm(operator, None, title=iface("Replace existing files?"), message="\n".join(map(str, found)), confirm_text=iface("Replace"), translate=False)
-                )
+                return Ok(bpy.types.WindowManager.invoke_confirm(operator, None, title=iface("Replace existing files?"), message=message, confirm_text=iface("Replace"), translate=False))
             except (RuntimeError, TypeError) as error:
                 operator.confirmed_paths = ()
                 return Error(Fault.of(BlenderReason.REFUSED, operator.bl_idname, error))
-
-        def asked(operator: _Saving) -> Outcome[Flags] | None:
-            """Asks once before files are replaced, and nothing where none are or that was answered."""
-            if operator.confirmed_paths or destinations is None or not operator.options.is_invoke or operator.options.is_repeat:
-                return None
-            paths = written(operator)
-            match _present(paths):
-                case Ok(()):
-                    return None
-                case Ok(found):
-                    return replaced(operator, paths, found)
-                case Error(error):
-                    return Error(Fault.of(Reason.UNREADABLE, paths, error))
-
-        def extension(operator: bpy.types.Operator) -> str:
-            return (self.extensions if _is_stated(self.extensions) else self.extensions(body.properties(operator)))[0]
 
         def opened(operator: _Saving, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[Flags]:
             show: Callable[[bpy.types.Context, bpy.types.Event], Flags] = MethodType(ExportHelper.invoke, operator)
             return Ok(show(context, event))
 
         unchecked = {"check_existing": bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})} if destinations is not None else {}
-        members = {"filename_ext": property(extension)}
-        return (_browser(body, base, _Saving, written, opened, asked, native=ExportHelper, members=members, properties={"filter_glob": _globbed(self.extensions), **unchecked}),)
+        extensions = self.extensions
+        filename_ext = extensions[0] if isinstance(extensions, tuple) else property(lambda operator: extensions(body.properties(operator))[0])
+        return (_browser(body, base, _Saving, written, opened, native=ExportHelper, members={"filename_ext": filename_ext}, properties={"filter_glob": _globbed(extensions), **unchecked}),)
 
 
 class FileHandler(msgspec.Struct, frozen=True, kw_only=True):
@@ -200,16 +195,15 @@ def _browser[T: bpy.types.PropertyGroup, O: bpy.types.Operator](
     body: Body[T],
     base: type[bpy.types.Operator],
     helper: type[O],
-    choose: Callable[[O], tuple[Path, ...]],
+    choose: Callable[[O], tuple[Path, ...] | Outcome[Flags]],
     open_browser: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[Flags]],
-    ask: Callable[[O], Outcome[Flags] | None] = lambda _operator: None,
     /,
     *,
     properties: dict[str, bpy.props._PropertyDeferred],
     members: dict[str, object] | None = None,
     native: type[ImportHelper | ExportHelper] | None = None,
 ) -> type[bpy.types.Operator]:
-    """Derives the class whose browser gives the function its paths, `ask` opening another popup before it runs."""
+    """Derive a browser whose choice supplies paths or the outcome of asking for confirmation."""
     check = body.definition.check
 
     def checked(operator: O, context: bpy.types.Context) -> bool:
@@ -220,9 +214,10 @@ def _browser[T: bpy.types.PropertyGroup, O: bpy.types.Operator](
         """Tests the condition again in the editor the browser returns to."""
 
         def ran(_: None) -> Outcome[Flags]:
-            if (asking := ask(operator)) is not None:
-                return asking
-            paths = Ok(choose(operator)).filter_with(bool, lambda _: Fault.of(Reason.UNMET, body.definition.label, member="chosen file"))
+            selected = choose(operator)
+            if not isinstance(selected, tuple):
+                return selected
+            paths = Ok(selected).filter_with(bool, lambda _: Fault.of(Reason.UNMET, body.definition.label, member="chosen file"))
             return Ok(body.finished(operator, paths.bind(partial(body.performed, operator, context))))
 
         condition = body.definition.condition if operator.options.is_invoke else None
@@ -237,10 +232,6 @@ def _selected_paths(filename: str, directory: str = "", files: Iterable[bpy.type
     path = Path(bpy.path.abspath(filename)) if filename else None
     folder = Path(bpy.path.abspath(directory)) if directory else (path or Path()).parent
     return tuple(folder / item.name for item in files if item.name) or ((path,) if path is not None else ())
-
-
-def _is_stated[T: bpy.types.PropertyGroup](extensions: tuple[str, *tuple[str, ...]] | Callable[[T], tuple[str, *tuple[str, ...]]], /) -> TypeIs[tuple[str, *tuple[str, ...]]]:
-    return isinstance(extensions, tuple)
 
 
 def _globbed[T: bpy.types.PropertyGroup](extensions: tuple[str, ...] | Callable[[T], tuple[str, ...]], /) -> bpy.props._PropertyDeferred:

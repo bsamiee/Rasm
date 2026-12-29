@@ -68,10 +68,9 @@ def typed(expression: Expression, /) -> Type | SymbolNode | None:
                 item.ret_type
                 for member in map(get_proper_type, flatten_nested_unions(held.items))
                 if isinstance(member, Instance)
-                for method in (member.type.get_method(name),)
-                for signature in (get_proper_type(method.var.type if isinstance(method, Decorator) else None if method is None else method.type),)
-                if isinstance(signature, FunctionLike)
-                for item in signature.items
+                and (bound := member.type.get_method(name)) is not None
+                and isinstance(called_method := get_proper_type(bound.var.type if isinstance(bound, Decorator) else bound.type), FunctionLike)
+                for item in called_method.items
             ]
         ):
             return get_proper_type(UnionType.make_union(returned))
@@ -114,9 +113,9 @@ def named(node: SymbolNode | None, /) -> TypeInfo | None:
             return None
 
 
-def formals(call: CallExpr, /) -> Mapping[int, tuple[ProperType, ...]]:
+def formals(call: CallExpr, /, *, actuals: tuple[Type, ...] = ()) -> Mapping[int, tuple[ProperType, ...]]:
     """Members of each argument's declared type, under the first signature taking the call of a class's constructor or the function, overload set, or decorated function its callee resolves to, and empty where none takes it."""
-    actuals = tuple(map(value_type, call.args))
+    arguments = actuals or tuple(map(value_type, call.args))
     callee, declared = typed(call.callee), call.callee.node if isinstance(call.callee, RefExpr) else None
     signatures = next(
         (
@@ -131,10 +130,11 @@ def formals(call: CallExpr, /) -> Mapping[int, tuple[ProperType, ...]]:
     )
 
     def taken(signature: CallableType) -> Mapping[int, tuple[ProperType, ...]]:
-        mapped = map_actuals_to_formals(call.arg_kinds, call.arg_names, signature.arg_kinds, signature.arg_names, actuals.__getitem__)
-        fits = sorted(chain.from_iterable(mapped)) == list(range(len(actuals))) and all(indices or not kind.is_required() for indices, kind in zip(mapped, signature.arg_kinds))
+        mapped = map_actuals_to_formals(call.arg_kinds, call.arg_names, signature.arg_kinds, signature.arg_names, arguments.__getitem__)
+        if sorted(chain.from_iterable(mapped)) != list(range(len(arguments))) or any(not indices and kind.is_required() for indices, kind in zip(mapped, signature.arg_kinds)):
+            return {}
         held = {index: tuple(map(get_proper_type, flatten_nested_unions([erase_typevars(formal)]))) for indices, formal in zip(mapped, signature.arg_types) for index in indices}
-        return held if fits and all(any(is_subtype(actuals[index], member) for member in members) for index, members in held.items()) else {}
+        return held if all(any(is_subtype(arguments[index], member) for member in members) for index, members in held.items()) else {}
 
     return next(filter(None, map(taken, signatures)), {})
 

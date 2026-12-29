@@ -84,7 +84,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             Texture with the record that places it in the scene and states its unit, or a fault for a quantity the solver does not have.
         """
-        record = self.library.records.types.structure("field_picture")()
+        record = self.library.records.structure("field_picture")()
         read = self.library.call(f"simulation_{solver.kind}_field_read", solver.kind, solver.native, frame=self, quantity=quantity, volume=record)
         texture = read.bind(lambda _: present(solver.kind, quantity, record.picture.texture)).bind(lambda address: self.library.queue.texture(address, keeper=self))
         return texture.map(lambda texture: Volume(texture=texture, native=record))
@@ -106,7 +106,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return queue.texture(value, keeper=self) if row is None else Ok(queue.buffer(value, records.rows(row), keeper=self))
 
         def answered(outputs: Mapping[str, str], /) -> Outcome[Mapping[str, object]]:
-            filled = {name: records.types.structure(kind)() if kind in layouts else ctypes.c_void_p() for name, kind in outputs.items()}
+            filled = {name: records.structure(kind)() if kind in layouts else ctypes.c_void_p() for name, kind in outputs.items()}
             held = (
                 (member.name, shown(member.type, member.record, getattr(filled[name], member.name))) for name, kind in outputs.items() if kind in layouts for member in layouts[kind].members.values()
             )
@@ -114,7 +114,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return self.library.call(function, solver.kind, solver.native, frame=self, **filled).bind(lambda _: keyed(chain(held, pictures)))
 
         signature = named(solver.kind, function, records.listing.interface.functions)
-        return signature.bind(lambda signature: answered({given.name: given.type for given in signature.parameters[2:-1]}))
+        return signature.bind(lambda signature: answered({given.name: given.type for given in signature.parameters[2:] if given.name != "error"}))
 
 
 class Simulation(msgspec.Struct, frozen=True, kw_only=True, eq=False):

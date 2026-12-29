@@ -45,7 +45,6 @@ from rasm.rasters.camera.panoramas import PanoramaView
 from rasm.rasters.color.calibration import Colors, converted_colors
 from rasm.rasters.color.charts import ChartPlacement, Clipped, Finding, PublishedChart, Reversed, Skewed, Wide
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Homography, Quad, StMap
 from rasm.records.faults import combined, Fault, Faults, Outcome, present, Reason
@@ -183,7 +182,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def read(found: Option[FrameSource]) -> Outcome[ImageFile]:
             framed = found.map(lambda source: self.frames.read(call.addon, source, codes=False).map(lambda frame: frame.file(effects=False)))
-            return framed.default_with(lambda: read_image(chart.image, config).map(lambda file: msgspec.structs.replace(file, pixels=rgba(file.pixels))))
+            return framed.default_with(lambda: read_image(chart.image, config).map(lambda file: msgspec.structs.replace(file, pixels=file.rgba())))
 
         shown = chart.image == chart.shown
         return (self.frames.source(call.addon, call.context).map(lambda found: found.map(snd)) if shown else self.frames.sourced(call.addon, chart.image)).bind(read)
@@ -335,25 +334,21 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [PATCHES]
 
     @cached_property
-    def means(self) -> PictureFeed[Place, tuple[FrameSource, DisplayView, ChartPlacement], NDArray[numpy.float32] | None]:
+    def means(self) -> PictureFeed[Place, tuple[FrameSource, tuple[DisplayView, ChartPlacement]], NDArray[numpy.float32] | None]:
         """Display color of the scene-linear mean of each patch on screen, `None` for corners no chart fits."""
 
-        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, _frame: Frame) -> Outcome[tuple[FrameSource, DisplayView, ChartPlacement] | None]:
-            def requested(placement: ChartPlacement) -> Outcome[tuple[FrameSource, DisplayView, ChartPlacement] | None]:
-                return self.frames.view(editor).map(lambda view: (source, view, placement))
+        def asked(addon: Addon, editor: bpy.types.Context) -> Outcome[tuple[DisplayView, ChartPlacement] | None]:
+            def requested(placement: ChartPlacement) -> Outcome[tuple[DisplayView, ChartPlacement] | None]:
+                return self.frames.view(editor).map(lambda view: (view, placement))
 
             return self.charted(addon, editor).bind(lambda found: found.bind(lambda chart: chart.aligned).map(requested).default_value(Ok(None)))
 
-        def measured(addon: Addon, request: tuple[FrameSource, DisplayView, ChartPlacement]) -> Outcome[NDArray[numpy.float32] | None]:
-            source, view, placement = request
+        def measured(frame: Frame, request: tuple[DisplayView, ChartPlacement]) -> Outcome[NDArray[numpy.float32] | None]:
+            view, placement = request
+            means = placement.means(frame.file().pixels)
+            return means.bind(lambda found: found.map(lambda held: view.form(frame.config, numpy.asarray(held[1], dtype=numpy.float32), frame.working)).default_value(Ok(None)))
 
-            def formed(frame: Frame) -> Outcome[NDArray[numpy.float32] | None]:
-                means = placement.means(frame.file().pixels)
-                return means.bind(lambda found: found.map(lambda held: view.form(frame.config, numpy.asarray(held[1], dtype=numpy.float32), frame.working)).default_value(Ok(None)))
-
-            return self.frames.read(addon, source).bind(formed)
-
-        return self.frames.feed(asked, measured)
+        return self.frames.projected(asked, measured)
 
     def patches(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[Geometry, ...]]]:
         """Returns the patches on screen, edged in their published colors and filled with those of the picture under them once these are measured."""

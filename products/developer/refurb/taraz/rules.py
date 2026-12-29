@@ -11,7 +11,7 @@ from mypy.nodes import Context, Expression, MypyFile
 from refurb.error import Error
 from refurb.settings import Settings
 
-from refurb_taraz.edits import Edit, rendered
+from refurb_taraz.edits import Edit, Source
 from refurb_taraz.modules import Module
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -28,14 +28,6 @@ class Form(msgspec.Struct, frozen=True):
     message: str
     holds: Callable[[Module, Expression, Mapping[str, Expression]], bool] = lambda _file, _found, _held: True
     since: tuple[int, int] = (3, 0)
-
-    def found(self, file: Module, /) -> Iterable[tuple[Expression, str]]:
-        """Expressions the first form matches, each with the second form over its captures."""
-        return (
-            (found, rendered(self.after, {name: file.text(part) for name, part in held.items()}))
-            for found, held in (file.matches(self.before) if file.version >= self.since else ())
-            if self.holds(file, found, held)
-        )
 
 
 @dataclass
@@ -63,7 +55,15 @@ class Rule(Error):
     @classmethod
     def found(cls, file: Module, /) -> Iterable[Self]:
         """Findings of a file."""
-        return (cls.at(node, form.message.format(after), (Edit.of(node, after),)) for form in cls.forms for node, after in form.found(file))
+        return (
+            cls.at(node, form.message.format(after), (Edit.of(node, after),))
+            for form in cls.forms
+            if file.version >= form.since
+            for template in (Source(form.after),)
+            for node, held in file.matches(form.before)
+            if form.holds(file, node, held)
+            for after in (template.rendered({name: file.text(part) for name, part in held.items()}),)
+        )
 
     @classmethod
     def check(cls, node: MypyFile, errors: list[Error], settings: Settings) -> None:

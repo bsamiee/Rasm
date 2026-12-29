@@ -6,7 +6,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import pytest
 
-from rasm.rasters.frames import Homography, Quad, Raster, Rectangle, slope, StMap, tapped
+from rasm.rasters.frames import Homography, Quad, Raster, Rectangle, slope, StMap
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -52,8 +52,8 @@ def test_raster_corners_and_centers_are_top_first_with_exact_steps() -> None:
     """Row 0 lies along the top edge and column 0 along the left edge."""
     raster = Raster(bounds=Rectangle(left=-2.0, bottom=10.0, right=6.0, top=16.0), shape=(3, 4))
     numpy.testing.assert_allclose(raster.step, [2.0, 2.0])
-    numpy.testing.assert_allclose(raster.corners[[0, -1], [0, -1]], [[-2.0, 14.0], [4.0, 10.0]])
-    numpy.testing.assert_allclose(raster.centers[[0, -1], [0, -1]], [[-1.0, 15.0], [5.0, 11.0]])
+    numpy.testing.assert_allclose(raster.grid(0.0, 1.0)[[0, -1], [0, -1]], [[-2.0, 14.0], [4.0, 10.0]])
+    numpy.testing.assert_allclose(raster.grid()[[0, -1], [0, -1]], [[-1.0, 15.0], [5.0, 11.0]])
 
 
 # --- [HOMOGRAPHIES]
@@ -117,7 +117,7 @@ def test_stmap_warp_honors_all_four_oiio_wrap_modes(wrap: OpenImageIO.Wrap) -> N
 def test_slope_and_tapped_match_analytic_fields() -> None:
     """Slope, counted to the right and down, is exact on linear planes to their edges, and tapped on bilinear planes."""
     raster = Raster(bounds=Rectangle(left=-1.0, bottom=2.0, right=5.0, top=6.0), shape=(9, 11))
-    centers = raster.centers
+    centers = raster.grid()
     x, y = centers[..., 0], centers[..., 1]
 
     linear = 2.5 * x - 1.25 * y + 7.0
@@ -126,4 +126,4 @@ def test_slope_and_tapped_match_analytic_fields() -> None:
     bilinear = 1.5 * x + 0.75 * y - 0.5 * x * y + 3.0
     probes = numpy.array([[0.3, 3.4], [2.7, 4.8], [-0.2, 2.9]], dtype=numpy.float64)
     expected_tap = 1.5 * probes[:, 0] + 0.75 * probes[:, 1] - 0.5 * probes[:, 0] * probes[:, 1] + 3.0
-    numpy.testing.assert_allclose(tapped(bilinear, raster, probes), expected_tap, atol=1e-12)
+    numpy.testing.assert_allclose(raster.tapped(bilinear, probes), expected_tap, atol=1e-12)

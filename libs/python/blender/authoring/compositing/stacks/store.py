@@ -16,7 +16,7 @@ from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.entries import Placed, PlacedEffect, tagged
 from rasm.compositing.effects.graphs import CameraFrame, GroupContext
 from rasm.compositing.stacks.graph import SourceNode, stack_group
-from rasm.compositing.stacks.layers import Adjustment, filled, LayerStack, NestedStack, NodeSource, OWNERSHIP, PictureFile, RenderPass, Source, StackLayer, StackPlace, stored, structure, TITLE, values
+from rasm.compositing.stacks.layers import Adjustment, LayerStack, NestedStack, NodeSource, OWNERSHIP, PictureFile, RenderPass, Source, StackLayer, StackPlace, stored, TITLE
 from rasm.compositing.stacks.recombination import LightGroups, Recombined
 from rasm.datablocks.animation import copy_animation
 from rasm.datablocks.ids.blocks import remove_ids
@@ -36,7 +36,7 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.editing import copy_tree, group_tree, new_group, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.records.faults import accumulated, combined, converted_value, Outcome, present
+from rasm.records.faults import accumulated, combined, converted_value, keyed, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.compositor_effects import add_effect, COLOR_INPUT, Enabled, move_effect, remove_effect
@@ -160,28 +160,28 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
                         case Adjustment():
                             return Ok((group_input(COLOR_INPUT), {}))
 
-                return accumulated(source(layer).map(lambda found, key=layer.node: (key, found)) for layer in record.layers).map(dict[Identifier, SourceNode])
+                return keyed((layer.node, source(layer)) for layer in record.layers)
 
         offered = render_layers(self.scene, requested, lambda _layer, node: Ok(output_ports(node)), live.values())
         return combined(self.codec.read(tree).map(lambda found: found.default_value(LayerStack())), offered).bind(observed)
 
     @override
     def _shown(self, structure: LayerStack, /) -> Outcome[Collection[Identifier]]:
-        return values(structure, self.catalog).map(lambda held: held.keys())
+        return structure.values(self.catalog).map(lambda held: held.keys())
 
     @override
     def _filled(self, structure: LayerStack, values: Mapping[Identifier, Value | EditorSettings], /) -> Outcome[LayerStack]:
-        return filled(structure, values, self.catalog).bind(self._sourced)
+        return structure.filled(values, self.catalog).bind(self._sourced)
 
     def _sourced(self, stack: LayerStack, /) -> Outcome[LayerStack]:
         """Reads what each layer shows from its node, whose settings an artist edits there."""
 
-        def read(nodes: Mapping[Identifier, bpy.types.Node], nested: Mapping[bpy.types.Node, PlacedStack[bpy.types.CompositorNodeGroup]], layer: StackLayer) -> Outcome[StackLayer]:
+        def read(nodes: Mapping[Identifier, bpy.types.Node], nested: Mapping[bpy.types.CompositorNodeGroup, PlacedStack[bpy.types.CompositorNodeGroup]], layer: StackLayer) -> Outcome[StackLayer]:
             node = nodes.get(layer.node)
             match layer.source:
                 case NodeSource(node=identifier) as source if node is not None and node.bl_idname == identifier:
                     found: Outcome[Source] = node_settings(source, node, self.scene)
-                case NestedStack(name=name) if node is not None and node in nested:
+                case NestedStack(name=name) if isinstance(node, bpy.types.CompositorNodeGroup) and node in nested:
                     shown = next((held.owner.name for held in SceneStacks(self.effects).entries() if held.owner.node_group == nested[node].owner.node_tree), name)
                     found = nested[node].read().map(lambda held: NestedStack(name=shown, stack=held))
                 case source:
@@ -189,9 +189,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
             return found.map(lambda source: msgspec.structs.replace(layer, source=source))
 
         nodes = self.group.map(lambda tree: KeyedTree.of(tree, self.namespace).nodes)
-        return combined(nodes, self.nested()).bind(
-            lambda live, nested: accumulated(read(live, {held.owner: held for held in nested}, layer) for layer in stack.layers).map(lambda layers: msgspec.structs.replace(stack, _layers=layers))
-        )
+        return combined(nodes, self.nested()).bind(lambda live, nested: stack.traversed(partial(read, live, {held.owner: held for held in nested})))
 
     @override
     def _entered(self, wanted: LayerStack, stated: Mapping[Identifier, Value | EditorSettings], scope: ExitStack, /) -> Outcome[bool]:
@@ -207,7 +205,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
 
     @override
     def _planned(self, wanted: LayerStack, _prior: LayerStack, /) -> Outcome[tuple[LayerStack, Mapping[Identifier, Value | EditorSettings]]]:
-        return combined(structure(wanted, self.catalog), values(wanted, self.catalog)).map(lambda shape, stated: (shape, stated))
+        return combined(wanted.structure(self.catalog), wanted.values(self.catalog)).outcome
 
     @override
     def _shared(self, tree: bpy.types.NodeTree, /) -> bool:
@@ -238,7 +236,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
 
         def shape(held: LayerStack, sourced: Callable[[NodeSource], Outcome[NodeSource]] = Ok) -> Outcome[object]:
             """What the group of a stack holds: its layers with every input at its default, and the values of a stack nested in it, as those lie on a node of the group."""
-            return self._synced(rollback, held, sourced).bind(lambda synced: structure(synced, self.catalog, inner=False)).map(partial(stored, keyed=True))
+            return self._synced(rollback, held, sourced).bind(lambda synced: synced.structure(self.catalog, inner=False)).map(partial(stored, keyed=True))
 
         def found(layer: StackLayer) -> Outcome[StackLayer]:
             source = layer.source
@@ -255,7 +253,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
             shown = settled.bind(lambda held: stacks.add(source.stack, name=source.name, files=self.files, run=False, scope=rollback) if held is None else Ok(held))
             return shown.map(lambda held: msgspec.structs.replace(layer, source=msgspec.structs.replace(source, name=held.owner.name)))
 
-        return accumulated(map(found, stack.layers)).map(lambda layers: msgspec.structs.replace(stack, _layers=layers))
+        return stack.traversed(found)
 
     @override
     def isolate(self, *, scope: ExitStack | None = None) -> Outcome[bpy.types.NodeTree]:
@@ -393,7 +391,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
                 case _:
                     return Ok(layer)
 
-        return accumulated(map(synced, stack.layers)).map(lambda layers: msgspec.structs.replace(stack, _layers=layers))
+        return stack.traversed(synced)
 
     # --- [SCENE]
 
@@ -454,12 +452,12 @@ class SceneStacks(msgspec.Struct, frozen=True, dict=True):
             Whether anything changed, or a fault that leaves the scene as it was.
         """
 
-        def flagged(changed: bool) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
-            return Ok(changed) if enables is None else self.find().bind(lambda held: Enabled.write(held.owner, enables, scope=rollback)).map(lambda ran: changed or ran)
+        def flagged(held: PlacedStack, *, changed: bool) -> Outcome[bool]:
+            return Ok(changed) if enables is None else Enabled.write(held.owner, enables, scope=rollback).map(lambda ran: changed or ran)
 
         with ExitStack() as rollback:
-            wrote = self.find().map(lambda held: held.write(stack, scope=rollback)).default_with(lambda _: self.add(stack, files=files, scope=rollback).map(lambda _: True))
-            return commit(wrote.bind(flagged), rollback, scope)
+            wrote = self.find().map(lambda held: held.write(stack, scope=rollback).bind(lambda changed: flagged(held, changed=changed)))
+            return commit(wrote.default_with(lambda _: self.add(stack, files=files, scope=rollback).bind(partial(flagged, changed=True))), rollback, scope)
 
     def switch(self, name: str, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Runs a stack in place of the one that runs now, answering whether another one did."""

@@ -22,9 +22,14 @@ from rasm.rasters.camera.lenses import Optics
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import Coded
 from rasm.rasters.files.exif import Camera
-from rasm.rasters.files.images import profile, written
+from rasm.rasters.files.images import profile
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Finite
+from rasm.records.files import atomic_write
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_TIFF = functools.partial(tifffile.imwrite, planarconfig=tifffile.PLANARCONFIG.CONTIG, metadata=None, software=False, bigtiff=False)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -99,27 +104,26 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         void = psdtags.PsdRectangle(0, 0, 0, 0)
         ids = (*(psdtags.PsdChannelId(index) for index in range(3)), psdtags.PsdChannelId.TRANSPARENCY_MASK)
-        empty = tuple(zip(ids, (numpy.zeros((0, 0), dtype=self.composite.dtype),) * 4))
+        empty = tuple((channel, numpy.empty((0, 0), dtype=self.composite.dtype)) for channel in ids)
 
         def record(
-            name: str,
+            layer: PixelLayer | LayerGroup,
             *,
-            blend: tuple[psdtags.PsdBlendMode, float],
-            visible: bool,
-            channels: tuple[tuple[psdtags.PsdChannelId, NDArray[Coded]], ...],
-            rectangle: psdtags.PsdRectangle,
-            mask: psdtags.PsdLayerMask,
-            info: tuple[psdtags.PsdKeyABC, ...],
+            channels: tuple[tuple[psdtags.PsdChannelId, NDArray[Coded]], ...] = empty,
+            rectangle: psdtags.PsdRectangle = void,
+            divider: psdtags.PsdSectionDividerSetting | None = None,
         ) -> psdtags.PsdLayer:
+            name = layer.name
+            mask = psdtags.PsdLayerMask(rectangle=rectangle) if isinstance(layer, PixelLayer) and layer.mask is not None else psdtags.PsdLayerMask()
             return psdtags.PsdLayer(
                 name=name.encode("macroman", "replace").decode("macroman"),
                 channels=[psdtags.PsdChannel(channel, data=data) for channel, data in channels],
                 rectangle=rectangle,
                 mask=mask,
-                opacity=round(blend[1] * 255),
-                blendmode=blend[0],
-                flags=psdtags.PsdLayerFlag.PHOTOSHOP5 | (psdtags.PsdLayerFlag.BASE if visible else psdtags.PsdLayerFlag.VISIBLE),
-                info=[psdtags.PsdString(psdtags.PsdKey.UNICODE_LAYER_NAME, name), *info],
+                opacity=round(layer.opacity * 255),
+                blendmode=layer.mode,
+                flags=psdtags.PsdLayerFlag.PHOTOSHOP5 | (psdtags.PsdLayerFlag.BASE if layer.visible else psdtags.PsdLayerFlag.VISIBLE),
+                info=[psdtags.PsdString(psdtags.PsdKey.UNICODE_LAYER_NAME, name), *(() if divider is None else (divider,))],
             )
 
         def records(node: PixelLayer | LayerGroup) -> tuple[psdtags.PsdLayer, ...]:
@@ -129,15 +133,14 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     rectangle = psdtags.PsdRectangle(top, left, top + rows, left + columns)
                     color = numpy.broadcast_to(node.color, (rows, columns, 3))
                     channels = (*zip(ids, (*(color[..., index] for index in range(3)), node.alpha)), *(() if node.mask is None else ((psdtags.PsdChannelId.USER_LAYER_MASK, node.mask),)))
-                    mask = psdtags.PsdLayerMask() if node.mask is None else psdtags.PsdLayerMask(rectangle=rectangle)
-                    return (record(node.name, blend=(node.mode, node.opacity), visible=node.visible, channels=channels, rectangle=rectangle, mask=mask, info=()),)
+                    return (record(node, channels=channels, rectangle=rectangle),)
                 case LayerGroup():
                     bounding = psdtags.PsdSectionDividerSetting(psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER)
                     section = psdtags.PsdSectionDividerSetting(psdtags.PsdSectionDividerType.OPEN_FOLDER, node.mode)
                     return (
-                        record("</Layer group>", blend=(psdtags.PsdBlendMode.NORMAL, 1.0), visible=True, channels=empty, rectangle=void, mask=psdtags.PsdLayerMask(), info=(bounding,)),
+                        record(LayerGroup(name="</Layer group>", mode=psdtags.PsdBlendMode.NORMAL, layers=()), divider=bounding),
                         *(layer for child in node.layers for layer in records(child)),
-                        record(node.name, blend=(node.mode, node.opacity), visible=node.visible, channels=empty, rectangle=void, mask=psdtags.PsdLayerMask(), info=(section,)),
+                        record(node, divider=section),
                     )
 
         source = psdtags.TiffImageSourceData(
@@ -155,13 +158,12 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         )
         resolution = self.density * inch
         return combined(tagged, profile(config, self.colorspace)).bind(
-            lambda tagged, iccprofile: written(
+            lambda tagged, iccprofile: _written(
                 path,
                 functools.partial(
-                    tifffile.imwrite,
+                    _TIFF,
                     data=self.composite,
                     photometric=tifffile.PHOTOMETRIC.RGB,
-                    planarconfig=tifffile.PLANARCONFIG.CONTIG,
                     extrasamples=(tifffile.EXTRASAMPLE.UNASSALPHA,),
                     compression=tifffile.COMPRESSION.ADOBE_DEFLATE,
                     predictor=tifffile.PREDICTOR.HORIZONTAL if numpy.issubdtype(self.composite.dtype, numpy.integer) else tifffile.PREDICTOR.NONE,
@@ -169,9 +171,6 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     resolution=(resolution, resolution),
                     resolutionunit=tifffile.RESUNIT.INCH,
                     byteorder=source.byteorder,
-                    metadata=None,
-                    software=False,
-                    bigtiff=False,
                     extratags=[tagged],
                 ),
             )
@@ -217,18 +216,10 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
             catch(numpy.linalg.inv, exception=numpy.linalg.LinAlgError)(basis)
             .map_error(functools.partial(Fault.of, Reason.FAILED, basis))
             .bind(
-                lambda inverse: written(
+                lambda inverse: _written(
                     path,
                     functools.partial(
-                        tifffile.imwrite,
-                        data=frame,
-                        photometric=tifffile.PHOTOMETRIC.LINEAR_RAW,
-                        planarconfig=tifffile.PLANARCONFIG.CONTIG,
-                        subfiletype=tifffile.FILETYPE.UNDEFINED,
-                        metadata=None,
-                        software=False,
-                        bigtiff=False,
-                        extratags=tags(numpy.asarray(inverse, dtype=numpy.float64)),
+                        _TIFF, data=frame, photometric=tifffile.PHOTOMETRIC.LINEAR_RAW, subfiletype=tifffile.FILETYPE.UNDEFINED, extratags=tags(numpy.asarray(inverse, dtype=numpy.float64))
                     ),
                 )
             )
@@ -236,6 +227,11 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _written(path: pathlib.Path, write: Callable[[pathlib.Path], object]) -> Outcome[pathlib.Path]:
+    encode = catch(write, exception=ValueError)
+    return atomic_write(path, lambda stage: encode(stage).map_error(functools.partial(Fault.of, Reason.UNWRITABLE, path)))
 
 
 def _read_page[T](path: pathlib.Path, decode: Callable[[tifffile.TiffPage, bytes | None], Outcome[T]]) -> Outcome[T]:
@@ -258,15 +254,8 @@ def _read_page[T](path: pathlib.Path, decode: Callable[[tifffile.TiffPage, bytes
 
 def typed_plane(array: "NDArray[numpy.generic[object]]") -> NDArray[Coded] | None:
     """Narrows a decoded TIFF or big-endian PSD channel array to a native-endian `Coded` dtype or returns None."""
-    match (array.dtype.kind, array.dtype.itemsize):
-        case ("u", 1):
-            return numpy.asarray(array, dtype=numpy.uint8)
-        case ("u", 2):
-            return numpy.asarray(array, dtype=numpy.uint16)
-        case ("f", 4):
-            return numpy.asarray(array, dtype=numpy.float32)
-        case _:
-            return None
+    kind = next((sample for sample in (numpy.uint8, numpy.uint16, numpy.float32) if sample is array.dtype.type), None)
+    return None if kind is None else numpy.asarray(array, dtype=kind)
 
 
 def page_density(page: tifffile.TiffPage) -> float:

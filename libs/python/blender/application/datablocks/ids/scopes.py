@@ -1,6 +1,5 @@
 """Scenes, view layers and objects a command acts on, chosen by the context or by name."""
 
-from collections import defaultdict
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import ClassVar, Protocol
@@ -10,6 +9,7 @@ from expression import Ok
 
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.records.faults import accumulated, combined, Outcome, present
+from rasm.records.iterables import grouped
 from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -95,17 +95,9 @@ def descendants(item: bpy.types.Object, view_layer: bpy.types.ViewLayer, /) -> t
 
 def scope_objects(scope: Scope, context: bpy.types.Context, /) -> Outcome[Mapping[bpy.types.Object, tuple[bpy.types.ViewLayer, ...]]]:
     """Returns each object of a scope once with the view layers that hold it, the context's own for a selection or a collection."""
-
-    def held(layers: tuple[bpy.types.ViewLayer, ...]) -> Mapping[bpy.types.Object, tuple[bpy.types.ViewLayer, ...]]:
-        rows: defaultdict[bpy.types.Object, tuple[bpy.types.ViewLayer, ...]] = defaultdict(tuple)
-        for layer in layers:
-            for item in layer.objects:
-                rows[item] += (layer,)
-        return MappingProxyType(rows)
-
     match scope:
         case Scenes(names=names) | ViewLayers(scenes=names):
-            return ViewLayers(scenes=names).owners(context).map(held)
+            return ViewLayers(scenes=names).owners(context).map(lambda layers: MappingProxyType(grouped((item, layer) for layer in layers for item in layer.objects)))
         case Selection() | Objects():
             return combined(scope.owners(context), context_member(context, bpy.types.ViewLayer)).map(lambda items, layer: MappingProxyType(dict.fromkeys(items, (layer,))))
 

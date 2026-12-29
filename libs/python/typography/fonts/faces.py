@@ -28,6 +28,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
         counter_width: Least width of the counters that close first, `None` to keep them.
         dot_gap: Least gap of a dot or hamza off its letter.
         dot_sizes: Areas read as one dot, in nuqtas.
+        dot_limits: Smallest and largest pieces to compare as dots and hamzas, in median piece areas.
         dot_elongation: Factor two shapes' elongations may differ by and still be one shape.
         dot_spread: Greatest factor a letter's dots are spread by to keep their gaps.
         tail_length: Longest final or isolated letter with a returning tail in stem heights, `None` to keep every tail.
@@ -70,6 +71,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
         digit_overlap: Overlap from which two digits read as one.
         word_ligature_size: Greatest width and height in stem heights of a word ligature set in rows.
         mark_line: Greatest spread of the feet of single marks over one letter.
+        mark_step: Distance between readings on the way back toward a mark's seat.
         mark_distance: Farthest a mark stands past the clearance from what keeps it off its seat.
         ligature_area: Least share of its letters' area, and of its own advance, a ligature fills.
     """
@@ -79,6 +81,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
     counter_width: Em | None = None
     dot_gap: Em = 1 / 24
     dot_sizes: tuple[Positive, Positive] = (0.6, 1.5)
+    dot_limits: tuple[Positive, Positive] = (0.25, 3.5)
     dot_elongation: Positive = 1.5
     dot_spread: Positive = 3.0
     tail_length: Positive | None = None
@@ -121,6 +124,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
     digit_overlap: Positive = 0.9
     word_ligature_size: tuple[Positive, Positive] = (1.5, 1.6)
     mark_line: Em = 0.04
+    mark_step: Positive = 0.005
     mark_distance: Em = 0.125
     ligature_area: Positive = 0.5
 

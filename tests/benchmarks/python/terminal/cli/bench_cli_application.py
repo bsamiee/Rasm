@@ -28,8 +28,7 @@ def program(tmp_path_factory: pytest.TempPathFactory) -> Path:
             app = application(__name__)
             app.command("grades:emit")
 
-            if __name__ == "__main__":
-                app.meta()
+            app.meta()
             """
         ),
         encoding="utf-8",
@@ -62,7 +61,7 @@ def program(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_program_run(benchmark: BenchmarkFixture, program: Path, tmp_path: Path, arguments: tuple[str, ...], printed: bytes) -> None:
     """A fresh process for the version alone, and for one and for many results inside the program's log and span."""
     command = (sys.executable, str(program), *arguments)
-    environment = {**os.environ, **QUIET_OTEL_ENV, "GRADER_OUTPUT_DIR": str(tmp_path)}
+    environment = {**os.environ, **QUIET_OTEL_ENV, "GRADER_OUTPUT_DIR": str(tmp_path), "GRADER_CONFIG_DIR": str(tmp_path)}
     completed = benchmark.pedantic(lambda: subprocess.run(command, env=environment, capture_output=True, check=True), rounds=30, warmup_rounds=3)
     assert (completed.stdout, completed.stderr) == (printed, b"")
     benchmark.extra_info |= {"digest": digest_bytes(completed.stdout), **waited(command, env=environment)}

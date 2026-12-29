@@ -30,12 +30,14 @@ class Rectangle(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Refuses sides out of order."""
-        match self:
-            case Rectangle(left=left, right=right, bottom=bottom, top=top) if left > right or bottom > top:
-                message = f"sides out of order, left {left:g} and right {right:g}, bottom {bottom:g} and top {top:g}"
-                raise ValueError(message)
-            case _:
-                return
+        if self.left > self.right or self.bottom > self.top:
+            message = f"sides out of order, left {self.left:g} and right {self.right:g}, bottom {self.bottom:g} and top {self.top:g}"
+            raise ValueError(message)
+
+    @property
+    def size(self) -> tuple[float, float]:
+        """Width and height in the rectangle's coordinate space."""
+        return self.right - self.left, self.top - self.bottom
 
     @classmethod
     def bounding(cls, points: NDArray[numpy.float64]) -> Self:
@@ -69,37 +71,30 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Refuses a rectangle with no width or height."""
-        match self.bounds:
-            case Rectangle(left=left, right=right, bottom=bottom, top=top) if left == right or bottom == top:
-                message = f"bounds without an area, left {left:g} and right {right:g}, bottom {bottom:g} and top {top:g}"
-                raise ValueError(message)
-            case _:
-                return
+        if 0.0 in self.bounds.size:
+            message = f"bounds without an area, left {self.bounds.left:g} and right {self.bounds.right:g}, bottom {self.bounds.bottom:g} and top {self.bounds.top:g}"
+            raise ValueError(message)
 
     @property
     def step(self) -> NDArray[numpy.float64]:
         """Pixel width and height."""
-        return numpy.divide(_size(self.bounds), self.shape[::-1])
+        return numpy.divide(self.bounds.size, self.shape[::-1])
 
-    @property
-    def corners(self) -> NDArray[numpy.float64]:
-        """Bottom-left corner of each pixel as `(rows, columns, 2)`."""
-        return self._grid(0.0, 1.0)
-
-    @property
-    def centers(self) -> NDArray[numpy.float64]:
-        """Center of each pixel as `(rows, columns, 2)`."""
-        return self._grid(0.5, 0.5)
-
-    def _grid(self, across: float, down: float) -> NDArray[numpy.float64]:
+    def grid(self, across: float = 0.5, down: float = 0.5, /) -> NDArray[numpy.float64]:
+        """Returns global pixel positions as `(rows, columns, 2)`, centered by default and at bottom left for `(0, 1)`."""
         x, y = self.axes(across, down)
         return numpy.stack(numpy.broadcast_arrays(x, y[:, None]), axis=-1)
 
     def axes(self, across: float, down: float, /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
         """Returns global column and row positions at fractional pixel offsets from the top left."""
         rows, columns = self.shape
-        width, height = _size(self.bounds)
+        width, height = self.bounds.size
         return self.bounds.left + (numpy.arange(columns) + across) / columns * width, self.bounds.top - (numpy.arange(rows) + down) / rows * height
+
+    def tapped(self, plane: NDArray[numpy.float64], points: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
+        """Returns bilinear samples of a scalar plane at global `(..., 2)` points, edges extended."""
+        centers = (points - (self.bounds.left, self.bounds.top)) / (self.step * (1.0, -1.0)) - 0.5
+        return map_coordinates(plane, centers.reshape(-1, 2).T[::-1], order=1, mode="nearest", prefilter=False).reshape(points.shape[:-1])
 
 
 class Quad(msgspec.Struct, frozen=True, kw_only=True):
@@ -235,10 +230,6 @@ class StMap(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _size(bounds: Rectangle) -> tuple[float, float]:
-    return bounds.right - bounds.left, bounds.top - bounds.bottom
-
-
 def _folded(position: NDArray[numpy.float64], size: int, mode: OpenImageIO.Wrap) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64] | float]:
     if mode == OpenImageIO.Wrap.Periodic:
         return numpy.mod(position, 1.0), 1.0
@@ -296,17 +287,12 @@ def slope[P: (numpy.float32, numpy.float64)](
     return numpy.stack((risen(1), risen(0)), axis=-1, dtype=plane.dtype)
 
 
-def tapped(plane: NDArray[numpy.float64], raster: Raster, points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-    """Returns bilinear samples of a scalar `plane` over `raster` at global `(..., 2)` points, edges extended."""
-    centers = (points - (raster.bounds.left, raster.bounds.top)) / (raster.step * (1.0, -1.0)) - 0.5
-    return map_coordinates(plane, centers.reshape(-1, 2).T[::-1], order=1, mode="nearest", prefilter=False).reshape(points.shape[:-1])
-
-
 def resampled(plane: NDArray[numpy.float32], source: Raster, target: Raster, /, *, filtername: str = "triangle", filterwidth: float = 2.0) -> Outcome[NDArray[numpy.float32]]:
     """Reads a `plane` covering `source` on the pixels of `target`, edges extended and detail finer than a target pixel filtered out."""
     height, width = target.shape
-    across, down = source.step / target.step
-    left, top = (source.bounds.left - target.bounds.left) / target.step[0], (target.bounds.top - source.bounds.top) / target.step[1]
+    step = target.step
+    across, down = source.step / step
+    left, top = (source.bounds.left - target.bounds.left) / step[0], (target.bounds.top - source.bounds.top) / step[1]
     transform = tuple(map(float, (across, 0.0, 0.0, 0.0, down, 0.0, left, top, 1.0)))
     roi = OpenImageIO.ROI(0, width, 0, height, 0, 1, 0, plane.shape[2])
     return checked(OpenImageIO.ImageBufAlgo.warp(OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane)), transform, filtername, filterwidth, wrap="clamp", roi=roi)).bind(pixels)
@@ -314,4 +300,4 @@ def resampled(plane: NDArray[numpy.float32], source: Raster, target: Raster, /, 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "resampled", "slope", "tapped", "unit_vectors"]
+__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "resampled", "slope", "unit_vectors"]

@@ -51,9 +51,8 @@ from rasm.image_data.color import display_view
 from rasm.image_data.images import load_image
 from rasm.image_data.settings import ImageSettings
 from rasm.rasters.analysis.comparison import Comparison, Metric, perceptual_difference, Severity, Threshold
-from rasm.rasters.color.processors import converted
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.files.buffers import Depth, rgba, unassociated
+from rasm.rasters.files.buffers import Depth, unassociated
 from rasm.rasters.files.documents import Document, PixelLayer
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import ImageFile
@@ -158,12 +157,12 @@ class Version(msgspec.Struct, frozen=True, kw_only=True):
             first, last = numpy.searchsorted(total, (0.025 * total[-1], 0.975 * total[-1])).tolist()
             return first / counts.size, (last + 1) / counts.size
 
-        def boxed() -> Rectangle:
-            (left, right), (upper, lower) = middle(seen.sum(axis=0)), middle(seen.sum(axis=1))
-            return Rectangle(left=left, bottom=1.0 - lower, right=right, top=1.0 - upper)
-
-        grade, share, region = comparison.severity(gates), 100.0 * float(seen.mean()), boxed() if seen.any() else None
-        return cls(name=name, before=before, after=after, light=light, measures=comparison.measures, severity=grade, changed=share, region=region)
+        share = 100.0 * float(seen.mean())
+        region = None
+        if share:
+            (left, right), (upper, lower) = map(middle, (seen.sum(axis=0), seen.sum(axis=1)))
+            region = Rectangle(left=left, bottom=1.0 - lower, right=right, top=1.0 - upper)
+        return cls(name=name, before=before, after=after, light=light, measures=comparison.measures, severity=comparison.severity(gates), changed=share, region=region)
 
     @property
     def summary(self) -> str:
@@ -270,27 +269,25 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def pictures(self) -> PictureFeed[Place, ViewedPicture, Plane]:
         """Before frames in display colors, where a screen compares, with the one the next render of a scene is watched beside, as none is made while Blender renders."""
 
-        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, frame: Frame) -> Outcome[ViewedPicture | None]:
-            compares = self.compare.compared(addon, editor).map(Option.is_some)
-            return compares.bind(lambda on: _unless_absent(self.earlier(addon, editor, (source, frame))) if on else Ok(None))
-
-        def coming(addon: Addon, editor: bpy.types.Context, source: FrameSource, frame: Frame) -> Outcome[ViewedPicture | None]:
+        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource, frame: Frame, *, upcoming: bool = False) -> Outcome[ViewedPicture | None]:
             def beside(on: Option[ComparisonSettings], browser: Browsing) -> Outcome[ViewedPicture | None]:
-                if on.is_none() or Baseline[browser.baseline] in {Baseline.STORED_RENDER, Baseline.REFERENCE}:
-                    return asked(addon, editor, source, frame)
-                return self.frames.view(editor).map(lambda view: ViewedPicture(source=source, view=view))
+                if on.is_none():
+                    return Ok(None)
+                if upcoming and Baseline[browser.baseline] in {Baseline.PREVIOUS_RENDER, Baseline.VIEW_LAYER}:
+                    return self.frames.view(editor).map(lambda view: ViewedPicture(source=source, view=view))
+                return _unless_absent(self.earlier(addon, editor, (source, frame)))
 
             return combined(self.compare.compared(addon, editor), self.browsing.read(addon, editor)).bind(beside)
 
         def formed(addon: Addon, picture: ViewedPicture) -> Outcome[Plane]:
-            return self.frames.read(addon, picture.source).bind(picture.formed).map(lambda file: Plane(rgba(file.pixels)))
+            return self.frames.read(addon, picture.source).bind(picture.formed).map(lambda file: Plane(file.rgba()))
 
         def wanted(addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[Place, ViewedPicture]]:
             renders = upcoming.wanted(addon, context).map(lambda found: {(scene, None, 0, eye): request for (scene, image, _, eye), request in found.items() if image is None})
             return combined(renders, shown.wanted(addon, context)).map(lambda later, now: {**later, **now})
 
         shown = self.frames.feed(asked, formed, limit=self.limit, size=lambda plane: plane.rows.nbytes, follows=(lambda addon: HISTORY[addon].changed,))
-        upcoming = self.frames.feed(coming, formed)
+        upcoming = self.frames.feed(partial(asked, upcoming=True), formed)
         return msgspec.structs.replace(shown, wanted=wanted)
 
     @cached_property
@@ -304,8 +301,9 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return self.browsing.read(addon, editor).bind(lambda browser: _unless_absent(pair()) if browser.difference else Ok(None))
 
         def seen(addon: Addon, pair: tuple[ViewedPicture, ViewedPicture]) -> Outcome[Plane]:
-            frames = accumulated(self.frames.read(addon, side.source) for side in pair)
-            return frames.bind(lambda held: _compared((held[0], pair[0]), (held[1], pair[1]), perceptual_difference, limit=self.tint)).map(lambda found: Plane(found[..., 0]))
+            before, after = pair
+            frames = combined(self.frames.read(addon, before.source), self.frames.read(addon, after.source))
+            return frames.bind(lambda first, last: _compared((first, before), (last, after), perceptual_difference, limit=self.tint)).map(lambda found: Plane(found[..., 0]))
 
         return self.frames.feed(asked, seen, follows=(lambda addon: HISTORY[addon].changed,))
 
@@ -314,13 +312,15 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         history, place = HISTORY[addon], self.frames.place(addon, context)
 
         def named(picture: ViewedPicture) -> str:
+            if not picture.effects:
+                return "Before effects"
             match picture.source.picture:
-                case _ if not picture.effects:
-                    return "Before effects"
                 case PictureFile(path=path):
                     return path.name
-                case key:
-                    return next((render.title for render in history.stored.renders if render.key == key), "Removed render")
+                case bytes(key):
+                    return history.stored.get(key).map(lambda render: render.title).default_value("Removed render")
+                case _:
+                    return "Removed render"
 
         match place.bind(partial(self.pictures.asked, addon)), self.frames.made(self.pictures, addon, context), shown_image(context.space_data):
             case Some(picture), Some(plane), Some(image):
@@ -465,15 +465,13 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     render = present("Render history", "that render", history.stored.get(key))
                     return render.bind(partial(history.show, context))
 
-        def tinted(version: Version) -> Outcome[bpy.types.Image]:
-            return self.browsing.read(addon, context).bind(lambda browser: write(browser, {"difference": True})).bind(lambda _: opened(version))
-
-        match call.properties.rank, self.ranked(addon):
-            case 0, _:
+        match call.properties.rank:
+            case 0:
                 image = self.chosen(addon, context).bind(partial(history.show, context))
-            case rank, ranked if rank <= len(ranked):
-                image = tinted(ranked[rank - 1])
-            case rank, _:
+            case rank if rank <= len(ranked := self.ranked(addon)):
+                tinted = self.browsing.read(addon, context).bind(lambda browser: write(browser, {"difference": True}))
+                image = tinted.bind(lambda _: opened(ranked[rank - 1]))
+            case rank:
                 image = Error(Fault.of(Reason.ABSENT, "Comparison", rank, member="compared version"))
         return image.map(lambda held: Finished(reports=(("INFO", f"Showing {held.name}"),)))
 
@@ -642,7 +640,7 @@ def _files(pattern: str, /) -> Outcome[tuple[tuple[str, PictureFile], ...]]:
     path, readable = Path(bpy.path.abspath(pattern)), frozenset(chain.from_iterable(row.suffixes for row in Format.readable()))
     found = path.iterdir() if path.is_dir() else Path(path.anchor).glob(str(path.relative_to(path.anchor)))
     pictures = tuple(sorted(held for held in found if held.suffix.lower() in readable and held.is_file()))
-    shared = os.path.commonpath([held.parent for held in pictures]) if pictures else ""
+    shared = os.path.commonpath(held.parent for held in pictures) if pictures else ""
     return accumulated(PictureFile.of(held).map(lambda file: (str(file.path.relative_to(shared)), file)) for held in pictures)
 
 
@@ -665,9 +663,7 @@ def _compared[T](
 
     def encoded(file: ImageFile, space: str) -> Outcome[NDArray[numpy.float32]]:
         held = config.getColorSpace(file.colorspace)
-        if file.colorspace == space or held is None or held.isData():
-            return Ok(rgba(file.pixels))
-        return converted(config, PyOpenColorIO.ColorSpaceTransform(src=file.colorspace, dst=space), rgba(file.pixels))
+        return Ok(file.rgba()) if file.colorspace == space or held is None or held.isData() else file.converted(config, space).map(ImageFile.rgba)
 
     def matched(old: ImageFile, new: ImageFile, display: PyOpenColorIO.ColorSpace) -> Outcome[T]:
         space = display.getName()
@@ -684,15 +680,16 @@ def _layered(
     """Writes a version over its reference, and how visible the difference is over both, as layered TIFF."""
     code, ink = Depth.UINT8.coded, numpy.asarray(mark[:3], dtype=numpy.float32)
 
-    def layer(name: str, plane: NDArray[numpy.float32], /, *, visible: bool) -> PixelLayer:
-        straight = unassociated(plane)
-        return PixelLayer(name=name, color=code(straight[..., :3]), alpha=code(straight[..., 3]), visible=visible)
-
     def document(seen: NDArray[numpy.float32]) -> Document:
         straight = unassociated(picture)
-        flat = numpy.concatenate((straight[..., :3] + (ink - straight[..., :3]) * seen, numpy.maximum(straight[..., 3:], seen)), axis=-1)
+        color, alpha = straight[..., :3], straight[..., 3:]
+        flat = numpy.concatenate((color + (ink - color) * seen, numpy.maximum(alpha, seen)), axis=-1)
+        layers = tuple(
+            PixelLayer(name=name, color=code(plane[..., :3]), alpha=code(plane[..., 3]), visible=visible)
+            for name, plane, visible in (("Reference", unassociated(reference), False), (version.name, straight, True))
+        )
         difference = PixelLayer(name=f"Difference: {version.summary}", color=code(ink), alpha=code(seen[..., 0]))
-        return Document(layers=(layer("Reference", reference, visible=False), layer(version.name, picture, visible=True), difference), composite=code(flat), colorspace=space, density=density)
+        return Document(layers=(*layers, difference), composite=code(flat), colorspace=space, density=density)
 
     return perceptual_difference(reference, picture, config, space).map(document).bind(lambda held: held.written(path, config))
 

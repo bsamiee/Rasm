@@ -98,7 +98,11 @@ class _Split(msgspec.Struct, frozen=True):
     settings: ComparisonSettings
     frame: Rect
     visible: Rect
-    axis: int
+
+    @property
+    def axis(self) -> int:
+        """Axis of movement of the active wipe."""
+        return int(self.settings.mode == ComparisonLayout.HORIZONTAL_WIPE.name)
 
     @property
     def ends(self) -> tuple[float, float]:
@@ -216,7 +220,7 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     return NOTHING
                 frame = image_rect(region)
                 visible = frame.intersection(Canvas.of(area, region).extent)
-                return Some(_Split(settings, frame, visible, int(layout is ComparisonLayout.HORIZONTAL_WIPE))).filter(lambda _: min(visible.width, visible.height) > 0.0)
+                return Some(_Split(settings, frame, visible)).filter(lambda _: min(visible.width, visible.height) > 0.0)
 
             return self.compared(held, context).map(lambda found: found.bind(placed))
 
@@ -256,9 +260,8 @@ def _placed(
         before, after = ((beside.x + inset, 0.0), (frame.right - inset, 1.0)) if swapped else ((beside.right - inset, 1.0), (frame.x + inset, 0.0))
         return beside, beside, None, ((captions[0], (before[0], line), before[1]), (captions[1], (after[0], line), after[1]))
 
-    axis = int(layout is ComparisonLayout.HORIZONTAL_WIPE)
-    split = _Split(settings, frame, visible, axis)
-    at = split.position
+    split = _Split(settings, frame, visible)
+    at, axis = split.position, split.axis
     start, end = ((extent.x, extent.right), (extent.y, extent.top))[axis]
     cut = max(start, min(at, end))
     clip = split.section(extent, *((cut, end) if swapped == (axis == 0) else (start, cut)))

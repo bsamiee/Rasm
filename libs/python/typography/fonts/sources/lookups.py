@@ -3,7 +3,7 @@
 from functools import cache, reduce
 from typing import Annotated
 lazy from collections import Counter
-lazy from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
+lazy from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 lazy import copy
 lazy from itertools import combinations
 
@@ -12,11 +12,6 @@ lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.ttLib.tables.otBase import BaseTable, BaseTTXConverter
 
 lazy from rasm.records.iterables import grouped
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_WORTH = 256
-"""Bytes a lookup of its own has to save."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -128,12 +123,10 @@ def members(group: Group, /) -> tuple[str, ...]:
 def native_layout(table: BaseTTXConverter | None, /) -> tuple[Sequence[BaseTable], Sequence[BaseTable], Sequence[BaseTable]]:
     """Returns the native script, feature, and lookup lists, including their OpenType 1.2 layout forms."""
     match table:
-        case BaseTTXConverter(table=BaseTable(ScriptList=scripts, FeatureList=features, LookupList=lookups)):
-            match table.table:
+        case BaseTTXConverter(table=BaseTable(ScriptList=scripts, FeatureList=features, LookupList=lookups) as layout):
+            match layout:
                 case BaseTable(ScriptList2=large_scripts, FeatureList2=large_features, LookupList2=large_lookups):
                     scripts, features, lookups = large_scripts or scripts, large_features or features, large_lookups or lookups
-                case _:
-                    pass
             return (scripts.ScriptRecord if scripts is not None else (), features.FeatureRecord if features is not None else (), lookups.Lookup if lookups is not None else ())
         case _:
             return (), (), ()
@@ -144,13 +137,15 @@ def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
     return (getattr(entry.value, "ExtSubTable", None) or entry.value for entry in lookup.iterSubTables())
 
 
-def gathered(lookups: Iterable[Lookup], /) -> tuple[Lookup, ...]:
-    """Returns lookups that shape text as they did, with the changes many rules in context apply together gathered into one, so each of those rules names one where it named several."""
+def gathered(lookups: Iterable[Lookup], /, *, minimum_bytes: int = 256) -> tuple[Lookup, ...]:
+    """Returns lookups that shape text as they did, with the changes many rules in context apply together gathered into one, so each of those rules names one where it named several. Each new lookup must save at least `minimum_bytes` bytes."""
     held = tuple(lookups)
     chained = tuple(dict.fromkeys(*(*lookup.contextual, lookup) for lookup in held if isinstance(lookup, ChainedSubstitution)))
     uses = Counter(applied for lookup in chained for rule in lookup.rules for _, applied in rule.input)
-    parted = {applied: _parted(applied) for applied in uses}
-    joined = _joined({part: sum(counts) for part, counts in grouped((part, uses[applied]) for applied, parts in parted.items() for part in parts if not isinstance(part, ChainedSubstitution)).items()})
+    depend = cache(_depend)
+    parted = {applied: _parted(applied, depend) for applied in uses}
+    counts = grouped((part, uses[applied]) for applied, parts in parted.items() for part in parts if not isinstance(part, ChainedSubstitution))
+    joined = _joined({part: sum(held) for part, held in counts.items()}, minimum_bytes)
     done: dict[Lookup, ChainedSubstitution] = {}
 
     @cache
@@ -162,20 +157,19 @@ def gathered(lookups: Iterable[Lookup], /) -> tuple[Lookup, ...]:
     return tuple(done.get(lookup, lookup) for lookup in held)
 
 
-def _parted(applied: Applied, /) -> tuple[tuple[Substitution, ...] | ChainedSubstitution, ...]:
+def _parted(applied: Applied, depend: Callable[[Substitution, Substitution], bool], /) -> tuple[tuple[Substitution, ...] | ChainedSubstitution, ...]:
     """Parts what a rule applies at a glyph into its changes in context and, between them, those that could happen at once and so in any order, each part after the ones its changes depend on."""
 
     def added(parts: tuple[tuple[Substitution, ...] | ChainedSubstitution, ...], change: Substitution | ChainedSubstitution, /) -> tuple[tuple[Substitution, ...] | ChainedSubstitution, ...]:
         if isinstance(change, ChainedSubstitution):
             return (*parts, change)
-        at = max((place for place, part in enumerate(parts, 1) if isinstance(part, ChainedSubstitution) or any(_depend(other, change) for other in part)), default=0)
+        at = max((place for place, part in enumerate(parts, 1) if isinstance(part, ChainedSubstitution) or any(depend(other, change) for other in part)), default=0)
         return (*parts[:at], (*(change for part in parts[at : at + 1] if not isinstance(part, ChainedSubstitution) for change in part), change), *parts[at + 1 :])
 
     start: tuple[tuple[Substitution, ...] | ChainedSubstitution, ...] = ()
     return reduce(added, applied, start)
 
 
-@cache
 def _depend(first: Substitution, second: Substitution, /) -> bool:
     """Whether the order of two changes of a glyph matters: one reads what the other sets, both read one glyph, or they are no plain changes of one glyph by another under the same flags."""
     one, two = first.rules, second.rules
@@ -183,14 +177,14 @@ def _depend(first: Substitution, second: Substitution, /) -> bool:
     return not (plain and two.keys().isdisjoint((*one, *one.values())) and one.keys().isdisjoint(two.values()))
 
 
-def _joined(together: Mapping[tuple[Substitution, ...], int], /) -> Mapping[tuple[Substitution, ...], tuple[Substitution, ...]]:
+def _joined(together: Mapping[tuple[Substitution, ...], int], minimum_bytes: int, /) -> Mapping[tuple[Substitution, ...], tuple[Substitution, ...]]:
     """Changes that happen at once, by how many rules apply them, with those often together made one, first the pairs that save the most, until none is worth one of the few thousand lookups a table reaches. A rule names a change in 4 bytes, and a lookup holds a glyph's in as many."""
     counts = tuple(together.values())
 
     def paired(rows: tuple[tuple[int, ...], ...], changes: tuple[Substitution, ...], /) -> tuple[tuple[Substitution, ...], ...]:
         uses = grouped((pair, count) for row, count in zip(rows, counts, strict=True) for pair in combinations(row, 2))
         saved = {pair: 4 * (sum(held) - sum(len(changes[at].rules) for at in pair)) for pair, held in uses.items()}
-        least = max(_WORTH, max(saved.values(), default=0) // 2)
+        least = max(minimum_bytes, max(saved.values(), default=0) // 2)
         taken: dict[int, int] = {}
         for one, two in sorted((pair for pair, saving in saved.items() if saving >= least), key=lambda pair: (-saved[pair], pair)):
             taken |= {} if one in taken or two in taken else dict.fromkeys((one, two), len(changes) + len(taken) // 2)
@@ -204,7 +198,7 @@ def _joined(together: Mapping[tuple[Substitution, ...], int], /) -> Mapping[tupl
         merged = (copy.replace(changes[one], rules=changes[one].rules | changes[two].rules) for one, two in grouped((pair, at) for at, pair in taken.items()).values())
         return paired(tuple(map(replaced, rows)), (*changes, *merged))
 
-    numbers = {change: number for number, change in enumerate(dict.fromkeys(change for part in together for change in part))}
+    numbers = {change: number for number, change in enumerate(dict.fromkeys(*part for part in together))}
     return dict(zip(together, paired(tuple(tuple(sorted(numbers[change] for change in part)) for part in together), tuple(numbers)), strict=True))
 
 

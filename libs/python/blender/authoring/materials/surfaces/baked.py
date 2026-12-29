@@ -179,7 +179,7 @@ def packs_of(limits: Mapping[str, Plane], listing: Listing, /) -> dict[tuple[str
     varying = tuple(name for name, (least, most) in limits.items() if (least != most).any())
     whole = tuple(name for name in varying if name in listing.channels and listing.channels[name].most == numpy.iinfo(numpy.uint16).max)
     tinted = tuple(name for name in varying if limits[name].shape[-1] == 3)
-    others = iter([name for name in varying if name not in whole and name not in tinted])
+    others = (name for name in varying if name not in whole and name not in tinted)
     return {**{(name, *islice(others, 1)): "Linear" for name in tinted}, **dict.fromkeys(batched(others, 4), "Linear"), **dict.fromkeys(batched(whole, 4), "Closest")}
 
 

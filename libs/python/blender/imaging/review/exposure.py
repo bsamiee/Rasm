@@ -8,7 +8,7 @@ import math
 from typing import Annotated, ClassVar, Final, Protocol, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, identity, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import gpu
 import msgspec
@@ -128,10 +128,10 @@ class Viewport(msgspec.Struct, frozen=True, kw_only=True):
     projection: bpy.types.RegionView3D
 
     @classmethod
-    def of(cls, at: EditorArea) -> Option["Viewport"]:
+    def of(cls, at: EditorArea) -> Option[Self]:
         """Reads the region and projection of a live viewport."""
         match at.area.spaces.active, at.region:
-            case bpy.types.SpaceView3D() as space, bpy.types.Region(type="WINDOW", data=bpy.types.RegionView3D() as view) as region if VIEWPORTS.matches(at.area):
+            case bpy.types.SpaceView3D() as space, bpy.types.Region(type="WINDOW", data=bpy.types.RegionView3D() as view) as region:
                 return Some(cls(at=at, space=space, region=region, projection=view))
             case _:
                 return NOTHING
@@ -272,11 +272,9 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
     def metered(self, addon: Addon, placed: PlacedEffect, file: ImageFile, /) -> Outcome[bool]:
         """Writes the stops that bring a picture to middle gray, plus compensation, answering whether they changed."""
 
-        def entered(metering: Metering, measured: Option[float]) -> Outcome[bool]:
-            return measured.map(lambda stops: placed.enter({self.stops: stops + metering.bias})).default_value(Ok(False))
-
         def stops(metering: Metering) -> Outcome[bool]:
-            return metering.meter.stops(PyOpenColorIO.GetCurrentConfig(), file.pixels, working=file.colorspace).bind(partial(entered, metering))
+            measured = metering.meter.stops(PyOpenColorIO.GetCurrentConfig(), file.pixels, working=file.colorspace)
+            return measured.bind(lambda found: found.map(lambda value: placed.enter({self.stops: value + metering.bias})).default_value(Ok(False)))
 
         return self.attachment.read(addon, placed.scene).bind(stops)
 
@@ -314,13 +312,14 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
         """Meters a viewport that shows something new, and once more to confirm what it read."""
         scene, shading, projection = viewport.at.window.scene, viewport.space.shading, viewport.projection
         inverse = self.inverses.shown(addon, scene.session_uid).bind(lambda made: made.to_option()) if viewport.composited else NOTHING
-        setup = scene.frame_current_final, display_view(scene), working_space(), metering.meter, metering.bias, shading.type, shading.use_compositor
+        meter = metering.meter
+        setup = scene.frame_current_final, display_view(scene), working_space(), meter, metering.bias, shading.type, shading.use_compositor
         matrices = projection.view_matrix.copy().freeze(), projection.window_matrix.copy().freeze(), projection.view_perspective
         state = *setup, REVISIONS[addon].fingerprint(scene), viewport.at.window.view_layer.as_pointer(), *matrices, viewport.region.width, viewport.region.height, inverse
         readings, handle, reading = READINGS[addon].held, IdReference.of(scene), Reading(stops=None, setup=setup, state=state)
         if (prior := readings.get(handle)) is not None and prior.settled and prior.state == state:
             return Ok(None)
-        match self.measured(addon, viewport, metering.meter, inverse):
+        match self.measured(addon, viewport, meter, inverse):
             case Ok(Some(found)):
                 stops = found.map(lambda held: held + metering.bias).to_optional()
                 return self.recorded(addon, scene, metering, msgspec.structs.replace(reading, stops=stops))
@@ -377,22 +376,18 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
         with at.override:
             graph = typed(bpy.types.Depsgraph, at.window.view_layer, at.window.view_layer.depsgraph)
 
-        def counted(weights: tuple[float, float, float], projection: CameraProjection) -> Outcome[LuminanceHistogram]:
+        def metered(weights: tuple[float, float, float], gained: float, undone: Option[PyOpenColorIO.CPUProcessor], projection: CameraProjection) -> Outcome[Option[Option[float]]]:
             def drawn(target: gpu.types.GPUOffScreen, _data: gpu.types.Buffer | None) -> Outcome[LuminanceHistogram]:
                 rendered = projection.view.bind(lambda pose: render_viewport(target, at, view=pose, projection=projection.matrix, do_color_management=managed))
                 middle = meter.middle if meter.center_weight else None
                 return rendered.bind(lambda _: LUMINANCE_REDUCERS[addon].reduce(target.texture_color, weights=weights, selection=middle))
 
-            return surface.lent(addon, drawn)
+            def scored(histogram: LuminanceHistogram) -> Option[Option[float]]:
+                shown = histogram.levels
+                levels = undone.map(lambda cpu: neutral_levels(shown, cpu, numpy.array(weights), gain=math.exp2(-gained))).default_with(lambda: shown - gained)
+                return Some(meter.counted_stops(histogram.counts, levels, middle=histogram.selected))
 
-        def scored(weights: tuple[float, float, float], gained: float, undone: Option[PyOpenColorIO.CPUProcessor], histogram: LuminanceHistogram) -> Option[Option[float]]:
-            (low, high), bins, compensation = histogram.log_range, histogram.counts.size, math.exp2(-gained)
-            shown = low + (numpy.arange(bins, dtype=numpy.float64) + 0.5) * (high - low) / bins
-            levels = undone.map(lambda cpu: neutral_levels(shown, cpu, numpy.array(weights), gain=compensation)).default_with(lambda: shown + math.log2(compensation))
-            return Some(meter.counted_stops(histogram.counts, levels, middle=histogram.selected))
-
-        def metered(weights: tuple[float, float, float], gained: float, undone: Option[PyOpenColorIO.CPUProcessor], projection: CameraProjection) -> Outcome[Option[Option[float]]]:
-            return counted(weights, projection).map(partial(scored, weights, gained, undone))
+            return surface.lent(addon, drawn).map(scored)
 
         curve = Ok(NOTHING) if view.curve_lut is None else view.curve_processor().map(lambda built: Some(built.getDefaultCPUProcessor()))
         return combined(
@@ -415,7 +410,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
 
     def readout(self, addon: Addon, context: bpy.types.Context) -> tuple[str, ...]:
         """States the last viewport reading while the scene follows it."""
-        found = self.shown(addon, context).to_option().bind(lambda held: held)
+        found = self.shown(addon, context).to_option().bind(identity)
         return tuple(f"Viewport exposure {stops:+.2f}" for stops, _ in found.to_list() if stops is not None)
 
 

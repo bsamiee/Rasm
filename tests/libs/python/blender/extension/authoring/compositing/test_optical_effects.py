@@ -12,7 +12,7 @@ import pytest
 from rasm.addons.operators.operator import Operator
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.compositing import EffectPreview
-from rasm.blender_host.pixels import assert_pixels_close, read_exr
+from rasm.blender_host.pixels import assert_pixels_close, read_exr, solid_frame
 from rasm.blender_host.scenes import emission_plane, use_cycles
 from rasm.compositing.effects.camera.flares import LensFlare, LightSource, SourceKind
 from rasm.compositing.effects.camera.glare import aperture_diffraction, ApertureDiffraction, Bloom, Glare
@@ -39,11 +39,6 @@ from rasm.testing.outcomes import refused, settled
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _even(side: int, *color: float) -> NDArray[numpy.float32]:
-    """An opaque square picture of one color."""
-    return numpy.full((side, side, 4), (*color, 1.0), dtype=numpy.float32)
-
-
 def _camera(scene: bpy.types.Scene, /) -> bpy.types.Camera:
     assert scene.camera is not None
     assert isinstance(scene.camera.data, bpy.types.Camera)
@@ -58,7 +53,7 @@ def _camera(scene: bpy.types.Scene, /) -> bpy.types.Camera:
 def test_denoising_removes_a_lone_bright_pixel(shown: EffectPreview, camera_scene: bpy.types.Scene) -> None:
     """A pixel 250 times brighter than the even picture around it goes, and the picture stays."""
     use_cycles(camera_scene)
-    plane = _even(16, 0.2, 0.2, 0.2)
+    plane = solid_frame(16, 0.2)
     plane[8, 8, :3] = 50.0
     cleaned = shown(plane, Denoise(frame=replace(Denoise().frame, guides=DenoisingGuides.NONE)))
     assert float(cleaned[8, 8, 0]) < 1.0
@@ -67,7 +62,7 @@ def test_denoising_removes_a_lone_bright_pixel(shown: EffectPreview, camera_scen
 
 def test_sharpening_raises_an_edge_and_less_of_it_under_more_exposure(shown: EffectPreview) -> None:
     """An even picture stays. The bright side of a step gets brighter, and not as much where four stops come after it."""
-    even, step = _even(12, 0.3, 0.3, 0.3), _even(12, 0.1, 0.1, 0.1)
+    even, step = solid_frame(12, 0.3), solid_frame(12, 0.1)
     step[:, 6:, :3] = 0.9
     record = Sharpen(sharpness=1.0, radius=1.0 / 6.0)
     assert_pixels_close(shown(even, record), even, atol=1e-4)
@@ -110,7 +105,7 @@ def test_aperture_diffraction_spreads_what_is_brighter_than_its_threshold(camera
 
 def test_a_blurred_point_keeps_its_light_at_a_radius_between_whole_pixels(shown: EffectPreview) -> None:
     """The middle of a point blurred by 2.25 pixels lies between those of 2 and 3, where Blender's own node rounds down. A fringe parts red from blue, and a closed iris blurs nothing."""
-    point = _even(32, 0.0, 0.0, 0.0)
+    point = solid_frame(32, 0.0)
     point[16, 16, :3] = 10.0
 
     def blurred(radius: float, fringe: float = 0.0, obstruction: float = 0.0) -> NDArray[numpy.float32]:
@@ -144,16 +139,16 @@ def test_defocus_takes_the_iris_of_the_camera(registered: Registered, camera_sce
 
 def test_a_straight_lens_and_even_light_show_no_distortion_and_no_fringe(shown: EffectPreview) -> None:
     """Colors a lens parts come together again where the picture is the same all around, edges included."""
-    ramp = _even(16, 0.0, 0.0, 0.3)
+    ramp = solid_frame(16, 0.0, 0.0, 0.3)
     ramp[..., 0], ramp[..., 1] = numpy.linspace(0.1, 0.9, 16)[None, :], numpy.linspace(0.2, 0.8, 16)[:, None]
     assert_pixels_close(shown(ramp, LensDistortion(distortion=0.0))[2:-2, 2:-2], ramp[2:-2, 2:-2], atol=2e-3, label="straight")
-    even, (aberration,) = _even(12, 0.35, 0.25, 0.15), lens_distortion.starts
+    even, (aberration,) = solid_frame(12, 0.35, 0.25, 0.15), lens_distortion.starts
     assert_pixels_close(shown(even, aberration.record), even, atol=2e-3, label=aberration.name)
 
 
 def test_natural_vignette_follows_the_fourth_power_of_the_cosine(shown: EffectPreview, camera_scene: bpy.types.Scene) -> None:
     """Light falls off by the angle at which it enters the scene camera, whose lens and sensor give the angle of each pixel."""
-    optics, plane = _camera(camera_scene), _even(12, 0.35, 0.25, 0.15)
+    optics, plane = _camera(camera_scene), solid_frame(12, 0.35, 0.25, 0.15)
     optics.lens = 24.0
     across = (numpy.arange(12) + 0.5 - 6.0) / 12.0 * optics.sensor_width
     squared = optics.lens**2 / (optics.lens**2 + across**2 + across[:, None] ** 2)
@@ -166,7 +161,7 @@ def test_natural_vignette_follows_the_fourth_power_of_the_cosine(shown: EffectPr
 def test_a_drawn_vignette_darkens_the_corners_by_its_amount_and_spares_highlights(shown: EffectPreview) -> None:
     """At no amount the picture stays, and light above one keeps more of itself the more highlights are spared."""
     drawn = Vignette(falloff=VignetteFalloff.SHAPED, shape=MaskShape(size=(0.4, 0.4), feather=0.3))
-    even, bright = _even(12, 0.35, 0.25, 0.15), _even(12, 2.0, 2.0, 2.0)
+    even, bright = solid_frame(12, 0.35, 0.25, 0.15), solid_frame(12, 2.0)
     darkened = shown(even, drawn)
     assert darkened[6, 6, 0] > darkened[0, 0, 0]
     assert_pixels_close(shown(even, replace(drawn, amount=0.0)), even)
@@ -186,7 +181,7 @@ def test_a_picture_is_left_where_it_lies_until_it_is_moved(shown: EffectPreview)
 
 def test_flares_and_noise_add_light_and_fog_past_its_cutoff_hides_nothing(shown: EffectPreview) -> None:
     """A flare is brightest at its source and takes no light away anywhere."""
-    dark, fog = _even(16, 0.05, 0.05, 0.05), Fog(visibility=1.0)
+    dark, fog = solid_frame(16, 0.05), Fog(visibility=1.0)
     flared = shown(dark, LensFlare(source=LightSource(position=(0.5, 0.5))))
     assert flared[8, 8, 0] > 0.05
     assert flared[..., :3].min() >= 0.05 - 1e-4
@@ -255,7 +250,7 @@ def test_a_soft_white_figure_is_lost_against_white(shown: EffectPreview, record:
 
 def test_a_drawn_shape_leaves_the_picture_around_it(shown: EffectPreview) -> None:
     """A white ellipse covers the middle, and the corners show the picture it was drawn on."""
-    plane = _even(16, 0.2, 0.4, 0.6)
+    plane = solid_frame(16, 0.2, 0.4, 0.6)
     drawn = shown(plane, Shape())
     assert_pixels_close(drawn[8, 8], numpy.ones(4, dtype=numpy.float32), atol=2e-3, label="ellipse")
     assert_pixels_close(drawn[0, 0], plane[0, 0], atol=2e-3, label="corner")

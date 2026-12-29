@@ -35,8 +35,8 @@ def written() -> Iterator[io.StringIO]:
 @pytest.fixture
 def entries(written: io.StringIO) -> Callable[[], Iterator[dict[str, object]]]:
     """Read the handler's JSON lines at the point the case inspects them."""
-    decode = msgspec.json.Decoder(dict[str, object]).decode
-    return lambda: map(decode, written.getvalue().splitlines())
+    decode = msgspec.json.Decoder(dict[str, object]).decode_lines
+    return lambda: iter(decode(written.getvalue()))
 
 
 @pytest.fixture

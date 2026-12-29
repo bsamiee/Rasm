@@ -57,27 +57,24 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
 
         return self._members().bind(written).map(lambda _: None)
 
-    def holds(self, image: bpy.types.Image, /) -> Outcome[bool]:
-        """Whether an image has these settings, whatever it reads."""
-        return self._members().map(lambda members: not differing(image, members))
-
-    def matches(self, image: bpy.types.Image, path: str, /) -> Outcome[bool]:
-        """Whether an image reads the file at a path under these settings."""
-        match is_tiled(path), self.source, image.source:
-            case (True, None, "TILED") | (False, "SEQUENCE", "SEQUENCE") | (False, None, "FILE" | "MOVIE"):
-                same = bool(image.filepath) and path_key(path) == path_key(image.filepath, image.library) and (self.colorspace is None or has_colorspace(image))
-                return self.holds(image) if same else Ok(False)
-            case _:
+    def matches(self, image: bpy.types.Image, path: str | None = None, /) -> Outcome[bool]:
+        """Whether an image has these settings and, when specified, reads this path."""
+        if path is not None:
+            tiled = is_tiled(path)
+            sources = ("TILED",) if tiled else ("SEQUENCE",) if self.source else ("FILE", "MOVIE")
+            same = image.source in sources and not (tiled and self.source) and bool(image.filepath) and path_key(path) == path_key(image.filepath, image.library)
+            if not same or (self.colorspace is not None and not has_colorspace(image)):
                 return Ok(False)
+        return self._members().map(lambda members: not differing(image, members))
 
     def _members(self) -> Outcome[dict[str, Value]]:
         def stated(space: str | None) -> dict[str, Value]:
             members = (("source", self.source), (_COLORSPACE, space), ("alpha_mode", self.alpha_mode), ("use_view_as_render", self.use_view_as_render))
             return {path: value for path, value in members if value is not None}
 
-        if (name := self.colorspace) is None:
-            return Ok(stated(None))
-        return ocio_call(PyOpenColorIO.GetCurrentConfig, name).bind(lambda active: color_space(active, name)).map(PyOpenColorIO.ColorSpace.getName).map(stated)
+        name = self.colorspace
+        space = Ok(None) if name is None else ocio_call(PyOpenColorIO.GetCurrentConfig, name).bind(lambda active: color_space(active, name)).map(PyOpenColorIO.ColorSpace.getName)
+        return space.map(stated)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

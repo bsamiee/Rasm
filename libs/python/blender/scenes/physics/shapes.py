@@ -14,19 +14,24 @@ from numpy.typing import NDArray
 from rasm.bindings.metal import Queue, Texture
 from rasm.physics.grids import mesh_distances
 from rasm.records.faults import Outcome
-from rasm.records.hashes import ContentHash
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.structs import ArrayRecord
 from rasm.records.transactions import unwrap
 from rasm.solvers.simulations import SolverLibrary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Surface(msgspec.Struct, frozen=True, eq=False):
+class Surface(ArrayRecord, frozen=True, kw_only=True, eq=False, dict=True):
     """Triangles of a mesh in the object's own axes. Two of equal content are equal."""
 
     points: NDArray[numpy.float32]
     triangles: NDArray[numpy.uint32]
-    mark: ContentHash
+
+    @cached_property
+    def mark(self) -> ContentHash:
+        """Content shared by every placement of this surface."""
+        return content_hash(Surface, arrays=(self.points, self.triangles))
 
     @override
     def __eq__(self, other: object) -> bool:

@@ -62,8 +62,7 @@ class Scope(Protocol):
 
 
 def _bodies(folder: Path, /) -> list[tuple[object, object]]:
-    path = folder / "suite.log"
-    return [(line["scope"], line["body"]) for line in map(msgspec.json.Decoder(dict[str, object]).decode, path.read_bytes().splitlines())]
+    return [(line["scope"], line["body"]) for line in msgspec.json.Decoder(dict[str, object]).decode_lines((folder / "suite.log").read_bytes())]
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------

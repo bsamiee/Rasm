@@ -5,9 +5,9 @@ from functools import partial
 import os
 from pathlib import Path, PurePath
 import shlex
-from typing import Annotated, Final
+from typing import Annotated
 
-from expression import Error, Ok, option
+from expression import Error, Ok
 import msgspec
 from opentelemetry.trace import get_current_span, use_span
 
@@ -19,10 +19,6 @@ from rasm.render_jobs.queues.jobs import Job, RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.processes import attended, last_words, shell_line, spawn
 from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-LINES: Final = msgspec.json.Encoder()
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -53,11 +49,12 @@ class Machine(msgspec.Struct, frozen=True, kw_only=True):
             What answers Ok once the supervisor has started, or a `FAILED` fault holding what the command said, as for a machine it does not reach or one that sees none of the folders.
         """
         there = msgspec.structs.replace(host, binary=self.blender or host.binary)
-        log = run.file.supervisors
-        with use_span(run.file.progress.read().map(lambda held: held.submitted).default_with(lambda _: get_current_span())):
+        file = run.file
+        log = file.supervisors
+        with use_span(file.progress.read().map(lambda held: held.submitted).default_with(lambda _: get_current_span())):
             if not self.command:
                 return there.launch(there.argv(there.supervise, run), detached=True, output=log).map(lambda _: lambda: Ok(None))
-            beside = msgspec.structs.replace(run, queue=f"../{run.file.path.name}")
+            beside = msgspec.structs.replace(run, queue=f"../{file.path.name}")
             program = shell_line(there.argv(there.supervise, beside), host.environment or {})
         found = " || ".join(f"cd {shlex.quote(folder.as_posix())}" for folder in folders)
         argv = (*self.command, f"{found} && {{ nohup {program} >>{log.name} 2>&1 </dev/null & }}")
@@ -122,9 +119,10 @@ class MachinePool(Case, frozen=True, kw_only=True):
         Returns:
             The one of `roots` that holds the first path here, `None` for a pool without any, whose machines all see one path alike, or an `OUTSIDE` fault for each path beyond it.
         """
-        if not self.roots:
+        if not self.roots or not paths:
             return Ok(None)
-        root = next((Path(root) for root in self.roots if PurePath(paths[0]).is_relative_to(root)), None)
+        first = PurePath(paths[0])
+        root = next((Path(root) for root in self.roots if first.is_relative_to(root)), None)
         outside = (
             Error(Fault.of(Reason.OUTSIDE, " or ".join(self.roots), path, member="paths beneath it")) for path in dict.fromkeys(paths) if root is None or not PurePath(path).is_relative_to(root)
         )
@@ -162,11 +160,6 @@ class Renderon(Case, frozen=True, kw_only=True):
             for start, end in ranges(job)
         )
 
-        def write(stage: Path) -> Outcome[None]:
-            with stage.open("wb") as stream:
-                stream.writelines(LINES.encode(item) + b"\n" for item in items)
-            return Ok(None)
-
         def launch(written: Path) -> Outcome[Submission]:
             submission, log = Submission(target=self, file=str(written)), saved.log(host.machine).absolute()
             if self.executable is None:
@@ -184,7 +177,7 @@ class Renderon(Case, frozen=True, kw_only=True):
                 )
                 if cause
             )
-            .bind(lambda _: atomic_write((saved.folder / "renderon.json").absolute(), write))
+            .bind(lambda _: atomic_write((saved.folder / "renderon.json").absolute(), msgspec.json.Encoder().encode_lines(items)))
             .bind(launch)
         )
 
@@ -199,17 +192,16 @@ class JobFile(Case, frozen=True, kw_only=True):
     def submit(self, queue: RenderQueue, host: HostCommands, *, key: str | None = None) -> "Outcome[Submission]":
         """Writes the queue file into the folder when set, then runs the command over it when set, its output written to the run's log."""
         file = QueueFiles(folder=Path(self.folder or host.files.folder).absolute()).queue(key or queue.key)
-        log = host.files.queue(file.key).log(host.machine)
-        return (
-            file.jobs
-            .write(queue)
-            .bind(
-                lambda _: (
-                    option.of_optional(self.command).map(lambda program: make_folder(log.parent).bind(lambda _: host.run(log, (program, *self.arguments, str(file.path))))).default_value(Ok(None))
-                )
-            )
-            .map(lambda _: Submission(target=self, file=str(file.path)))
-        )
+
+        def submitted(path: Path) -> Outcome[Submission]:
+            submission = Submission(target=self, file=str(path))
+            if self.command is None:
+                return Ok(submission)
+            argv = (self.command, *self.arguments, submission.file)
+            log = host.files.queue(file.key).log(host.machine)
+            return make_folder(log.parent).bind(lambda _: host.run(log, argv)).map(lambda _: submission)
+
+        return file.jobs.write(queue).bind(submitted)
 
 
 type Target = MachinePool | Renderon | JobFile

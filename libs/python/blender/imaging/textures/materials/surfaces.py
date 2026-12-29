@@ -12,7 +12,7 @@ import numpy
 
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.materials.listing import Channel, Listing, Plane
-from rasm.textures.materials.maps import Window
+from rasm.textures.materials.maps import averaged, Window
 from rasm.textures.materials.programs import Raster, stepped, Tile
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -82,8 +82,7 @@ class SurfaceLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 if self.image.surface_form(self.handle, ctypes.byref(area), lanes.ctypes.data, lanes.size, values.ctypes.data, reason, len(reason)):
                     return Error(Fault.of(Reason.FAILED, self.folder, reason.value.decode(errors="replace")))
                 yield 1.0
-                squares = values.reshape(part.height // reduction, reduction, part.width // reduction, reduction, -1)
-                return Ok(dict(zip(properties, numpy.split(values if reduction == 1 else squares.mean(axis=(1, 3)), ends, axis=-1), strict=True)))
+                return Ok(dict(zip(properties, numpy.split(averaged(values, reduction), ends, axis=-1), strict=True)))
 
             return stepped(formed, window, reduction, rows=window.height)
 

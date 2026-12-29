@@ -2,7 +2,8 @@
 
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
-from functools import partial
+from functools import cache, partial
+from itertools import compress
 from typing import Self
 
 import bpy
@@ -80,9 +81,9 @@ class ObjectInstances(ArrayRecord, frozen=True, kw_only=True, eq=False):
     def of(cls, depsgraph: bpy.types.Depsgraph, /, *, where: Callable[[bpy.types.Object], bool] = lambda _: True) -> Self:
         """Copies the instances of the objects `where` accepts, asked once for each original object."""
         rows = tuple(map(_drawn, depsgraph.object_instances))
-        accepted = {source: where(source) for source in dict.fromkeys(source for source, _ in rows if source is not None)}
-        kept = numpy.fromiter((source is not None and accepted[source] for source, _ in rows), dtype=numpy.bool_, count=len(rows))
-        chosen = tuple(row for row, keep in zip(rows, kept, strict=True) if keep)
+        accepted = cache(where)
+        kept = numpy.fromiter((source is not None and accepted(source) for source, _ in rows), dtype=numpy.bool_, count=len(rows))
+        chosen = tuple(compress(rows, kept))
         objects = {source: index for index, source in enumerate(dict.fromkeys(source for source, _ in chosen if source is not None))}
         instancers = {maker: index for index, maker in enumerate(dict.fromkeys(maker for _, maker in chosen if maker is not None))}
 
@@ -130,14 +131,15 @@ def evaluate_frames[T](view_layer: bpy.types.ViewLayer, moments: Iterable[SceneF
     requested = tuple(moments)
 
     def sampled(scene: bpy.types.Scene) -> Outcome[tuple[T, ...]]:
-        def at(moment: SceneFrame, /) -> Outcome[tuple[SceneFrame, T]]:
+        @cache
+        def at(moment: SceneFrame, /) -> Outcome[T]:
             if moment != SceneFrame.of(scene):
                 moment.apply(scene)
-            return evaluated_depsgraph(view_layer).bind(read).map(lambda value: (moment, value))
+            return evaluated_depsgraph(view_layer).bind(read)
 
         with ExitStack() as restore:
             SceneFrame.preserve(restore, scene)
-            return completed(map(at, dict.fromkeys(requested))).map(lambda values: tuple(map(dict(values).__getitem__, requested)))
+            return completed(map(at, requested))
 
     return present(view_layer, bpy.types.Scene, owning_id(view_layer, bpy.types.Scene)).bind(sampled)
 

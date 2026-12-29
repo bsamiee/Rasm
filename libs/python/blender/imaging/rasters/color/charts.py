@@ -1,10 +1,9 @@
 """Published color charts, perspective chart placement, findings, and StMap patch sampling."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from enum import IntEnum
 import math
 import sys
-from types import MappingProxyType
 from typing import Annotated, Final, Self
 
 from expression import NOTHING, Ok, Option, option, Some
@@ -85,13 +84,24 @@ class ChartData(ArrayRecord, frozen=True, kw_only=True, eq=False):
 class PublishedChart(IntEnum):
     """Published color charts, each holding its reference data in printed grid order."""
 
-    COLORCHECKER_CLASSIC = 1
-    SPYDERCHECKR_24 = 2
+    COLORCHECKER_CLASSIC = 1, ChartData.of("ColorChecker24 - After November 2014")
+    SPYDERCHECKR_24 = (
+        2,
+        ChartData(
+            name="SpyderCheckr 24",
+            patches=tuple(name for name, _ in SPYDERCHECKR_24_PATCHES),
+            tristimulus=numpy.array(tuple(row for _, row in SPYDERCHECKR_24_PATCHES), dtype=numpy.float64),
+            illuminant=tuple(colour.colorimetry.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D50"].tolist()),
+        ),
+    )
 
-    @property
-    def checker(self) -> ChartData:
-        """Published patch colors, illuminant, and grid."""
-        return PUBLISHED_CHARTS[self]
+    checker: ChartData
+
+    def __new__(cls, code: int, checker: ChartData) -> Self:
+        """Keys each reference chart by its numeric identifier."""
+        chart = int.__new__(cls, code)
+        chart._value_, chart.checker = code, checker
+        return chart
 
     @property
     def neutral(self) -> int:
@@ -123,16 +133,6 @@ class PublishedChart(IntEnum):
             .bind(validated_colors)
         )
 
-
-PUBLISHED_CHARTS: Final[Mapping[PublishedChart, ChartData]] = MappingProxyType({
-    PublishedChart.COLORCHECKER_CLASSIC: ChartData.of("ColorChecker24 - After November 2014"),
-    PublishedChart.SPYDERCHECKR_24: ChartData(
-        name="SpyderCheckr 24",
-        patches=tuple(name for name, _ in SPYDERCHECKR_24_PATCHES),
-        tristimulus=numpy.array(tuple(row for _, row in SPYDERCHECKR_24_PATCHES), dtype=numpy.float64),
-        illuminant=tuple(colour.colorimetry.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D50"].tolist()),
-    ),
-})
 
 # --- [PLACEMENT]
 

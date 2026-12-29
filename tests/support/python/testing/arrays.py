@@ -11,7 +11,9 @@ from numpy.typing import NDArray
 
 def digest_array(array: "NDArray[numpy.generic[object]]", /) -> str:
     """Computes a 64-bit BLAKE2b digest of the shape, element type and elements in C order, one digest however the array lies in memory, each element as plain bytes, since numpy copies no padding of a record."""
-    return hashlib.blake2b(f"{array.shape}:{array.dtype}".encode() + array.view(f"V{array.itemsize}").tobytes(), digest_size=8).hexdigest()
+    digest = hashlib.blake2b(f"{array.shape}:{array.dtype}".encode(), digest_size=8)
+    digest.update(memoryview(numpy.ascontiguousarray(array.view(f"V{array.itemsize}"))))
+    return digest.hexdigest()
 
 
 def synthetic_hdr_grid(height: int, width: int, /, *, channels: Literal[3, 4] = 3, gain: float = 2.0, seed: int) -> NDArray[numpy.float32]:
@@ -23,7 +25,9 @@ def synthetic_hdr_grid(height: int, width: int, /, *, channels: Literal[3, 4] = 
     plate[..., 1] = 0.05 + 0.70 * y + 0.20 * numpy.cos(x * 9.0 + y * 5.0)
     plate[..., 2] = 0.06 + 0.60 * (1.0 - 0.5 * (x + y))
     plate[..., 2] += numpy.random.default_rng(seed).random((height, width), dtype=numpy.float32) * numpy.float32(0.10)
-    plate[..., :3] = numpy.clip(plate[..., :3], 0.0, 1.0) * numpy.float32(gain)
+    rgb = plate[..., :3]
+    numpy.clip(rgb, 0.0, 1.0, out=rgb)
+    rgb *= numpy.float32(gain)
     return plate
 
 

@@ -15,8 +15,8 @@ from rasm.rasters.camera.panoramas import (
     CentralCylindrical,
     EquiangularCubemapFace,
     Equirectangular,
-    FisheyeEquidistant,
-    FisheyeEquisolid,
+    Equisolid,
+    Fisheye,
     folded,
     from_polar,
     MirrorBall,
@@ -37,8 +37,8 @@ _PROJECTIONS: tuple[Panoramas, ...] = (
     EquiangularCubemapFace(),
     CentralCylindrical(height_min=-0.8, height_max=1.4),
     MirrorBall(),
-    FisheyeEquidistant(field_of_view=math.radians(200.0)),
-    FisheyeEquisolid(field_of_view=math.radians(170.0), lens=0.012, sensor=(0.036, 0.024)),
+    Fisheye(field_of_view=math.radians(200.0)),
+    Fisheye(field_of_view=math.radians(170.0), equisolid=Equisolid(lens=0.012)),
     Stereographic(field_of_view=math.radians(210.0)),
     Panini(field_of_view=math.radians(110.0), distance=1.4, compression=0.35),
 )
@@ -48,7 +48,7 @@ _PROJECTIONS: tuple[Panoramas, ...] = (
 # --- [PROJECTIONS]
 
 
-@pytest.mark.parametrize("projection", _PROJECTIONS, ids=lambda p: type(p).__name__)
+@pytest.mark.parametrize("projection", _PROJECTIONS, ids=repr)
 @given(az=strategies.floats(min_value=-0.45, max_value=0.45, allow_nan=False), el=strategies.floats(min_value=-0.35, max_value=0.35, allow_nan=False))
 def test_all_projections_invert_ray_to_image_and_back_to_unit_ray(projection: Panoramas, az: float, el: float) -> None:
     """Every panorama projection round-trips covered forward unit rays to image coordinates and back."""
@@ -58,7 +58,7 @@ def test_all_projections_invert_ray_to_image_and_back_to_unit_ray(projection: Pa
     numpy.testing.assert_allclose(projection.to_ray(image, ARRAYS), ray, atol=1e-11)
 
 
-@pytest.mark.parametrize("projection", [p for p in _PROJECTIONS if not isinstance(p, (MirrorBall, Stereographic))], ids=lambda p: type(p).__name__)
+@pytest.mark.parametrize("projection", [p for p in _PROJECTIONS if not isinstance(p, (MirrorBall, Stereographic))], ids=repr)
 def test_homogeneous_projections_are_invariant_to_positive_ray_scaling(projection: Panoramas) -> None:
     """Projections defined over unnormalized rays map any positive scalar multiple identically."""
     unit = (numpy.array([0.2]), numpy.array([-0.15]), numpy.array([-0.9682458365518543]), numpy.array([1.0]))
@@ -81,8 +81,8 @@ def test_homogeneous_projections_are_invariant_to_positive_ray_scaling(projectio
         (Equirectangular(longitude=(3 * math.pi / 4, 5 * math.pi / 4), latitude=(0.0, math.pi / 4)), (0.0, 0.0, -1.0, 0.5)),
         (Equirectangular(longitude=(3 * math.pi / 4, 5 * math.pi / 4), latitude=(0.0, math.pi / 4)), (0.0, -1.0, 1.0, 0.5)),
         (Stereographic(), (0.0, 0.0, 1.0, 1.0)),
-        (FisheyeEquidistant(field_of_view=math.pi), (0.0, 0.0, 1.0, 1.0)),
-        (FisheyeEquisolid(field_of_view=math.pi), (0.0, 0.0, 1.0, 1.0)),
+        (Fisheye(), (0.0, 0.0, 1.0, 1.0)),
+        (Fisheye(equisolid=Equisolid()), (0.0, 0.0, 1.0, 1.0)),
     ],
 )
 def test_invalid_rays_have_no_image_coverage(projection: Panoramas, ray: tuple[float, float, float, float]) -> None:
@@ -91,9 +91,7 @@ def test_invalid_rays_have_no_image_coverage(projection: Panoramas, ray: tuple[f
     numpy.testing.assert_array_equal(projection.to_image((numpy.array([x]), numpy.array([y]), numpy.array([z]), numpy.array([cov])), ARRAYS)[2], 0.0)
 
 
-@pytest.mark.parametrize(
-    "projection, s", [(MirrorBall(), 0.0), (FisheyeEquidistant(field_of_view=math.pi), 0.0), (FisheyeEquisolid(field_of_view=math.pi), 0.0), (Panini(field_of_view=math.pi / 2, distance=2.0), 10.0)]
-)
+@pytest.mark.parametrize("projection, s", [(MirrorBall(), 0.0), (Fisheye(), 0.0), (Fisheye(equisolid=Equisolid()), 0.0), (Panini(field_of_view=math.pi / 2, distance=2.0), 10.0)])
 def test_invalid_uv_has_no_ray_coverage(projection: Panoramas, s: float) -> None:
     """Image coordinates outside each projection's inverse domain are uncovered."""
     numpy.testing.assert_array_equal(projection.to_ray((numpy.array([s]), numpy.zeros(1), numpy.ones(1)), ARRAYS)[3], 0.0)

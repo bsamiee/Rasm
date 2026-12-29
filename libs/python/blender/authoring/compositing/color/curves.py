@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping, Sequence
 from functools import partial
-from itertools import starmap
 
 import bpy
 import msgspec
@@ -13,7 +12,7 @@ from rasm.nodes.expressions.zones import Closure
 from rasm.nodes.settings.curves import ColorRamp, CurvePoints, Handle
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.rasters.arithmetic import smoothstep
-from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.faults import combined, keyed, Outcome
 from rasm.records.fields import Identifier
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -80,15 +79,13 @@ def mark_curves(owner: GroupUser | bpy.types.CompositorNodeGroup, namespace: str
         return msgspec.structs.replace(held, maps=tuple(tuple(point for point, _ in row) for row in grown), handle=tuple(tuple(mode for _, mode in row) for row in grown))
 
     def written(keys: KeyedTree) -> Outcome[bool]:
-        def changed(key: Identifier, rows: Sequence[Sequence[float]]) -> Outcome[tuple[Identifier, CurvePoints]]:
+        def changed(key: Identifier, rows: Sequence[Sequence[float]]) -> Outcome[CurvePoints]:
             holder = keys.bound(owner, key)
-            return (
-                combined(holder.bind(lambda held: find_struct(held, bpy.types.CurveMapping)), holder.bind(lambda held: CurvePoints.read(held, keys.closures.get(keys.native(key)))))
-                .map(partial(marked, rows))
-                .map(lambda found: (key, found))
+            return combined(holder.bind(lambda held: find_struct(held, bpy.types.CurveMapping)), holder.bind(lambda held: CurvePoints.read(held, keys.closures.get(keys.native(key))))).map(
+                partial(marked, rows)
             )
 
-        return accumulated(starmap(changed, places.items())).bind(lambda found: keys.write(owner, dict(found)))
+        return keyed((key, changed(key, rows)) for key, rows in places.items()).bind(partial(keys.write, owner))
 
     return KeyedTree.used_by(owner, namespace).bind(written)
 

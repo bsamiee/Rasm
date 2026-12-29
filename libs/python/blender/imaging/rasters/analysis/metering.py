@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from functools import reduce
-from itertools import pairwise, product, starmap
+from itertools import pairwise, product
 import math
 from typing import ClassVar, Self
 
@@ -126,7 +126,8 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
         def metered(matrix: NDArray[numpy.float64]) -> Option[float]:
             def lit(rows: "slice[int, int, None]") -> tuple[NDArray[numpy.float64], NDArray[numpy.bool]]:
                 samples = Samples.in_basis(frame[rows], matrix)
-                return samples.luminance[samples.finite], inside[rows][samples.finite]
+                held = samples.finite
+                return samples.luminance[held], inside[rows][held]
 
             found, central = map(numpy.concatenate, zip(*map_row_bands(lit, frame.shape[0], 2 * math.prod(frame.shape[1:])), strict=True))
             if not found.size:
@@ -175,28 +176,37 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class TileTones(ArrayRecord, frozen=True, kw_only=True, eq=False):
-    """Per-tile luminance quantiles (10th, 50th, 90th percentile), mean luminance, and coverage share over a grid."""
+    """Mean, coverage and requested luminance percentiles by tile, each percentile in a separate plane."""
 
     means: NDArray[numpy.float64]
-    lows: NDArray[numpy.float64]
-    medians: NDArray[numpy.float64]
-    highs: NDArray[numpy.float64]
     coverage: NDArray[numpy.float64]
+    percentiles: NDArray[numpy.float64]
 
     @classmethod
-    def of(cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], grid: tuple[int, int] = (4, 4), *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome["TileTones"]:
-        """Divides `plane` into `grid` `(rows, columns)` tiles and computes working-space tonal statistics per tile."""
-        height, width = plane.shape[:2]
-        rows, columns = (pairwise(numpy.linspace(0, extent, count + 1, dtype=numpy.intp).tolist()) for extent, count in zip((height, width), grid, strict=True))
+    def of(
+        cls,
+        config: PyOpenColorIO.Config,
+        plane: NDArray[numpy.float32],
+        grid: tuple[int, int] = (4, 4),
+        *,
+        ranks: tuple[float, ...] = (10.0, 50.0, 90.0),
+        working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
+    ) -> Outcome[Self]:
+        """Divides `plane` into `grid` rows and columns and measures covered tones in each tile."""
+        rows, columns = (pairwise(numpy.linspace(0, extent, count + 1, dtype=numpy.intp).tolist()) for extent, count in zip(plane.shape[:2], grid, strict=True))
 
-        def tiled(matrix: NDArray[numpy.float64]) -> TileTones:
-            def tones(down: tuple[int, int], across: tuple[int, int]) -> tuple[float, ...]:
-                samples = Samples.in_basis(plane[slice(*down), slice(*across)], matrix)
+        def tiled(matrix: NDArray[numpy.float64]) -> Self:
+            def tones(samples: Samples) -> tuple[float, ...]:
                 values = samples.luminance[samples.finite]
-                return (float(values.mean()), *numpy.percentile(values, (10.0, 50.0, 90.0), method="inverted_cdf").tolist(), values.size / samples.covered.size) if values.size else (0.0,) * 5
+                return (
+                    (float(values.mean()), values.size / samples.covered.size, *numpy.percentile(values, ranks, method="inverted_cdf", overwrite_input=True).tolist())
+                    if values.size
+                    else (0.0,) * (2 + len(ranks))
+                )
 
-            packed = numpy.array(list(starmap(tones, product(rows, columns))), dtype=numpy.float64).reshape(*grid, 5)
-            return cls(means=packed[..., 0], lows=packed[..., 1], medians=packed[..., 2], highs=packed[..., 3], coverage=packed[..., 4])
+            tiles = (Samples.in_basis(plane[slice(*down), slice(*across)], matrix) for down, across in product(rows, columns))
+            packed = numpy.array(list(map(tones, tiles)), dtype=numpy.float64).T.reshape(-1, *grid)
+            return cls(means=packed[0], coverage=packed[1], percentiles=packed[2:])
 
         return basis(config, working).map(tiled)
 

@@ -9,6 +9,7 @@ dependencies = [
     "expression",
     "fake-bpy-module-latest", # Blender stubs the `bpy` checks resolve in fixture sources
     "hypothesis",
+    "more-itertools",
     "msgspec",
     "mypy",
     "pytest",

@@ -3,6 +3,7 @@
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
+from itertools import product
 import math
 from time import monotonic
 from types import MappingProxyType
@@ -30,14 +31,11 @@ from rasm.physics.settings import BODY, BoxSide, FluidBody, FluidDomain, FluidFu
 from rasm.physics.shapes import MeshField, Surface
 from rasm.physics.volumes import DOMAIN
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
-from rasm.records.hashes import content_hash
 from rasm.records.progress import continued
 from rasm.solvers.simulations import SolverLibrary
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_FIRST_SIDES: Final = (BoxSide.LEFT, BoxSide.FRONT, BoxSide.BELOW)
-_LAST_SIDES: Final = (BoxSide.RIGHT, BoxSide.BACK, BoxSide.ABOVE)
 _LOOKS: Final = {SourceKind.SMOKE: "cold_fog", SourceKind.FIRE: "hearth", SourceKind.COLD_FOG: "cold_fog", SourceKind.INK: "ink_drop", SourceKind.WIND: "plain"}
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -253,9 +251,10 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     yield key, role, inverse @ Matrix(drawn.matrix_world[index].tolist())
 
         def placed(index: int, key: _Instance, role: FluidRole, placement: Matrix) -> Outcome[tuple[_Instance, FluidRole, Matrix, _Row | None]]:
-            build = partial(self._source, index) if role is FluidRole.SOURCE else self._body
+            item = objects[key.source]
+            part = self.sources.struct(item) if role is FluidRole.SOURCE else self.bodies.struct(item)
             earlier = None if before is None else before.placements.get(key)
-            return build(objects[key.source], graph, placement, earlier).map(lambda row: (key, role, placement, row))
+            return self._row(index, item, part, graph, placement, earlier).map(lambda row: (key, role, placement, row))
 
         def stated(found: tuple[tuple[_Instance, FluidRole, Matrix, _Row | None], ...]) -> Outcome[_Moment]:
             sources, bodies = (tuple(row for _, role, _, row in found if role is wanted and row is not None) for wanted in (FluidRole.SOURCE, FluidRole.BODY))
@@ -291,7 +290,8 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         quantities = ("smoke", *burning, *(("color",) if dyed else ()), *(("motion",) if self.use_velocity else ()))
         numbers = self.records.listing.interface.cases["simulation_quantity"]
         tracked = sum(1 << numbers[name] for name in quantities if name in {"color", "motion"})
-        lower, upper = (tuple("closed" if side in self.closed else "open" for side in sides) for sides in (_FIRST_SIDES, _LAST_SIDES))
+        sides = tuple("closed" if side in self.closed else "open" for side in BoxSide)
+        lower, upper = sides[::2], sides[1::2]
         resolution = {"cell": self.cell, "refinement": self.refinement, "courant": 2.0, "steps": 16, "cycles": 2}
         return Recording(
             box=self.box,
@@ -306,16 +306,52 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     # --- [ROWS]
 
-    def _source(self, index: int, item: bpy.types.Object, graph: bpy.types.Depsgraph, placement: Matrix, before: Matrix | None, /) -> Outcome[_Row | None]:
-        """States what an object gives, nothing while it is shut or stands outside."""
-        source = self.sources.struct(item)
-        kind, amount = SourceKind(source.kind), source.amount
-        look, (middle, extent) = self.look("simulation_fluid_source", _LOOKS[kind]), _bounds(item, placement)
-        travel, _ = _motion(before, placement, middle, self.step)
+    def _row(self, index: int, item: bpy.types.Object, part: FluidSource | FluidBody, graph: bpy.types.Depsgraph, placement: Matrix, before: Matrix | None, /) -> Outcome[_Row | None]:
+        """Measures one occurrence in the box, skipping closed sources, empty meshes and objects outside it."""
+        if (isinstance(part, FluidSource) and not part.amount) or (isinstance(item.data, bpy.types.Mesh) and not item.data.vertices):
+            return Ok(None)
+        reach, kind = part.growth * self.scale, FluidShape(part.shape)
+        corners = _corners(item)
+        matrix = numpy.asarray(placement, dtype=numpy.float64)
+        placed = corners @ matrix[:3, :3].T + matrix[:3, 3]
+        ends = numpy.stack((placed.min(axis=0) - reach, placed.max(axis=0) + reach))
+        if not self.box.holds(ends):
+            return Ok(None)
+        first, last = corners.min(axis=0), corners.max(axis=0)
+        _, turn, scale = placement.decompose()
+        middle = placement @ Vector(((first + last) / 2.0).tolist())
+        extent = Vector((numpy.abs(_three(scale)) * (last - first) / 2.0).tolist())
+        travel, spin = _motion(before, placement, middle, self.step)
+
+        def shaped(shape: Mapping[str, object]) -> _Row:
+            if isinstance(part, FluidSource):
+                return self._source(index, part, placement, travel, extent, shape)
+            return _Row(
+                values={
+                    "shape": shape,
+                    "velocity": _three(travel),
+                    "spin": _three(spin),
+                    "openness": part.openness,
+                    "temperature": max(self.air + part.warmth, 0.0),
+                    "warming": part.warming if part.warmth else 0.0,
+                }
+            )
+
+        solid = isinstance(item.data, bpy.types.Mesh | bpy.types.Curve | bpy.types.MetaBall) and (reach > 0.0 or min(_three(extent)) > 0.0)
+        if kind is FluidShape.MESH and solid:
+            return self._surface(item, graph, placement, ends).map(lambda found: shaped(self._measuring(*found, ends, reach).shape) if len(found[0].triangles) else None)
+        grown = extent + Vector((reach,) * 3)
+        radius = min(_three(grown)) if kind is FluidShape.BALL else 0.0
+        return Ok(shaped({"center": _three(middle), "extent": _three(grown), "radius": radius, "turn": (turn.x, turn.y, turn.z, turn.w)}))
+
+    def _source(self, index: int, source: FluidSource, placement: Matrix, travel: Vector, extent: Vector, shape: Mapping[str, object], /) -> _Row:
+        """States the matter, heat and motion a source gives the flow."""
+        kind, amount, color = SourceKind(source.kind), source.amount, _three(source.color)
+        look = self.look("simulation_fluid_source", _LOOKS[kind])
         velocity = placement.to_quaternion() @ (source.velocity * self.scale) + source.follow * travel
         moving = {"velocity": _three(velocity), "push": self.look("simulation_fluid_source", "kettle")["push"][0], "mouth": {"unsteadiness": source.unsteadiness, "seed": source.seed}}
-        dyed = kind in {SourceKind.SMOKE, SourceKind.COLD_FOG, SourceKind.INK} and _three(source.color) != (1.0, 1.0, 1.0)
-        matter = {"smoke": amount * look.get("matter.smoke", (0.0,))[0], **({"color": _three(source.color)} if dyed else {})}
+        dyed = kind in {SourceKind.SMOKE, SourceKind.COLD_FOG, SourceKind.INK} and color != (1.0, 1.0, 1.0)
+        matter = {"smoke": amount * look.get("matter.smoke", (0.0,))[0], **({"color": color} if dyed else {})}
         name = f"patches_{index}"
 
         def given(rate: float) -> object:
@@ -326,43 +362,17 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             case SourceKind.FIRE:
                 heat = self.look("simulation_fuel", self.fuel.name.lower())["heat"][0]
                 gives = {"rates": {**rates, "fuel": given(amount * _burner(source.flame_height * self.scale, extent) / heat)}}
-            case SourceKind.SMOKE:
-                gives = {"matter": {"temperature": max(self.air + source.warmth, 0.0), **matter}, "rates": rates}
-            case SourceKind.COLD_FOG:
-                gives = {"matter": matter, "rates": rates}
-            case SourceKind.INK:
-                gives = {"matter": matter, "rates": rates, "active": (0.0, 1e9)}
-            case _:
+            case SourceKind.WIND:
                 gives = {}
+            case SourceKind.SMOKE | SourceKind.COLD_FOG | SourceKind.INK:
+                warmth = {"temperature": max(self.air + source.warmth, 0.0)} if kind is SourceKind.SMOKE else {}
+                gives = {"matter": {**warmth, **matter}, "rates": rates, **({"active": (0.0, 1e9)} if kind is SourceKind.INK else {})}
         noise = {"stage": "field_noise", "place": {"basis": "site"}, "wavelength": (source.patches * self.scale,) * 3, "evolution": 3.0, "seed": source.seed + 1, "basis": "perlin"}
         fields = {name: {**noise, "octaves": {"detail": 0.0, "roughness": 0.5, "lacunarity": 2.0}}} if source.patches > 0.0 and gives else {}
         row = {"base": _LOOKS[kind], **gives, **(moving if velocity.length > 0.0 else {})}
-        shaped = Ok(None) if amount == 0.0 else self._shaped(item, graph, placement, FluidShape(source.shape), source.growth)
-        return shaped.map(lambda shape: None if shape is None else _Row(values={**row, "shape": shape}, fields=fields, dyed=dyed, burning=kind is SourceKind.FIRE))
-
-    def _body(self, item: bpy.types.Object, graph: bpy.types.Depsgraph, placement: Matrix, before: Matrix | None, /) -> Outcome[_Row | None]:
-        """States how an object stands in the way, nothing while it stands outside."""
-        body, middle = self.bodies.struct(item), _bounds(item, placement)[0]
-        velocity, spin = _motion(before, placement, middle, self.step)
-        row = {"velocity": _three(velocity), "spin": _three(spin), "openness": body.openness, "temperature": max(self.air + body.warmth, 0.0), "warming": body.warming if body.warmth != 0.0 else 0.0}
-        return self._shaped(item, graph, placement, FluidShape(body.shape), body.growth).map(lambda shape: None if shape is None else _Row(values={**row, "shape": shape}))
+        return _Row(values={**row, "shape": shape}, fields=fields, dyed=dyed, burning=kind is SourceKind.FIRE)
 
     # --- [SHAPES]
-
-    def _shaped(self, item: bpy.types.Object, graph: bpy.types.Depsgraph, placement: Matrix, kind: FluidShape, growth: float, /) -> Outcome[Mapping[str, object] | None]:
-        """States the shape of an object, nothing for one whose bounds lie outside the box. A mesh without a thickness and an object without a mesh take their bounds."""
-        middle, extent = _bounds(item, placement)
-        reach, turn = growth * self.scale, placement.to_quaternion()
-        grown = extent + Vector((reach, reach, reach))
-        corners = numpy.asarray([_three(placement @ Vector(corner)) for corner in _corners(item)], dtype=numpy.float64)
-        ends = numpy.stack((corners.min(axis=0) - reach, corners.max(axis=0) + reach))
-        if not self.box.holds(ends) or (isinstance(item.data, bpy.types.Mesh) and not item.data.vertices):
-            return Ok(None)
-        solid = isinstance(item.data, bpy.types.Mesh | bpy.types.Curve | bpy.types.MetaBall) and (reach > 0.0 or min(_three(extent)) > 0.0)
-        if kind is FluidShape.MESH and solid:
-            return self._surface(item, graph, placement, ends).map(lambda found: self._measuring(*found, ends, reach).shape if len(found[0].triangles) else None)
-        radius = min(_three(grown)) if kind is FluidShape.BALL else 0.0
-        return Ok({"center": _three(middle), "extent": _three(grown), "radius": radius, "turn": (turn.x, turn.y, turn.z, turn.w)})
 
     def _measuring(self, surface: Surface, placement: tuple[float, ...], ends: NDArray[numpy.float64], reach: float, /) -> MeshField:
         """Has the way to a surface measured at every half cell of the motion, over the part of its bounds that lies in the box."""
@@ -380,7 +390,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return member_values(mesh, "vertices", "co", numpy.float32), member_values(mesh, "loop_triangles", "vertices", numpy.int32).astype(numpy.uint32)
 
         def shared(arrays: tuple[NDArray[numpy.float32], NDArray[numpy.uint32]]) -> tuple[Surface, tuple[float, ...]]:
-            surface = Surface(*arrays, content_hash(Surface, arrays=arrays))
+            surface = Surface(points=arrays[0], triangles=arrays[1])
             return self.share(surface), tuple(value for row in (Matrix.Identity(4) if wide else placement) for value in row)
 
         with evaluated_mesh(item, graph) as held:
@@ -491,17 +501,10 @@ def _motion(before: Matrix | None, now: Matrix, about: Vector, interval: float, 
     return travel / interval, axis * (math.remainder(angle, math.tau) / interval)
 
 
-def _corners(item: bpy.types.Object, /) -> tuple[tuple[float, float, float], ...]:
-    """Corners of the bounds of an object along its own axes, the display size of one without data."""
+def _corners(item: bpy.types.Object, /) -> NDArray[numpy.float64]:
+    """Corners in object axes, using the display size of an empty."""
     reach = item.empty_display_size
-    return tuple((x, y, z) for x in (-reach, reach) for y in (-reach, reach) for z in (-reach, reach)) if item.data is None else tuple(_three(corner) for corner in item.bound_box)
-
-
-def _bounds(item: bpy.types.Object, placement: Matrix, /) -> tuple[Vector, Vector]:
-    """Middle of the bounds of an object in the box, and half their size along the object's own axes."""
-    corners, (_, _, scale) = numpy.asarray(_corners(item), dtype=numpy.float64), placement.decompose()
-    first, last = corners.min(axis=0), corners.max(axis=0)
-    return placement @ Vector(((first + last) / 2.0).tolist()), Vector([abs(share) * half for share, half in zip(_three(scale), ((last - first) / 2.0).tolist(), strict=True)])
+    return numpy.asarray(tuple(product((-reach, reach), repeat=3)) if item.data is None else item.bound_box, dtype=numpy.float64)
 
 
 def _cut(mesh: bpy.types.Mesh, placement: Matrix, box: Box, /) -> tuple[NDArray[numpy.float32], NDArray[numpy.uint32]]:
@@ -511,8 +514,9 @@ def _cut(mesh: bpy.types.Mesh, placement: Matrix, box: Box, /) -> tuple[NDArray[
         release.callback(held.free)
         held.from_mesh(mesh)
         held.transform(placement)
-        for axis, side in ((axis, side) for axis in range(3) for side in (-1.0, 1.0)):
-            normal, middle = Vector([side if index == axis else 0.0 for index in range(3)]), Vector([start + span / 2.0 for start, span in zip(box.origin, box.size, strict=True)])
+        middle = Vector(box.origin) + Vector(box.size) / 2.0
+        for axis, side in product(range(3), (-1.0, 1.0)):
+            normal = Vector([side if index == axis else 0.0 for index in range(3)])
             cut = bmesh.ops.bisect_plane(held, geom=[*held.verts, *held.edges, *held.faces], plane_co=_three(middle + normal * (0.625 * box.size[axis])), plane_no=_three(normal), clear_outer=True)
             rims = [edge for edge in cut["geom_cut"] if isinstance(edge, bmesh.types.BMEdge)]
             bmesh.ops.triangle_fill(held, use_beauty=False, use_dissolve=False, edges=rims, normal=_three(normal))

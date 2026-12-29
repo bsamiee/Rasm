@@ -199,9 +199,14 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
     folder: Annotated[str, Fixed, msgspec.Meta(description="Folder of the drawn frames, one for each effect. Without one they are drawn at each render and the compositor shows none")] = ""
 
     @property
+    def first_frame(self) -> int | None:
+        """First frame of a continuous shot, absent for an effect that draws each frame independently."""
+        return None
+
+    @property
     def keeps(self) -> bool:
         """Whether this effect carries state between frames."""
-        return False
+        return self.first_frame is not None
 
     @override
     def duplicated(self) -> Self:
@@ -222,9 +227,9 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
             queue: Uploads the pictures the operation reads.
         """
 
-    @abstractmethod
     def started(self, frame: Input[float], /) -> Input[float]:
         """Lies above 0 at each frame of the scene the effect draws, read in the graph and at the values of a frame."""
+        return 1.0 if self.first_frame is None else frame - (self.first_frame - 1)
 
     @property
     def files(self) -> tuple[str, ...]:
@@ -498,14 +503,10 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
         msgspec.Meta(ge=0, description="Frames from one state stored beside the pictures to the next. A shot that stopped goes on from the last one, and starts over at 0, which stores none"),
     ] = 24
 
-    @override
-    def started(self, frame: Input[float], /) -> Input[float]:
-        return frame - (self.start - 1)
-
     @property
     @override
-    def keeps(self) -> bool:
-        return True
+    def first_frame(self) -> int:
+        return self.start
 
     @property
     @override
@@ -591,10 +592,6 @@ class ContourHalftone(DrawnEffect, frozen=True, kw_only=True):
     ruling: Annotated[float, msgspec.Meta(ge=1.0, description="Rows per inch of print: 45 to 65 in comics, 85 in newspapers, 133 and more in magazines", extra={"usual": (30.0, 175.0)})] = 45.0
     print_width: Annotated[float, msgspec.Meta(ge=1.0, description="Greater side of the print in millimeters", extra={"usual": (50.0, 500.0)})] = 100.0
     angle: Annotated[float, msgspec.Meta(description="Turn of the rows from the form they follow", extra={"unit": "rad"})] = 0.0
-
-    @override
-    def started(self, frame: Input[float], /) -> Input[float]:
-        return 1.0
 
     @override
     def drawing(self, stage: Stage, picture: NDArray[numpy.float32], before: NDArray[numpy.float32] | None, queue: Queue, /) -> Outcome[Drawing]:

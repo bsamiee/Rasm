@@ -130,8 +130,8 @@ def _resized(value: Samples, size: int, /) -> Samples:
     """Repeats one lane, or drops lanes and adds missing ones as black with an opaque alpha."""
     width = value.shape[-1]
     if width == 1 or width >= size:
-        return value[..., [min(index, width - 1) for index in range(size)]]
-    return _combined(value, numpy.array([float(index == 3) for index in range(width, size)]))
+        return numpy.broadcast_to(value[..., :size], (*value.shape[:-1], size))
+    return _combined(value, (numpy.arange(width, size) == 3).astype(value.dtype))
 
 
 def _combined(*lanes: Samples) -> Samples:
@@ -140,13 +140,13 @@ def _combined(*lanes: Samples) -> Samples:
 
 
 def _dot(first: Samples, second: Samples, /) -> Samples:
-    return numpy.asarray(numpy.sum(first * second, axis=-1, keepdims=True))
+    return numpy.asarray(numpy.vecdot(first, second))[..., None]
 
 
 def _rotated(value: Samples, degrees: Samples, axis: Samples, /) -> Samples:
     """Turns vectors clockwise about an axis."""
     turn, width = numpy.radians(-degrees), value.shape[-1]
-    vector, unit = _resized(value, 3) if width > 2 else _combined(value[..., [0]], value[..., [1]], numpy.zeros(1)), unit_vectors(axis)
+    vector, unit = _resized(value, 3), unit_vectors(axis)
     cosine = numpy.cos(turn)
     rotated: Samples = vector * cosine + numpy.cross(unit, vector) * numpy.sin(turn) + unit * _dot(unit, vector) * (1.0 - cosine)
     return rotated[..., :width]
@@ -156,8 +156,8 @@ def _height_normal(height: Samples, scale: Samples, coordinates: Samples, /) -> 
     """Encodes the slope of a height over its own coordinates, by a sixteenth of its scale as MaterialX does."""
     if height.ndim == 1:
         return numpy.array((0.5, 0.5, 1.0))
-    if height.ndim == 2:
-        return numpy.full((len(height), 3), numpy.nan)
+    if height.ndim == 2 or min(height.shape[:2]) < 2:
+        return numpy.full((*height.shape[:-1], 3), numpy.nan)
     raised = _combined(coordinates, height * scale / 16.0)
     down, across = numpy.gradient(raised, axis=(0, 1))
     normal = numpy.cross(across, down)
@@ -171,13 +171,13 @@ def _mapped_normal(encoded: Samples, scale: Samples, normal: Samples, tangent: S
 
 
 _FRAME: Final[Mapping[str, Samples]] = MappingProxyType({
-    name: numpy.array(axis) for names, axis in ((("tangent", "Tworld"), (1.0, 0.0, 0.0)), (("bitangent", "Bworld"), (0.0, 1.0, 0.0)), (("normal", "Nworld"), (0.0, 0.0, 1.0))) for name in names
+    name: axis for names, axis in zip((("tangent", "Tworld"), ("bitangent", "Bworld"), ("normal", "Nworld")), numpy.eye(3), strict=True) for name in names
 })
 _CALCULATIONS: Final[Mapping[str, Calculation]] = MappingProxyType({
     **{operation.__name__: operation for operation in (numpy.add, numpy.subtract, numpy.multiply, numpy.divide, numpy.power, numpy.sqrt, numpy.sign, numpy.sin, numpy.cos, numpy.tan, numpy.exp)},
     **{operation.__name__: operation for operation in (numpy.floor, numpy.ceil, numpy.round)},
     **dict.fromkeys(("constant", "dot"), lambda value: value),
-    **dict.fromkeys(("combine2", "combine3", "combine4"), _combined),
+    **dict.fromkeys((f"combine{lanes}" for lanes in range(2, 5)), _combined),
     **{
         name: lambda left, right, held=1.0, other=0.0, compare=compare: numpy.where(compare(left, right), held, other)
         for name, compare in (("ifequal", numpy.equal), ("ifgreater", numpy.greater), ("ifgreatereq", numpy.greater_equal))

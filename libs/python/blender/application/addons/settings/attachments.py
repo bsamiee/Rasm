@@ -17,7 +17,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.registration.declarations import Declarations, declared_by
-from rasm.addons.settings.definitions import hosted, is_stated, property_definitions, PropertyCallbacks, scoped_form, UpdateCallback
+from rasm.addons.settings.definitions import annotated_subclass, hosted, is_stated, property_definitions, PropertyCallbacks, scoped_fields, UpdateCallback
 from rasm.addons.settings.presets import skipped_paths
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -237,7 +237,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     def _preferred(self) -> bool:
         return issubclass(self.owner, bpy.types.AddonPreferences)
 
-    def scoped(self, addon: Addon, stack: ExitStack, notify: UpdateCallback | None = None, /) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
+    def scoped(self, addon: Addon, stack: ExitStack, notify: UpdateCallback | None = None, /) -> type[G]:
         """Derive the form and its nested groups for one registration, their callbacks held until the stack closes. `notify` runs after `update`."""
         callbacks = self._callbacks if is_stated(self._callbacks) else self._callbacks(addon)
         updates = tuple(update for update in (stack.enter_context(self.update(addon)) if self.update is not None else None, notify) if update is not None)
@@ -245,7 +245,9 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         def updated(owner: BpyStruct, context: bpy.types.Context) -> None:
             seq.iter(lambda update: update(owner, context))(updates)
 
-        return scoped_form(addon, self.form, callbacks if is_stated(callbacks) else stack.enter_context(callbacks), updated if updates else None, scope=f"{self.owner.__name__}_{self.key}")
+        scope = f"{self.owner.__name__}_{self.key}"
+        fields = scoped_fields(addon, self.form, callbacks if is_stated(callbacks) else stack.enter_context(callbacks), updated if updates else None, scope=scope)
+        return annotated_subclass(self.form, addon.name(bpy.types.PropertyGroup, f"{scope}_{self.form.__name__}"), fields)
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Declarations]:
@@ -256,11 +258,11 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
             if self._preferred:
                 yield after
             else:
-                groups, form = self.scoped(addon, stack)
+                form = self.scoped(addon, stack)
                 overridable: set[rna_enums.PropertyOverrideFlagItems] = {"LIBRARY_OVERRIDABLE"}
                 pointer = bpy.props.PointerProperty(type=form, override=overridable, description=inspect.getdoc(self.form) or "")
                 attached = Attached(name=addon.identifier(self.key), owner=self.owner, form=form)
-                yield (*groups, attached_property(self.owner, attached.name, pointer), *after, *(self._kept(addon, attached) if self.text else ()))
+                yield (form, attached_property(self.owner, attached.name, pointer), *after, *(self._kept(addon, attached) if self.text else ()))
 
     def _kept(self, addon: Addon, attached: Attached, /) -> Declarations:
         """Saves the settings into a text block with the file, and reads them back when one opens."""

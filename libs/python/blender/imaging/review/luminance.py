@@ -1,10 +1,10 @@
 """Counts the luminance of a texture's pixels in equal steps of its logarithm, on the GPU."""
 
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from functools import cached_property
 from typing import Final
 
-from expression import Error, Ok
+from expression import Error
 import gpu
 import msgspec
 import numpy
@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 
 from rasm.addons.drawing.textures import ensure_gpu
 from rasm.addons.lifecycle.resources import Resource
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -29,6 +29,12 @@ class LuminanceHistogram(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     log_range: tuple[float, float]
     counts: NDArray[numpy.uint32]
     selected: NDArray[numpy.uint32] | None = None
+
+    @property
+    def levels(self) -> NDArray[numpy.float64]:
+        """Log luminance at each bin's center."""
+        (low, high), bins = self.log_range, self.counts.size
+        return low + (numpy.arange(bins, dtype=numpy.float64) + 0.5) * (high - low) / bins
 
 
 class LuminanceReducer:
@@ -87,28 +93,24 @@ void main() {
             return Error(Fault.of(Reason.OUTSIDE, texture, (log_range, bins), member="an ascending range in one step or more"))
         rows, columns = (slice(0, 0), slice(0, 0)) if selection is None else selection.window(height, width)
 
-        def dispatched(_: None) -> Outcome[LuminanceHistogram]:
-            try:
+        def dispatched() -> LuminanceHistogram:
+            with ExitStack() as scope:
                 shader, storage = self._shader, gpu.types.GPUStorageBuf(gpu.types.Buffer("UBYTE", 2 * bins * numpy.dtype(numpy.uint32).itemsize))
                 storage.clear_to_zero()
                 shader.bind()
-                try:
-                    shader.uniform_sampler("source", texture)
-                    shader.storage_block("bins", storage)
-                    shader.uniform_float("lumaWeights", weights)
-                    shader.uniform_float("logLow", low)
-                    shader.uniform_float("logScale", 1.0 / (high - low))
-                    shader.uniform_int("binCount", bins)
-                    shader.uniform_int("selection", (columns.start, rows.start, columns.stop, rows.stop))
-                    gpu.compute.dispatch(shader, *(-(-side // _GROUP_SIDE) for side in (width, height)), 1)
-                finally:
-                    gpu.shader.unbind()
-                counts = numpy.asarray(storage.read(), dtype=numpy.uint8).view(numpy.uint32)
-            except (RuntimeError, ValueError, BufferError) as error:
-                return Error(Fault.of(BlenderReason.REFUSED, "gpu.compute.dispatch", error))
-            return Ok(LuminanceHistogram(log_range=log_range, counts=counts[:bins], selected=None if selection is None else counts[bins:]))
+                scope.callback(gpu.shader.unbind)
+                shader.uniform_sampler("source", texture)
+                shader.storage_block("bins", storage)
+                shader.uniform_float("lumaWeights", weights)
+                shader.uniform_float("logLow", low)
+                shader.uniform_float("logScale", 1.0 / (high - low))
+                shader.uniform_int("binCount", bins)
+                shader.uniform_int("selection", (columns.start, rows.start, columns.stop, rows.stop))
+                gpu.compute.dispatch(shader, *(-(-side // _GROUP_SIDE) for side in (width, height)), 1)
+            counts = numpy.asarray(storage.read(), dtype=numpy.uint8).view(numpy.uint32)
+            return LuminanceHistogram(log_range=log_range, counts=counts[:bins], selected=None if selection is None else counts[bins:])
 
-        return ensure_gpu().bind(dispatched)
+        return ensure_gpu().bind(lambda _: bpy_call(gpu.compute.dispatch, dispatched))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

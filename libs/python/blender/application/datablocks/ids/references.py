@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Final, final, Self
 
 import bpy
-from expression import Option, option
+from expression import Option, option, try_downcast
 import msgspec
 
 from rasm.records.faults import Outcome, present
@@ -92,7 +92,7 @@ def _collection[T: bpy.types.ID](reference: IdReference[T], /) -> str:
 
 def _projected[T: bpy.types.ID](reference: IdReference[T], root: bpy.types.ID, /) -> T | None:
     value = getattr(root, reference.owner[1].identifier) if reference.owner is not None else root
-    return value if isinstance(value, reference.kind) else None
+    return try_downcast(reference.kind, value)
 
 
 def _address(root: bpy.types.ID, /) -> tuple[int, str | None]:

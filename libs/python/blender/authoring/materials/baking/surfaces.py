@@ -28,9 +28,10 @@ from rasm.materials.surfaces.fields import REFERENCE_WHITE, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface, subdivided
 from rasm.materials.texture_maps.sampling import ImagePlane
 from rasm.nodes.trees.editing import emptied
-from rasm.records.faults import accumulated, combined, completed, Fault, keyed, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, keyed, Outcome, Reason
 from rasm.records.hashes import content_hash
-from rasm.records.progress import continued, portion
+from rasm.records.iterables import grouped
+from rasm.records.progress import continued, each, portion
 from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.listing import Channel, Plane
@@ -336,15 +337,10 @@ def _targets(
     wearing: Mapping[int, bpy.types.Material | None], into: bpy.types.Material | str | Mapping[int, bpy.types.Material | str] | None, name: str, /
 ) -> Mapping[bpy.types.Material | str, tuple[int, ...]]:
     """Groups the slots that show some maps by the material each wears then, a new one under its name."""
-
-    def shown(slot: int, held: bpy.types.Material | None, /) -> bpy.types.Material | str:
-        if isinstance(into, bpy.types.Material | str):
-            return into
-        fallback = name if held is None else held
-        return fallback if into is None else into.get(slot, fallback)
-
-    targets = {slot: shown(slot, held) for slot, held in wearing.items()}
-    return {target: tuple(slot for slot, found in targets.items() if found == target) for target in dict.fromkeys(targets.values())}
+    if isinstance(into, bpy.types.Material | str):
+        return {into: tuple(wearing)} if wearing else {}
+    choices = {} if into is None else into
+    return grouped((choices.get(slot, name if held is None else held), slot) for slot, held in wearing.items())
 
 
 def _laid(context: bpy.types.Context, maps: MaterialMaps, receiver: bpy.types.Object | None, uv_map: str, repeat: tuple[float, float] | None, /) -> Outcome[tuple[str, tuple[float, float]]]:
@@ -397,8 +393,8 @@ def plain(value: object, /) -> object:
 def form_slots(domain: SurfaceDomain, surfaces: Mapping[int, Surface], /) -> Outcome[FormedSlots]:
     """Makes the surface of each slot that lies on a tile, once where slots share it."""
     worn = domain.worn
-    held = {surface: frozenset(slot for slot in worn if surfaces.get(slot) is surface) for slot, surface in surfaces.items() if slot in worn}
-    return completed(surface(domain).map(lambda formed, slots=slots: (slots, formed)) for surface, slots in held.items())
+    held = grouped((surface, slot) for slot, surface in surfaces.items() if slot in worn)
+    return completed(surface(domain).map(lambda formed, slots=slots: (frozenset(slots), formed)) for surface, slots in held.items())
 
 
 def _joined(
@@ -409,27 +405,27 @@ def _joined(
     middles = grown.texels(reduction)
     slots, points = domain.slots[middles], domain.positions[middles]
     lying = tuple((mask, raster) for held, raster in parts if (mask := numpy.isin(slots, [slot + 1 for slot in held])).any())
-    formed: Outcome[tuple[tuple[NDArray[numpy.bool_], MaterialMaps], ...]] = Ok(())
-    for index, (mask, raster) in enumerate(lying):
+    if not lying:
+        return Ok({name: numpy.array([[(0.0,) if name == COVERAGE else channel.unformed]], numpy.float32) for name, channel in properties.items()})
+
+    def read(index: int, /) -> Generator[float, None, Outcome[tuple[NDArray[numpy.bool_], MaterialMaps]]]:
+        mask, raster = lying[index]
         planes = yield from portion(raster.read(properties, grown, reduction), start=index / len(lying), share=1.0 / len(lying))
-        formed = combined(formed, planes).map(lambda held, read, mask=mask, listing=raster.listing: (*held, (mask, MaterialMaps(listing, read, slots.shape))))
-        if formed.is_error():
-            break
+        return planes.map(lambda values: (mask, MaterialMaps(raster.listing, values, slots.shape)))
 
-    def cut(held: tuple[tuple[NDArray[numpy.bool_], MaterialMaps], ...], /) -> Mapping[str, Plane]:
-        if not held:
-            return {name: numpy.array([[(0.0,) if name == COVERAGE else channel.unformed]], numpy.float32) for name, channel in properties.items()}
-        whole = held[0][1] if len(held) == 1 else MaterialMaps.composed(held)
-        missed = (whole[COVERAGE][..., 0] <= 0.0) & (points[..., 3] > 0.0)
-        bare = missed | ~numpy.any([mask for mask, _ in held], axis=0)
-        nearest = tuple(distance_transform_edt(bare, return_distances=False, return_indices=True)[:, *inner]) if bare.any() and not bare.all() else inner
+    formed = yield from each(range(len(lying)), read)
+    if isinstance(formed, Error):
+        return formed
+    held = formed.ok
+    whole = held[0][1] if len(held) == 1 else MaterialMaps.composed(held)
+    missed = (whole[COVERAGE][..., 0] <= 0.0) & (points[..., 3] > 0.0)
+    bare = missed | ~numpy.any([mask for mask, _ in held], axis=0)
+    nearest = tuple(distance_transform_edt(bare, return_distances=False, return_indices=True)[:, *inner]) if bare.any() and not bare.all() else inner
 
-        def filled(name: str, plane: Plane, /) -> Plane:
-            return plane if plane.shape[:2] == (1, 1) else plane[inner if name == COVERAGE else nearest]
+    def filled(name: str, plane: Plane, /) -> Plane:
+        return plane if plane.shape[:2] == (1, 1) else plane[inner if name == COVERAGE else nearest]
 
-        return MaterialMaps.of(whole.listing, ((name, filled(name, plane)) for name, plane in whole.values.items())).values
-
-    return formed.map(cut)
+    return Ok(MaterialMaps.of(whole.listing, ((name, filled(name, plane)) for name, plane in whole.values.items())).values)
 
 
 def _held(maps: MaterialMaps, domain: SurfaceDomain, pitch: float, /) -> Outcome[Raster]:

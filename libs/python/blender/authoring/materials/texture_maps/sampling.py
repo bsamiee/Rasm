@@ -8,7 +8,6 @@ from typing import Final
 import bpy
 from expression import Ok, Some
 import msgspec
-import numpy
 import PyOpenColorIO
 
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -20,6 +19,7 @@ from rasm.nodes.settings import images
 from rasm.nodes.settings.images import FileImage
 from rasm.records.hashes import content_hash
 from rasm.textures.materials.listing import Plane
+from rasm.textures.materials.maps import beside
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ class ImagePlane(msgspec.Struct, frozen=True, eq=False):
 
     def pixels(self) -> Plane:
         """Lays the lanes of every plane side by side."""
-        return numpy.concatenate(self.planes, axis=-1, dtype=numpy.float32)
+        return beside(*self.planes)
 
 
 type ImageSource = Path | bpy.types.Image | FileImage | GeneratedImage | ImagePlane

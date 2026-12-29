@@ -1,13 +1,13 @@
 """Render set registration and controls."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack, nullcontext
 from functools import cached_property, partial
 from types import MappingProxyType
 from typing import ClassVar, TYPE_CHECKING
 
 import bpy
-from expression import fst, Ok
+from expression import fst
 from expression.collections import seq
 import msgspec
 
@@ -31,9 +31,8 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
-from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.faults import accumulated, combined, keyed, Outcome
 from rasm.records.fields import Identifier
 from rasm.render.sets.commands import (
     Converting,
@@ -90,12 +89,10 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         return self.controls.get(addon).map(lambda held: held.map(fst)).default_with(partial(self._resolve, addon))
 
     def _resolve(self, addon: Addon) -> Outcome[Members]:
-        selections = accumulated(
-            accumulated(Descriptor.resolve(category.root, setting, bpy.types.Property) for setting in category.settings).map(lambda found: (category, found)) for category in self.categories
-        )
+        selections = keyed((category, accumulated(Descriptor.resolve(category.root, setting, bpy.types.Property) for setting in category.settings)) for category in self.categories)
         return combined(self.shared.bound(addon), self.scenes.bound(addon), self.layers.bound(addon), selections).map(
             lambda sets, scenes, layers, selected: Members(
-                addon=addon, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(dict(selected)), recovery=RevertibleEdit.of(addon.manifest.id, "render_set_sync")
+                addon=addon, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(selected), recovery=RevertibleEdit.of(addon.manifest.id, "render_set_sync")
             )
         )
 
@@ -126,13 +123,12 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         """One sync command per category, keyed by its category and confirmed with its change counts."""
 
         def message(category: Category, call: Call) -> Outcome[str]:
-            def transfers(members: Members) -> Outcome[tuple[Mapping[str, Value], ...]]:
-                return combined(members.captured(category, call.context), MemberScope(members, category.root).owners(call.context)).bind(partial(members.transfers, category))
-
-            def counted(rows: tuple[Mapping[str, Value], ...]) -> str:
-                return f"Writes {sum(map(len, rows))} {category.title} settings across {sum(map(bool, rows))} render sets"
-
-            return self.bound(call.addon).bind(transfers).map(counted)
+            return (
+                self
+                .bound(call.addon)
+                .bind(lambda members: members.changes(category, call.context))
+                .map(lambda change: f"Writes {change[2]} {category.title} settings across {len(change[1])} render sets")
+            )
 
         return tuple(
             Operator.of(icon="FILE_REFRESH", key=f"render_set_sync_{category.key}", invoke=Popup.dialog(message=partial(message, category), fields=()))(
@@ -159,9 +155,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                 active=DataPath(bpy.types.Window, "scene"),
                 cells=properties(self.scenes, text=""),
                 side=tuple(Button(command, text="") for command in (self.add, self.remove, self.lock)),
-                where=lambda _addon, context, _ui, scenes: (
-                    members.form(context).bind(lambda form: members.copies(context) if form is Form.COPIES else Ok(())).map(lambda copies: map(frozenset(copies).__contains__, scenes))
-                ),
+                where=lambda _addon, context, _ui, scenes: members.members(context).map(lambda owners: map(frozenset(owners).__contains__, scenes)),
             ),
             UIList(
                 key="render_set_layers",

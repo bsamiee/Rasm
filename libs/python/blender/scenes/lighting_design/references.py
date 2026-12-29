@@ -1,11 +1,9 @@
 """Light of a scene as a picture without a subject: setups, the ranges a seed draws them from, and those with the light of a photograph."""
 
 from bisect import bisect
-from collections.abc import Mapping
-from functools import partial
+from functools import partial, reduce
 from itertools import accumulate
 import math
-from types import MappingProxyType
 from typing import Annotated, Final, Self
 
 from expression.extra.result import catch
@@ -18,6 +16,7 @@ from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, Rgb
 from rasm.rasters.files.buffers import fitted
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Finite, NonNegative, Unit
+from rasm.records.structs import ArrayRecord
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -70,6 +69,11 @@ class Blinds(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
     slats: NonNegative
     shade: Unit
 
+    def transmission(self, height: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
+        """Fraction of light passing the slats at signed heights in the picture."""
+        phase = numpy.remainder(self.slats * height, 2.0)
+        return numpy.where((self.slats == 0.0) | ((phase > 0.0) & (phase < 1.0)), 1.0, self.shade)
+
 
 class Dapples(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
     """Spots of light through leaves or off water, each spread what the last spot has over the first."""
@@ -80,6 +84,10 @@ class Dapples(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
     sharpness_spread: NonNegative
     intensity: NonNegative
     intensity_spread: NonNegative
+
+    def scaled(self, factor: float, /) -> Self:
+        """Scales the entire intensity range by the same exposure factor."""
+        return msgspec.structs.replace(self, intensity=factor * self.intensity, intensity_spread=factor * self.intensity_spread)
 
     def highlights(self, gel: Gel, /) -> tuple[Highlight, ...]:
         """Returns its spots as lamps behind a gel."""
@@ -100,6 +108,19 @@ class ReferenceLighting(msgspec.Struct, frozen=True, kw_only=True, forbid_unknow
     dapples: Dapples | None = None
     highlights: tuple[Highlight, ...] = ()
 
+    @staticmethod
+    def fitted(plane: NDArray[numpy.float32], /, *, lamps: Annotated[int, msgspec.Meta(ge=0, le=16)] = 3) -> "Outcome[ReferenceLighting]":
+        """Returns the even light of a picture and up to `lamps` that each change it by more than a trace: suns from the brightest, then the lamp that changes it most. An `ABSENT` fault is a picture that covers nothing.
+
+        The picture is linear Rec.709 light of shape `(height, width, 3)`, or 4 with the coverage last and the light multiplied by it, as Blender and EXR hold it.
+        """
+        wide = plane.shape[1] >= plane.shape[0]
+        return (
+            fitted(numpy.ascontiguousarray(plane, dtype=numpy.float32), (96, 32) if wide else (32, 96), filtername="box")
+            .filter_with(lambda swatch: swatch.shape[2] < 4 or bool((swatch[..., 3] > 0.0).any()), lambda _: Fault.of(Reason.ABSENT, "photograph", member="covered pixels"))
+            .map(lambda swatch: _setup(swatch.astype(numpy.float64), lamps))
+        )
+
     def plane(self, size: int, *, height: int | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Samples unclipped RGB at pixel centers, rows from the top, with a square extent by default."""
         rows = size if height is None else height
@@ -113,18 +134,14 @@ class ReferenceLighting(msgspec.Struct, frozen=True, kw_only=True, forbid_unknow
         def glow(x: float, y: float, sharpness: float) -> NDArray[numpy.float64]:
             return numpy.asarray(numpy.exp(-numpy.square((xs - x) * math.sqrt(sharpness))) * numpy.exp(-numpy.square((ys - y) * math.sqrt(sharpness))))
 
-        def shaded(light: NDArray[numpy.float64], blinds: Blinds) -> NDArray[numpy.float64]:
-            period = numpy.remainder(blinds.slats * ys, 2.0)
-            return numpy.asarray(light * (blinds.shade + (1.0 - blinds.shade) * ((period > 0.0) & (period < 1.0)))[..., None])
-
         @catch(exception=FloatingPointError)
         @numpy.errstate(over="raise", divide="raise", invalid="raise")
         def formed() -> NDArray[numpy.float32]:
             reach, rim = numpy.hypot(xs, ys), self.rim
             lamps = (*self.highlights, *(() if self.dapples is None else self.dapples.highlights(self.tint)))
-            even = self.level + numpy.maximum((self.gradient[0] * (xs + 1.0) + self.gradient[1] * (ys + 1.0)) / 2.0, 0.0)
+            even = self.level + numpy.maximum(self.gradient[0] * u + self.gradient[1] * v, 0.0)
             lit = sum((glow(*lamp.center, lamp.sharpness)[..., None] * lamp.intensity * lamp.gel.color for lamp in lamps), start=even[..., None] * self.tint.color)
-            light = shaded(lit, self.blinds) if self.blinds is not None and self.blinds.slats else lit
+            light = lit if self.blinds is None else lit * self.blinds.transmission(ys)[..., None]
             edge = 0.0 if rim is None else (rim.amount * numpy.where(reach > rim.radius, numpy.maximum(reach - rim.radius, 0.0) ** rim.falloff, 0.0))[..., None] * rim.gel.color
             return numpy.ascontiguousarray((light + edge) * (1.0 - self.vignette * numpy.minimum(numpy.square(reach), 1.0))[..., None], dtype=numpy.float32)
 
@@ -216,24 +233,11 @@ def drawn_words(seed: int, count: int, /) -> NDArray[numpy.uint32]:
 # --- [PHOTOGRAPHS]
 
 
-class _Fit(msgspec.Struct, frozen=True):
+class _Fit(ArrayRecord, frozen=True, kw_only=True, eq=False):
     glows: tuple[tuple[int, int, int], ...]
     shares: NDArray[numpy.float64]
     left: NDArray[numpy.float64]
     error: float
-
-
-def fitted_lighting(plane: NDArray[numpy.float32], /, *, lamps: Annotated[int, msgspec.Meta(ge=0, le=16)] = 3) -> Outcome[ReferenceLighting]:
-    """Returns the even light of a picture and up to `lamps` that each change it by more than a trace: suns from the brightest, then the lamp that changes it most. An `ABSENT` fault is a picture that covers nothing.
-
-    The picture is linear Rec.709 light of shape `(height, width, 3)`, or 4 with the coverage last and the light multiplied by it, as Blender and EXR hold it.
-    """
-    wide = plane.shape[1] >= plane.shape[0]
-    return (
-        fitted(numpy.ascontiguousarray(plane, dtype=numpy.float32), (96, 32) if wide else (32, 96), filtername="box")
-        .filter_with(lambda swatch: swatch.shape[2] < 4 or bool((swatch[..., 3] > 0.0).any()), lambda _: Fault.of(Reason.ABSENT, "photograph", member="covered pixels"))
-        .map(lambda swatch: _setup(swatch.astype(numpy.float64), lamps))
-    )
 
 
 def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
@@ -244,8 +248,7 @@ def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
     level, cover = light @ _LUMINANCE, float(covered.sum())
     usual = float((level * covered).sum()) / cover
     trace = _TRACE * usual * cover
-    for _ in range(16):
-        usual = float((numpy.minimum(level, _GLARE * usual) * covered).sum()) / cover
+    usual = reduce(lambda mean, _: float((numpy.minimum(level, _GLARE * mean) * covered).sum()) / cover, range(16), usual)
     held = numpy.minimum(1.0, _GLARE * usual / numpy.maximum(level, 2.0**-30))[..., None]
     glare, light = light * (1.0 - held), light * held
     weight = covered / numpy.square(numpy.minimum(level, _GLARE * usual) + max(usual, 2.0**-30))
@@ -277,34 +280,35 @@ def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
         shapes = numpy.stack((numpy.ones((rows, columns)), *(numpy.outer(down[scale, :, row], across[scale, :, column]) for scale, row, column in glows)))
         weighted = shapes * weight
         shared = numpy.einsum("aij,bij->ab", weighted, shapes)
-        shares = numpy.stack([_shared(shared + 1e-9 * shared[0, 0] * numpy.eye(len(shapes)), held) for held in numpy.einsum("aij,ijc->ca", weighted, light)], axis=-1)
+        regularized = shared + 1e-9 * shared[0, 0] * numpy.eye(len(shapes))
+        shares = numpy.stack([_shared(regularized, held) for held in numpy.einsum("aij,ijc->ca", weighted, light)], axis=-1)
         left = light - numpy.einsum("aij,ac->ijc", shapes, shares)
-        return _Fit(glows, shares, left, float((weight[..., None] * numpy.square(left)).sum()))
+        return _Fit(glows=glows, shares=shares, left=left, error=float((weight[..., None] * numpy.square(left)).sum()))
 
     def brightest(fit: _Fit) -> tuple[int, int, int]:
         gain = sum(numpy.square(numpy.maximum(seen(down, fit.left[..., lane] * weight, across), 0.0)) for lane in range(3)) / power
         scale, row, column = numpy.unravel_index(int(numpy.argmax(gain)), power.shape)
         return int(scale), int(row), int(column)
 
-    def settled(fit: _Fit) -> _Fit:
-        for _ in range(4):
-            before = fit.glows
-            for lamp in range(len(before)):
-                first, last = fit.glows[:lamp], fit.glows[lamp + 1 :]
-                fit = solved(*first, brightest(solved(*first, *last)), *last)
-            if fit.glows == before:
-                break
-        return fit
+    def refit(fit: _Fit, lamp: int) -> _Fit:
+        first, last = fit.glows[:lamp], fit.glows[lamp + 1 :]
+        return solved(*first, brightest(solved(*first, *last)), *last)
+
+    def settled(fit: _Fit, passes: int = 4) -> _Fit:
+        found = reduce(refit, range(len(fit.glows)), fit)
+        return found if passes == 1 or found.glows == fit.glows else settled(found, passes - 1)
 
     outshining = numpy.nonzero((glare @ _LUMINANCE) * covered)
     found_suns = suns(numpy.stack((xs[outshining[1]], ys[outshining[0]]), axis=1), (glare * covered[..., None])[outshining], lamps)
-    fit = solved()
-    least = _TRACE * fit.error
-    for _ in range(lamps - len(found_suns)):
-        found = settled(solved(*fit.glows, brightest(fit))) if fit.error > 0.0 else fit
-        if fit.error - found.error <= least:
-            break
-        fit = found
+    start = solved()
+
+    def improved(fit: _Fit) -> _Fit:
+        if not fit.error or len(fit.glows) + len(found_suns) >= lamps:
+            return fit
+        found = settled(solved(*fit.glows, brightest(fit)))
+        return improved(found) if fit.error - found.error > _TRACE * start.error else fit
+
+    fit = improved(start)
     (tint, even), *lit = map(Gel.of, fit.shares)
     glows = (
         Highlight(center=(float(xs[column]), float(ys[row])), sharpness=float(_SHARPNESS[scale]), intensity=intensity, gel=gel)
@@ -328,9 +332,9 @@ def _shared(shared: NDArray[numpy.float64], held: NDArray[numpy.float64], /) -> 
 
 _RIM: Final = next(iter(named_looks("shading_light_rim", lambda look: msgspec.convert(look, Rim)).values()))
 
-GELS: Final[Mapping[str, Gel]] = MappingProxyType(named_looks("shading_light_gel", lambda look: msgspec.convert(look, Gel)))
-DISTRIBUTIONS: Final[Mapping[str, ReferenceDistribution]] = MappingProxyType(named_looks("shading_light_rig_distribution", lambda look: msgspec.convert(look, ReferenceDistribution)))
+GELS: Final = named_looks("shading_light_gel", lambda look: msgspec.convert(look, Gel))
+DISTRIBUTIONS: Final = named_looks("shading_light_rig_distribution", lambda look: msgspec.convert(look, ReferenceDistribution))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DISTRIBUTIONS", "GELS", "Blinds", "Dapples", "Gel", "Highlight", "HighlightArea", "HighlightSet", "ReferenceDistribution", "ReferenceLighting", "Rim", "fitted_lighting"]
+__all__ = ["DISTRIBUTIONS", "GELS", "Blinds", "Dapples", "Gel", "Highlight", "HighlightArea", "HighlightSet", "ReferenceDistribution", "ReferenceLighting", "Rim"]

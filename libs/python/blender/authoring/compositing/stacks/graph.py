@@ -16,7 +16,7 @@ from rasm.compositing.effects.graphs import effect_group, FRAME_INPUTS, FRAME_SO
 from rasm.compositing.operations.blending import Blend, mixed_back
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.compositing.operations.masks import luminance_group
-from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, effects_key, IMAGE_OUTPUT, LayerStack, NestedStack, NodeSource, OWNERSHIP, RenderPass, settings, StackLayer, TITLE
+from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, IMAGE_OUTPUT, LayerStack, NestedStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, TITLE
 from rasm.compositing.stacks.recombination import Recombined, TermFilter
 from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.values import Expr, math, set_alpha
@@ -92,8 +92,8 @@ def layer_panel(layer: StackLayer, groups: tuple[Grouped, ...], /) -> InterfaceP
         interface = Interface(inputs=tuple(socket for socket in group.interface.inputs if socket.key not in SHARED), panels=group.interface.panels)
         return InterfacePanel.of(entry.key, interface, name=effect.title, toggle=True)
 
-    effects = InterfacePanel(key=effects_key(layer), name="Effects", toggle=True, panels=tuple(itertools.starmap(effect_panel, groups)))
-    shown = (InterfacePanel.of(key, record, name=bpy.path.display_name(key.removeprefix(f"{layer.key}_"))) for key, record in settings(layer).items())
+    effects = InterfacePanel(key=layer.effects_key, name="Effects", toggle=True, panels=tuple(itertools.starmap(effect_panel, groups)))
+    shown = (InterfacePanel.of(key, record, name=bpy.path.display_name(key.removeprefix(f"{layer.key}_"))) for key, record in layer.settings.items())
     return InterfacePanel(key=layer.key, name=layer.name, toggle=True, panels=(*((effects,) if groups else ()), *shown))
 
 
@@ -136,7 +136,7 @@ def _composed(
             }
             return switch(reads[entry.key], color, group.node(inputs, COLOR_RESULT.key).keyed(entry.key))
 
-        return switch(reads[effects_key(layer)], source, reduce(step, held, source)) if held else source
+        return switch(reads[layer.effects_key], source, reduce(step, held, source)) if held else source
 
     def unit(layer: StackLayer, held: tuple[Grouped, ...], below: Expr, base: Expr) -> Outcome[LayerUnit]:
         placement = replace_controls(layer.placement, reads, layer.key, StackLayer.placement)

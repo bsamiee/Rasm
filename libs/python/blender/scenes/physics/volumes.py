@@ -34,7 +34,7 @@ from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.physics.settings import FluidDomain, FluidFuel, FluidRole, PART, SmokeLook
 from rasm.physics.shading import smoke_volume
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.files import atomic_write, read_bytes, read_with, RecordFile, remove_file, remove_folder
+from rasm.records.files import atomic_write, read_with, RecordFile, remove_file, remove_folder
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
 from rasm.records.locks import hold_lock, with_lock
@@ -167,7 +167,7 @@ def _shown(addon: Addon, /) -> dict[Path, int]:
 
 def _noted(owner: str, shown: set[Path], left: set[Path], /) -> Outcome[None]:
     note, data = _file(owner) + _SHOWN, fsencode(abspath(owner))
-    kept = accumulated(atomic_write(path / note, data) for path in shown if path.is_dir() and read_bytes(path / note).default_value(b"") != data)
+    kept = accumulated(atomic_write(path / note, data) for path in shown if path.is_dir() and read_with(Path.read_bytes, path / note).default_value(b"") != data)
     return kept.bind(lambda _: accumulated(remove_file(path / note) for path in left)).map(lambda _: None)
 
 
@@ -186,7 +186,7 @@ def _released(folders: set[Path], /) -> Outcome[None]:
         notes = read_with(lambda folder: tuple(note for note in folder.iterdir() if note.suffix == _SHOWN), path)
 
         def removed(found: tuple[Path, ...]) -> Outcome[object]:
-            gone = tuple(note for note in found if read_bytes(note).to_option().filter(stale).is_some())
+            gone = tuple(note for note in found if read_with(Path.read_bytes, note).to_option().filter(stale).is_some())
             return remove_folder(path) if gone == found else accumulated(map(remove_file, gone))
 
         return notes.bind(removed)

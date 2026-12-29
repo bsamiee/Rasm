@@ -1,6 +1,6 @@
 """Cases divided among Blenders and reported in one session, a new Blender taking over those that one left as it crashed."""
 
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -19,8 +19,8 @@ import msgspec
 import pytest
 
 from rasm.blender_host.plugin import FAULTS, takes
-from rasm.blender_host.runner import case_folders, collect, ended_within, Host, open_display
-from rasm.blender_host.worker import CASES, Finished, JOURNAL, LOG, Started
+from rasm.blender_host.runner import collect, ended_within, Host, LOG, open_display, RunMode, VERDICT
+from rasm.blender_host.worker import CASES, Finished, JOURNAL, Started
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -32,7 +32,7 @@ _PYTEST_FRAME = re.compile(r'^ +File ".*[/\\](?:_pytest|pluggy)[/\\].*\n?', re.M
 class _Share(msgspec.Struct, frozen=True, kw_only=True):
     """Cases one Blender runs, or the one case whose crash it repeats to save the scene behind it."""
 
-    windowed: bool
+    mode: RunMode
     cases: tuple[str, ...]
     crash: str | None = None
 
@@ -62,7 +62,9 @@ class _Worker:
 
     def printed(self, start: int = 0, /) -> str:
         """Return what the Blender wrote to its log from a byte on."""
-        return _PYTEST_FRAME.sub("", (self.folder / LOG).read_bytes()[start:].decode("utf-8", errors="replace")).strip()
+        with (self.folder / LOG).open("rb") as stream:
+            stream.seek(start)
+            return _PYTEST_FRAME.sub("", stream.read().decode("utf-8", errors="replace")).strip()
 
 
 @dataclass(slots=True, kw_only=True)
@@ -117,19 +119,19 @@ class _Run:
         (profile / CASES).write_bytes(msgspec.json.encode(share.cases))
         (profile / JOURNAL).touch()
         seed = getattr(config.option, "randomly_seed", None)
-        package = __name__.rpartition(".")[0]
         arguments = (
-            *(("-p", f"{package}.windows") if share.windowed else ()),
-            *("-p", f"{package}.worker", f"--blender-worker={profile}", "--capture=no"),
+            "-p",
+            f"{__package__}.worker",
+            f"--blender-worker={profile}",
+            "--capture=no",
             *(() if share.crash is None else (f"--blender-scene={folder / 'crashed.blend'}",)),
-            *case_folders(profile, folder),
             *self.host.arguments,
             *(() if seed is None else (f"--randomly-seed={seed}",)),
         )
         try:
-            if share.windowed and self.display is None:
+            if share.mode.windowed and self.display is None:
                 self.display = open_display(self.scope)
-            process = self.host.start(scope, profile, folder, arguments, log=folder / LOG, windowed=share.windowed, leads=False, display=self.display or {} if share.windowed else {})
+            process = self.host.start(scope, profile, folder, arguments, mode=share.mode, display=self.display or {})
         except OSError as refusal:
             self._fail(share.cases, str(refusal), "setup")
         else:
@@ -155,19 +157,19 @@ class _Run:
                 self._fail((first,), f"{cause} before a case could start\n\n{stack or worker.printed()}", "setup")
                 self._fail(others, f"{cause} before a case could start, as {first} shows", "setup")
                 return
-            case _, (_, *_) if (worker.folder / "session-exit.json").exists():
+            case _, (_, *_) if (worker.folder / VERDICT).exists():
                 raise self.session.Interrupted(f"pytest ended with {len(left)} cases left in {worker.folder}")
             case Started(nodeid, log), _:
                 text = "\n\n".join(filter(None, (f"{cause} in this case", stack, worker.printed(log))))
                 if crashed:
-                    self.pending.append(_Share(windowed=share.windowed, cases=(nodeid,), crash=text))
+                    self.pending.append(_Share(mode=share.mode, cases=(nodeid,), crash=text))
                 else:
                     self._fail((nodeid,), text, "call")
             case _:
                 if crashed or left:
                     self._fault("\n\n".join(filter(None, (f"{cause} after its last case, with {worker.folder}", stack))))
         if left:
-            self.pending.appendleft(_Share(windowed=share.windowed, cases=left))
+            self.pending.appendleft(_Share(mode=share.mode, cases=left))
 
     # --- [REPORTS]
 
@@ -188,8 +190,9 @@ class _Run:
     def _fail(self, cases: Iterable[str], text: str, phase: Literal["setup", "call"], /) -> None:
         """Log cases that wrote no report of their own as failed."""
         for nodeid in cases:
-            location = self.items[nodeid].location
-            names: dict[str, Literal[1]] = dict.fromkeys(self.items[nodeid].keywords, 1)
+            item = self.items[nodeid]
+            location = item.location
+            names: dict[str, Literal[1]] = dict.fromkeys(item.keywords, 1)
             self._log(nodeid, (pytest.TestReport(nodeid, location, names, "failed", text, phase), pytest.TestReport(nodeid, location, names, "passed", None, "teardown")))
 
     def _log(self, nodeid: str, reports: Sequence[pytest.TestReport], /) -> None:
@@ -211,13 +214,14 @@ class _Run:
 
 def _divided(items: Sequence[pytest.Item], blenders: int, /) -> Iterator[_Share]:
     """Divide whole files among Blenders, the longest first and each to the Blender with the fewest cases, those that take a window apart."""
-    for windowed in (False, True):
-        chosen = tuple(item for item in items if ("window" in takes(item)) is windowed)
-        files = (tuple(item.nodeid for item in chosen if item.path == path) for path in dict.fromkeys(item.path for item in chosen))
-        shares: tuple[list[str], ...] = tuple([] for _ in range(blenders))
-        for cases in sorted(files, key=len, reverse=True):
+    groups = {mode: defaultdict[Path, list[str]](list) for mode in (RunMode.HEADLESS, RunMode.UI)}
+    for item in items:
+        groups[RunMode.UI if "window" in takes(item) else RunMode.HEADLESS][item.path].append(item.nodeid)
+    for mode, files in groups.items():
+        shares: tuple[list[str], ...] = tuple([] for _ in range(min(blenders, len(files))))
+        for cases in sorted(files.values(), key=len, reverse=True):
             min(shares, key=len).extend(cases)
-        yield from (_Share(windowed=windowed, cases=tuple(share)) for share in shares if share)
+        yield from (_Share(mode=mode, cases=tuple(share)) for share in shares)
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

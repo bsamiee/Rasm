@@ -111,34 +111,30 @@ def formatter(*added: Processor, service: str, version: str, export: Callable[[l
     resource = {SERVICE_NAME: service, SERVICE_VERSION: version, "host.name": socket.gethostname()}
     return ProcessorFormatter(
         foreign_pre_chain=(ExtraAdder(), _CALLSITE),
-        processors=(_recorded, _redacted, *added, ExceptionRenderer(_failure), EventRenamer("body"), partial(_nested, resource, export), JSONRenderer(ensure_ascii=False, separators=(",", ":"))),
+        processors=(_recorded, *added, ExceptionRenderer(_failure), EventRenamer("body"), partial(_nested, resource, export), JSONRenderer(ensure_ascii=False, separators=(",", ":"))),
     )
 
 
 def _recorded(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
-    """Adds the UTC time the entry's stdlib record was created, to the millisecond, and names its code location by semantic convention, leaving out each part the record lacks."""
+    """Records the entry's UTC time, code location, and redacted fields together before any added processor sees them."""
     record = event_dict["_record"]
     timestamp = datetime.fromtimestamp(record.created, UTC).replace(microsecond=int(record.msecs) * 1000).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    return {**{_LOCATION.get(key, key): value for key, value in event_dict.items() if key not in _LOCATION or value}, "timestamp": timestamp}
+    return {**{_LOCATION.get(key, key): _masked(key, value) for key, value in event_dict.items() if key not in _LOCATION or value}, "timestamp": timestamp}
 
 
-def _redacted(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
-    """Replaces the value of each field named like a credential, at the top of the entry or inside any mapping, list, or tuple its fields hold, each key as text."""
-
-    def masked(name: object, value: object, /) -> object:
-        match value:
-            case _ if _SENSITIVE.search(str(name)):
-                return "[redacted]"
-            case Mapping():
-                return {str(key): masked(key, held) for key, held in value.items()}
-            case list():
-                return [masked(name, held) for held in value]
-            case tuple():
-                return tuple(masked(name, held) for held in value)
-            case _:
-                return value
-
-    return {key: masked(key, value) for key, value in event_dict.items()}
+def _masked(name: str, value: object, /) -> object:
+    """Redacts a sensitive key at any depth and spells each mapping key as text."""
+    match value:
+        case _ if _SENSITIVE.search(name):
+            return "[redacted]"
+        case Mapping():
+            return {(text := str(key)): _masked(text, held) for key, held in value.items()}
+        case list():
+            return [_masked(name, held) for held in value]
+        case tuple():
+            return tuple(_masked(name, held) for held in value)
+        case _:
+            return value
 
 
 def _failure(exc_info: ExcInfo) -> dict[str, str]:
@@ -162,10 +158,10 @@ def _nested(resource: Mapping[str, str], export: Callable[[logging.LogRecord], L
         if span.is_valid
         else {key: event_dict[key] for key in _CONTEXT_KEYS if key in event_dict}
     )
-    exception = event_dict.get("exception")
-    fields = {"timestamp", "body", OTEL_EVENT_NAME, *correlation}
-    failure, fields = (exception, fields | {"exception"}) if isinstance(exception, Mapping) else ({}, fields)
-    attributes = {**failure, **ProcessorFormatter.remove_processors_meta(logger, method, {key: value for key, value in event_dict.items() if key not in fields})}
+    fields = {"timestamp", "body", OTEL_EVENT_NAME, *_CONTEXT_KEYS}
+    attributes = ProcessorFormatter.remove_processors_meta(logger, method, {key: value for key, value in event_dict.items() if key not in fields})
+    if isinstance(attributes.get("exception"), Mapping):
+        attributes = {**attributes.pop("exception"), **attributes}
     if export is not None and (target := export(record)) is not None:
         target.emit(timestamp=round(record.created * 1_000_000_000), attributes=attributes, **message)
     return {
@@ -208,16 +204,13 @@ def relay_output(lines: Iterable[bytes], handler: logging.Handler, name: str, /)
     Yields:
         Each line written, trailing space removed, a line that is no UTF-8 as the `repr` of its bytes, blank lines left out.
     """
-
-    def relay(line: bytes, /) -> str:
+    for line in filter(None, map(bytes.rstrip, lines)):
         try:
             message = line.decode()
         except UnicodeDecodeError:
             message = repr(line)
         handler.handle(logging.LogRecord(name, logging.INFO, "", 0, message, None, None))
-        return message
-
-    yield from map(relay, filter(None, map(bytes.rstrip, lines)))
+        yield message
 
 
 @contextmanager
@@ -244,15 +237,9 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
     prefixes = tuple(f"{package}." for package in packages)
     recording = True
 
-    def owned(error: Exception, /) -> bool:
-        return any(f"{frame.f_globals.get('__name__')}.".startswith(prefixes) for frame, _ in traceback.walk_tb(error.__traceback__))
-
     def recorded(level: int, value: BaseException | None, /) -> None:
-        match value:
-            case Exception() if recording and (not packages or owned(value)):
-                log.log(level, exc_info=value, **{OTEL_EVENT_NAME: type(value).__name__})
-            case _:
-                pass
+        if recording and isinstance(value, Exception) and (not packages or any(f"{frame.f_globals.get('__name__')}.".startswith(prefixes) for frame, _ in traceback.walk_tb(value.__traceback__))):
+            log.log(level, exc_info=value, **{OTEL_EVENT_NAME: type(value).__name__})
 
     def chained[**P](hook: Callable[P, object], level: int, failed: Callable[P, BaseException | None], /) -> Callable[P, None]:
         def raised(*args: P.args, **kwargs: P.kwargs) -> None:

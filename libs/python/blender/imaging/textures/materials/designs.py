@@ -9,7 +9,7 @@ from os.path import relpath
 from pathlib import Path
 import re
 from types import MappingProxyType
-from typing import Self
+from typing import Literal, Self
 
 from expression import Ok
 from expression.extra.result import catch
@@ -22,8 +22,8 @@ from rasm.bindings.listing import Choice
 from rasm.bindings.metal import Texture
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
-from rasm.records.files import atomic_write
+from rasm.records.faults import accumulated, combined, completed, Outcome
+from rasm.records.files import atomic_write, read_with
 from rasm.records.hashes import content_hash, ContentHash, file_hash
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Control, ControlValue, joined, Part, path_steps, Plane, Role, Slot, Stage, stated
@@ -101,15 +101,9 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return {joined(path, slot.path): slot for path, (part, _) in self._lists.items() for slot in part.slots}
 
     @cached_property
-    def _records(self) -> Mapping[str, tuple[Part, object]]:
-        """Every record the document states something of, with what it states."""
-        held = ((path, part, stated(self.document, path)) for path, part in self.parts.items())
-        return {path: (part, document) for path, part, document in held if isinstance(document, Mapping)}
-
-    @cached_property
     def entries(self) -> Mapping[str, Entry]:
-        """What the design states of the stage, at an empty path, and of each record inside it, by path."""
-        return {path: msgspec.convert(held, Entry) for path, (_, held) in self._records.items()}
+        """Named records and presets, indexed by their paths inside the stage."""
+        return {path: msgspec.convert(held, Entry) for path in self.parts if isinstance(held := stated(self.document, path), Mapping)}
 
     @property
     def name(self) -> str | None:
@@ -154,9 +148,12 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                     number = control.number(msgspec.convert(held, float))
                     return (number,) * control.lanes if control.lanes > 1 else number
 
-        following = {path for path, varying in self.varying.items() if varying.follows}
-        held = {path: (control, value.get("value") if isinstance(value, Mapping) else value) for path, (control, value) in self._stated.items() if path not in following}
-        return {path: fixed(control, value) for path, (control, value) in held.items() if value is not None}
+        return {
+            path: fixed(control, value)
+            for path, (control, raw) in self._stated.items()
+            if path not in self.varying or not self.varying[path].follows
+            if (value := raw.get("value") if isinstance(raw, Mapping) else raw) is not None
+        }
 
     @cached_property
     def varying(self) -> Mapping[str, Varying]:
@@ -181,8 +178,9 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def standard(self) -> Mapping[str, ControlValue]:
         """Every control as the presets give it, those the records inside the stage stand on included, as they start where none says anything and left out where one gives it a field. A lane that varies alone stands beside its whole."""
 
-        def given(held: tuple[Mapping[str, ControlValue | None], Mapping[str, str]], row: tuple[str, tuple[Part, object]], /) -> tuple[Mapping[str, ControlValue | None], Mapping[str, str]]:
-            (values, bases), (path, (part, _)), base = held, row, self.entries[row[0]].base or ""
+        def given(held: tuple[Mapping[str, ControlValue | None], Mapping[str, str]], row: tuple[str, Entry], /) -> tuple[Mapping[str, ControlValue | None], Mapping[str, str]]:
+            (values, bases), (path, entry) = held, row
+            part, base = self.parts[path], entry.base or ""
             preset = part.bases.get(base)
             if path and (preset is None or bases.get(path) == base):
                 return held
@@ -190,7 +188,7 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             return {**values, **{joined(path, name): value for name, value in part.standard(preset).items()}}, {**bases, **placed}
 
         start: tuple[Mapping[str, ControlValue | None], Mapping[str, str]] = {}, {}
-        found, _ = reduce(given, self._records.items(), start)
+        found, _ = reduce(given, self.entries.items(), start)
         usual = ((path, found.get(path, control.unstated)) for path, control in self.controls.items())
         whole = {path: value for path, value in usual if value is not None}
         lanes = ((path, whole.get(path.rpartition("[")[0]), path_steps(path)[-1]) for path in self._stated if path not in whole)
@@ -201,7 +199,7 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Paths of the controls that differ from what the presets give, a field that a preset brought left out."""
         authored = self.document.get("stated")
         brought = {path for path in self.varying if isinstance(authored, list) and path not in authored and path.rpartition("[")[0] not in authored}
-        fixed = {path for path, value in self.values.items() if path not in self.standard or value != self.standard[path]}
+        fixed = {path for path, value in self.values.items() if value != self.standard.get(path)}
         return frozenset({*self.varying, *fixed} - brought)
 
 
@@ -218,22 +216,15 @@ class Picture(msgspec.Struct, frozen=True):
     layer: str = ""
 
 
-class Moved(msgspec.Struct, frozen=True, tag="move"):
-    """A stage, field or entry taken from another place of the design, as the value of an edit."""
+class Reference(msgspec.Struct, frozen=True):
+    """A design edit referring to a place to move or copy, or to a named variant.
 
-    place: str
+    A move inserts the stage before the destination. A variant replaces the design at the empty
+    path or lets a field interpolate from the original at zero to that variant at one.
+    """
 
-
-class Copied(msgspec.Struct, frozen=True, tag="copy"):
-    """What stands at another place of the design, as the value of an edit."""
-
-    place: str
-
-
-class Variant(msgspec.Struct, frozen=True, tag="variant"):
-    """A named state of the design, as the value of an edit. An empty place takes it whole, and a field runs from the design at 0 to it at 1."""
-
-    name: str
+    kind: Literal["move", "copy", "variant"]
+    target: str
 
 
 class PresetValues(StrEnum):
@@ -278,8 +269,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """
         match source:
             case Path():
-                read = catch(Path.read_bytes, exception=OSError)(source).map_error(lambda error: Fault.of(Reason.UNREADABLE, source, error))
-                return read.bind(lambda text: cls._read(library, text, source.parent))
+                return read_with(Path.read_bytes, source).bind(lambda text: cls._read(library, text, source.parent))
             case str():
                 return cls._read(library, source.encode(), folder)
             case Mapping():
@@ -321,8 +311,8 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         or field opens a place too, and `formed[]` adds to a list. A number ends what a control followed. A mapping
         changes the members it states, one with a `stage` replaces what stands there, a plane stands for an
         image, and `None` removes an entry or restores its preset value. Another `Design`, or a part `lifted` from
-        one, is laid with its fields, and `Moved`, `Copied`, `Variant` and `PresetValues` say what else happens at
-        a place. `Moved` lays a stage before the one at a place, so `{"formed[]": Moved("weathered[0]")}` has the
+        one, is laid with its fields, and `Reference` and `PresetValues` state other edits.
+        A design edited with `{"formed[]": Reference("move", "weathered[0]")}` has the
         relief measured after a stage that was wear. Text of several lines is that of a file, so the text of a
         weaving file gives a weave its draft and stripes and leaves its yarns.
 
@@ -337,8 +327,8 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                     return "restore", None
                 case PresetValues():
                     return value.value, None
-                case Moved(place=name) | Copied(place=name) | Variant(name=name):
-                    return str(value.__struct_config__.tag), name.encode()
+                case Reference(kind, target):
+                    return kind, target.encode()
                 case Design():
                     planes.update(value.planes)
                     return "design", ctypes.c_void_p.from_buffer_copy(value.handle).value
@@ -387,8 +377,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return Ok(None)
             if plane is not None:
                 return self.library.picture(image.path, lambda: Ok(plane))
-            written = catch(Path.stat, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
-            return written.bind(
+            return read_with(Path.stat, path).bind(
                 lambda file: self.library.picture(
                     (path.resolve(), file.st_mtime_ns, file.st_size, image.color, image.page, image.layer), lambda: read_plane(path, color=image.color, page=image.page, layer=image.layer)
                 )
@@ -423,15 +412,11 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         def rebased(files: tuple[tuple[str, str], ...], /) -> Outcome[Self]:
             relocated = dict(files)
 
-            @catch(exception=ValueError)
-            def between(target: Path, /) -> str:
-                """Finds the way from the new folder, none where they lie on two Windows drives."""
-                return relpath(target, path.parent)
-
             def beside(image: Picture, /) -> str:
                 """States an image by its path from the new folder as every machine reads it, whole where no way leads there."""
                 target = self.folder / image.path
-                return relocated.get(image.path) or Path(between(target).default_with(lambda _: str(target.resolve()))).as_posix()
+                relative = catch(lambda: Path(relpath(target, path.parent)), exception=ValueError)
+                return relocated.get(image.path) or relative().default_with(lambda _: target.resolve()).as_posix()
 
             paths = {image.place: {"path": beside(image)} for image in self.images if image.path}
             moved = self.edited(paths) if paths else Ok(self)
@@ -503,4 +488,4 @@ def _encoded(value: object, /) -> tuple[bytes, Mapping[str, Plane]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Copied", "Design", "Entry", "Moved", "PresetValues", "Step", "Variant", "Varying"]
+__all__ = ["Design", "Entry", "PresetValues", "Reference", "Step", "Varying"]

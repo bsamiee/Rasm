@@ -21,7 +21,7 @@ from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.classes import Interface, native_class
-from rasm.addons.registration.declarations import Declaration, Declarations, Gathering
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.settings.attachments import Attached, Attachment, PropertyOwner
 from rasm.datablocks.rna.structs import BpyStruct
@@ -55,7 +55,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
         return self.preferences
 
     @contextmanager
-    def gathered(self, addon: Addon, declared: tuple[Declaration | Gathering, ...], /) -> Generator[Declarations]:
+    def gathered(self, addon: Addon, declared: Declarations, /) -> Generator[Declarations]:
         """Builds the page over everything else the extension registers."""
         logs = None if addon.log.preferences is None else Attachment(key="logs", form=addon.log.preferences, owner=bpy.types.AddonPreferences)
         stated = dict.fromkeys(row for row in (*self.preferences, *declared) if isinstance(row, Attachment) and issubclass(row.owner, bpy.types.AddonPreferences))
@@ -83,44 +83,44 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 
         with ExitStack() as stack:
             forms = {name: row.scoped(addon, stack, changed) for name, row in preferred.items()}
-            pointers = {name: bpy.props.PointerProperty(type=form, name=label(preferred[name].key)) for name, (_, form) in forms.items()}
+            pointers = {name: bpy.props.PointerProperty(type=form, name=label(preferred[name].key)) for name, form in forms.items()}
             kind = native_class(bpy.types.AddonPreferences, addon.package, __annotations__=pointers | flags, draw=draw)
             panels = (
                 *(
-                    Panel(key=f"preferences_{row.key}", title=label(row.key), data=DataPath(kind, name), items=(*properties(forms[name][1]), *row.items), default_closed=row is logs)
+                    Panel(key=f"preferences_{row.key}", title=label(row.key), data=DataPath(kind, name), items=(*properties(forms[name]), *row.items), default_closed=row is logs)
                     for name, row in preferred.items()
                 ),
                 *self.panels,
-                *_collected(addon, kind, tuple(flags), declared),
+                *_collected(kind, tuple(flags), declared),
             )
-            yield (*(group for groups, _ in forms.values() for group in groups), kind, show_preferences, *panels, Interface(lambda: configured().map(lambda _: ())))
+            yield (*forms.values(), kind, show_preferences, *panels, Interface(lambda: configured().map(lambda _: ())))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _collected(addon: Addon, kind: type[BpyStruct], flags: tuple[str, ...], declared: tuple[Declaration | Gathering, ...], /) -> tuple[Panel, ...]:
+def _collected(kind: type[BpyStruct], flags: tuple[str, ...], declared: Declarations, /) -> tuple[Panel, ...]:
     """Returns the panels of confirmations, shortcuts and stored settings, leaving out one with nothing in it."""
     stores = tuple(row for row in declared if isinstance(row, Attachment) and not issubclass(row.owner, bpy.types.AddonPreferences))
     rows: tuple[tuple[Identifier, str, tuple[Content, ...]], ...] = (
         ("preferences_confirmations", "Confirmations", tuple(Property(DataPath(kind, name)) for name in flags)),
         ("preferences_shortcuts", "Shortcuts", tuple(row.editors for row in declared if isinstance(row, Keymap))),
-        ("preferences_stored", "Stored Settings", (Button(_clearing(addon, stores)),) if stores else ()),
+        ("preferences_stored", "Stored Settings", (Button(_clearing(stores)),) if stores else ()),
     )
     return tuple(Panel(key=key, title=title, items=items, default_closed=True) for key, title, items in rows if items)
 
 
-def _clearing(addon: Addon, stores: tuple[Attachment, ...], /) -> Operator:
-    def held() -> Outcome[tuple[tuple[Attached[bpy.types.PropertyGroup], PropertyOwner], ...]]:
+def _clearing(stores: tuple[Attachment, ...], /) -> Operator:
+    def held(addon: Addon) -> Outcome[tuple[tuple[Attached[bpy.types.PropertyGroup], PropertyOwner], ...]]:
         found = accumulated(row.bound(addon) for row in stores)
         return found.map(lambda rows: tuple((attached, host) for attached in rows for host in attached.hosts() if attached.stored(host)))
 
-    def asked(_call: Call) -> Outcome[str]:
+    def asked(call: Call) -> Outcome[str]:
         text = bpy.app.translations.pgettext_iface("Clear settings stored on {} data-blocks")
-        return held().map(lambda rows: text.format(len(rows)))
+        return held(call.addon).map(lambda rows: text.format(len(rows)))
 
     @Operator.of(icon="TRASH", options=frozenset({"INTERNAL", "UNDO"}), invoke=Popup.confirm(confirm_text="Clear", icon="WARNING", message=asked))
-    def clear_stored_settings(_call: Call) -> Outcome[OperatorResult]:
+    def clear_stored_settings(call: Call) -> Outcome[OperatorResult]:
         """Clear the extension's settings from every data-block."""
 
         def cleared(rows: tuple[tuple[Attached[bpy.types.PropertyGroup], PropertyOwner], ...]) -> OperatorResult:
@@ -128,7 +128,7 @@ def _clearing(addon: Addon, stores: tuple[Attachment, ...], /) -> Operator:
             text = bpy.app.translations.pgettext_rpt("Cleared settings stored on {} data-blocks")
             return Finished(reports=(("INFO", text.format(len(rows))),)) if rows else Cancelled(reason="No data-block stores extension settings")
 
-        return held().map(cleared)
+        return held(call.addon).map(cleared)
 
     return clear_stored_settings
 

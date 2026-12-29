@@ -1,5 +1,6 @@
 """Development of a negative and its print into a display-linear film formation, with OCIO `GroupTransform` and `Lut3DTransform` export."""
 
+from collections.abc import Callable
 from functools import partial
 import math
 import sys
@@ -137,17 +138,13 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
 
         return catch(lambda: numpy.linalg.solve(matrix, right.reshape(-1, 3).T), exception=numpy.linalg.LinAlgError)().map(finished).map_error(partial(Fault.of, Reason.FAILED, matrix))
 
-    def lut3d(self) -> Outcome[PyOpenColorIO.Lut3DTransform]:
-        """Builds the tetrahedral OCIO `Lut3DTransform` of `developed` over the lattice."""
-        return self.lattice.samples().bind(self.developed).map(self.lattice.lut3d)
-
-    def transform(self) -> Outcome[PyOpenColorIO.GroupTransform]:
-        """Builds the shaper and tetrahedral OCIO `GroupTransform` of `developed` over the lattice."""
-        return self.lattice.samples().bind(self.developed).map(self.lattice.transform)
+    def baked[T](self, encode: Callable[[Lattice, NDArray[numpy.float32]], T], /) -> Outcome[T]:
+        """Encodes the developed lattice through its `lut3d`, its shaped `transform`, or another encoder."""
+        return self.lattice.samples().bind(self.developed).map(partial(encode, self.lattice))
 
     def in_working_space(self, config: PyOpenColorIO.Config, working: WorkingSpace) -> Outcome[PyOpenColorIO.GroupTransform]:
         """Builds a compositor-ready OCIO `GroupTransform` bracketing film formation from and back to `working`, resolving `Film.space` via `interop_id`."""
-        return self.transform().bind(lambda group: bracketed(config, self.space, group, working=working))
+        return self.baked(Lattice.transform).bind(lambda group: bracketed(config, self.space, group, working=working))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

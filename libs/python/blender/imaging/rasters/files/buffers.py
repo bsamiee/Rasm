@@ -51,40 +51,32 @@ class Coding(Enum):
         integer = numpy.uint8 if depth is Depth.UINT8 else numpy.uint16
         levels = float(numpy.iinfo(integer).max)
         channels, _ = channel_indices(plane.shape[-1], alpha_channel)
-        selection, others = channel_selection(channels), tuple(index for index in range(plane.shape[-1]) if index not in channels)
+        selection = channel_selection(channels)
         codes = numpy.empty(plane.shape, integer)
 
-        def scaled(rows: "slice[int, int, None]") -> NDArray[numpy.float32]:
+        def store(rows: "slice[int, int, None]") -> None:
             values = numpy.array(plane[rows], dtype=numpy.float32, order="C") if straight else unassociated(plane[rows], alpha_channel=alpha_channel)
             numpy.copyto(values, 0.0, where=numpy.isnan(values))
-            return values
-
-        def rounded(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-            numpy.clip(values, 0.0, 1.0, out=values)
-            values *= levels
-            return numpy.rint(values, out=values)
-
-        def store_rounded(rows: "slice[int, int, None]") -> None:
-            codes[rows] = rounded(scaled(rows))
-
-        def store_dithered(rows: "slice[int, int, None]") -> None:
-            values, tile = scaled(rows), blue_noise_tpdf()
-            color = values[..., selection]
-            down, across = numpy.ogrid[rows, : color.shape[1]]
-            offsets = numpy.where((color > 0.0) & (color < 1.0), tile[down % tile.shape[0], across % tile.shape[1], : len(channels)], 0.0)
-            codes[rows][..., selection] = numpy.rint(numpy.clip(numpy.clip(color, 0.0, 1.0) * levels + offsets, 0.0, levels))
-            codes[rows][..., others] = rounded(values[..., others])
-
-        match self:
-            case Coding.ROUNDED:
-                map_row_bands(store_rounded, plane.shape[0], math.prod(plane.shape[1:]))
-            case Coding.BLUE_NOISE:
-                map_row_bands(store_dithered, plane.shape[0], math.prod(plane.shape[1:]))
-            case Coding.DIFFUSED:
-                values = scaled(numpy.s_[0 : plane.shape[0]])
+            if self is Coding.DIFFUSED:
                 color = values[..., selection]
                 diffused(color, levels)
-                codes[..., selection], codes[..., others] = color, rounded(values[..., others])
+                values[..., selection] = color
+                others = tuple(index for index in range(values.shape[-1]) if index not in channels)
+                values[..., others] = numpy.clip(values[..., others], 0.0, 1.0) * levels
+            else:
+                numpy.clip(values, 0.0, 1.0, out=values)
+                values *= levels
+                if self is Coding.BLUE_NOISE:
+                    color, tile = values[..., selection], blue_noise_tpdf()
+                    down, across = numpy.ogrid[rows, : color.shape[1]]
+                    offsets = numpy.where((color > 0.0) & (color < levels), tile[down % tile.shape[0], across % tile.shape[1], : len(channels)], 0.0)
+                    values[..., selection] = numpy.clip(color + offsets, 0.0, levels)
+            codes[rows] = numpy.rint(values, out=values)
+
+        if self is Coding.DIFFUSED:
+            store(numpy.s_[0 : plane.shape[0]])
+        else:
+            map_row_bands(store, plane.shape[0], math.prod(plane.shape[1:]))
         return codes
 
 
@@ -303,28 +295,17 @@ def channel_indices(count: int, alpha_channel: int | None) -> tuple[tuple[int, .
     return tuple(index for index in range(min(count, 4)) if index != alpha)[:3], alpha
 
 
-def fill_rgb(target: NDArray[numpy.float32], values: NDArray[numpy.float32], channels: tuple[int, ...], /) -> None:
-    match channels:
-        case (gray,):
-            target[...] = values[..., gray : gray + 1]
-        case (0, 1, 2):
-            target[...] = values[..., :3]
-        case _:
-            target[..., : len(channels)] = values[..., channels]
-            target[..., len(channels) :] = 0.0
-
-
 def rgba(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) -> NDArray[numpy.float32]:
     """Returns associated RGBA, replicating gray and using zero for omitted RGB components."""
     colors, alpha = channel_indices(values.shape[-1], alpha_channel)
-    match colors, alpha, values.shape[-1]:
-        case (0, 1, 2), 3, 4:
-            return values
-        case _:
-            out = numpy.empty((*values.shape[:-1], 4), dtype=numpy.float32)
-            fill_rgb(out[..., :3], values, colors)
-            out[..., 3] = values[..., alpha] if alpha >= 0 else 1.0
-            return out
+    if colors == (0, 1, 2) and alpha == 3 and values.shape[-1] == 4:
+        return values
+    out = numpy.empty((*values.shape[:-1], 4), dtype=numpy.float32)
+    out[..., 3] = values[..., alpha] if alpha >= 0 else 1.0
+    count = 3 if len(colors) == 1 else len(colors)
+    out[..., :count] = values[..., channel_selection(colors)]
+    out[..., count:3] = 0.0
+    return out
 
 
 # --- [ASSOCIATION]

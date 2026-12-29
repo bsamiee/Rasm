@@ -1,6 +1,5 @@
 """Record bases for union cases and for records holding arrays, records laid over each other, and text enums whose members hold fields."""
 
-from collections import ChainMap
 from collections.abc import Mapping
 from enum import StrEnum
 from functools import cache
@@ -54,13 +53,14 @@ def layered[S: msgspec.Struct](first: S, /, *others: msgspec.Struct) -> S:
     Returns:
         What the first states, and each field it leaves at its default as the next that states it has it. Mappings join by their keys and sets as one, a record held by default is laid field by field, and every other value is taken whole.
     """
+    records = (first, *others)
 
     def laid(field: msgspec.structs.FieldInfo, /) -> object:
         usual = field.default if field.default_factory is msgspec.NODEFAULT else field.default_factory()
-        held = tuple(getattr(record, field.name, usual) for record in (first, *others))
+        held = tuple(getattr(record, field.name, usual) for record in records)
         match usual:
             case Mapping():
-                return dict(ChainMap(*held))
+                return {key: value for layer in reversed(held) for key, value in layer.items()}
             case frozenset():
                 return usual.union(*held)
             case msgspec.Struct():

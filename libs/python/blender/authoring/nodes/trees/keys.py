@@ -18,9 +18,9 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.groups.graphs import End, Graph, GroupDefinition, Link, Node
-from rasm.nodes.interfaces.items import is_zone, ItemCollection, MenuItem, MenuItems, SocketItem, SocketItems
+from rasm.nodes.interfaces.items import DeclaredItems, is_zone, ItemCollection, MenuItem, MenuItems, SocketItem, SocketItems
 from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.settings.contents import EditorSettings, ItemSettings, NodeContent, SocketMap
+from rasm.nodes.settings.contents import EditorSettings, NodeContent, SocketMap
 from rasm.nodes.settings.curves import EDITORS
 from rasm.nodes.trees.declarations import DeclaredTree, read_declaration, Side, writable_members
 from rasm.nodes.trees.editing import group_tree
@@ -103,10 +103,10 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     return SocketMap(outputs=self.sockets.inputs)
                 case bpy.types.NodeGroupOutput(), _:
                     return SocketMap(inputs=self.sockets.outputs)
-                case bpy.types.Node() as node, ItemSettings() as content:
-                    return content.sockets(node, namespace)
+                case bpy.types.Node() as node, DeclaredItems() as content:
+                    return content.sockets(node)
                 case node, _ if is_zone(node) and (holder := node.paired_output) is not None and holder in zones:
-                    return zones[holder].sockets(node, namespace)
+                    return zones[holder].sockets(node)
                 case node, _:
                     return group_tree(node).map(shared).default_with(SocketMap)
 
@@ -250,7 +250,7 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return (Link(source=end(source, outlet), target=end(target, inlet), muted=muted) for source in (outlet.node,) if source is not None and source in named and target in named)
 
             zones = ((named[node], named[node.paired_output]) for node in named if is_zone(node) and node.paired_output is not None)
-            links = chain.from_iterable(map(link, top_first(tree)))
+            links = chain.from_iterable(map(link, top_first(tree.links)))
             return accumulated(starmap(stated, named.items())).bind(lambda nodes: Graph.merged(type(tree), members=writable_members(tree), nodes=nodes, links=links, zones=zones))
 
         return keyed((key, content(node)) for node, key in named.items()).bind(assembled)

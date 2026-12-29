@@ -16,8 +16,8 @@ from platformdirs import PlatformDirs, PlatformDirsABC
 class _Folder:
     """The folder chosen under its name, else one of the program's own, found when it is read and `~` expanded."""
 
-    def __init__(self, own: Callable[["Folders"], Path], /) -> None:
-        self.own = own
+    def __init__(self, own: Callable[["Folders"], Path] | None = None, /) -> None:
+        self.own = own or (lambda folders: folders.cache / self.name)
 
     def __set_name__(self, _owner: type, name: str, /) -> None:
         self.name = name
@@ -56,9 +56,9 @@ class Folders:
     state: ClassVar[_Folder] = _Folder(lambda folders: folders.platform.user_state_path)
     runtime: ClassVar[_Folder] = _Folder(lambda folders: folders.platform.user_runtime_path)
     log: ClassVar[_Folder] = _Folder(lambda folders: folders.platform.user_log_path)
-    image: ClassVar[_Folder] = _Folder(lambda folders: folders.cache / "image")
-    video: ClassVar[_Folder] = _Folder(lambda folders: folders.cache / "video")
-    audio: ClassVar[_Folder] = _Folder(lambda folders: folders.cache / "audio")
+    image: ClassVar[_Folder] = _Folder()
+    video: ClassVar[_Folder] = _Folder()
+    audio: ClassVar[_Folder] = _Folder()
 
     @property
     def platform(self) -> PlatformDirsABC:

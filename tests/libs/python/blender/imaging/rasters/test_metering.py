@@ -8,7 +8,7 @@ import PyOpenColorIO
 import pytest
 
 from rasm.rasters.analysis.metering import Meter, pq_peak, Samples, TileTones
-from rasm.rasters.analysis.scopes import Bands, Chromaticity, ChromaticProfile, Clipping, Histogram, Vectorscope, Waveform
+from rasm.rasters.analysis.scopes import Bands, Chromaticity, ChromaticProfile, Clipping, Histogram, Vectorscope
 from rasm.rasters.color import colorimetry
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import GRAY, REC709_SCENE, WorkingSpace
@@ -40,7 +40,7 @@ def test_samples_unassociates_color_tracks_coverage_and_computes_stops_peak_and_
     (peak,) = pq_peak(numpy.full((2, 2, 3), pq_100, dtype=numpy.float32), numpy.ones((2, 2), dtype=numpy.bool)).to_list()
     assert peak == pytest.approx(100.0, rel=1e-4)
 
-    wf = settled(Waveform.of(ocio_config, plane, (2, 4))).trace
+    wf = settled(Histogram.waveform(ocio_config, plane, (2, 4)))
     assert wf.shape == (4, 4, 2)
     assert float(wf[0].sum()) == 2.0
 
@@ -75,11 +75,11 @@ def test_tile_statistics_use_covered_luminance(ocio_config: PyOpenColorIO.Config
     tiles[0, 0, :3] = 0.5
     tiles[1, 4, 3] = 0.0
     tiles[2:, :3, 3] = 0.0
-    tones = settled(TileTones.of(ocio_config, tiles, (2, 2), working=REC709_SCENE))
+    tones = settled(TileTones.of(ocio_config, tiles, (2, 2), ranks=(50.0, 90.0), working=REC709_SCENE))
     numpy.testing.assert_allclose(tones.means, [[0.1875, 0.25], [0.0, 0.75]], atol=1e-5)
     numpy.testing.assert_allclose(tones.coverage, [[1.0, 5 / 6], [0.0, 1.0]], atol=1e-12)
-    numpy.testing.assert_allclose(tones.medians, [[0.125, 0.25], [0.0, 0.75]], atol=1e-5)
-    numpy.testing.assert_allclose(tones.highs, [[0.5, 0.25], [0.0, 0.75]], atol=1e-5)
+    numpy.testing.assert_allclose(tones.percentiles[0], [[0.125, 0.25], [0.0, 0.75]], atol=1e-5)
+    numpy.testing.assert_allclose(tones.percentiles[1], [[0.5, 0.25], [0.0, 0.75]], atol=1e-5)
 
     neutral = numpy.full((8, 8, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
     profile = settled(ChromaticProfile.of(ocio_config, neutral))

@@ -176,11 +176,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         filled = maps.extended(padding, periodic=(beyond == "REPEAT", beyond == "REPEAT"))
         terms = restated(filled, white_luminance, illumination)
         planes = terms | measured(filled, terms)
-        match mesh_height:
-            case numpy.ndarray() as coarse:
-                held, mesh = {**planes, "mesh_height": numpy.asarray(coarse, numpy.float32)}, None
-            case _:
-                held, mesh = planes, mesh_height
+        held, mesh = ({**planes, "mesh_height": numpy.asarray(mesh_height, numpy.float32)}, None) if isinstance(mesh_height, numpy.ndarray) else (planes, mesh_height)
 
         def source(pack: tuple[str, ...], settings: ImageSettings, /) -> ImageSource:
             return image(ImagePlane(f"{name} {', '.join(map(label, pack))}", tuple(held[key] for key in pack)), settings)
@@ -224,19 +220,17 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         tiles = Tiles.of(dict(surveyed.ok), white_luminance, illumination, None if isinstance(mesh_height, int | float) else mesh_height)
         packs, periodic = packs_of(tiles.limits, tiles.summary.listing), tiles.summary.uv_map is None
         place = folder / f"{name}.textures"
-        paths = {(tile, pack): place / f"{name}_{index}.{tile}.exr" for index, pack in enumerate(packs) for tile in tiles.files}
-        states = {(tile, pack): tiles.identity(tile, pack) for tile, pack in paths}
+        stems = {pack: f"{name}_{index}" for index, pack in enumerate(packs)}
+        paths = {tile: {pack: place / f"{stem}.{tile}.exr" for pack, stem in stems.items()} for tile in tiles.files}
         stale = tuple(
-            (tile, wanted)
-            for tile in tiles.files
-            if (wanted := {pack: (path, states[tile, pack]) for (held, pack), path in paths.items() if held == tile and stated_image(path) != states[tile, pack]})
+            (tile, wanted) for tile, images in paths.items() if (wanted := {pack: (path, state) for pack, path in images.items() if stated_image(path) != (state := tiles.identity(tile, pack))})
         )
         for index, (tile, wanted) in enumerate(stale):
             stored = yield from portion(tiles.stored(tile, wanted, texels), start=index / len(stale), share=1.0 / len(stale))
             if isinstance(stored, Error):
                 return stored
-        kept = frozenset(paths.values())
-        sources = {pack: place / f"{name}_{index}.{next(iter(files)) if periodic else '<UDIM>'}.exr" for index, pack in enumerate(packs)}
+        kept = frozenset(path for images in paths.values() for path in images.values())
+        sources = next(iter(paths.values())) if periodic else {pack: place / f"{stem}.<UDIM>.exr" for pack, stem in stems.items()}
         surface = cls._sampled(
             tiles.summary.listing,
             tiles.limits,
@@ -266,34 +260,35 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         chart, _ = uv_frame(uv_map)
         coordinates = chart if repeat == (1.0, 1.0) else vector_math("MULTIPLY", chart, (*map(float, repeat), 1.0))
         level = {name: least.tolist() for name, (least, most) in limits.items() if (least == most).all()}
-        colors: dict[str, Input] = {name: tuple(lanes) if name in {"conductor_ior", "conductor_extinction"} else (*lanes, 1.0) for name, lanes in level.items() if len(lanes) == 3}
-        numbers: dict[str, Input[float]] = {name: lanes[0] for name, lanes in level.items() if len(lanes) == 1}
-        for names, interpolation in packs_of(limits, listing).items():
+
+        def sampled(names: tuple[str, ...], interpolation: str, /) -> dict[str, Expr]:
             tinted = limits[names[0]].shape[-1] == 3
             settings = _SCENE_SETTINGS if tinted and names[0] not in SIGNED else DATA_SETTINGS
             image = image_texture(source(names, settings), coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
-            colors |= {names[0]: image} if tinted else {}
-            bands: tuple[Component, ...] = ("Alpha",) if tinted else ("Red", "Green", "Blue", "Alpha")
-            numbers |= {name: image[band] for name, band in zip(names[1:] if tinted else names, bands, strict=False)}
+            bands: tuple[Component | None, ...] = (None, "Alpha") if tinted else ("Red", "Green", "Blue", "Alpha")
+            return {name: image if band is None else image[band] for name, band in zip(names, bands, strict=False)}
 
-        normals = ("flash_normal", "fuzz_normal", "spread_normal")
-        held, own = colors | numbers, frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", *normals, *FACINGS}
-        facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in held else None for name in FACINGS)
-        flat = geometry_normal() if "geometry_coat_normal" in held or (facing is not None and "coat_height" in held) else None
+        textures = {name: term for pack, interpolation in packs_of(limits, listing).items() for name, term in sampled(pack, interpolation).items()}
+        colors: dict[str, Input] = {name: tuple(lanes) if name in {"conductor_ior", "conductor_extinction"} else (*lanes, 1.0) for name, lanes in level.items() if len(lanes) == 3}
+        numbers: dict[str, Input[float]] = {name: lanes[0] for name, lanes in level.items() if len(lanes) == 1}
+        axes = numbers | textures
+        held = colors | axes
+        normals = {name: tangent_normal(term, uv_map=uv_map, base="ORIGINAL", signed=True) for name, term in held.items() if name.endswith("_normal") and name in cls.__struct_fields__}
+        own = frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", *normals}
+        facing, outer = (normals.get(name) for name in FACINGS)
+        flat = geometry_normal() if outer is None and facing is not None and "coat_height" in held else None
         thin = held["geometry_thin_walled"]
-        turned = {f"{lobe}_orientation": Orientation(*axis) for lobe in LOBES if any(axis := (numbers[f"{lobe}_cosine"], numbers[f"{lobe}_sine"]))}
+        turned = {f"{lobe}_orientation": Orientation(*axis) for lobe in LOBES if any(axis := (axes[f"{lobe}_cosine"], axes[f"{lobe}_sine"]))}
         stated = {name: term for name, term in held.items() if name in own and (name, term) not in {("thickness", 0.0), ("haze", 0.0)}}
-        directions = {name: tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) for name in normals if name in held}
         surface = cls(
             uv_map=uv_map,
             mesh_height=mesh_height,
-            geometry_normal=facing,
-            geometry_coat_normal=value_or(outer, flat),
-            bumped="geometry_normal" not in held,
-            coat_bumped="geometry_coat_normal" not in held,
-            controls={name: term for name, term in numbers.items() if name not in level and name in listing.channels and name not in own},
+            geometry_coat_normal=flat,
+            bumped=facing is None,
+            coat_bumped=outer is None,
+            controls={name: term for name, term in textures.items() if limits[name].shape[-1] == 1 and name in listing.channels and name not in own},
         )
-        return msgspec.structs.replace(surface, **{**stated, **turned, **directions, "geometry_thin_walled": thin > 0.5 if isinstance(thin, float) else thin})
+        return msgspec.structs.replace(surface, **{**stated, **turned, **normals, "geometry_thin_walled": thin > 0.5 if isinstance(thin, float) else thin})
 
     @property
     def outermost(self) -> Input[float]:
@@ -325,7 +320,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         factors, fields = zip(*shown, strict=True)
 
         def offset(axis: Callable[[SurfaceFields], Input[float]]) -> Input[float]:
-            return reduce(lambda lower, layer: blended(layer[0], lower, axis(layer[1])), shown[1:], axis(shown[0][1]))
+            return _layered(blended, factors, tuple(map(axis, fields)))
 
         units = arithmetic("DIVIDE", 1.0, arithmetic("MAXIMUM", meters_per_unit, 0.0))
         mesh = offset(lambda field: value_or(field.mesh_height, field.outermost)) if mesh_height is None else mesh_height
@@ -334,10 +329,9 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         if any(field.shift_u is not None or field.shift_v is not None for field in fields):
             u, v = offset(lambda field: value_or(field.shift_u, 0.0)), offset(lambda field: value_or(field.shift_v, 0.0))
             move = Expr.of(bpy.types.ShaderNodeVectorDisplacement, combine_xyz(u, mesh, v), 0.0, units, socket_type=bpy.types.NodeSocketVector, space="TANGENT")
-        placed = {"surface": _layered(mix_shader, factors, shaders), "displacement": move, "mesh_height": mesh}
-        if shaders != eevee:
-            placed["eevee_surface"] = _layered(mix_shader, factors, eevee)
-        return placed | (signals[0] if len(signals) == 1 else _joined(_layered(mix_shader, factors, plain), factors, fields, signals, meters_per_unit)) | placed
+        placed = {"surface": _layered(mix_shader, factors, shaders), "displacement": move, "mesh_height": mesh, **({} if shaders == eevee else {"eevee_surface": _layered(mix_shader, factors, eevee)})}
+        properties = signals[0] if len(signals) == 1 else _joined(_layered(mix_shader, factors, plain), factors, fields, signals, meters_per_unit)
+        return {**placed, **properties, **placed}
 
 
 class Medium(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -377,7 +371,7 @@ class Medium(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         body, absorbed, scattered = crossed(maps)
         thick, forward, spread = (float(numpy.median(among(maps[name]))) for name in ("thickness", "transmission_scatter_anisotropy", "dispersion"))
-        across = depth or thick * float((body & clear).any())
+        across = value_or(depth, thick * float((body & clear).any()))
         red, green, blue = numpy.quantile(among(absorbed), 0.02 if across else 0.5, axis=0).tolist()
         warm, middle, cold = numpy.quantile(among(scattered), 0.5, axis=0).tolist()
         return cls(depth=across, absorbed=(red, green, blue), scattered=(warm, middle, cold), anisotropy=forward, dispersion=spread)
@@ -501,9 +495,9 @@ def _joined(shader: Expr, factors: tuple[Input[float], ...], fields: tuple[Surfa
         "subsurface_radius": product(farthest, meters_per_unit),
         "subsurface_radius_scale": arithmetic("DIVIDE", reach, farthest),
     }
-    shown = reduce(lambda held, factor: (*(product(share, arithmetic("SUBTRACT", 1.0, factor)) for share in held), factor), factors[1:], factors[:1])
-    coats = tuple(stated((product(share, value_or(field.coat_weight, 0.0)),)) for share, field in zip(shown, fields, strict=True))
     if any(field.coat_thickness is not None for field in fields):
+        shown = reduce(lambda held, factor: (*(product(share, arithmetic("SUBTRACT", 1.0, factor)) for share in held), factor), factors[1:], factors[:1])
+        coats = tuple(stated((product(share, value_or(field.coat_weight, 0.0)),)) for share, field in zip(shown, fields, strict=True))
         surface["coat_thickness"] = graph.averaged(coats, tuple(stated((value_or(field.coat_thickness, 0.0),)) for field in fields), stated((0.0,)))
     beyond = dict.fromkeys(name for layer in layers for name in layer if name not in surface and name not in {"conductor_ior", "conductor_extinction", "conductor_share"})
     rest = {name: tuple(layer.get(name, float(name == COVERAGE)) for layer in layers) for name in beyond}

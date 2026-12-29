@@ -1,21 +1,24 @@
 """The ten graded attributes, defect severities, discrimination levels, and scoring scale."""
 
 from collections.abc import Iterable, Mapping
+from enum import auto
 from typing import Final
 
 from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+PASS_GRADE: Final = 9.5
+ATTRIBUTE_FLOOR: Final = 9.3
 HALF_STEP_LIMIT: Final = 9.0
 MAX_TRIALS: Final = 8
 CONTEST_PAIRS: Final = 16
 
 SCALE: Final[Mapping[float, str]] = {
     10.0: "Best photograph, or better",
-    9.5: "Real. The defect needs a search",
-    9.3: "Real. The defect needs a hint",
-    9.0: "Real until a second look",
+    PASS_GRADE: "Real. The defect needs a search",
+    ATTRIBUTE_FLOOR: "Real. The defect needs a hint",
+    HALF_STEP_LIMIT: "Real until a second look",
     8.0: "Good render, picked out after a look",
     7.0: "Render, right in most views",
     6.0: "Render, picked out at once",
@@ -166,9 +169,9 @@ class Attribute(FieldEnum):
 class Severity(FieldEnum):
     """Defect severity from how soon a judge spots it, with score ceilings for 1, 2, or 3+ defects per view."""
 
-    LARGE = "large", "From the whole picture, before any crop is open", (7.0, 6.0, 5.0)
-    MEDIUM = "medium", "In a crop at 1:1, without enlarging", (9.0, 8.0)
-    SMALL = "small", "After enlarging, or after comparing with the photograph", (9.5, 9.3, 9.0)
+    LARGE = auto(), "From the whole picture, before any crop is open", (7.0, 6.0, 5.0)
+    MEDIUM = auto(), "In a crop at 1:1, without enlarging", (HALF_STEP_LIMIT, 8.0)
+    SMALL = auto(), "After enlarging, or after comparing with the photograph", (PASS_GRADE, ATTRIBUTE_FLOOR, HALF_STEP_LIMIT)
 
     found: str
     leaves: tuple[float, ...]

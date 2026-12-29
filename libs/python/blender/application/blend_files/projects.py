@@ -57,13 +57,10 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
             color_config=held.ocio_config_path if held.ocio_config == "PATH" else held.ocio_config,
         )
 
-    def create(self, **options: OperatorValue) -> Outcome[bpy.types.BlenderProject]:
-        """Makes the folder a project and applies the settings, under the options of `bpy.ops.project.new`."""
-        return call_operator(bpy.ops.project.new, {**options, "name": self.name, "directory": str(self.root)}).bind(lambda _: self.apply())
-
-    def open(self, **options: OperatorValue) -> Outcome[bpy.types.BlenderProject]:
-        """Opens the project in place of the session's file and applies the settings, under the options of `bpy.ops.project.open`."""
-        return call_operator(bpy.ops.project.open, {**options, "directory": str(self.root)}).bind(lambda _: self.apply())
+    def open(self, *, create: bool = False, **options: OperatorValue) -> Outcome[bpy.types.BlenderProject]:
+        """Opens the project and applies its settings. `create` makes a project with `bpy.ops.project.new` instead of opening an existing one with `bpy.ops.project.open`."""
+        operator = bpy.ops.project.new if create else bpy.ops.project.open
+        return call_operator(operator, {**options, **({"name": self.name} if create else {}), "directory": str(self.root)}).bind(lambda _: self.apply())
 
     def apply(self) -> Outcome[bpy.types.BlenderProject]:
         """Writes the settings to the open project at `root` and saves it, leaving it as it was on a fault."""
@@ -100,7 +97,7 @@ def _place_library(library: AssetLibrary, project: bpy.types.BlenderProject, sco
         case None if remote and not location:
             return Error(Fault.of(Reason.ABSENT, library.name, member=place))
         case None:
-            made = option.of_optional(rows.new(name=library.name, uuid=uuid, directory="" if remote else location, remote_url=location if remote else ""))
+            made = rows.new(name=library.name, uuid=uuid, directory="" if remote else location, remote_url=location if remote else "")
             return remove_on_exit(scope, rows.remove, present(rows, library.name, made)).bind(lambda row: write(row, library.settings))
         case row if row.use_remote_url == remote:
             return write(row, {"name": library.name, place: location, **library.settings}, scope=scope)

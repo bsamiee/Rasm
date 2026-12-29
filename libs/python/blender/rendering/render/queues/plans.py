@@ -199,12 +199,12 @@ def plan_scenes(context: bpy.types.Context, chosen: QueueScope, members: Members
         now = scene.frame_current
         return JobScope.of(scene, layer=layer, camera=camera, frames=Frames(start=now, end=now, step=1) if still else None, tile=chosen.tile or None)
 
+    scope = RenderScope[chosen.scope]
+
     def reached(scene: bpy.types.Scene) -> Outcome[tuple[JobScope, ...]]:
-        match RenderScope[chosen.scope]:
-            case RenderScope.SETS:
-                return members.rendered(context).map(lambda rows: tuple(job(held, layer=layer.map(lambda value: value.name).to_optional()) for held, layer in rows))
-            case RenderScope.SET_LAYERS:
-                return members.rendered(context).map(lambda rows: tuple(job(held, layer=layer.name) for held in dict.fromkeys(scene for scene, _ in rows) for layer in rendered_layers(held)))
+        match scope:
+            case RenderScope.SETS | RenderScope.SET_LAYERS:
+                return members.rendered(context, split_layers=scope is RenderScope.SET_LAYERS).map(lambda rows: tuple(job(held, layer=None if layer is None else layer.name) for held, layer in rows))
             case RenderScope.SCENE:
                 return Ok((job(scene),))
             case RenderScope.LAYER:

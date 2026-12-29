@@ -26,7 +26,6 @@ from rasm.telemetry.settings import LogSettings
 # --- [VALUES] ---------------------------------------------------------------------------
 
 pytestmark = pytest.mark.usefixtures("log_settings")
-_JSON = msgspec.json.Decoder(dict[str, object])
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -110,7 +109,7 @@ def test_a_credential_nested_at_any_depth_is_redacted(path: list[tuple[str, Call
     with io.StringIO() as stream, closing(LogSettings().handler(stream, service="suite", version="1.2.3")) as handler:
         handler.handle(logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", **nested({field: secret, "frames": 48})}))
         line = stream.getvalue()
-    attributes = msgspec.convert(_JSON.decode(line)["attributes"], dict[str, object])
+    attributes = msgspec.convert(msgspec.json.decode(line, type=dict[str, object])["attributes"], dict[str, object])
     assert secret not in line
     assert msgspec.json.decode(msgspec.json.encode(nested({field: "[redacted]", "frames": 48}))).items() <= attributes.items()
 

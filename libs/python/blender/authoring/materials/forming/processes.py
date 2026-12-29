@@ -5,12 +5,11 @@ from collections.abc import Callable, Mapping
 from enum import Enum
 from functools import cache, reduce
 from inspect import cleandoc, Parameter, Signature
-from itertools import starmap
-from math import tau
-from typing import Annotated, get_type_hints, override, Protocol, Self
+from math import prod, tau
+from typing import Annotated, override, Protocol, Self
 
 import bpy
-import msgspec
+import msgspec.structs
 
 from rasm.materials.forming.fields import Amount, Angle, Direction, draws, fading, in_meters, inputs, Length, Offset, Place, profile, Relief, resolved, Share, usual, Variation, Years
 from rasm.materials.surfaces.inputs import Color, Ior
@@ -38,11 +37,6 @@ def number(value: Input[float], /) -> Expr:
     return value if isinstance(value, Expr) and value.socket_type is bpy.types.NodeSocketFloat else math("ADD", value, 0.0)
 
 
-def colored(value: Input, /) -> Expr:
-    """States a color as an expression."""
-    return value if isinstance(value, Expr) and value.socket_type is bpy.types.NodeSocketColor else mix(0.0, value, value, socket_type=bpy.types.NodeSocketColor)
-
-
 class Substance(msgspec.Struct, frozen=True, kw_only=True):
     """What a body or a layer is made of, dry."""
 
@@ -55,7 +49,8 @@ class Substance(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, color: Input, roughness: Input[float], /, *, ior: Input[float] = 1.5) -> Self:
         """States a mineral, paste or film by its color and roughness."""
-        return cls(color=colored(color), roughness=number(roughness), ior=number(ior))
+        tint = color if isinstance(color, Expr) and color.socket_type is bpy.types.NodeSocketColor else mix(0.0, color, color, socket_type=bpy.types.NodeSocketColor)
+        return cls(color=tint, roughness=number(roughness), ior=number(ior))
 
     def toned(self, change: Input[float], /) -> Self:
         """The same substance lighter or darker, by the logarithm of what its color is multiplied by."""
@@ -63,8 +58,13 @@ class Substance(msgspec.Struct, frozen=True, kw_only=True):
 
     def over(self, lower: "Substance", share: Expr, /) -> "Substance":
         """This substance over a share of another."""
-        held = {name: mix(share, getattr(lower, name), getattr(self, name)) for name in self.__struct_fields__}
-        return Substance(**{**held, "roughness": mix(share, lower.roughness**4.0, self.roughness**4.0) ** 0.25})
+        return Substance(
+            color=mix(share, lower.color, self.color),
+            roughness=mix(share, lower.roughness**4.0, self.roughness**4.0) ** 0.25,
+            ior=mix(share, lower.ior, self.ior),
+            metalness=mix(share, lower.metalness, self.metalness),
+            edge_tint=mix(share, lower.edge_tint, self.edge_tint),
+        )
 
 
 class Layer(msgspec.Struct, frozen=True, kw_only=True):
@@ -218,7 +218,9 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def condition(self) -> dict[str, Input]:
         """What its history left of a place, for a bake to keep and a control to follow."""
-        return {name: getattr(self, name) for name in ("edge_distance", "hardness", "heat", "age", "pores", "moisture", "water", "deposit")}
+        state = type(self)
+        fields = (state.edge_distance, state.hardness, state.heat, state.age, state.pores, state.moisture, state.water, state.deposit)
+        return {name: getattr(self, name) for name in map(item_key, fields)}
 
     # --- [PIECES]
 
@@ -250,11 +252,11 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [SUBSTANCE]
 
-    def replaced(self, body: Substance, solid: Solid, /) -> Self:
-        """Makes the body of another substance, and keeps its place, its pieces and its relief."""
+    def made(self, material: Input | Substance, solid: Solid, /) -> Self:
+        """Gives the body a substance or color while keeping its place, pieces and relief."""
         return msgspec.structs.replace(
             self,
-            body=body,
+            body=material if isinstance(material, Substance) else Substance.of(material, solid.roughness, ior=solid.ior),
             layers=_BARE.layers,
             hardness=number(solid.hardness),
             pores=number(solid.pores),
@@ -264,10 +266,6 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
             anisotropy=_BARE.anisotropy,
             thin_film_thickness=_BARE.thin_film_thickness,
         )
-
-    def made(self, color: Input, solid: Solid, /) -> Self:
-        """Makes the body of a mineral, a paste or a metal by its color and what it is like."""
-        return self.replaced(Substance.of(color, solid.roughness, ior=solid.ior), solid)
 
     def changed(self, change: Callable[[Substance], Substance], /) -> Self:
         """The same surface with one change made to its body and to every layer."""
@@ -281,7 +279,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def bare(self) -> Expr:
         """Share of the body no layer hides."""
-        return reduce(lambda share, layer: share * (1.0 - layer.opacity), self.layers, number(1.0))
+        return prod((1.0 - layer.opacity for layer in self.layers), start=number(1.0))
 
     # --- [RELIEF]
 
@@ -291,8 +289,8 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
             seen, meshed, hidden = rise, rise, number(0.0)
         else:
             kept, slope = resolved(self.footprint, pitch), number(deviation * tau / pitch)
-            seen, meshed = rise * kept, rise * kept * resolved(self.step * 2.0, pitch)
-            hidden = (1.0 - kept * kept) * slope * slope
+            seen = rise * kept
+            meshed, hidden = seen * resolved(self.step * 2.0, pitch), (1.0 - kept * kept) * slope * slope
         return msgspec.structs.replace(self, height=self.height + seen, coat_height=self.coat_height + seen, carried=self.carried + meshed, slope_variance=self.slope_variance + hidden)
 
     def roughened(self, relief: Relief, place: Expr, seed: Input[float], /, *, octaves: float = 5.0) -> Self:
@@ -365,27 +363,23 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
         def merged(first: Layer, second: Layer, /) -> Layer:
             """Both layers side by side, each giving its substance by the matter it brings, so a face without one adds nothing to the color of the other."""
-            match first, second:
-                case _ if first is second:
-                    return first
-                case _, _ if second is _NOTHING:
-                    return msgspec.structs.replace(first, thickness=first.thickness * (1.0 - share))
-                case _, _ if first is _NOTHING:
-                    return msgspec.structs.replace(second, thickness=second.thickness * share)
-                case _:
-                    thickness = shared(share, first.thickness, second.thickness)
-                    brought = math("DIVIDE", second.thickness * share, thickness, clamp=True)
-                    return Layer(
-                        substance=second.substance.over(first.substance, brought),
-                        thickness=thickness,
-                        hiding=shared(brought, first.hiding, second.hiding),
-                        clear=shared(brought, first.clear, second.clear),
-                    )
+            if first is second:
+                return first
+            if first is _NOTHING or second is _NOTHING:
+                layer, fraction = (second, share) if first is _NOTHING else (first, 1.0 - share)
+                return msgspec.structs.replace(layer, thickness=layer.thickness * fraction)
+            thickness = shared(share, first.thickness, second.thickness)
+            brought = math("DIVIDE", second.thickness * share, thickness, clamp=True)
+            return Layer(
+                substance=second.substance.over(first.substance, brought), thickness=thickness, hiding=shared(brought, first.hiding, second.hiding), clear=shared(brought, first.clear, second.clear)
+            )
 
         nearer = share > 0.5
-        identities = frozenset({"site", "stock", "element", "center", "within", "half_extent", "part", "lot", "object", "lay", "along", "upward", "turn"})
-        held = {name: shared(nearer if name in identities else share, value, getattr(other, name)) for name in self.__struct_fields__ if isinstance(value := getattr(self, name), Expr)}
-        first, second, third = starmap(merged, zip(self.layers, other.layers, strict=True))
+        state = type(self)
+        identities = (state.site, state.stock, state.element, state.center, state.within, state.half_extent, state.part, state.lot, state.object, state.lay, state.along, state.upward, state.turn)
+        nearest = frozenset(map(item_key, identities))
+        held = {name: shared(nearer if name in nearest else share, value, getattr(other, name)) for name, value in msgspec.structs.asdict(self).items() if isinstance(value, Expr)}
+        first, second, third = map(merged, self.layers, other.layers)
         return msgspec.structs.replace(self, **held, body=other.body.over(self.body, share), layers=(first, second, third))
 
 
@@ -411,7 +405,7 @@ class Process(msgspec.Struct, frozen=True, kw_only=True):
 
     def __call__(self, surface: Expr | None = None, /) -> Expr:
         """Places the process after the ones that formed a surface."""
-        return process_group(type(self))(surface, **{name: getattr(self, name) for name in self.__struct_fields__})
+        return process_group(type(self))(surface, **msgspec.structs.asdict(self))
 
 
 class _DefaultGroup(Protocol):
@@ -427,7 +421,7 @@ type Step = Process | _DefaultGroup
 
 
 class _ProcessGroup(Protocol):
-    """A process applied to a surface with the controls of its record."""
+    """Node callable with one surface and the controls of its process."""
 
     def __call__(self, surface: Expr | None, /, **controls: object) -> Expr: ...
 
@@ -436,13 +430,13 @@ class _Body:
     """Process class as the function its node group is built from."""
 
     def __init__(self, kind: type[Process], /) -> None:
-        hints = get_type_hints(kind, include_extras=True)
-        names = (*(name for name in kind.__struct_fields__ if name != "seed"), "seed")
+        fields = sorted(msgspec.structs.fields(kind), key=lambda field: field.name in Process.__struct_fields__)
+        surface = Parameter("surface", Parameter.POSITIONAL_ONLY, default=None)
         self.plain = kind()
         self.__name__ = item_key(kind)
         self.__module__ = kind.__module__
-        self.__annotations__ = {"surface": Formed, **{name: hints[name] for name in names}}
-        self.__signature__ = Signature((Parameter("surface", Parameter.POSITIONAL_ONLY, default=None), *(Parameter(name, Parameter.KEYWORD_ONLY, default=getattr(self.plain, name)) for name in names)))
+        self.__annotations__ = {surface.name: Formed, **{field.name: field.type for field in fields}}
+        self.__signature__ = Signature((surface, *(Parameter(field.name, Parameter.KEYWORD_ONLY, default=getattr(self.plain, field.name)) for field in fields)))
 
     def __call__(self, surface: Expr | None, /, **controls: object) -> Mapping[str, Input]:
         held, stated = SurfaceState.entered(surface), msgspec.structs.replace(self.plain, **controls)
@@ -452,8 +446,9 @@ class _Body:
 
 def picked[R: msgspec.Struct](kind: type[Enum], choice: Enum | Expr, custom: R, /) -> R:
     """Record a named case holds, one menu selecting every control of it, a case that holds none taking the custom one."""
-    rows = {case: tuple(inputs(custom if case.value is None else case.value).values()) for case in kind}
-    return replace_controls(custom, dict(zip(inputs(custom), menu_switches(choice, rows), strict=True)))
+    defaults = inputs(custom)
+    rows = {case: tuple((defaults if case.value is None else inputs(case.value)).values()) for case in kind}
+    return replace_controls(custom, dict(zip(defaults, menu_switches(choice, rows), strict=True)))
 
 
 def summary(documented: object, /) -> str:
@@ -562,4 +557,4 @@ def _bare() -> dict[str, Input]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Coating", "Coordinates", "Crust", "Formed", "Layer", "Process", "Solid", "Step", "Stock", "Substance", "SurfaceState", "number", "picked"]
+__all__ = ["Coating", "Coordinates", "Crust", "Formed", "Layer", "Process", "Solid", "Step", "Stock", "Substance", "SurfaceState", "number"]

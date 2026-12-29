@@ -21,7 +21,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.render_jobs.queues.notices import Listener, Notice, publish, Test
+from rasm.render_jobs.queues.notices import Listener, Notice
 from rasm.render_jobs.workers.supervision import RunSettings
 from rasm.render_jobs.workers.targets import JobFile, Machine, MachinePool, Renderon, Target
 
@@ -124,7 +124,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
             online = Equals(descriptor=Descriptor(root=bpy.types.Preferences, owner="system", prop=bpy.types.PreferencesSystem.bl_rna.properties["use_online_access"]))
             return Error(Fault.of(BlenderReason.REQUIRED, online.message))
         listener = catch(Listener, exception=ValueError)(url=self.server, topic=self.topic or None).map_error(partial(Fault.of, Reason.INVALID, f"Notice Server {self.server!r}"))
-        return listener.bind(lambda held: publish(held, notice))
+        return listener.bind(lambda held: held.publish(notice))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -133,7 +133,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
 @Operator.of(icon="INFO", options=frozenset())
 def post_test_notice(call: Call) -> Outcome[Finished]:
     """Post a test notice to the topic."""
-    return QUEUE_PREFERENCES.read(call.addon).bind(lambda preferences: preferences.post(Test())).map(lambda _: Finished(reports=(("INFO", "Notice posted"),)))
+    return QUEUE_PREFERENCES.read(call.addon).bind(lambda preferences: preferences.post(Notice.test())).map(lambda _: Finished(reports=(("INFO", "Notice posted"),)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
