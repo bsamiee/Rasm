@@ -250,18 +250,22 @@ extension URL {
             let file = pending.appending(component: id.uuidString).appendingPathExtension("air")
             let flags = source == stamp ? arguments : arguments + moduleFlags
             let report = try await metal.run(flags + ["-c", source, "-o", file.filePath.string, "-MD", "-MF", "-"] + dependencyOptions)
-            rebuilt[source] = Library.Object(id: id, headers: dependencies(report[...], excluding: excluded))
+            let headers = dependencies(report[...], excluding: excluded)
+            rebuilt[source] = Library.Object(id: id, headers: headers)
+            let paths = headers.union([source])
+            switch locations[source] {
+            case let folder? where paths.allSatisfy({ FilePath($0).isRelative && snapshot[$0] != nil }):
+                let files = try fingerprints(paths.union(settings), matching: snapshot).filter { paths.contains($0.key) }
+                let air = try CompilerError.catching { try Data(contentsOf: file, options: .mappedIfSafe) }
+                try SharedObject(files: files, air: air).save(in: folder)
+            default: ()
+            }
         }
         let cached = reusable.filter { unchanged.contains($0.key) }
         let members = cached.merging(hits) { _, new in new }.merging(rebuilt) { _, new in new }
         let compiled = sourceKeys.compactMap { members[$0] }
         let dependenciesToHash = Set(compiled.lazy.flatMap(\.headers)).union(declared)
-        let captured = previous?.objects == members ? inputs.filter { dependenciesToHash.contains($0.key) } : try fingerprints(dependenciesToHash)
-        let modified = dependenciesToHash.filter { path in snapshot[path].map { $0 != captured[path] } ?? false }
-        switch modified.sorted() {
-        case []: ()
-        case let paths: throw .modifiedInputs(paths)
-        }
+        let captured = previous?.objects == members ? inputs.filter { dependenciesToHash.contains($0.key) } : try fingerprints(dependenciesToHash, matching: snapshot)
 
         let linkInputs = compiled.map(\.id)
         let outputDigest: Data
@@ -279,17 +283,6 @@ extension URL {
             }
         }
 
-        let shareable = rebuilt.compactMap { source, object -> (URL, URL, [String: Data])? in
-            locations[source].flatMap { folder in
-                let paths = object.headers.union([source])
-                let files = Dictionary(uniqueKeysWithValues: paths.lazy.filter { FilePath($0).isRelative }.compactMap { path in snapshot[path].map { (path, $0) } })
-                return files.count == paths.count ? (folder, object.file(in: cache), files) : nil
-            }
-        }
-        _ = try await shareable.concurrentMap { folder, file, files async throws(CompilerError) in
-            let air = try CompilerError.catching { try Data(contentsOf: file, options: .mappedIfSafe) }
-            try SharedObject(files: files, air: air).save(in: folder)
-        }
         let state = Library(driver: driver, invocation: invocation, inputs: captured, headers: inventory, objects: members, linkInputs: linkInputs, linkOptions: link, output: outputDigest)
         try CompilerError.catching {
             try PropertyListEncoder().encode(state).write(to: manifest, options: .atomic)
@@ -376,8 +369,13 @@ extension URL {
         }
     }
 
-    private func fingerprints(_ paths: Set<String>) throws(CompilerError) -> [String: Data] {
-        try Dictionary(uniqueKeysWithValues: paths.map { path throws(CompilerError) in (path, try digest(URL(filePath: resolvedPath(path)))) })
+    private func fingerprints(_ paths: Set<String>, matching previous: [String: Data] = [:]) throws(CompilerError) -> [String: Data] {
+        let captured = try Dictionary(uniqueKeysWithValues: paths.map { path throws(CompilerError) in (path, try digest(URL(filePath: resolvedPath(path)))) })
+        let modified = paths.filter { path in previous[path].map { $0 != captured[path] } ?? false }
+        return switch modified.sorted() {
+        case []: captured
+        case let paths: throw .modifiedInputs(paths)
+        }
     }
 
     private func existingDigest(_ url: URL) throws(CompilerError) -> Data? {
