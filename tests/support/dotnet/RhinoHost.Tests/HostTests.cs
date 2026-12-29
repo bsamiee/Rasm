@@ -1,7 +1,7 @@
-#if WINDOWS
-#endif
-
 using System.Drawing;
+#if WINDOWS
+using System.Reflection;
+#endif
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Events;
 using Rhino;
