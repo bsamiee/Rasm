@@ -297,10 +297,11 @@ public struct ResolvedPalette: Hashable, Sendable {
         }
         let base =
             resolved.solvedPalette.map { solved in
+                let inherited = storage.configuration
                 var configuration = solved.storage.configuration
-                configuration.chartOverride = chartOverride
-                configuration.overrides = overrides.merging(configuration.overrides) { _, solved in solved }
-                configuration.tokenOverrides = tokenOverrides
+                configuration.chartOverride = inherited.chartOverride
+                configuration.overrides = inherited.overrides.merging(configuration.overrides) { _, solved in solved }
+                configuration.tokenOverrides = inherited.tokenOverrides
                 return replacing(configuration)
             } ?? self
         let roles = grouped(resolved.document.colors).mapKeyedValues { role, layers in AdaptiveColor(overrides: layers, fallback: AdaptiveColor(.unadjusted(role), in: base)) }
