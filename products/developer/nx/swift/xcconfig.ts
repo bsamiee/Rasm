@@ -91,6 +91,7 @@ const read = (
 const Xcconfig = {
     locate,
     read: (workspaceRoot: string, file: string) => read(workspaceRoot, file),
+    releaseFlags: (files: readonly { readonly assignments: readonly Assignment[] }[]) => Option.toArray(Xcconfig.evaluate(files.flatMap(Struct.get('assignments')), { conditions: { config: 'Release' }, unstated: Function.constUndefined }).setting('SWIFT_OPTIMIZATION_LEVEL')).flatMap((level) => ['-Xswiftc', level]),
     assignments: (settings: Record.ReadonlyRecord<string, string | readonly string[]>) => Array.sortWith(Record.toEntries(settings), Struct.get(0), String.Order).map(([key, value]) => assign(key, Array.ensure(value).join(' '))),
     evaluate: (assignments: readonly Assignment[], { conditions = {}, unstated }: { readonly conditions?: Record.ReadonlyRecord<string, string>; readonly unstated: (name: string) => string | undefined }) => {
         const applicable = assignments.filter((row) => row.conditions.every(({ key, value }) => value === '*' || Glob.match(Glob.make(value), conditions[key] ?? '')));

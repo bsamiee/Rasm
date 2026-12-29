@@ -118,13 +118,7 @@ const benchExecutor = benchmarkExecutor(
         thresholds: { alpha: 0.01, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, allocTolerance: 0.01 },
     },
     Effect.fnUntraced(function* ({ packagePath, dynamicManifest, mode, target, executable, __unparsed__: words }, { root, project, nxJsonConfiguration }) {
-        const optimizationLevel = yield* Config.String('XCODE_XCCONFIG_FILE').pipe(
-            Config.option,
-            Effect.map(Option.toArray),
-            Effect.flatMap(Effect.forEach((file) => Xcconfig.read(root, resolve(root, file)))),
-            Effect.map((files) => Xcconfig.evaluate(files.flatMap(Struct.get('assignments')), { conditions: { config: 'Release' }, unstated: Function.constUndefined }).setting('SWIFT_OPTIMIZATION_LEVEL')),
-        );
-        const compilation = Option.toArray(optimizationLevel).flatMap((level) => ['-Xswiftc', level]);
+        const compilation = yield* Config.String('XCODE_XCCONFIG_FILE').pipe(Config.option, Effect.map(Option.toArray), Effect.flatMap(Effect.forEach((file) => Xcconfig.read(root, resolve(root, file)))), Effect.map(Xcconfig.releaseFlags));
         const checkout = Effect.fnUntraced(function* ({ root: tree, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
             const cwd = join(tree, packagePath);
             const scratch = resolve(tree, SwiftPackage.scratchPath(tree === root ? NxWorkspace.cacheRoot(root, nxJsonConfiguration) : '.cache', packagePath));

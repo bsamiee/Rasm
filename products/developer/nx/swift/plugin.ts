@@ -84,16 +84,16 @@ const plugin = Plugin({
         const xcode = yield* XcodeProject.read(workspaceRoot, containerFiles);
         const xcconfigs = yield* context.env('XCODE_XCCONFIG_FILE').pipe(
             Option.toArray,
-            Effect.forEach((file) => Effect.map(Xcconfig.read(workspaceRoot, resolve(workspaceRoot, file)), Struct.get('files'))),
+            Effect.forEach((file) => Xcconfig.read(workspaceRoot, resolve(workspaceRoot, file))),
         );
-        const [xcconfigOverride, xcconfigInstalled] = Array.partition(xcconfigs.flat(), ({ path }) => Result.liftPredicate(relativize(path), NxWorkspace.isWorkspacePath, () => path));
+        const [xcconfigOverride, xcconfigInstalled] = Array.partition(xcconfigs.flatMap(Struct.get('files')), ({ path }) => Result.liftPredicate(relativize(path), NxWorkspace.isWorkspacePath, () => path));
+        const benchmarkFlags = Xcconfig.releaseFlags(xcconfigs);
         const containers = yield* Effect.forEach(
             xcode.containers,
             Effect.fnUntraced(function* (container) {
                 const { path, file, schemes, buildFiles } = container;
                 const workspace = extname(path) === '.xcworkspace';
                 const packaging = Array.dedupe(schemes.filter((scheme) => workspace && scheme.containers.some(isPackagePath)).map(Struct.get('name')));
-                const owners = xcode.containers.filter((other) => extname(other.path) === '.xcworkspace' && other.referencedContainers.includes(path));
                 const root = workspace ? path : dirname(path);
                 const documents = buildFiles.filter((buildFile) => NxWorkspace.isContained(buildFile) && extname(buildFile) === '.icon');
                 return {
@@ -110,7 +110,6 @@ const plugin = Plugin({
                     ),
                     codegen: yield* Effect.forEach(documents.slice(0, 1), () => context.codegen({ root, technology: 'xcode', module: `${context.pluginName}/icons`, options: { documents } })),
                     name: Predicate.isTupleOf(packaging, 1) ? packaging[0] : basename(path, extname(path)),
-                    buildContainer: Predicate.isTupleOf(owners, 1) ? owners[0] : container,
                 };
             }),
         );
@@ -254,7 +253,7 @@ const plugin = Plugin({
                                       ...compilation,
                                       cache: false,
                                       inputs,
-                                      options: { commands: [[...releaseBuild, '--product', target.name]] },
+                                      options: { commands: [[...releaseBuild, ...benchmarkFlags, '--product', target.name]] },
                                       metadata: { description: `Builds benchmark target ${target.name} of ${packageName} in release`, help: Plugin.help('swift build --help', '--jobs', '4') },
                                   }),
                                   suite.gated
@@ -371,13 +370,15 @@ const plugin = Plugin({
         const containerParts = containers
             .filter((container) => container.packages.isSubsetOf(packageFolders))
             .flatMap((container): readonly ProjectPart[] => {
-                const { path, file, schemes, root, name, buildContainer, codegen, released } = container;
+                const { path, file, schemes, root, name, codegen, released } = container;
+                const owners = released ? containers.filter((other) => !other.released && other.referencedContainers.includes(path)) : [];
+                const buildContainer = Predicate.isTupleOf(owners, 1) ? owners[0] : container;
                 const containerCache = posix.join(xcodeCache, name);
-                const derivedData = posix.join(containerCache, 'DerivedData');
+                const derivedData = posix.join(xcodeCache, buildContainer.name, 'DerivedData');
                 const technology = 'xcode' as const;
                 const output = options.outputPath === undefined ? undefined : resolveOutput(options.outputPath, root, name);
                 const firstScheme = buildContainer.path === path ? schemes[0] : undefined;
-                const isWorkspace = extname(buildContainer.path) === '.xcworkspace';
+                const isWorkspace = !buildContainer.released;
                 const lock = posix.join(buildContainer.path, isWorkspace ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
                 const flags = [isWorkspace ? '-workspace' : '-project', buildContainer.path, '-skipMacroValidation', '-skipPackagePluginValidation'] as const;
                 const stateIn = (folder: string) => ['-derivedDataPath', folder] as const;
@@ -420,7 +421,8 @@ const plugin = Plugin({
                 const scopes = [buildScope, checkScope, scopeFor('test', testSchemes), archiveScope];
                 const schemePackages = Array.dedupe(scopes.flatMap(Struct.get('members'))).filter((node): node is LocalPackage => 'packageName' in node);
                 const packageLock = schemePackages[0] === undefined ? undefined : posix.join(schemePackages[0].folder, 'Package.resolved');
-                const sharedFiles = [file, buildContainer.file, lock, ...container.inputs.filter((input) => extname(input) !== '.xctestplan'), ...Array.fromNullishOr(packageLock)];
+                const locks = [lock, ...Array.fromNullishOr(packageLock)];
+                const sharedFiles = [buildContainer.file, ...locks, ...container.inputs.filter((input) => extname(input) !== '.xctestplan')];
                 const filesets = (files: readonly string[]) => files.filter(NxWorkspace.isContained).map((filePath) => NxWorkspace.fileset(filePath));
                 const inputsFor = ({ projects, files, members }: ReturnType<typeof scopeOf>, isTested = false): NonNullable<TargetConfiguration['inputs']> => [
                     ...projects.flatMap((project) => [...NxWorkspace.filesIn(project.root), ...(isTested ? [] : [`!${NxWorkspace.fileset(project.root, '**/*.xctestplan')}`])]),
@@ -453,7 +455,7 @@ const plugin = Plugin({
                     compilerLog: logOf(configuration),
                     ...(sources.length > 0 && { refresh }),
                 });
-                const lintInputs = Array.fromNullishOr(options.swiftlint).flatMap((config) => [NxWorkspace.fileset(config), { runtime: 'swiftlint version' }]);
+                const lintInputs = Array.fromNullishOr(options.swiftlint).flatMap((config) => [NxWorkspace.fileset(config), { runtime: 'realpath "$(command -v swiftlint)" && swiftlint version' }]);
                 const compiledFiles = checkScope.projects
                     .flatMap(Struct.get('buildFiles'))
                     .flatMap((buildFile) => [buildFile, ...(sourceFiles.get(buildFile) ?? [])])
@@ -660,16 +662,17 @@ const plugin = Plugin({
                         : []),
                 ];
                 const installationPatterns = installable.length > 0 ? [Glob.escape(installation)] : [];
-                const clean: Plugin['CleanContribution'] =
-                    firstScheme === undefined
-                        ? { patterns: installationPatterns, metadata: { description: `Removes the declared outputs and installation folder of ${name}` } }
+                const clean: Plugin['CleanContribution'] = {
+                    patterns: [Glob.escape(posix.join(containerCache, 'Products')), ...installationPatterns],
+                    cachePatterns: [Glob.escape(containerCache)],
+                    ...(firstScheme === undefined
+                        ? { metadata: { description: `Removes the outputs, test products and installation folder of ${name} and under configuration cache its staging folders` } }
                         : {
                               parallelism: false,
                               commands: [{ command: invoke('clean', firstScheme.name), when: ['xcodebuild', '-version'] }],
-                              patterns: [Glob.escape(posix.join(containerCache, 'Products')), ...installationPatterns],
-                              cachePatterns: [Glob.escape(containerCache)],
-                              metadata: { description: `Removes the build folders of every scheme of ${buildContainer.path} and its installation folder, and under configuration cache the DerivedData and test products of this checkout`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
-                          };
+                              metadata: { description: `Removes the build folders of every scheme of ${buildContainer.path} and its installation folder, and under configuration cache its DerivedData`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
+                          }),
+                };
                 return [
                     {
                         file,
@@ -677,7 +680,7 @@ const plugin = Plugin({
                         name,
                         technology,
                         targets,
-                        clean: firstScheme === undefined && installationPatterns.length === 0 ? undefined : clean,
+                        clean: schemes.length === 0 ? undefined : clean,
                         release: released && archives.length > 0 ? { manifest: relative(root, file), feed: feeds[0] } : undefined,
                         buildFiles: Array.dedupe(scopes.flatMap(({ projects }) => projects.flatMap(({ buildFiles, scriptFiles }) => [...buildFiles, ...scriptFiles]))).filter(NxWorkspace.isContained),
                     },
@@ -693,7 +696,7 @@ const plugin = Plugin({
                                 runTarget('swiftlint', 'check', {
                                     ...run,
                                     weight: 1,
-                                    inputs: [...inputsFor({ ...checkScope, members }), ...lintInputs],
+                                    inputs: [...filesets([...locks, ...xcconfigOverride]), ...inputsOf(members), XCODE_VERSION, ...lintInputs],
                                     dependsOn: [{ projects: [name], target: targetName('check', technology) }],
                                     options: { commands: [], ...lint(configurationOf('analyze'), sources, { folders, commands: analyses([]) }) },
                                     metadata: { description: `Runs the SwiftLint analyzer rules over the compiler invocation of ${member.name}`, help: Plugin.help('swiftlint analyze --help', '--quiet') },

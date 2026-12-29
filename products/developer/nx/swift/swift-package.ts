@@ -245,7 +245,8 @@ const SwiftPackage = {
                 const searchPathsOf = (flags: readonly string[]) => Array.dedupe(flags.filter((flag) => flag.startsWith('-I') && flag.length > 2).map((flag) => flag.slice(2)));
                 const headerInputs = (paths: readonly string[]) => paths.filter(NxWorkspace.isWorkspacePath).map((dir) => NxWorkspace.fileset(dir, '**/*.{h,hh,hpp,hxx,inl,ipp,modulemap,apinotes,tpp}'));
                 const hasBenchmarks = dump.targets.some(({ pluginUsages }) => pluginUsages?.some(({ plugin }) => plugin?.[0] === BENCHMARK_PLUGIN));
-                const inputs = [...sources.map((pattern) => posix.join('{workspaceRoot}', pattern)), NxWorkspace.fileset(folder, '.swiftpm/configuration/*.json'), ...environment.map((env) => ({ env }))];
+                const manifestInput = (pattern: string) => posix.join('{workspaceRoot}', pattern);
+                const inputs = [...Array.difference(sources, maps).map(manifestInput), NxWorkspace.fileset(folder, '.swiftpm/configuration/*.json'), ...environment.map((env) => ({ env }))];
                 const targetFolders = yield* Effect.forEach(
                     dump.targets,
                     Effect.fnUntraced(function* (target) {
@@ -382,7 +383,7 @@ const SwiftPackage = {
                     targets,
                     requirements: remotes.flatMap(({ url, ranges }) => ranges.filter(({ lowerBound, upperBound }) => [SemVer.bumpMajor, SemVer.bumpMinor].some((bump) => SemVer.equals(upperBound, bump(SemVer.release(lowerBound))))).map(({ lowerBound }) => ({ package: folder, url, from: SemVer.format(lowerBound) }))),
                     ...packageLocation(folder, dump),
-                    inputs,
+                    inputs: [...inputs, ...maps.map(manifestInput)],
                     listings: [...maps, ...listings],
                     sources: [...manifest.map(escapeGlob), ...targets.filter(({ type }) => type === 'plugin').map(({ path }) => posix.join(escapeGlob(path), '**/*.swift'))],
                 };

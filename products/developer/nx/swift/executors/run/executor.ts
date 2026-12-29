@@ -4,7 +4,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Duration, Effect, FileSystem, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Boolean, Duration, Effect, FileSystem, Option, Record, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
 import { runDeveloperTool } from '#/run-developer-tool';
 import { runTests } from '#/run-tests';
 
@@ -18,21 +18,20 @@ const Invocation = Schema.String.pipe(Schema.NonEmptyArray);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readInvocations = Effect.fnUntraced(function* (...logs: readonly string[]) {
-    const texts = yield* Effect.forEach(logs, NxWorkspace.readOptional);
-    const lines = texts.toReversed().flatMap((text) => Option.getOrElse(text, () => '').split('\n'));
-    const newest = new Map(lines.flatMap((line) => Array.fromNullishOr(COMPILER_INVOCATION.exec(line)?.groups?.['list']).map((list) => [list.replaceAll(/\\(?=.)/gv, ''), line] as const)));
-    const records = yield* Effect.forEach(
-        newest,
-        ([list, line]) =>
-            Effect.map(NxWorkspace.readOptional(list), (text) => ({
-                line,
-                sources: Option.getOrElse(text, () => '')
-                    .split('\n')
-                    .filter(String.isNonEmpty),
-            })),
-        { concurrency: 'unbounded' },
+const readInvocations = Effect.fnUntraced(function* (log: string, printed?: string) {
+    const readLines = (file: string) =>
+        Effect.map(NxWorkspace.readOptional(file), (text) =>
+            Option.getOrElse(text, () => '')
+                .split('\n')
+                .filter(String.isNonEmpty),
+        );
+    const fresh = printed === undefined ? [] : (yield* readLines(printed)).toReversed();
+    const lines = [...fresh, ...(yield* readLines(log))];
+    const newest = Array.groupBy(
+        lines.flatMap((line) => Array.fromNullishOr(COMPILER_INVOCATION.exec(line)?.groups?.['list']).map((list) => ({ list: list.replaceAll(/\\(?=.)/gv, ''), line }))),
+        Struct.get('list'),
     );
+    const records = yield* Effect.forEach(Record.values(newest), ([{ list, line }]) => Effect.map(readLines(list), (sources) => ({ line, sources })), { concurrency: 'unbounded' });
     return records.filter(({ sources }) => sources.length > 0);
 });
 
@@ -88,13 +87,9 @@ const runExecutor = executor(
         const readCurrent = Effect.fnUntraced(function* (log: string) {
             const modifiedAt = yield* modificationTime(log);
             const compiledSources = Option.isNone(modifiedAt) ? [] : (yield* readInvocations(log)).flatMap(Struct.get('sources'));
-            const edits = yield* Effect.forEach(
-                compiledSources.filter((source) => folders.some((folder) => NxWorkspace.isContained(relative(folder, source)))),
-                modificationTime,
-                { concurrency: 'unbounded' },
-            );
-            const current = Array.difference(requiredSources, compiledSources).length === 0 && edits.every((editTime) => Option.isSome(editTime) && Option.exists(modifiedAt, (date) => editTime.value <= date));
-            return current ? Option.some(compiledSources) : Option.none();
+            const dependencies = compiledSources.filter((source) => folders.some((folder) => NxWorkspace.isContained(relative(folder, source))));
+            const edits = yield* Effect.forEach(log === invocations ? dependencies : [...dependencies, ...Array.fromNullishOr(invocations)], modificationTime, { concurrency: 'unbounded' });
+            return Array.difference(requiredSources, compiledSources).length === 0 && edits.every((editTime) => Option.isSome(editTime) && Option.exists(modifiedAt, (date) => editTime.value <= date));
         });
         const writeLog = Effect.fnUntraced(function* (log: string, round: readonly Array.NonEmptyReadonlyArray<string>[]) {
             const staging = yield* fs.makeTempDirectoryScoped({ directory: dirname(log) });
@@ -105,37 +100,27 @@ const runExecutor = executor(
                 Sink.as(new Uint8Array()),
             );
             const compilation = yield* Effect.exit(Effect.forEach(round, (argv) => invoke(argv, { stdout: teeSink }), { discard: true }));
-            const records = yield* Effect.filter(
-                yield* readInvocations(outputLog, log),
-                (record) =>
-                    Effect.map(
-                        Effect.forEach(record.sources, (source) => fs.exists(source)),
-                        (present) => present.length > 0 && present.every(Boolean),
-                    ),
-                { concurrency: 'unbounded' },
-            );
+            const records = yield* Effect.filter(yield* readInvocations(log, outputLog), (record) => Effect.map(Effect.forEach(record.sources, fs.exists), Boolean.every), { concurrency: 'unbounded' });
             yield* fs.writeFileString(mergedLog, records.map(({ line }) => `${line}\n`).join(''));
             yield* fs.rename(mergedLog, log);
             yield* compilation;
             return records.flatMap(Struct.get('sources'));
         }, Effect.scoped);
-        const withLock = <A, E, R>(path: string, body: Effect.Effect<A, E, R>) => fs.makeDirectory(dirname(path), { recursive: true }).pipe(Effect.andThen(NxRuntime.lock(`${path}.lock`)), Effect.andThen(body), Effect.scoped);
-        const refreshCommands = refresh?.commands ?? commands;
-        const refreshLog = Effect.fnUntraced(function* (log: string) {
-            const unlessCurrent = <E, R>(update: Effect.Effect<readonly string[], E, R>) => Effect.flatMap(readCurrent(log), Option.match({ onSome: (current) => Effect.succeed(current), onNone: () => update }));
-            const compiledSources = yield* commands.length > 0 ? withLock(log, writeLog(log, commands)) : unlessCurrent(withLock(log, unlessCurrent(writeLog(log, refreshCommands))));
-            const rebuild = Effect.gen(function* () {
-                const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'swift-analysis-' });
-                const temporaryLog = join(scratch, basename(log));
-                const full = yield* writeLog(
-                    temporaryLog,
-                    refreshCommands.map((argv) => Array.map(argv, (word, index) => (argv[index - 1] === '-derivedDataPath' ? join(scratch, 'DerivedData') : word))),
-                );
-                const missing = Array.difference(requiredSources, full);
-                return yield* missing.length === 0 ? Effect.succeed(temporaryLog) : NxError.of({ _tag: 'Missing', expected: 'a Swift compiler invocation of each source', searched: missing }, log);
+        const refreshLog = (log: string) => {
+            const recovery = `${log}.analysis`;
+            const refreshCommands = refresh?.commands ?? commands;
+            const unlessCurrent = <E, R>(update: Effect.Effect<string, E, R>) => (commands.length > 0 ? update : Effect.flatMap(Effect.findFirst([log, recovery], readCurrent), Option.match({ onSome: Effect.succeed, onNone: () => update })));
+            const analyze = Effect.gen(function* () {
+                const compiled = yield* writeLog(log, commands.length > 0 ? commands : refreshCommands);
+                const rebuild = Effect.gen(function* () {
+                    const round = refreshCommands.map((argv) => Array.map(argv, (word, index) => (argv[index - 1] === '-derivedDataPath' ? `${word}-analysis` : word)));
+                    const missing = Array.difference(requiredSources, yield* writeLog(recovery, round));
+                    return yield* missing.length === 0 ? Effect.succeed(recovery) : NxError.of({ _tag: 'Missing', expected: 'a Swift compiler invocation of each source', searched: missing }, log);
+                });
+                return yield* Array.difference(requiredSources, compiled).length === 0 ? Effect.succeed(log) : rebuild;
             });
-            return yield* Array.difference(requiredSources, compiledSources).length === 0 ? Effect.succeed(log) : rebuild;
-        });
+            return unlessCurrent(NxRuntime.lock(`${log}.lock`).pipe(Effect.andThen(unlessCurrent(analyze)), Effect.scoped));
+        };
         const directories = yield* Effect.forEach(results, (path) => {
             const destination = resolve(root, path);
             const staging = resolve(root, stage ?? dirname(destination));
