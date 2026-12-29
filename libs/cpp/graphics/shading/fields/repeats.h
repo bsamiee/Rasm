@@ -110,7 +110,8 @@ static inline shading_pattern_reach shading_pattern_step(
     const float across = lines.along.x * (crossed && !level ? 16.0F : 1.0F);
     const float down = lines.along.y * (crossed && level ? 16.0F : 1.0F);
     const float column = __builtin_floorf(((x - up * lines.up.x) * across + (y - up * lines.up.y) * down) / (lines.along.x * across + lines.along.y * down));
-    return shading_pattern_reached(lines, width, height, column + STATIC_CAST(float, beyond), up);
+    const bool along = crossed || width * lines.along.x + height * lines.along.y != 0.0F;
+    return shading_pattern_reached(lines, width, height, along ? column + STATIC_CAST(float, beyond) : 0.0F, up);
 }
 
 MEANING("Nearest pattern that comes round on the sides of a tile, or on one of them, within the change its author allows. A side of 0 stays open") static inline shading_pattern_fit
