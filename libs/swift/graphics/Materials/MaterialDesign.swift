@@ -97,7 +97,7 @@ internal import Synchronization
 
     // --- [STEPS]
 
-    public var seed: UInt32 { reading { $0.seed } }
+    public var seed: UInt32 { reading { graph in unsafe graph.seed } }
     public var steps: [Step] { reading { graph in unsafe listed(graph.nodes, graph.count, isField: false) } }
     public var fields: [Step] { reading { graph in unsafe listed(graph.fields, graph.field_count, isField: true) } }
     public var weathered: Range<Int> { reading { graph in unsafe (graph.formed == 0 ? graph.count : graph.formed)..<graph.count } }

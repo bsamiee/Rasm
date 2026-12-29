@@ -90,7 +90,7 @@ public enum MaterialLanes: Sendable {
             let nodes = unsafe own + given.map { rows in unsafe Self.node(rows.stage, at: rows.place, holding: arena.copy(rows.rows), size: rows.rows.count, in: arena) }
             var record = unsafe material_instance()
             unsafe (record.given, record.given_count) = (arena.buffer(nodes), nodes.count)
-            unsafe record.textures = arena.buffer(held)
+            unsafe record.textures = arena.objects(held)
             unsafe record.texture_count = held.count
             unsafe (record.object, record.instance, record.face) = (object, instance, face)
             return unsafe record

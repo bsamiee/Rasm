@@ -302,9 +302,8 @@ extension MaterialLibrary {
         let atlas = try unsafe runtime.made { atlas, error in unsafe runtime.atlas_create(handle, arena.stored(body).unsafelyUnwrapped, arena.stored(raster).unsafelyUnwrapped, atlas, error) }
         defer { unsafe runtime.atlas_destroy(atlas) }
         let laid = unsafe runtime.atlas_domain_read(atlas)
-        func texture(_ held: UnsafeMutableRawPointer?) -> (any MTLTexture)? { unsafe held.flatMap { held in unsafe Unmanaged<AnyObject>.fromOpaque(held).takeUnretainedValue() as? any MTLTexture } }
         return unsafe MaterialProgram.Domain(
-            placement: laid.placement, width: texels.x, height: texels.y, positions: texture(laid.positions), charts: texture(laid.charts),
+            placement: laid.placement, width: texels.x, height: texels.y, positions: laid.positions?.takeUnretainedValue(), charts: laid.charts?.takeUnretainedValue(),
             continuations: Array(UnsafeBufferPointer(start: laid.continuations, count: laid.continuation_count)), across: laid.across, down: laid.down, padding: Int(laid.padding))
     }
 }

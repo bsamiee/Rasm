@@ -115,7 +115,7 @@ internal import Synchronization
     ) throws(RenderingError) {
         let (module, verify) =
             switch unsafe NativeLibrary.resolve("material_interface_verify", as: material_interface_verifier.self, in: binary.path(percentEncoded: false), keepLoaded: true) {
-            case let resolved?: unsafe resolved
+            case let resolved?: resolved
             case nil: throw RenderingError.unavailable(.materials)
             }
         let arena = RecordArena()
@@ -304,6 +304,10 @@ extension RecordArena {
     }
 
     @unsafe func buffer<Value>(_ elements: some Collection<Value>) -> UnsafePointer<Value>? { unsafe elements.isEmpty ? nil : copy(elements) }
+
+    @unsafe func objects(_ held: [Unmanaged<any MTLTexture>?]) -> UnsafePointer<(any MTLTexture)?>? {
+        unsafe buffer(held).map { first in unsafe UnsafeRawPointer(first).assumingMemoryBound(to: (any MTLTexture)?.self) }
+    }
 
     @unsafe func stored<Value>(_ value: Value?) -> UnsafePointer<Value>? { unsafe value.map { held in unsafe copy(CollectionOfOne(held)) } }
 

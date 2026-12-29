@@ -198,17 +198,20 @@ extension MaterialSurface: Equatable {
 
     public var environment: Environment {
         edits.withLock { _ in
-            var radiance: Unmanaged<any MTLTexture>?
-            var filtered: Unmanaged<any MTLTexture>?
+            var maps = [Unmanaged<any MTLTexture>?](repeating: nil, count: 2)
             var sun = shading_light()
-            let record = unsafe library.runtime.lighting_environment_read(handle, &radiance, &filtered, &sun)
+            let record = unsafe maps.withUnsafeMutableBufferPointer { maps in
+                unsafe maps.withMemoryRebound(to: (any MTLTexture)?.self) { maps in
+                    unsafe library.runtime.lighting_environment_read(handle, maps.baseAddress, maps.baseAddress.map { first in unsafe first + 1 }, &sun)
+                }
+            }
             func map(_ held: Unmanaged<any MTLTexture>?) -> any MTLTexture {
-                switch unsafe held {
+                switch held {
                 case let held?: unsafe held.takeUnretainedValue()
                 case nil: preconditionFailure("A lighting holds both of its maps")
                 }
             }
-            return unsafe Environment(record: record, sun: sun, radiance: map(radiance), filtered: map(filtered))
+            return unsafe Environment(record: record, sun: sun, radiance: map(maps[0]), filtered: map(maps[1]))
         }
     }
 }

@@ -159,8 +159,10 @@ public import VectorLayout
         defer { withExtendedLifetime((design, images, backing)) {} }
         let textures = try unsafe images.map { binding throws(RenderingError) in try unsafe (binding?.texture).map(library.unretained) }
         let handle = try unsafe library.runtime.made { program, error in
-            textures.withUnsafeBufferPointer { held in
-                unsafe library.runtime.design_compile(design.handle, held.baseAddress, held.count, backing.map { unsafe Unmanaged.passUnretained($0).toOpaque() }, program, error)
+            unsafe textures.withUnsafeBufferPointer { held in
+                unsafe held.withMemoryRebound(to: (any MTLTexture)?.self) { held in
+                    unsafe library.runtime.design_compile(design.handle, held.baseAddress, held.count, backing.map { unsafe Unmanaged.passUnretained($0).toOpaque() }, program, error)
+                }
             }
         }
         unsafe self.init(handle, in: library)
