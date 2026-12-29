@@ -34,7 +34,7 @@ func registerHostCalls() {
     }
 
     ["effect_layer_body", "effect_layer_styles", "viewport_reflected"].forEach { function in
-        BenchmarkCase("PipelineLibrary", function, 1, "pipelines", moves: [.timed]) { _ in
+        BenchmarkCase<PipelineLibrary, any MTLComputePipelineState>("PipelineLibrary", function, 1, "pipelines", moves: [.timed]) { _ in
             try PipelineLibrary(device: Renderer.shared.device, bundle: EffectLibrary.bundle)
         } run: { library in
             let (stated, named, descriptor) = (MTL4LibraryFunctionDescriptor(), MTL4SpecializedFunctionDescriptor(), MTL4ComputePipelineDescriptor())

@@ -192,7 +192,7 @@ Package, build, and test settings in force:
 `Rasm-Package-Metal.xctestplan` enables shader validation for pipelines that opt in. `PipelineLibrary` sets `MTL4PipelineOptions.shaderValidation` to `.enabled` before compilation. Read `shaderValidation` on the compiled pipeline for the effective state.
 
 Layering rules:
-- Manifests whose targets reach C modules (root, `DarwinExports`, benchmark packages) and `app.xcconfig` add `-Xcc -std=c2y` for the Clang importer
+- Manifests whose targets reach C modules (root, `DarwinExports`, `swift-benchmarks`) and `app.xcconfig` add `-Xcc -std=c2y` for the Clang importer
 - `app.xcconfig` holds `SWIFT_VERSION` and the Debug `-Onone` and `-O0` rows, as SwiftPM sets them for package targets
 - `XCODE_XCCONFIG_FILE` lays `xcode.xcconfig` over every target, package targets included, above project settings
 - `app.xcconfig` includes `xcode.xcconfig`, so apps opened outside the shell build with the same rows
@@ -231,7 +231,7 @@ Metal compilation:
 |  [01]   | `Rasm-Package`        | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `build-for-testing`, `test`, `upgrade`, `clean`  |
 |  [02]   | App projects          | App folder                       | `codegen`, `build`, `check`, `install`, `archive`, `pack`, `clean` |
 |  [03]   | Suites with a host    | Suite folder                     | `test-host`, with `metadata.host` `metal` or `vision`              |
-|  [04]   | Benchmark packages    | Package folder                   | `check`, `upgrade`, `clean`                                        |
+|  [04]   | `swift-benchmarks`    | `tests/benchmarks/swift`         | `check`, `upgrade`, `clean`                                        |
 |  [05]   | Benchmark executables | Target folder                    | `build`, `bench`, with `metadata.host` `metal` when Metal-bound    |
 |  [06]   | C and ObjC++ modules  | Module folder                    | `check` and `fix` through `clang-tidy`                             |
 |  [07]   | Swift modules         | Module folder                    | `check` through `swiftlint analyze`                                |
@@ -247,6 +247,7 @@ Inference rules:
 - Xcode and benchmark `build` run uncached, as their products stay in the incremental state of `xcodebuild` and SwiftPM
 - `check` analyzes in the DerivedData of `build`, where `Logs/<configuration>.log` keeps the newest compiler invocation of each module for SwiftLint
 - Xcode prints compiler calls only during compilation. `-showBuildSettingsForIndex` omits package modules
+- Debug builds keep DWARF in the objects. Installs still emit dSYMs. Running `dsymutil` on local test frameworks would try to copy Swift interfaces from the cache's virtual toolchain path
 - `Rasm-Package:check` joins that analysis with SwiftLint for each module, including app libraries. Edits reach every dependent module
 - App analysis covers its entry points, including `RelayMain.swift` and `RelayWidgetMain.swift`. The package owns analysis of their libraries
 - Nx retains compiler records even when compilation fails. Missing inputs prompt incremental analysis, then a rebuild in `DerivedData-analysis` if records are still missing
@@ -397,7 +398,7 @@ Add a dependency:
 1. Add `(.package(url: "<url>", from: "<newest tag>"), [<products>])` to `catalog` under its field divider
 2. Name each product as a string in target dependency lists
 3. Run `nx upgrade Rasm-Package` to resolve it into `Package.resolved`
-4. Run `nx upgrade` on `DarwinExports` and both benchmark packages, as their locks hold each package a root module needs and builds refuse an old one
+4. Run `nx upgrade` on `DarwinExports` and `swift-benchmarks` to resolve the root dependencies in each standalone lockfile
 
 Change a setting:
 1. Find its owner in `[04]-[SETTINGS]`, and edit that file alone
