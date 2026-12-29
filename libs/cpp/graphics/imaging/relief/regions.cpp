@@ -204,7 +204,7 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_regions_plan(const imaging_region_search* search, const scheduling_request* request, void* _Nullable room, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
+extern "C" auto imaging_regions_plan(const imaging_region_search* search, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return stated([&] { return accepted(*search, *request).transform([&] { return searched(*search, *request); }); }, room, size, refusal);
+    return stated([&] { return accepted(*search, *request).transform([&] { return searched(*search, *request); }); }, storage, size, refusal);
 }

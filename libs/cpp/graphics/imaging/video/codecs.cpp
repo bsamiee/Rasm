@@ -160,7 +160,7 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
     const std::array returned{std::pair{imaging_codec_role_shown, shown.next}, std::pair{imaging_codec_role_clean, clean.next}};
     std::ranges::for_each(returned | std::views::take(converts ? 2 : 0), [&](const auto& row) {
         const auto& [role, held] = row;
-        converted(plan, held, codes_of(clip.pixels), clip.pixels, as_role(role, plan.picture(scheduling_format_any)));
+        plan.deliver(role, converted(plan, held, codes_of(clip.pixels), clip.pixels, plan.picture(scheduling_format_any)));
     });
     return plan;
 }

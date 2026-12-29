@@ -89,9 +89,8 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
             std::move(arguments),
             {.records = {Record{asked.process}, Record{over(level)}, Record{dose}}, .constants = {crossings, constant(imaging_erosion_constant_arrivals, crossing.arrived != Resource::none)}});
     };
-    const auto begun = [&](const auto& target, const auto& coarse, std::uint32_t level, Resource pasts) {
+    const auto begin = [&](const auto& target, const auto& coarse, std::uint32_t level, Resource pasts) {
         pass("imaging_erosion_begin", level, 0U, std::array{target[0], target[1], target[2], target[4]}, std::array{coarse[0], coarse[1], coarse[4]}, {.pasts = pasts});
-        return std::array{target[0], target[1], target[2], coarse[3], target[4]};
     };
 
     // --- [STORM]
@@ -136,7 +135,9 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
         const auto shared = [&](const std::array<Resource, 5U>& held, Resource brim, Resource crossed) {
             pass("imaging_erosion_shares", level, 0U, std::array{shares, brim}, held_planes(held, Resource::none), {.pasts = pasts, .arrived = crossed, .access = scheduling_access_written});
         };
-        const auto first = begun(turns[0], coarse, level, pasts);
+        begin(turns[0], coarse, level, pasts);
+        auto first = turns[0];
+        first[3] = coarse[3];
         std::ranges::for_each(std::views::indices(coarse[4] == Resource::none ? brims_followed : 0U), [&](std::uint32_t round) {
             const auto& [state, matter, crust, airborne, _] = first;
             shared(std::array{state, matter, crust, airborne, turns[round % 2U][4]}, turns[(round + 1U) % 2U][4], Resource::none);
@@ -158,7 +159,7 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
         });
     };
     const auto rested = std::ranges::fold_left(levels | std::views::reverse, std::array<Resource, 5U>{}, stormed);
-    std::ranges::for_each(std::views::indices(std::min(finest, 1U)), [&](std::uint32_t level) { begun(std::array<Resource, 5U>{whole}, std::array<Resource, 5U>{rested[0]}, level, Resource::none); });
+    std::ranges::for_each(std::views::indices(std::min(finest, 1U)), [&](std::uint32_t level) { begin(std::array<Resource, 5U>{whole}, std::array<Resource, 5U>{rested[0]}, level, Resource::none); });
     return plan;
 }
 

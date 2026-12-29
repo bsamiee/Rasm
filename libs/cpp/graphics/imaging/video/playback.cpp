@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <limits>
 #include <ranges>
 #include <utility>
@@ -61,7 +63,7 @@ struct Route {
 };
 
 struct Studio {
-    const imaging_video_path& path;
+    std::reference_wrapper<const imaging_video_path> path;
     scheduling_resource signal;
     scheduling_resource picture;
     std::uint32_t frame;
@@ -82,18 +84,19 @@ auto displays(const imaging_video& video) -> bool { return video.display.screen.
 
 auto period_of(const imaging_video_raster& raster) -> double { return double{raster.line} * raster.lines; }
 
-auto resolved(imaging_video video, const scheduling_request& request) -> imaging_video {
+auto resolved(const imaging_video& source, const scheduling_request& request) -> imaging_video {
+    auto video = source;
     const auto& raster = video.path.standard.raster;
     const auto scanned = [&](imaging_display tube) {
         tube.screen.rate = static_cast<float>(1.0 / period_of(raster));
         tube.beam.lines = raster.active;
         return tube;
     };
-    video.view = std::abs(video.view.distance) > 0.0F ? video.view : imaging_display_view(video.display);
-    video.display = transmits(video) && video.display.beam.lines.count > 0U ? scanned(video.display) : video.display;
+    video.view = std::abs(source.view.distance) > 0.0F ? source.view : imaging_display_view(source.display);
+    video.display = transmits(source) && source.display.beam.lines.count > 0U ? scanned(source.display) : source.display;
     video.whole = scheduling::whole_of(video, request);
-    video.width = video.width > 0U ? video.width : video.whole.x;
-    video.height = video.height > 0U ? video.height : video.whole.y;
+    video.width = source.width > 0U ? source.width : video.whole.x;
+    video.height = source.height > 0U ? source.height : video.whole.y;
     return video;
 }
 
@@ -114,7 +117,10 @@ auto playable(const imaging_video& video) -> std::expected<void, scheduling_refu
         within("path.standard.raster.lines", raster.lines, fields, imaging_video_line_limit),
         within("path.standard.raster.active.count", raster.active.count, 1.0, static_cast<double>(raster.lines) - static_cast<double>(fields) * raster.field_sync),
         within("path.standard.raster.picture", double{raster.lead} + double{raster.picture}, 0.0, raster.line),
-        each_row(path.links, [](const auto& link, std::uint32_t row) static { return within("path.links.copies", link.copies, 0.0, imaging_video_copy_limit, row); }));
+        each_row(path.links, [](const auto& link, std::uint32_t row) static {
+            return every(
+                within("path.links.copies", link.copies, 0.0, imaging_video_copy_limit, row), within("path.links.drive", link.drive, imaging_video_drive_none, imaging_video_drive_shown, row));
+        }));
 }
 
 auto viewable(const imaging_video& video) -> std::expected<void, scheduling_refusal> {
@@ -241,14 +247,14 @@ auto studio_of(const imaging_video& video) -> Studio {
 }
 
 auto signal_at(const Studio& studio, imaging_video_wiring wiring, std::size_t place) -> Record {
-    return Record{imaging_video_signal{.standard = studio.path.standard, .wiring = wiring, .frame = studio.frame, .place = static_cast<std::uint32_t>(place), .seed = studio.path.seed}};
+    return Record{imaging_video_signal{.standard = studio.path.get().standard, .wiring = wiring, .frame = studio.frame, .place = static_cast<std::uint32_t>(place), .seed = studio.path.get().seed}};
 }
 
-auto over(const char* function, const scheduling_resource& image) -> scheduling_pass {
+auto over(const auto& function, const scheduling_resource& image) -> scheduling_pass {
     return {.function = function, .grid = {image.extent[0], image.extent[1], 1U}, .cut = scheduling_axis_flags_all};
 }
 
-auto along_lines(const Studio& studio, const char* function, std::uint32_t groups, scheduling_unit unit = scheduling_unit_groups, float weight = 1.0F) -> scheduling_pass {
+auto along_lines(const Studio& studio, const auto& function, std::uint32_t groups, scheduling_unit unit = scheduling_unit_groups, float weight = 1.0F) -> scheduling_pass {
     return {
         .function = function,
         .grid = {groups, studio.signal.extent[1], 1U},
@@ -260,7 +266,7 @@ auto along_lines(const Studio& studio, const char* function, std::uint32_t group
 }
 
 auto lined(const Studio& studio, const Stage& stage) -> scheduling_pass {
-    const auto taps = stage.seconds * static_cast<float>(studio.signal.extent[0]) / studio.path.standard.raster.line;
+    const auto taps = stage.seconds * static_cast<float>(studio.signal.extent[0]) / studio.path.get().standard.raster.line;
     const auto groups = stage.unit == scheduling_unit_groups ? (studio.signal.extent[0] + imaging_video_lanes - 1U) / imaging_video_lanes : 1U;
     return along_lines(studio, stage.function, groups, stage.unit, std::clamp(taps, 1.0F, static_cast<float>(imaging_video_tap_limit)));
 }
@@ -285,16 +291,16 @@ auto passed(Plan& plan, const Studio& studio, const std::vector<Stage>& stages, 
         const auto place = static_cast<std::size_t>(index);
         std::vector records{signal_at(studio, stage.wiring, first + place)};
         records.append_range(stage.records);
-        return plan.run(lined(studio, stage), place + 1U == stages.size() ? as_role(role, studio.signal) : studio.signal, {.resources = {held, drives.at(stage.drive)}, .records = std::move(records)});
+        return plan.run(lined(studio, stage), place + 1U == stages.size() ? as_role(role, studio.signal) : studio.signal, {.resources = {held, drives[stage.drive]}, .records = std::move(records)});
     });
 }
 
 auto swept(Plan& plan, const Studio& studio, Resource received, imaging_video_wiring wiring, Resource light) -> void {
     const auto lines = studio.signal.extent[1];
     const auto signal = signal_at(studio, wiring, 0U);
-    const Record receiver{studio.path.receiver};
-    const auto timing =
-        plan.kept(imaging_video_pair_timing, forgetting(standing_whole(plane(scheduling_format_rgba32_float, 3U, lines)), until_settled(studio.path.receiver, studio.path.standard.raster)));
+    const Record receiver{studio.path.get().receiver};
+    const auto timing = plan.kept(
+        imaging_video_pair_timing, forgetting(standing_whole(plane(scheduling_format_rgba32_float, 3U, lines)), until_settled(studio.path.get().receiver, studio.path.get().standard.raster)));
     const auto pulses = plan.run(along_lines(studio, "imaging_video_measure", 1U), standing_whole(plane(scheduling_format_rgba32_float, 2U, lines)), {.resources = {received}, .records = {signal}});
     plan.update({.function = "imaging_video_lock", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}, .weight = static_cast<float>(lines)},
         timing.next,
@@ -304,7 +310,8 @@ auto swept(Plan& plan, const Studio& studio, Resource received, imaging_video_wi
 }
 
 auto transmitted(Plan& plan, const Studio& studio) -> Sent {
-    const auto& [path, signal, picture, frame] = studio;
+    const auto& [source_path, signal, picture, frame] = studio;
+    const auto& path = source_path.get();
     const auto route = routed(path);
     const auto kept = [&](bool lasts, imaging_video_pair pair, imaging_video_role role, const scheduling_resource& image) {
         return lasts ? plan.kept(pair, as_role(role, image)) : Kept{.previous = Resource::none, .next = plan.result(role, image)};
@@ -437,7 +444,9 @@ auto planned(const imaging_video& video, const scheduling_request& request) -> P
         return Sent{.light = plan.required(imaging_video_role_shown, image), .image = image};
     };
     const auto sent = !transmits(video) || plan.holds(imaging_video_role_shown) ? given() : transmitted(plan, studio_of(video));
-    const auto fitted = [&] { resized(plan, sent.light, sent.image, as_role(imaging_video_role_seen, plan.picture(scheduling_format_any)), video.origin, video.whole); };
+    const auto fitted = [&] {
+        plan.deliver(imaging_video_role_seen, resized(plan, sent.light, sent.image, as_role(imaging_video_role_seen, plan.picture(scheduling_format_any)), video.origin, video.whole));
+    };
     displays(video) ? shown(plan, video, sent) : fitted();
     return plan;
 }

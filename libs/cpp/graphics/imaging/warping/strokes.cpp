@@ -17,7 +17,6 @@
 namespace {
 
 using data::outcomes::borrowed;
-using graphics::scheduling::as_role;
 using graphics::scheduling::constant;
 using graphics::scheduling::every;
 using graphics::scheduling::listed;
@@ -73,15 +72,13 @@ auto brushed(const imaging_warp_brushing& brushing, const scheduling_request& re
     const auto held = strokes | std::views::chunk_by(together) | std::views::transform([](const auto& epoch) static { return std::span{epoch}; }) | std::ranges::to<std::vector>();
     const auto epochs = held.empty() ? std::vector{strokes} : held;
     const Laid begun{.offsets = plan.supplied(imaging_warp_strokes_role_earlier, any), .frozen = plan.supplied(imaging_warp_strokes_role_shield, any)};
-    static_cast<void>(std::ranges::fold_left(std::views::indices(epochs.size()), begun, [&](const Laid& before, std::size_t index) {
-        const auto last = index + 1UZ == epochs.size();
+    const auto finished = std::ranges::fold_left(std::views::indices(epochs.size()), begun, [&](const Laid& before, std::size_t index) {
         const auto epoch = epochs[index];
         const auto holding = epoch.subspan(static_cast<std::size_t>(std::ranges::find_if(epoch, freezes) - epoch.begin()));
-        return Laid{
-            .offsets = laid(epoch, index == 0UZ ? brushing.work.kept : 1.0F, false, last ? as_role(imaging_warp_strokes_role_offsets, way) : way, before),
-            .frozen = laid(holding, 1.0F, true, last ? as_role(imaging_warp_strokes_role_frozen, still) : still, before)
-        };
-    }));
+        return Laid{.offsets = laid(epoch, index == 0UZ ? brushing.work.kept : 1.0F, false, way, before), .frozen = laid(holding, 1.0F, true, still, before)};
+    });
+    plan.deliver(imaging_warp_strokes_role_offsets, finished.offsets);
+    plan.deliver(imaging_warp_strokes_role_frozen, finished.frozen);
     return plan;
 }
 

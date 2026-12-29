@@ -2,7 +2,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
 #include <array>
@@ -55,7 +54,7 @@ auto struck(const functions::Marks& marks, const float texel) -> functions::Pres
     const auto at = [](const std::size_t place) { return (static_cast<float>(place) + 0.5F) * (width / static_cast<float>(side)); };
     const auto taken = std::views::indices(side * side) | std::views::transform([&](const std::size_t index) { return functions::pressed(marks, {at(index % side), at(index / side)}, texel); });
     const auto sum = std::ranges::fold_left(taken, functions::Pressed{}, [](const functions::Pressed& held, const functions::Pressed& next) static {
-        return functions::Pressed{held.depth + next.depth, held.steepness + next.steepness};
+        return functions::Pressed{.depth = held.depth + next.depth, .steepness = held.steepness + next.steepness};
     });
     constexpr auto count = static_cast<float>(side * side);
     return {.depth = sum.depth / count, .steepness = sum.steepness / count};

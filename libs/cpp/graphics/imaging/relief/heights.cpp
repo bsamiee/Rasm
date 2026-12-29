@@ -71,8 +71,8 @@ constexpr auto edge_of(shading_texture_wrap wrap) -> imaging_poisson_edge { retu
 auto integrated(Plan& plan, const imaging_relief& asked, const scheduling_request& request) -> Resource {
     constexpr auto opacity = 3U;
     const auto normals = plan.supplied(imaging_relief_role_normals);
-    const auto count = asked.continuations;
-    const auto charts = count > 0U ? plan.required(imaging_relief_role_mesh_charts, plan.picture(scheduling_format_any)) : plan.supplied(imaging_relief_role_mesh_charts);
+    const auto count = asked.continuations > 0U ? std::optional{asked.continuations} : std::nullopt;
+    const auto charts = count ? plan.required(imaging_relief_role_mesh_charts, plan.picture(scheduling_format_any)) : plan.supplied(imaging_relief_role_mesh_charts);
     const auto sites = asked.complete != 0U ? Resource::none : Nearest_sites::of(plan, texels_above(opacity), normals, request.width, request.height).storage;
     const auto covered = constant(imaging_relief_constant_sites, sites != Resource::none);
     const auto slopes = plan.scratch(plan.picture(scheduling_format_rg32_float));
@@ -87,7 +87,7 @@ auto integrated(Plan& plan, const imaging_relief& asked, const scheduling_reques
         .joints = joints
     };
     const auto heights = risen.solved(plan, scheduling::as_role(imaging_relief_role_heights, plan.picture(scheduling_format_r32_float)));
-    std::ranges::for_each(count > 0U ? std::optional{count} : std::nullopt, [&](std::uint32_t rows) {
+    std::ranges::for_each(count, [&](std::uint32_t rows) {
         const auto links = plan.required(imaging_relief_role_continuations, buffer(rows * sizeof(imaging_continuation)));
         const auto used = plan.scratch(graphics::scheduling::counts(rows));
         const auto borders = plan.scratch(buffer(sizeof(std::uint32_t) * rows * imaging_relief_border_words));
@@ -172,7 +172,7 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
                          : plan.holds(imaging_relief_role_normals) ? integrated(plan, asked, request)
                          : plan.wants(imaging_relief_role_levels)  ? levels
                                                                    : pictured();
-    std::ranges::for_each(std::views::indices(leads ? 0 : 1), [&](int) {
+    const auto gathered = [&] {
         const auto shares = asked.complete != 0U ? Resource::none : plan.scratch(pyramid(scheduling_format_r32_float, 1U));
         const auto gather = [&](std::uint32_t level, Resource finer) {
             plan.add(mip("relief_level", level),
@@ -183,13 +183,20 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
                 {.records = {Record{0U}}});
             return levels;
         };
-        spread_levels(heights == levels ? levels : gather(0U, heights), count, asked.complete != 0U ? 0U : count - 1U, gather, [&](std::uint32_t level, Resource fine, Resource coarse) {
-            plan.add(mip("imaging_height_fill", level),
-                {texture(0U, fine, scheduling_access_updated, level + 1U), texture(1U, coarse, scheduling_access_read, level + 2U)},
-                {.records = {Record{}, Record{asked.domain}}});
-            return fine;
-        });
-    });
+        return spread_levels(heights == levels ? levels : gather(0U, heights),
+            count,
+            asked.complete != 0U ? 0U : count - 1U,
+            gather,
+            [&](std::uint32_t level, Resource fine, Resource coarse) {
+                plan.add(mip("imaging_height_fill", level),
+                    {texture(0U, fine, scheduling_access_updated, level + 1U), texture(1U, coarse, scheduling_access_read, level + 2U)},
+                    {.records = {Record{}, Record{asked.domain}}});
+                return fine;
+            })
+            .front()
+            .known;
+    };
+    const auto surface = leads ? levels : gathered();
 
     // --- [NORMALS]
 
@@ -226,7 +233,7 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
     const auto positions = plan.supplied(imaging_relief_role_mesh_positions);
     const auto charts = plan.supplied(imaging_relief_role_mesh_charts);
     const auto measure = [&](const scheduling_pass& pass, Resource target, const auto& settings, bool whole = false) {
-        plan.update(pass, target, {.resources = {levels, positions, charts}, .records = {Record{settings}, Record{asked.domain}}}, writes(whole));
+        plan.update(pass, target, {.resources = {surface, positions, charts}, .records = {Record{settings}, Record{asked.domain}}}, writes(whole));
     };
     measure(over("imaging_relief_sky_view", false, horizon_reads(asked)), plan.result(imaging_relief_role_sky, plan.picture(scheduling_format_rgba16_float)), asked.sky_view);
     measure(over("imaging_relief_curvature"), plan.result(imaging_relief_role_curvature, plan.picture(scheduling_format_rgba32_float)), asked.curvature);
@@ -251,9 +258,9 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_relief_plan(const imaging_relief* relief, const scheduling_request* request, void* _Nullable room, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
+extern "C" auto imaging_relief_plan(const imaging_relief* relief, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return scheduling::stated([&] { return accepted(*relief, *request).transform([&] { return measured(*relief, *request); }); }, room, size, refusal);
+    return scheduling::stated([&] { return accepted(*relief, *request).transform([&] { return measured(*relief, *request); }); }, storage, size, refusal);
 }
 
 }

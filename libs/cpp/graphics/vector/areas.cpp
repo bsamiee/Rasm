@@ -319,17 +319,17 @@ auto inside(std::span<const Quadratic> outline, const Ruled_line& line, vector_f
 struct Hatcher {
     vector_hatch hatch;
     std::span<const Quadratic> outline;
-    Draws draws{.seed = hatch.seed};
-    vector_fill_rule rule;
     simd_double2 heading{std::cos(double{hatch.family.angle}), std::sin(double{hatch.family.angle})};
     Ruled_line base{.origin = simd_double(simd_float2(hatch.family.origin)) + simd_double2{hatch.start[0], hatch.start[1]}, .heading = heading};
-    double spacing{static_cast<double>(hatch.family.spacing)};
-
-    shading::Hatch_pattern pattern{hatch.family};
     Box bounds{std::ranges::fold_left(outline, Box{}, [this](const Box& held, const Quadratic& edge) {
         const auto placed = base.place(edge);
         return held.with(placed.start).with(placed.control).with(placed.end);
     })};
+
+    double spacing{static_cast<double>(hatch.family.spacing)};
+    shading::Hatch_pattern pattern{hatch.family};
+    Draws draws{.seed = hatch.seed};
+    vector_fill_rule rule;
 
     auto most() const -> double {
         const auto span = bounds.high - bounds.low;

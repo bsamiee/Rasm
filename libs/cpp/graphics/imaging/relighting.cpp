@@ -82,14 +82,13 @@ auto planned(const imaging_relit_scene& scene, const scheduling_request& request
 
 auto glow_of(const shading_light_rig_lamp& lamp) -> imaging_rig_glow {
     constexpr auto matte = 1.2337006F;
-    constexpr auto turns = std::numbers::inv_pi_v<float>;
     const auto level = std::cos(lamp.elevation);
     const auto across = level * std::sin(lamp.azimuth);
     const auto up = std::sin(lamp.elevation);
     const auto side = std::hypot(across, up);
-    const auto reach = 2.0F * turns * std::acos(std::clamp(level * std::cos(lamp.azimuth), -1.0F, 1.0F));
+    const auto reach = 2.0F * std::numbers::inv_pi_v<float> * std::acos(std::clamp(level * std::cos(lamp.azimuth), -1.0F, 1.0F));
     const bool aside = side > 1.0e-6F;
-    const auto size = turns * lamp.size;
+    const auto size = std::numbers::inv_pi_v<float> * lamp.size;
     const auto light = std::exp2(lamp.stops);
     const auto [red, green, blue] = shading_gel_color(lamp.temperature, lamp.gel);
     return {

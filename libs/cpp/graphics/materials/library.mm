@@ -207,7 +207,11 @@ auto pictured(std::vector<Node> nodes, std::vector<id<MTLTexture>>& images) -> s
         std::ranges::for_each(node.made.pictures, [&](const Picture_slot& held) {
             auto slot = got<field_picture_slot>(node.made.at(held.at));
             const auto texture = images.emplace_back(texture_of(slot));
+#ifdef __OBJC__
             slot.texture = (__bridge void*)texture;
+#else
+            slot.texture = static_cast<void*>(texture);
+#endif
             slot.form = texture != nil ? form_of(texture.textureType) : field_picture_form_single;
             put(node.made.at(held.at), slot);
         });
@@ -359,7 +363,14 @@ extern "C" auto material_design_compile(const material_design* design,
     void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto* const library = static_cast<const Library*>(design->host.get());
-        const auto compile = [&](Built made) { return compile_program(*library, std::move(made), (__bridge id<NSObject>)backing).transform([&](auto compiled) { *program = compiled.release(); }); };
+        const auto compile = [&](Built made) {
+#ifdef __OBJC__
+            const auto owner = (__bridge id<NSObject>)backing;
+#else
+            const id<NSObject> owner{backing};
+#endif
+            return compile_program(*library, std::move(made), owner).transform([&](auto compiled) { *program = compiled.release(); });
+        };
         return library == nullptr ? std::expected<void, Failure>{failure(Cause::unsupported, "the library was opened without a device")}
                                   : bound(*design, {.textures = textures, .texture_count = texture_count}).and_then(compile);
     }));

@@ -42,11 +42,11 @@ constexpr auto pair_of_headings = 1U;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pictures {
-    Resource scene;
-    Resource mask;
-    Resource shares;
-    Resource motion;
-    std::array<Resource, 2> outputs;
+    Resource scene{};
+    Resource mask{};
+    Resource shares{};
+    Resource motion{};
+    std::array<Resource, 2> outputs{};
     Reach reach MEANING("How far a run reaches from a pixel in it");
 };
 
@@ -157,7 +157,7 @@ auto planned(const imaging_sort& sort, const scheduling_request& request) -> std
         const auto walked = [&](Resource levels) {
             const auto cells = around(static_cast<std::uint16_t>(pictures.reach.across / imaging_sort_heading_cell + 1U));
             const auto headings = headings_of(plan, sort, frame, pictures.motion);
-            pass.weight = std::min(2.0F * pictures.reach.across, float{imaging_sort_walk_taps});
+            pass.weight = std::min(2.0F * static_cast<float>(pictures.reach.across), float{imaging_sort_walk_taps});
             move_pixels(plan, pass, sort, frame, pictures, imaging_sort_path_field, {levels, headings}, {pictures.reach, pictures.reach, cells});
         };
         const auto made = [&] {

@@ -18,10 +18,6 @@
 #include "graphics/emulation/raster.hxx"
 #include "graphics/shading/textures.h"
 
-#undef __weak
-#undef __bridge
-#define __weak
-#define __bridge
 #define nil nullptr
 
 #pragma clang assume_nonnull begin

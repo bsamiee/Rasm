@@ -370,10 +370,9 @@ auto printable(const Shop& shop, float side) -> std::expected<void, scheduling_r
     });
 }
 
-auto exposable(const imaging_plate_setter* _Nullable setter) -> std::expected<void, scheduling_refusal> {
-    return setter == nullptr
-               ? within("setter", 0.0, 1.0, 1.0)
-               : within("setter.resolution", setter->resolution, least_normal, greatest_finite).and_then([&] { return within("setter.first_column", setter->first_column % 8U, 0.0, 0.0); });
+auto exposable(std::optional<const imaging_plate_setter&> setter) -> std::expected<void, scheduling_refusal> {
+    return !setter ? within("setter", 0.0, 1.0, 1.0)
+                   : within("setter.resolution", setter->resolution, least_normal, greatest_finite).and_then([&] { return within("setter.first_column", setter->first_column % 8U, 0.0, 0.0); });
 }
 
 auto stays_bare(const scheduling_request& request) -> bool {
@@ -401,7 +400,7 @@ auto carried(const Shop& shop, const scheduling_request& request) -> std::expect
             return head.marks.resolution.x > 0.0F ? within_limits(proof, head.errors, head.sizes).and_then([&] { return passes_on(head.errors); }) : accepted;
         })
         .and_then([&] { return printable(shop, std::max(shop.proof.process.size.x, shop.proof.process.size.y)); })
-        .and_then([&] { return includes(request.wanted, imaging_print_role_bits) ? exposable(proof.setter) : accepted; });
+        .and_then([&] { return includes(request.wanted, imaging_print_role_bits) ? exposable(borrowed(proof.setter)) : accepted; });
 }
 
 // --- [TABLES]
@@ -613,7 +612,7 @@ auto dots_of_head(Plan& plan, const Shop& shop, const Sheet_view& view, Resource
         const auto down = part(head.marks.resolution.y, process.size.y, view.center.y - process.place.y, view.rows, passed[1], shop.proof.rows);
         const auto raster = plane(scheduling_format_rgba8_unorm, across.count, down.count);
         Raised_dots dots{.marks = head.marks};
-        dots.marks.origin = {across.first, down.first};
+        dots.marks.origin = {.x = across.first, .y = down.first};
         dots.planes = std::views::indices(shop.groups) | std::views::transform([&](std::uint32_t group) {
             const auto dotted = plan.scratch(raster);
             imaging_dither dither{};

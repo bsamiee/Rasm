@@ -127,6 +127,7 @@ struct Chain {
 };
 
 struct Kind {
+    imaging_warp_map_kind code;
     std::size_t size;
     std::size_t row;
     Move (*move)(const Box& from, std::span<const std::byte> record, const Frame& frame);
@@ -197,10 +198,9 @@ auto projected(const Box& from, const packed_float4x4& matrix) -> Move {
 auto moved(const Box& from, const imaging_warp_homography& plane, const Frame&) -> Move { return projected(from, plane.matrix); }
 
 auto moved(const Box& from, const imaging_warp_picture& picture, const Frame& frame) -> Move {
-    auto move = stated(from, picture.farthest, frame);
+    const auto move = stated(from, picture.farthest, frame);
     const auto lags = std::ranges::any_of(picture.gain.rows, [](packed_float4 row) static { return row.z != 0.0F; });
-    move.delay = lags ? Box::around(endless, endless) : move.delay;
-    return move;
+    return lags ? Move{.place = move.place, .way = move.way, .delay = Box::around(endless, endless)} : move;
 }
 
 auto moved(const Box& from, const imaging_warp_motion& motion, const Frame& frame) -> Move { return stated(from, motion.farthest, frame); }
@@ -301,7 +301,7 @@ auto moved(const Box& from, const imaging_warp_lens& lens, const Frame& frame) -
         const auto pixel = (from.low + (from.high - from.low) * share) * size_of(lens.output) / frame.extent;
         const auto ahead = shading_camera_direction(lens.output, packed_float2{pixel.x, pixel.y});
         const auto taken = simd_act(turn, simd_make_float3(ahead.x, ahead.y, ahead.z));
-        const auto point = shading_camera_image_point(lens.input, packed_float3{taken.x, taken.y, taken.z});
+        const auto point = shading_camera_image_point(lens.input, packed_float3{.x = taken.x, .y = taken.y, .z = taken.z});
         return simd_make_float2(point.x, point.y) * frame.extent / size_of(lens.input);
     };
     const auto points = std::views::indices(sites * sites) | std::views::transform(shown) | std::ranges::to<std::vector>();
@@ -321,9 +321,11 @@ auto moved(const Box& from, const imaging_warp_lens& lens, const Frame& frame) -
 // --- [KINDS]
 
 #define WARP_STATED(name, type) \
-    Kind{.size = sizeof(type), .row = 0UZ, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { return moved(from, loaded<type>(record), frame); }},
+    Kind{.code = imaging_warp_map_kind_##name, .size = sizeof(type), .row = 0UZ, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { \
+             return moved(from, loaded<type>(record), frame); \
+         }},
 #define WARP_LISTED(name, type) \
-    Kind{.size = sizeof(imaging_warp_rows), .row = sizeof(type), .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { \
+    Kind{.code = imaging_warp_map_kind_##name, .size = sizeof(imaging_warp_rows), .row = sizeof(type), .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { \
              return moved(from, std::span<const type>{rows_of<type>(record)}, frame); \
          }},
 
@@ -332,8 +334,8 @@ constexpr std::array known_kinds{WARP_MAPS(WARP_STATED, WARP_STATED, WARP_LISTED
 #undef WARP_STATED
 #undef WARP_LISTED
 
-auto kind_of(std::span<const std::byte> record) -> std::optional<const Kind&> {
-    const auto index = std::to_underlying(loaded<imaging_warp_map>(record).kind);
+auto kind_of(imaging_warp_map_kind code) -> std::optional<const Kind&> {
+    const auto index = std::to_underlying(code);
     return index < known_kinds.size() ? std::optional<const Kind&>{known_kinds[index]} : std::nullopt;
 }
 
@@ -379,8 +381,8 @@ auto chained(const Box& cell, const Chain& chain, const Frame& frame) -> Move {
         const auto map = loaded<imaging_warp_map>(record);
         const auto passed = [&] {
             const auto stepped = [&](const Kind& kind) { return kind.move(held.place, record, frame); };
-            const auto next =
-                held.place.is_bounded() ? kind_of(record).transform(stepped).value_or(carried(held.place, Box::around(0.0F, 0.0F))) : Move{.place = everywhere, .way = everywhere, .delay = everywhere};
+            const auto next = held.place.is_bounded() ? kind_of(loaded<imaging_warp_map>(record).kind).transform(stepped).value_or(carried(held.place, Box::around(0.0F, 0.0F)))
+                                                      : Move{.place = everywhere, .way = everywhere, .delay = everywhere};
             const auto way = next.way.scaled(map.share);
             const auto straight = held.place + way;
             const auto mixed = held.place.scaled(1.0F - map.share) + next.place.scaled(map.share);
@@ -427,7 +429,7 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, std::
     const auto located = [&] { return every(within("sampling.region.right", region.right, region.left + 1.0, farthest), within("sampling.region.bottom", region.bottom, region.top + 1.0, farthest)); };
     const auto fits = [](std::span<const std::byte> map, std::uint32_t row) static {
         const auto code = loaded<imaging_warp_map>(map).kind;
-        const auto kind = kind_of(map);
+        const auto kind = kind_of(code);
         const auto rows = kind && kind->row != 0UZ ? loaded<imaging_warp_rows>(map).count : 0U;
         const auto size = kind ? kind->size : 0UZ;
         const auto room = kind && kind->row != 0UZ ? (map.size() - std::min(map.size(), first_row)) / kind->row : 0UZ;
@@ -435,7 +437,7 @@ auto accepted(const imaging_warp& warp, const scheduling_request& request, std::
             const auto movement = loaded<imaging_warp_motion>(map);
             return motion_span(movement.field, movement.plane.handle != 0U, "moments.maps.field.span", row);
         };
-        return every(within("moments.maps.kind", std::to_underlying(code), 0, known_kinds.size() - 1UZ, row),
+        return every(within("moments.maps.kind", std::to_underlying(code), known_kinds.front().code, known_kinds.back().code, row),
             within("moments.maps.bytes", map.size(), size, map.size(), row),
             within("moments.maps.count", rows, 0, std::min(room, std::size_t{imaging_warp_most_rows}), row),
             code == imaging_warp_map_kind_motion ? motion() : std::expected<void, scheduling_refusal>{});

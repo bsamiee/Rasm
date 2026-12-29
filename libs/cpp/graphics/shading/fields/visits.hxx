@@ -181,13 +181,12 @@ struct Strata {
     auto count() const -> std::uint32_t { return (levels + flying) * layers; }
 
     auto fold(auto initial, const auto& visit) const {
-        const auto steps = levels + flying;
-        return std::ranges::fold_left(std::views::indices(active ? count() : 0U), initial, [&](const auto& held, std::uint32_t stratum) {
-            const auto step = stratum % steps;
-            const auto layer = stratum / steps;
+        return std::ranges::fold_left(std::views::indices(active ? layers : 0U), initial, [&](const auto& previous, std::uint32_t layer) {
             const auto scale = std::pow(recession, -static_cast<float>(layer));
-            const auto cell = spacing * scale * std::exp2(static_cast<float>(step) - static_cast<float>(flying));
-            return visit(held, step > flying ? step - flying : 0U, scale, cell);
+            return std::ranges::fold_left(std::views::indices(levels + flying), previous, [&](const auto& held, std::uint32_t step) {
+                const auto cell = spacing * scale * std::exp2(static_cast<float>(step) - static_cast<float>(flying));
+                return visit(held, step > flying ? step - flying : 0U, scale, cell);
+            });
         });
     }
 };

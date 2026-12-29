@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "domain.h"
 #include "graphics/imaging/filters/distance_transform.hxx"
 #include "graphics/scheduling/plan.h"
@@ -61,6 +62,7 @@ auto accepted(const imaging_padding& asked, const scheduling_request& request) -
         within("first.x", asked.first.x, 0.0, static_cast<double>(whole.extent[0]) - request.width),
         within("first.y", asked.first.y, 0.0, static_cast<double>(whole.extent[1]) - request.height),
         within_limits(asked, asked.channel, asked.reach),
+        within("numbers", asked.numbers, imaging_padding_numbers_real, imaging_padding_numbers_unsigned),
         each_row(asked.lanes, scaled));
 }
 
@@ -92,14 +94,15 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
         arguments.append_range(bound(2U * imaging_relief_planes + 1U, there.planes, scheduling_access_read));
         plan.add({.function = function, .grid = {grid[0], grid[1], grid[2]}, .cut = scheduling_axis_flags_all}, std::move(arguments), {.records = {Record{settings}}});
     };
-    pass(nearest.at(asked.numbers), {request.width, request.height, 1U}, scheduling_access_written, {}, asked, Resource::none);
-    std::ranges::for_each(asked.continuations > 0U ? std::optional{asked.continuations} : std::nullopt, [&](std::uint32_t count) {
+    pass(nearest[asked.numbers], {request.width, request.height, 1U}, scheduling_access_written, {}, asked, Resource::none);
+    const auto links = asked.continuations > 0U ? std::optional{buffer(asked.continuations * sizeof(imaging_continuation))} : std::nullopt;
+    std::ranges::for_each(links, [&](const scheduling_resource& content) {
         const bool leaves = plan.holds(imaging_padding_role_far_mask);
         const auto there = leaves ? side(plan.required(imaging_padding_role_far_mask, whole), imaging_padding_role_far_planes) : here;
         auto carried = asked;
         carried.beyond = leaves ? asked.beyond : packed_float2{static_cast<float>(asked.corner.x), static_cast<float>(asked.corner.y)};
-        const auto rows = plan.required(imaging_padding_role_continuations, buffer(count * sizeof(imaging_continuation)));
-        pass(continued.at(asked.numbers), {count, 1U, 1U}, scheduling_access_updated, there, carried, rows);
+        const auto rows = plan.required(imaging_padding_role_continuations, content);
+        pass(continued[asked.numbers], {asked.continuations, 1U, 1U}, scheduling_access_updated, there, carried, rows);
     });
     return plan;
 }
@@ -108,7 +111,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_padding_plan(const imaging_padding* padding, const scheduling_request* request, void* _Nullable room, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
+extern "C" auto imaging_padding_plan(const imaging_padding* padding, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return stated([&] { return accepted(*padding, *request).transform([&] { return padded(*padding, *request); }); }, room, size, refusal);
+    return stated([&] { return accepted(*padding, *request).transform([&] { return padded(*padding, *request); }); }, storage, size, refusal);
 }
