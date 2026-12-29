@@ -175,13 +175,13 @@ public:
         std::ranges::for_each(row(held(place)), [&](std::size_t at) { rows_[at].push_back(item); });
     }
 
-    auto near(simd_float3 place, std::invocable<std::uint32_t> auto visit) const -> void {
+    auto near(simd_float3 place) const {
         const auto first = held(place) - (span_ / 2);
-        std::ranges::for_each(std::views::indices(span_.x * span_.y * span_.z), [&](std::int32_t number) {
+        const auto group = [this, first](std::int32_t number) {
             const auto found = row(first + cell_of(static_cast<std::size_t>(number), span_));
-            const auto group = found.and_then([&](std::size_t at) { return data::outcomes::find(rows_, at); });
-            std::ranges::for_each(group | std::views::join, std::ref(visit));
-        });
+            return found.and_then([this](std::size_t at) { return data::outcomes::find(rows_, at); });
+        };
+        return std::views::indices(span_.x * span_.y * span_.z) | std::views::transform(group) | std::views::join | std::views::join;
     }
 
 private:
@@ -315,14 +315,22 @@ private:
     }
 
     auto feel(std::uint32_t number) -> void {
+        struct Attraction {
+            std::uint32_t source;
+            float away;
+        };
+
         const auto from = grown_[number].place;
-        sources_.near(from, [&](std::uint32_t source) {
-            auto& place = places_[source];
+        const auto closer = [&](std::uint32_t source) {
+            const auto& place = places_[source];
             const auto way = ground_.nearest(place.at - from);
             const auto away = simd_length(way);
-            const bool nearer = away < scale_ * asked_.reach && away < place.away && ground_.clear(from, way);
-            place.nearest = nearer ? number : place.nearest;
-            place.away = nearer ? away : place.away;
+            return away < scale_ * asked_.reach && away < place.away && ground_.clear(from, way) ? std::optional{Attraction{.source = source, .away = away}} : std::nullopt;
+        };
+        std::ranges::for_each(sources_.near(from) | std::views::transform(closer) | std::views::join, [&](Attraction found) {
+            auto& place = places_[found.source];
+            place.nearest = number;
+            place.away = found.away;
         });
     }
 
@@ -375,7 +383,6 @@ private:
 
     auto crossed(std::uint32_t number, simd_float3 way) const -> std::optional<float> {
         const auto from = grown_[number].place;
-        auto first = unreached;
         const auto meet = [&](std::uint32_t piece) {
             const auto parent = grown_[piece].parent;
             const bool other = parent != field_none && parent != number && piece != number;
@@ -387,9 +394,9 @@ private:
                 const auto theirs = ((start.x * way.y) - (start.y * way.x)) / area;
                 return area != 0.0F && ours > 0.0F && ours <= 1.0F && theirs >= 0.0F && theirs <= 1.0F ? ours : unreached;
             };
-            first = std::min(first, other ? met() : unreached);
+            return other ? met() : unreached;
         };
-        pieces_.near(from, meet);
+        const auto first = std::ranges::fold_left(pieces_.near(from) | std::views::transform(meet), unreached, std::ranges::min);
         return first <= 1.0F ? std::optional{first} : std::nullopt;
     }
 
@@ -470,23 +477,22 @@ private:
     }
 
     auto close() -> void {
-        const auto room = asked_.most - grown_.size();
-        auto ends = std::views::indices(static_cast<std::uint32_t>(asked_.meeting == simulation_branch_meeting_joined && room > 0U ? grown_.size() : 0U))
-                    | std::views::filter([&](std::uint32_t number) { return shoots_[number].children == 0U; });
-        std::ranges::for_each(ends | std::views::take_while([&](std::uint32_t) { return grown_.size() < asked_.most; }), [&](std::uint32_t number) {
-            auto nearest = asked_.reach;
-            std::optional<Grown> joined;
+        const auto count = asked_.meeting == simulation_branch_meeting_joined && grown_.size() < asked_.most ? static_cast<std::uint32_t>(grown_.size()) : 0U;
+        const auto tip = [&](std::uint32_t number) { return shoots_[number].children == 0U; };
+        const auto room = [&](std::uint32_t) { return grown_.size() < asked_.most; };
+        std::ranges::for_each(std::views::indices(count) | std::views::filter(tip) | std::views::take_while(room), [&](std::uint32_t number) {
             const auto& from = grown_[number];
-            pieces_.near(from.place, [&](std::uint32_t other) {
+            const auto closest = std::ranges::fold_left(pieces_.near(from.place), std::optional<Grown>{}, [&](const std::optional<Grown>& held, std::uint32_t other) {
                 const auto way = ground_.nearest(grown_[other].place - from.place);
                 const auto length = simd_length(way);
-                const bool nearer = length > 0.0F && length < nearest && apart(number, other) && ground_.clear(from.place, way);
-                nearest = nearer ? length : nearest;
-                joined = nearer
-                             ? Grown{.place = from.place + way, .distance = from.distance + length, .arrival = std::max(from.arrival + length / asked_.speed, grown_[other].arrival), .parent = number}
-                             : joined;
+                const bool nearer = length > 0.0F && length < held.transform(&Grown::distance).value_or(asked_.reach) && apart(number, other) && ground_.clear(from.place, way);
+                return nearer ? std::optional{Grown{.place = from.place + way, .distance = length, .arrival = std::max(from.arrival + length / asked_.speed, grown_[other].arrival), .parent = number}}
+                              : held;
             });
-            std::ranges::for_each(joined, [&](const Grown& station) { grown_.push_back(station); });
+            std::ranges::for_each(closest, [&](Grown station) {
+                station.distance += from.distance;
+                grown_.push_back(station);
+            });
         });
     }
 

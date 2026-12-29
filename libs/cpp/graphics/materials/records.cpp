@@ -1,5 +1,6 @@
 #include "records.hxx"
 
+#include <glaze/core/common.hpp>
 #include <glaze/core/context.hpp>
 #include <glaze/core/meta.hpp>
 #include <glaze/core/opts.hpp>
@@ -256,17 +257,17 @@ auto response(const field_response& held) -> Response {
 
 auto response_json(const material_parameter& parameter, const Response& held, std::uint32_t lanes) -> glz::generic {
     const auto knot = [&](const Knot& row) { return glz::generic(glz::generic::array_t{glz::generic(double{row.at}), lanes_json(parameter, row.value, lanes)}); };
-    return json_object({{"knots", json_array(held.knots, knot)}, {"blend", name_of(held.blend)}, {"measure", name_of(held.measure)}});
+    return json_object(glz::obj{"knots", json_array(held.knots, knot), "blend", name_of(held.blend), "measure", name_of(held.measure)});
 }
 
 auto follower_json(const material_parameter& parameter, const Follower& follower) -> glz::generic {
-    return json_object({{"field", source_json(follower.source)}, {"lane", name_of(follower.lane)}, {"reach", name_of(follower.reach)}}, response_json(parameter, follower.response, follower.lanes));
+    return json_object(glz::obj{"field", source_json(follower.source), "lane", name_of(follower.lane), "reach", name_of(follower.reach)}, response_json(parameter, follower.response, follower.lanes));
 }
 
 auto control_json(const material_parameter& parameter, const Control& held) -> glz::generic {
     const auto followed = [&](const Follower& follower) {
         const auto numbers = std::span{held.lanes}.subspan(follower.first);
-        return json_object({{"value", lanes_json(parameter, numbers, follower.lanes)}, {"follows", follower.follows}}, follower_json(parameter, follower));
+        return json_object(glz::obj{"value", lanes_json(parameter, numbers, follower.lanes), "follows", follower.follows}, follower_json(parameter, follower));
     };
     const auto lane = [&](std::uint32_t index) {
         const auto found = std::ranges::find(held.followers, index, &Follower::first);
@@ -286,11 +287,11 @@ auto value_json(const material_parameter& parameter, const Value& value) -> glz:
     const auto slot = Overloaded{
         [](const Picture& held) static {
             const auto page = held.page > 0U ? std::optional{glz::generic(static_cast<double>(held.page))} : std::nullopt;
-            return json_object({{"path", held.path}, {"page", page}, {"layer", text_json(held.layer)}, {"content", name_of(held.content)}});
+            return json_object(glz::obj{"path", held.path, "page", page, "layer", text_json(held.layer), "content", name_of(held.content)});
         },
         [&](const Guide& held) {
             return json_object(
-                {{"field", source_json(held.source)}, {"lane", name_of(held.lane)}, {"extent", glz::generic(glz::generic::array_t{glz::generic(held.extent[0]), glz::generic(held.extent[1])})}},
+                glz::obj{"field", source_json(held.source), "lane", name_of(held.lane), "extent", glz::generic(glz::generic::array_t{glz::generic(held.extent[0]), glz::generic(held.extent[1])})},
                 response_json(parameter, held.response, lanes));
         },
         [&](const Response& held) { return response_json(parameter, held, lanes); },
@@ -304,7 +305,7 @@ auto value_json(const material_parameter& parameter, const Value& value) -> glz:
 }
 
 auto record_json(const Record& record, glz::generic made, std::optional<glz::generic> stated) -> glz::generic {
-    auto whole = json_object({{"name", text_json(record.name)}, {"base", text_json(record.base)}, {"source", text_json(record.source)}, {"stated", std::move(stated)}}, std::move(made));
+    auto whole = json_object(glz::obj{"name", text_json(record.name), "base", text_json(record.base), "source", text_json(record.source), "stated", std::move(stated)}, std::move(made));
     auto rows =
         std::views::zip(record.definition->parameters, record.values) | std::views::filter([](const auto& row) static { return !is_title(std::get<0>(row)) && !is_supplied(std::get<0>(row)); });
     std::ranges::for_each(rows, [&](const auto& row) -> void {
@@ -614,13 +615,20 @@ auto traced(const std::string& path, const std::string& place) -> std::expected<
 auto waypoints(std::span<const field_waypoint> rows) -> glz::generic {
     const auto lanes = [](packed_float3 at) static { return glz::generic(glz::generic::array_t{glz::generic(double{at.x}), glz::generic(double{at.y}), glz::generic(double{at.z})}); };
     return json_array(rows, [&](const field_waypoint& row) {
-        return json_object(
-            {{"position", lanes(row.position)},
-                {"width", double{row.width}},
-                {"facing", lanes(row.facing)},
-                {"pressure", double{row.pressure}},
-                {"from", static_cast<double>(row.from)},
-                {"smoothness", double{row.smoothness}}});
+        return json_object(glz::obj{
+            "position",
+            lanes(row.position),
+            "width",
+            double{row.width},
+            "facing",
+            lanes(row.facing),
+            "pressure",
+            double{row.pressure},
+            "from",
+            static_cast<double>(row.from),
+            "smoothness",
+            double{row.smoothness}
+        });
     });
 }
 
@@ -659,7 +667,7 @@ auto spelled(const Definition& part, const glz::generic& value, const std::strin
     const auto* const rows = value.get_if<glz::generic::array_t>();
     const bool alone = rows != nullptr && !rows->empty() && part.parameters.size() == 1U;
     const bool drawn = alone && part.parameters.front().kind == material_parameter_kind_entry && std::ranges::all_of(*rows, &glz::generic::is_string);
-    const auto entry = [&](glz::generic only) { return json_object({{part.parameters.front().name, std::move(only)}}); };
+    const auto entry = [&](glz::generic only) { return json_object(glz::obj{part.parameters.front().name, std::move(only)}); };
     const auto letters = [&](const glz::generic& row) {
         return row.get_string() | std::views::chunk_by([](char, char after) static { return (std::bit_cast<std::uint8_t>(after) & 0xC0U) == 0x80U; }) | std::views::transform([&](const auto& letter) {
             return entry(glz::generic(letter | std::ranges::to<std::string>()));
@@ -707,7 +715,7 @@ struct Record_decoder {
             auto inner = decoder;
             inner.fields_only = true;
             Step own{};
-            return inner.step(own, json_object({{"stage", text_in(value, "stage")}}), place).and_then([&] { return look(own.record, value, {}, place); }).transform([&] {
+            return inner.step(own, json_object(glz::obj{"stage", text_in(value, "stage")}), place).and_then([&] { return look(own.record, value, {}, place); }).transform([&] {
                 held = {.own = {std::move(own)}};
             });
         };
@@ -771,7 +779,7 @@ struct Record_decoder {
         const auto* const text = value.get_if<std::string>();
         const auto* const row = is_combined(parameter) ? nullptr : value.get_if<glz::generic::array_t>();
         const auto* const object = value.get_if<glz::generic::object_t>();
-        const auto driven = [](const glz::generic& field) static { return json_object({{"field", field}}).get_object(); };
+        const auto driven = [](const glz::generic& field) static { return std::move(json_object(glz::obj{"field", field}).get_object()); };
         const auto fixed = [&](std::uint32_t lane, const glz::generic& item, const std::string& at) {
             return lane_of(parameter, item, at).transform([&](double number) {
                 std::erase_if(held.followers, [&](const Follower& follower) { return overlaps(follower, lane, 1U); });
@@ -1800,16 +1808,27 @@ auto json_of(const Step& step) -> glz::generic {
     const auto laid = [&](glz::generic made) {
         const bool once = step.repeat.times == 1U && step.repeat.field.empty();
         auto handed = step.handed | std::views::transform([](const auto& row) static { return std::pair{row.first, source_json(row.second)}; }) | std::ranges::to<glz::generic::object_t>();
-        return json_object({{"fields", handed.empty() ? std::nullopt : std::optional{glz::generic(std::move(handed))}},
-                               {"repeat", once ? std::nullopt : std::optional{json_object({{"times", static_cast<double>(step.repeat.times)}, {"field", text_json(step.repeat.field)}})}}},
+        return json_object(
+            glz::obj{
+                "fields",
+                handed.empty() ? std::nullopt : std::optional{glz::generic(std::move(handed))},
+                "repeat",
+                once ? std::nullopt : std::optional{json_object(glz::obj{"times", static_cast<double>(step.repeat.times), "field", text_json(step.repeat.field)})}
+            },
             std::move(made));
     };
-    auto made = json_object(
-        {{"chain", text_json(step.chain)},
-            {"stage", record.definition != nullptr ? text_json(record.definition->name) : std::nullopt},
-            {"name", text_json(record.name)},
-            {"on", step.on.transform(input_json)},
-            {"with", step.with.transform(input_json)}});
+    auto made = json_object(glz::obj{
+        "chain",
+        text_json(step.chain),
+        "stage",
+        record.definition != nullptr ? text_json(record.definition->name) : std::nullopt,
+        "name",
+        text_json(record.name),
+        "on",
+        step.on.transform(input_json),
+        "with",
+        step.with.transform(input_json)
+    });
     return record.definition != nullptr ? formed(std::move(made)) : laid(std::move(made));
 }
 

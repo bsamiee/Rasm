@@ -79,6 +79,8 @@ struct Session_filter {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+constexpr auto present_frames = std::views::transform([](IRhinoSdkRenderFrame* _Nullable frame) static { return borrowed(frame); }) | std::views::join;
+
 auto frame_session(const IRhinoSdkRenderFrame& frame) -> std::optional<const IRhRdkRenderSession&> {
     return borrowed(dynamic_cast<const IRhinoSdkRenderFrameEx*>(&frame)).and_then([](const IRhinoSdkRenderFrameEx& held) static { return borrowed(held.RenderSession()); });
 }
@@ -87,8 +89,7 @@ auto document_sessions(const CRhinoDoc& doc, const Session_filter& filter) -> ON
     ON_UuidList ids;
     const auto frames = IRhinoSdkRenderFrame::RenderFrames(doc);
     ids.Reserve(static_cast<std::size_t>(frames.Count()));
-    const auto sessions = frames | std::views::transform([](auto frame) static { return borrowed(frame).and_then(frame_session); });
-    auto matching = sessions | std::views::join | std::views::filter(filter);
+    auto matching = frames | present_frames | std::views::transform(frame_session) | std::views::join | std::views::filter(filter);
     std::ranges::for_each(matching, [&ids](const IRhRdkRenderSession& session) { return ids.AddUuid(session.RenderSessionId()); });
     return ids;
 }
@@ -255,9 +256,9 @@ auto close_session(const IRhRdkRenderSession& held) -> std::expected<void, value
     const auto identified = [session = held.RenderSessionId()](const auto& candidate) { return candidate.RenderSessionId() == session; };
     const auto close_frame = [&] {
         return values::document_of(held.RhinoDocSerialNumber()).and_then([&identified](const CRhinoDoc& doc) {
-            const auto frames = IRhinoSdkRenderFrame::RenderFrames(doc);
-            const auto match = std::ranges::find_if(frames, [&identified](auto frame) { return borrowed(frame).and_then(frame_session).transform(identified).value_or(false); });
-            return require(match == frames.end() || (*match)->Destroy(), values::Rhino_error::declined);
+            auto frames = IRhinoSdkRenderFrame::RenderFrames(doc) | present_frames;
+            const auto match = std::ranges::find_if(frames, [&identified](const IRhinoSdkRenderFrame& frame) { return frame_session(frame).transform(identified).value_or(false); });
+            return require(match == frames.end() || (*match).Destroy(), values::Rhino_error::declined);
         });
     };
     const auto render = borrowed(held.SdkRender());

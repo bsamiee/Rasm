@@ -1,5 +1,6 @@
 #include "design.hxx"
 
+#include <glaze/core/common.hpp>
 #include <glaze/core/meta.hpp>
 #include <glaze/json/generic_fwd.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -112,7 +113,7 @@ auto place_of(std::span<const std::string> steps) -> std::string {
 }
 
 auto nested(std::span<const std::string> steps, glz::generic value) -> glz::generic {
-    return std::ranges::fold_left(steps | std::views::reverse, std::move(value), [](glz::generic inner, const std::string& token) static { return json_object({{token, std::move(inner)}}); });
+    return std::ranges::fold_left(steps | std::views::reverse, std::move(value), [](glz::generic inner, const std::string& token) static { return json_object(glz::obj{token, std::move(inner)}); });
 }
 
 auto found(const glz::generic& root [[clang::lifetimebound]], std::span<const std::string> steps) -> std::optional<const glz::generic&> {
@@ -162,11 +163,6 @@ auto chain_of(const Catalog& catalog, Chain& held, const glz::generic& value, co
     return value.is_array()    ? listed(value, joined(place, "stages"))
            : object != nullptr ? read_object(*object, place, "a chain", {{.name = "stages", .read = listed}, {.name = "fields", .read = fields}})
                                : refused(material_refusal_unfit, place, "is no chain. A chain is a list of stages, or an object with stages and fields");
-}
-
-auto laid_parts(const glz::generic& listed) -> glz::generic {
-    const auto part = [&](std::string_view key) { return member(listed, key).transform([](const glz::generic& held) static { return held; }); };
-    return json_object({{"fields", part("fields")}, {"stages", part("stages")}});
 }
 
 auto locked(const Variant& held, const std::string& place) -> std::unexpected<Refusal> {
@@ -251,20 +247,31 @@ auto rows_json(const std::vector<Step>& held) -> glz::generic {
     });
 }
 
-auto chain_json(const Chain& held) -> glz::generic { return json_object({{"fields", named_json(held.fields, step_json)}, {"stages", steps_json(held.stages)}}); }
+auto chain_json(const Chain& held) -> glz::generic { return json_object(glz::obj{"fields", named_json(held.fields, step_json), "stages", steps_json(held.stages)}); }
 
-auto variant_json(const Variant& held) -> glz::generic { return json_object({{"edits", held.edits}, {"approved", held.is_approved() ? std::optional{glz::generic(held.approved)} : std::nullopt}}); }
+auto variant_json(const Variant& held) -> glz::generic {
+    return json_object(glz::obj{"edits", held.edits, "approved", held.is_approved() ? std::optional{glz::generic(held.approved)} : std::nullopt});
+}
 
 auto document_json(const Document& held) -> glz::generic {
-    return json_object(
-        {{"seed", held.seed != 0U ? std::optional{glz::generic(static_cast<double>(held.seed))} : std::nullopt},
-            {"given", named_json(held.given, rows_json)},
-            {"formed", steps_json(held.formed)},
-            {"weathered", held.weathered.empty() ? std::nullopt : std::optional{steps_json(held.weathered)}},
-            {"fields", named_json(held.fields, step_json)},
-            {"chains", named_json(held.chains, chain_json)},
-            {"variants", named_json(held.variants, variant_json)},
-            {"source", text_json(held.source)}});
+    return json_object(glz::obj{
+        "seed",
+        held.seed != 0U ? std::optional{glz::generic(static_cast<double>(held.seed))} : std::nullopt,
+        "given",
+        named_json(held.given, rows_json),
+        "formed",
+        steps_json(held.formed),
+        "weathered",
+        held.weathered.empty() ? std::nullopt : std::optional{steps_json(held.weathered)},
+        "fields",
+        named_json(held.fields, step_json),
+        "chains",
+        named_json(held.chains, chain_json),
+        "variants",
+        named_json(held.variants, variant_json),
+        "source",
+        text_json(held.source)
+    });
 }
 
 auto standing(const Document& document, std::span<const std::string> steps) -> std::optional<glz::generic> {
@@ -650,12 +657,14 @@ auto part_of(const Catalog& catalog, const Document& whole, const std::string& p
         made.given = whole.given;
         return decoded(catalog,
             made,
-            json_object(
-                {{"formed", chain ? part("stages") : rows()},
-                    {"fields",
-                        field   ? std::optional{json_object({{steps.back(), *stood}})}
-                        : chain ? part("fields")
-                                : std::nullopt}}));
+            json_object(glz::obj{
+                "formed",
+                chain ? part("stages") : rows(),
+                "fields",
+                field   ? std::optional{json_object(glz::obj{steps.back(), *stood})}
+                : chain ? part("fields")
+                        : std::nullopt
+            }));
     };
     const auto gathered = [&](const Document& held) {
         auto next = held;
@@ -872,8 +881,8 @@ struct Editor {
     auto lanes(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
         const auto numbers = borrowed(static_cast<const double*>(edit.value), edit.count);
         const auto fixed = [&] {
-            const auto value = numbers.size() == 1U ? glz::generic(numbers.front()) : json_array(numbers, [](double number) static { return glz::generic(number); });
-            return json_object({{"value", value}, {"follows", false}});
+            auto value = numbers.size() == 1U ? glz::generic(numbers.front()) : json_array(numbers, [](double number) static { return glz::generic(number); });
+            return json_object(glz::obj{"value", std::move(value), "follows", false});
         };
         return numbers.empty() ? refused(material_refusal_malformed, place, "was given no numbers") : change({.place = place, .value = fixed()});
     }
@@ -888,7 +897,7 @@ struct Editor {
             return number == 0U ? std::nullopt : name.empty() ? kept : text_json(name);
         };
         return importer(surface).step(given, place).and_then([&](const Step& step) {
-            return change({.place = place, .value = json_object({{"on", taken("on", given.before)}, {"with", taken("with", given.second)}}, json_of(step))});
+            return change({.place = place, .value = json_object(glz::obj{"on", taken("on", given.before), "with", taken("with", given.second)}, json_of(step))});
         });
     }
 
@@ -1307,7 +1316,13 @@ extern "C" auto material_design_read(const material_library* library, const char
     return opened(catalog, host_of(*library), design, error, [&] {
         const auto held = borrowed(text, size);
         const std::string_view stated{held.data(), held.size()};
-        const auto woven = [&] { return weave_of(stated, std::nullopt).transform([](const glz::generic& stage) static { return json_object({{"formed", glz::generic::array_t{stage}}}); }); };
+        const auto woven = [&] {
+            return weave_of(stated, std::nullopt).transform([](glz::generic stage) static {
+                glz::generic::array_t formed;
+                formed.push_back(std::move(stage));
+                return json_object(glz::obj{"formed", std::move(formed)});
+            });
+        };
         Document made{};
         return (is_weaving_file(stated) ? woven() : parsed(stated)).and_then([&](const glz::generic& value) { return decoded(*catalog, made, value); }).transform([&] { return std::move(made); });
     });

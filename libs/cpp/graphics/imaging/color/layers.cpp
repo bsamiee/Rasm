@@ -132,16 +132,17 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
             .vertex = "imaging_layer_corners", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always
         };
         const std::array extent{request.width, request.height};
-        std::vector<Record> read{Record{records}.read_by(scheduling_stage_vertex, scheduling_stage_main), Record{extent}.read_by(scheduling_stage_vertex, scheduling_stage_main)};
         const bool follows = !chains.bytes.empty();
-        std::ranges::for_each(borrowed(follows ? &chains.bytes : nullptr), [&](const auto& bytes) {
-            read.emplace_back(stack.canvas);
-            read.emplace_back(bytes);
-        });
         const auto kinds = std::ranges::fold_left(chains.chains, 0U, [](std::uint32_t held, const Field_chain& chain) static { return held | chain.kinds.value; });
         plan.add({.function = "imaging_layer", .draw = &draw, .grid = {4U, static_cast<std::uint32_t>(records.size()), 1U}},
             {},
-            {.records = std::move(read), .constants = {constant(imaging_layer_constant_follow, follows), constant(field_kinds_constant, kinds)}, .handles = std::move(handles)});
+            {.records =
+                    {Record{records}.read_by(scheduling_stage_vertex, scheduling_stage_main),
+                        Record{extent}.read_by(scheduling_stage_vertex, scheduling_stage_main),
+                        follows ? Record{stack.canvas} : Record{},
+                        Record{chains.bytes}},
+                .constants = {constant(imaging_layer_constant_follow, follows), constant(field_kinds_constant, kinds)},
+                .handles = std::move(handles)});
         return plan;
     });
 }

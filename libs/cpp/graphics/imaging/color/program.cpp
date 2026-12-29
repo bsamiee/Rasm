@@ -52,11 +52,10 @@ struct Forms {
 };
 
 struct Step {
-    scheduling_function function;
+    std::optional<scheduling_function> function MEANING("A change of alpha has no function of its own, as the incoming color may already have that form");
     Forms forms;
     std::size_t start;
     std::span<const std::byte> bytes;
-    bool turns MEANING("Sets the form of the alpha and does nothing else, so a color that has the form passes it by");
     bool presents MEANING("Leaves the form of its destination");
     bool lacks_table MEANING("Reads a table of ACES that neither its record nor a texture gives it");
 };
@@ -99,13 +98,14 @@ auto step_of(std::span<const std::byte> bytes, std::size_t start, const imaging_
         .transform([&] {
             const auto record = bytes.subspan(sizeof(imaging_color_step));
             const auto table = start + sizeof(imaging_color_step) + offsetof(imaging_aces, tables);
+            const bool turns = !name && (code == imaging_color_step_code_premultiplied || code == imaging_color_step_code_unpremultiplied);
+            const auto operation =
+                name ? scheduling_function{.name = &*name, .constants = function.constants, .constant_count = function.constant_count} : scheduling_function{.name = imaging_color_step_name(code)};
             return Step{
-                .function =
-                    name ? scheduling_function{.name = &*name, .constants = function.constants, .constant_count = function.constant_count} : scheduling_function{.name = imaging_color_step_name(code)},
+                .function = turns ? std::nullopt : std::optional{operation},
                 .forms = name ? Forms{.takes = function.alpha, .leaves = function.alpha} : forms_of(code, record),
                 .start = start,
                 .bytes = bytes,
-                .turns = !name && (code == imaging_color_step_code_premultiplied || code == imaging_color_step_code_unpremultiplied),
                 .presents = presents,
                 .lacks_table = aces && record.size() < sizeof(imaging_aces) + sizeof(imaging_step_table) && loaded<imaging_aces>(record).tables.handle == 0U
                                && !std::ranges::contains(textures, table, &imaging_color_texture::offset)
@@ -116,13 +116,11 @@ auto step_of(std::span<const std::byte> bytes, std::size_t start, const imaging_
 auto joined(const imaging_color_work& work, const std::vector<Step>& steps) -> Program {
     constexpr imaging_color_step bare{.stride = sizeof(imaging_color_step)};
     Program program{};
-    const auto laid = [&](scheduling_function function, std::span<const std::byte> bytes, bool wanted) {
-        std::ranges::for_each(wanted ? std::optional{function} : std::nullopt, [&](const scheduling_function& next) {
-            program.functions.push_back(next);
-            program.bytes.append_range(bytes);
-        });
+    const auto laid = [&](const std::optional<scheduling_function>& function, std::span<const std::byte> bytes) {
+        program.functions.append_range(function);
+        program.bytes.append_range(function ? bytes : std::span<const std::byte>{});
     };
-    const auto added = [&](const char* function, bool wanted) { laid({.name = function}, std::as_bytes(std::span{&bare, 1UZ}), wanted); };
+    const auto added = [&](const char* function, bool wanted) { laid(wanted ? std::optional{scheduling_function{.name = function}} : std::nullopt, std::as_bytes(std::span{&bare, 1UZ})); };
     const auto turned = [&](shading_color_alpha held, shading_color_alpha wanted) {
         const auto code = wanted == shading_color_alpha_straight ? imaging_color_step_code_unpremultiplied : imaging_color_step_code_premultiplied;
         added(imaging_color_step_name(code), held != wanted && held != shading_color_alpha_opaque && wanted != shading_color_alpha_opaque);
@@ -134,7 +132,7 @@ auto joined(const imaging_color_work& work, const std::vector<Step>& steps) -> P
         const auto& [held, step] = pair;
         turned(held, step.forms.takes);
         program.starts.push_back(program.bytes.size());
-        laid(step.function, step.bytes, !step.turns);
+        laid(step.function, step.bytes);
     });
     const auto left = steps.empty() ? work.given : steps.back().forms.leaves;
     const auto taken = !steps.empty() && steps.back().presents ? left : work.taken;
@@ -169,7 +167,7 @@ auto carried(const imaging_color_work& work, const scheduling_request& request) 
         const auto placed = [&](const imaging_color_texture& texture, std::uint32_t row) {
             const auto after = std::ranges::upper_bound(starts, texture.offset);
             const auto index = static_cast<std::size_t>(std::ranges::distance(starts.begin(), after)) - 1UZ;
-            const auto end = index < steps.size() && !steps[index].turns ? *after : starts[index];
+            const auto end = index < steps.size() && steps[index].function ? *after : starts[index];
             return every(within("textures.offset", texture.offset, starts[index] + sizeof(imaging_color_step), static_cast<double>(end) - sizeof(shading_texture_table), row),
                 supplies(request, imaging_color_role_textures + row - 1U, "textures", true, row));
         };

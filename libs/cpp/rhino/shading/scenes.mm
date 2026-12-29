@@ -96,17 +96,26 @@ struct Placement {
 
 // --- [TRIANGLES]
 
-auto fragments_of(const ON_SubDMesh& mesh) -> std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> {
-    std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> fragments;
-    fragments.reserve(mesh.FragmentCount());
-    const ON_SubDMeshFragment* first = mesh.FirstFragment();
-    const auto* const _ = data::outcomes::iterate(first, [&](const ON_SubDMeshFragment* fragment) {
-        return borrowed(fragment).transform([&](const ON_SubDMeshFragment& held) -> const ON_SubDMeshFragment* {
-            fragments.emplace_back(held);
-            return held.m_next_fragment;
-        });
-    });
-    return fragments;
+struct Fragment_cursor {
+    using difference_type = std::ptrdiff_t;
+    using value_type = ON_SubDMeshFragment;
+
+    const ON_SubDMeshFragment* _Nullable current{};
+
+    auto operator*() const noexcept -> const ON_SubDMeshFragment& { return *current; }
+
+    auto operator++() noexcept -> Fragment_cursor& {
+        current = current->m_next_fragment;
+        return *this;
+    }
+
+    auto operator++(int) noexcept -> void { ++*this; }
+
+    friend auto operator==(const Fragment_cursor&, const Fragment_cursor&) noexcept -> bool = default;
+};
+
+auto fragments_of(const ON_SubDMesh& mesh [[clang::lifetimebound]]) {
+    return std::ranges::subrange{Fragment_cursor{.current = mesh.FirstFragment()}, Fragment_cursor{}, static_cast<std::size_t>(mesh.FragmentCount())};
 }
 
 auto Triangulation::add(const ON_Mesh& mesh, const ON_Xform& to_object, bool by_face) -> void {
@@ -184,7 +193,7 @@ struct Extruded_side {
     ON_Xform to_profile;
     ON_3dVector path;
     double slack;
-    int caps;
+    unsigned int caps;
 
     static auto of(const ON_Extrusion& beam, const ON_Mesh& mesh) -> std::expected<Extruded_side, values::Rhino_error> {
         ON_Plane bottom;
@@ -198,7 +207,7 @@ struct Extruded_side {
                 .to_profile = to_profile,
                 .path = beam.PathTangent(),
                 .slack = ON_ZERO_TOLERANCE + epsilon * beam.BoundingBox().MaximumDistanceTo(ON_3dPoint::Origin),
-                .caps = beam.IsCapped()
+                .caps = static_cast<unsigned int>(beam.IsCapped())
             };
         });
     }
@@ -220,7 +229,7 @@ struct Extruded_side {
             return std::ranges::min(std::views::indices(beam.ProfileCount()), {}, distance);
         };
         const auto indices = std::views::indices(ends.size());
-        const auto cap = std::ranges::find_if(indices, [&](std::size_t end) { return (caps & (1 << end)) != 0 && capped(ends[end]); });
+        const auto cap = std::ranges::find_if(indices, [&](std::size_t end) { return (caps & (1U << end)) != 0U && capped(ends[end]); });
         return cap != indices.end() ? ON_COMPONENT_INDEX{ON_COMPONENT_INDEX::extrusion_cap_surface, static_cast<int>(*cap)}
                                     : ON_COMPONENT_INDEX{ON_COMPONENT_INDEX::extrusion_wall_surface, beam.ProfileCount() > 1 ? wall() : 0};
     }

@@ -293,7 +293,10 @@ public:
     }
 
     auto settle(std::uint32_t document, bool headless) noexcept -> void {
-        gate_.run([&] noexcept { std::ranges::for_each(pending_, [&](Pending& entry) noexcept { entry.headless = entry.notice->event.document.serial == document ? headless : entry.headless; }); });
+        gate_.run([&] noexcept {
+            auto matching = pending_ | std::views::filter([document](const Pending& entry) noexcept { return entry.notice->event.document.serial == document; });
+            std::ranges::for_each(matching, [headless](Pending& entry) noexcept { entry.headless = headless; });
+        });
     }
 
 private:

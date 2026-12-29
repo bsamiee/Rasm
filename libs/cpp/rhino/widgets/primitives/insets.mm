@@ -233,9 +233,7 @@ auto Shot_key::of(const Exposure& exposure, const Frame& frame, std::uint64_t de
     const ON_3dmView& view = source.View();
     const auto& styles = document.SectionStyleTable();
     const auto section_style = [&styles](std::uint64_t digest, int index) { return mixed(digest, borrowed(styles[index]).transform(&ON_SectionStyle::ContentVersionNumber).value_or(0U)); };
-    auto clipping = view.m_clipping_planes
-                    | std::views::transform([serial = document.RuntimeSerialNumber()](const ON_ClippingPlaneInfo& plane) { return borrowed(CRhinoObject::FromId(serial, plane.m_plane_id)); })
-                    | std::views::join;
+    const auto clipping = [serial = document.RuntimeSerialNumber()](const ON_ClippingPlaneInfo& plane) { return borrowed(CRhinoObject::FromId(serial, plane.m_plane_id)); };
     ON_Xform model;
     ON_Xform marked;
     int mark{};
@@ -269,7 +267,7 @@ auto Shot_key::of(const Exposure& exposure, const Frame& frame, std::uint64_t de
         .objects = exposure.objects | std::views::transform([](const auto& row) static { return Object_state::of(row.item); }) | std::ranges::to<std::vector>(),
         .modes = {exposure.display.get()}
     };
-    key.objects.append_range(clipping | std::views::transform(Object_state::of));
+    key.objects.append_range(view.m_clipping_planes | std::views::transform(clipping) | std::views::join | std::views::transform(Object_state::of));
     key.objects.append_range(values::live_rows<&CRhinoLightTable::LightCount>(document.m_light_table) | std::views::transform(Object_state::of));
     key.modes.append_range(exposure.modes);
     return key;

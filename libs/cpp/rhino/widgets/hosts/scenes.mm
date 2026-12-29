@@ -8,7 +8,6 @@
 #include <os/log.h>
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cmath>
 #include <concepts>
@@ -21,6 +20,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -103,8 +103,9 @@ struct Outline {
     ON_Color color;
 };
 
-struct Attribute {
-    std::variant<CDisplayPipelineMaterial, Transparency, rhino_wireframe, Tint, Fade, rhino_diagonal_hatch, Edge, Outline> value;
+template <typename... Styles>
+struct Display_attributes {
+    std::vector<std::variant<Styles...>> attributes{};
 
     static auto wires(CDisplayPipelineAttributes& attrs, rhino_wireframe_lines lines) -> void {
         const auto shown = [lines](rhino_wireframe_lines kind) { return magic_enum::enum_flags_test(lines, kind); };
@@ -124,8 +125,11 @@ struct Attribute {
         attrs.SetSubDEdgeVisibility(CDisplayPipelineAttributes::SubDEdgeType::Boundary, attrs.m_bShowNakedEdges);
     }
 
-    auto apply(CDisplayPipelineAttributes& attrs, double pixel_scale) const -> void {
-        value.visit(Overloaded{
+    static auto apply(CDisplayPipelineAttributes& attrs, double pixel_scale, std::ranges::input_range auto looks) -> void {
+        std::tuple<std::optional<const Styles&>...> last;
+        std::ranges::for_each(looks | std::views::transform(&Display_attributes::attributes) | std::views::join,
+            [&last](const auto& stated) { stated.visit([&last]<typename Style>(const Style& style) { std::get<std::optional<const Style&>>(last).emplace(style); }); });
+        const Overloaded paint{
             [&](const Transparency& transparency) { attrs.SetDitherTransparencyEffect(transparency.amount); },
             [&](const Tint& tint) { attrs.m_ObjectColor = tint.color.WindowsRGB(); },
             [&](const Fade& fade) { attrs.SetColorFadeEffect(fade.color, fade.amount); },
@@ -166,7 +170,8 @@ struct Attribute {
                     attrs.ComputeMaterialHash();
                 });
             }
-        });
+        };
+        (std::ranges::for_each(std::get<std::optional<const Styles&>>(last), paint), ...);
     }
 };
 
@@ -226,9 +231,8 @@ struct Division {
     }
 };
 
-struct Object_display_attributes {
+struct Object_display_attributes : Display_attributes<CDisplayPipelineMaterial, Transparency, rhino_wireframe, Tint, Fade, rhino_diagonal_hatch, Edge, Outline> {
     Scope scope;
-    std::vector<Attribute> attributes{};
     Pose pose{};
 
     auto append(const rhino_display_attribute& spec) -> std::expected<void, values::Rhino_error>;
@@ -249,7 +253,7 @@ auto fraction(float value) -> std::expected<float, values::Rhino_error> {
 auto Object_display_attributes::append(const rhino_display_attribute& spec) -> std::expected<void, values::Rhino_error> {
     const auto& data = spec.data;
     const auto style = [this](auto value) -> std::expected<void, values::Rhino_error> {
-        attributes.push_back(Attribute{.value = std::move(value)});
+        attributes.emplace_back(std::move(value));
         return {};
     };
     return values::visit_enumerator(spec.kind,
@@ -460,12 +464,8 @@ private:
 
     auto restyle(CRhinoDisplayPipeline& pipeline, CChannelAttributes&, const Drawn_object& drawn) -> void {
         const auto restyled = borrowed(drawing_looks_ || !splits(pipeline) ? m_pDisplayAttrs : nullptr);
-        std::ranges::for_each(restyled, [&](CDisplayPipelineAttributes& display) {
-            std::array<std::optional<const Attribute&>, std::variant_size_v<decltype(Attribute::value)>> last{};
-            std::ranges::for_each(looks_at(drawn, &Object_display_attributes::restyles) | std::views::transform(&Object_display_attributes::attributes) | std::views::join,
-                [&last](const Attribute& stated) { last[stated.value.index()].emplace(stated); });
-            std::ranges::for_each(last | std::views::join, [&display, scale = viewport::pixel_scale_of(pipeline)](const Attribute& stated) { stated.apply(display, scale); });
-        });
+        std::ranges::for_each(restyled,
+            [&](CDisplayPipelineAttributes& display) { Object_display_attributes::apply(display, viewport::pixel_scale_of(pipeline), looks_at(drawn, &Object_display_attributes::restyles)); });
     }
 
     auto withhold(CRhinoDisplayPipeline& pipeline, CChannelAttributes& attrs, const Drawn_object& drawn) -> void {

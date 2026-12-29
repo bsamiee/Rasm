@@ -665,7 +665,7 @@ namespace {
 
 template <std::size_t Index>
 auto create() noexcept -> ON_Object* _Nullable {
-    return values::contain(nullptr, [] static -> ON_Object* { return std::make_unique<Staged_pipeline>(Slot::table[Index]).release(); });
+    return values::contain(std::unique_ptr<Staged_pipeline>{}, [] static { return std::make_unique<Staged_pipeline>(Slot::table[Index]); }).release();
 }
 
 constexpr auto creators = []<std::size_t... Index>(std::index_sequence<Index...>) static { return std::array{&create<Index>...}; }(std::make_index_sequence<slot_count>{});

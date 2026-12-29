@@ -33,17 +33,17 @@ constexpr field_type key_type{.name = "imaging_key", .size = sizeof(imaging_key)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_selection& selection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto roles = std::numeric_limits<std::uint64_t>::digits;
     const auto chain = scheduling::chain_of(selection.fields);
-    return every(within_limits(selection, selection.canvas.shutter), within("fields.pictures", chain.pictures, 0.0, roles - imaging_selection_role_followed)).transform([&] {
-        Plan plan{request, imaging_selection_role_matte};
-        auto handles = chain.handles(plan, imaging_selection_role_followed, 0U);
-        const auto picture = plan.supplied(imaging_selection_role_picture);
-        plan.output({.function = "imaging_selection_matte"},
-            as_role(imaging_selection_role_matte, plan.picture(scheduling_format_r16_unorm)),
-            {.resources = {picture}, .records = {Record{chain.bytes}, Record{selection.canvas}}, .constants = {chain.kinds}, .handles = std::move(handles)});
-        return plan;
-    });
+    return every(within_limits(selection, selection.canvas.shutter), within("fields.pictures", chain.pictures, 0.0, std::numeric_limits<std::uint64_t>::digits - imaging_selection_role_followed))
+        .transform([&] {
+            Plan plan{request, imaging_selection_role_matte};
+            auto handles = chain.handles(plan, imaging_selection_role_followed, 0U);
+            const auto picture = plan.supplied(imaging_selection_role_picture);
+            plan.output({.function = "imaging_selection_matte"},
+                as_role(imaging_selection_role_matte, plan.picture(scheduling_format_r16_unorm)),
+                {.resources = {picture}, .records = {Record{chain.bytes}, Record{selection.canvas}}, .constants = {chain.kinds}, .handles = std::move(handles)});
+            return plan;
+        });
 }
 
 }

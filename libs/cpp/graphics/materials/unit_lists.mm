@@ -571,10 +571,10 @@ auto zones_of(const Set_units& whole) -> std::vector<material_unit_zone> {
 }
 
 auto zone_lines(const Set_units& whole) -> std::vector<Zone_line> {
-    const auto rows = whole.units | std::views::filter(is_line);
+    constexpr auto line_units = std::views::filter(is_line);
     const auto named = [](const material_set_unit& unit) static { return std::pair{unit.kind, unit.address[1]}; };
     std::map<std::pair<std::uint32_t, std::int32_t>, std::uint32_t> first{};
-    std::ranges::for_each(rows | std::views::filter(&material_set_unit::kind), [&](const material_set_unit& unit) {
+    std::ranges::for_each(whole.units | line_units | std::views::filter(&material_set_unit::kind), [&](const material_set_unit& unit) {
         auto& held = first.try_emplace(named(unit), unit.element).first->second;
         held = std::min(held, unit.element);
     });
@@ -600,7 +600,7 @@ auto zone_lines(const Set_units& whole) -> std::vector<Zone_line> {
             };
         }) | std::ranges::to<std::vector>();
     };
-    auto lines = rows | std::views::transform(line) | std::views::join | std::ranges::to<std::vector>();
+    auto lines = whole.units | line_units | std::views::transform(line) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::sort(lines, {}, [](const Zone_line& held) static { return std::tuple{held.region, held.order, held.inside}; });
     return lines;
 }

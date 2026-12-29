@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -60,7 +61,7 @@ namespace {
 
 static_assert(render::matching_flags<rhino_overlay_features_flags, ERenderOverlayFeatures>);
 
-constexpr int color_depth = std::numeric_limits<std::uint32_t>::digits;
+constexpr int color_depth = sizeof(rhino_color::argb) * CHAR_BIT;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -126,8 +127,10 @@ struct Light_sum {
 
 namespace {
 
-auto scale_items(CDisplayPipelineAttributes& style, const CRhinoViewport& source, float scale) -> void {
-    std::ranges::for_each(borrowed(source.DisplayPipeline()), [&](const CRhinoDisplayPipeline& shown) { style.m_dpi_scale_override = shown.DpiScale() * scale; });
+auto scaled_style(const CDisplayPipelineAttributes& style, const CRhinoViewport& source, float scale) -> CDisplayPipelineAttributes {
+    CDisplayPipelineAttributes scaled{style};
+    scaled.m_dpi_scale_override = borrowed(source.DisplayPipeline()).transform([scale](const CRhinoDisplayPipeline& shown) { return shown.DpiScale() * scale; }).value_or(style.m_dpi_scale_override);
+    return scaled;
 }
 
 auto bind_window(CRhinoDisplayPipeline& drawing, CRhinoDoc& document, const CRhinoViewport& source) -> bool {
@@ -147,11 +150,10 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
     const auto& [camera, attributes, host, subjects, sections, focus, mask, context, scale, conduits, before_frame, in_frame] = shot;
     const auto size = camera.get().ScreenPortSize();
     const auto render = [&](const ON_ClassId& requested) {
-        CDisplayPipelineAttributes style{attributes.get()};
+        auto style = scaled_style(attributes.get(), source, scale);
         style.m_contextDrawToDC = context;
         style.m_bDisableConduits = !conduits && !in_frame;
         style.m_bIgnoreHighlights = !subjects || style.m_bIgnoreHighlights;
-        scale_items(style, source, scale);
         CRhinoViewport posed;
         posed.CopyFrom(source, true, false);
         const auto arrange = [&] {
@@ -263,13 +265,13 @@ auto with_lines(const CRhinoDoc& document, const ON_3dmView& view, const CDispla
 auto combine_lines(CRhinoRenderOverlays& overlays, const CRhinoDib& lines, const rhino_pixels& picture) -> std::expected<void, values::Rhino_error> {
     const auto [left, top, width, height] = picture.region;
     const auto lay = [&](const CRhinoDib& source) {
-        CRhinoDib image{width, height, color_depth};
+        CRhinoDib image{width, height, source.ColorDepth()};
         return values::write_dib_pixels(image, std::bind_front(values::copy_pixels, std::cref(picture)))
             .and_then([&] { return require(overlays.CombineOverlays(source, image), values::Rhino_error::declined); })
             .and_then([&] { return values::read_dib_pixels(image, std::nullopt, std::bind_back(values::copy_pixels, std::cref(picture))); });
     };
     const auto lay_part = [&] {
-        CRhinoDib part{width, height, color_depth};
+        CRhinoDib part{width, height, lines.ColorDepth()};
         return require(part.BitBlt({0, 0, width, height}, lines, {left, top}), values::Rhino_error::declined).and_then([&] { return lay(part); });
     };
     return lines.Width() == width && std::abs(lines.Height()) == height ? lay(lines) : lay_part();
@@ -552,9 +554,8 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
             [&](magic_enum::enum_constant<rhino_view_layer_light>) { return renders ? render_view() : require(shades_linear(document, style), values::Rhino_error::unsupported).and_then(draw_light); },
             [&](magic_enum::enum_constant<rhino_view_layer_mask>) { return draw_masked(); },
             [&](magic_enum::enum_constant<rhino_view_layer_lines>) {
-                CDisplayPipelineAttributes used{style};
-                const auto _ = viewport_in(document, request.viewport).transform([&](const CRhinoViewport& source) { scale_items(used, source, scale); });
-                return draw_lines(document, view, used, request, [&](const rhino_pixels& pixels) { return publish({.pixels = pixels, .gamma = 1.0}); });
+                const auto source = viewport_in(document, request.viewport);
+                return draw_lines(document, view, source ? scaled_style(style, *source, scale) : style, request, [&](const rhino_pixels& pixels) { return publish({.pixels = pixels, .gamma = 1.0}); });
             },
             [&](magic_enum::enum_constant<rhino_view_layer_depth>) { return measure(); }
         });

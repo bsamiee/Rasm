@@ -342,7 +342,7 @@ private:
 
     auto on_pointer(const CRhinoMouseEventArgs& mouse, Clock::time_point now, bool continuing, auto work, std::invocable auto built_in) -> void;
 
-    auto scroll(const CRhinoMouseEventArgs& mouse, double fallback, bool trackpad, std::invocable auto built_in) -> void;
+    auto scroll(const CRhinoMouseEventArgs& mouse, Clock::time_point now, double fallback, bool trackpad, std::invocable auto built_in) -> void;
 
     auto on_key(Key_delivery delivery, unsigned int key, unsigned int flags, Clock::time_point now) -> bool;
 

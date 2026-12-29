@@ -2,6 +2,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -37,7 +38,9 @@ struct Library {
         const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
         NS_VALID_UNTIL_END_OF_SCOPE NSString* const script = metal::pipeline_script(NSProcessInfo.processInfo.environment[@"METAL_PIPELINE_SCRIPTS"]);
         const scheduling_opening opening{.script = script.fileSystemRepresentation};
-        metal::done(simulation_library_open, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, &opening, std::out_ptr(held));
+        const auto [status, error] = metal::answered(simulation_library_open, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, &opening, std::out_ptr(held));
+        INFO(([NSString stringWithFormat:@"%@", error].UTF8String));
+        REQUIRE(status == scheduling_status_done);
     }
 
     template <std::regular_invocable<NSUInteger, NSUInteger> Texel>

@@ -1,6 +1,9 @@
 #pragma once
 
+#include <glaze/core/common.hpp>
+#include <glaze/core/tuple.hpp>
 #include <glaze/json/generic_fwd.hpp>
+#include <glaze/util/for_each.hpp>
 #include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
@@ -12,7 +15,6 @@
 #include <deque>
 #include <expected>
 #include <functional>
-#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -174,11 +176,6 @@ struct Listed {
     std::vector<const Definition*> stages;
 };
 
-struct Json_member {
-    std::string_view name;
-    mutable std::optional<glz::generic> value;
-};
-
 struct Catalog {
     std::deque<Definition> records{};
     std::vector<material_stage> stages{};
@@ -261,12 +258,22 @@ inline auto rows_in(const glz::generic& of [[clang::lifetimebound]], std::string
 
 inline auto text_json(std::string_view held) -> std::optional<glz::generic> { return held.empty() ? std::nullopt : std::optional{glz::generic(held)}; }
 
-inline auto json_object(std::initializer_list<Json_member> members, glz::generic made = glz::generic::object_t{}) -> glz::generic {
-    std::ranges::for_each(members, [&](const Json_member& row) { std::ranges::for_each(row.value, [&](glz::generic& held) { made.get_object()[std::string{row.name}] = std::move(held); }); });
+template <typename... Members>
+    requires(sizeof...(Members) % 2UZ == 0UZ)
+auto json_object(glz::obj<Members...> members, glz::generic made = glz::generic::object_t{}) -> glz::generic {
+    glz::for_each<sizeof...(Members) / 2UZ>([&]<std::size_t Index> {
+        std::optional<glz::generic> value = glz::get<2UZ * Index + 1UZ>(std::move(members.value));
+        std::ranges::for_each(value, [&](glz::generic& held) { made[glz::get<2UZ * Index>(members.value)] = std::move(held); });
+    });
     return made;
 }
 
 auto json_array(auto&& rows, auto made) -> glz::generic { return std::forward<decltype(rows)>(rows) | std::views::transform(made) | std::ranges::to<glz::generic::array_t>(); }
+
+inline auto laid_parts(const glz::generic& listed) -> glz::generic {
+    const auto part = [&](std::string_view key) { return member(listed, key).transform([](const glz::generic& held) static { return held; }); };
+    return json_object(glz::obj{"fields", part("fields"), "stages", part("stages")});
+}
 
 // --- [SCALARS]
 

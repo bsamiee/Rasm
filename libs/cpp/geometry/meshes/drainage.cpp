@@ -46,8 +46,8 @@ constexpr auto level_slope = 1.0e-3F;
 constexpr auto capillary_length = 2.7e-3F;
 constexpr auto most_columns = 4096.0F;
 constexpr auto fixed_unit = 0x1p36;
-constexpr auto lane_bits = std::numeric_limits<std::uint64_t>::digits / Eigen::Vector3f::SizeAtCompileTime;
-constexpr auto lane_bias = 1ULL << (lane_bits - 1);
+constexpr std::uint32_t lane_bits = std::numeric_limits<std::uint64_t>::digits / Eigen::Vector3f::SizeAtCompileTime;
+constexpr auto lane_bias = 1ULL << (lane_bits - 1U);
 constexpr auto lane_mask = 2ULL * lane_bias - 1ULL;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -185,12 +185,12 @@ auto counted(float length, float step) -> std::uint32_t { return static_cast<std
 
 auto voxel(const Eigen::Vector3f& place, float size) -> std::uint64_t {
     const auto lane = [&](float held) { return (static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(held / size))) + lane_bias) & lane_mask; };
-    return lane(place.x()) << (2 * lane_bits) | lane(place.y()) << lane_bits | lane(place.z());
+    return lane(place.x()) << (2U * lane_bits) | lane(place.y()) << lane_bits | lane(place.z());
 }
 
 auto voxel_center(std::uint64_t key, float size) -> Eigen::Vector3f {
-    const auto lane = [&](int shift) { return (static_cast<float>(key >> shift & lane_mask) - static_cast<float>(lane_bias) + 0.5F) * size; };
-    return {lane(2 * lane_bits), lane(lane_bits), lane(0)};
+    const auto lane = [&](std::uint32_t shift) { return (static_cast<float>(key >> shift & lane_mask) - static_cast<float>(lane_bias) + 0.5F) * size; };
+    return {lane(2U * lane_bits), lane(lane_bits), lane(0U)};
 }
 
 struct Drainage {

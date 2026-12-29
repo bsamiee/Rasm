@@ -316,15 +316,17 @@ auto World::changed(std::uint64_t order, std::int64_t frame) -> void {
 auto World::prune(const std::unique_lock<std::mutex>& solving, std::optional<std::uint64_t> released) -> void {
     const std::unique_lock held{access_};
     released_.insert_range(released);
-    const auto retired = solving.owns_lock() && pending_.empty() && !released_.empty() ? std::optional<const std::set<std::uint64_t>&>{released_} : std::nullopt;
-    std::ranges::for_each(retired, [&](const auto& orders) {
-        const auto owned = [&](std::uint64_t order) { return !orders.contains(order); };
-        const auto needed = iterate(members_ | std::views::transform(&Member::order) | std::views::filter(owned) | std::ranges::to<std::set>(), [&](const std::set<std::uint64_t>& read) {
+    const auto reachable = [&] {
+        const auto owned = [&](std::uint64_t order) { return !released_.contains(order); };
+        return iterate(members_ | std::views::transform(&Member::order) | std::views::filter(owned) | std::ranges::to<std::set>(), [&](const std::set<std::uint64_t>& read) {
             auto next = read;
             std::ranges::for_each(members_ | std::views::filter([&](const std::shared_ptr<Member>& reader) { return read.contains(reader->order()); }),
                 [&](const std::shared_ptr<Member>& reader) { next.insert_range(reader->followed(std::numeric_limits<std::int64_t>::min()) | std::views::transform(&Member::order)); });
             return next.size() > read.size() ? std::optional{std::move(next)} : std::nullopt;
         });
+    };
+    const auto retained = solving.owns_lock() && pending_.empty() && !released_.empty() ? std::optional{reachable()} : std::nullopt;
+    std::ranges::for_each(retained, [&](const auto& needed) {
         const auto gone = std::ranges::stable_partition(members_, [&](const std::shared_ptr<Member>& member) { return needed.contains(member->order()); });
         const auto published = borrowed(published_.get()).transform([&](const Frame& frame) {
             auto left = frame;

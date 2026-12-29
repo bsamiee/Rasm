@@ -43,7 +43,12 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto costs(const effect_population_emission& emission) -> std::expected<std::pair<float, std::optional<float>>, scheduling_refusal> {
+struct Population_costs {
+    float tile;
+    std::optional<float> neighbors;
+};
+
+auto costs(const effect_population_emission& emission) -> std::expected<Population_costs, scheduling_refusal> {
     constexpr auto budget = float{effect_population_budget};
     constexpr Population_controls controls{.elements = "emission.population.elements.spacing", .clusters = "emission.population.clusters.spacing", .members = "emission.population.clusters.gain"};
     const auto& population = emission.population;
@@ -65,7 +70,7 @@ auto costs(const effect_population_emission& emission) -> std::expected<std::pai
         const auto beside = walked(emission.contact, emission.clearance + (emission.contact * ends.widest()));
         const auto neighbors = emission.clearance > 0.0F || emission.contact > 0.0F ? std::optional{std::max(beside(population).whole(), 1.0F)} : std::nullopt;
         return (neighbors.value_or(0.0F) <= budget ? std::expected<void, scheduling_refusal>{} : within_visits(population, budget, controls, beside)).transform([&] {
-            return std::pair{std::max(count, 1.0F), neighbors};
+            return Population_costs{.tile = std::max(count, 1.0F), .neighbors = neighbors};
         });
     });
 }
@@ -81,8 +86,7 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
         within("emission.tiles", emission.tiles, 1.0, std::floor(std::sqrt(most / deep))),
         within("fields", header.pictures, 0.0, most_pictures),
         within("emission.capacity", emission.capacity, emits ? 1.0 : 0.0, most));
-    return accepted.and_then([&] { return costs(emission); }).transform([&](const std::pair<float, std::optional<float>>& weights) {
-        const auto& [across, beside] = weights;
+    return accepted.and_then([&] { return costs(emission); }).transform([&](const Population_costs& weights) {
         Plan plan{request, effect_population_role_elements};
         const auto threads = emission.tiles * emission.tiles * deep;
         const auto content = scheduling::counts(threads);
@@ -97,7 +101,7 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
         };
         const auto [count_sites, emit_sites, part_sites] = header.steps > 0U ? followed() : std::array{"population_count_plain", "population_emit_plain", "population_part_plain"};
         const auto over = [&](const char* function) {
-            return scheduling_pass{.function = function, .grid = {emission.tiles, emission.tiles, deep}, .cut = scheduling_axis_flags_all, .weight = across};
+            return scheduling_pass{.function = function, .grid = {emission.tiles, emission.tiles, deep}, .cut = scheduling_axis_flags_all, .weight = weights.tile};
         };
 
         // --- [PLACES]
@@ -117,7 +121,7 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
         const auto elements = plan.result(effect_population_role_elements, buffer(std::uint64_t{emission.capacity} * sizeof(effect_population_element)));
         driven.resources = {starts};
         plan.update(over(emit_sites), elements, driven, scheduling_access_written);
-        std::ranges::for_each(beside, [&](float cost) {
+        std::ranges::for_each(weights.neighbors, [&](float cost) {
             driven.resources = {count};
             plan.update({.function = part_sites, .grid = {emission.capacity, 1U, 1U}, .cut = scheduling_axis_flags_x, .weight = cost}, elements, driven);
         });

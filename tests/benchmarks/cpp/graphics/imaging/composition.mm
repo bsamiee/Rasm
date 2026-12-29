@@ -32,15 +32,6 @@ constexpr std::array<std::int64_t, 2> stack_heights{1, 8};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr auto picture_at(const char* _Nullable path = nullptr) -> field_picture {
-    return {
-        .picture = {.texture = nullptr, .path = path, .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U},
-        .sides = {shading_texture_wrap_clamp, shading_texture_wrap_clamp, shading_texture_wrap_clamp},
-        .fit = shading_picture_fit_stretched,
-        .sampling = field_sampling_nearest
-    };
-}
-
 constexpr auto key(std::uint32_t source, imaging_measure measure, float low, float high, shading_color_alpha alpha) -> imaging_key {
     return {
         .source = source, .measure = measure, .alpha = alpha, .light = {.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}}, .answer = imaging_key_answer_window, .low = low, .high = high, .softness = 0.02F
@@ -52,11 +43,17 @@ constexpr auto both(std::uint32_t first, std::uint32_t second) -> field_combinat
 }
 
 auto face_nearby() -> std::vector<std::byte> {
-    constexpr auto canvas = picture_at();
+    constexpr field_picture canvas{
+        .picture = {.content = field_picture_content_data, .form = field_picture_form_single},
+        .sides = {shading_texture_wrap_clamp, shading_texture_wrap_clamp, shading_texture_wrap_clamp},
+        .fit = shading_picture_fit_stretched,
+        .sampling = field_sampling_nearest
+    };
     constexpr auto hue = key(1U, imaging_measure_hue, -0.05F, 0.15F, shading_color_alpha_straight);
     constexpr auto level = key(1U, imaging_measure_light, 0.1F, 0.9F, shading_color_alpha_straight);
     constexpr auto colored = both(2U, 3U);
-    constexpr auto meters = picture_at("depth");
+    auto meters = canvas;
+    meters.picture.path = "depth";
     constexpr auto near = key(5U, imaging_measure_distance, 1.0F, 4.0F, shading_color_alpha_opaque);
     constexpr auto held = both(4U, 6U);
     const std::array nodes{

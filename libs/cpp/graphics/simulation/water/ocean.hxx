@@ -81,7 +81,7 @@ static inline float simulation_ocean_narrowing(const simulation_ocean_system sys
     const float level = __builtin_logf(omega / system.peak);
     const float rising = 2.61F * __builtin_expf(1.3F * level);
     const float falling = 2.28F * __builtin_expf(-1.3F * level);
-    const float fanned = __builtin_powf(10.0F, 0.8393F * __builtin_expf(-1.134F * level) - 0.4F);
+    const float fanned = PRECISE(pow)(10.0F, 0.8393F * __builtin_expf(-1.134F * level) - 0.4F);
     const float measured = level < -0.051293F ? rising : level < 0.4700036F ? falling : fanned;
     const float kept = system.gathering > 0.0F ? system.narrowing * measured : system.narrowing;
     return kept > 0.001F ? kept : 0.001F;

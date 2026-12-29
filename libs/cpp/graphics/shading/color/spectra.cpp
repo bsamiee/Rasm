@@ -11,7 +11,6 @@
 #include <numbers>
 #include <ranges>
 #include <span>
-#include <utility>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
@@ -22,9 +21,9 @@
 namespace {
 
 auto matching_at(float wavelength) -> simd_float3 {
-    const auto& observer = shading_spectrum_observer_cie_1931;
-    const auto curves = std::span{observer.matching};
-    const auto place = shading_table_place(wavelength, observer.shortest, observer.interval, static_cast<float>(curves.size() - 1UZ));
+    const auto& [shortest, interval, rows] = shading_spectrum_observer_cie_1931;
+    const auto curves = std::span{rows};
+    const auto place = shading_table_place(wavelength, shortest, interval, static_cast<float>(curves.size() - 1UZ));
     const auto row = std::min(static_cast<std::size_t>(place), curves.size() - 2UZ);
     const auto matching = shading_between(curves[row], curves[row + 1UZ], place - static_cast<float>(row));
     return {matching.x, matching.y, matching.z};
@@ -34,19 +33,21 @@ auto matching_at(float wavelength) -> simd_float3 {
 
 auto shading_lamp_rendering(shading_lamp lamp) noexcept -> shading_lamp_colors {
     constexpr std::uint32_t steps = shading_spectral_most_wavelengths;
-    const auto& observer = shading_spectrum_observer_cie_1931;
     const auto end = [](const auto& table, std::size_t count) static { return table.shortest + table.interval * static_cast<float>(count - 1UZ); };
     const bool sampled = lamp.spectrum == shading_lamp_spectrum_sampled;
-    const float first = sampled ? std::max(observer.shortest, lamp.sampled.shortest) : observer.shortest;
-    const float longest = end(observer, std::size(observer.matching));
+    const float first = sampled ? std::max(shading_spectrum_observer_cie_1931.shortest, lamp.sampled.shortest) : shading_spectrum_observer_cie_1931.shortest;
+    const float longest = end(shading_spectrum_observer_cie_1931, std::size(shading_spectrum_observer_cie_1931.matching));
     const float last = sampled ? std::min(longest, end(lamp.sampled, std::size(lamp.sampled.values))) : longest;
     const float width = std::max(last - first, 0.0F) / static_cast<float>(steps);
     const auto light = std::ranges::fold_left(std::views::indices(steps), std::array<simd_float3, shading_spectral_bands>{}, [&](const auto& sum, std::uint32_t step) {
         const float wavelength = first + width * (static_cast<float>(step) + 0.5F);
         const auto matching = matching_at(wavelength);
         const float power = shading_lamp_power(lamp, wavelength);
-        return [&]<std::size_t... Band>(std::index_sequence<Band...>) { return std::array{(sum[Band] + matching * (power * shading_band_share(static_cast<std::int32_t>(Band), wavelength)))...}; }(
-                   std::make_index_sequence<shading_spectral_bands>{});
+        std::array<simd_float3, shading_spectral_bands> combined{};
+        std::ranges::transform(sum, std::views::indices(static_cast<std::int32_t>(combined.size())), combined.begin(), [&](simd_float3 held, std::int32_t band) {
+            return held + matching * (power * shading_band_share(band, wavelength));
+        });
+        return combined;
     });
     const float luminance = std::ranges::fold_left(light, simd_float3{}, std::plus{}).y;
     const auto shown = [&](const auto reading) {

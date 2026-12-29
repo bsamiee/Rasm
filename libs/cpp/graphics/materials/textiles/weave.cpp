@@ -1,5 +1,6 @@
 #include "weave.hxx"
 
+#include <glaze/core/common.hpp>
 #include <glaze/json/generic_fwd.hpp>
 
 #include <algorithm>
@@ -222,7 +223,7 @@ auto strands_of(const glz::generic& weave, const Side& side) -> std::vector<Stra
         return std::pair{made, static_cast<std::size_t>(held_number(held, "count"))};
     };
     const auto stated = order ? rows_in(*order, "runs") : std::span<const glz::generic>{};
-    const auto one = json_object({{"count", glz::generic(1.0)}});
+    const auto one = json_object(glz::obj{"count", 1.0});
 
     struct Winding {
         std::vector<Strand<std::array<double, 3U>>> strands;
@@ -299,23 +300,28 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
     const auto spun = [&](std::size_t side, double thickness) {
         const auto held = standing.and_then([side](const glz::generic& weave [[clang::lifetimebound]]) { return member(weave, sides[side].name); })
                               .and_then([](const glz::generic& yarns [[clang::lifetimebound]]) static { return member(yarns, "yarn"); });
-        return json_object({{"diameter", stated(thickness)}}, held && held->is_object() ? *held : json_object({{"base", "cable_cotton"}}));
+        return json_object(glz::obj{"diameter", stated(thickness)}, held && held->is_object() ? *held : json_object(glz::obj{"base", "cable_cotton"}));
     };
     const auto wound = [&](std::size_t side) {
         const auto run = [&](const auto& same) {
             const auto& own = same.front();
-            return json_object(
-                {{"count", glz::generic(static_cast<double>(std::ranges::distance(same)))},
-                    {"dye", colors.contains(own.color) ? std::optional{glz::generic(dye_name(own.color))} : std::nullopt},
-                    {"yarn", std::is_neq(own.thickness <=> usual[side].thickness) ? std::optional{glz::generic(yarn_name(side, own.thickness))} : std::nullopt},
-                    {"pitch", std::is_neq(own.spacing <=> usual[side].spacing) ? std::optional{glz::generic(own.spacing)} : std::nullopt}});
+            return json_object(glz::obj{
+                "count",
+                static_cast<double>(std::ranges::distance(same)),
+                "dye",
+                colors.contains(own.color) ? std::optional{glz::generic(dye_name(own.color))} : std::nullopt,
+                "yarn",
+                std::is_neq(own.thickness <=> usual[side].thickness) ? std::optional{glz::generic(yarn_name(side, own.thickness))} : std::nullopt,
+                "pitch",
+                std::is_neq(own.spacing <=> usual[side].spacing) ? std::optional{glz::generic(own.spacing)} : std::nullopt
+            });
         };
-        return json_object({{"runs", json_array(strands[side] | std::views::chunk_by(std::equal_to{}), run)}, {"mirrored", glz::generic(0.0)}});
+        return json_object(glz::obj{"runs", json_array(strands[side] | std::views::chunk_by(std::equal_to{}), run), "mirrored", 0.0});
     };
     const auto system = [&](std::size_t side) {
         const auto& own = usual[side];
-        auto yarn = standing ? json_object({{"diameter", stated(own.thickness)}}) : spun(side, own.thickness > 0.0 ? own.thickness : own.spacing);
-        return json_object({{"yarn", std::move(yarn)}, {"pitch", stated(own.spacing)}});
+        auto yarn = standing ? json_object(glz::obj{"diameter", stated(own.thickness)}) : spun(side, own.thickness > 0.0 ? own.thickness : own.spacing);
+        return json_object(glz::obj{"yarn", std::move(yarn), "pitch", stated(own.spacing)});
     };
     const auto creel = [&] {
         std::map<std::string, std::pair<std::size_t, double>> kinds;
@@ -325,43 +331,57 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
         });
         return json_array(kinds, [&](const auto& row) {
             const auto& [side, thickness] = row.second;
-            return json_object(
-                {{"name", glz::generic(row.first)}, {"yarn", spun(side, thickness)}, {"pitch", glz::generic(usual[side].spacing)}, {"crimp", glz::generic(0.5)}, {"compression", glz::generic(0.3)}});
+            return json_object(glz::obj{"name", row.first, "yarn", spun(side, thickness), "pitch", usual[side].spacing, "crimp", 0.5, "compression", 0.3});
         });
     };
     const auto dyes = [&] {
         return json_array(colors, [&](const auto& row) {
             const auto level = [&](double lane) { return glz::generic(double{shading_srgb_decoded(static_cast<float>(std::clamp((lane - least) / (most - least), 0.0, 1.0)))}); };
-            return json_object({{"name", glz::generic(dye_name(row.first))}, {"color", json_array(row.second, level)}});
+            return json_object(glz::obj{"name", glz::generic(dye_name(row.first)), "color", json_array(row.second, level)});
         });
     };
     const auto ground = [&] {
-        const auto numbered = [](std::string_view key [[clang::lifetimebound]]) static {
-            return [key](std::size_t line) { return json_object({{key, glz::generic(static_cast<double>(line + 1U))}}); };
-        };
+        const auto numbered = [](std::string_view key [[clang::lifetimebound]]) static { return [key](std::size_t line) { return json_object(glz::obj{key, static_cast<double>(line + 1U)}); }; };
         const auto row = [](const std::vector<bool>& raised) static {
             return glz::generic(raised | std::views::transform([](bool up) static { return up ? 'x' : '.'; }) | std::ranges::to<std::string>());
         };
-        return json_object(
-            {{"base", "squared"},
-                {"columns", glz::generic(static_cast<double>(plan.raised.front().size()))},
-                {"squares", json_array(plan.raised, row)},
-                {"threading", json_array(plan.threading, numbered("shaft"))},
-                {"treadling", json_array(plan.treadling, numbered("treadle"))}});
+        return json_object(glz::obj{
+            "base",
+            "squared",
+            "columns",
+            static_cast<double>(plan.raised.front().size()),
+            "squares",
+            json_array(plan.raised, row),
+            "threading",
+            json_array(plan.threading, numbered("shaft")),
+            "treadling",
+            json_array(plan.treadling, numbered("treadle"))
+        });
     };
     const auto weave = [&] {
         const auto fresh = [&](std::string_view word) { return standing ? std::nullopt : text_json(word); };
-        return json_object(
-            {{sides[0].name, system(0U)},
-                {sides[1].name, system(1U)},
-                {"creel", creel()},
-                {sides[0].order, wound(0U)},
-                {sides[1].order, wound(1U)},
-                {"dyes", dyes()},
-                {"ground", ground()},
-                {"stage", fresh("material_weave")},
-                {"base", fresh("canvas")},
-                {"source", fresh(file.stated("text", "title"))}});
+        return json_object(glz::obj{
+            sides[0].name,
+            system(0U),
+            sides[1].name,
+            system(1U),
+            "creel",
+            creel(),
+            sides[0].order,
+            wound(0U),
+            sides[1].order,
+            wound(1U),
+            "dyes",
+            dyes(),
+            "ground",
+            ground(),
+            "stage",
+            fresh("material_weave"),
+            "base",
+            fresh("canvas"),
+            "source",
+            fresh(file.stated("text", "title"))
+        });
     };
     return plan.threading.empty() || plan.treadling.empty() || plan.raised.front().empty() ? refused(material_refusal_malformed, {}, "is a weaving file without its warp, weft, threading or treadling")
            : most <= least                                                                 ? refused(material_refusal_malformed, {}, "is a weaving file whose palette spans no range")

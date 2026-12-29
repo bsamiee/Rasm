@@ -50,12 +50,16 @@ auto worked(const Image& image, std::string function, std::span<const std::byte>
 
 TEST_CASE("A selective grade turns the hues it picks at constant luminance, and shows its selection alone or beside a gray rest", "[native][gpu][color]") {
     constexpr std::array weights{1.0F, 0.896484375F, 0.103515625F, 0.0F, 0.103515625F, 0.896484375F};
+    const auto [view, reference] = GENERATE(table<imaging_selective_view, simd_float3 (*)(simd_float3, simd_float3, simd_float3, simd_float3)>(
+        {{imaging_selective_view_graded, [](simd_float3 rgb, simd_float3, simd_float3 graded, simd_float3 weight) { return simd_mix(rgb, graded, weight); }},
+            {imaging_selective_view_isolated, [](simd_float3 rgb, simd_float3 gray, simd_float3, simd_float3 weight) { return simd_mix(gray, rgb, weight); }},
+            {imaging_selective_view_matte, [](simd_float3, simd_float3, simd_float3, simd_float3 weight) { return weight; }}}));
     auto grade = untouched;
     grade.turn = 1.0F / 3;
     grade.chroma = 0.5F;
     grade.stops = 1;
     grade.fields = 1U;
-    grade.shown = GENERATE(imaging_selective_view_graded, imaging_selective_view_isolated, imaging_selective_view_matte);
+    grade.shown = view;
     const auto picked = chained(picture_field(nil), window_key(1U, imaging_measure_hue, -0.25F, 0.25F, 1.0F / 6));
     with_image(hue_wheel.size(), 1, [&](const Image& image) {
         image.each_pixel(worked(image, "imaging_selective_grade", step(grade, picked), hue_wheel), [&](NSUInteger x, NSUInteger, const auto& pixel) {
@@ -66,7 +70,7 @@ TEST_CASE("A selective grade turns the hues it picks at constant luminance, and 
             const auto turned = rgb.zxy - simd_dot(luma, rgb.zxy);
             const auto graded = 2 * (gray + grade.chroma * simd_norm_one(rgb - gray) / simd_norm_one(turned) * turned);
             const simd_float3 weight = weights[x];
-            const auto expected = grade.shown == imaging_selective_view_matte ? weight : grade.shown == imaging_selective_view_graded ? simd_mix(rgb, graded, weight) : simd_mix(gray, rgb, weight);
+            const auto expected = reference(rgb, gray, graded, weight);
             CAPTURE(grade.shown, hue_wheel[x], weights[x]);
             CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{expected.x, expected.y, expected.z, alpha}, test::Tolerance{5e-6, 5e-6}));
         });

@@ -180,8 +180,7 @@ auto rasterized(std::span<const Line> lines, std::size_t scale, const Raster_key
 }
 
 auto atlas_of(const Run& run, id<MTLDevice> device, bool curved, const ON_Color& ink, const ON_Color& accent) -> std::shared_ptr<const Glyph_atlas> {
-    constexpr auto scale = Glyph_atlas::scale;
-    const auto limit = static_cast<int>(imaging_pixel_texture_maximum_width(device, MTLTextureType2D) / scale);
+    const auto limit = static_cast<int>(imaging_pixel_texture_maximum_width(device, MTLTextureType2D) / Glyph_atlas::scale);
     auto atlas = std::make_shared<Glyph_atlas>(ink, accent, curved);
     Raster_key key{.ink = ink, .accent = accent, .angle = 0.0, .region = ON_4iRect::Zero, .glyphs = {}};
     const auto place = [&](const ON_BoundingBox& box) {
@@ -205,10 +204,10 @@ auto atlas_of(const Run& run, id<MTLDevice> device, bool curved, const ON_Color&
     };
     const bool fits = curved ? each(run.lines, line).has_value() : straight();
     const auto upload = [&] {
-        const auto width = scale * static_cast<std::size_t>(key.region.Width());
-        const auto height = scale * static_cast<std::size_t>(key.region.Height());
+        const auto width = Glyph_atlas::scale * static_cast<std::size_t>(key.region.Width());
+        const auto height = Glyph_atlas::scale * static_cast<std::size_t>(key.region.Height());
         atlas->texture = shared_texture(device, MTLPixelFormatRGBA8Unorm, width, height);
-        const auto pixels = atlas->texture != nil ? rasterized(run.lines, scale, key) : nullptr;
+        const auto pixels = atlas->texture != nil ? rasterized(run.lines, Glyph_atlas::scale, key) : nullptr;
         std::ranges::for_each(borrowed(pixels.get()),
             [&](const auto& bytes) { [atlas->texture replaceRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U withBytes:bytes.data() bytesPerRow:width * sizeof(Pixel_8888)]; });
         return pixels != nullptr;
@@ -329,25 +328,26 @@ auto write(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolv
         };
         const ON_3dVector offset{ON_2dVector{anchor.at}};
         const auto visible = raster_box(pipeline, origin, ON_BoundingBox{anchor.box.m_min - offset, anchor.box.m_max - offset});
-        const auto bitmap = visible && turned && draw_letters(target, run, anchor, ink, accent) ? std::nullopt : visible;
-        std::ranges::for_each(bitmap, [&](const ON_4iRect& region) {
+        const auto bitmap = [&](const ON_4iRect& region) {
             const auto relative = [&anchor](const Placed_glyph& glyph) { return Placed_glyph{.at = ON_2dPoint{glyph.at - anchor.at}, .angle = glyph.angle}; };
             const Raster_key key{.ink = ink, .accent = accent, .angle = anchor.angle, .region = region, .glyphs = anchor.glyphs | std::views::transform(relative) | std::ranges::to<std::vector>()};
             Raster& raster = current(run.raster, key, std::bind_front(rasterized, std::span<const Line>{run.lines}, 1UZ));
-            const auto inked = borrowed(raster.pixels ? &raster : nullptr);
-            std::ranges::for_each(inked, [&](Raster& drawn) {
-                engine.DrawBitmap(drawn.pixels->data(),
-                    region.Width(),
-                    region.Height(),
-                    CRhinoDisplayEngine::PixelFormat::RGBA8,
-                    region.left + static_cast<int>(origin.x),
-                    region.top + static_cast<int>(origin.y),
-                    region.Width(),
-                    region.Height(),
-                    0,
-                    false,
-                    &drawn.cache);
-            });
+            return borrowed(raster.pixels ? &raster : nullptr);
+        };
+        const auto fallback = visible.and_then([&](const ON_4iRect& region) { return turned && draw_letters(target, run, anchor, ink, accent) ? std::nullopt : bitmap(region); });
+        std::ranges::for_each(fallback, [&](Raster& drawn) {
+            const auto& region = drawn.key.region;
+            engine.DrawBitmap(drawn.pixels->data(),
+                region.Width(),
+                region.Height(),
+                CRhinoDisplayEngine::PixelFormat::RGBA8,
+                region.left + static_cast<int>(origin.x),
+                region.top + static_cast<int>(origin.y),
+                region.Width(),
+                region.Height(),
+                0,
+                false,
+                &drawn.cache);
         });
         anchor.glyphs.empty() ? static_cast<void>(std::ranges::for_each(underlines, underline)) : static_cast<void>(std::ranges::for_each(anchor.underlines, underline));
     };

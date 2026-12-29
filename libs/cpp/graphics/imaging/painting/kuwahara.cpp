@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <optional>
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
@@ -18,7 +17,6 @@ namespace graphics::imaging {
 
 namespace {
 
-using scheduling::as_role;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -39,7 +37,7 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto picture = plan.supplied(imaging_kuwahara_role_picture);
         const auto labels = plan.supplied(imaging_kuwahara_role_labels);
         const auto numbers = plan.supplied(imaging_kuwahara_role_numbers);
-        const auto finished = as_role(imaging_kuwahara_role_finished, plan.picture(scheduling_format_any));
+        const auto finished = plan.picture(scheduling_format_any);
         const auto full = plan.picture(scheduling_format_rgba16_float);
         const auto steps = labels == Resource::none && numbers == Resource::none ? halvings(kuwahara, request) : 0U;
         const auto content = level_of(full, steps);
@@ -51,8 +49,7 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto flat = plan.run({.function = "imaging_kuwahara_flatten"},
             whole ? finished : content,
             {.resources = {read, along, plan.supplied(imaging_kuwahara_role_radii), labels, numbers}, .records = {Record{kuwahara}}});
-        std::ranges::for_each(whole ? std::nullopt : std::optional{flat},
-            [&](Resource reduced_picture) { plan.output({.function = "imaging_kuwahara_widen"}, finished, {.resources = {picture, reduced_picture}, .records = {Record{kuwahara}}}); });
+        plan.deliver(imaging_kuwahara_role_finished, whole ? flat : plan.run({.function = "imaging_kuwahara_widen"}, finished, {.resources = {picture, flat}, .records = {Record{kuwahara}}}));
         return plan;
     });
 }

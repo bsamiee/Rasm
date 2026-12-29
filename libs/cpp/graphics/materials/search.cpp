@@ -1,5 +1,6 @@
 #include "search.h"
 
+#include <glaze/core/common.hpp>
 #include <glaze/core/meta.hpp>
 #include <glaze/json/generic_fwd.hpp>
 #include <glaze/json/read.hpp>
@@ -77,7 +78,7 @@ struct Search_index {
 
     struct Own_step {
         const Definition* stage;
-        std::string chain;
+        decltype(Catalog::chains)::const_iterator chain;
         std::size_t index{};
         std::optional<double> proportion{};
     };
@@ -631,7 +632,7 @@ auto pattern_of(const Catalog& catalog, const Definition& stage, std::string_vie
         const auto exact = rise[0] > 0.0 ? std::optional{(1.0 - rise[1]) / rise[0]} : std::ranges::any_of(outlines, shaped) ? proportion_in(look) : std::nullopt;
         const bool keeps = parts_in(bond, "sizes").empty() && std::ranges::all_of(outlines, is_unit) && (rise[0] > 0.0 || std::is_eq(rise[1] <=> 1.0));
         return Search_index::Pattern{
-            .edit = json_object({{"bond", json_of(Step{.record = bond})}, {"angle", lanes_in(look, "angle")[0]}}),
+            .edit = json_object(glz::obj{"bond", json_of(Step{.record = bond}), "angle", lanes_in(look, "angle")[0]}),
             .whole = false,
             .longest = !keeps                                     ? std::numeric_limits<double>::infinity()
                        : std::ranges::any_of(outlines, is_turned) ? turned_unit
@@ -641,7 +642,7 @@ auto pattern_of(const Catalog& catalog, const Definition& stage, std::string_vie
     };
     return preset_record(catalog, stage, preset).transform([&](const Record& look) {
         const auto bond = parts_in(look, "bond");
-        return bond.empty() ? Search_index::Pattern{.edit = json_object({{"stage", std::string_view{stage.name}}, {"base", preset}}), .whole = true} : taken(look, bond.front());
+        return bond.empty() ? Search_index::Pattern{.edit = json_object(glz::obj{"stage", std::string_view{stage.name}, "base", preset}), .whole = true} : taken(look, bond.front());
     });
 }
 
@@ -656,15 +657,15 @@ auto proportion_of(const Catalog& catalog, const glz::generic& step) -> std::opt
     return read ? measured() : std::nullopt;
 }
 
-auto own_steps(const Catalog& catalog, const std::set<std::string_view>& leading, const std::string& name) -> std::vector<Search_index::Own_step> {
-    const auto chain = find(catalog.chains, name);
-    const auto steps = chain ? rows_in(*chain, "stages") : std::span<const glz::generic>{};
+auto own_steps(const Catalog& catalog, const std::set<std::string_view>& leading, std::string_view name) -> std::vector<Search_index::Own_step> {
+    const auto chain = catalog.chains.find(name);
+    const auto steps = chain != catalog.chains.end() ? rows_in(chain->second, "stages") : std::span<const glz::generic>{};
     return std::views::indices(steps.size())
            | std::views::transform([&](std::size_t index) {
                  const auto stage = catalog.record(text_in(steps[index], "stage"));
                  const bool own = stage && leading.contains(stage->name);
-                 return own ? std::vector{Search_index::Own_step{.stage = &*stage, .chain = name, .index = index, .proportion = proportion_of(catalog, steps[index])}}
-                            : own_steps(catalog, leading, std::string{text_in(steps[index], "chain")});
+                 return own ? std::vector{Search_index::Own_step{.stage = &*stage, .chain = chain, .index = index, .proportion = proportion_of(catalog, steps[index])}}
+                            : own_steps(catalog, leading, text_in(steps[index], "chain"));
              })
            | std::views::join
            | std::ranges::to<std::vector>();
@@ -716,7 +717,7 @@ auto index_of(std::shared_ptr<const Catalog> catalog, std::span<const material_s
     std::ranges::for_each(looks | std::views::filter([&](const Search_index::Look& look) { return look.role == material_role_finish && look.stage != nullptr && leading.contains(look.stage->name); }),
         [&](Search_index::Look& look) { look.pattern = pattern_of(*catalog, *look.stage, text_of(look.preset)); });
     std::ranges::for_each(looks | std::views::filter([](const Search_index::Look& look) static { return look.role == material_role_substance && look.stage == nullptr && look.record != nullptr; }),
-        [&](Search_index::Look& look) { look.steps = own_steps(*catalog, leading, std::string{text_of(look.record)}); });
+        [&](Search_index::Look& look) { look.steps = own_steps(*catalog, leading, text_of(look.record)); });
     auto vocabulary = lexicon.words();
     std::ranges::for_each(looks | std::views::filter([](const Search_index::Look& look) static { return look.role == material_role_finish || look.role == material_role_wear; }),
         [&](Search_index::Look& look) { look.body = body_of(look, looks, vocabulary); });
@@ -893,23 +894,26 @@ auto layers_for(const Search_index& index, const Query& query, std::span<const S
     return held;
 }
 
-auto repatterned(const Catalog& catalog, Laid laid, const Search_index::Pattern& pattern, const Search_index::Own_step& own) -> Laid {
-    const auto copied = [](const glz::generic& held) static { return held; };
-    const auto known = find(laid.design, std::string_view{"chains"});
-    auto chains = known ? std::move(*known) : glz::generic(glz::generic::object_t{});
-    const auto chain = member(chains, own.chain).or_else([&] { return find(catalog.chains, own.chain); });
-    auto stages = rows_in(*chain, "stages") | std::ranges::to<glz::generic::array_t>();
-    auto& step = stages[own.index];
-    const auto& source = pattern.whole ? step : pattern.edit;
-    const auto part = [&](std::string_view key) { return member(source, key).transform(copied); };
-    step = pattern.whole ? json_object({{"name", part("name")}, {"on", part("on")}}, pattern.edit) : json_object({{"bond", part("bond")}, {"angle", part("angle")}}, std::move(step));
-    laid.places.push_back(std::format("chains.{}.stages[{}]{}", own.chain, own.index, pattern.whole ? "" : ".bond"));
-    auto edited = json_object({{"fields", member(*chain, "fields").transform(copied)}, {"stages", std::move(stages)}});
-    laid.design["chains"] = json_object({{own.chain, std::move(edited)}}, std::move(chains));
-    return laid;
+auto repatterned(Laid laid, const Search_index::Pattern& pattern, const Search_index::Own_step& own) -> std::optional<Laid> {
+    const auto& [name, listed] = *own.chain;
+    const auto edit = [&](glz::generic& step) {
+        const auto kept = [&](std::string_view key) { return find(step.get_object(), key).transform([](glz::generic& value) static { return std::move(value); }); };
+        step = pattern.whole ? json_object(glz::obj{"name", kept("name"), "on", kept("on")}, pattern.edit)
+                             : json_object(glz::obj{"bond", pattern.edit["bond"], "angle", pattern.edit["angle"]}, std::move(step));
+        laid.places.push_back(std::format("chains.{}.stages[{}]{}", name, own.index, pattern.whole ? "" : ".bond"));
+        return std::move(laid);
+    };
+    auto& chains = laid.design.try_emplace("chains", glz::generic::object_t{}).first->second;
+    return borrowed(chains.get_if<glz::generic::object_t>()).and_then([&](glz::generic::object_t& entries) {
+        const auto present = find(entries, name);
+        auto& chain = present ? *present : entries.emplace(name, laid_parts(listed)).first->second;
+        auto* const stages = (chain.is_object() ? chain["stages"] : chain).get_if<glz::generic::array_t>();
+        const auto step = stages != nullptr ? data::outcomes::at(std::span{*stages}, own.index) : std::nullopt;
+        return step && text_in(*step, "stage") == own.stage->name ? step.transform(edit) : std::nullopt;
+    });
 }
 
-auto composed(const Catalog& catalog, const Search_index::Look& body, std::span<const Search_index::Look* const> layers) -> std::optional<Laid> {
+auto composed(const Search_index::Look& body, std::span<const Search_index::Look* const> layers) -> std::optional<Laid> {
     const auto parsed = [](std::string_view text) static {
         glz::generic made{};
         return glz::read_json(made, text) ? std::optional<glz::generic>{} : std::optional{std::move(made)};
@@ -934,7 +938,7 @@ auto composed(const Catalog& catalog, const Search_index::Look& body, std::span<
             steps = glz::generic(std::move(rows));
             return laid;
         };
-        return std::move(held).transform([&](Laid laid) { return own ? repatterned(catalog, std::move(laid), *layer->pattern, *own) : added(std::move(laid)); });
+        return std::move(held).and_then([&](Laid laid) { return own && layer->pattern ? repatterned(std::move(laid), *layer->pattern, *own) : std::optional{added(std::move(laid))}; });
     });
 }
 
@@ -990,7 +994,7 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
     };
     const auto& base = is_body || !takes ? *found.look : under ? *under->layer.get().look : index.looks[*found.look->body];
     auto figures = open | std::views::filter([&](std::size_t at) { return answer_at(at).preset != nullptr && !std::ranges::contains(chosen, at, &Chosen_layer::word); });
-    auto composition = takes && (!layers.empty() || !figures.empty()) ? composed(*index.catalog, base, layers) : std::nullopt;
+    auto composition = takes && (!layers.empty() || !figures.empty()) ? composed(base, layers) : std::nullopt;
     std::ranges::for_each(composition, [&](Laid& made) {
         std::ranges::for_each(figures, [&](std::size_t at) {
             const auto& answer = answer_at(at);
@@ -1000,7 +1004,7 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
             const auto split = path.find('.');
             auto& field = step.get_object()[std::string{path.substr(0U, split)}];
             const auto preset = text_of(answer.preset);
-            field = split == std::string_view::npos ? glz::generic(preset) : json_object({{path.substr(split + 1U), preset}});
+            field = split == std::string_view::npos ? glz::generic(preset) : json_object(glz::obj{path.substr(split + 1U), preset});
         });
         const auto stood = std::format("formed[{}]", made.led);
         std::ranges::transform(found.answers | std::views::as_rvalue, found.answers.begin(), [&](Search_result::Answer answer) {

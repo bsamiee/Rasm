@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <ranges>
+#include <vector>
 
 #include "graphics/imaging/filters/downsampling.h"
 #include "metal/image.hxx"
@@ -21,22 +22,20 @@ TEST_CASE("Every halving keeps the light of a lamp and its place, wherever in a 
     CAPTURE(width, lamp);
     constexpr NSUInteger height = 64U;
     with_image(width, height, [&](const Image& image) {
-        const auto scene = image.plane(width, height, [&](NSUInteger x, NSUInteger y) {
-            const float light = x == lamp && y == height / 2U ? 1.0F : 0.0F;
-            return std::array{light, light, light, light};
-        });
-        const auto halved = [&](id<MTLTexture> finer, int) -> id<MTLTexture> {
+        std::vector<std::array<float, 4>> texels(width * height);
+        texels[height / 2U * width + lamp].fill(1.0F);
+        const auto settings = image.uniform(imaging_downsample{.restraint = 0.0F, .repeats = 0U});
+        std::ranges::for_each(std::views::indices(4U), [&](unsigned level) {
+            const auto finer = image.plane(texels, width >> level);
             const Image coarser{.gpu = image.gpu, .extent = MTLSizeMake(finer.width / 2U, finer.height / 2U, 1U)};
-            const auto texels = coarser.pass("imaging_downsample", {finer}, {image.uniform(imaging_downsample{.restraint = 0.0F, .repeats = 0U})});
+            texels = coarser.pass("imaging_downsample", {finer}, {settings});
             const auto held = Light_moments::of(texels, coarser.extent.width);
             const auto across = static_cast<double>(width) / static_cast<double>(coarser.extent.width);
             const auto down = static_cast<double>(height) / static_cast<double>(coarser.extent.height);
             CAPTURE(coarser.extent.width);
             CHECK_THAT(held.light * across * down, Catch::Matchers::WithinRel(1.0, 0.005));
             CHECK_THAT(held.across + 0.5, Catch::Matchers::WithinAbs((static_cast<double>(lamp) + 0.5) / across, lamp < 144UZ ? 1.0 : 0.15));
-            return image.plane(texels, coarser.extent.width);
-        };
-        static_cast<void>(std::ranges::fold_left(std::views::indices(4), scene, halved));
+        });
     });
 }
 

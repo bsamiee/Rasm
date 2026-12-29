@@ -10,7 +10,6 @@
 #include <expected>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <utility>
 
 #include "arguments.hxx"
@@ -56,14 +55,19 @@ struct Protected_region::Queue {
         });
     }
 
-    auto drain() noexcept -> void {
+    static auto release(std::shared_ptr<Retire_node> retired) noexcept -> void {
+        contain([&retired] { retired.reset(); });
+    }
+
+    auto drain(auto consume) noexcept -> void {
         const Protected_region region;
-        const auto* last = gate.run([this] noexcept { return tail.load(std::memory_order::relaxed); });
-        std::ranges::for_each(std::views::repeat(0) | std::views::take_while([&last](int) { return last != nullptr; }), [&](int) {
-            auto retired = pop();
-            last = retired != nullptr && retired.get() != last ? last : nullptr;
-            contain([&] { retired.reset(); });
-        });
+        const auto* const last = tail.load(std::memory_order::relaxed);
+        auto retired = last == nullptr ? nullptr : pop();
+        while (retired) {
+            const bool complete = retired.get() == last;
+            consume(std::move(retired));
+            retired = complete ? nullptr : pop();
+        }
     }
 };
 
@@ -76,7 +80,7 @@ Protected_region::Protected_region() noexcept { pending.active.fetch_add(1UZ, st
 auto Protected_region::prepare() -> std::expected<void, Rhino_error> {
     const auto install = [] {
         CFRunLoopSourceContext context{};
-        context.perform = [](void* _Nullable) noexcept { pending.drain(); };
+        context.perform = [](void* _Nullable) noexcept { pending.drain(Queue::release); };
         auto* const created = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
         return require(created != nullptr, Rhino_error::out_of_memory).transform([created] {
             CFRunLoopAddSource(CFRunLoopGetMain(), created, kCFRunLoopCommonModes);
@@ -100,8 +104,7 @@ Protected_region::~Protected_region() noexcept {
 auto Protected_region::retire(std::shared_ptr<Retire_node> object) noexcept -> void {
     const Protected_region region;
     const bool immediate = pending.active.load(std::memory_order::seq_cst) == 1UZ && pthread_main_np() != 0;
-    auto released = immediate ? std::move(object) : pending.enqueue(std::move(object));
-    contain([&] { released.reset(); });
+    Queue::release(immediate ? std::move(object) : pending.enqueue(std::move(object)));
 }
 
 }

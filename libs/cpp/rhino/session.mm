@@ -207,13 +207,15 @@ extern "C" rhino_status rhino_interface_verify(uint64_t digest) noexcept { retur
 // --- [SESSIONS]
 
 extern "C" rhino_status rhino_session_open(rhino_uuid product, rhino_session* _Nullable* _Nonnull session) noexcept {
-    return values::boundary(borrowed(session), [id = std::bit_cast<ON_UUID>(product)] {
-        return all(values::require_main_thread(),
-            require(RhinoSdkVersion() == RHINO_SDK_VERSION && RhinoSdkServiceRelease() >= RHINO_SDK_SERVICE_RELEASE, values::Rhino_error::unsupported),
-            require(!ON_UuidIsNil(id), values::Rhino_error::invalid))
-            .and_then(values::Protected_region::prepare)
-            .transform([&id] { return std::bit_cast<rhino_session*>(Sessions::open(id)); });
-    });
+    return values::boundary(
+        [id = std::bit_cast<ON_UUID>(product)](rhino_session* _Nullable& opened) {
+            return all(values::require_main_thread(),
+                require(RhinoSdkVersion() == RHINO_SDK_VERSION && RhinoSdkServiceRelease() >= RHINO_SDK_SERVICE_RELEASE, values::Rhino_error::unsupported),
+                require(!ON_UuidIsNil(id), values::Rhino_error::invalid))
+                .and_then(values::Protected_region::prepare)
+                .transform([&] { opened = std::bit_cast<rhino_session*>(Sessions::open(id)); });
+        },
+        values::cleared(session));
 }
 
 extern "C" void rhino_session_close(rhino_session* _Nullable session) noexcept {

@@ -97,7 +97,7 @@ template <bool Varied>
     const uint3 cell = grid_index();
     const Scatter scatter(emission.population.elements);
     const uint first = starts[thread_place(emission, cell)];
-    emitted<Varied>(emission, fields, cell, [&](const uint rank, const Scatter_element element, const Scatter_lattice lattice, const auto read) {
+    emitted<Varied>(emission, fields, cell, [&](const uint rank, const Scatter_element element, const Scatter_lattice lattice, const thread auto& read) {
         const auto stored = [&]() -> effect_population_element {
             return {
                 {metal::pack_float_to_unorm2x16(element.draw.xy), metal::pack_float_to_unorm2x16(element.draw.zw)},

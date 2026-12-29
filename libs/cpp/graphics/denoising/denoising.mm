@@ -213,7 +213,7 @@ struct Pass {
     denoising_kind kind;
     bool clean{};
     float scale{};
-    Plane image;
+    std::optional<Plane> color{};
     std::optional<Plane> albedo{};
     std::optional<Plane> normal{};
     Plane output;
@@ -497,20 +497,29 @@ private:
         const auto extent = extent_of(request.image);
         const auto& pictures = layout.pictures;
         const auto cleaned = [](const Placed& placed) static { return placed.cleaned; };
-        const auto first = [&](denoising_kind kind, const std::optional<Placed>& guide) {
-            return request.guides == denoising_guides_filtered ? guide.transform([kind](const Placed& held) { return Pass{.kind = kind, .image = held.source, .output = held.cleaned}; })
-                                                               : std::nullopt;
+        const auto assembled = [&](denoising_kind kind, const Placed& picture) -> Pass {
+            switch (kind) {
+            case denoising_kind_beauty:
+                return {
+                    .kind = kind,
+                    .clean = request.guides != denoising_guides_noisy && pictures[0].has_value(),
+                    .scale = request.input_scale,
+                    .color = picture.source,
+                    .albedo = pictures[0].transform(cleaned),
+                    .normal = pictures[1].transform(cleaned),
+                    .output = picture.cleaned
+                };
+            case denoising_kind_lightmap:
+            case denoising_kind_directional_lightmap:
+                return {.kind = kind, .scale = request.input_scale, .color = picture.source, .output = picture.cleaned};
+            case denoising_kind_albedo:
+                return {.kind = kind, .albedo = picture.source, .output = picture.cleaned};
+            case denoising_kind_normal:
+                return {.kind = kind, .normal = picture.source, .output = picture.cleaned};
+            }
         };
-        const auto last = [&](const Placed& picture) {
-            return Pass{
-                .kind = request.kind,
-                .clean = request.guides != denoising_guides_noisy && pictures[0].has_value(),
-                .scale = request.input_scale,
-                .image = picture.source,
-                .albedo = pictures[0].transform(cleaned),
-                .normal = pictures[1].transform(cleaned),
-                .output = picture.cleaned
-            };
+        const auto first = [&](denoising_kind kind, const std::optional<Placed>& guide) {
+            return request.guides == denoising_guides_filtered ? guide.transform(std::bind_front(assembled, kind)) : std::nullopt;
         };
         const std::array guides{first(denoising_kind_albedo, pictures[0]), first(denoising_kind_normal, pictures[1])};
         const auto count = std::ranges::distance(guides | std::views::join);
@@ -534,7 +543,7 @@ private:
             const auto& [index, pass] = entry;
             return committed(request, pass, layout).and_then([&](oidn::FilterRef filter) { return perform(std::move(filter), index); });
         };
-        return committed(request, last(*pictures.back()), layout).and_then([&](oidn::FilterRef final) {
+        return committed(request, assembled(request.kind, *pictures.back()), layout).and_then([&](oidn::FilterRef final) {
             return traverse(pictures | std::views::join | std::views::filter([](const Placed& placed) static { return placed.copied != nil; }), entering)
                 .and_then([&](const std::vector<Copy>& pairs) { return copy(pairs); })
                 .and_then([&] { return each(std::views::enumerate(guides | std::views::join), prepare); })
@@ -545,7 +554,7 @@ private:
 
     auto committed(const denoising_request& request, const Pass& pass, const Layout& layout) -> std::expected<oidn::FilterRef, Failure> {
         const id<MTLTexture> image = request.image;
-        constexpr auto format = [](const Plane& plane) static { return plane.format; };
+        constexpr auto format = [](const std::optional<Plane>& plane) static { return plane ? plane->format : MTLPixelFormatInvalid; };
         const bool bounded = request.memory >= mebibyte;
         const auto left = std::saturating_sub(request.memory, layout.staged) / mebibyte;
         const bool filled = bounded && left == 0U;
@@ -557,30 +566,18 @@ private:
             .memory = request.memory != 0U ? std::optional{std::saturating_cast<int>(left)} : std::nullopt,
             .width = image.width,
             .height = image.height,
-            .formats = {pass.image.format, pass.albedo.transform(format).value_or(MTLPixelFormatInvalid), pass.normal.transform(format).value_or(MTLPixelFormatInvalid), pass.output.format}
+            .formats = {format(pass.color), format(pass.albedo), format(pass.normal), pass.output.format}
         };
         const auto room = [](bool holds) static { return holds ? std::expected<void, Failure>{} : failure(Cause::out_of_memory, "the copies of the textures fill the memory stated"); };
         return room(!filled || layout.narrow).and_then([&] { return network(setup); }).and_then([&](oidn::FilterRef filter) {
             const auto bind = [&](const char* name, const Plane& plane) {
                 filter.setImage(name, device_.newBuffer(plane.buffer), plane.channels(), setup.width, setup.height, plane.offset, pixel_bytes(plane.format), plane.row);
             };
-            const auto image_slot = [](denoising_kind kind) static -> const char* {
-                switch (kind) {
-                case denoising_kind_beauty:
-                case denoising_kind_lightmap:
-                case denoising_kind_directional_lightmap:
-                    return "color";
-                case denoising_kind_albedo:
-                    return "albedo";
-                case denoising_kind_normal:
-                    return "normal";
-                }
-            };
             const auto built = [&] {
                 filter.commit();
                 return answered(device_);
             };
-            bind(image_slot(pass.kind), pass.image);
+            std::ranges::for_each(pass.color, std::bind_front(bind, "color"));
             std::ranges::for_each(pass.albedo, std::bind_front(bind, "albedo"));
             std::ranges::for_each(pass.normal, std::bind_front(bind, "normal"));
             bind("output", pass.output);

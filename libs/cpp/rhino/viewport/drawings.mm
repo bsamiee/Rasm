@@ -15,7 +15,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -432,14 +431,6 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, c
     });
 }
 
-auto fill_fields(ON_TextContent& text, const CRhinoAnnotation& owner) -> void {
-    const bool filled = text.ContainsTextFields() && CRhinoAnnotation::ParseFields(&text, &owner, &owner, true);
-    std::ranges::for_each(borrowed(filled ? &text : nullptr), [](ON_TextContent& laid) static {
-        std::ignore = laid.TextIsWrapped() && laid.WrapText(laid.FormattingRectangleWidth());
-        std::ignore = ON_TextContent::MeasureTextContent(&laid, true, false);
-    });
-}
-
 auto preview_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stated, std::optional<const CRhinoAnnotation&> owner, const rhino_annotation_preview& settings, rhino_color color)
     -> std::expected<void, values::Rhino_error> {
     const std::unique_ptr<ON_Geometry> held{stated.Duplicate()};
@@ -453,8 +444,18 @@ auto preview_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stat
         });
     };
     return present(ON_Annotation::Cast(held.get()), values::Rhino_error::out_of_memory).and_then([&](ON_Annotation& drawn) {
-        std::ranges::for_each(owner, [&drawn](const CRhinoAnnotation& holder) { std::ranges::for_each(borrowed(drawn.Text()), [&holder](ON_TextContent& text) { fill_fields(text, holder); }); });
-        return (settings.height == 0.0 ? all<values::Rhino_error>() : size(drawn)).and_then([&] { return draw_annotation(target, drawn, color, settings.thickness); });
+        const auto draw = [&] { return (settings.height == 0.0 ? all<values::Rhino_error>() : size(drawn)).and_then([&] { return draw_annotation(target, drawn, color, settings.thickness); }); };
+        auto* const text = owner ? drawn.Text() : nullptr;
+        const auto measure = [&] {
+            ON_TextContent::MeasureTextContent(text, true, false);
+            return draw();
+        };
+        const auto wrap = [&] {
+            text->WrapText(text->FormattingRectangleWidth());
+            return measure();
+        };
+        const bool filled = text != nullptr && text->ContainsTextFields() && CRhinoAnnotation::ParseFields(text, &*owner, &*owner, true);
+        return !filled ? draw() : text->TextIsWrapped() ? wrap() : measure();
     });
 }
 

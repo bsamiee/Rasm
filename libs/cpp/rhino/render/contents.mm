@@ -14,6 +14,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -30,6 +31,7 @@
 using data::outcomes::all;
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
+using data::outcomes::each;
 using data::outcomes::filled;
 using data::outcomes::present;
 using data::outcomes::require;
@@ -232,20 +234,26 @@ extern "C" rhino_status rhino_content_selection_set(uint32_t document, rhino_con
 namespace {
 
 auto ancestry_of(const CRhinoObject& object, std::span<const std::uint32_t> serials) -> std::expected<CRhRdkObjectAncestry, values::Rhino_error> {
-    const auto ancestors = values::simple_array_of(serials, [document = object.DocumentRuntimeSerialNumber()](std::uint32_t serial) {
-        const auto* instance = CRhinoInstanceObject::Cast(CRhinoObject::FromRuntimeSerialNumber(document, serial));
-        return require(instance != nullptr && !instance->IsDeleted(), values::Rhino_error::missing).transform([instance] { return instance; });
-    });
-    return ancestors.and_then([&object](const ON_SimpleArray<const CRhinoInstanceObject*>& parents) {
-        const auto contains_next = [&](int index) {
-            const CRhinoObject& child = index + 1 == parents.Count() ? object : *parents[index + 1];
-            const auto definition = borrowed(parents[index]->InstanceDefinition());
-            return child.IsInstanceDefinitionGeometry() && definition && !definition->IsDeleted() && definition->IsInstanceGeometryId(child.ModelObjectId());
-        };
-        const bool valid =
-            parents.Count() == 0 ? !object.IsInstanceDefinitionGeometry() : !parents[0]->IsInstanceDefinitionGeometry() && std::ranges::all_of(std::views::indices(parents.Count()), contains_next);
-        return require(valid, values::Rhino_error::mismatched).transform([&parents] { return CRhRdkObjectAncestry{parents}; });
-    });
+    CRhRdkObjectAncestry ancestry;
+    const auto append = [&ancestry, document = object.DocumentRuntimeSerialNumber()](std::uint32_t serial) {
+        const auto* const instance = CRhinoInstanceObject::Cast(CRhinoObject::FromRuntimeSerialNumber(document, serial));
+        return present(instance != nullptr && !instance->IsDeleted() ? instance : nullptr, values::Rhino_error::missing).transform([&ancestry](const CRhinoInstanceObject& parent) {
+            ancestry += &parent;
+        });
+    };
+    return values::bounded_count<int>(serials.size())
+        .and_then([&](int count) { return each(serials, append).and_then([&] { return require(ancestry.Ancestry().Count() == count, values::Rhino_error::out_of_memory); }); })
+        .and_then([&] {
+            const auto& parents = ancestry.Ancestry();
+            const auto contains_next = [&](int index) {
+                const CRhinoObject& child = index + 1 == parents.Count() ? object : *parents[index + 1];
+                const auto definition = borrowed(parents[index]->InstanceDefinition());
+                return child.IsInstanceDefinitionGeometry() && definition && !definition->IsDeleted() && definition->IsInstanceGeometryId(child.ModelObjectId());
+            };
+            const bool valid =
+                parents.Count() == 0 ? !object.IsInstanceDefinitionGeometry() : !parents[0]->IsInstanceDefinitionGeometry() && std::ranges::all_of(std::views::indices(parents.Count()), contains_next);
+            return require(valid, values::Rhino_error::mismatched).transform([&ancestry] { return ancestry; });
+        });
 }
 
 auto with_surface(const rhino_bake_surface& surface, auto operate) {

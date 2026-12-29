@@ -212,9 +212,9 @@ struct Visibility {
 namespace {
 
 struct Material {
+    rhino_shading_result result{};
     std::shared_ptr<const Visibility> visibility;
     std::vector<id<MTLTexture>> maps;
-    rhino_shading_result result{};
     std::array<std::uint32_t, rhino_shading_most_maps> channels{};
     std::uint32_t slot{};
 
@@ -261,7 +261,7 @@ struct Shading final : CRhinoDisplayConduit, values::Live_registration, std::ena
 
     auto open(const ON_UUID& viewport, rhino_shading_view& view) -> std::expected<std::unique_ptr<rhino_shading_snapshot>, values::Rhino_error>;
 
-    auto show(const Shaded_view& view, std::vector<Material> materials) -> void;
+    auto show(const Shaded_view& view, std::span<Material> materials) -> std::expected<void, values::Rhino_error>;
 
     auto redraw() const -> void;
 
@@ -394,14 +394,14 @@ auto Material::of(std::shared_ptr<const Visibility> visibility, const rhino_shad
             .transform([&] {
                 std::ranges::transform(rows, lanes.begin(), [](const rhino_shading_map& row) static { return std::bit_cast<std::uint32_t>(std::to_array(row.texel_float_of_lane)); });
                 return Material{
-                    .visibility = visibility,
-                    .maps = std::move(textures),
                     .result =
                         {.texel = texel,
                             .grid = visibility->grid(stated.first_pixel_x, stated.first_pixel_y, stated.pixels_per_texel),
                             .unlit = stated.unlit ? 1U : 0U,
                             .heights = {stated.least_height, stated.most_height},
                             .depth = stated.depth},
+                    .visibility = std::move(visibility),
+                    .maps = std::move(textures),
                     .channels = lanes,
                     .slot = stated.slot
                 };
@@ -761,22 +761,20 @@ auto Shading::open(const ON_UUID& viewport, rhino_shading_view& view) -> std::ex
     });
 }
 
-auto Shading::show(const Shaded_view& view, std::vector<Material> materials) -> void {
+auto Shading::show(const Shaded_view& view, std::span<Material> materials) -> std::expected<void, values::Rhino_error> {
     const bool awaits = awaited && awaited->published.get() == &view;
-    const auto keep = [&](Shown_viewport& into) {
+    const bool current = engine != nullptr && engine->device() == view.scene->layout->source.device;
+    const auto destination = !current ? std::nullopt : awaits ? borrowed(&*awaited) : find(viewports, view.viewport_id);
+    return present(destination, values::Rhino_error::missing).and_then([&](Shown_viewport& into) {
         const auto newer = [&](const Material& material) {
             return slots.contains(material.slot)
                    && find(into.shown, material.slot).transform([&view](const Material& shown) { return shown.visibility->view->generation <= view.generation; }).value_or(true);
         };
         std::ranges::for_each(materials | std::views::filter(newer), [&](Material& material) { into.shown.insert_or_assign(material.slot, std::move(material)); });
-    };
-    const bool current = engine != nullptr && engine->device() == view.scene->layout->source.device;
-    const auto into = !current ? std::nullopt : awaits ? borrowed(&*awaited) : find(viewports, view.viewport_id);
-    std::ranges::for_each(into, keep);
-    std::ranges::for_each(into && !awaits ? std::optional{view.viewport_id} : std::nullopt, [this](const ON_UUID& id) {
-        std::ignore = viewport::viewport_in(document, std::bit_cast<rhino_uuid>(id)).transform([](const CRhinoViewport& shown) static {
-            std::ranges::for_each(borrowed(shown.ParentView()), [](CRhinoView& held) static { held.Redraw(); });
-        });
+        return awaits ? all<values::Rhino_error>()
+                      : viewport::viewport_in(document, std::bit_cast<rhino_uuid>(view.viewport_id))
+                            .and_then([](const CRhinoViewport& shown) static { return present(shown.ParentView(), values::Rhino_error::missing); })
+                            .transform([](CRhinoView& held) static { held.Redraw(); });
     });
 }
 
@@ -799,8 +797,11 @@ auto Shadings::add(std::uint32_t document, rhino_shading_flags flags, rhino_shad
 auto Shadings::apply(const rhino_shading_edit& edit, rhino_handle shading) const -> std::expected<void, values::Rhino_error> {
     const auto change = [&](const std::shared_ptr<Shading>& held, std::vector<Surface> surfaces, std::optional<Environment> environment) {
         return (edit.replaces_surfaces ? held->replace(std::move(surfaces)) : std::expected<void, values::Rhino_error>{}).transform([&] {
-            held->environment = edit.replaces_environment ? std::move(environment) : held->environment;
-            held->redraw();
+            const auto relight = [&] {
+                held->environment = std::move(environment);
+                held->redraw();
+            };
+            edit.replaces_environment ? relight() : held->redraw();
         });
     };
     return build_from(change,
@@ -843,8 +844,10 @@ extern "C" rhino_status rhino_shading_snapshot_show(rhino_shading_snapshot* snap
                 return traverse(rows, [&](const rhino_shading_material& row) { return Material::of(visibility, row); });
             };
             const auto show = [&](std::vector<Material> shown) {
-                auto deliver = [weak = held.shading, view = held.view, rows = std::move(shown)](
-                                   this auto&) { std::ranges::for_each(borrowed(weak.lock().get()), [&](Shading& shading) { shading.show(*view, std::move(rows)); }); };
+                auto deliver = [weak = held.shading, view = held.view, rows = std::move(shown)](this auto&) {
+                    const auto owner = weak.lock();
+                    std::ignore = present(owner.get(), values::Rhino_error::missing).and_then([&](Shading& shading) { return shading.show(*view, rows); });
+                };
                 values::on_main_thread() ? deliver() : values::post(std::move(deliver));
             };
             return build_from(decode, held.visibility(), values::elements_of(materials, count)).and_then([&](std::vector<Material> decoded) {

@@ -168,7 +168,8 @@ extern "C" rhino_status rhino_viewport_edit_apply(CRhinoViewport* viewport, cons
 namespace {
 
 auto draw_list(std::span<const rhino_object> objects) -> std::expected<ObjectArray, values::Rhino_error> {
-    return values::simple_array_of(objects, [](const rhino_object& object) static { return values::object_of(object).transform([](const CRhinoObject& held) static { return &held; }); });
+    return values::simple_array_of(
+        objects, [](const rhino_object& object) static { return values::object_of(object).transform([](const CRhinoObject& held) static { return std::addressof(held); }); });
 }
 
 auto set_objects(Settings& held, CRhinoDisplayPipeline& pipeline, const rhino_viewport_settings& request) -> std::expected<void, values::Rhino_error> {
