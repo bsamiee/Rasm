@@ -497,8 +497,8 @@ public:
 
     auto retire(bool ended, bool proven) -> void {
         auto scratch = std::exchange(scratch_, {});
-        const auto reusable = ended && !scratch.resources.empty() ? std::optional{scratch_key_} : std::nullopt;
-        std::ranges::for_each(reusable, [&](std::uint64_t key) { cache_->keep(key, std::move(scratch)); });
+        const auto reusable = ended && !scratch.resources.empty() ? std::optional<Transients&>{scratch} : std::nullopt;
+        std::ranges::for_each(reusable, [&](Transients& made) { cache_->keep(scratch_key_, std::move(made)); });
         std::ranges::for_each(std::exchange(fresh_, {}) | std::views::filter([proven](const Prepared& made) { return proven && made.key; }),
             [&](const Prepared& made) { cache_->keep(*made.key, {.resources = {made.resource}, .bytes = made.resource.allocatedSize}); });
     }

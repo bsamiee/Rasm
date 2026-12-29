@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/requirements.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/primitives.h"
@@ -62,9 +63,10 @@ auto planned(const imaging_echo& echo, const scheduling_request& request) -> std
             }
         }();
         const auto kept = scheduling::halved(plan.picture(format), echo.halvings);
-        const auto bytes = std::uint64_t{kept.extent[0]} * kept.extent[1] * stride;
-        const auto fits = (std::uint64_t{echo.memory} << 20U) / (2U * bytes);
-        return scheduling::within("delay", feedback ? echo.delay : 0U, 0U, fits).transform([&] {
+        const auto pair_bytes = std::uint64_t{kept.extent[0]} * kept.extent[1] * stride * 2U;
+        const auto budget = std::uint64_t{echo.memory} << 20U;
+        const auto fits = data::outcomes::require(!feedback || pair_bytes * echo.delay <= budget, [&] { return scheduling::within("delay", echo.delay, 0U, budget / pair_bytes); });
+        return fits.transform([&] {
             const auto pair = feedback ? std::optional{plan.kept(echo.frame % echo.delay, as_role(imaging_echo_role_returned, scheduling::standing_whole(kept)))} : std::nullopt;
             const auto past = pair ? static_cast<std::uint32_t>(pair->previous != scheduling::Resource::none) : copies - 1U;
             const auto picture = plan.supplied(imaging_echo_role_picture);

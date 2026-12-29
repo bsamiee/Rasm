@@ -435,8 +435,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
 let nativeTargets = try layouts()
 let nativeHeaders = Target.target(
     name: "NativeHeaders", path: "libs/swift/graphics/NativeHeaders",
-    exclude: Set(nativeTargets.compactMap(\.path).map { $0.dropFirst(nativeRoot.count + 1).prefix { $0 != "/" } }).sorted().map { "include/\($0)" },
-    cSettings: [.unsafeFlags([cDialect])])
+    exclude: Set(nativeTargets.compactMap(\.path).map { $0.dropFirst(nativeRoot.count + 1).prefix { $0 != "/" } }).sorted().map { "include/\($0)" }, cSettings: [.unsafeFlags([cDialect])])
 
 let plugins: [Target] = [
     .plugin(name: "InterfaceDigestPlugin", capability: .buildTool(), path: "libs/swift/system/InterfaceDigestPlugin"),
@@ -461,7 +460,7 @@ let internalTargets: [Target] = [
 
     .systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"),
     .target(
-        name: "MacOSSPI", path: "libs/swift/macos/MacOSSPI", cSettings: cSettings, cxxSettings: cxxSettings + [.unsafeFlags(["-fno-cxx-modules"])],
+        name: "MacOSSPI", path: "libs/swift/macos/MacOSSPI", cSettings: cSettings, cxxSettings: cxxSettings,
         linkerSettings: [
             .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreFoundation"), .linkedFramework("CoreGraphics"), .linkedFramework("CoreServices"),
             .linkedFramework("Foundation"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
