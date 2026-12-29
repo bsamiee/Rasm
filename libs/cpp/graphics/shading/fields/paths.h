@@ -708,7 +708,7 @@ MEANING("Writes the places along SVG path data, as the d attribute of a path hol
         const simd_double2 last = base + simd_make_double2(held[wanted > 1U ? wanted - 2U : 0U], held[wanted > 0U ? wanted - 1U : 0U]);
         const simd_double2 to = kind == 'z' ? pen.start : simd_make_double2(kind == 'v' ? from.x : last.x, kind == 'h' ? from.y : last.y);
         const bool square = kind == 'q' || kind == 't';
-        const bool mirrors = kind == 's' ? before == 'c' || before == 's' : kind == 't' && (before == 'q' || before == 't');
+        const bool mirrors = (kind == 's' && (before == 'c' || before == 's')) || (kind == 't' && (before == 'q' || before == 't'));
         const simd_double2 first = kind == 'c' || kind == 'q' ? base + simd_make_double2(held[0], held[1]) : mirrors ? from * 2.0 - pen.control : from;
         const simd_double2 second = square ? first : kind == 'c' || kind == 's' ? base + simd_make_double2(held[wanted - 4U], held[wanted - 3U]) : to;
         const field_curve bent = {{from, square ? from + (first - from) * (2.0 / 3.0) : first, square ? to + (second - to) * (2.0 / 3.0) : second, to}, 0.0, 0.0};

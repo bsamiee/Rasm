@@ -40,16 +40,20 @@ namespace graphics::scheduling {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Memory {
-private:
-    struct Entry {
+    struct Cache {
         void* _Nullable context;
         void (*release)(void*) noexcept;
+    };
+
+private:
+    struct Entry {
+        Cache cache;
 #ifndef __OBJC__
         std::recursive_mutex lock{};
 #endif
 
         auto trim() const -> void {
-            std::ranges::for_each(filled(context), [&](void* owner) { release(owner); });
+            std::ranges::for_each(filled(cache.context), [&](void* owner) { cache.release(owner); });
         }
     };
 
@@ -65,7 +69,7 @@ public:
 
     class Registration {
     public:
-        Registration(const Memory& memory, void* context, void (*release)(void*) noexcept);
+        Registration(const Memory& memory, Cache cache);
         Registration(Registration&&) = delete("the queue names this cache until its registration ends");
         ~Registration();
 
@@ -97,11 +101,12 @@ private:
     struct Sweep {
         bool busy{};
 
+        auto acquire() -> std::optional<Sweep&> { return std::exchange(busy, true) ? std::nullopt : std::optional<Sweep&>{*this}; }
+
         auto run(auto visit) -> void {
-            std::ranges::for_each(busy ? std::nullopt : std::optional<Sweep&>{*this}, [&](Sweep& sweep) {
-                sweep.busy = true;
+            std::ranges::for_each(acquire(), [&](Sweep& active) {
                 visit();
-                sweep.busy = false;
+                active.busy = false;
             });
         }
     };

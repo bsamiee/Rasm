@@ -128,7 +128,7 @@ static_assert(sizeof(imaging_glitch) == 472U && alignof(imaging_glitch) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Whether its blocks change anything of the picture") [[gnu::always_inline]] static inline bool imaging_glitch_breaks(const imaging_glitch_settings glitch) {
+MEANING("Whether its blocks change anything of the picture") METAL_INLINE bool imaging_glitch_breaks(const imaging_glitch_settings glitch) {
     const bool bends = glitch.stops != 0.0F && (glitch.luma != 0.0F || glitch.chroma != 0.0F);
     const bool moves = glitch.shift.x != 0.0F || glitch.shift.y != 0.0F || glitch.freeze.x != 0.0F || glitch.freeze.y != 0.0F;
     return bends || moves || glitch.wraps != 0.0F || glitch.carried != 0.0F;

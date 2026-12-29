@@ -18,12 +18,12 @@ constant uint stated_source [[function_constant(structure_constant_source)]];
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> outlines [[texture(2)]]) {
     constexpr float strongest = 4096.0F;
-    const uint structure_source = is_function_constant_defined(stated_source) ? stated_source : uint(structure_source_picture);
+    const uint structure_source = is_function_constant_defined(stated_source) ? stated_source : uint(Structure_source::picture);
     const uint2 position = grid_position();
     const float2 at = graphics::shading::sample_position(position);
     const float2 extent = float2(texture_extent(source));
     const Outline_marks marks{outlines};
-    const bool covering = structure_source == structure_source_positions;
+    const bool covering = Structure_source(structure_source) == Structure_source::positions;
     const float4 center = source.read(position);
     const auto taps = clamped_window(source, int2(position), center);
     const auto shown = [&](const uint tap) {
@@ -53,11 +53,11 @@ constant uint stated_source [[function_constant(structure_constant_source)]];
     };
     const auto measured = [&] {
         switch (Structure_source(structure_source)) {
-        case structure_source_picture:
+        case Structure_source::picture:
             return structure_tensor(across, down);
-        case structure_source_positions:
+        case Structure_source::positions:
             return bent();
-        case structure_source_vectors:
+        case Structure_source::vectors:
             return structure_along(center.xy);
         }
     };

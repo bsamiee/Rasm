@@ -1,11 +1,10 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
 #include <span>
-#include <utility>
 
 namespace graphics::emulation {
 
@@ -24,7 +23,8 @@ public:
     static auto held() -> std::uint64_t;
 
 private:
-    std::unique_ptr<std::byte, std::constant_wrapper<std::free>> first_;
+    static inline constinit std::atomic<std::uint64_t> held_bytes{0U};
+    std::unique_ptr<std::byte[]> first_;
     std::size_t size_;
 };
 

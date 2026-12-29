@@ -163,18 +163,30 @@ inline auto places(const shading_scatter_settings& scatter, float radius, float 
 // --- [WALKS]
 
 struct Strata {
-    const shading_scatter_settings& scatter;
-    std::uint32_t levels{std::min(scatter.levels, std::uint32_t{shading_scatter_levels})};
-    std::uint32_t flying{scatter.flying != 0U ? 1U : 0U};
+    std::uint32_t levels;
+    std::uint32_t flying;
+    std::uint32_t layers;
+    float spacing;
+    float recession;
+    bool active;
 
-    auto count() const -> std::uint32_t { return (levels + flying) * std::clamp(scatter.layers, 1U, std::uint32_t{shading_scatter_layers}); }
+    explicit Strata(const shading_scatter_settings& scatter)
+        : levels{std::min(scatter.levels, std::uint32_t{shading_scatter_levels})},
+          flying{scatter.flying != 0U ? 1U : 0U},
+          layers{std::clamp(scatter.layers, 1U, std::uint32_t{shading_scatter_layers})},
+          spacing{scatter.spacing},
+          recession{scatter.recession},
+          active{stands(scatter)} {}
+
+    auto count() const -> std::uint32_t { return (levels + flying) * layers; }
 
     auto fold(auto initial, const auto& visit) const {
         const auto steps = levels + flying;
-        return std::ranges::fold_left(std::views::indices(stands(scatter) ? count() : 0U), initial, [&](const auto& held, std::uint32_t stratum) {
+        return std::ranges::fold_left(std::views::indices(active ? count() : 0U), initial, [&](const auto& held, std::uint32_t stratum) {
             const auto step = stratum % steps;
-            const auto scale = std::pow(scatter.recession, -static_cast<float>(stratum / steps));
-            const auto cell = scatter.spacing * scale * std::exp2(static_cast<float>(step) - static_cast<float>(flying));
+            const auto layer = stratum / steps;
+            const auto scale = std::pow(recession, -static_cast<float>(layer));
+            const auto cell = spacing * scale * std::exp2(static_cast<float>(step) - static_cast<float>(flying));
             return visit(held, step > flying ? step - flying : 0U, scale, cell);
         });
     }

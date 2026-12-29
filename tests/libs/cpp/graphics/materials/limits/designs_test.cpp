@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "graphics/materials/interface.h"
+#include "graphics/materials/design.h"
 #include "graphics/materials/limits/answers.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------

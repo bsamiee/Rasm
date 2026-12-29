@@ -32,12 +32,12 @@ CONSTANT uint32_t stripes_rounds = 2U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum Stripes_stage : uint32_t {
-    stripes_stage_descent MEANING("Phases of one level from the level above, or the first texel of all where none is bound"),
-    stripes_stage_round MEANING("Each phase moved to what its neighbors expect of it"),
-    stripes_stage_finish MEANING("Turns the phases one way up, adds what each corner holds and starts the mean of the row wave along x"),
-    stripes_stage_waves MEANING("Turns the waves the same way up"),
-    stripes_stage_mean MEANING("Ends the mean of the row wave along y, from the finished phases and the turned waves")
+enum class Stripes_stage : uint8_t {
+    descent MEANING("Phases of one level from the level above, or the first texel of all where none is bound"),
+    round MEANING("Each phase moved to what its neighbors expect of it"),
+    finish MEANING("Turns the phases one way up, adds what each corner holds and starts the mean of the row wave along x"),
+    waves MEANING("Turns the waves the same way up"),
+    mean MEANING("Ends the mean of the row wave along y, from the finished phases and the turned waves")
 };
 
 struct Rectilinear_axes {
@@ -206,12 +206,12 @@ inline auto stripes(scheduling::Plan& plan,
     const auto settled =
         std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(levels.size())) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource above, std::uint32_t level) {
             return std::ranges::fold_left(std::views::indices(stripes_rounds),
-                staged(stripes_stage_descent, level, scheduling::Resource::none, {waves, above, carried}),
-                [&](scheduling::Resource held, std::uint32_t) { return staged(stripes_stage_round, level, scheduling::Resource::none, {waves, held, carried}); });
+                staged(Stripes_stage::descent, level, scheduling::Resource::none, {waves, above, carried}),
+                [&](scheduling::Resource held, std::uint32_t) { return staged(Stripes_stage::round, level, scheduling::Resource::none, {waves, held, carried}); });
         });
-    const auto finished = staged(stripes_stage_finish, 0U, scheduling::Resource::none, {waves, settled});
-    const auto upright = staged(stripes_stage_waves, 0U, turned.next, {waves, settled});
-    return {.stripes = staged(stripes_stage_mean, 0U, counted.next, {upright, finished}), .waves = upright};
+    const auto finished = staged(Stripes_stage::finish, 0U, scheduling::Resource::none, {waves, settled});
+    const auto upright = staged(Stripes_stage::waves, 0U, turned.next, {waves, settled});
+    return {.stripes = staged(Stripes_stage::mean, 0U, counted.next, {upright, finished}), .waves = upright};
 }
 
 }

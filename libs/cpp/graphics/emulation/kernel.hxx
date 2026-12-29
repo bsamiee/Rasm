@@ -63,13 +63,20 @@ struct Kernel {
 
 constexpr std::uint64_t kernel_layout = sizeof(Kernel) | sizeof(Threads) << 16U | sizeof(Bindings) << 32U | sizeof(Image) << 48U;
 
-struct Kernel_list {
-    std::uint64_t layout;
-    const Kernel* _Nullable first;
+class Kernel_list {
+public:
+    auto compatible() const -> bool { return layout_ == kernel_layout; }
+
+    auto first() const -> std::optional<const Kernel&> { return first_ != nullptr ? std::optional<const Kernel&>{*first_} : std::nullopt; }
+
+private:
+    friend struct Registration;
+    std::uint64_t layout_{kernel_layout};
+    mutable const Kernel* _Nullable first_{};
 };
 
 extern "C" {
-EMULATION_EXPORTED extern Kernel_list emulation_kernels;
+EMULATION_EXPORTED extern const Kernel_list emulation_kernels;
 }
 
 #undef EMULATION_EXPORTED

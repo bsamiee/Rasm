@@ -146,12 +146,12 @@ struct Queue::State {
     scheduling_usage usage{};
     std::atomic<bool> revoked{};
     mutable std::mutex lock{};
-    Memory::Registration registration{memory, this, [](void* context) static noexcept {
-                                          auto& state = *static_cast<State*>(context);
-                                          std::vector<std::unique_ptr<Command_slot>> idle{};
-                                          const std::unique_lock held{state.lock};
-                                          idle.swap(state.slots);
-                                      }};
+    Memory::Registration registration{memory, {.context = this, .release = [](void* context) static noexcept {
+                                                   auto& state = *static_cast<State*>(context);
+                                                   std::vector<std::unique_ptr<Command_slot>> idle{};
+                                                   const std::unique_lock held{state.lock};
+                                                   idle.swap(state.slots);
+                                               }}};
 
     State(id<MTL4CommandQueue> owner, std::unique_ptr<Pipelines> available, scheduling_memory host)
         : queue{owner},

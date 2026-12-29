@@ -553,8 +553,10 @@ private:
                             margins[argument.resource] = texels == 0U || decided == whole ? whole : std::max(margins[argument.resource], static_cast<std::uint32_t>(rounded));
                         });
                 });
-            auto pictures = std::views::zip(resources_, margins | std::views::drop(1)) | std::views::filter([](const auto& row) static { return framed(std::get<0>(row)); });
-            const auto widest = std::ranges::fold_left(pictures | std::views::values, beside, std::ranges::max);
+            const auto widest = std::ranges::fold_left(
+                std::views::zip(resources_, margins | std::views::drop(1)) | std::views::filter([](const auto& row) static { return framed(std::get<0>(row)); }) | std::views::values,
+                beside,
+                std::ranges::max);
             return widest == whole ? 0U : widest + 1U;
         };
         const auto aligned = std::ranges::fold_left(std::views::indices(resources_.size()) | std::views::filter(used), 1U, [&](std::uint32_t held, std::size_t index) {
@@ -633,7 +635,8 @@ private:
             const auto pass = copied(arena, steps_[index], [&](std::uint32_t resource) { return places[resource]; });
             const auto found = regions_.find(std::to_array(pass.grid));
             const bool split = found != regions_.end() && pass.cut == scheduling_axis_flags_all && pass.unit == scheduling_unit_threads && pass.counted == 0U && pass.draw == nullptr
-                               && std::ranges::all_of(pass.origin, [](std::uint32_t n) static { return n == 0U; }) && std::ranges::all_of(pass.group, [](std::uint32_t n) static { return n == 0U; });
+                               && std::ranges::all_of(pass.origin, [](std::uint32_t value) static { return value == 0U; })
+                               && std::ranges::all_of(pass.group, [](std::uint32_t value) static { return value == 0U; });
             const auto blocks = split ? std::span<const scheduling_region>{found->second} : std::span<const scheduling_region>{};
             passes.append_range(std::views::repeat(pass, blocks.empty() ? 1 : 0));
             std::ranges::transform(blocks, std::back_inserter(passes), [&](const scheduling_region& region) {
@@ -823,9 +826,13 @@ inline constexpr auto chain_of = [](const void* _Nullable fields) static {
     return Field_chain{.bytes = std::move(bytes), .pictures = header.pictures, .form = constant(field_form_constant, form)};
 };
 
-inline auto answered(const std::expected<void, scheduling_refusal>& found, scheduling_refusal* _Nullable refusal) noexcept -> bool {
-    std::ranges::fill(data::outcomes::borrowed(refusal, found ? 0UZ : 1UZ), found ? scheduling_refusal{} : found.error());
-    return found.has_value();
+inline auto answered(const std::expected<void, scheduling_refusal>& found, std::optional<scheduling_refusal&> refusal) noexcept -> bool {
+    return found
+        .transform_error([&](const scheduling_refusal& reason) {
+            std::ranges::fill(refusal, reason);
+            return reason;
+        })
+        .has_value();
 }
 
 template <std::invocable Operation>

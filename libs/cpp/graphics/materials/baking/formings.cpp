@@ -10,7 +10,6 @@
 #include <ranges>
 #include <set>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -40,6 +39,11 @@ struct Exposed {
     Placed at{};
     std::size_t before{};
     std::size_t second{};
+};
+
+struct Exposure {
+    std::vector<Exposed> rows;
+    std::size_t root;
 };
 
 struct Formed_chain {
@@ -96,7 +100,7 @@ private:
 
     auto state_of(std::map<Placed, std::size_t>& states, Placed at) -> std::size_t {
         const auto begun = [&] {
-            plan_.steps.push_back({.work = Forming_work::start, .after = ++values_, .spanned = at.spanned, .place = at.place});
+            plan_.steps.push_back({.after = ++values_, .spanned = at.spanned, .work = Forming_work::start, .place = at.place});
             return states.emplace(at, values_).first;
         };
         const auto held = states.find(at);
@@ -110,11 +114,11 @@ private:
     auto lost(Formed_chain& chain, Placed at) -> std::size_t {
         const auto& stage = stage_at(at);
         plan_.steps.push_back(
-            {.work = Forming_work::loss,
-                .node = at.surface - 1U,
+            {.node = at.surface - 1U,
                 .before = state_of(chain.states, beside(at, stage.before)),
                 .named = named(chain, at),
                 .spanned = at.spanned,
+                .work = Forming_work::loss,
                 .place = at.place,
                 .moved = stage.loss == material_loss_broken ? ++plan_.places : 0U,
                 .taken = ++plan_.losses});
@@ -147,7 +151,6 @@ private:
         show_inputs(chain, at);
         const auto level = [&](Placed input) { return stage.spanned > 0.0F && at.spanned <= 0.0F && input.surface != 0U ? evened(input, stage.spanned) : 0U; };
         Forming_step step{
-            .work = Forming_work::stage,
             .node = at.surface - 1U,
             .before = state_of(chain.states, ground),
             .second = second.transform([&](Placed input) { return state_of(chain.states, input); }).value_or(0U),
@@ -155,6 +158,7 @@ private:
             .second_level = second.transform(level).value_or(0U),
             .named = named(chain, at),
             .spanned = at.spanned,
+            .work = Forming_work::stage,
             .place = at.place,
             .kept = chain.shows ? ++plan_.depths : 0U,
             .taken = known                              ? known->taken
@@ -197,7 +201,7 @@ private:
         std::ranges::for_each(std::views::indices(unseen ? 1 : 0), [&](int) { form_again(chain, end, rows_under(chain, end)); });
     }
 
-    auto rows_under(Formed_chain& chain, Placed end) -> std::vector<Exposed> {
+    auto rows_under(Formed_chain& chain, Placed end) -> Exposure {
         std::vector<Exposed> rows{};
         const auto read = [&](this const auto& self, Placed at, material_loss_reading reading, bool fresh) -> std::size_t {
             const auto opened = [&] {
@@ -220,20 +224,21 @@ private:
             };
             return at.surface != 0U ? opened() : 0U;
         };
-        read(end, {}, true);
+        const auto root = read(end, {}, true);
         plan_.rows = std::max(plan_.rows, rows.size());
-        return rows;
+        return {.rows = std::move(rows), .root = root};
     }
 
-    auto form_again(Formed_chain& chain, Placed end, const std::vector<Exposed>& rows) -> void {
+    auto form_again(Formed_chain& chain, Placed end, const Exposure& exposure) -> void {
+        const auto& rows = exposure.rows;
         const auto first = plan_.readings.size() - rows.size();
         const auto events = std::ranges::count_if(rows, [&](const Exposed& row) { return stage_at(row.at).loss != material_loss_none; });
         const auto marks = std::min(static_cast<std::size_t>(events), std::size_t{material_mark_depths});
         auto& shown = chain.steps[end];
         std::ranges::for_each(std::views::indices(marks + 1U), [&](std::size_t mark) {
             plan_.steps.push_back({.work = Forming_work::depths, .first = first, .count = rows.size(), .mark = mark});
-            const auto formed = form_rows(chain, rows, mark);
-            Forming_step merged{.work = Forming_work::merge, .node = shown.node, .before = formed, .replaced = shown.after, .spanned = end.spanned, .worn = 1U, .mark = mark};
+            const auto formed = form_rows(chain, exposure, mark);
+            Forming_step merged{.node = shown.node, .before = formed, .replaced = shown.after, .spanned = end.spanned, .work = Forming_work::merge, .worn = 1U, .mark = mark};
             merged.kept = mark == marks ? ++plan_.depths : 0U;
             merged.after = shown.after = ++values_;
             plan_.steps.push_back(std::move(merged));
@@ -242,7 +247,8 @@ private:
         shown.kept = plan_.depths;
     }
 
-    auto form_rows(Formed_chain& chain, const std::vector<Exposed>& rows, std::size_t mark) -> std::size_t {
+    auto form_rows(Formed_chain& chain, const Exposure& exposure, std::size_t mark) -> std::size_t {
+        const auto& rows = exposure.rows;
         std::map<Placed, std::size_t> starts{};
         std::vector<std::size_t> states(rows.size() + 1U);
         std::ranges::for_each(std::views::enumerate(rows) | std::views::reverse, [&](const auto& entry) {
@@ -259,7 +265,7 @@ private:
             step.worn = worn;
             plan_.steps.push_back(std::move(step));
         });
-        return states[1U];
+        return states[exposure.root];
     }
 
     auto shown_alone() const -> std::size_t {

@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <iterator>
+#include <optional>
 
 #include "data/outcomes/lookup.hxx"
+#include "image.hxx"
 
 namespace graphics::emulation {
 

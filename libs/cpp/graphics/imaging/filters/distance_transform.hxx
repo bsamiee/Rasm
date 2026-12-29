@@ -109,7 +109,7 @@ private:
     auto add(scheduling::Plan& plan, scheduling_pass pass, const std::array<std::uint32_t, 3>& grid, std::uint32_t steps, std::vector<scheduling_argument> arguments, bool down) const -> void {
         arguments.append_range(std::array{scheduling::texture(1U, charts.numbers), scheduling::storage(2U, charts.sites)});
         const auto along = static_cast<std::uint16_t>(within.value_or(0U) + 1U);
-        const std::array<std::uint16_t, 2> reach{std::uint16_t{down ? std::uint16_t{1U} : along}, std::uint16_t{down ? along : std::uint16_t{1U}}};
+        const std::array<std::uint16_t, 2> reach{down ? std::uint16_t{1U} : along, down ? along : std::uint16_t{1U}};
         std::ranges::for_each(arguments | std::views::take(within ? arguments.size() : 0UZ), [&](scheduling_argument& argument) { std::ranges::copy(reach, std::begin(argument.reach)); });
         std::ranges::copy(grid, std::begin(pass.grid));
         pass.cut = scheduling_axis_flags_all;

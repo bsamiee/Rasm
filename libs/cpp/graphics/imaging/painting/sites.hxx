@@ -211,8 +211,8 @@ struct Site_work {
 };
 
 struct Laid_sites {
-    scheduling::Resource table{};
     scheduling_resource content{};
+    scheduling::Resource table{};
     scheduling::Resource contours{};
 };
 
@@ -261,7 +261,7 @@ inline auto sites_along_rows(scheduling::Plan& plan, const Site_work& work, cons
     const auto laid = plan.run({.function = "imaging_sites_along_rows"},
         settled ? scheduling::as_role(work.roles.table, table) : table,
         {.resources = {solved, waves}, .records = {scheduling::Record{Stripe_pass{.rows = rows, .axes = grid.axes, .level = 0U}}}});
-    return {.table = laid, .content = table, .contours = lead.contours};
+    return {.content = table, .table = laid, .contours = lead.contours};
 }
 
 inline auto owners_of(scheduling::Plan& plan, const Site_work& work, const Laid_sites& laid) -> scheduling::Resource {

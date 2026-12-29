@@ -75,7 +75,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_relief_role : uin
                                        "value is kept") = 13U,
     imaging_relief_role_carried MEANING("First of the 8 carried planes, in the order of their sources") = imaging_relief_role_planes + imaging_relief_planes,
     imaging_relief_role_continuations MEANING("Rows of imaging_continuation that join charts of this raster when finding heights from normals") = imaging_relief_role_carried + imaging_relief_planes,
-    imaging_relief_role_count
+    imaging_relief_role_count = imaging_relief_role_continuations + 1U
 } imaging_relief_role;
 
 typedef struct SUBJECT(relief) imaging_relief {

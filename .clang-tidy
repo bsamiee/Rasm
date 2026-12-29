@@ -360,6 +360,7 @@ CustomChecks:
           let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           let signature functionDecl(unless(isExternC()), unless(isExpansionInSystemHeader()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()), isNoThrow())), unless(c))
           let view anyOf(returns(hasDeclaration(namedDecl(hasName("::std::span")))), returns(templateSpecializationType(hasTemplateArgument(0, refersToType(hasDeclaration(namedDecl(hasName("::std::span"))))))))
+          let text parmVarDecl(hasAttr("attr::LifetimeBound"), hasType(pointsTo(qualType(isAnyCharacter(), isConstQualified()))), hasDeclContext(functionDecl(parameterCountIs(1), returns(hasCanonicalType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::basic_string_view")))))))))
           let counted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(parameterCountIs(2), hasParameter(1, hasType(qualType(hasDeclaration(typedefNameDecl(hasName("size_t")))))), view)))
           let borrow namedDecl(hasAnyName("::std::optional", "::std::expected"))
           let lent anyOf(refersToType(referenceType()), refersToType(hasDeclaration(namedDecl(hasAnyName("::std::reference_wrapper", "::std::span")))))
@@ -367,7 +368,7 @@ CustomChecks:
           let operation qualType(anyOf(hasCanonicalType(templateTypeParmType()), references(qualType(hasCanonicalType(templateTypeParmType())))))
           let interface qualType(hasCanonicalType(pointerType(pointee(qualType(anyOf(qualType(builtinType()), qualType(pointerType()), hasDeclaration(namedDecl(matchesName("^::[^:]+$"), unless(isExpansionInSystemHeader())))))))))
           let handed parmVarDecl(hasType(interface), hasDeclContext(functionDecl(hasParent(functionTemplateDecl()), isNoThrow(), hasAnyParameter(hasType(operation)))))
-          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(hasAncestor(parmVarDecl())), unless(counted), unless(lifted), unless(handed)).bind("parameter")
+          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(hasAncestor(parmVarDecl())), unless(counted), unless(text), unless(lifted), unless(handed)).bind("parameter")
           let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
           let parameter ignoringParenImpCasts(declRefExpr(to(parmVarDecl(hasType(referenceType())))))
           let owned ignoringParenImpCasts(expr(anyOf(unaryOperator(hasOperatorName("&"), hasUnaryOperand(parameter)), callExpr(callee(functionDecl(hasName("::std::addressof"))), hasArgument(0, parameter)), cxxMemberCallExpr(callee(cxxMethodDecl(hasName("release"), ofClass(hasName("::std::unique_ptr"))))))))
@@ -520,7 +521,7 @@ CustomChecks:
           let indirect typeLoc(anyOf(pointerTypeLoc(), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()))))
           let pointee anyOf(hasParent(indirect), hasParent(qualifiedTypeLoc(hasParent(indirect))))
           match functionDecl(isExternC(), unless(isImplicit()), unless(isNoThrow()), unless(hasAttr("attr::NoThrow")), header, unless(isExpansionInSystemHeader()), unless(hasAttr("attr::ExternalSourceSymbol"))).bind("entry")
-          match typeLoc(anyOf(loc(qualType(builtinType(), anyOf(asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))), allOf(loc(qualType(builtinType(), isAnyCharacter())), unless(pointee))), unless(isExpansionInSystemHeader()), unless(hasAncestor(decl(hasAttr("attr::SwiftName")))), header, c).bind("type")
+          match typeLoc(anyOf(loc(qualType(builtinType(), anyOf(asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))), allOf(loc(qualType(builtinType(), isAnyCharacter())), unless(pointee), unless(hasParent(typedefDecl(isExpandedFromMacro("VECTOR_TYPES")))))), unless(isExpansionInSystemHeader()), unless(hasAncestor(decl(hasAttr("attr::SwiftName")))), header, c).bind("type")
           match typeLoc(anyOf(pointerTypeLoc(declared), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()), declared)), unless(isExpansionInSystemHeader()), header, c).bind("pointer")
       Diagnostic:
           - BindName: entry

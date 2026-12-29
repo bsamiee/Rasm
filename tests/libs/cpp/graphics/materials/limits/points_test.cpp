@@ -13,8 +13,12 @@
 #include <vector>
 
 #include "../rain.hxx"
-#include "graphics/materials/interface.h"
+#include "data/parameters/vectors.h"
+#include "graphics/materials/bake.h"
+#include "graphics/materials/design.h"
 #include "graphics/materials/limits/answers.hxx"
+#include "graphics/materials/sampler.h"
+#include "graphics/materials/texel.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/textures.h"
 

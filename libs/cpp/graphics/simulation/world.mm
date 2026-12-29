@@ -36,7 +36,7 @@ namespace graphics::simulation {
 // --- [STORAGE]
 
 Pool::Pool(scheduling::Memory memory)
-    : memory_{std::move(memory)}, registration_{memory_, this, [](void* context) static noexcept { static_cast<Pool*>(context)->trim(0U); }} {}
+    : memory_{std::move(memory)}, registration_{memory_, {.context = this, .release = [](void* context) static noexcept { static_cast<Pool*>(context)->trim(0U); }}} {}
 
 auto Pool::resource(const scheduling_resource& content, const Shape& shape, const std::shared_ptr<Lease>& lease) -> std::expected<id<MTLResource>, Failure> {
     const bool buffered = content.kind == scheduling_resource_kind_buffer;

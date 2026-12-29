@@ -45,6 +45,7 @@
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
 

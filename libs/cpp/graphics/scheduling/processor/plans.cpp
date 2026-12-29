@@ -3,18 +3,24 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
+#include <expected>
 #include <format>
 #include <functional>
 #include <optional>
 #include <ranges>
+#include <span>
+#include <string>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/emulation/formats.hxx"
+#include "graphics/emulation/image.hxx"
 #include "graphics/emulation/kernel.hxx"
 #include "graphics/emulation/raster.hxx"
+#include "graphics/scheduling/plan.h"
 
 #pragma clang assume_nonnull begin
 
@@ -44,15 +50,16 @@ struct Pass_storage {
 
     auto bind(const scheduling_argument& argument, std::span<const Held> held) -> bool {
         const auto resource = argument.resource > 0U ? held[argument.resource - 1U] : Held{};
-        const auto viewed = [&](const emulation::Image& whole)->const emulation::Image* _Nullable {
+        const auto viewed = [&](const emulation::Image& whole) -> std::optional<const emulation::Image&> {
             const auto plane = argument.plane > 0U ? std::optional<std::size_t>{argument.plane - 1U} : std::nullopt;
             auto& view = views.emplace_back(emulation::selected_levels(whole, argument.level > 0U ? argument.level - 1U : 0U, argument.level > 0U ? 1U : whole.levels, plane), whole);
             view.image.level = view.levels.data();
             view.image.levels = static_cast<std::uint32_t>(view.levels.size());
-            return view.levels.empty() ? nullptr : &view.image;
+            return view.levels.empty() ? std::nullopt : std::optional<const emulation::Image&>{view.image};
         };
         const bool whole = resource.image == nullptr || (argument.level == 0U && argument.plane == 0U);
-        const auto* image = whole ? resource.image : viewed(*resource.image);
+        const auto selected = whole ? borrowed(resource.image) : viewed(*resource.image);
+        const auto* const image = selected ? &*selected : nullptr;
         switch (argument.kind) {
         case scheduling_argument_kind_texture:
             bindings.textures[argument.slot] = image;

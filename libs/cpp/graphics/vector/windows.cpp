@@ -68,14 +68,14 @@ constexpr auto simd_group = std::uint32_t{vector_strip_tiles};
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Window {
-    vector_window record;
     std::vector<vector_batch> batches;
     std::vector<vector_measured_instance> measured;
     std::vector<vector_span> spans;
-    vector_distance_part part;
     std::uint32_t view;
     std::uint32_t curves;
     std::uint32_t tiles;
+    vector_distance_part part;
+    vector_window record;
     bool stroked;
 
     auto reaches() const -> bool { return part.reach > 0.0F; }
@@ -254,7 +254,7 @@ auto windowed(const Block& block, const vector_view& view, std::uint32_t row, st
         const auto end = firsts[view.node_count == 0U ? firsts.size() - 1U : view.first_node + view.node_count];
         Window window{};
         const auto accumulated = [&](std::uint64_t instances, const vector_batch& whole) {
-            return repeated(whole, placed, pixels, viewport_of(view)).and_then([&](vector_batch&& batch) {
+            return repeated(whole, placed, pixels, viewport_of(view)).and_then([&](vector_batch batch) {
                 const auto low = std::max(batch.first_item, first);
                 const auto high = std::max(std::min(batch.first_item + batch.item_count, end), low);
                 const auto copies = copies_of(batch);
@@ -493,7 +493,7 @@ public:
             const auto target = plan_.get().result(kind.result, plane(scheduling_format_any, request.width, request.height));
             std::ranges::for_each(seen, [&](std::size_t at) {
                 const auto tree = windows_[at].view * tree_kinds.size() + static_cast<std::size_t>(number);
-                search(kind.function, windows_[at], kept(resources, at), slice(tree_rows, trees, tree), target);
+                search(kind, windows_[at], kept(resources, at), slice(tree_rows, trees, tree), target);
             });
         });
         std::ranges::for_each(std::views::repeat(viewing_.query, plan_.get().wants(vector_picture_role_hits) ? 1 : 0), [&](const vector_query& query) { answer(query, totals, resources); });
@@ -515,11 +515,13 @@ private:
 
     auto scratch(const scheduling_resource& content) -> Slice { return {.resource = plan_.get().scratch(content)}; }
 
-    static auto over(const char* function, std::uint32_t width, std::uint32_t height = 1U) -> scheduling_pass {
+    template <std::size_t Size>
+    static auto over(const char (&function)[Size], std::uint32_t width, std::uint32_t height = 1U) -> scheduling_pass {
         return {.function = function, .grid = {width, height, 1U}, .cut = scheduling_axis_flags_all};
     }
 
-    static auto in_groups(const char* function, std::uint32_t width, std::uint32_t height = 1U) -> scheduling_pass {
+    template <std::size_t Size>
+    static auto in_groups(const char (&function)[Size], std::uint32_t width, std::uint32_t height = 1U) -> scheduling_pass {
         return {.function = function, .grid = {width, height, 1U}, .unit = scheduling_unit_groups, .group = {simd_group, 1U, 1U}, .cut = scheduling_axis_flags_all};
     }
 
@@ -669,11 +671,13 @@ private:
         });
     }
 
-    auto search(const char* function, const Window& window, const std::array<Slice, kept_buffers.size()>& rows, const Slice& tree, Resource target) -> void {
+    auto search(const Tree_kind& kind, const Window& window, const std::array<Slice, kept_buffers.size()>& rows, const Slice& tree, Resource target) -> void {
         const auto& [counted, levels, placed, strips, tiles, arcs, crowded, lists, references, segments, middles, edges] = rows;
         auto arguments = bound(std::array{tree, drawing_, levels, placed, strips, tiles, segments, lists, references});
         arguments.push_back(texture(0U, target, scheduling_access_updated));
-        plan_.get().add(over(function, window.record.drawn[0], window.record.drawn[1]), std::move(arguments), {.records = {Record{window.record}, Record{window.part}}});
+        plan_.get().add({.function = kind.function, .grid = {window.record.drawn[0], window.record.drawn[1], 1U}, .cut = scheduling_axis_flags_all},
+            std::move(arguments),
+            {.records = {Record{window.record}, Record{window.part}}});
     }
 
     auto answer(const vector_query& query, std::span<const vector_totals> totals, std::span<const Resource> resources) -> void {
@@ -761,7 +765,9 @@ private:
             const scheduling_target target{.resource = std::to_underlying(results.front().resource), .access = scheduling_access_updated};
             const auto drawn = [&](const char* fragment, std::uint32_t count, vector_deep_request asked) {
                 asked.page = {static_cast<float>(request.width), static_cast<float>(request.height)};
-                const scheduling_draw draw{.vertex = "vector_tile_vertex", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip};
+                const scheduling_draw draw{
+                    .vertex = "vector_tile_vertex", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip, .comparison = scheduling_comparison_always
+                };
                 auto arguments = bound(read);
                 arguments.append_range(bound(continued, continued_slots));
                 auto seen = bound(std::array{lists, deep}, std::array{7U, 15U});

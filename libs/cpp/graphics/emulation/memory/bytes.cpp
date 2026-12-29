@@ -2,30 +2,17 @@
 
 #include <algorithm>
 #include <atomic>
-#include <new>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <span>
 
 #include "data/outcomes/borrowed.hxx"
 
 namespace graphics::emulation {
 
-namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constinit std::atomic<std::uint64_t> held_bytes{0U};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto zeroed(std::size_t size) -> std::byte* {
-    void* const made = std::calloc(std::max(size, 1UZ), 1U);
-    return made != nullptr ? static_cast<std::byte*>(made) : throw std::bad_alloc{};
-}
-
-}
-
 Bytes::Bytes(std::size_t size)
-    : first_{zeroed(size)}, size_{size} {
+    : first_{std::make_unique<std::byte[]>(std::max(size, 1UZ))}, size_{size} {
     held_bytes.fetch_add(size_, std::memory_order_relaxed);
 }
 

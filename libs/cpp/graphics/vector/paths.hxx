@@ -117,7 +117,7 @@ struct Box {
     simd_double2 high{-beyond, -beyond};
 
     static auto of(packed_float4 corners) -> Box {
-        const simd_float4 held = simd_float4(corners);
+        const auto held = simd_float4(corners);
         return {.low = simd_double(held.xy), .high = simd_double(held.zw)};
     }
 
@@ -484,7 +484,12 @@ struct Measured_contour {
 
     auto whole() const -> double { return distances.back(); }
 
-    auto parameter_at(double along) const -> std::pair<std::size_t, double> {
+    struct Location {
+        std::size_t curve;
+        double parameter;
+    };
+
+    auto parameter_at(double along) const -> Location {
         const auto distance = std::clamp(along, 0.0, whole());
         const auto index = std::min(static_cast<std::size_t>(std::ranges::upper_bound(distances, distance) - distances.begin() - 1), curves.size() - 1UZ);
         const auto& curve = curves[index];
@@ -498,7 +503,7 @@ struct Measured_contour {
             const auto last = error > 0 ? t : high;
             return left == 0 || std::abs(error) <= span * 0x1p-24 ? t : solve(next > first && next < last ? next : std::midpoint(first, last), first, last, left - 1);
         };
-        return {index, parameter(part / span, 0.0, 1.0, 20)};
+        return {.curve = index, .parameter = parameter(part / span, 0.0, 1.0, 20)};
     }
 
     auto append(Path_record& made, double low, double high) const -> void {
@@ -517,7 +522,7 @@ struct Measured_contour {
             const auto conic = [&] {
                 const auto weight = 0.5 * (3 * curve.weights[1] - 1);
                 const auto control = 0.5 * (3 * curve.weights[1] * curve.controls[1] - curve.controls[0]);
-                const auto depth = [weight](double a, double b) { return (1 - a) * (1 - b) + (a + b - 2 * a * b) * weight + a * b; };
+                const auto depth = [weight](double low_end, double high_end) { return (1 - low_end) * (1 - high_end) + (low_end + high_end - 2 * low_end * high_end) * weight + low_end * high_end; };
                 const auto middle = depth(from, to);
                 const auto homogeneous = (1 - from) * (1 - to) * curve.controls[0] + (from + to - 2 * from * to) * control + from * to * curve.controls[3];
                 made.verbs.push_back(vector_verb_conic);

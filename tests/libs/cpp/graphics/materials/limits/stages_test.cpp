@@ -19,10 +19,18 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/materials/interface.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
+#include "graphics/materials/bake.h"
+#include "graphics/materials/design.h"
+#include "graphics/materials/library.h"
 #include "graphics/materials/limits/answers.hxx"
 #include "graphics/materials/limits/stages.hxx"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/texel.h"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/queue.h"
+#include "graphics/shading/textures.h"
 
 namespace {
 
@@ -64,7 +72,9 @@ struct Changed {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::array sites{Site{.at = {0.0F, 0.0F, 0.0F}, .texel = 1e-4F}, Site{.at = {0.137F, 0.731F, 0.0F}, .texel = 1e-3F}, Site{.at = {-41.7F, 28.3F, 0.0F}, .texel = 1.0F}};
+constexpr std::array sites{
+    Site{.at = {.x = 0.0F, .y = 0.0F, .z = 0.0F}, .texel = 1e-4F}, Site{.at = {.x = 0.137F, .y = 0.731F, .z = 0.0F}, .texel = 1e-3F}, Site{.at = {.x = -41.7F, .y = 28.3F, .z = 0.0F}, .texel = 1.0F}
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -93,15 +103,18 @@ auto stage_named(std::string_view name) -> const material_stage& {
 auto controls_of(const material_stage& record, std::span<const std::byte> held, const std::string& prefix = {}) -> std::vector<Control> {
     const auto controls_in = [&](const material_parameter& parameter) -> std::vector<Control> {
         const auto place = held.subspan(parameter.offset);
-        const char* const made_of = parameter.part;
         const auto name = [&](std::size_t index, bool counted) { return prefix + (counted ? std::format("{}[{}]", parameter.name, index) : std::string{parameter.name}); };
-        const auto inside = [&](std::span<const std::byte> entries, std::size_t count, bool counted) {
-            const auto& part = stage_named(made_of);
-            return std::views::indices(count)
-                   | std::views::filter([=](std::size_t index) { return index == 0U || index + 1U == count; })
-                   | std::views::transform([&](std::size_t index) { return controls_of(part, entries.subspan(index * part.size), name(index, counted) + "."); })
-                   | std::views::join
-                   | std::ranges::to<std::vector>();
+        const auto inside = [&](const Rows& rows, bool counted) {
+            const auto nested = [&](const material_stage& part) {
+                const auto count = std::size_t{rows.count};
+                const auto entries = span_of(rows.first, count * part.size);
+                return std::views::indices(count)
+                       | std::views::filter([=](std::size_t index) { return index == 0U || index + 1U == count; })
+                       | std::views::transform([&](std::size_t index) { return controls_of(part, entries.subspan(index * part.size), name(index, counted) + "."); })
+                       | std::views::join
+                       | std::ranges::to<std::vector>();
+            };
+            return parameter.part != nullptr ? nested(stage_named(parameter.part)) : std::vector<Control>{};
         };
         const auto count = std::size_t{std::max(parameter.count, 1U)};
         const bool counted = parameter.count > 0U;
@@ -113,12 +126,12 @@ auto controls_of(const material_stage& record, std::span<const std::byte> held, 
                    | std::views::transform([&](std::size_t index) { return Control{.path = name(index, counted), .parameter = &parameter}; })
                    | std::ranges::to<std::vector>();
         case material_parameter_kind_part:
-            return inside(place, count, counted);
+            return inside({.first = place.data(), .count = std::max(parameter.count, 1U)}, counted);
         case material_parameter_kind_rows: {
             std::array<std::byte, sizeof(Rows)> bytes{};
             std::ranges::copy(place.first(bytes.size()), bytes.begin());
             const auto rows = std::bit_cast<Rows>(bytes);
-            return inside(span_of(rows.first, rows.count * stage_named(made_of).size), rows.count, true);
+            return inside(rows, true);
         }
         case material_parameter_kind_entry:
         case material_parameter_kind_surface:
@@ -235,7 +248,7 @@ auto outside(const material_design& design, const Site& site) -> std::string {
         const auto size = [](float bound) static { return std::isfinite(bound) ? std::abs(bound) : 0.0F; };
         const float half_step = 0x1p-11F * std::max(size(channel.least), size(channel.most));
         const auto values =
-            std::views::indices(bounds.size() * channel.lanes) | std::views::transform([&](std::size_t at) { return bounds.at(at % bounds.size()).at(channel.property + at / bounds.size()); });
+            std::views::indices(bounds.size() * channel.lanes) | std::views::transform([&](std::size_t at) { return bounds[at % bounds.size()][channel.property + at / bounds.size()]; });
         const auto found = std::ranges::find_if_not(values, [&](float value) { return std::isfinite(value) && value >= channel.least - half_step && value <= channel.most + half_step; });
         return found == values.end() ? std::string{} : std::format("{} is {}, outside {} to {}; ", channel.name, *found, channel.least, channel.most);
     };
@@ -266,7 +279,8 @@ auto limits::expect_bounded_at_limits(std::string_view stage) -> void {
         std::ranges::for_each(std::views::enumerate(subject.controls), [&](const auto& entry) {
             const auto& [index, control] = entry;
             const auto values = settings(*control.parameter);
-            std::ranges::for_each(values.empty() ? std::vector<double>{} : std::vector{values.front(), values.back()}, [&](double value) {
+            const auto ends = values.empty() ? std::vector<double>{} : std::vector{values.front(), values.back()};
+            std::ranges::for_each(ends, [&](double value) {
                 const auto changed = with(subject, control, value);
                 CAPTURE(control.path, value, changed.answer.message);
                 CHECK((changed.answer.status == scheduling_status_done || (changed.answer.refusal == material_refusal_outside && !changed.answer.place.contains(control.path))));

@@ -4,21 +4,22 @@
 #include <array>
 #include <atomic>
 #include <barrier>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
 #include <functional>
 #include <mutex>
-#include <print>
 #include <ranges>
 #include <semaphore>
 #include <span>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
+
+#include "data/outcomes/borrowed.hxx"
 
 namespace {
 
@@ -80,7 +81,7 @@ public:
         memory_.clear();
     }
 
-    auto meet(Lane& own, const Meeting& at) -> std::uint64_t {
+    auto meet(Lane& own, const Meeting& at) -> void {
         {
             const std::scoped_lock held{guard_};
             own.at = at;
@@ -88,7 +89,6 @@ public:
             settle(own);
         }
         own.released.acquire();
-        return own.met;
     }
 
     auto leave(Lane& own) -> void {
@@ -97,9 +97,9 @@ public:
         settle(own);
     }
 
-    auto memory(const void* const key, const std::size_t size) -> void* {
+    auto memory(std::uintptr_t key, std::size_t size) -> std::span<Block> {
         const std::scoped_lock held{guard_};
-        return memory_.try_emplace(key, (size + sizeof(Block) - 1U) / sizeof(Block)).first->second.data();
+        return memory_.try_emplace(key, (size + sizeof(Block) - 1U) / sizeof(Block)).first->second;
     }
 
 private:
@@ -147,17 +147,26 @@ private:
     std::uint32_t width_;
     bool whole_ = true;
     std::mutex guard_{};
-    std::unordered_map<const void*, std::vector<Block>> memory_{};
+    std::unordered_map<std::uintptr_t, std::vector<Block>> memory_{};
 };
 
 struct Seat {
     Group* group = nullptr;
     Lane* lane = nullptr;
+
+    static auto current() -> const Seat& { return seat; }
+
+    auto run(const auto& form) const -> void {
+        const auto previous = std::exchange(seat, *this);
+        form();
+        seat = previous;
+    }
+
+private:
+    static constinit thread_local Seat seat;
 };
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constinit thread_local Seat seat{};
+constinit thread_local Seat Seat::seat{};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -175,24 +184,29 @@ auto together(const std::uint32_t count, const Work& work) -> void {
 
 }
 
-auto emulation_lane_current() noexcept -> const emulation_lane* { return seat.lane != nullptr ? &seat.lane->place : nullptr; }
-
-#pragma clang unsafe_buffer_usage begin
+auto emulation_lane_current() noexcept -> const emulation_lane* {
+    const auto* const lane = Seat::current().lane;
+    return lane != nullptr ? &lane->place : nullptr;
+}
 
 auto emulation_lanes_exchange(const emulation_scope scope, const void* const value, const std::size_t size, void* const gathered) noexcept -> std::uint64_t {
-    return seat.group->meet(*seat.lane, {scope, __builtin_return_address(0), {static_cast<const std::byte*>(value), size}, {static_cast<std::byte*>(gathered), size * most_lanes}});
+    const auto& seat = Seat::current();
+    seat.group->meet(*seat.lane,
+        {.scope = scope,
+            .site = __builtin_return_address(0),
+            .value = data::outcomes::borrowed(static_cast<const std::byte*>(value), size),
+            .gathered = data::outcomes::borrowed(static_cast<std::byte*>(gathered), size * most_lanes)});
+    return seat.lane->met;
 }
 
-#pragma clang unsafe_buffer_usage end
-
-auto emulation_lanes_wait(const emulation_scope scope) noexcept -> void { seat.group->meet(*seat.lane, {scope, __builtin_return_address(0), {}, {}}); }
-
-auto emulation_group_memory(const void* const key, const std::size_t size) noexcept -> void* { return seat.group->memory(key, size); }
-
-auto emulation_lane_absent(const char* const function, const std::uint32_t lane) noexcept -> void {
-    std::println(stderr, "Metal emulation: {} reads lane {}, and this kernel runs one thread at a time. Run it through emulation_groups_dispatch, in groups of the size it states", function, lane);
-    std::abort();
+auto emulation_lanes_wait(const emulation_scope scope) noexcept -> void {
+    const auto& seat = Seat::current();
+    seat.group->meet(*seat.lane, {.scope = scope, .site = __builtin_return_address(0), .value = {}, .gathered = {}});
 }
+
+auto emulation_group_memory(const void* const key, const std::size_t size) noexcept -> void* { return Seat::current().group->memory(std::bit_cast<std::uintptr_t>(key), size).data(); }
+
+auto emulation_lane_absent(const char*, std::uint32_t) noexcept -> void { __builtin_verbose_trap("Metal emulation", "A kernel reading another lane must run in a threadgroup"); }
 
 auto emulation_rows_dispatch(const std::uint32_t count, const std::uint32_t workers, void (*const form)(const void* kernel, std::uint32_t row), const void* const kernel) noexcept -> void {
     std::atomic<std::uint32_t> next{0U};
@@ -200,7 +214,11 @@ auto emulation_rows_dispatch(const std::uint32_t count, const std::uint32_t work
     together(std::clamp(wanted, 1U, std::max(count, 1U)), [&](std::uint32_t) {
         exhausted([&] {
             const auto row = next.fetch_add(1U, std::memory_order_relaxed);
-            return row < count && (form(kernel, row), true);
+            const auto draw = [&] {
+                form(kernel, row);
+                return true;
+            };
+            return row < count && draw();
         });
     });
 }
@@ -217,7 +235,7 @@ auto emulation_groups_dispatch(const std::uint32_t groups,
     const auto team = [&](std::uint32_t) {
         Group group{most, lanes};
         std::uint32_t chosen = 0U;
-        const auto take = [&]() noexcept {
+        const auto take = [&] noexcept {
             chosen = next.fetch_add(1U, std::memory_order_relaxed);
             group.open(chosen < groups ? counted(kernel, chosen) : 0U);
         };
@@ -226,9 +244,7 @@ auto emulation_groups_dispatch(const std::uint32_t groups,
             exhausted([&] {
                 start.arrive_and_wait();
                 std::ranges::for_each(group.placed(index), [&](Lane& lane) {
-                    seat = {&group, &lane};
-                    form(kernel, chosen, index);
-                    seat = {};
+                    Seat{.group = &group, .lane = &lane}.run([&] { form(kernel, chosen, index); });
                     group.leave(lane);
                 });
                 return chosen < groups;
@@ -239,5 +255,5 @@ auto emulation_groups_dispatch(const std::uint32_t groups,
     };
     const auto wanted = workers > 0U ? workers : std::thread::hardware_concurrency();
     together(std::clamp((wanted + most - 1U) / most, 1U, std::max(groups, 1U)), team);
-    return parted == 0U;
+    return parted.load(std::memory_order_relaxed) == 0U;
 }

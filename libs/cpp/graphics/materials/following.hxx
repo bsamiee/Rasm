@@ -48,9 +48,9 @@ struct Field_samples {
 };
 
 struct Followed_result {
-    std::uint32_t field{};
     std::size_t evaluation{};
     std::size_t result{};
+    std::uint32_t field{};
     field_lane lane{};
 
     auto operator==(const Followed_result&) const -> bool = default;

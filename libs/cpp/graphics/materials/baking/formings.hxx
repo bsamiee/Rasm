@@ -26,7 +26,6 @@ struct Stage_inputs {
 enum class Forming_work : std::uint8_t { start, loss, stage, depths, merge };
 
 struct Forming_step {
-    Forming_work work{};
     std::size_t node{};
     std::size_t before{};
     std::size_t second{};
@@ -37,6 +36,7 @@ struct Forming_step {
     std::size_t after{};
     std::vector<std::size_t> named{};
     float spanned{};
+    Forming_work work{};
     std::size_t place{};
     std::size_t moved{};
     std::size_t top{};

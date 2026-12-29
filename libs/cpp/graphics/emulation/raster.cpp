@@ -40,7 +40,7 @@ auto texel(const Image_level& level, std::uint32_t lanes, std::uint64_t x, std::
     const auto length = (level.depth - 1U) * level.slice + (level.height - 1U) * level.row + level.width * stride;
     const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), length);
     const auto pixel = bytes.subspan(z * level.slice + y * level.row + x * stride, stride);
-    return data::outcomes::borrowed(static_cast<Stored*>(static_cast<void*>(pixel.data())), lanes);
+    return data::outcomes::borrowed(static_cast<Stored*>(__builtin_assume_aligned(pixel.data(), alignof(Stored))), lanes);
 }
 
 template <typename Stored>
@@ -74,7 +74,7 @@ auto reduce(const Image_level& finer, const Image_level& coarser, std::uint32_t 
 // --- [SHAPES]
 
 auto Raster_shape::level(std::uint32_t at) const -> Image_level {
-    const auto halved = [at](std::uint32_t length) { return at < static_cast<std::uint32_t>(std::bit_width(length)) ? length >> at : 1U; };
+    const auto halved = [at](std::uint32_t length) { return std::cmp_less(at, std::bit_width(length)) ? length >> at : 1U; };
     const Image_level extent{.width = halved(width), .height = halved(height), .depth = volume ? halved(depth) : depth};
     const auto row = std::size_t{extent.width} * lanes * scalar_size(scalar);
     return {.row = row, .slice = row * extent.height, .width = extent.width, .height = extent.height, .depth = extent.depth};

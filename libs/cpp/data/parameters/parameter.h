@@ -21,6 +21,7 @@
 #define MEMBER(record, name)
 #define PROPERTY(record, name)
 #define PARAMETER_CONSTANT constant
+#define METAL_INLINE [[gnu::always_inline]] static inline
 #define PARAMETER_HALF half
 #else
 #define DESCRIBED(meaning, ...) [[clang::annotate(meaning, __VA_ARGS__)]]
@@ -30,10 +31,13 @@
 #define REFERENCE __attribute__((swift_attr("import_reference"), swift_attr("retain:immortal"), swift_attr("release:immortal"), swift_attr("unsafe")))
 #define SENDABLE __attribute__((swift_attr("@Sendable")))
 #define PARAMETER_CONSTANT static const
+#define METAL_INLINE static inline
 #define PARAMETER_HALF _Float16
 #endif
 
-#define PRESET(record, look) PARAMETER_CONSTANT MEMBER(record, look) record record##_##look
+#define PRESET(record, look) \
+    PARAMETER_CONSTANT MEMBER(record, look) \
+    record record##_##look
 #define PRESETS(record, look) PRESET(record, look)[]
 #define ANNOTATED(name, ...) DESCRIBED("", name, __VA_ARGS__)
 #define PARAMETER(unit, least, most, meaning) DESCRIBED(meaning, "parameter", unit, least, most, meaning)

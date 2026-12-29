@@ -9,6 +9,7 @@
 #include <limits>
 #include <numbers>
 
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/effect.hxx"
 #include "graphics/effects/particles/populations.h"
@@ -83,7 +84,7 @@ extern "C" auto effect_star_field_fits(const effect_star_field* field, std::uint
     return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] {
         return drawable(*field, width, height, {.elements = "stars.spacing", .clusters = "clusters.spacing", .members = "clusters.gain"});
     }),
-        refusal);
+        data::outcomes::borrowed(refusal));
 }
 
 extern "C" auto effect_star_field_plan(const effect_star_field_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

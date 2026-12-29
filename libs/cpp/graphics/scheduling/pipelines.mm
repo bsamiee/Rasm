@@ -10,11 +10,11 @@
 #include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <set>
 #include <system_error>
-#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -234,8 +234,8 @@ struct Pipelines::Compilation {
 // --- [KERNELS]
 
 auto Kernel::operator<(const Kernel& other) const -> bool {
-    const auto key = [](const Kernel& kernel) static { return std::tuple{kernel.specialization(), (__bridge const void*)kernel.library}; };
-    return key(*this) < key(other);
+    const auto order = compare(other);
+    return order == 0 ? std::less{}((__bridge const void*)library, (__bridge const void*)other.library) : order < 0;
 }
 
 // --- [BINDING_REFLECTION]

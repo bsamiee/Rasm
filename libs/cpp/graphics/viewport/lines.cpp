@@ -3,13 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <iterator>
 #include <limits>
-#include <new>
 #include <numeric>
 #include <ranges>
 #include <span>
@@ -18,6 +16,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hxx"
@@ -63,8 +62,8 @@ struct Rows {
         return {.most = most, .count = count, .starts = starts, .groups = scheduling::grouped(plan, most, scheduling_group_threads, count)};
     }
 
-    static auto summed(Plan& plan, Resource counts, std::uint32_t entries, Resource entry_count, std::uint32_t room, std::uint32_t parts = 1U) -> Rows {
-        const auto sums = scheduling::summed(plan, counts, entries, entry_count);
+    static auto summed(Plan& plan, Resource values, std::uint32_t entries, Resource entry_count, std::uint32_t room, std::uint32_t parts = 1U) -> Rows {
+        const auto sums = scheduling::summed(plan, values, entries, entry_count);
         const auto used = plan.run({.function = "viewport_line_room", .grid = {1U, 1U, 1U}},
             scheduling::buffer(sizeof(std::uint32_t)),
             scheduling::counting({.resources = {sums}, .records = {Record{room}, Record{parts}}}, entries, entry_count));
@@ -286,12 +285,12 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
 
 // --- [INTERFACE]
 
-extern "C" auto viewport_edges_write(const viewport_mesh* mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) noexcept -> viewport_edge_counts try {
-    const auto corners = 3UZ * mesh->triangle_count;
-    const auto places = corners + mesh->line_count;
-    return edged(*mesh, borrowed(edges, places), borrowed(sides, corners), borrowed(marks, places));
-} catch (const std::bad_alloc&) {
-    return {};
+extern "C" auto viewport_edges_write(const viewport_mesh* mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) noexcept -> viewport_edge_counts {
+    return scheduling::contain([&] -> std::expected<viewport_edge_counts, scheduling::Failure> {
+        const auto corners = 3UZ * mesh->triangle_count;
+        const auto places = corners + mesh->line_count;
+        return edged(*mesh, borrowed(edges, places), borrowed(sides, corners), borrowed(marks, places));
+    }).value_or(viewport_edge_counts{});
 }
 
 extern "C" auto viewport_drawing_plan(const viewport_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

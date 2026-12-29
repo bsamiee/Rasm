@@ -71,7 +71,7 @@ auto lined(Plan& plan, const imaging_glyph_page& page, Resource picture, float h
     };
     const auto held = [&] {
         const auto table = table_of(page.texels.x, page.texels.y);
-        return Laid_sites{.table = plan.supplied(imaging_glyph_role_cells, table), .content = table, .contours = plan.supplied(imaging_glyph_role_contours, any_table)};
+        return Laid_sites{.content = table, .table = plan.supplied(imaging_glyph_role_cells, table), .contours = plan.supplied(imaging_glyph_role_contours, any_table)};
     };
     const auto laid = [&] { return sites_along_rows(plan, work, lead_of(plan, work, picture), plan.supplied(imaging_glyph_role_detail, work.whole), true); };
     const auto sites = plan.holds(imaging_glyph_role_cells) ? held() : laid();

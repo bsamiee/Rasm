@@ -108,7 +108,7 @@ auto tessellated(Plan& plan, const Mosaic_layout& layout) -> Mosaic_pieces {
         const auto lead = lead_of(plan, laying, layout.picture);
         const auto form = laying.pointed ? lead.directions : Resource::none;
         const auto pointed = [&] {
-            return settled({.table = Resource::none, .content = stated, .contours = lead.contours},
+            return settled({.content = stated, .table = Resource::none, .contours = lead.contours},
                 layout.standing(imaging_mosaic_role_points, plan),
                 form,
                 plan.scratch(scheduling::buffer(sizeof(Numbered_sum), true)),
@@ -119,7 +119,7 @@ auto tessellated(Plan& plan, const Mosaic_layout& layout) -> Mosaic_pieces {
             return settled(held, Resource::none, form, rooms_of(plan, laying, held), round + 1U);
         });
     };
-    const auto held = [&] { return Laid_sites{.table = plan.supplied(imaging_mosaic_role_tesserae, stated), .content = stated, .contours = layout.standing(imaging_mosaic_role_contours, plan)}; };
+    const auto held = [&] { return Laid_sites{.content = stated, .table = plan.supplied(imaging_mosaic_role_tesserae, stated), .contours = layout.standing(imaging_mosaic_role_contours, plan)}; };
     const auto sites = plan.holds(imaging_mosaic_role_tesserae) ? held() : laid();
     const auto pieces = plan.run(
         {.function = "imaging_mosaic_tesserae"}, pieces_of(layout.image), {.resources = {sites.table, owners_of(plan, laying, sites), sites.contours}, .records = {record, Record{laying.ground()}}});

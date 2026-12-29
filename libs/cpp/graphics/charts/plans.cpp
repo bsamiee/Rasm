@@ -18,8 +18,6 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/value_scale.h"
-#include "graphics/vector/paints.h"
-#include "graphics/vector/ribbons.h"
 #include "marks.h"
 #include "series.h"
 
@@ -162,7 +160,7 @@ auto planned(const chart_marks& marks, const scheduling_request& request) -> std
         const auto atlas = plan.supplied(chart_ink_role_atlas, scheduling::any_size(plan.picture(scheduling_format_rgba16_float)));
         inked(plan,
             {.function = "chart_marks_fragment", .grid = {4U, 1U, 1U}, .counted = std::to_underlying(corners)},
-            {.vertex = "chart_marks_vertex"},
+            {.vertex = "chart_marks_vertex", .comparison = scheduling_comparison_always},
             buffers,
             settings,
             {scheduling::texture(0U, atlas)});
@@ -179,7 +177,11 @@ auto planned(const chart_bars& bars, const scheduling_request& request) -> std::
         auto shown = bars;
         shown.ambient = raised ? bars.ambient : 1.0F;
         const auto cushions = raised ? plan.required(chart_ink_role_cushions, scheduling::buffer(count * sizeof(chart_cushion))) : plan.scratch(scheduling::buffer(sizeof(chart_cushion), true));
-        inked(plan, {.function = "chart_bars_fragment", .grid = {4U, count, 1U}}, {.vertex = "chart_bars_vertex"}, {knots_of(plan, chart_ink_role_knots, channels), cushions}, Record{shown});
+        inked(plan,
+            {.function = "chart_bars_fragment", .grid = {4U, count, 1U}},
+            {.vertex = "chart_bars_vertex", .comparison = scheduling_comparison_always},
+            {knots_of(plan, chart_ink_role_knots, channels), cushions},
+            Record{shown});
         return plan;
     });
 }
@@ -212,7 +214,11 @@ auto planned(const chart_band& band, const scheduling_request& request) -> std::
     return every(within("buckets.count", band.buckets.count, 1.0, chart_most_buckets), within("upper", last, 0.0, UINT16_MAX), ranked_by_tables(std::array{band.color})).transform([&] {
         Plan plan{request, chart_ink_role_picture};
         const auto buckets = plan.required(chart_ink_role_buckets, scheduling::buffer(chart_series_size(band.buckets, last + 1U, chart_series_role_buckets)));
-        inked(plan, {.function = "chart_band_fragment", .grid = {4U, 1U, 1U}}, {.vertex = "chart_band_vertex"}, {knots_of(plan, chart_ink_role_knots, std::array{band.color}), buckets}, Record{band});
+        inked(plan,
+            {.function = "chart_band_fragment", .grid = {4U, 1U, 1U}},
+            {.vertex = "chart_band_vertex", .comparison = scheduling_comparison_always},
+            {knots_of(plan, chart_ink_role_knots, std::array{band.color}), buckets},
+            Record{band});
         return plan;
     });
 }

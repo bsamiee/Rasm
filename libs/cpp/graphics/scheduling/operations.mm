@@ -358,7 +358,7 @@ auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure> {
 class Queue::Cache {
 public:
     Cache(const Memory& memory, std::uint64_t limit)
-        : limit_{limit}, registration_{memory, this, [](void* context) static noexcept { static_cast<Cache*>(context)->clear(); }} {}
+        : limit_{limit}, registration_{memory, {.context = this, .release = [](void* context) static noexcept { static_cast<Cache*>(context)->clear(); }}} {}
 
     auto keeps() const -> bool { return limit_ > 0U; }
 

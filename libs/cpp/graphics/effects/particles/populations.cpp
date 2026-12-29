@@ -207,7 +207,7 @@ extern "C" auto effect_population_layer_fits(const effect_population_layer* laye
     return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] {
         return drawable(*layer, width, height, {.elements = "population.elements.spacing", .clusters = "population.clusters.spacing", .members = "population.clusters.gain"});
     }),
-        refusal);
+        data::outcomes::borrowed(refusal));
 }
 
 extern "C" auto effect_population_layer_reach(const effect_population_layer* layer, std::uint32_t width, std::uint32_t height) noexcept -> float {

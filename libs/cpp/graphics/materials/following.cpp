@@ -325,7 +325,7 @@ struct Planner {
         plan.evaluations[place].measured = united(plan.evaluations[place].measured, read.measured);
         plan.evaluations[place].once = united(plan.evaluations[place].once, control.reach != field_reach_texel ? read.measured : read.once);
         results.insert(results.end(), std::ranges::contains(results, control.field) ? 0U : 1U, control.field);
-        return {.field = control.field, .evaluation = place, .result = static_cast<std::size_t>(std::ranges::find(results, control.field) - results.begin()) + 1U, .lane = control.lane};
+        return {.evaluation = place, .result = static_cast<std::size_t>(std::ranges::find(results, control.field) - results.begin()) + 1U, .field = control.field, .lane = control.lane};
     }
 
     auto follow(Followed_stage stage, const field_control& control, std::uint32_t before) -> Followed_stage {

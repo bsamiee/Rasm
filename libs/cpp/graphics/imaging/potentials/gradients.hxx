@@ -15,8 +15,8 @@ namespace graphics::imaging {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Potential {
-    imaging_poisson_problem problem;
-    std::array<std::uint32_t, 2> extent;
+    imaging_poisson_problem problem{};
+    std::array<std::uint32_t, 2> extent{};
     scheduling::Resource source{};
     scheduling::Resource slopes{};
     scheduling::Resource guide{};

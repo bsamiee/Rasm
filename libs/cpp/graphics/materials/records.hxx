@@ -105,8 +105,8 @@ struct Guide {
 
 struct Picture {
     std::string path{};
-    std::uint32_t page{};
     std::string layer{};
+    std::uint32_t page{};
     field_picture_content content{};
     void* _Nullable texture{};
 };
@@ -138,6 +138,9 @@ struct Placed_value {
     Seat seat;
     std::reference_wrapper<const material_parameter> parameter;
     std::reference_wrapper<std::conditional_t<std::is_const_v<Held>, const Value, Value>> value;
+
+    Placed_value(Seat position, const material_parameter& definition, auto& item)
+        : seat{std::move(position)}, parameter{definition}, value{item} {}
 };
 
 struct Paired_value {
@@ -212,9 +215,9 @@ struct Decoder {
 };
 
 struct Importer {
+    std::function<std::string(std::uint32_t)> surface{};
     std::reference_wrapper<const Catalog> catalog;
     std::span<const material_node> fields{};
-    std::function<std::string(std::uint32_t)> surface{};
     std::span<const std::string> added{};
     std::uint32_t seed{};
 
@@ -336,9 +339,9 @@ auto values_in(Held& record) -> std::vector<Placed_value<Held>> {
             const auto& [index, value] = row;
             const auto& parameter = held.record.get().definition->parameters[index];
             const Placed_value<Held> own{
-                .seat = {.place = joined(held.seat.place, parameter.name), .list = held.seat.list, .row = held.seat.row, .offset = held.seat.offset + parameter.offset},
-                .parameter = parameter,
-                .value = value,
+                {.place = joined(held.seat.place, parameter.name), .list = held.seat.list, .row = held.seat.row, .offset = held.seat.offset + parameter.offset},
+                parameter,
+                value,
             };
             made.insert(made.end(), is_list(parameter) || value.records.empty() ? 1U : 0U, own);
         });

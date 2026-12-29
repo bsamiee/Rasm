@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include <cstddef>
+#include <numbers>
 #include <span>
 
 #include "data/outcomes/borrowed.hxx"
@@ -403,7 +404,11 @@ MEANING("Whether a mode gives a result linear in the color it paints with") stat
 }
 
 MEANING("Farthest a stroke lies from its path, with its joins, ends and arrowheads") static inline float vector_stroke_reach(const vector_stroke stroke) {
-    const float square = 1.41421356F;
+#ifdef __METAL_VERSION__
+    constexpr float square = M_SQRT2_F;
+#else
+    constexpr float square = std::numbers::sqrt2_v<float>;
+#endif
     const float corner = stroke.join == vector_join_miter && stroke.miter_limit > square ? stroke.miter_limit : square;
     const float even = (stroke.tip.offset < 0.0F ? -stroke.tip.offset : stroke.tip.offset) + 0.5F * stroke.width + stroke.tip.bristles.y;
     const float line = (stroke.excursion > even ? stroke.excursion : even) * corner;

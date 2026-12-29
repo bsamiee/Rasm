@@ -97,7 +97,10 @@ struct Kernel {
     std::vector<Constant> general{};
     std::optional<Raster> raster{};
 
-    auto specialization() const [[clang::lifetimebound]] { return std::tie(name, constants, reachable, direct, chain, raster); }
+    auto compare(const Kernel& other) const {
+        const auto key = [](const Kernel& kernel) static { return std::tie(kernel.name, kernel.constants, kernel.reachable, kernel.direct, kernel.chain, kernel.raster); };
+        return key(*this) <=> key(other);
+    }
 
     auto operator<(const Kernel& other) const -> bool;
 };

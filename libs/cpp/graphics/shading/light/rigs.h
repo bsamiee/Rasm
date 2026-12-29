@@ -214,7 +214,7 @@ typedef struct MEANING("Ranges a seed draws a rig from. Its light counts before 
 
 static_assert(
     sizeof(shading_light_gel) == 12U && sizeof(shading_light_rig_lamp) == 68U && sizeof(shading_light_rig_card) == 32U && sizeof(shading_light_sky) == 52U && sizeof(shading_light_rim) == 24U);
-static_assert(sizeof(shading_light_daylight) == 68U + 2U * shading_light_daylight_heights * shading_light_daylight_depths * sizeof(packed_float3) && sizeof(shading_light_day) == 24U
+static_assert(sizeof(shading_light_daylight) == 68U + sizeof(packed_float3) * 2U * shading_light_daylight_heights * shading_light_daylight_depths && sizeof(shading_light_day) == 24U
               && sizeof(shading_light_blinds) == 8U && sizeof(shading_light_dapples) == 24U);
 static_assert(sizeof(shading_light_rig) == 248U && alignof(shading_light_rig) == 8U && __builtin_offsetof(shading_light_rig, lamps) == 128U && __builtin_offsetof(shading_light_rig, tint) == 228U);
 

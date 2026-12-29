@@ -640,7 +640,8 @@ extern "C" auto effect_layer_rows(const effect_layer* layer, effect_layer_body* 
 
 extern "C" auto effect_layer_finish_fits(const effect_layer_finish* finish, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
     const auto side = static_cast<float>(std::min(width, height));
-    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return flaked(*finish, side, "flakes.layers", "flakes.spacing"); }), refusal);
+    return scheduling::answered(
+        scheduling::sized({.width = width, .height = height}).and_then([&] { return flaked(*finish, side, "flakes.layers", "flakes.spacing"); }), data::outcomes::borrowed(refusal));
 }
 
 extern "C" auto effect_layer_plan(const effect_layer_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

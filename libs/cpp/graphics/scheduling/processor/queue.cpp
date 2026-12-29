@@ -22,7 +22,6 @@
 #include <string_view>
 #include <thread>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
@@ -36,6 +35,7 @@
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/pace.hxx"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/textures.h"
@@ -174,7 +174,7 @@ auto copied(const Copy& copy) -> void {
 
 // --- [KERNELS]
 
-auto Kernel::operator<(const Kernel& other) const -> bool { return specialization() < other.specialization(); }
+auto Kernel::operator<(const Kernel& other) const -> bool { return compare(other) < 0; }
 
 // --- [CACHES]
 
@@ -185,8 +185,8 @@ struct Memory::Caches {
     std::vector<std::shared_ptr<Entry>> entries{};
 };
 
-Memory::Registration::Registration(const Memory& memory, void* context, void (*release)(void*) noexcept)
-    : caches_{memory.caches}, entry_{std::make_shared<Entry>(context, release)} {
+Memory::Registration::Registration(const Memory& memory, Cache cache)
+    : caches_{memory.caches}, entry_{std::make_shared<Entry>(cache)} {
     std::ranges::for_each(borrowed(caches_.get()), [&](Caches& list) {
         const std::unique_lock held{list.lock};
         list.entries.push_back(entry_);
@@ -199,7 +199,7 @@ Memory::Registration::~Registration() {
         std::erase(list.entries, entry_);
     });
     const std::unique_lock held{entry_->lock};
-    entry_->context = nullptr;
+    entry_->cache.context = nullptr;
 }
 
 auto Memory::trim() const -> void {
@@ -260,7 +260,7 @@ struct Queue::State {
 auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
     const auto open = [](const scheduling_shaders& shaders) static { return library_of(MTLCreateSystemDefaultDevice(), shaders); };
     return data::outcomes::traverse(opening.shaders, open).transform([&](const std::vector<id<MTLLibrary>>& opened) {
-        std::vector<id<MTLLibrary>> libraries{std::make_shared<MTLLibrary>(borrowed(emulation::emulation_kernels.first))};
+        std::vector<id<MTLLibrary>> libraries{std::make_shared<MTLLibrary>(emulation::emulation_kernels.first())};
         libraries.append_range(opened);
         libraries.append_range(opening.libraries);
         const Memory memory{.device = MTLCreateSystemDefaultDevice(), .host = opening.memory, .caches = std::make_shared<Memory::Caches>()};

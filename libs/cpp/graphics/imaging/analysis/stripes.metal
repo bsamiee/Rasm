@@ -349,15 +349,15 @@ struct Stripe_solution {
     };
     const auto stated = [&] {
         switch (Stripes_stage(stripes_stage)) {
-        case stripes_stage_descent:
+        case Stripes_stage::descent:
             return solution.descended(cell);
-        case stripes_stage_round:
+        case Stripes_stage::round:
             return solution.rounded(cell);
-        case stripes_stage_finish:
+        case Stripes_stage::finish:
             return finished();
-        case stripes_stage_waves:
+        case Stripes_stage::waves:
             return waves.read(position) * float4(float2(held.read(position).z), 1.0F, 1.0F);
-        case stripes_stage_mean:
+        case Stripes_stage::mean:
             return float4(held.read(position).xyz, solution.averaged(cell, int2(0, 1)));
         }
     };

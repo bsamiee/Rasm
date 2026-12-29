@@ -1545,7 +1545,7 @@ auto Decoder::rows(std::vector<Step>& held, const std::string& record, const glz
 auto Importer::source(std::uint32_t number, const std::string& at) const -> std::expected<Source, Refusal> {
     const auto field = [&] -> const material_node& { return fields[number - 1U]; };
     const auto placed = [&] {
-        const Importer before{.catalog = catalog, .fields = fields.first(number - 1U), .surface = surface};
+        const Importer before{.surface = surface, .catalog = catalog, .fields = fields.first(number - 1U)};
         return before.step(field(), at).transform([](Step made) static { return Source{.own = {std::move(made)}}; });
     };
     const auto known = fields.size() + added.size();

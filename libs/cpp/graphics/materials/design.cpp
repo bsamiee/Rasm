@@ -906,7 +906,7 @@ struct Editor {
     }
 
     auto importer(std::function<std::string(std::uint32_t)> surface) const -> Importer {
-        return {.catalog = catalog, .fields = borrowed(graph.get().graph.fields, graph.get().graph.field_count), .surface = std::move(surface), .added = added};
+        return {.surface = std::move(surface), .catalog = catalog, .fields = borrowed(graph.get().graph.fields, graph.get().graph.field_count), .added = added};
     }
 
     // --- [STAGES]

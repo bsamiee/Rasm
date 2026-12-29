@@ -26,7 +26,7 @@ namespace graphics::emulation {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constinit Kernel_list emulation_kernels{.layout = kernel_layout, .first = nullptr};
+constinit const Kernel_list emulation_kernels{};
 
 namespace {
 
@@ -66,13 +66,13 @@ auto along(Step step) -> std::array<std::uint32_t, 3U> {
 }
 
 struct Grouping {
-    const Kernel& kernel;
+    std::reference_wrapper<const Kernel> kernel;
     Bindings bindings;
     std::array<std::uint32_t, 3U> groups{};
 
     Grouping(const Kernel& held [[clang::lifetimebound]], const Bindings& stated)
         : kernel(held), bindings(stated) {
-        bindings.group = kernel.group[0] != 0U ? kernel.group : stated.group;
+        bindings.group = held.group[0] != 0U ? held.group : stated.group;
         groups = along([&](std::size_t axis) { return (bindings.grid[axis] + bindings.group[axis] - 1U) / bindings.group[axis]; });
     }
 
@@ -99,7 +99,7 @@ auto dispatch_groups(const Kernel& kernel, const Bindings& bindings, std::uint32
             const auto& held = *static_cast<const Grouping*>(shared);
             const auto from = held.first(group);
             const auto within = placed(held.extent(group), index);
-            held.kernel.run(held.bindings, {.first = along([&](std::size_t axis) { return from[axis] + within[axis]; })});
+            held.kernel.get().run(held.bindings, {.first = along([&](std::size_t axis) { return from[axis] + within[axis]; })});
         },
         &grouping);
 }
@@ -125,21 +125,21 @@ auto kernel_list(const std::filesystem::path& library, const std::string& name) 
 }
 
 Registration::Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, const Threads& threads))
-    : kernel{.name = name, .grouped = grouped, .group = group, .run = run, .dispatch = dispatch_own, .next = std::exchange(emulation_kernels.first, &kernel)} {}
+    : kernel{.name = name, .grouped = grouped, .group = group, .run = run, .dispatch = dispatch_own, .next = std::exchange(emulation_kernels.first_, &kernel)} {}
 
 auto kernels_in(const std::filesystem::path& library) -> std::expected<std::reference_wrapper<const Kernel>, std::string> {
     const auto list = kernel_list(library, "emulation_kernels");
-    return !list                           ? std::unexpected{library.string() + " cannot be opened as a native library with kernels"}
-           : list->layout != kernel_layout ? std::unexpected{library.string() + " was built from other headers than this library"}
-           : list->first == nullptr        ? std::unexpected{library.string() + " holds no kernels"}
-                                           : std::expected<std::reference_wrapper<const Kernel>, std::string>{*list->first};
+    return !list                 ? std::unexpected{library.string() + " cannot be opened as a native library with kernels"}
+           : !list->compatible() ? std::unexpected{library.string() + " was built from other headers than this library"}
+           : !list->first()      ? std::unexpected{library.string() + " holds no kernels"}
+                                 : std::expected<std::reference_wrapper<const Kernel>, std::string>{*list->first()};
 }
 
 auto kernel_named(std::string_view name, std::optional<const Kernel&> first) -> std::optional<const Kernel&> {
     return data::outcomes::iterate(first, [name](const auto& item) { return item.has_value() && item->name != name ? std::make_optional(data::outcomes::borrowed(item->next)) : std::nullopt; });
 }
 
-auto kernel_named(std::string_view name) -> std::optional<const Kernel&> { return kernel_named(name, data::outcomes::borrowed(emulation_kernels.first)); }
+auto kernel_named(std::string_view name) -> std::optional<const Kernel&> { return kernel_named(name, emulation_kernels.first()); }
 
 auto run(const Kernel& kernel, const Bindings& bindings) -> bool {
     const auto whole = [&] {

@@ -35,7 +35,8 @@ auto with_plan(const auto& job, const scheduling_request& request, auto make, au
     scheduling_refusal refusal{};
     std::vector<std::byte> storage(make(&job, &request, nullptr, 0U, &refusal));
     const auto written = storage.empty() ? 0UZ : make(&job, &request, storage.data(), storage.size(), &refusal);
-    return written > 0U && written <= storage.size() ? use(*static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()))) : std::unexpected{refused(refusal)};
+    return written > 0U && written <= storage.size() ? use(*static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))))
+                                                     : std::unexpected{refused(refusal)};
 }
 
 auto shape_of(const scheduling_resource& resource) -> emulation::Raster_shape;

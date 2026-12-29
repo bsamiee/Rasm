@@ -6,9 +6,8 @@
 #include <functional>
 #include <ranges>
 #include <string>
-#include <string_view>
 
-#include "graphics/materials/interface.h"
+#include "graphics/materials/design.h"
 #include "graphics/materials/limits/answers.hxx"
 
 namespace {

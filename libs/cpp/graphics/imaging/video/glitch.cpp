@@ -6,6 +6,7 @@
 #include <expected>
 #include <limits>
 
+#include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -74,7 +75,7 @@ extern "C" auto imaging_glitch_plan(const imaging_glitch* glitch, const scheduli
 }
 
 extern "C" auto imaging_glitch_fits(const imaging_glitch_settings* glitch, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
-    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return fitted(*glitch, width, height); }), refusal);
+    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return fitted(*glitch, width, height); }), data::outcomes::borrowed(refusal));
 }
 
 }

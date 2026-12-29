@@ -8,6 +8,7 @@
 #include <expected>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -171,7 +172,7 @@ auto planned(const reconstruction_frame_history& history, const scheduling_reque
 
         // --- [PICTURE]
 
-        const bool averages = history.antialiasing > 0.0F;
+        const auto averages = history.antialiasing > 0.0F ? std::optional{weighed(accumulation, history.antialiasing, history.frames)} : std::nullopt;
         const bool composes = parts || albedos.diffuse != Resource::none || albedos.specular != Resource::none || (rounds == 0U && !averages);
         const auto finished = as_role(reconstruction_history_role_picture, image(scheduling_format_any));
         const auto shown = averages ? between : finished;
@@ -190,8 +191,7 @@ auto planned(const reconstruction_frame_history& history, const scheduling_reque
             composes ? between : shown);
         const auto images = parts ? mirrored() : Resource::none;
         const auto drawn = composes ? composed(shown, lit, divided, images, parts ? albedos.specular : Resource::none) : lit;
-        const auto averaged = [&] {
-            auto settings = weighed(accumulation, history.antialiasing, history.frames);
+        std::ranges::for_each(averages, [&](reconstruction_accumulation settings) {
             settings.certainty = std::numeric_limits<float>::infinity();
             settings.clip = std::min(settings.clip, reconstruction_frame_history_live.accumulation.clip);
             const auto mean = gathered(settings,
@@ -199,16 +199,15 @@ auto planned(const reconstruction_frame_history& history, const scheduling_reque
                 kept(reconstruction_history_role_antialiased, reconstruction_history_role_antialiased),
                 kept(reconstruction_history_role_antialiased_state, reconstruction_history_role_antialiased_state),
                 Resource::none);
-            return composed(finished, mean.light, {}, Resource::none, Resource::none);
-        };
-        static_cast<void>(averages ? averaged() : drawn);
+            plan.output({.function = "history_compose"}, finished, {.resources = {mean.light, Resource::none, Resource::none, Resource::none, Resource::none}});
+        });
         return plan;
     });
 }
 
 auto refined(reconstruction_refinement refinement, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    auto& part = refinement.part;
-    part = part.width != 0U && part.height != 0U ? part : reconstruction_region{.x = 0U, .y = 0U, .width = request.width, .height = request.height};
+    const auto part = refinement.part.width != 0U && refinement.part.height != 0U ? refinement.part : reconstruction_region{.width = request.width, .height = request.height};
+    refinement.part = part;
     const auto inside = [](Control_name control, std::uint32_t first, std::uint32_t length, std::uint32_t whole) static { return within(control, std::uint64_t{first} + length, 1.0, whole); };
     return every(within_limits(refinement), inside("part.width", part.x, part.width, request.width), inside("part.height", part.y, part.height, request.height)).transform([&] {
         Plan plan{request, reconstruction_refinement_role_picture};

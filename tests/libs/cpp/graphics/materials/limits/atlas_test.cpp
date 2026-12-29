@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <utility>
 
 #include "data/parameters/vectors.h"
 #include "geometry/meshes/atlas.h"

@@ -93,7 +93,8 @@ auto planned(const viewport_water_lines& water, const scheduling_request& reques
 
 auto planned(const viewport_hachures& strokes, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto room = std::uint64_t{strokes.steps} + 1U;
-    return every(within_limits(strokes), within("count", strokes.count, 1.0, static_cast<double>(std::numeric_limits<std::uint32_t>::max() / room))).transform([&] {
+    const auto capacity = std::numeric_limits<std::uint32_t>::max() / room;
+    return every(within_limits(strokes), within("count", strokes.count, 1.0, static_cast<double>(capacity))).transform([&] {
         Plan plan{request, viewport_hachure_role_paths};
         const auto heights = plan.required(viewport_hachure_role_heights, plan.picture(scheduling_format_any));
         const auto starts = plan.required(viewport_hachure_role_starts, scheduling::buffer(strokes.count * sizeof(viewport_hachure)));
@@ -140,7 +141,7 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
             const auto first = round * most;
             const auto count = std::min(whole - first, most);
             auto pass = view.exposure;
-            pass.camera = mapped ? overhead(view.terrain.plane) : pass.camera;
+            pass.camera = mapped ? overhead(view.terrain.plane) : view.exposure.camera;
             pass.suns = suns.empty() ? 0U : count;
             pass.rays = count;
             pass.sequence += first;

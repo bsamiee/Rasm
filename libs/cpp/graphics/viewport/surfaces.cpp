@@ -33,7 +33,6 @@
 #include "graphics/shading/visibility.h"
 #include "marks.h"
 #include "measures.h"
-#include "model.h"
 #include "plans.h"
 #include "textures.h"
 #include "tones.h"
@@ -186,7 +185,7 @@ auto planned(const viewport_relief& relief, const scheduling_request& request) -
 
 // --- [MARKS]
 
-auto place_of(std::span<const double, 3> place) -> Vector3 { return {place[0], place[1], place[2]}; }
+auto place_of(std::span<const double, 3> place) -> Vector3 { return {.x = place[0], .y = place[1], .z = place[2]}; }
 
 auto numbered(double count) -> std::int32_t {
     constexpr auto turn = 0x1p32;

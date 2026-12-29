@@ -21,10 +21,10 @@ CONSTANT uint32_t structure_constant_source = 0U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum Structure_source : uint32_t {
-    structure_source_picture MEANING("Directions along which a picture or a normal map changes least"),
-    structure_source_positions MEANING("Directions along which a surface bends least, from its positions with coverage in alpha"),
-    structure_source_vectors MEANING("Directions of the vectors in red and green, as long as they are strong: drawn strokes, a velocity, a slope")
+enum class Structure_source : uint8_t {
+    picture MEANING("Directions along which a picture or a normal map changes least"),
+    positions MEANING("Directions along which a surface bends least, from its positions with coverage in alpha"),
+    vectors MEANING("Directions of the vectors in red and green, as long as they are strong: drawn strokes, a velocity, a slope")
 };
 
 struct Structure_level {
@@ -45,7 +45,7 @@ namespace graphics::imaging {
 
 struct Form_guide {
     scheduling::Resource picture;
-    Structure_source source{structure_source_picture};
+    Structure_source source{Structure_source::picture};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -83,8 +83,8 @@ inline auto guided(scheduling::Plan& plan, std::uint32_t guides, scheduling::Res
     -> scheduling::Resource {
     const auto supplied = [&](imaging_guide guide) { return plan.supplied(guides + guide, scheduling::plane(scheduling_format_any, content.extent[0], content.extent[1])); };
     return form(plan,
-        {{.picture = supplied(imaging_guide_strokes), .source = structure_source_vectors},
-            {.picture = supplied(imaging_guide_positions), .source = structure_source_positions},
+        {{.picture = supplied(imaging_guide_strokes), .source = Structure_source::vectors},
+            {.picture = supplied(imaging_guide_positions), .source = Structure_source::positions},
             {.picture = supplied(imaging_guide_normals)},
             {.picture = picture}},
         content,
