@@ -613,17 +613,12 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
                 });
             };
             const std::shared_ptr<bool> ended{std::make_unique<bool>(!buffered).release(), landed};
-            const auto handled = [&] {
-                [static_cast<id<MTLCommandBuffer>>(commands.current) addCompletedHandler:^(id<MTLCommandBuffer> done) {
-                    *ended = done.status == MTLCommandBufferStatusCompleted;
-                }];
-            };
-            const auto handed = [&] {
-                [objects addObject:static_cast<id<NSObject>>([^{
-                    static_cast<void>(ended);
-                } copy])];
-            };
-            buffered ? handled() : handed();
+            buffered ? [static_cast<id<MTLCommandBuffer>>(commands.current) addCompletedHandler:^(id<MTLCommandBuffer> done) {
+                *ended = done.status == MTLCommandBufferStatusCompleted;
+            }]
+                     : [objects addObject:static_cast<id<NSObject>>([^{
+                           static_cast<void>(ended);
+                       } copy])];
             const auto outcome = slot->begin(std::move(into)).and_then([&] {
                 return each(pieces, [&](const Piece& piece) {
                     const Work& work = works[piece.index];
