@@ -199,7 +199,8 @@ extension URL {
 
             let textures = [tools.appending(path: ".config/metal-textures/module.modulemap"), tools.appending(path: ".config/metal-textures/textures.h")]
             let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
-            let configuration = [directory, tools].map { root in root.appending(path: ".config/metal.cfg") }.first(where: \.exists).map { [$0.canonical] } ?? []
+            let sharedConfiguration = [directory, tools].map { root in root.appending(path: ".config/metal.cfg") }.first(where: \.exists)
+            let configuration = [sharedConfiguration, target.metalDirectory.appending(component: "compile.cfg")].compactMap(\.self).filter(\.exists).map(\.canonical)
             let buildInputs = ([directory.appending(path: ".config/xcode/xcode.xcconfig")] + roots.map(\.cmakeManifest)).filter(\.exists)
             let includeOptions = includes.map { "-I\($0.filePath)" }
             let definitions = clangModules.flatMap(\.preprocessorDefinitions).map { "-D\($0)" }

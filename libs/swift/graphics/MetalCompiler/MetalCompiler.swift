@@ -52,44 +52,13 @@ private struct Library: Codable, Equatable, Sendable {
         func file(in directory: URL) -> URL { directory.appending(component: id.uuidString).appendingPathExtension("air") }
     }
 
-    let driver: Data
-    let invocation: Data
-    let inputs: [String: Data]
+    var inputs: [String: Data]
     let headers: Set<String>
-    let objects: [String: Object]
-    let linkInputs: [UUID]
-    let linkOptions: [String]
-    let output: Data
-}
+    var objects: [String: Object]
+    var linkInputs: [UUID] = []
+    var output: Data?
 
-private struct SharedObject: Codable, Sendable {
-    let files: [String: Data]
-    let air: Data
-
-    static func restore(from folder: URL, source: String, inputs: [String: Data], to file: URL) -> Set<String>? {
-        let hit = folder.versions.lazy.compactMap { url -> (URL, Self)? in
-            let record = try? PropertyListDecoder().decode(Self.self, from: Data(contentsOf: url, options: .mappedIfSafe))
-            return record.map { (url, $0) }
-        }.first { _, stored in stored.files[source] != nil && stored.files.allSatisfy { inputs[$0.key] == $0.value } }
-        return hit.flatMap { url, record in
-            try? {
-                try record.air.write(to: file)
-                _ = try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path(percentEncoded: false))
-                return Set(record.files.keys).subtracting([source])
-            }()
-        }
-    }
-
-    func save(in folder: URL) throws(CompilerError) {
-        let manager = FileManager.default
-        let key = fingerprint(files.sorted { lhs, rhs in lhs.key < rhs.key }.flatMap { path, digest in [Data(path.utf8), digest] })
-        let url = folder.appending(component: key.hexEncodedString()).appendingPathExtension("plist")
-        try CompilerError.catching {
-            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            try PropertyListEncoder().encode(self).write(to: url, options: .atomic)
-        }
-        folder.versions.dropFirst().forEach { try? manager.removeItem(at: $0) }
-    }
+    func save(to file: URL) throws(CompilerError) { try CompilerError.catching { try PropertyListEncoder().encode(self).write(to: file, options: .atomic) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -100,12 +69,6 @@ extension URL {
     fileprivate var resolvedURL: URL { resolvingSymlinksInPath().standardizedFileURL }
     fileprivate var directoryPrefix: String { filePath.string.hasSuffix("/") ? filePath.string : filePath.string + "/" }
     fileprivate var exists: Bool { FileManager.default.fileExists(atPath: filePath.string) }
-    fileprivate var modified: Date? { (try? resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
-
-    fileprivate var versions: [URL] {
-        let files = try? FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)
-        return (files ?? []).filter { $0.pathExtension == "plist" }.sorted { lhs, rhs in (lhs.modified ?? .distantPast) > (rhs.modified ?? .distantPast) }
-    }
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -120,7 +83,6 @@ extension URL {
     let headers: [String]
     let module: [String]
 
-    private var cache: URL { output.deletingLastPathComponent().appending(component: "Objects", directoryHint: .isDirectory) }
     private var rootPath: String { directory.filePath.string }
 
     static func main() async {
@@ -142,13 +104,6 @@ extension URL {
 
     private func build() async throws(CompilerError) {
         let manager = FileManager.default
-        try CompilerError.catching { try manager.createDirectory(at: cache, withIntermediateDirectories: true) }
-        let lock = try await lock(cache.appending(component: "Library.lock"))
-        defer { _ = try? lock.close() }
-
-        let manifest = cache.appending(component: "Library.plist")
-        let previous = try? PropertyListDecoder().decode(Library.self, from: Data(contentsOf: manifest))
-        let driver = try digest(Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0]))
         let environment = ProcessInfo.processInfo.environment
         let developerDirectory = environment["DEVELOPER_DIR"].flatMap { directory in URL(filePath: directory).pathExtension == "xctoolchain" ? nil : directory }
         let toolEnvironment = Environment.inherit.updating(["SDKROOT": nil, "TOOLCHAINS": nil, "DEVELOPER_DIR": developerDirectory])
@@ -158,7 +113,7 @@ extension URL {
         let sdk = toolchain[1]
         let metal = Tool(executable: .path(FilePath(toolchain[0])), environment: toolEnvironment.updating(["SDKROOT": sdk]), directory: xcrun.directory)
         let search = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "MACOSX_DEPLOYMENT_TARGET"].compactMap { key in environment[key].map { "\(key)=\($0)" } }
-        let debugInformation = environment["MTL_ENABLE_DEBUG_INFO"]
+        let debugInformation = environment["MTL_ENABLE_DEBUG_INFO"] ?? (environment["CONFIGURATION"] == "Debug" ? "INCLUDE_SOURCE" : nil)
         let recordSources = debugInformation == "INCLUDE_SOURCE" ? ["-frecord-sources"] : []
         let debug = debugInformation == "YES" || !recordSources.isEmpty ? ["-gline-tables-only"] + recordSources : []
         let prefixMap = debug.isEmpty ? [] : ["-fdebug-prefix-map=\(directory.directoryPrefix)=/^checkout/"]
@@ -173,35 +128,42 @@ extension URL {
         let link = common + recordSources
         let settings = (configuration + module).map(portablePath)
         let shaderKeys = sources.map(portablePath)
-        let stamp = portablePath(layout)
+        let identity = toolchain + search
+        let library = environment["TARGET_NAME"].map { [$0] } ?? shaderKeys
+        let key = fingerprint([identity, compile, link, settings, library].map { Data($0.joined(separator: "\0").utf8) }).hexEncodedString()
+        var path = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let count = unsafe confstr(_CS_DARWIN_USER_CACHE_DIR, &path, Int(PATH_MAX))
+        let userCache = count > 0 && count <= path.count ? String(validatingCString: path) : nil
+        let roots = [environment["METAL_AIR_CACHE_DIR"], userCache, environment["CCHROOT"], environment["XDG_CACHE_HOME"]]
+        let baseDirectory = roots.compactMap(\.self).first { !$0.isEmpty }.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? URL.cachesDirectory
+        let store = baseDirectory.appending(component: "metal-air", directoryHint: .isDirectory).resolvedURL
+        let cache = store.appending(path: "libraries/\(key)", directoryHint: .isDirectory)
+        try CompilerError.catching { try manager.createDirectory(at: cache, withIntermediateDirectories: true) }
+        let lock = try await lock(cache.appending(component: "Library.lock"))
+        defer { _ = try? lock.close() }
+
+        let manifest = cache.appending(component: "Library.plist")
+        let previous = try? PropertyListDecoder().decode(Library.self, from: Data(contentsOf: manifest))
+        let generated = URL(filePath: layout)
+        let layoutFile = cache.appending(component: generated.lastPathComponent)
+        switch try existingDigest(layoutFile) == digest(generated) {
+        case true: ()
+        case false: try CompilerError.catching { try Data(contentsOf: generated).write(to: layoutFile, options: .atomic) }
+        }
+        let stamp = layoutFile.filePath.string
         let sourceKeys = shaderKeys + [stamp]
         let declared = Set(settings + sourceKeys)
         let headerKeys = Set(headers.lazy.map(portablePath))
         let inventory = headerKeys.union(shaderKeys)
         let tracked = Set(sourceKeys.lazy.flatMap { previous?.objects[$0]?.headers ?? [] })
-        let inputs = try fingerprints(declared.union(tracked.filter { manager.fileExists(atPath: resolvedPath($0)) }))
-        let settingsDigest = fingerprint(settings.compactMap { inputs[$0] })
-        let identity = toolchain + search + (developerDirectory.map { ["DEVELOPER_DIR=\($0)"] } ?? [])
-        let invocation = fingerprint([settingsDigest] + (identity + ["--"] + compile + ["--"] + settings).map { Data($0.utf8) })
-        let prior = previous?.inputs ?? [:]
-        let changed = Set(inputs.keys).union(prior.keys).filter { inputs[$0] != prior[$0] }
-        let reusable = driver == previous?.driver && invocation == previous?.invocation ? previous?.objects ?? [:] : [:]
+        let present = try tracked.subtracting(declared).compactMap { path throws(CompilerError) in try existingDigest(URL(filePath: resolvedPath(path))).map { (path, $0) } }
+        let inputs = try fingerprints(declared).merging(present) { first, _ in first }
+        let recorded = previous?.inputs ?? [:]
+        let changed = Set(inputs.keys).union(recorded.keys).filter { inputs[$0] != recorded[$0] }
+        let reusable = changed.isDisjoint(with: settings) ? previous?.objects ?? [:] : [:]
         let candidates = sourceKeys.filter { source in
             reusable[source].map { object in !changed.contains(source) && changed.isDisjoint(with: object.headers) && object.file(in: cache).exists } ?? false
         }
-        let existing = try existingDigest(output)
-        switch previous {
-        case let state?
-        where candidates.count == sourceKeys.count && state.headers == inventory && state.linkOptions == link && state.output == existing
-            && state.linkInputs == sourceKeys.compactMap({ reusable[$0]?.id }):
-            return
-        default: ()
-        }
-
-        let baseDirectory = [environment["METAL_AIR_CACHE_DIR"], environment["CCHROOT"]].compactMap(\.self).first { !$0.isEmpty }
-        let xdgCache = environment["XDG_CACHE_HOME"].flatMap { $0.isEmpty ? nil : URL(filePath: $0, directoryHint: .isDirectory) }
-        let fallbackDirectory = xdgCache ?? manager.urls(for: .cachesDirectory, in: .userDomainMask).first ?? manager.temporaryDirectory
-        let store = (baseDirectory.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? fallbackDirectory).appending(component: "metal-air", directoryHint: .isDirectory).resolvedURL
         let excluded =
             [sdk, toolchain[4]].map { URL(filePath: $0, directoryHint: .isDirectory).resolvedURL.directoryPrefix } + [store.appending(component: "pcm", directoryHint: .isDirectory).directoryPrefix]
         let dependencyOptions = ["-MP", "-MT", "shader"]
@@ -218,25 +180,9 @@ extension URL {
         }
 
         let unchanged = Set(candidates).subtracting(stale)
-        let pending = cache.appending(component: UUID().uuidString, directoryHint: .isDirectory)
-        try CompilerError.catching { try manager.createDirectory(at: pending, withIntermediateDirectories: false) }
-        defer { _ = try? manager.removeItem(at: pending) }
-        let pendingSources = sourceKeys.filter { !unchanged.contains($0) }
-        let snapshot = try pendingSources.isEmpty ? inputs : inputs.merging(fingerprints(headerKeys.subtracting(inputs.keys))) { first, _ in first }
-        let signature = fingerprint([invocation, Data(inventory.sorted().joined(separator: "\0").utf8)])
-        let shared = store.appending(component: "air", directoryHint: .isDirectory)
-        let locations = Dictionary(
-            uniqueKeysWithValues: pendingSources.lazy.filter { $0 != stamp && FilePath($0).isRelative }.map { source in
-                let key = fingerprint([signature, Data(source.utf8)]).hexEncodedString()
-                return (source, shared.appending(path: "\(key.prefix(2))/\(key)", directoryHint: .isDirectory))
-            })
-        let restored = await pendingSources.concurrentMap { source -> Library.Object? in
-            let id = UUID()
-            let file = pending.appending(component: id.uuidString).appendingPathExtension("air")
-            return locations[source].flatMap { SharedObject.restore(from: $0, source: source, inputs: snapshot, to: file) }.map { Library.Object(id: id, headers: $0) }
-        }
-        let hits = Dictionary(uniqueKeysWithValues: zip(pendingSources, restored).compactMap { source, object in object.map { (source, $0) } })
-        let missing = pendingSources.filter { hits[$0] == nil }
+        let missing = sourceKeys.filter { !unchanged.contains($0) }
+        let snapshot = try missing.isEmpty ? inputs : inputs.merging(fingerprints(headerKeys.subtracting(inputs.keys))) { first, _ in first }
+        var state = Library(inputs: snapshot, headers: inventory, objects: reusable.filter { unchanged.contains($0.key) })
         let moduleFlags: [String] =
             switch scannedModule {
             case _ where missing.allSatisfy({ $0 == stamp }): []
@@ -244,50 +190,46 @@ extension URL {
             case nil: try await textureModule(in: store, metal: metal, identity: identity, options: base, inputs: snapshot)
             }
         let arguments = compile + prefixMap
-        var rebuilt: [String: Library.Object] = [:]
         try await missing.async.forEach { source async throws(CompilerError) in
             let id = UUID()
-            let file = pending.appending(component: id.uuidString).appendingPathExtension("air")
+            let file = cache.appending(component: id.uuidString).appendingPathExtension("air")
             let flags = source == stamp ? arguments : arguments + moduleFlags
             let report = try await metal.run(flags + ["-c", source, "-o", file.filePath.string, "-MD", "-MF", "-"] + dependencyOptions)
             let headers = dependencies(report[...], excluding: excluded)
-            rebuilt[source] = Library.Object(id: id, headers: headers)
-            let paths = headers.union([source])
-            switch locations[source] {
-            case let folder? where paths.allSatisfy({ FilePath($0).isRelative && snapshot[$0] != nil }):
-                let files = try fingerprints(paths.union(settings), matching: snapshot).filter { paths.contains($0.key) }
-                let air = try CompilerError.catching { try Data(contentsOf: file, options: .mappedIfSafe) }
-                try SharedObject(files: files, air: air).save(in: folder)
-            default: ()
-            }
+            let files = try fingerprints(headers.union([source]).union(settings), matching: snapshot)
+            state.objects[source] = Library.Object(id: id, headers: headers)
+            state.inputs.merge(files) { first, _ in first }
+            try state.save(to: manifest)
         }
-        let cached = reusable.filter { unchanged.contains($0.key) }
-        let members = cached.merging(hits) { _, new in new }.merging(rebuilt) { _, new in new }
-        let compiled = sourceKeys.compactMap { members[$0] }
+
+        let compiled = sourceKeys.compactMap { state.objects[$0] }
         let dependenciesToHash = Set(compiled.lazy.flatMap(\.headers)).union(declared)
-        let captured = previous?.objects == members ? inputs.filter { dependenciesToHash.contains($0.key) } : try fingerprints(dependenciesToHash, matching: snapshot)
-
-        let linkInputs = compiled.map(\.id)
-        let outputDigest: Data
+        state.inputs = try missing.isEmpty ? inputs.filter { dependenciesToHash.contains($0.key) } : fingerprints(dependenciesToHash, matching: state.inputs)
+        state.linkInputs = compiled.map(\.id)
+        let artifact = cache.appending(component: output.lastPathComponent)
+        let existing = try existingDigest(artifact)
         switch previous {
-        case let state? where state.linkInputs == linkInputs && state.linkOptions == link && state.output == existing: outputDigest = state.output
+        case let prior? where prior.linkInputs == state.linkInputs && existing != nil && prior.output == existing: state.output = prior.output
         default:
-            let binaries = zip(sourceKeys, compiled).map { source, object in object.file(in: unchanged.contains(source) ? cache : pending) }
-            let target = pending.appending(component: output.lastPathComponent)
-            _ = try await metal.run(link + binaries.map(\.filePath.string) + ["-o", target.filePath.string])
-            outputDigest = try CompilerError.catching {
-                let library = try Data(contentsOf: target, options: .mappedIfSafe)
-                try binaries.filter { $0.deletingLastPathComponent() == pending }.forEach { try manager.moveItem(at: $0, to: cache.appending(component: $0.lastPathComponent)) }
-                try library.write(to: output, options: .atomic)
-                return Data(SHA256.hash(data: library))
+            let target = cache.appending(component: UUID().uuidString).appendingPathExtension(output.pathExtension)
+            defer { _ = try? manager.removeItem(at: target) }
+            _ = try await metal.run(link + compiled.map { $0.file(in: cache).filePath.string } + ["-o", target.filePath.string])
+            state.output = try digest(target)
+            try CompilerError.catching { try target.filePath.rename(to: artifact.filePath) }
+        }
+        switch state == previous {
+        case true: ()
+        case false:
+            try state.save(to: manifest)
+            let used = Set(compiled.lazy.map { $0.file(in: cache).lastPathComponent })
+            try CompilerError.catching {
+                try manager.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil).filter { $0.pathExtension == "air" && !used.contains($0.lastPathComponent) }.forEach(
+                    manager.removeItem(at:))
             }
         }
-
-        let state = Library(driver: driver, invocation: invocation, inputs: captured, headers: inventory, objects: members, linkInputs: linkInputs, linkOptions: link, output: outputDigest)
-        try CompilerError.catching {
-            try PropertyListEncoder().encode(state).write(to: manifest, options: .atomic)
-            let used = Set(compiled.lazy.map { $0.file(in: cache).lastPathComponent })
-            try manager.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil).filter { $0.pathExtension == "air" && !used.contains($0.lastPathComponent) }.forEach(manager.removeItem(at:))
+        switch try existingDigest(output) == state.output {
+        case true: ()
+        case false: try CompilerError.catching { try Data(contentsOf: artifact, options: .mappedIfSafe).write(to: output, options: .atomic) }
         }
     }
 

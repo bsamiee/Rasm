@@ -126,7 +126,7 @@ Each setting has one owning file:
 |  [05]   | Compilation cache, prefix mapping, architecture, Release size | `xcode.xcconfig`                                                 |
 |  [06]   | Deployment target of Xcode targets                            | `xcode.xcconfig`                                                 |
 |  [07]   | Deployment target of SwiftPM packages                         | `.macOS(.v<N>)` of each manifest                                 |
-|  [08]   | Metal overrides for math, optimization and debug info         | `xcode.xcconfig` `MTL_*` rows, `[target=<Target>]` scoped        |
+|  [08]   | Xcode overrides for Metal math, optimization and debug info   | `xcode.xcconfig` `MTL_*` rows, `[target=<Target>]` scoped        |
 |  [09]   | Metal compiler and analyzer flags                             | `.config/metal.cfg`                                              |
 |  [10]   | Debug optimization, bundle id, signing, Sparkle               | `app.xcconfig`                                                   |
 |  [11]   | Plist keys and entitlements path of one app                   | Target `build-settings` of its `project.xcproj`                  |
@@ -209,11 +209,11 @@ Metal compilation:
 - State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
 - SwiftPM tracks the whole build command. Metal reads the public and interface header search paths of CMake dependencies. Private host headers must not change every shader's compiler arguments
 - Compiler dependency files narrow recompilation to affected AIR objects
-- Xcode and SwiftPM schedule libraries in parallel. Each library compiles its missing AIR objects in order so the build scheduler accounts for each active Metal compiler. Cache reads can overlap. Each new object enters the shared cache as soon as its source, headers and compiler settings match their starting digests. A cancelled build can reuse completed objects
-- `MetalCompiler` shares `textures.pcm` and AIR files across checkouts in the `metal-air` cache. Its key includes the SDK path and build version. Project headers contribute their content digests
-- It tries `METAL_AIR_CACHE_DIR`, `CCHROOT`, `XDG_CACHE_HOME`, the user cache and the temporary directory in order
-- `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking
-- `MTL_OPTIMIZATION_LEVEL[target=*_Effects] = s` selects `-Os` for the Effects shaders
+- Xcode and SwiftPM can build different libraries in parallel. Jobs for the same library and compiler settings share its lock, AIR objects, layout stamp and linked metallib. Each completed object is recorded before linking so another build can resume interrupted work
+- `MetalCompiler` uses `METAL_AIR_CACHE_DIR` or the Darwin user cache for `metal-air`. The two build systems assign different Xcode versions to `CCHROOT`. It is a fallback alongside `XDG_CACHE_HOME` and the user caches directory
+- The cache distinguishes toolchains, SDK paths and builds, compiler and linker options, and targets. It checks source, configuration and header content. A new header can change include resolution, so the compiler rescans dependencies
+- Debug records line tables and sources in both builds. Release omits them by default. Xcode can override the defaults through `MTL_*` settings
+- Target-specific flags go in `Metal/compile.cfg`, read after `metal.cfg` by both builds. Effects uses `-Os` there
 - `metal.cfg` selects the Metal language revision and arithmetic defaults. The deployment target selects the minimum OS
 
 ### [04.1]-[SHADER_INPUTS]
@@ -445,7 +445,7 @@ Cases that cost sessions time:
 - `argument unused during compilation: '-fmodules-cache-path'` on Objective-C++ -> keep `CLANG_DISABLE_CXX_MODULES = NO`
 - Metal flags in a response file or an input list -> set an `MTL_*` row or a `metal.cfg` line
 - Metal settings on `Effects` ignored -> match its SwiftPM resource target with `[target=*_Effects]`
-- Shaders built by `swift build` -> compile under `metal.cfg` alone, so check `MTL_*` effects through Xcode targets
+- Settings needed by both SwiftPM and Xcode -> use the package or target Metal configuration. SwiftPM does not load the Xcode overrides
 - `MTL_ENABLE_DEBUG_INFO` outside `[config=Debug]` -> keep line tables Debug-scoped, as Release metallibs stay small and validate
 - `ALWAYS_SEARCH_USER_PATHS`, `MTL_MATH_MODE`, or `MTL_MATH_FP32_FUNCTIONS` row deleted as a default -> keep each, as xcspec defaults differ
 - `SILProfiler` assertion while emitting a module -> keep `codeCoverage` off in each plan
