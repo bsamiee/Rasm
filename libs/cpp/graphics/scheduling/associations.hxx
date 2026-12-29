@@ -1,6 +1,5 @@
 #pragma once
 
-#ifdef __OBJC__
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 
@@ -28,4 +27,3 @@ static inline id scheduling_associated(id owner, SEL key, id (^open)(void)) {
 }
 
 #pragma clang assume_nonnull end
-#endif
