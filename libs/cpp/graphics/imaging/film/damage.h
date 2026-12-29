@@ -192,8 +192,8 @@ MEANING("Where the gate holds the film of this frame") [[gnu::always_inline]] st
     const float across = gate.shift.x + gate.weave.x * imaging_film_drift(frame, imaging_film_gate_stream, gate.pace);
     const float along = gate.shift.y + gate.weave.y * imaging_film_drift(frame, imaging_film_gate_stream + 1U, gate.pace)
                         + gate.jump * imaging_film_drift(frame, imaging_film_gate_stream + 3U, every_frame) + gate.slip.distance * slipped * frame.gauge.pitch;
-    const float cosine = __builtin_cosf(frame.gauge.travel);
-    const float sine = __builtin_sinf(frame.gauge.travel);
+    const float cosine = PRECISE(cos)(frame.gauge.travel);
+    const float sine = PRECISE(sin)(frame.gauge.travel);
     const imaging_film_motion motion = {
         .shift = {cosine * across + sine * along, cosine * along - sine * across}, .reduction = gate.focal_length > 0.0F ? imaging_film_gate_lifted(gate) / gate.focal_length : 0.0F
     };
@@ -203,7 +203,7 @@ MEANING("Where the gate holds the film of this frame") [[gnu::always_inline]] st
 MEANING("Pixels across and down the picture by which a joint moves the following strip") MEMBER(imaging_film_frame, spliceShift(self:misalignment:)) static inline packed_float2
 imaging_film_splice_shift(const imaging_film_frame frame, const float misalignment) {
     const float pixels = misalignment == 0.0F ? 0.0F : misalignment / (frame.pixel * (1.0F + frame.motion.reduction));
-    const packed_float2 shift = {pixels * __builtin_cosf(frame.gauge.travel), -pixels * __builtin_sinf(frame.gauge.travel)};
+    const packed_float2 shift = {pixels * PRECISE(cos)(frame.gauge.travel), -pixels * PRECISE(sin)(frame.gauge.travel)};
     return shift;
 }
 

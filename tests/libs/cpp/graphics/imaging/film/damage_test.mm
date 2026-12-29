@@ -48,7 +48,7 @@ TEST_CASE("Marks of the strip move by one pitch a frame, up or sideways, before 
                         .pictured = 1U},
                 .marks = {.shape = imaging_film_mark_particle, .density = 60.0F, .size = 250.0F, .opacity = 2.0F}
             };
-            return image.pass("imaging_film_damage", {image.solid({1.0F, 1.0F, 1.0F, 1.0F}, side, side)}, {image.uniform(record)});
+            return image.pass("imaging_film_damage", {image.solid({1.0F, 1.0F, 1.0F, 1.0F}, side, side), nil, nil}, {image.uniform(record)});
         };
         const auto before = worn(first);
         const auto after = worn(first + 1);
