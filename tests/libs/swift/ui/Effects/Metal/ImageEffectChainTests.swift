@@ -1,3 +1,4 @@
+internal import Color
 internal import Fixtures
 internal import Imaging
 @unsafe @preconcurrency internal import Metal

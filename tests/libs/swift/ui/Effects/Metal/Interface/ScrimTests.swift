@@ -20,7 +20,8 @@ internal import Testing
         }
         let source = try GPU.current.device.texture(.rgba32, content.width, content.height) { x, y in content[x, y] }
         let shown = try await Scrim(text: .white, contrast: contrast).drawn(over: source, as: .rgba32, context: EffectContext(contrast: preference, destination: .extendedLinearSRGB))
-        #expect(shown.values.map { pixel in 1.05 / (pixel.x + 0.05) }.filter { found in found < ratio - 0.002 } == [])
+        let fallsShort = shown.values.contains { pixel in 1.05 / (pixel.x + 0.05) < ratio - 0.002 }
+        #expect(!fallsShort)
         #expect(shown[90, 12] == content[90, 12])
     }
 }

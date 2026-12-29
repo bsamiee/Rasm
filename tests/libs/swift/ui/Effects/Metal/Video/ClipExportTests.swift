@@ -46,7 +46,17 @@ private struct Written {
             switch sample.content {
             case .pixelBuffer(let image):
                 times.append(sample.presentationTimeStamp)
-                codes.append(try image.withUnsafeBuffer(Self.luma))
+                let luma = image.withUnsafeBuffer { buffer -> Raster<Int>? in
+                    CVPixelBufferLockBaseAddress(buffer, .readOnly)
+                    defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+                    let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+                    return unsafe CVPixelBufferGetBaseAddressOfPlane(buffer, 0).map { rows in
+                        Raster(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer)) { x, y in
+                            Int(unsafe rows.load(fromByteOffset: y * stride + MemoryLayout<UInt16>.stride * x, as: UInt16.self)) >> 6
+                        }
+                    }
+                }
+                codes.append(try #require(luma))
             default: ()
             }
         }
@@ -55,34 +65,31 @@ private struct Written {
         tags = [.colorPrimaries, .transferFunction, .yCbCrMatrix].compactMap { key in tag(key) as? String }
         levels = tag(.contentLightLevelInfo) as? Data
     }
-
-    private static func luma(_ image: CVPixelBuffer) throws -> Raster<Int> {
-        CVPixelBufferLockBaseAddress(image, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
-        let rows = try #require(unsafe CVPixelBufferGetBaseAddressOfPlane(image, 0))
-        let stride = CVPixelBufferGetBytesPerRowOfPlane(image, 0)
-        return Raster(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image)) { x, y in Int(unsafe rows.load(fromByteOffset: y * stride + 2 * x, as: UInt16.self)) >> 6 }
-    }
 }
 
 private func tone(in folder: URL, seconds: Double) throws -> (url: URL, samples: [Float]) {
     let url = folder.appending(path: "tone.wav")
     let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
-    let samples = (0..<Int(48_000 * seconds)).map { index in 0.5 * sin(2 * .pi * 440 * Float(index) / 48_000) * Float(index) / Float(48_000 * seconds) }
+    let count = Int(format.sampleRate * seconds)
+    let step = Float(2 * .pi * 440 / format.sampleRate)
+    let samples = (0..<count).map { index in 0.5 * sin(step * Float(index)) * Float(index) / Float(count) }
     let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)))
     buffer.frameLength = buffer.frameCapacity
-    let channel = try #require(unsafe buffer.floatChannelData?[0])
-    samples.indices.forEach { index in unsafe channel[index] = samples[index] }
+    switch unsafe buffer.mutableChannelData(0) {
+    case .float(var channel): channel.updateAll(copying: samples.span)
+    default: throw RenderingError.unmet(.requiredInput)
+    }
     try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
     return (url, samples)
 }
 
 private func heard(_ url: URL) throws -> [Float] {
     let file = try AVAudioFile(forReading: url)
-    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
-    try file.read(into: buffer)
-    let channel = try #require(unsafe buffer.floatChannelData?[0])
-    return (0..<Int(buffer.frameLength)).map { index in unsafe channel[index] }
+    let buffer = try file.read(frameCount: AVAudioFrameCount(file.length))
+    return switch buffer.channelData(0) {
+    case .float(let channel): channel.indices.map { index in channel[index] }
+    default: throw RenderingError.unmet(.requiredInput)
+    }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -169,8 +176,8 @@ private func heard(_ url: URL) throws -> [Float] {
             to: url, as: ClipEncoding(sound: .lossless), over: .range(.seconds(0.25)..<(.seconds(0.75)), framesPerSecond: 24), width: width, height: height, sounds: [ClipSound(source)]
         ) { frame async throws(RenderingError) in try await frame.draw(black) }
         let written = try heard(url)
-        expectNoDifference(written.count, 24_000)
-        let farthest = zip(written, samples[12_000...]).map { written, given in abs(written - given) }.max()
+        expectNoDifference(written.count, samples.count / 2)
+        let farthest = zip(written, samples[(samples.count / 4)...]).lazy.map { written, given in abs(written - given) }.max()
         #expect(try #require(farthest) < 1e-4)
     }
 

@@ -1,5 +1,6 @@
 import EffectsLayout
 import Fixtures
+import Imaging
 @unsafe @preconcurrency import Metal
 import Rendering
 import SwiftUI
@@ -30,9 +31,7 @@ extension RegionSheet {
     private static let window = effect_layer_region(CGRect(x: 12, y: 12, width: 40, height: 40))
 
     private static func border(_ look: effect_layer_line = .solid, side: Float = 0, thickness: CGFloat = 4, around region: effect_layer_region = Self.window) -> RegionGroup {
-        var line = look
-        line.side = side
-        return RegionGroup(region, layer: LayerBody(surface: nil, styles: [.stroke(RegionLine(line, thickness: thickness), color: .white)]))
+        RegionGroup(region, layer: LayerBody(surface: nil, styles: [.stroke(RegionLine(look, thickness: thickness, side: side), color: .white)]))
     }
 
     @Test(arguments: [(-1, -4...0), (0, -2...2), (1, 0...4)] as [(Float, ClosedRange<Float>)]) func aLineCoversItsSideOfTheOutlineAndNothingElse(side: Float, outward: ClosedRange<Float>) async throws
@@ -43,12 +42,12 @@ extension RegionSheet {
             let (depth, alpha) = (min(away - outward.lowerBound, outward.upperBound - away), image[x, 32].w)
             return depth > 1 && alpha < 0.96 || depth < -1 && alpha > 0
         }
-        #expect(wrong == [])
+        #expect(wrong.isEmpty)
     }
 
     @Test(arguments: [
         Self.border(), Self.border(side: -1, around: effect_layer_region(Self.window.frame, radius: 16)),
-        Self.border(.glow, thickness: 1, around: effect_layer_region(Self.window.frame, radius: 12, smoothness: 0))
+        Self.border(.glowPreset, thickness: 1, around: effect_layer_region(Self.window.frame, radius: 12, smoothness: 0))
     ]) func theMiddleABorderLeavesOutIsEmpty(border: RegionGroup) async throws {
         var whole = border
         whole.layer.styles.append(.fill(.clear))

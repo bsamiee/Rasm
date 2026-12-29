@@ -6,10 +6,12 @@ internal import Desktop
 internal import Effects
 internal import Fixtures
 internal import Foundation
+internal import Imaging
 internal import Interface
 internal import Metal
 internal import Rendering
 internal import SwiftUI
+internal import Tagged
 internal import TestSupport
 internal import Testing
 internal import WindowServer

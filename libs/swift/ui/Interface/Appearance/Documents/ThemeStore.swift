@@ -46,10 +46,13 @@ public actor ThemeStore {
 
         public init(reading directory: URL) throws(InterfaceError) {
             let listed = try InterfaceError.filing(directory) { try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) } }
-            let files = (listed ?? []).filter { file in !file.lastPathComponent.hasPrefix(".") && UTType(filenameExtension: file.pathExtension)?.conforms(to: .json) == true }.sorted { first, second in
-                first.lastPathComponent < second.lastPathComponent
+            let names = (listed ?? []).lazy.filter { file in !file.lastPathComponent.hasPrefix(".") && UTType(filenameExtension: file.pathExtension)?.conforms(to: .json) == true }.map(
+                \.lastPathComponent
+            ).sorted()
+            let reads = names.map { name in
+                let file = directory.appending(component: name)
+                return (file: file, data: Result { () throws(InterfaceError) in try ThemeDocument.data(at: file) })
             }
-            let reads = files.map { file in (file: file, data: Result { () throws(InterfaceError) in try ThemeDocument.data(at: file) }) }
             let documents = reads.map { file, data in
                 let entry = data.flatMap { contents in Result { () throws(InterfaceError) in Entry(document: try ThemeDocument(contents, from: file), file: file, contents: contents) } }
                 return (file: file, entry: entry)

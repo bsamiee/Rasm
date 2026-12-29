@@ -152,7 +152,7 @@ private let shaders = """
             }
         }.completion()
         let entries = try #require(try heap.resolveCounterRange(0..<2))
-        let times = entries.withUnsafeBytes { bytes in unsafe bytes.bindMemory(to: MTL4TimestampHeapEntry.self).map(\.timestamp) }
+        let times = unsafe entries.withUnsafeBytes { bytes in unsafe bytes.bindMemory(to: MTL4TimestampHeapEntry.self).map(\.timestamp) }
         #expect(times[0] > 0)
         #expect(times[1] > times[0])
         #expect(try output.raster(.rgba16)[side - 1, side - 1] == SIMD4(1, 0, 0, 1))

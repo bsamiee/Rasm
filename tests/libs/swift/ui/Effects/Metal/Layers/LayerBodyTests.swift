@@ -40,7 +40,7 @@ import simd
             return hypot(into[0], into[1]) > radius + 4
         }
         #expect(beyond.count > 4)
-        #expect(beyond.filter { index in output[index] != input[index] } == [])
+        #expect(beyond.allSatisfy { index in output[index] == input[index] })
         #expect(output.allSatisfy { pixel in Int(pixel.max()) <= Int(pixel.w) + 1 })
         #expect(zip(input, output).contains { before, after in abs(Int(before.w) - Int(after.w)) > 2 })
     }

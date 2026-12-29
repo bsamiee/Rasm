@@ -103,7 +103,7 @@ extension Workload {
         Self(Backdrop<effect_background_ridges>.layeredRidges, "mountains").shows(light: 0.02...4, detail: 1e-5...4)
         Self(Ornament(), "fine-stars").with { stars in stars.costs = [.timed, .instructions] }.shows(light: 0.02...4, detail: 1e-3...4)
         Self(Ornament.truchet, "truchet").shows(light: 0.02...4, detail: 1e-3...4)
-        Self(Ornament.hexPulse.with { ornament in ornament.pulses = [0, 0.2].map { time in Ornament.Pulse(origin: SIMD2(0.3 + time, 0.7 - time), time: time) } }, "2-waves").shows(
+        Self(Ornament.hexPulse.with { ornament in ornament.pulses = [Float(0), 0.2].map { time in Ornament.Pulse(origin: SIMD2(0.3 + time, 0.7 - time), time: Double(time)) } }, "2-waves").shows(
             light: 1e-3...4, detail: 1e-3...4)
         Self(Ornament(pattern: unsafe .init(.grid), size: .share(0.125), ground: .clear, active: .white, upper: .white, lower: .white, behind: 1), "grid").shows(
             light: 0.7...2, detail: 0.7...1.1, changed: 0.0002...1)

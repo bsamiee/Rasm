@@ -64,7 +64,7 @@ struct CaptureTests {
 
     // --- [WINDOW_IMAGES]
 
-    @Test func aWindowIsPicturedByTheFirstSourceThatHasAllOfIt() async throws {
+    @Test(.gpu) func aWindowIsPicturedByTheFirstSourceThatHasAllOfIt() async throws {
         let red = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
         let (whole, cut, clear) = try (CGImage.drawn(width: 60, height: 40, fill: red), CGImage.drawn(width: 60, height: 5, fill: red), CGImage.drawn(width: 60, height: 40))
         let windows = [
@@ -84,7 +84,7 @@ struct CaptureTests {
         await #expect(throws: unavailable) { try await captured(nil, cut) }
     }
 
-    @Test func everyPointOfACaptureShowsTheFrontWindowThatStandsThere() async throws {
+    @Test(.gpu) func everyPointOfACaptureShowsTheFrontWindowThatStandsThere() async throws {
         let windows: [(id: CGWindowID, bounds: CGRect, color: SIMD4<UInt8>)] = [
             (11, CGRect(x: 190, y: 90, width: 100, height: 80), SIMD4(0, 0, 255, 255)), (12, CGRect(x: 165, y: 80, width: 80, height: 80), SIMD4(0, 255, 0, 255)),
             (10, CGRect(x: 40, y: 30, width: 200, height: 100), SIMD4(255, 0, 0, 255))
@@ -205,7 +205,7 @@ struct CaptureTests {
 
     // --- [WALLPAPER_PALETTE]
 
-    @Test func wallpaperPaletteExpiresAtItsMaximumAge() async throws {
+    @Test(.gpu) func wallpaperPaletteExpiresAtItsMaximumAge() async throws {
         let wallpaper = try CGImage.drawn(width: 32, height: 32, fill: CGColor(srgbRed: 0.1, green: 0.4, blue: 0.9, alpha: 1))
         let captureCount = Mutex(0)
         let clock = HeldClock()

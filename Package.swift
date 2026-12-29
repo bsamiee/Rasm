@@ -322,7 +322,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
             [
                 "Concurrency", "Containers", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Interface", "Keyboard", "Pointer", "Processes", "Rendering", "ShadingLayout", "Trackpad",
                 "WindowServer", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
-            ], metal: ["Color", "Containers", "Desktop", "Effects", "Interface", "Rendering", "WindowServer"])
+            ], metal: ["Color", "Containers", "Desktop", "Effects", "Imaging", "Interface", "Rendering", "WindowServer", "Tagged"])
     ),
     (
         library(

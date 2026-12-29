@@ -15,24 +15,23 @@ internal import simd
 @Suite(.gpu) struct WarpTests {
     private static let (width, height) = (64, 32)
 
-    private static func places(_ warp: some ComputeEffect) async throws -> Raster<SIMD2<Float>> { try await warp.sampledPositions(width: width, height: height) }
-
     @Test func theLastNumberOfTheWidestRecordFollowsAField() async throws {
         let half = Following(.ramp(from: SIMD3(0.5, 0, 0), to: SIMD3(1, 0, 0)), at: [.init(0, 0), .init(1, 0.4)], lane: .y)
         let still = Warp.Turbulence(amount: SIMD2(repeating: 0.4), cell: CGSize(width: 0.2, height: 0.2), noise: Noise(), seed: 1)
-        let places = try await Self.places(still.varying(\imaging_warp_turbulence.amount, following: half))
+        let places = try await still.varying(\imaging_warp_turbulence.amount, following: half).sampledPositions(width: Self.width, height: Self.height)
         #expect(try places.farthest { place in place.x < 31 } < 0.1)
         #expect(try places.farthest { place in place.x > 48 } > 1)
     }
 
     @Test func aMapOfPlacesHoldsThePictureStillAndKeepsItsHolesAndItsEdge() async throws {
-        let hole = (7...9, 7...9)
-        let texels = (0..<(Self.width * Self.height)).map { index in
-            let (y, x) = index.quotientAndRemainder(dividingBy: Self.width)
-            let place = SIMD2((Float(x) + 0.5) / Float(Self.width), 1 - (Float(y) + 0.5) / Float(Self.height))
-            return SIMD4(x == 40 ? SIMD2(1.5, place.y) : place, SIMD2(0, hole.0.contains(x) && hole.1.contains(y) ? 0 : 1))
+        let hole = 7...9
+        let texels = Raster<SIMD4<Float>>(width: Self.width, height: Self.height) { x, y in
+            let column = x == 40 ? 1.5 : (Float(x) + 0.5) / Float(Self.width)
+            let row = 1 - (Float(y) + 0.5) / Float(Self.height)
+            return SIMD4(column, row, 0, hole.contains(x) && hole.contains(y) ? 0 : 1)
         }
-        let places = try await Self.places(Warp.Displacement(source: .places(.grid(texels, columns: Self.width)), border: .empty))
+        let warp = Warp.Displacement(source: .places(.grid(texels.values, columns: texels.width)), border: .empty)
+        let places = try await warp.sampledPositions(width: texels.width, height: texels.height)
         #expect(simd_distance(places[20, 12], SIMD2(20.5, 12.5)) < 0.05)
         #expect(places[8, 8] == .zero)
         #expect(places[40, 12] == .zero)

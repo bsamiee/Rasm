@@ -128,7 +128,7 @@ public actor SoundEffectPlayer {
                 case let audio?:
                     audio.frameLength = frameCount
                     switch unsafe audio.mutableChannelData(0) {
-                    case .float(var channel): _ = channel.withUnsafeMutableBufferPointer { storage in unsafe storage.update(fromContentsOf: clip.samples) }
+                    case .float(var channel): channel.updateAll(copying: clip.samples.span)
                     default: throw InterfaceError.soundBuffer(clip)
                     }
                     return unsafe AVReadOnlyAudioPCMBuffer(unsafeRetaining: audio)

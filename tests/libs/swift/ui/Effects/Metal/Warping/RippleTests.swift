@@ -1,4 +1,5 @@
 internal import CoreGraphics
+internal import Fixtures
 internal import TestSupport
 internal import Testing
 internal import simd
