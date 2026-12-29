@@ -17,7 +17,7 @@ use crate::output::{Named, Seconds};
 use crate::runner::{Finished, Resources};
 use crate::runs::{Execution, Outcome};
 use crate::state::Member;
-use crate::stream::Stream;
+use crate::stream::{self, Stream};
 use crate::sync::{self, PackRoute};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -50,7 +50,7 @@ impl CopyBack {
             }
             Err(error) => {
                 stream.note(format_args!("could not retrieve changes to {}: {error}", path.display()));
-                Self::Failed { error: error.message().to_owned() }
+                Self::Failed { error: error.message }
             }
         }
     }
@@ -80,7 +80,7 @@ struct Report<'run> {
     #[serde(skip_serializing_if = "Option::is_none")]
     scratch: Option<&'run Path>,
     exit_code: u8,
-    command_exit_code: Option<i32>,
+    command_exit_code: Option<u8>,
     seconds: Seconds,
     base_warning: Option<&'run str>,
     #[serde(flatten)]
@@ -116,8 +116,7 @@ pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &
             Patch::new(&connection.pool.workspace.worktree, SERVICE)
                 .map_err(AppError::from)
                 .and_then(|patch| {
-                    let host = connection.pool.host(&connection.taken.target, &connection.taken.member, None);
-                    let (route, fallback) = sync::fetch_patch(&host, ran.mirrored.nonce, *bytes, &patch.file)?;
+                    let (route, fallback) = sync::fetch_patch(&connection.host(None), ran.mirrored.nonce, *bytes, &patch.file)?;
                     fallback.iter().for_each(|reason| run.stream.note(format_args!("the signed download of the command's changes failed ({reason}); fetched them over SSH instead")));
                     let changes = match (&run.record.commit, &killed) {
                         (None, None) => patch.apply(),
@@ -141,7 +140,7 @@ pub(super) fn copied_back(run: &mut Run<'_>, connection: &Connection<'_>, ran: &
                 .map_or_else(
                     |error| {
                         run.stream.note(format_args!("warning: could not bring the command's changes back: {error}"));
-                        CopyBack::Failed { error: error.message().to_owned() }
+                        CopyBack::Failed { error: error.message }
                     },
                     |(changes, route)| CopyBack::Returned { changes, route },
                 )
@@ -167,7 +166,7 @@ pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u
             ran.mirrored.upload_fallback.iter().for_each(|reason| run.stream.note(format_args!("the signed upload failed ({reason}); the pack went over SSH instead")));
             run.stream.note(format_args!("{} {status} in {seconds} ({})", Named::from(member), details(execution, ran).format(", ")));
         }
-        crate::output::Output::Json | crate::output::Output::Frames => run.stream.result(Report {
+        crate::output::Output::Json | crate::output::Output::Frames => stream::result(Report {
             execution,
             commit: run.serve.is_none().then_some(&run.record.commit),
             scratch: run.record.caller.scratch.as_deref(),

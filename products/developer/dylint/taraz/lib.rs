@@ -24,6 +24,7 @@ extern crate rustc_span;
 extern crate rustc_trait_selection;
 extern crate rustc_type_ir;
 
+use core::cell::OnceCell;
 use std::env::{self, VarError};
 use std::rc::Rc;
 
@@ -35,7 +36,7 @@ use rustc_lint::LintStore;
 use rustc_session::Session;
 use rustc_span::Symbol;
 
-use crate::passes::{LINTS, Passes, Shared};
+use crate::passes::{Passes, Shared};
 use crate::renderings::{FormatArgsCollector, Renderings};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -91,9 +92,9 @@ pub extern "Rust" fn register_lints(session: &Session, store: &mut LintStore) {
     let format_args = FormatArgsStorage::default();
     let storage = format_args.clone();
     store.register_early_lint_pass(Box::new(move || Box::new(FormatArgsCollector { format_args: FxHashMap::default(), storage: storage.clone() })));
-    store.register_lints(&LINTS);
+    store.register_lints(&Passes::lints());
     store.register_late_lint_pass(Box::new(move |tcx| {
-        let shared = Shared { skippable: tcx.skippable_lints(()), msrv, format_args: format_args.clone(), renderings: Renderings::default(), bodies: Rc::default() };
+        let shared = Shared { skippable: tcx.skippable_lints(()), msrv, methods: OnceCell::new(), format_args: format_args.clone(), renderings: Renderings::default(), bodies: Rc::default() };
         Box::new(Passes::new(tcx, &shared))
     }));
 }

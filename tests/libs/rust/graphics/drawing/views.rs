@@ -1,7 +1,7 @@
 use core::panic::Location;
 
 use kurbo::Shape as _;
-use nalgebra::{Isometry3, Orthographic3, Point2, Translation3, UnitQuaternion, Vector3, convert};
+use nalgebra::{Isometry3, Orthographic3, Point2, Point3, Translation3, UnitQuaternion, Vector3, convert};
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
 use rasm_drawing::views::{Body, Class, Edge, EdgeKind, Face, Projection, View};
@@ -36,6 +36,12 @@ const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e
 
 fn view<const N: usize>(eye: Isometry3<f64>, projection: Projection, bodies: [Body; N], tolerance: StrictlyPositiveFinite) -> Result<View, Failure> {
     View::new(eye, projection, bodies, Deflection::try_new(Angle::new::<radian>(0.35))?, tolerance, None).map_err(Failure::from)
+}
+
+fn occlusion_view(sheet: TriMesh) -> Result<View, Failure> {
+    let cube = box_solid([-0.5, -0.5, 0.0], [1.0; 3])?;
+    let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 5.0), &Point3::origin(), &Vector3::y());
+    view(eye, square_projection(2.0, 2.0, 10.0), [Body::Surface(sheet), Body::Solid(cube)], as_const!(StrictlyPositiveFinite, 0.05))
 }
 
 fn square_projection(half_extent: f64, near: f64, far: f64) -> Projection { Projection::Parallel { volume: Orthographic3::new(-half_extent, half_extent, -half_extent, half_extent, near, far), .. } }

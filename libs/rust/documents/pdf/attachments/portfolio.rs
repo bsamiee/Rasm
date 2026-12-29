@@ -11,8 +11,8 @@ use lopdf::{Dictionary, Object, text_string};
 use pdf_oxide::viewer::{Collection, CollectionValue};
 
 use super::names;
-use crate::objects::trees::{self, Kind, Leaf, Slot};
-use crate::objects::{entry, nested, place, resolved};
+use crate::objects::trees::{self, Leaf, Slot};
+use crate::objects::{decoded, entry, nested, place, resolved};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -87,7 +87,7 @@ where
     Cells: IntoIterator<Item = (&'data str, CollectionValue, Option<&'data str>)>,
 {
     let aliases = names::index(document.structure()?)?;
-    let initial = settings.initial_document.as_deref().map(|alias| aliases.member(alias, None).map(|leaf| leaf.key.clone())).transpose()?;
+    let initial = settings.initial_document.as_deref().map(|alias| aliases.member(alias, None).map(|leaf| leaf.encoded.clone())).transpose()?;
     document
         .rewrite(|structure| {
             let mut collection = nested(structure, structure.catalog()?, &[COLLECTION])?.cloned().unwrap_or_default();
@@ -119,7 +119,7 @@ fn columns_at<'data>(structure: &lopdf::Document, old: Option<&Dictionary>, sett
         .filter(|(key, _)| key.as_slice() != TYPE)
         .map(|(_, field)| {
             let field = resolved(structure, field)?.as_dict()?;
-            entry(structure, field, O)?.map(Object::as_i64).transpose()
+            decoded(structure, field, O, Object::as_i64)
         })
         .filter_map(Result::transpose)
         .process_results(|orders| orders.max())?
@@ -127,7 +127,7 @@ fn columns_at<'data>(structure: &lopdf::Document, old: Option<&Dictionary>, sett
     let mut remaining = (highest..=i64::MAX).skip(1);
     columns.into_iter().try_for_each(|column| {
         let order = match nested(structure, &schema, &[column.key.as_bytes()])? {
-            Some(field) => entry(structure, field, O)?.map(Object::as_i64).transpose()?,
+            Some(field) => decoded(structure, field, O, Object::as_i64)?,
             None => Some(remaining.next().ok_or_else(|| lopdf::Error::NumericCast("collection field order".to_owned()))?),
         };
         field_at(structure, &mut schema, column.key, column.label, column.field.key(), order, [column.visible, column.editable])
@@ -220,7 +220,7 @@ fn collection_item(
 
 fn cell(structure: &lopdf::Document, schema: &Dictionary, key: &str, value: CollectionValue, prefix: Option<&str>, prior: Option<&Dictionary>) -> Result<Object, lopdf::Error> {
     let definition = nested(structure, schema, &[key.as_bytes()])?.ok_or_else(|| lopdf::Error::DictKey(key.to_owned()))?;
-    let kind = entry(structure, definition, SUBTYPE)?.map(Object::as_name).transpose()?.unwrap_or_default();
+    let kind = decoded(structure, definition, SUBTYPE, Object::as_name)?.unwrap_or_default();
     let value = match (kind, value) {
         (S, CollectionValue::Text(value)) => Ok(text_string(&value)),
         (D, CollectionValue::Date(value)) => Ok(Object::string_literal(value)),
@@ -253,7 +253,7 @@ pub(crate) fn merge<'source>(
     match &collections {
         [] => Ok(None),
         [(catalog, settings, aliases)] => {
-            let initial = entry(structure, settings, D)?.map(Object::as_str).transpose()?;
+            let initial = decoded(structure, settings, D, Object::as_str)?;
             match initial.and_then(|key| aliases.get(key)) {
                 None => catalog.get(COLLECTION).cloned().map(Some),
                 Some(assigned) => {
@@ -279,11 +279,10 @@ fn combine(structure: &lopdf::Document, collection: &mut Dictionary, sources: &[
     let mut specifications = HashSet::new();
     let mut initial = None;
     sources.iter().enumerate().try_for_each(|(index, &(catalog, settings, aliases))| {
-        let opening = entry(structure, settings, D)?.map(Object::as_str).transpose()?;
+        let opening = decoded(structure, settings, D, Object::as_str)?;
         let root = nested(structure, catalog, &[NAMES])?.and_then(|tree| tree.as_hashmap().get(EMBEDDED_FILES));
-        trees::leaves(structure, root, Kind::Names).try_for_each(|leaf| {
+        trees::read_names(structure, root).try_for_each(|leaf| {
             let Leaf { key, value, .. } = leaf?;
-            let key = key.as_str()?;
             let assigned = aliases.get(key).map_or(key, Vec::as_slice);
             (opening == Some(key)).then(|| {
                 initial.get_or_insert(assigned);

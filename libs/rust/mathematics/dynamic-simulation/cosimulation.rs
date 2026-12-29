@@ -210,7 +210,7 @@ enum Instance {
 impl Instance {
     fn write(&mut self, input: &[f64], references: Option<&[usize]>) -> Result<(), DynamicsError> {
         versioned!(self, instance, variables, batches => {
-            let mut selected = references.map(|ports| grouped(variables, ports)).transpose()?;
+            let mut selected = references.map(|ports| grouped(variables, ports));
             let writes = selected.as_mut().unwrap_or(&mut batches[0]);
             writes.iter_mut().try_for_each(|batch| batch.gather(input))?;
             writes.iter().try_for_each(|batch| batch.store(instance))
@@ -365,9 +365,7 @@ impl Fmu {
             .filter(|&(shortest, longest)| !longest.is_finite() || (variable != Some(true) && longest - shortest > resolution))
             .map_or(Ok(()), |(shortest, longest)| Err(DynamicsError::StepSizes { shortest, longest }))?;
         let (stop, tolerance) = ((start < stop).then_some(stop), self.tolerance.or_else(|| self.default_experiment().tolerance()));
-        versioned!(&mut self.instance, variables, batches => {
-            *batches = [references, outgoing].try_map(|ports| grouped(variables, ports))?;
-        });
+        versioned!(&mut self.instance, variables, batches => *batches = [references, outgoing].map(|ports| grouped(variables, ports)));
         versioned!(&mut self.instance, instance => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)))?;
         self.transact(|native| native.write(values, None))?;
         versioned!(&mut self.instance, instance => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)))?;
@@ -411,17 +409,14 @@ where T: Copy + Into<f64> {
     start?.first().copied().map(Into::into)
 }
 
-fn grouped<S>(variables: &[(S, u32)], ports: &[usize]) -> Result<Vec<S::Batch>, DynamicsError>
+fn grouped<S>(variables: &[(S, u32)], ports: &[usize]) -> Vec<S::Batch>
 where S: Scalar {
     let mut groups = EnumMap::<S, (Vec<u32>, Vec<usize>)>::default();
-    ports.iter().enumerate().try_for_each(|(position, &reference)| -> Result<(), DynamicsError> {
-        let &(typed, value_reference) = variables.get(reference).ok_or(DynamicsError::Reference { reference })?;
-        let (references, values) = &mut groups[typed];
-        references.push(value_reference);
-        values.push(position);
-        Ok(())
-    })?;
-    Ok(groups.into_iter().filter(|(_, (references, _))| !references.is_empty()).map(|(kind, (references, positions))| kind.batch(references, positions)).collect())
+    ports.iter().enumerate().for_each(|(position, &reference)| {
+        let (typed, value_reference) = variables[reference];
+        groups[typed].extend([(value_reference, position)]);
+    });
+    groups.into_iter().filter(|(_, (references, _))| !references.is_empty()).map(|(kind, (references, positions))| kind.batch(references, positions)).collect()
 }
 
 const fn failure<E>(operation: Operation) -> impl FnOnce(E) -> DynamicsError

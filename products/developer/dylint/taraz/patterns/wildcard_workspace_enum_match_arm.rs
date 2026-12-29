@@ -176,11 +176,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     && !expanded_externally(cx, call.span)
                     && let Some((name, 2..)) = named(cx, arm.pat) =>
                 report(cx, expr.hir_id, call.span, format!("`matches!` sends each `{name}` variant it leaves unnamed to `false`")),
-            ExprKind::Match(_, [others @ .., last], MatchSource::Normal)
+            ExprKind::Match(_, [others @ .., last], MatchSource::Normal | MatchSource::Postfix)
                 if is_wild(last.pat)
                     && let Some(tail) = literal(last.body)
                     && others.iter().all(|arm| literal(arm.body) == Some(!tail) && (others.len() == 1 || arm.guard.is_none())) => {}
-            ExprKind::Match(scrutinee, arms, MatchSource::Normal) if !expanded_externally(cx, expr.span) && !arms.iter().any(|arm| has_enum_constants(typeck, arm.pat)) => {
+            ExprKind::Match(scrutinee, arms, MatchSource::Normal | MatchSource::Postfix) if !expanded_externally(cx, expr.span) && !arms.iter().any(|arm| has_enum_constants(typeck, arm.pat)) => {
                 let held = typeck.expr_ty(scrutinee);
                 let error = result_parts(cx, held).map(|(_, error)| error);
                 let raised = is_error(cx, held) || error.is_some_and(|error| is_error(cx, error));

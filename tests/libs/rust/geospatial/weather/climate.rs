@@ -29,9 +29,9 @@ const CANDIDATES: NonZero<usize> = NonZero::new(3).unwrap();
 fn climate_day(date: civil::Date, [temperature, irradiance, humidity, speed]: [f64; 4]) -> Result<Hour, jiff::Error> {
     Ok(Hour {
         flags: Some(date.year().to_string()),
-        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(irradiance)),
         relative_humidity: Some(Ratio::new::<ratio>(humidity)),
         wind_speed: Some(Velocity::new::<meter_per_second>(speed)),
+        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(irradiance)),
         ..reading(date, 0, 24, Some(temperature))?
     })
 }
@@ -221,37 +221,26 @@ fn typical_and_extreme_weeks_follow_hemisphere(#[case] latitude: f64, #[case] ex
 }
 
 #[rstest]
-#[case::leap(2028, true)]
-#[case::nonleap(2029, false)]
-fn typical_year_preserves_february_29_only_when_destination_has_it(#[case] year: i16, #[case] leap: bool) -> Result<(), Failure> {
-    let records = (1..=12)
-        .flat_map(|month| {
-            (1..=match month {
-                2 => 29,
-                _ => 1,
-            })
-                .map(move |day| (month, day))
-        })
-        .map(|(month, day)| reading(civil::Date::new(2024, month, day)?, 0, 24, Some(f64::from(day))));
+#[case::leap(2028, 29)]
+#[case::nonleap(2029, 28)]
+fn typical_year_preserves_february_29_only_when_destination_has_it(#[case] year: i16, #[case] february: i8) -> Result<(), Failure> {
+    let dates = |calendar_year, days| {
+        core::iter::once((1, 1)).chain((1..=days).map(|day| (2, day))).chain((3..=12).map(|month| (month, 1))).map(move |(month, day)| civil::Date::new(calendar_year, month, day))
+    };
+    let records = dates(2024, 29).map(|date| {
+        let date = date?;
+        reading(date, 0, 24, Some(f64::from(date.day())))
+    });
     let (selected, _) = station(40.0, records)?.typical(year, CANDIDATES)?;
     let rows: &[Hour] = selected.as_ref();
-    assert_eq!(
-        rows.iter().map(|record| TimeZone::UTC.to_datetime(record.interval.start).date()).collect::<Vec<_>>(),
-        (1..=12)
-            .flat_map(|month| (1..=match month {
-                2 => 28 + i8::from(leap),
-                _ => 1,
-            })
-                .map(move |day| civil::Date::new(year, month, day)))
-            .collect::<Result<Vec<_>, _>>()?
-    );
+    assert_eq!(rows.iter().map(|record| TimeZone::UTC.to_datetime(record.interval.start).date()).collect::<Vec<_>>(), dates(year, february).collect::<Result<Vec<_>, _>>()?);
     Ok(())
 }
 
 #[test]
 fn typical_year_reports_every_missing_month() -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(10.0))])?;
-    assert_matches!(hours.typical(2030, CANDIDATES), Err(WeatherError::Refused { refusals }) if refusals.as_ref().as_slice() == (2..=12).map(Refusal::Typical).collect::<Vec<_>>().as_slice());
+    assert_matches!(hours.typical(2030, CANDIDATES), Err(WeatherError::Refused { refusals }) if refusals.iter().copied().eq((2..=12).map(Refusal::Typical)));
     Ok(())
 }
 

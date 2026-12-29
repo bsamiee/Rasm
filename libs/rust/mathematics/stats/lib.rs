@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, f128, float_conversions, integer_casts, mut_restriction)]
+#![feature(array_try_map, cmp_minmax, f128, float_conversions, integer_casts, mut_restriction)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

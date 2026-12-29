@@ -18,7 +18,7 @@ use crate::solar;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, derive_more::Display)]
+#[derive(Debug, PartialEq, derive_more::Display)]
 pub enum GeometryDefect {
     #[display("longitude {} or latitude {} lies outside ±180° or ±90°", _0.x(), _0.y())]
     Geographic(Point<f64>),

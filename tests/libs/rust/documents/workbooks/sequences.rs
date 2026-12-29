@@ -12,21 +12,12 @@ use rasm_workbooks::views::{Comparison, Filter};
 use rasm_workbooks::{Changes, Edit, Field, FieldId, FieldKind, Link, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId, Workspace};
 use uuid::Uuid;
 
+use crate::fixtures::{choices, multi_select};
+
 // --- [FIXTURE] -------------------------------------------------------------------------
 
-const BINS: SheetId = SheetId(Uuid::from_u128(1));
-const PRODUCTS: SheetId = SheetId(Uuid::from_u128(2));
-const LINES: SheetId = SheetId(Uuid::from_u128(3));
-const STOCK_BIN: FieldId = FieldId(Uuid::from_u128(4));
-const SKU: FieldId = FieldId(Uuid::from_u128(5));
-const SCAN: FieldId = FieldId(Uuid::from_u128(6));
-const UNITS: FieldId = FieldId(Uuid::from_u128(7));
-const STATUS: FieldId = FieldId(Uuid::from_u128(8));
-const PACKED: FieldId = FieldId(Uuid::from_u128(9));
-const MATCHED: FieldId = FieldId(Uuid::from_u128(10));
-const COUNT: FieldId = FieldId(Uuid::from_u128(11));
-const TOTAL: FieldId = FieldId(Uuid::from_u128(12));
-const SCORE: FieldId = FieldId(Uuid::from_u128(13));
+ids!(SheetId, 1, BINS, PRODUCTS, LINES);
+ids!(FieldId, 4, STOCK_BIN, SKU, SCAN, UNITS, STATUS, PACKED, MATCHED, COUNT, TOTAL, SCORE);
 
 const BIN_IDS: core::ops::Range<u8> = 0..2;
 const ROW_IDS: core::ops::Range<u8> = 0..3;
@@ -34,23 +25,19 @@ const LABELS: [&str; 2] = ["Pending", "Released"];
 
 fn record(sheet: SheetId, row: u8) -> RecordId { RecordId(Uuid::from_u128((sheet.0.as_u128() << 8) + u128::from(row))) }
 
-fn formula<const N: usize>(expression: &str, inputs: [(&str, FieldId); N]) -> Formula {
-    Formula { expression: expression.into(), bindings: inputs.into_iter().map(|(label, field)| (label.to_owned(), field)).collect() }
-}
-
 fn inventory(selected: Relation) -> Result<Workspace, ModelError> {
     let bins = Sheet::new("Bins", [
         (MATCHED, Field::new("Released quantities", FieldKind::Lookup { relation: selected.clone(), field: PACKED })),
         (COUNT, Field::new("Released lines", FieldKind::Count(selected.clone()))),
-        (TOTAL, Field::new("Packed units", FieldKind::Rollup { relation: selected, formula: formula("=SUM(Packed)", [("Packed", PACKED)]) })),
-        (SCORE, Field::new("Handling effort", FieldKind::Formula(formula("=Total+LineCount", [("Total", TOTAL), ("LineCount", COUNT)])))),
+        (TOTAL, Field::new("Packed units", FieldKind::Rollup { relation: selected, formula: Formula::new("=SUM(Packed)", [("Packed", PACKED)]) })),
+        (SCORE, Field::new("Handling effort", FieldKind::Formula(Formula::new("=Total+LineCount", [("Total", TOTAL), ("LineCount", COUNT)])))),
     ]);
     let products = Sheet::new("Products", [(STOCK_BIN, Field::new("Bin", FieldKind::Link { sheet: BINS, many: false })), (SKU, Field::new("Item code", FieldKind::Integer))]);
     let lines = Sheet::new("Dispatch", [
         (SCAN, Field::new("Scanned code", FieldKind::Integer)),
         (UNITS, Field::new("Units", FieldKind::Integer)),
-        (STATUS, Field::new("Statuses", FieldKind::MultiSelect(LABELS.map(|key| (key.to_owned(), key.to_owned())).into()))),
-        (PACKED, Field::new("Packed units", FieldKind::Formula(formula("=2*SUM(Units)", [("Units", UNITS)])))),
+        (STATUS, multi_select("Statuses", LABELS)),
+        (PACKED, Field::new("Packed units", FieldKind::Formula(Formula::new("=2*SUM(Units)", [("Units", UNITS)])))),
     ]);
     let mut workbook = Workspace::new([
         (WorkbookId(Uuid::from_u128(1)), Workbook::new("Inventory", [(BINS, bins), (PRODUCTS, products)])),
@@ -156,7 +143,7 @@ fn integer(value: Option<u8>) -> LiteralValue { value.map_or(Empty, |value| Int(
 
 fn packed(line: &Line) -> i32 { i32::from(line.units.unwrap_or_default()) * 2 }
 
-fn membership(bits: u8) -> LiteralValue { Array(LABELS.iter().enumerate().filter(|(bit, _)| bits & (1 << bit) != 0).map(|(_, &label)| vec![Text(label.to_owned())]).collect()) }
+fn membership(bits: u8) -> LiteralValue { choices(LABELS.into_iter().enumerate().filter_map(|(bit, label)| (bits & (1 << bit) != 0).then_some(label))) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

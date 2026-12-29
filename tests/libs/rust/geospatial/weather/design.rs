@@ -123,7 +123,7 @@ fn design_identifies_hot_month_range_and_wraps_coincident_wind_bearing() -> Resu
 #[test]
 fn design_rejects_undefined_resultant_of_opposed_coincident_winds() -> Result<(), Failure> {
     let records = [(0, 0.0), (1, 180.0)].into_iter().map(|(start, direction)| -> Result<_, jiff::Error> {
-        Ok(Hour { wind_direction: Some(Angle::new::<degree>(direction)), wind_speed: Some(Velocity::new::<meter_per_second>(5.0)), ..reading(civil::date(2024, 7, 1), start, 1, Some(25.0))? })
+        Ok(Hour { wind_speed: Some(Velocity::new::<meter_per_second>(5.0)), wind_direction: Some(Angle::new::<degree>(direction)), ..reading(civil::date(2024, 7, 1), start, 1, Some(25.0))? })
     });
     let design = computed(&station(40.0, records)?, "Opposed winds".to_owned(), Ratio::new::<ratio>(1.0))?;
     assert_eq!(design.heating.coincident, (Some(Velocity::new::<meter_per_second>(5.0)), None));

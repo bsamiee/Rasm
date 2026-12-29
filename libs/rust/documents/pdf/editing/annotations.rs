@@ -4,7 +4,7 @@ use core::num::NonZero;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use hayro_interpret::TransformExt as _;
-use hayro_syntax::object::dict::keys::{ANNOT, ANNOTS, AP, AS, BBOX, F, FORM, IRT, MATRIX, N, OC, P, PARENT, POPUP, RECT, ROOT, STRUCT_PARENT, SUBTYPE, TYPE, WIDGET, XOBJECT};
+use hayro_syntax::object::dict::keys::{ANNOT, ANNOTS, AP, AS, BBOX, F, FORM, IRT, MATRIX, N, OC, P, PARENT, POPUP, RECT, STRUCT_PARENT, SUBTYPE, TYPE, WIDGET, XOBJECT};
 use hayro_syntax::object::{Array, Dict, MaybeRef, ObjectIdentifier};
 use hayro_syntax::page::Page;
 use kurbo::{Affine, Point, Rect, Vec2};
@@ -16,14 +16,14 @@ use pdf_oxide::geometry;
 use pdf_oxide::signatures::{DocMdpPermission, certification_permission, count_signatures};
 use pdf_oxide::writer::TextMarkupAnnotation;
 use rasm_drawing::Visibility;
-use validated::Validated;
 
 use crate::document::frame;
 use crate::editing::content::{Graphics, Stacking};
+use crate::extraction::collected;
 use crate::layers::{self, Group};
-use crate::objects::{entry, listed, nested, page_id, place, rectangle, resolved};
+use crate::objects::{array, decoded, entry, listed, nested, page_id, place, rectangle, resolved};
 use crate::placement::{self, Imported, Placement};
-use crate::{Document, PdfError, Subject};
+use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,22 +57,12 @@ pub struct Appearance<'source> {
 
 pub fn read(document: &Document, pages: impl IntoIterator<Item = usize>) -> Result<Vec<Vec<Annotation>>, PdfError> {
     let engine = document.reader()?;
-    pages
-        .into_iter()
-        .map(|index| {
-            document
-                .page(index)
-                .and_then(|page| {
-                    let transform = frame(page).0;
-                    let parsed = engine.get_annotations(index)?;
-                    let objects = identities(page, parsed.len())?;
-                    Ok(iter::zip(parsed, objects).map(|(source, object)| Annotation { object, source, transform }).collect())
-                })
-                .map_err(|error| (Subject::Page(index), error))
-        })
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()
-        .map_err(PdfError::Refused)
+    collected(document.map_pages(pages, |index, page| {
+        let transform = frame(page).0;
+        let parsed = engine.get_annotations(index)?;
+        let objects = identities(page, parsed.len())?;
+        Ok(iter::zip(parsed, objects).map(|(source, object)| Annotation { object, source, transform }).collect())
+    }))
 }
 
 fn identities(page: &Page<'_>, count: usize) -> Result<Vec<Option<ObjectId>>, lopdf::Error> {
@@ -150,42 +140,40 @@ pub fn append<'source>(document: &Document, additions: impl IntoIterator<Item = 
 pub fn replace_appearance(document: &Document, page: usize, object: ObjectId, state: Option<&[u8]>, artwork: Placement<'_>) -> Result<Document, PdfError> {
     let engine = document.reader()?;
     let permission = annotation_permission(engine)?;
-    document
-        .revise(|prior, target| {
-            let sheet = document.page(page)?;
-            listed(prior, prior.get_dictionary(page_id(sheet)?)?, ANNOTS)?.unwrap_or_default().contains(&Object::Reference(object)).ok_or(lopdf::Error::ObjectNotFound(object))?;
-            let mut annotation = prior.get_dictionary(object)?.clone();
-            let widget = entry(prior, &annotation, SUBTYPE)?.map(Object::as_name).transpose()? == Some(WIDGET);
-            widget.then(|| unsigned(engine)).transpose()?;
-            let bounds = rectangle_of(prior, &annotation, RECT)?.ok_or_else(|| lopdf::Error::DictKey(String::from("Rect")))?;
-            let imported = placement::import_pages(target, Some(document), [&artwork])?;
-            appearance_catalog(prior, target, &imported, permission)?;
-            let replacement = artwork_stream(target, &imported, artwork, frame(sheet).0.inverse(), placement::area(bounds)?)?;
-            let mut appearances = nested(prior, &annotation, &[AP])?.cloned().unwrap_or_default();
-            let normal = entry(prior, &appearances, N)?;
-            let authored = match (normal, state) {
-                (Some(Object::Dictionary(states)), state) => {
-                    let state = state
-                        .or(entry(prior, &annotation, AS)?.map(Object::as_name).transpose()?)
-                        .or_else(|| states.has(b"Off").then_some(b"Off".as_slice()))
-                        .ok_or_else(|| pdf_oxide::Error::InvalidOperation("select a normal appearance state for this annotation".to_owned()))?;
-                    let mut states = states.clone();
-                    states.set(state, replacement);
-                    Ok(Object::Dictionary(states))
-                }
-                (None, Some(state)) => {
-                    (!annotation.has(AS)).then(|| annotation.set(AS, Object::Name(state.to_vec())));
-                    Ok(Object::Dictionary(dictionary! { state => replacement }))
-                }
-                (Some(_), Some(_)) => Err(pdf_oxide::Error::InvalidOperation("this annotation uses one normal appearance stream".to_owned())),
-                (_, None) => Ok(Object::Reference(replacement)),
-            }?;
-            appearances.set(N, authored);
-            annotation.set(AP, appearances);
-            target.set_object(object, annotation);
-            Ok(())
-        })
-        .map(|(document, ())| document)
+    document.update(|prior, target| {
+        let sheet = document.page(page)?;
+        array(prior, prior.get_dictionary(page_id(sheet)?)?, ANNOTS)?.contains(&Object::Reference(object)).ok_or(lopdf::Error::ObjectNotFound(object))?;
+        let mut annotation = prior.get_dictionary(object)?.clone();
+        let widget = decoded(prior, &annotation, SUBTYPE, Object::as_name)? == Some(WIDGET);
+        widget.then(|| unsigned(engine)).transpose()?;
+        let bounds = rectangle_of(prior, &annotation, RECT)?.ok_or_else(|| lopdf::Error::DictKey(String::from("Rect")))?;
+        let imported = placement::import_pages(target, Some(document), [&artwork])?;
+        appearance_catalog(prior, target, &imported, permission)?;
+        let replacement = artwork_stream(target, &imported, artwork, frame(sheet).0.inverse(), placement::area(bounds)?)?;
+        let mut appearances = nested(prior, &annotation, &[AP])?.cloned().unwrap_or_default();
+        let normal = entry(prior, &appearances, N)?;
+        let authored = match (normal, state) {
+            (Some(Object::Dictionary(states)), state) => {
+                let state = state
+                    .or(decoded(prior, &annotation, AS, Object::as_name)?)
+                    .or_else(|| states.has(b"Off").then_some(b"Off".as_slice()))
+                    .ok_or_else(|| pdf_oxide::Error::InvalidOperation("select a normal appearance state for this annotation".to_owned()))?;
+                let mut states = states.clone();
+                states.set(state, replacement);
+                Ok(Object::Dictionary(states))
+            }
+            (None, Some(state)) => {
+                (!annotation.has(AS)).then(|| annotation.set(AS, Object::Name(state.to_vec())));
+                Ok(Object::Dictionary(dictionary! { state => replacement }))
+            }
+            (Some(_), Some(_)) => Err(pdf_oxide::Error::InvalidOperation("this annotation uses one normal appearance stream".to_owned())),
+            (_, None) => Ok(Object::Reference(replacement)),
+        }?;
+        appearances.set(N, authored);
+        annotation.set(AP, appearances);
+        target.set_object(object, annotation);
+        Ok(())
+    })
 }
 
 fn annotation_permission(engine: &pdf_oxide::PdfDocument) -> Result<Option<DocMdpPermission>, PdfError> {
@@ -231,13 +219,7 @@ fn placed(
     attributes.set(AP, appearance);
     (!attributes.has(SUBTYPE)).then(|| attributes.set(SUBTYPE, Object::Name(AnnotationSubtype::Stamp.pdf_name().as_bytes().to_vec())));
     let annotation = target.try_add_object(attributes)?;
-    let updated = target.objects.entry(id).or_try_insert_with(|| {
-        let mut replacement = prior.get_dictionary(id)?.clone();
-        let annotations = listed(prior, &replacement, ANNOTS)?.unwrap_or_default().to_vec();
-        replacement.set(ANNOTS, annotations);
-        Ok::<_, lopdf::Error>(replacement.into())
-    })?;
-    updated.as_dict_mut()?.get_mut(ANNOTS)?.as_array_mut()?.push(Object::Reference(annotation));
+    crate::objects::append(prior, target, id, ANNOTS, Object::Reference(annotation))?;
     Ok(annotation)
 }
 
@@ -256,7 +238,7 @@ pub(crate) fn printed(document: &Document) -> Result<Document, PdfError> {
     let mut pages = document.as_ref().pages().iter().filter(|page| page.raw().contains_key(ANNOTS)).peekable();
     match pages.peek() {
         None => Ok(document.clone()),
-        Some(_) => document.revise(|prior, target| pages.try_for_each(|page| print_page(prior, target, page))).map(|(document, ())| document),
+        Some(_) => document.update(|prior, target| pages.try_for_each(|page| print_page(prior, target, page))),
     }
 }
 
@@ -264,7 +246,7 @@ pub(crate) fn printed(document: &Document) -> Result<Document, PdfError> {
 fn print_page(prior: &lopdf::Document, target: &mut lopdf::Document, sheet: &Page<'_>) -> Result<(), PdfError> {
     let page = page_id(sheet)?;
     let mut graphics = Graphics::new(prior, page)?;
-    distinct(listed(prior, prior.get_dictionary(page)?, ANNOTS)?.unwrap_or_default()).try_for_each(|item| match resolved(prior, item)? {
+    distinct(array(prior, prior.get_dictionary(page)?, ANNOTS)?).try_for_each(|item| match resolved(prior, item)? {
         Object::Dictionary(annotation) => paint(prior, target, &mut graphics, sheet, annotation, None).map(|_| ()),
         _ => Ok(()),
     })?;
@@ -323,45 +305,43 @@ fn paint_selected(
     screen: &(OnceCell<ObjectId>, bool),
 ) -> Result<(), PdfError> {
     let page = page_id(sheet)?;
-    let annotations = listed(prior, prior.get_dictionary(page)?, ANNOTS)?.unwrap_or_default();
+    let annotations = array(prior, prior.get_dictionary(page)?, ANNOTS)?;
     let mut protected = HashSet::new();
-    let mut candidates = Vec::new();
-    let related = |value: &Object| match value {
-        Object::Reference(id) => Some(*id),
-        _ => None,
+    let mut protect = |link: &Object| {
+        protected.extend(prior.dereference(link)?.0);
+        Ok::<_, lopdf::Error>(())
     };
-    distinct(annotations).try_for_each(|item| -> Result<(), lopdf::Error> {
-        let (id, value) = prior.dereference(item)?;
-        match value {
-            Object::Dictionary(annotation) => {
-                let popup = entry(prior, annotation, SUBTYPE)?.map(Object::as_name).transpose()? == Some(POPUP);
-                protected.extend(iter::chain([IRT, POPUP], popup.then_some(PARENT)).filter_map(|key| annotation.as_hashmap().get(key).and_then(related)));
-                candidates.extend(id.filter(|id| ids.contains(id)).map(|id| (id, annotation)));
-                Ok(())
+    let candidates = distinct(annotations)
+        .map(|item| match prior.dereference(item)? {
+            (id, Object::Dictionary(annotation)) => {
+                let subtype = decoded(prior, annotation, SUBTYPE, Object::as_name)?;
+                iter::chain([IRT, POPUP], (subtype == Some(POPUP)).then_some(PARENT)).filter_map(|key| annotation.as_hashmap().get(key)).try_for_each(&mut protect)?;
+                let candidate = match (item, id, subtype) {
+                    (Object::Reference(raw), Some(resolved), Some(WIDGET)) => Some((*raw, resolved, resolved, annotation)),
+                    (Object::Reference(raw), Some(resolved), _) => Some((*raw, resolved, *raw, annotation)),
+                    _ => None,
+                };
+                Ok::<_, lopdf::Error>(candidate.filter(|(_, _, selected, _)| ids.contains(selected)))
             }
-            _ => Ok(()),
-        }
-    })?;
+            _ => Ok(None),
+        })
+        .filter_map(Result::transpose)
+        .collect::<Result<Vec<_>, _>>()?;
     let mut graphics = Graphics::new(prior, page)?;
     let mut painted = HashSet::new();
-    candidates.into_iter().filter(|(id, _)| !protected.contains(id)).try_for_each(|(id, annotation)| {
+    candidates.into_iter().filter(|(_, resolved, ..)| !protected.contains(resolved)).try_for_each(|(raw, _, selected, annotation)| {
         paint(prior, target, &mut graphics, sheet, annotation, Some(screen))?.then(|| {
-            painted.insert(id);
-            baked.push(id);
+            painted.insert(raw);
+            baked.push(selected);
         });
         Ok::<_, PdfError>(())
     })?;
-    (!painted.is_empty())
-        .then(|| {
-            let kept = annotations.iter().filter(|item| !matches!(item, Object::Reference(id) if painted.contains(id))).cloned().collect::<Vec<_>>();
-            let mut updated = graphics.finish(target)?;
-            place(&mut updated, ANNOTS, (!kept.is_empty()).then_some(Object::Array(kept)));
-            target.set_object(page, updated);
-            Ok::<_, lopdf::Error>(())
-        })
-        .transpose()
-        .map(|_| ())
-        .map_err(PdfError::from)
+    (!painted.is_empty()).then(|| graphics.finish(target)).transpose()?.into_iter().for_each(|mut updated| {
+        let kept = annotations.iter().filter(|item| !matches!(item, Object::Reference(id) if painted.contains(id))).cloned().collect::<Vec<_>>();
+        place(&mut updated, ANNOTS, (!kept.is_empty()).then_some(Object::Array(kept)));
+        target.set_object(page, updated);
+    });
+    Ok(())
 }
 
 // --- [PAINTING]
@@ -374,8 +354,8 @@ fn paint(
     dictionary: &Dictionary,
     screen: Option<&(OnceCell<ObjectId>, bool)>,
 ) -> Result<bool, PdfError> {
-    let subtype = entry(prior, dictionary, SUBTYPE)?.map(Object::as_name).transpose()?.map(str::from_utf8).transpose()?;
-    let raw = entry(prior, dictionary, F)?.map(Object::as_i64).transpose()?.unwrap_or_default();
+    let subtype = decoded(prior, dictionary, SUBTYPE, Object::as_name)?.map(str::from_utf8).transpose()?;
+    let raw = decoded(prior, dictionary, F, Object::as_i64)?.unwrap_or_default();
     let flags = AnnotationFlags::new(u32::try_from(raw).map_err(lopdf::Error::from)?);
     let position = AnnotationFlags::NO_ZOOM | AnnotationFlags::NO_ROTATE | AnnotationFlags::TOGGLE_NO_VIEW;
     let (presentation, eligible) = match screen {
@@ -388,7 +368,7 @@ fn paint(
     match appearance {
         Some((id, stream)) if let Some(matrix) = transform(prior, sheet, dictionary, &stream.dict, upright)? => {
             let form = match id {
-                Some(id) if entry(prior, &stream.dict, SUBTYPE)?.map(Object::as_name).transpose()? == Some(FORM) => id,
+                Some(id) if decoded(prior, &stream.dict, SUBTYPE, Object::as_name)? == Some(FORM) => id,
                 _ => {
                     let mut form = stream.clone();
                     form.dict.set(SUBTYPE, Object::Name(FORM.to_vec()));
@@ -404,7 +384,10 @@ fn paint(
             let view = match screen {
                 Some((group, single)) if !flags.is_printable() => {
                     let label = subtype.filter(|kind| *single && !kind.is_empty()).unwrap_or("Screen annotations");
-                    Some(*group.get_or_try_init(|| screen_group(prior, target, label))?)
+                    Some(*group.get_or_try_init(|| {
+                        let display = Group { name: label.into(), print: Visibility::Hidden, view: Visibility::Visible };
+                        Ok::<_, PdfError>(*layers::register(prior, target, [display])?.first())
+                    })?)
                 }
                 _ => None,
             };
@@ -414,15 +397,6 @@ fn paint(
         }
         _ => Ok(false),
     }
-}
-
-fn screen_group(prior: &lopdf::Document, target: &mut lopdf::Document, name: &str) -> Result<ObjectId, PdfError> {
-    let root = prior.trailer.get(ROOT)?.as_reference()?;
-    let mut catalog = prior.get_dictionary(root)?.clone();
-    let group = Group { name: name.into(), print: Visibility::Hidden, view: Visibility::Visible };
-    let groups = layers::register(prior, target, &mut catalog, [group])?;
-    target.set_object(root, catalog);
-    groups.first().copied().ok_or_else(|| lopdf::Error::ObjectIdMismatch.into())
 }
 
 fn transform(prior: &lopdf::Document, sheet: &Page<'_>, annotation: &Dictionary, form: &Dictionary, upright: bool) -> Result<Option<Affine>, PdfError> {
@@ -448,7 +422,7 @@ fn normal<'pdf>(prior: &'pdf lopdf::Document, dictionary: &'pdf Dictionary, pres
     let normal = appearances.and_then(|appearances| appearances.as_hashmap().get(N));
     let selected = match normal.map(|value| prior.dereference(value)).transpose()? {
         Some((_, Object::Dictionary(states))) => {
-            let state = entry(prior, dictionary, AS)?.map(Object::as_name).transpose()?.or((presentation == Presentation::Display).then_some(b"Off".as_slice()));
+            let state = decoded(prior, dictionary, AS, Object::as_name)?.or((presentation == Presentation::Display).then_some(b"Off".as_slice()));
             state.and_then(|state| states.as_hashmap().get(state)).map(|value| prior.dereference(value)).transpose()?
         }
         other => other,

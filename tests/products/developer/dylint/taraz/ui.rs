@@ -138,14 +138,11 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let mut cases = BTreeMap::<Site<'_>, Case<'_>>::new();
-    fixtures
-        .iter()
-        .flat_map(|(path, source)| Annotation::read(path, source, &declared).map_ok(move |(line, lint, annotation)| (Site { path: Cow::Borrowed(path), line, lint }, annotation)))
-        .try_for_each(|entry| {
-            let (site, annotation) = entry?;
-            cases.entry(site).or_default().annotations.push(annotation);
-            Ok::<_, Failure>(())
-        })?;
+    fixtures.iter().flat_map(|(path, source)| Annotation::read(path, source, &declared)).try_for_each(|entry| {
+        let (site, annotation) = entry?;
+        cases.entry(site).or_default().annotations.push(annotation);
+        Ok::<_, Failure>(())
+    })?;
 
     let targets = metadata
         .packages

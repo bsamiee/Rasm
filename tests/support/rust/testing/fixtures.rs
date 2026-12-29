@@ -5,3 +5,14 @@ pub const PNG_1X1: &[u8] = &[
     0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
     0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[cfg(feature = "json")]
+pub fn decoded<'de, T>(json: &'de [u8]) -> Result<T, serde_path_to_error::Error<serde_json::Error>>
+where T: serde_core::Deserialize<'de> {
+    let mut input = serde_json::Deserializer::from_slice(json);
+    let value = serde_path_to_error::deserialize(&mut input)?;
+    input.end().map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source))?;
+    Ok(value)
+}

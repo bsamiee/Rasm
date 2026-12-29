@@ -18,8 +18,8 @@ use uom::si::f64::{Angle, Length};
 use uom::si::length::meter;
 use validated::Validated;
 use xot::Node;
-use zip::CompressionMethod;
 
+use crate::archive::EntryContents;
 use crate::markup::REFERENCE;
 use crate::xml::{AndThen as _, Codec, Reader, Simple, Writer, codec, holds_text, named, sides};
 use crate::{Alphabet, BcfError, Constraint, IfcGuid, Text};
@@ -47,11 +47,11 @@ const HEIGHT: &str = "Height";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Visualization {
-    pub components: Components,
+    pub components: Components = Components { .. },
     pub camera: Camera,
-    pub lines: Vec<Line>,
-    pub clipping_planes: Vec<ClippingPlane>,
-    pub bitmaps: Vec<Bitmap>,
+    pub lines: Vec<Line> = Vec::new(),
+    pub clipping_planes: Vec<ClippingPlane> = Vec::new(),
+    pub bitmaps: Vec<Bitmap> = Vec::new(),
 }
 
 codec! {
@@ -164,9 +164,9 @@ impl Simple for StrictlyPositiveFinite {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Components {
-    pub selection: Vec<Component>,
-    pub visibility: Option<Visibility>,
-    pub coloring: Vec<Coloring>,
+    pub selection: Vec<Component> = Vec::new(),
+    pub visibility: Option<Visibility> = None,
+    pub coloring: Vec<Coloring> = Vec::new(),
 }
 
 impl Components {
@@ -213,7 +213,7 @@ impl Components {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Component {
-    pub originating_system: Option<Text>,
+    pub originating_system: Option<Text> = None,
     pub reference: EitherOrBoth<IfcGuid, Text>,
 }
 
@@ -337,8 +337,7 @@ impl Codec for Vector3<f64> {
 
 impl Codec for Unit<Vector3<f64>> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        Vector3::read(reader, node)
-            .and_then(|vector| unit(vector).map_or_else(|| Validated::fail(reader.local_name(node).map_or_else(convert::identity, |element| reader.refused(element, None))), Validated::Good))
+        Vector3::read(reader, node).and_then(|vector| Validated::from(unit(vector).ok_or_else(|| reader.element_error(node, |element| reader.refused(element, None)))))
     }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.as_ref().write(writer, node) }
@@ -409,11 +408,8 @@ impl TryFrom<Box<[u8]>> for Image {
 impl Codec for Image {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
         let text = reader.text(node);
-        Validated::from(
-            reader
-                .file(text.trim())
-                .and_then(|content| Self::try_from(content).map_err(|_: Box<[u8]>| reader.local_name(node).map_or_else(convert::identity, |element| reader.refused(element, Some(text.trim()))))),
-        )
+        let name = text.trim();
+        Validated::from(reader.file(name).and_then(|content| Self::try_from(content).map_err(|_: Box<[u8]>| reader.element_error(node, |element| reader.refused(element, Some(name))))))
     }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
@@ -421,7 +417,7 @@ impl Codec for Image {
         let held = Sha256::digest(content);
         let name = format!("{}.{}", HEXLOWER.encode_display(held.as_ref()), <&str>::from(format));
         writer.xot.append_text(node, &name).map_err(writer.xml())?;
-        writer.file(&name, content, Some(held), CompressionMethod::Stored)
+        writer.store(&name, EntryContents::Image { bytes: content, digest: held })
     }
 
     fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> { holds_text(reader.xot, node).then(|| Self::read(reader, node)) }
@@ -432,18 +428,13 @@ impl Codec for Image {
 fn placement(reader: &Reader<'_>, node: Node, [location, direction, up]: [&'static str; 3]) -> Validated<Isometry3<f64>, BcfError> {
     reader
         .element::<Point3<f64>>(node, &[], location)
-        .map3(reader.element::<Vector3<f64>>(node, &[], direction), reader.element::<Vector3<f64>>(node, &[], up), |origin, toward, upward| (origin, toward, upward))
-        .and_then(|(origin, toward, upward)| {
-            unit(toward)
-                .zip(unit(upward))
-                .and_then(|(forward, upward)| {
-                    Unit::try_new(upward.cross(&forward), 0.0).map(|right| {
-                        let rotation = UnitQuaternion::from_basis_unchecked(&[*right, forward.cross(&right), *forward]);
-                        Isometry3::from_parts(Translation3::from(origin.coords), rotation)
-                    })
-                })
-                .map_or_else(|| Validated::fail(reader.refused(up, None)), Validated::Good)
+        .map3(reader.element::<Vector3<f64>>(node, &[], direction), reader.element::<Vector3<f64>>(node, &[], up), |origin, toward, upward| {
+            let forward = unit(toward)?;
+            let right = Unit::try_new(unit(upward)?.cross(&forward), 0.0)?;
+            let rotation = UnitQuaternion::from_basis_unchecked(&[*right, forward.cross(&right), *forward]);
+            Some(Isometry3::from_parts(Translation3::from(origin.coords), rotation))
         })
+        .and_then(|pose| Validated::from(pose.ok_or_else(|| reader.refused(up, None))))
 }
 
 fn place(writer: &mut Writer<'_>, node: Node, [location, direction, up]: [&'static str; 3], placement: &Isometry3<f64>) -> Result<(), BcfError> {

@@ -11,21 +11,15 @@ use crate::views::{Filter, Sort};
 
 // --- [IDENTIFIERS]
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display)]
-#[repr(transparent)]
-pub struct WorkbookId(pub Uuid);
+macro_rules! identifiers {
+    ($($id:ident),+) => {$(
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display)]
+        #[repr(transparent)]
+        pub struct $id(pub Uuid);
+    )+};
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display)]
-#[repr(transparent)]
-pub struct SheetId(pub Uuid);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display)]
-#[repr(transparent)]
-pub struct FieldId(pub Uuid);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display)]
-#[repr(transparent)]
-pub struct RecordId(pub Uuid);
+identifiers!(WorkbookId, SheetId, FieldId, RecordId);
 
 // --- [DEFINITIONS]
 
@@ -63,6 +57,8 @@ pub struct Field {
 
 impl Field {
     pub fn new(name: impl Into<String>, kind: FieldKind) -> Self { Self { name: name.into(), kind, required: false, unique: false, default: None, result: None } }
+
+    pub(super) fn scalar(&self, field: FieldId) -> Result<&Self, ModelError> { self.kind.link().is_none().then_some(self).ok_or(ModelError::Field { field, reason: FieldViolation::ExpectedScalar }) }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,25 +102,9 @@ impl FieldKind {
     }
 
     #[must_use]
-    pub const fn computed(&self) -> bool { self.relation().is_some() || self.formula().is_some() }
-
-    pub(super) const fn formula(&self) -> Option<&Formula> {
-        match self {
-            Self::Formula(formula) | Self::Rollup { formula, .. } => Some(formula),
-            Self::Text
-            | Self::Number
-            | Self::Integer
-            | Self::Boolean
-            | Self::Date
-            | Self::DateTime
-            | Self::Time
-            | Self::Duration
-            | Self::Select(_)
-            | Self::MultiSelect(_)
-            | Self::Link { .. }
-            | Self::Lookup { .. }
-            | Self::Count(_) => None,
-        }
+    pub const fn computed(&self) -> bool {
+        let (relation, formula) = self.inputs();
+        relation.is_some() || formula.is_some()
     }
 
     pub(super) const fn link(&self) -> Option<(SheetId, bool)> {
@@ -147,27 +127,40 @@ impl FieldKind {
         }
     }
 
-    pub(super) const fn relation(&self) -> Option<&Relation> {
+    pub(super) const fn inputs(&self) -> (Option<&Relation>, Option<&Formula>) {
         match self {
-            Self::Lookup { relation, .. } | Self::Count(relation) | Self::Rollup { relation, .. } => Some(relation),
-            Self::Text
-            | Self::Number
-            | Self::Integer
-            | Self::Boolean
-            | Self::Date
-            | Self::DateTime
-            | Self::Time
-            | Self::Duration
-            | Self::Select(_)
-            | Self::MultiSelect(_)
-            | Self::Link { .. }
-            | Self::Formula(_) => None,
+            Self::Formula(formula) => (None, Some(formula)),
+            Self::Rollup { relation, formula } => (Some(relation), Some(formula)),
+            Self::Lookup { relation, .. } | Self::Count(relation) => (Some(relation), None),
+            Self::Text | Self::Number | Self::Integer | Self::Boolean | Self::Date | Self::DateTime | Self::Time | Self::Duration | Self::Select(_) | Self::MultiSelect(_) | Self::Link { .. } =>
+                (None, None),
         }
     }
 
-    pub(super) fn normalized(&self, value: LiteralValue) -> Option<LiteralValue> {
+    pub(super) const fn key(&self) -> Option<&Self> {
+        match self {
+            Self::Select(_) | Self::Text => Some(&Self::Text),
+            Self::Number | Self::Integer | Self::Boolean | Self::Date | Self::DateTime | Self::Time | Self::Duration => Some(self),
+            Self::MultiSelect(_) | Self::Link { .. } | Self::Lookup { .. } | Self::Count(_) | Self::Rollup { .. } | Self::Formula(_) => None,
+        }
+    }
+
+    pub(super) fn normalized(&self, value: LiteralValue) -> Option<LiteralValue> { self.convert(value, None) }
+
+    pub(super) fn result(&self, value: LiteralValue, system: DateSystem) -> LiteralValue {
+        self.convert(value, Some(system)).unwrap_or_else(|| LiteralValue::Error(ExcelError::new(ExcelErrorKind::Value)))
+    }
+
+    fn convert(&self, value: LiteralValue, system: Option<DateSystem>) -> Option<LiteralValue> {
+        let invalid_number = || LiteralValue::Error(ExcelError::new(ExcelErrorKind::Num));
+        let serial = |input| match (system, input) {
+            (Some(_), LiteralValue::Number(days)) => Some(days),
+            (Some(_), LiteralValue::Int(days)) => exact_number(days),
+            _ => None,
+        };
         match value {
             LiteralValue::Empty => Some(value),
+            LiteralValue::Error(_) if system.is_some() => Some(value),
             value => match (self, value) {
                 (Self::Integer, value @ LiteralValue::Int(_))
                 | (Self::Text, value @ LiteralValue::Text(_))
@@ -187,15 +180,18 @@ impl FieldKind {
                     let choice = |row: &Vec<LiteralValue>| matches!(row, deref!([LiteralValue::Text(text)]) if options.contains_key(text));
                     (rows.iter().all(choice) && rows.iter().all_unique()).then_some(LiteralValue::Array(rows))
                 }
+                (Self::Date, input) => {
+                    let days = serial(input).filter(|days| days.fract() == 0.0)?;
+                    Some(try_serial_to_date_for(system?, days).map_or_else(LiteralValue::Error, LiteralValue::Date))
+                }
+                (Self::DateTime, input) => Some(try_serial_to_datetime_subsec_for(system?, serial(input)?).map_or_else(LiteralValue::Error, LiteralValue::DateTime)),
+                (Self::Time, input) => Some(fraction_to_time(serial(input)?).map_or_else(invalid_number, LiteralValue::Time)),
+                (Self::Duration, input) => Some(days_fraction_to_duration(serial(input)?).map_or_else(invalid_number, LiteralValue::Duration)),
                 (
                     Self::Text
                     | Self::Number
                     | Self::Integer
                     | Self::Boolean
-                    | Self::Date
-                    | Self::DateTime
-                    | Self::Time
-                    | Self::Duration
                     | Self::Select(_)
                     | Self::MultiSelect(_)
                     | Self::Link { .. }
@@ -206,34 +202,6 @@ impl FieldKind {
                     _,
                 ) => None,
             },
-        }
-    }
-
-    pub(super) fn result(&self, value: LiteralValue, system: DateSystem) -> LiteralValue {
-        let serial = |days: f64| match self {
-            Self::Date if days.fract() == 0.0 => Some(try_serial_to_date_for(system, days).map_or_else(LiteralValue::Error, LiteralValue::Date)),
-            Self::DateTime => Some(try_serial_to_datetime_subsec_for(system, days).map_or_else(LiteralValue::Error, LiteralValue::DateTime)),
-            Self::Time => Some(fraction_to_time(days).map_or_else(|| LiteralValue::Error(ExcelError::new(ExcelErrorKind::Num)), LiteralValue::Time)),
-            Self::Duration => Some(days_fraction_to_duration(days).map_or_else(|| LiteralValue::Error(ExcelError::new(ExcelErrorKind::Num)), LiteralValue::Duration)),
-            Self::Text
-            | Self::Number
-            | Self::Integer
-            | Self::Boolean
-            | Self::Date
-            | Self::Select(_)
-            | Self::MultiSelect(_)
-            | Self::Link { .. }
-            | Self::Lookup { .. }
-            | Self::Count(_)
-            | Self::Rollup { .. }
-            | Self::Formula(_) => None,
-        };
-        let normalized = |input| self.normalized(input).unwrap_or_else(|| LiteralValue::Error(ExcelError::new(ExcelErrorKind::Value)));
-        match value {
-            LiteralValue::Error(_) | LiteralValue::Empty => value,
-            LiteralValue::Number(days) => serial(days).unwrap_or_else(|| normalized(value)),
-            LiteralValue::Int(days) => exact_number(days).and_then(serial).unwrap_or_else(|| normalized(value)),
-            _ => normalized(value),
         }
     }
 }
@@ -247,7 +215,7 @@ pub enum Link {
     Match { from: FieldId, to: FieldId },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Relation {
     pub via: Vec<Link>,
     pub filter: Filter,
@@ -256,7 +224,7 @@ pub struct Relation {
 }
 
 impl From<Link> for Relation {
-    fn from(value: Link) -> Self { Self { via: vec![value], filter: Filter::default(), sort: Vec::new() } }
+    fn from(value: Link) -> Self { Self { via: vec![value], ..Self::default() } }
 }
 
 // --- [ERRORS]

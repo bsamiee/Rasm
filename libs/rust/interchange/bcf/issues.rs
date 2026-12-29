@@ -11,7 +11,6 @@ use typed_path::{Utf8UnixComponent, Utf8UnixPath};
 use url::Url;
 use validated::Validated;
 use xot::Node;
-use zip::CompressionMethod;
 
 use crate::archive::{ArchiveReader, ArchiveWriter, CENTRAL_DIRECTORY, EntryContents, WriteEntry as _, resolve};
 use crate::markup::{TOPIC, Topic};
@@ -204,7 +203,7 @@ impl Issues {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
     pub id: Text,
-    pub name: Option<Text>,
+    pub name: Option<Text> = None,
 }
 
 codec! {
@@ -217,7 +216,7 @@ codec! {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
     pub filename: Text,
-    pub description: Option<Text>,
+    pub description: Option<Text> = None,
     pub content: Box<[u8]>,
 }
 
@@ -234,7 +233,7 @@ impl Keyed for Document {
         let Self { filename, description, content } = self;
         writer.element(node, &[], FILENAME, filename)?;
         writer.element(node, &[], DESCRIPTION, description)?;
-        writer.file(&document_entry(key), content, None, CompressionMethod::Deflated)
+        writer.store(&document_entry(key), EntryContents::Document(content))
     }
 }
 

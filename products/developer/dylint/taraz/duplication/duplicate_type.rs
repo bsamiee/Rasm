@@ -155,7 +155,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
         let typeck = cx.typeck_results();
         let external = expanded_externally(cx, expr.span);
         let matching = match expr.kind {
-            ExprKind::Match(scrutinee, arms, MatchSource::Normal) if !external =>
+            ExprKind::Match(scrutinee, arms, MatchSource::Normal | MatchSource::Postfix) if !external =>
                 typeck.expr_ty_adjusted(scrutinee).peel_refs().ty_adt_def().filter(|adt| adt.is_enum() && arms.len() == adt.variants().len()).map(|source| (source, arms)),
             _ => None,
         }

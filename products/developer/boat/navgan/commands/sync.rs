@@ -11,7 +11,7 @@ use super::session::Connection;
 use crate::Context;
 use crate::errors::{AppError, Failure};
 use crate::output::{self, Named, Seconds};
-use crate::pool::{Pool, Want};
+use crate::pool::Pool;
 use crate::project::Workspace;
 use crate::runner::Spec;
 use crate::state::{Lease, LeaseKind};
@@ -42,9 +42,8 @@ pub(super) fn run(ctx: &Context, revision: Option<&str>) -> Result<u8, AppError>
     let began = Instant::now();
     let (workspace, project) = Workspace::open(&ctx.paths, revision)?;
     workspace.head()?;
-    let want = revision.map_or(Want::Own, |_| Want::Spare);
     let pool = Pool::of(ctx, workspace, project)?;
-    let mut connection = Connection::open(&pool, want, Lease::new(LeaseKind::Session, "sync"))?;
+    let mut connection = Connection::open(&pool, pool.placement(), &Lease::new(LeaseKind::Session, "sync"))?;
     let (status, sync) = match synced(ctx, &mut connection, began) {
         Ok(sync) => (Ok(0), Some(sync)),
         Err(error) => (Err(error), None),
@@ -58,7 +57,7 @@ fn synced(ctx: &Context, connection: &mut Connection<'_>, began: Instant) -> Res
     let history = project.config.sync.history;
     let snapshot = workspace.snapshot()?;
     let spec = Spec::new(&project.config, []);
-    let load = |held: &Connection<'_>| sync::mirror(&held.pool.host(&held.taken.target, &held.taken.member, spec.as_ref()), &held.request(&snapshot), &mut io::stderr());
+    let load = |held: &Connection<'_>| sync::mirror(&held.host(spec.as_ref()), &held.request(&snapshot), &mut io::stderr());
     let outcome = match load(connection) {
         Err(error) if connection.taken.warm && matches!(error.cause.as_ref(), Failure::Transfer(TransferError::Connection)) => {
             output::note(format_args!("the connection to {} was stale; reconnecting", connection.taken.member.name));

@@ -176,8 +176,7 @@ impl WelchPlan {
     // --- [FRAME_PROCESSING]
 
     pub fn frames(&self, samples: &Samples, mut visit: impl FnMut(Time, &[Complex<f64>])) -> Result<(), SpectraError> {
-        self.visit([samples], 0..self.count(samples.len())?, |frame, [spectrum]| visit(self.centre(frame), spectrum))?;
-        Ok(())
+        self.visit([samples], 0..self.count(samples.len())?, |frame, [spectrum]| visit(self.centre(frame), spectrum)).map_err(SpectraError::from)
     }
 
     fn count(&self, samples: usize) -> Result<usize, SpectraError> {
@@ -193,9 +192,10 @@ impl WelchPlan {
         let mut scratch = self.transform.make_scratch_vec();
         let positive = positive_bins(self.transform.len());
         frames.try_for_each(|index| {
+            let start = index * self.hop.get();
+            let window = Slice::from(start..start + self.weights.len());
             iter::zip(channels, &mut spectra).try_for_each(|(channel, spectrum)| {
-                let start = index * self.hop.get();
-                self.window(channel.slice_axis(Axis(0), Slice::from(start..start + self.weights.len())), &mut time);
+                self.window(channel.slice_axis(Axis(0), window), &mut time);
                 self.transform.process_with_scratch(&mut time, spectrum, &mut scratch)?;
                 spectrum[positive.clone()].iter_mut().for_each(|bin| *bin *= SQRT_2);
                 Ok::<_, FftError>(())
@@ -209,12 +209,12 @@ impl WelchPlan {
         let length = self.weights.len();
         let width = length as f64;
         let position = |index: usize| index as f64 - (width - 1.0) / 2.0;
-        let (offset, slope) = match self.options.detrend {
-            None => (0.0, 0.0),
-            Some(Trend::Constant) => (window.sum() / width, 0.0),
+        let offset = self.options.detrend.map_or_default(|_| window.sum() / width);
+        let slope = match self.options.detrend {
+            None | Some(Trend::Constant) => 0.0,
             Some(Trend::Linear) => {
                 let moment = window.iter().zip(window.iter().rev()).take(length / 2).enumerate().map(|(index, (&first, &last))| (first - last) * position(index)).sum::<f64>();
-                (window.sum() / width, moment / (width * width.mul_add(width, -1.0) / 12.0))
+                moment / (width * width.mul_add(width, -1.0) / 12.0)
             }
         };
 

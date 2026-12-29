@@ -42,11 +42,10 @@ where G: Clone + GridPointIndex + LatLons {
     meridians.sort_by(|west, east| west.1.total_cmp(&east.1));
     let angular_error = 8.0 * f64::EPSILON * full;
     meridians.dedup_by(|east, west| east.1 - west.1 <= angular_error);
-    let closing = meridians.first().zip(meridians.get(1)).zip(meridians.last()).and_then(|((&(column, first), &(_, next)), &(_, last))| {
-        let step = next - first;
-        ((first + full - last - step).abs() < step / 2.0).then_some((column, first + full))
-    });
-    meridians.extend(closing);
+    let &[(column, west), (_, next)] = meridians.first_chunk().ok_or(Malformed::Grid)?;
+    let step = next - west;
+    let east = meridians[meridians.len() - 1].1;
+    meridians.extend(((west + full - east - step).abs() < step / 2.0).then_some((column, west + full)));
     let bracket = |axis: &[(usize, f64)], at: f64| {
         let (first, last) = (axis.first()?.1, axis.last()?.1);
         let aligned = (first - angular_error..=last + angular_error).contains(&at).then(|| at.clamp(first, last))?;
@@ -59,7 +58,7 @@ where G: Clone + GridPointIndex + LatLons {
         };
         Some(([lower, upper], share))
     };
-    (latitudes.len() >= 2 && meridians.len() >= 2 && latitudes.is_sorted_by(|south, north| south.1 < north.1)).ok_or(Malformed::Grid)?;
+    (latitudes.len() >= 2 && latitudes.is_sorted_by(|south, north| south.1 < north.1)).ok_or(Malformed::Grid)?;
 
     locations
         .iter()
@@ -79,13 +78,10 @@ where G: Clone + GridPointIndex + LatLons {
                 });
                 (native_latitude.to_degrees(), native_longitude.to_degrees(), rotation)
             });
-            let longitude = meridians.first().map_or(longitude, |&(_, first)| {
-                let displacement = (longitude - first).rem_euclid(full);
-                match displacement {
-                    wrapped if full - wrapped <= angular_error => first,
-                    _ => first + displacement,
-                }
-            });
+            let longitude = match (longitude - west).rem_euclid(full) {
+                wrapped if full - wrapped <= angular_error => west,
+                displacement => west + displacement,
+            };
             bracket(&latitudes, latitude).zip(bracket(&meridians, longitude)).map(|(rows, columns)| Cell::new(rows, columns, rotation)).ok_or(Malformed::Outside)
         })
         .collect()

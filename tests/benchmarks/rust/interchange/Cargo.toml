@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -6,6 +8,12 @@ edition.workspace = true
 description       = "IFCX, DWG and BCF read, write, composition and projection benchmarks"
 
 # --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "workloads/lib.rs"
+test    = false
+doctest = false
+bench   = false
 
 [[bench]]
 name    = "timing"
@@ -24,9 +32,8 @@ harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dev-dependencies]
+[dependencies]
 acadrust.workspace             = true
-gungraun.workspace             = true
 itertools.workspace            = true
 kurbo.workspace                = true
 nalgebra.workspace             = true
@@ -35,7 +42,7 @@ nonempty-collections.workspace = true
 parry3d-f64.workspace          = true
 rand.workspace                 = true
 rasm-bcf.workspace             = true
-rasm-bench.workspace           = true
+rasm-bench                     = { workspace = true, public = true }
 rasm-drawing.workspace         = true
 rasm-dwg.workspace             = true
 rasm-ifc.workspace             = true
@@ -46,6 +53,9 @@ typed_floats.workspace         = true
 uom.workspace                  = true
 uuid.workspace                 = true
 zip.workspace                  = true
+
+[dev-dependencies]
+gungraun.workspace = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

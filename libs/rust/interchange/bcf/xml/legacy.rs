@@ -36,7 +36,7 @@ impl Upgrade {
                 let content = reader.archive.read(attachment).map_err(archive_error(attachment.as_str()))?;
                 let filename = Text::try_new(attachment.file_name().unwrap_or(attachment.as_str()))?;
                 let identity = TypedUuid::from_untyped_uuid(derive_guid(&[&(filename.len() as u64).to_le_bytes(), filename.as_bytes(), &content]));
-                self.documents.borrow_mut().entry(identity).or_insert(Document { filename, description: None, content });
+                self.documents.borrow_mut().entry(identity).or_insert(Document { filename, content, .. });
                 vacant.insert(identity);
                 Ok(identity)
             }

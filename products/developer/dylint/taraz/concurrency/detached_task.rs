@@ -9,7 +9,8 @@ use rustc_hir::{Expr, ExprKind, HirId, LetStmt, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_span::{Span, sym};
 
-use crate::definitions::{impl_owner, paths, resolve};
+use crate::bodies::receiver_and_arguments;
+use crate::definitions::{impl_owner, item_path, paths, resolve};
 use crate::origins::expanded_externally;
 use crate::places::{Access, access};
 use crate::report::emit;
@@ -56,34 +57,29 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        expr.res_local_id()
-            .filter(|binding| self.unowned.contains_key(binding))
-            .filter(|_| match access(cx, expr) {
-                Access::Moved | Access::Mutated | Access::Assigned(_) => true,
-                Access::Copied | Access::Borrowed => false,
-            })
-            .into_iter()
-            .for_each(|binding| _ = self.unowned.swap_remove(&binding));
+        expr.res_local_id().filter(|binding| self.unowned.contains_key(binding) && access(cx, expr).invalidates()).into_iter().for_each(|binding| _ = self.unowned.swap_remove(&binding));
 
-        let external = expanded_externally(cx, expr.span);
-        let dropped = match expr.kind {
-            _ if external => None,
-            ExprKind::Call(_, [argument]) if fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop) => self.detached(cx, argument).map(|handle| (handle, expr.span)),
-            ExprKind::Call(..) | ExprKind::MethodCall(..) =>
-                self.detached(cx, expr).filter(|_| is_expr_temporary_value(cx, expr) && matches!(access(cx, expr), Access::Borrowed)).map(|handle| (handle, expr.span.source_callsite())),
-            _ => None,
-        };
-        dropped.into_iter().for_each(|(handle, span)| Self::report(cx, handle, expr.hir_id, span));
-
-        fn_def_id(cx, expr).filter(|called| !external && self.detach_all.contains(called)).and_then(|called| impl_owner(cx.tcx, called).opt_def_id()).into_iter().for_each(|set| {
-            let span = match expr.kind {
-                ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
-                _ => expr.span,
-            };
-            emit(cx, DETACHED_TASK, expr.hir_id, span, format!("`{}::detach_all` detaches every task in the set", cx.tcx.def_path_str(set)), |diag| {
-                diag.help("join the tasks or call `JoinSet::shutdown` to abort them and wait for their exit");
-            });
-        });
+        if !expanded_externally(cx, expr.span) {
+            match (expr.kind, fn_def_id(cx, expr)) {
+                (ExprKind::Call(_, [argument]), Some(called)) if called.is_diag_item(cx, sym::mem_drop) => {
+                    self.detached(cx, argument).into_iter().for_each(|handle| Self::report(cx, handle, expr.hir_id, expr.span));
+                }
+                (_, Some(called))
+                    if self.detach_all.contains(&called)
+                        && let Some((span, ..)) = receiver_and_arguments(expr) =>
+                {
+                    emit(cx, DETACHED_TASK, expr.hir_id, span.to(expr.span.shrink_to_hi()), format!("`{}` detaches every task in the set", item_path(cx, called)), |diag| {
+                        diag.help("join the tasks or call `JoinSet::shutdown` to abort them and wait for their exit");
+                    });
+                }
+                (ExprKind::Call(..) | ExprKind::MethodCall(..), _)
+                    if let Some(handle) = self.detached(cx, expr)
+                        && is_expr_temporary_value(cx, expr)
+                        && matches!(access(cx, expr), Access::Borrowed) =>
+                    Self::report(cx, handle, expr.hir_id, expr.span.source_callsite()),
+                _ => {}
+            }
+        }
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) { mem::take(&mut self.unowned).into_iter().for_each(|(binding, (span, handle))| Self::report(cx, handle, binding, span)); }
@@ -96,18 +92,16 @@ impl Pass {
         let &work = self.handles.get(&dropped)?;
         let origin = expr_or_init(cx, handle);
         let producer = fn_def_id(cx, origin);
-        let lacks_owner = |call: &Expr<'_>| {
-            matches!(call.kind, ExprKind::MethodCall(_, tracker, ..) | ExprKind::Call(_, [tracker, ..])
-                if fn_def_id(cx, tracker.peel_borrows()).is_some_and(|method| self.fresh_trackers.contains(&method)))
-        };
+        let lacks_owner = |call: &Expr<'_>| receiver_and_arguments(call).and_then(|(_, tracker, _)| fn_def_id(cx, tracker.peel_borrows())).is_some_and(|method| self.fresh_trackers.contains(&method));
         let owned = producer.and_then(|method| impl_owner(cx.tcx, method).opt_def_id()).is_some_and(|owner| self.trackers.contains(&owner)) && !lacks_owner(origin)
             || producer.is_some_and(|producer| self.spawns.contains(&producer))
-                && matches!(origin.kind, ExprKind::MethodCall(_, receiver, arguments, _) | ExprKind::Call(receiver, arguments)
-                if iter::chain([receiver], arguments).any(|operand| {
-                    let body = expr_or_init(cx, operand);
-                    typeck.expr_ty_adjusted(operand).opt_def_id().is_some_and(|adt| self.tracked.contains(&adt))
-                        && !(fn_def_id(cx, body).is_some_and(|method| self.tracking.contains(&method)) && lacks_owner(body))
-                }));
+                && receiver_and_arguments(origin).is_some_and(|(_, receiver, arguments)| {
+                    iter::chain([receiver], arguments).any(|operand| {
+                        let body = expr_or_init(cx, operand);
+                        typeck.expr_ty_adjusted(operand).opt_def_id().is_some_and(|adt| self.tracked.contains(&adt))
+                            && !(fn_def_id(cx, body).is_some_and(|method| self.tracking.contains(&method)) && lacks_owner(body))
+                    })
+                });
         (!owned).then_some((dropped, work))
     }
 

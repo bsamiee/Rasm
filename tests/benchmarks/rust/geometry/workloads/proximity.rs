@@ -9,10 +9,11 @@ use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::SharedShape;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_proximity::cloud::{Cloud, Decomposition, Neighborhood};
 use rasm_proximity::contacts::{Interference, clashes};
 use rasm_proximity::projections::{Projection, containing, project};
+use rasm_proximity::rays::RayQuery;
 use rasm_proximity::registration::{Icp, Target, register};
 use rasm_proximity::{Assembly, rays};
 use rasm_stats::OpenUnitInterval;
@@ -173,7 +174,7 @@ fn cloud(points: &[Point3<f64>]) -> Cloud { must(Cloud::new(&must(NESlice::try_f
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::mutating(
         [12_u32, 128],
-        |side| Id::new("bvh-refit", "moved-subset", Size::new(u64::from(side).pow(2), "boxes")),
+        |side| Id::count("bvh-refit", "moved-subset", u64::from(side).pow(2), "boxes"),
         |side| {
             let shape = SharedShape::cuboid(1.0, 1.0, 1.0);
             let moves = (0..side.pow(2))
@@ -187,7 +188,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             output.as_ref().map_err(Refused::joining("placement refused"))?;
             let elements = input.side.pow(2);
             let probes = (0..elements).into_par_iter().map(|index| (center(index, input.side) + Vector3::new(0.1, 0.1, 10.0), -Vector3::z_axis(), ..));
-            let hits = rays::hits(&input.assembly, probes).or_refuse("probe rays refused")?;
+            let hits = rays::query(&input.assembly, probes, RayQuery::first).or_refuse("probe rays refused")?;
             iter::zip(0..elements, &hits).try_for_each(|(index, hit)| {
                 let hit = hit.as_ref().or_refuse("probe ray missed its element")?;
                 Refused::equal(hit.element, index.strict_cast::<usize>(), "element a probe ray strikes")?;
@@ -202,14 +203,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         iproduct!(Order::VARIANTS, RAYS),
-        |(&order, count)| Id::new("ray-hits", order.into(), Size::new(u64::from(count), "rays")),
+        |(&order, count)| Id::count("ray-hits", order.into(), count, "rays"),
         |(&order, count)| {
             ray_batch(count, match order {
                 Order::Coherent => 1,
                 Order::Shuffled => SHUFFLE,
             })
         },
-        |input| rays::hits(&input.assembly, input.rays.par_iter().copied()),
+        |input| rays::query(&input.assembly, input.rays.par_iter().copied(), RayQuery::first),
         |input, output| {
             let hits = output.as_ref().or_refuse("ray batch refused")?;
             Refused::equal(hits.len(), input.expected.len(), "one answer per ray")?;
@@ -233,9 +234,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         RAYS,
-        |count| Id::new("ray-occluded", "shuffled", Size::new(u64::from(count), "rays")),
+        |count| Id::count("ray-occluded", "shuffled", count, "rays"),
         |count| ray_batch(count, SHUFFLE),
-        |input| rays::occluded(&input.assembly, input.rays.par_iter().copied()),
+        |input| rays::query(&input.assembly, input.rays.par_iter().copied(), RayQuery::occluded),
         |input, output| {
             let blocked = output.as_ref().or_refuse("ray batch refused")?;
             Refused::equal(blocked.len(), input.expected.len(), "one answer per ray")?;
@@ -245,7 +246,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         iproduct!(Clustering::VARIANTS, [128_u32, 16_384]),
-        |(&clustering, count)| Id::new("clash", clustering.into(), Size::new(u64::from(count), "boxes")),
+        |(&clustering, count)| Id::count("clash", clustering.into(), count, "boxes"),
         |(&clustering, count)| {
             let members = match clustering {
                 Clustering::Sparse => 2,
@@ -273,7 +274,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         PROBES,
-        |count| Id::new("point-project", "shuffled", Size::new(u64::from(count), "points")),
+        |count| Id::count("point-project", "shuffled", count, "points"),
         probes,
         |input| project(&input.assembly, &input.points, None),
         |input, output| {
@@ -286,7 +287,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         PROBES,
-        |count| Id::new("point-contain", "shuffled", Size::new(u64::from(count), "points")),
+        |count| Id::count("point-contain", "shuffled", count, "points"),
         probes,
         |input| containing(&input.assembly, &input.points, as_const!(PositiveFinite, 0.5)),
         |input, output| {
@@ -299,7 +300,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         [5_000_u32, 1_000_000],
-        |count| Id::new("kd-build", "uniform", Size::new(u64::from(count), "points")),
+        |count| Id::count("kd-build", "uniform", count, "points"),
         |count| {
             let mut rng = ChaCha8Rng::seed_from_u64(SEED);
             iter::repeat_with(|| Point3::from([(); 3].map(|()| rng.random::<f64>()))).take(count.strict_cast::<usize>()).collect_vec()
@@ -318,7 +319,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         SCANS,
-        |[columns, rows]| Id::new("point-cloud", "knn", Size::new(u64::from(columns) * u64::from(rows), "points")),
+        |[columns, rows]| Id::count("point-cloud", "knn", u64::from(columns) * u64::from(rows), "points"),
         |scanned| {
             let mut rng = ChaCha8Rng::seed_from_u64(SEED);
             let (points, tilt) = scan(scanned, &mut rng);
@@ -346,7 +347,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         SCANS,
-        |[columns, rows]| Id::new("point-cloud", "normals", Size::new(u64::from(columns) * u64::from(rows), "points")),
+        |[columns, rows]| Id::count("point-cloud", "normals", u64::from(columns) * u64::from(rows), "points"),
         |scanned| {
             let (points, tilt) = scan(scanned, &mut ChaCha8Rng::seed_from_u64(SEED));
             Orientation { cloud: cloud(&points), points, viewpoint: tilt * Point3::new(0.0, 0.0, 10.0), normal: tilt * Vector3::z_axis() }
@@ -363,7 +364,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         iproduct!(Fit::VARIANTS, [5_000_u32, 500_000]),
-        |(&fit, count)| Id::new("icp", fit.into(), Size::new(u64::from(count), "points")),
+        |(&fit, count)| Id::count("icp", fit.into(), count, "points"),
         |(&fit, count)| {
             let mut rng = ChaCha8Rng::seed_from_u64(SEED);
             let source = iter::zip(0..count, iter::repeat_with(|| rng.random_range(0.0..0.125)).tuples())

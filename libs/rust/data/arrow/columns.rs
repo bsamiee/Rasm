@@ -24,8 +24,21 @@ pub trait Column {
     fn field(name: impl Into<String>) -> Field;
 }
 
-impl Column for Timestamp {
-    fn field(name: impl Into<String>) -> Field { Field::new(name, DataType::Timestamp(TimeUnit::Nanosecond, TimeZone::UTC.iana_name().map(Arc::from)), false) }
+macro_rules! scalars {
+    ($($native:ty => $data_type:expr),+ $(,)?) => {$(
+        impl Column for $native {
+            fn field(name: impl Into<String>) -> Field { Field::new(name, $data_type, false) }
+        }
+    )+};
+}
+
+scalars! {
+    bool => DataType::Boolean,
+    i8 => DataType::Int8, i16 => DataType::Int16, i32 => DataType::Int32, i64 => DataType::Int64,
+    u8 => DataType::UInt8, u16 => DataType::UInt16, u32 => DataType::UInt32, u64 => DataType::UInt64,
+    f32 => DataType::Float32, f64 => DataType::Float64,
+    String => DataType::Utf8,
+    Timestamp => DataType::Timestamp(TimeUnit::Nanosecond, TimeZone::UTC.iana_name().map(Arc::from)),
 }
 
 impl<C> Column for Option<C>

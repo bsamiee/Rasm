@@ -70,12 +70,12 @@ impl Released {
         let live = !phase.ended();
         let pid = session.attached.map(|held| held.pid).or_else(|| debuggees.get(session.first_program()).and_then(|debuggee| debuggee.pid));
 
-        let released = stream::iter(debuggees.iter().enumerate().rev().filter(|(_, debuggee)| !debuggee.ended && !debuggee.connection.is_closed()));
+        let released = stream::iter(debuggees.iter().enumerate().rev().filter(|(_, debuggee)| debuggee.live()));
         released
             .for_each(async |(index, debuggee)| {
                 let Debuggee { connection, capabilities, threads, .. } = debuggee.as_ref();
                 let stopped = phase.focus(Some(index)).and_then(|stop| stop.thread(threads)).filter(|_| live && !ends);
-                let closed = session.adapter.release.filter(|_| live && !ends && index == session.first_program());
+                let closed = session.on_detach.filter(|_| live && !ends && index == session.first_program());
                 attempt("clear breakpoints", live.then(|| breakpoints::apply(session, index, BindingUpdate::Clear))).await;
                 attempt("continue", stopped.map(|thread_id| connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }))).await;
                 let context = Some(EvaluateArgumentsContext::Repl);

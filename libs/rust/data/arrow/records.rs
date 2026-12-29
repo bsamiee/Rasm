@@ -1,5 +1,4 @@
 use core::iter;
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use arrow::array::{Array, ArrayRef, AsArray as _, GenericListArray, LargeListArray, MapArray, MutableArrayData, OffsetSizeTrait, StructArray, make_array, new_empty_array, new_null_array};
@@ -22,65 +21,107 @@ pub trait Record {
 
     fn decode(batch: &RecordBatch) -> Result<Vec<Self>, RecordError>
     where Self: Sized + DeserializeOwned {
-        Projection::new(Self::schema().fields(), batch.schema_ref()).decode(batch)
+        Projection::new(Self::schema(), batch.schema_ref()).decode(batch)
     }
+}
+
+#[macro_export]
+macro_rules! Record {
+    derive() (
+        $(# $meta:tt)* $vis:vis struct $name:ident $(<$($parameter:ident),+ $(,)?>)? {
+            $($(# $attr:tt)* $access:vis $field:ident: $ty:ty),* $(,)?
+        }
+    ) => {
+        $($crate::Record!(@layout $meta);)*
+        $($($crate::Record!(@layout $attr);)*)*
+
+        impl $(<$($parameter),+>)? $crate::Record for $name $(<$($parameter),+>)?
+        where $($ty: $crate::columns::Column,)*
+        {
+            fn schema() -> $crate::SchemaRef {
+                $crate::Record!(@schema [$($($parameter),+)?] $crate::SchemaRef::new($crate::Schema::new([
+                    $(::std::sync::Arc::new(<$ty as $crate::columns::Column>::field(::core::stringify!($field).trim_prefix("r#")))),*
+                ])))
+            }
+        }
+
+        impl $(<$($parameter),+>)? $crate::columns::Column for $name $(<$($parameter),+>)?
+        where Self: $crate::Record
+        {
+            fn field(name: impl ::core::convert::Into<::std::string::String>) -> $crate::Field {
+                $crate::Field::new_struct(name, <Self as $crate::Record>::schema().fields().clone(), false)
+            }
+        }
+    };
+    (@layout [serde(default)]) => {};
+    (@layout [serde(with = $path:literal)]) => {};
+    (@layout [serde($($options:tt)*)]) => { ::core::compile_error!("Implement Record::schema explicitly for custom Serde layouts"); };
+    (@layout $attribute:tt) => {};
+    (@schema [] $schema:expr) => {{
+        static SCHEMA: ::std::sync::LazyLock<$crate::SchemaRef> = ::std::sync::LazyLock::new(|| $schema);
+        ::std::sync::Arc::clone(&SCHEMA)
+    }};
+    (@schema [$($parameter:ident),+] $schema:expr) => { $schema };
 }
 
 pub(super) struct Projection {
-    fields: Fields,
+    target: SchemaRef,
     source: SchemaRef,
     pub(super) positions: Box<[Option<usize>]>,
+    direct: bool,
 }
 
 impl Projection {
-    pub(super) fn new(fields: &Fields, source: &SchemaRef) -> Self {
-        let positions = positions(fields, source.fields()).collect();
-        Self { fields: fields.clone(), source: source.clone(), positions }
+    fn new(target: SchemaRef, source: &SchemaRef) -> Self {
+        let fields = target.fields();
+        let positions = positions(fields, source.fields()).collect::<Box<[_]>>();
+        let direct = fields == source.fields() && positions.iter().copied().eq((0..fields.len()).map(Some));
+        Self { target, source: source.clone(), positions, direct }
     }
 
-    pub(super) fn columns<'batch>(&self, batch: Option<&'batch RecordBatch>) -> Result<Cow<'batch, [ArrayRef]>, RecordError> {
-        let rows = batch.map_or(0, RecordBatch::num_rows);
-        let find = |index: usize| {
-            let declared = &self.source.fields()[index];
-            let array = batch.map_or_else(|| Cow::Owned(new_empty_array(declared.data_type())), |batch| Cow::Borrowed(batch.column(index)));
-            (declared, array)
-        };
-
-        let conform = |(field, position): (&FieldRef, Option<usize>)| {
-            aligned(field, position.map(find), rows)
-                .and_then(|array| match array {
-                    array
-                        if !field.is_nullable()
-                            && let null_rows @ 1.. = array.logical_null_count() =>
-                        Err(RecordError::Nulls { rows: null_rows }),
-                    array => Ok(array),
-                })
-                .map_err(|error| (field.clone(), error))
-        };
-
-        match batch {
-            Some(batch)
-                if self.fields == *self.source.fields()
-                    && self.positions.iter().copied().eq((0..self.fields.len()).map(Some))
-                    && self.fields.iter().zip(batch.columns()).all(|(field, array)| field.is_nullable() || array.logical_null_count() == 0) =>
-                Ok(Cow::Borrowed(batch.columns())),
-            _ => self
-                .fields
-                .iter()
-                .zip(self.positions.iter().copied())
-                .map(conform)
-                .collect::<Validated<Vec<_>, _>>()
-                .ok()
-                .map(Cow::Owned)
-                .map_err(|columns| RecordError::Columns { found: self.source.clone(), columns }),
+    pub(super) fn projected(self, source: &SchemaRef) -> Self {
+        match source {
+            source if *source == self.source => self,
+            _ => Self::new(self.target, source),
         }
+    }
+
+    pub(super) fn for_reading(target: SchemaRef, source: &SchemaRef) -> Result<Self, RecordError> {
+        let projection = Self::new(target, source);
+        serde_arrow::Deserializer::from_arrow(projection.target.fields(), &projection.columns(None)?)?;
+        Ok(projection)
+    }
+
+    fn columns(&self, batch: Option<&RecordBatch>) -> Result<Vec<ArrayRef>, RecordError> {
+        let rows = batch.map_or(0, RecordBatch::num_rows);
+        let columns = batch.map(RecordBatch::columns);
+        self.target
+            .fields()
+            .iter()
+            .zip(&self.positions)
+            .map(|(field, &position)| {
+                aligned(field, position, self.source.fields(), columns, rows)
+                    .and_then(|array| match array {
+                        array
+                            if !field.is_nullable()
+                                && let nulls @ 1.. = array.logical_null_count() =>
+                            Err(RecordError::Nulls { rows: nulls }),
+                        array => Ok(array),
+                    })
+                    .map_err(|error| (field.clone(), error))
+            })
+            .collect::<Validated<_, _>>()
+            .ok()
+            .map_err(|columns| RecordError::Columns { found: self.source.clone(), columns })
     }
 
     pub(super) fn decode<T>(&self, batch: &RecordBatch) -> Result<Vec<T>, RecordError>
     where T: DeserializeOwned {
-        match self.fields.as_ref() {
+        match self.target.fields().as_ref() {
             [] => iter::repeat_with(|| T::deserialize(MapDeserializer::new(iter::empty::<(&str, &str)>()))).take(batch.num_rows()).collect(),
-            [_, ..] => serde_arrow::from_arrow(&self.fields, &self.columns(Some(batch))?),
+            fields if self.direct && iter::zip(fields, batch.columns()).all(|(field, array)| field.is_nullable() || array.logical_null_count() == 0) =>
+                serde_arrow::from_arrow(fields, batch.columns()),
+            fields => serde_arrow::from_arrow(fields, &self.columns(Some(batch))?),
         }
         .map_err(RecordError::from)
     }
@@ -95,9 +136,16 @@ fn positions<'schema>(fields: &'schema Fields, source: &'schema Fields) -> impl 
     fields.iter().map(move |field| indices.get(field.name()).copied())
 }
 
-fn aligned(expected: &FieldRef, found: Option<(&FieldRef, Cow<'_, ArrayRef>)>, rows: usize) -> Result<ArrayRef, RecordError> {
-    match found {
-        Some((field, array)) => conformed(expected, field, &array),
+fn aligned(expected: &FieldRef, position: Option<usize>, fields: &Fields, columns: Option<&[ArrayRef]>, rows: usize) -> Result<ArrayRef, RecordError> {
+    match position {
+        Some(index) => {
+            let field = &fields[index];
+            let array = match columns {
+                Some(columns) => &columns[index],
+                None => &new_empty_array(field.data_type()),
+            };
+            conformed(expected, field, array)
+        }
         None if expected.is_nullable() => Ok(new_null_array(expected.data_type(), rows)),
         None => Err(RecordError::Absent),
     }
@@ -117,8 +165,7 @@ fn conformed(expected: &FieldRef, found: &FieldRef, array: &ArrayRef) -> Result<
                 .iter()
                 .zip(positions(fields, structs.fields()))
                 .map(|(field, position)| {
-                    let member = position.map(|index| (&structs.fields()[index], Cow::Borrowed(structs.column(index))));
-                    aligned(field, member, structs.len()).map_err(|source| RecordError::Member { field: field.clone(), source: Box::new(source) })
+                    aligned(field, position, structs.fields(), Some(structs.columns()), structs.len()).map_err(|source| RecordError::Member { field: field.clone(), source: Box::new(source) })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Arc::new(StructArray::try_new_with_length(fields.clone(), columns, structs.nulls().cloned(), structs.len())?))

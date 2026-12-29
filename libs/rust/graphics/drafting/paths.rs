@@ -1,6 +1,7 @@
 use core::iter;
 use core::range::Range;
 
+use itertools::Itertools as _;
 use kurbo::{BezPath, ParamCurve as _, ParamCurveArclen as _, ParamCurveDeriv as _, PathEl, PathSeg, Point, Vec2};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator as _};
 use rasm_drawing::PositiveLength;
@@ -17,13 +18,14 @@ pub(super) struct MeasuredPath {
 impl MeasuredPath {
     pub(super) fn new(segments: impl IntoIterator<Item = PathSeg>, accuracy: f64) -> Option<Self> { Some(Self { spans: measured(segments, accuracy).try_into_nonempty_iter()?.collect(), accuracy }) }
 
-    pub(super) fn stations(&self, distances: impl IntoIterator<Item = f64>) -> impl Iterator<Item = Option<(PathSeg, f64)>> {
-        distances.into_iter().scan(self.spans.as_ref().as_slice(), move |remaining, at| {
-            Some(remaining.iter().position(|&(_, _, end)| end >= at).map(|index| {
-                *remaining = &remaining[index..];
-                let span @ (segment, ..) = remaining[0];
-                (segment, parameter(span, at, self.accuracy))
-            }))
+    pub(super) fn stations(&self, indices: impl Iterator<Item = u32>, step: f64) -> impl Iterator<Item = (PathSeg, f64)> {
+        let (first, tail) = self.spans.split_first();
+        let mut remaining = tail.iter();
+        let length = self.spans.last().2;
+        indices.scan(first, move |span, index| {
+            let at = (f64::from(index) * step).min(length);
+            *span = remaining.peeking_take_while(|&&(_, from, _)| from < at).last().unwrap_or(*span);
+            Some((span.0, parameter(**span, at, self.accuracy)))
         })
     }
 

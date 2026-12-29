@@ -11,7 +11,7 @@ use parry3d_f64::bounding_volume::{Aabb, BoundingVolume as _};
 use parry3d_f64::math::Vector;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_implicit_modeling::domain::bounds;
 use rasm_implicit_modeling::expressions::{Lattice, UnitCell, lattice};
 use rasm_implicit_modeling::meshing::{Boundary, mesh};
@@ -100,7 +100,7 @@ fn spacing(resolution: u32) -> f64 { 2.0 * EXTENT / f64::from(resolution) }
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Body::VARIANTS, RESOLUTIONS),
-        |(&body, resolution)| Id::new("sdf-sample", body.into(), Size::new(u64::from(resolution).pow(3), "samples")),
+        |(&body, resolution)| Id::count("sdf-sample", body.into(), u64::from(resolution).pow(3), "samples"),
         |(&body, resolution)| {
             let field: fn(&Point3<f64>) -> (f64, Vector3<f64>) = match body {
                 Body::Sphere => |point| (point.coords.norm() - f64::from(RADIUS), point.coords.normalize()),
@@ -127,7 +127,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             iproduct!(Body::VARIANTS, RESOLUTIONS),
-            |(&body, resolution)| Id::new("dual-contour", body.into(), Size::new(u64::from(resolution).pow(3), "cells")),
+            |(&body, resolution)| Id::count("dual-contour", body.into(), u64::from(resolution).pow(3), "cells"),
             |(&body, resolution)| Contouring { shape: shape(body.tree()), body, spacing: spacing(resolution), domain: domain() },
             |input| {
                 mesh(
@@ -173,7 +173,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         RESOLUTIONS,
-        |resolution| Id::new("interval-bounds", "lattice", Size::new(u64::from(resolution).pow(3), "cells")),
+        |resolution| Id::count("interval-bounds", "lattice", u64::from(resolution).pow(3), "cells"),
         |resolution| Enclosure {
             shape: shape((Body::Lattice.tree().abs() - SHEET).max(Body::Sphere.tree())),
             size: spacing(resolution),
@@ -195,7 +195,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             [1_000_u32, 100_000],
-            |count| Id::new("surface-project", "lattice", Size::new(u64::from(count), "points")),
+            |count| Id::count("surface-project", "lattice", count, "points"),
             |count| {
                 let mut rng = ChaCha8Rng::seed_from_u64(42);
                 let points = iter::repeat_with(|| Point3::from([(); 3].map(|()| rng.random_range(-EXTENT..EXTENT)))).take(count.strict_cast::<usize>()).collect_vec();

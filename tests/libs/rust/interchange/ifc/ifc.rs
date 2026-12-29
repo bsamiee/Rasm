@@ -49,16 +49,13 @@ fn layer(id: &str, schemas: IndexMap<Box<str>, Schema>, data: Vec<Node>) -> Laye
 
 fn header(id: &str) -> Header { Header { id: id.into(), ifcx_version: IfcxVersion::Alpha, data_version: "1.0".into(), author: "tester".into(), timestamp: "2026-03-15T00:00:00Z".into() } }
 
-fn schemas<'id>(entries: impl IntoIterator<Item = (&'id str, DataType)>) -> IndexMap<Box<str>, Schema> { definitions(entries.into_iter().map(|(id, data_type)| (id, described(data_type)))) }
-
-fn definitions<'id>(entries: impl IntoIterator<Item = (&'id str, ValueDescription)>) -> IndexMap<Box<str>, Schema> {
-    entries.into_iter().map(|(id, value)| (id.into(), Schema { uri: None, value })).collect()
+fn schemas<'id>(entries: impl IntoIterator<Item = (&'id str, impl Into<ValueDescription>)>) -> IndexMap<Box<str>, Schema> {
+    entries.into_iter().map(|(id, value)| (id.into(), Schema { value: value.into(), .. })).collect()
 }
 
-fn described(data_type: DataType) -> ValueDescription { ValueDescription { data_type, optional: false, inherits: Vec::new() } }
-
-fn object<'field>(fields: impl IntoIterator<Item = (&'field str, ValueDescription)>) -> DataType {
-    DataType::Object { restrictions: Some(ObjectRestrictions { values: fields.into_iter().map(|(key, value)| (key.into(), value)).collect() }) }
+fn object<'field>(fields: impl IntoIterator<Item = (&'field str, impl Into<ValueDescription>)>) -> DataType {
+    let values = fields.into_iter().map(|(key, value)| (key.into(), value.into())).collect();
+    DataType::Object { restrictions: Some(ObjectRestrictions { values }) }
 }
 
 fn objects<'id>(ids: impl IntoIterator<Item = &'id str>) -> impl Iterator<Item = (&'id str, DataType)> { ids.into_iter().map(|id| (id, DataType::Object { restrictions: None })) }

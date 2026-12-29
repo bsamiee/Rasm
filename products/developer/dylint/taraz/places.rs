@@ -53,6 +53,15 @@ pub(crate) enum Access<'tcx> {
     Assigned(&'tcx Expr<'tcx>),
 }
 
+impl Access<'_> {
+    pub(crate) const fn invalidates(self) -> bool {
+        match self {
+            Self::Moved | Self::Assigned(_) | Self::Mutated => true,
+            Self::Copied | Self::Borrowed => false,
+        }
+    }
+}
+
 struct TemporaryDrops<'cx, 'tcx> {
     cx: &'cx LateContext<'tcx>,
     found: bool,

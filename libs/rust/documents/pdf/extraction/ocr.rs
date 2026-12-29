@@ -24,7 +24,7 @@ use crate::editing::content::{Graphics, Stacking};
 use crate::objects::page_id;
 use crate::placement::{form, invoke};
 use crate::proofs::Rasterized;
-use crate::{Document, PageError, PdfError};
+use crate::{Document, PdfError};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -184,11 +184,11 @@ pub fn recognize<E>(raster: Rasterized, read: impl FnOnce(&DynamicImage) -> Resu
 pub fn searchable<R>(document: &Document, pages: impl IntoIterator<Item = (usize, R)>) -> Result<(Document, BTreeMap<usize, usize>), PdfError>
 where R: Borrow<Recognition> {
     let pages = pages.into_iter().into_group_map();
-    let prepared = collected(text::pages(document, pages.keys().copied().sorted_unstable(), ReadingOrder::ContentStream)?.map(|native| {
-        let native = native?;
-        let index = native.index;
-        let page = document.page(index).map_err(|source| PageError { index, source })?;
-        let id = page_id(page).map_err(|source| PageError { index, source: source.into() })?;
+    let engine = document.reader()?;
+    let reader = text::Reader::default();
+    let prepared = collected(document.map_pages(pages.keys().copied().sorted_unstable(), |index, page| {
+        let native = reader.read(engine, index, page, ReadingOrder::ContentStream)?;
+        let id = page_id(page)?;
         let (display, size) = frame(page);
         let user = display.inverse();
         let mut indexed = RTree::bulk_load(

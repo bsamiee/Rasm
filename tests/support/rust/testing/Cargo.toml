@@ -5,7 +5,7 @@ cargo-features = ["public-dependency"]
 [package]
 name              = "rasm-testing"
 edition.workspace = true
-description       = "Test support: folders kept after a failed test, isolated commands, counted allocations, and a 1x1 PNG"
+description       = "Test support for temporary folders, isolated commands, counted allocations and fixtures"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -15,17 +15,28 @@ test    = false
 doctest = false
 bench   = false
 
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+allocation = ["dep:spin"]
+json       = ["dep:serde_core", "dep:serde_json", "dep:serde_path_to_error"]
+process    = ["dep:nix", "dep:tokio", "tokio/process"]
+scope      = ["dep:futures-util", "dep:tempfile", "dep:thiserror", "dep:tokio", "tokio/rt"]
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-futures.workspace   = true
-spin.workspace      = true
-tempfile.workspace  = true
-thiserror.workspace = true
-tokio               = { workspace = true, features = ["process", "rt"], public = true }
+futures-util        = { workspace = true, optional = true, features = ["std"] }
+serde_core          = { workspace = true, optional = true, public = true }
+serde_json          = { workspace = true, optional = true, public = true }
+serde_path_to_error = { workspace = true, optional = true, public = true }
+spin                = { workspace = true, optional = true }
+tempfile            = { workspace = true, optional = true }
+thiserror           = { workspace = true, optional = true }
+tokio               = { workspace = true, optional = true, public = true }
 
 [target."cfg(unix)".dependencies]
-nix = { workspace = true, public = true, features = ["signal"] }
+nix = { workspace = true, optional = true, public = true, features = ["signal"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

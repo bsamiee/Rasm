@@ -19,7 +19,7 @@ use typstyle_core::Typstyle;
 use validated::Validated;
 
 use crate::errors::Failure;
-use crate::fixture::{file_id, project, project_at, tempdir};
+use crate::fixture::{failed_world, file_id, project, project_at, tempdir};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -125,15 +125,11 @@ fn source_navigation_resolves_multibyte_definition_after_the_next_revision_fails
     let mut project = base.editor();
     let id = project.main;
     project.edit(id, |source| source.replace("#include \"missing.typ\""))?;
-    let failed = match project.compile::<PagedDocument>() {
-        Err(TypstError::Diagnostics { world: Some(world), .. }) => Ok(world),
-        Err(error) => Err(error.into()),
-        Ok(_) => Err(Failure::from(Location::caller())),
-    }?;
+    let failed = failed_world(&project)?;
     let missing = file_id("missing.typ")?;
     assert!(failed.files.ids().any(|dependency| dependency == missing));
     assert_matches!(failed.source(missing), Err(FileError::NotFound(_)));
-    project.revise([Change::Write { file: missing, bytes: Some(Bytes::from_string("New file")) }])?;
+    project.revise([Change::write(missing, "New file")])?;
     let repaired = project.compile::<PagedDocument>()?;
     assert_eq!(repaired.world.file(missing)?.as_slice(), b"New file");
     assert_matches!(failed.file(missing), Err(FileError::NotFound(_)));
@@ -354,7 +350,7 @@ fn autocomplete_uses_open_buffers_and_explicit_disk_and_package_catalogs() -> Re
     fs_err::write(directory.path().join("main.typ"), "#include \"\"")?;
     fs_err::write(directory.path().join("on-disk.typ"), "Disk document")?;
     let mut editor = Project::open(directory.path(), VirtualPath::new("main.typ")?, "2026-05-01T00:00Z[UTC]".parse()?)?.into_editor();
-    editor.revise([Change::Write { file: file_id("buffer.typ")?, bytes: Some(Bytes::from_string("Editor buffer")) }])?;
+    editor.revise([Change::write(file_id("buffer.typ")?, "Editor buffer")])?;
     let paths = editor.files.base.loader.siblings(editor.main).collect::<Vec<_>>();
     let packages = [("@local/shared:1.0.0".parse()?, Some("Shared layouts".into()))];
     let catalog = editor.with_catalog(&paths, &packages);

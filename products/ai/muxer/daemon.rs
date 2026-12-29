@@ -24,6 +24,7 @@ use rasm_processes::executable::Binary;
 use rasm_telemetry::metrics::{self, ProcessDetail};
 use serde::Serialize;
 use tokio::time::{self, MissedTickBehavior};
+use tokio_stream::wrappers::IntervalStream;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -111,7 +112,7 @@ impl Daemon {
         const INTERVAL: Duration = Duration::from_secs(5);
         let mut rounds = time::interval(INTERVAL);
         rounds.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        let replaced = stream::poll_fn(|context| rounds.poll_tick(context).map(Some))
+        let replaced = IntervalStream::new(rounds)
             .any(async |_| {
                 let proxies = self.proxies.lock().values().cloned().collect::<Vec<_>>();
                 let servers = stream::iter(proxies).for_each_concurrent(None, async |proxy| proxy.refresh().await);

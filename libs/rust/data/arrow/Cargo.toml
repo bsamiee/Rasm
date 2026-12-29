@@ -29,7 +29,7 @@ futures.workspace    = true
 futures-core         = { workspace = true, public = true }
 itertools.workspace  = true
 jiff                 = { workspace = true, public = true }
-newtype-uuid         = { workspace = true, public = true }
+newtype-uuid         = { workspace = true, public = true, features = ["v7"] }
 nonempty-collections = { workspace = true, public = true }
 parquet              = { workspace = true, public = true }
 serde_arrow          = { workspace = true, public = true }

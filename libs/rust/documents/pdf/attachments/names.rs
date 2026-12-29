@@ -3,11 +3,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hayro_syntax::object::dict::keys::{COLLECTION, D, EMBEDDED_FILES, N, NAMES, NEXT, S, T};
 use itertools::Itertools as _;
-use lopdf::{Dictionary, Object, ObjectId, decode_text_string, text_string};
+use lopdf::{Dictionary, Object, ObjectId, decode_text_string};
 
 use super::{catalog_entry_mut, child_target};
-use crate::objects::trees::{self, Kind, Leaf, Slot};
-use crate::objects::{entry, nested, place, resolved};
+use crate::objects::trees::{self, Leaf, Slot};
+use crate::objects::{decoded, entry, nested, place, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ struct Navigation<'document> {
 
 impl Navigation<'_> {
     fn update(&mut self, structure: &mut lopdf::Document, objects: &[ObjectId]) -> Result<(), lopdf::Error> {
-        let initial = nested(self.source, self.source.catalog()?, &[COLLECTION])?.map(|collection| entry(self.source, collection, D)).transpose()?.flatten().map(Object::as_str).transpose()?;
+        let initial = nested(self.source, self.source.catalog()?, &[COLLECTION])?.map(|collection| decoded(self.source, collection, D, Object::as_str)).transpose()?.flatten();
         initial
             .and_then(|name| self.aliases.get(name))
             .map(|name| {
@@ -154,14 +154,14 @@ impl Navigation<'_> {
 pub(super) fn directory(structure: &lopdf::Document) -> Result<impl Iterator<Item = Result<Leaf<'_>, lopdf::Error>>, lopdf::Error> {
     let names = nested(structure, structure.catalog()?, &[NAMES])?;
     let root = names.and_then(|names| names.as_hashmap().get(EMBEDDED_FILES));
-    Ok(trees::leaves(structure, root, Kind::Names))
+    Ok(trees::read_names(structure, root))
 }
 
 pub(super) fn index(structure: &lopdf::Document) -> Result<Index<'_>, lopdf::Error> {
     directory(structure)?
         .map(|leaf| {
             let leaf = leaf?;
-            Ok((decode_text_string(leaf.key)?, (resolved(structure, leaf.value)?, leaf)))
+            Ok((decode_text_string(leaf.encoded)?, (resolved(structure, leaf.value)?, leaf)))
         })
         .process_results(|entries| Index(entries.into_group_map()))
 }
@@ -171,14 +171,14 @@ pub(super) fn index(structure: &lopdf::Document) -> Result<Index<'_>, lopdf::Err
 pub(super) fn register<'data>(structure: &mut lopdf::Document, added: impl IntoIterator<Item = (&'data str, Object)>) -> Result<(), lopdf::Error> {
     let (mut indexed, taken): (BTreeMap<_, _>, Vec<_>) = directory(structure)?
         .map(|leaf| {
-            let Leaf { key, value, .. } = leaf?;
-            Ok::<_, lopdf::Error>(((key.as_str()?.to_vec(), value.clone()), decode_text_string(key)?))
+            let Leaf { key, encoded, value, .. } = leaf?;
+            Ok::<_, lopdf::Error>(((key.to_vec(), value.clone()), decode_text_string(encoded)?))
         })
         .process_results(|entries| entries.unzip())?;
     let offered = added.into_iter().map(|(name, object)| (name.to_owned(), object));
     trees::aliases(taken, offered, |name, ordinal| format!("{name} ({ordinal})")).try_for_each(|entry| {
         let (alias, object) = entry?;
-        indexed.insert(mem::take(text_string(&alias).as_str_mut()?), object);
+        indexed.insert(trees::text_key(&alias)?, object);
         Ok::<_, lopdf::Error>(())
     })?;
     write_directory(structure, indexed)
@@ -192,7 +192,7 @@ pub(super) fn change(source: &lopdf::Document, structure: &mut lopdf::Document, 
             let assigned = next
                 .map(|name| {
                     occupied.insert(name).ok_or_else(|| lopdf::Error::DictKey(format!("collection alias already used by {name}")))?;
-                    Ok::<_, lopdf::Error>(mem::take(text_string(name).as_str_mut()?))
+                    trees::text_key(name)
                 })
                 .transpose()?;
             Ok::<_, lopdf::Error>((old, assigned))
@@ -202,14 +202,13 @@ pub(super) fn change(source: &lopdf::Document, structure: &mut lopdf::Document, 
     navigation.update(structure, objects)?;
     let files = directory(structure)?
         .map(|leaf| {
-            let Leaf { key, value, .. } = leaf?;
-            let raw = key.as_str()?;
-            let assigned = match navigation.aliases.remove(raw) {
+            let Leaf { key, encoded, value, .. } = leaf?;
+            let assigned = match navigation.aliases.remove(key) {
                 Some(next) => next,
                 None => {
-                    let name = decode_text_string(key)?;
+                    let name = decode_text_string(encoded)?;
                     (!occupied.contains(name.as_str())).ok_or_else(|| lopdf::Error::DictKey(format!("collection alias already used by {name}")))?;
-                    Some(raw.to_vec())
+                    Some(key.to_vec())
                 }
             };
             Ok::<_, lopdf::Error>(assigned.map(|name| (name, value.clone())))
@@ -221,13 +220,12 @@ pub(super) fn change(source: &lopdf::Document, structure: &mut lopdf::Document, 
 
 // --- [DIRECTORY_WRITING]
 
-pub(super) fn member_mut(structure: &mut lopdf::Document, Slot { leaf, list, index }: Slot) -> Result<&mut Object, lopdf::Error> {
-    let entries = match (leaf, list) {
-        (_, Some(id)) => structure.get_object_mut(id)?,
-        (Some(id), None) => structure.get_dictionary_mut(id)?.get_mut(NAMES)?,
-        (None, None) => catalog_entry_mut(structure, NAMES)?.get_mut(EMBEDDED_FILES)?.as_dict_mut()?.get_mut(NAMES)?,
-    };
-    entries.as_array_mut()?.get_mut(index).ok_or(lopdf::Error::InvalidOffset(index))
+pub(super) fn member_mut(structure: &mut lopdf::Document, slot: Slot) -> Result<&mut Object, lopdf::Error> {
+    let (entries, index) = slot.entries(structure, |structure, id| match id {
+        Some(id) => structure.get_object_mut(id),
+        None => catalog_entry_mut(structure, NAMES)?.get_mut(EMBEDDED_FILES),
+    })?;
+    entries.get_mut(index).ok_or(lopdf::Error::InvalidOffset(index))
 }
 
 fn write_directory(structure: &mut lopdf::Document, files: BTreeMap<Vec<u8>, Object>) -> Result<(), lopdf::Error> {

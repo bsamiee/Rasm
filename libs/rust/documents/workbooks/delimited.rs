@@ -1,10 +1,10 @@
-use core::{fmt, iter};
-use std::io::{self, Read, Write};
+use core::iter;
+use std::io::{Read, Write};
 
 use calamine::{Cell, CellType, Data, DataType, Dimensions, Range};
 use csv::{ByteRecord, Reader, StringRecord, Writer};
 
-use crate::cells::{Value, excel_error};
+use crate::cells::Value;
 use crate::{RowError, WorkbooksError};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -51,46 +51,21 @@ where D: DataType {
         let right = u64::from(left).saturating_add(cells.len().saturating_sub(1).saturating_cast());
         let right = u32::try_from(right).map_err(|source| WorkbooksError::Coordinate { cell: (u64::from(row), right), source })?;
         record.clear();
-        match cells {
-            [] => record.push_field(b""),
-            cells => iter::zip(left..=right, cells).try_for_each(|(column, cell)| {
-                let value = Value::from_cell((row, column), cell)?;
-                field(&mut record, &mut scratch, value).map_err(csv::Error::from)?;
-                Ok::<_, WorkbooksError>(())
-            })?,
-        }
+        iter::zip(left..=right, cells).try_for_each(|(column, cell)| {
+            match Value::from_cell((row, column), cell)? {
+                Value::Text(text) => record.push_field(text.as_bytes()),
+                Value::Empty => record.push_field(b""),
+                value @ (Value::Integer(_) | Value::Number(_) | Value::Boolean(_) | Value::Date(_) | Value::Time(_) | Value::DateTime(_) | Value::Duration(_) | Value::Error(_)) => {
+                    scratch.clear();
+                    write!(&mut scratch, "{value}").map_err(csv::Error::from)?;
+                    record.push_field(&scratch);
+                }
+            }
+            Ok::<_, WorkbooksError>(())
+        })?;
+        cells.is_empty().then(|| record.push_field(b""));
         writer.write_byte_record(&record).map_err(WorkbooksError::from)?;
         let right = extent.map_or(right, |prior| prior.end.1.max(right));
         Ok(Some(Dimensions::new((top, left), (row, right))))
     })
-}
-
-fn field(record: &mut ByteRecord, scratch: &mut Vec<u8>, value: Value<'_>) -> io::Result<()> {
-    let mut render = |arguments: fmt::Arguments<'_>| {
-        scratch.clear();
-        scratch.write_fmt(arguments)?;
-        record.push_field(scratch);
-        Ok(())
-    };
-    match value {
-        Value::Text(text) => {
-            record.push_field(text.as_bytes());
-            Ok(())
-        }
-        Value::Empty => {
-            record.push_field(b"");
-            Ok(())
-        }
-        Value::Error(error) => {
-            record.push_field(excel_error(error).as_bytes());
-            Ok(())
-        }
-        Value::Integer(value) => render(format_args!("{value}")),
-        Value::Number(value) => render(format_args!("{value}")),
-        Value::Boolean(value) => render(format_args!("{value}")),
-        Value::Date(value) => render(format_args!("{value}")),
-        Value::Time(value) => render(format_args!("{value}")),
-        Value::DateTime(value) => render(format_args!("{value}")),
-        Value::Duration(value) => render(format_args!("{value}")),
-    }
 }

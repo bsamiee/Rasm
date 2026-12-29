@@ -1,7 +1,9 @@
+#![feature(default_field_values, deref_patterns, error_reporter, float_gamma, integer_casts)]
+
 use core::borrow::Borrow;
 
 use itertools::Itertools as _;
-use rasm_bench::{Case, Refuse as _, Refused};
+use rasm_bench::{Case, Refuse as _, Refused, digest};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -17,6 +19,8 @@ mod stats;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn digest_f64(values: impl IntoIterator<Item: Borrow<f64>>) -> u64 { digest(values.into_iter().map(|value| value.borrow().to_le_bytes())) }
+
 fn near_each(actual: impl IntoIterator<Item: Borrow<f64>>, expected: impl IntoIterator<Item: Borrow<f64>>, tolerance: impl Fn(f64) -> f64, fact: &'static str) -> Result<(), Refused> {
     actual.into_iter().zip_longest(expected).try_for_each(|pair| {
         let (found, wanted) = pair.both().or_refuse(fact)?;
@@ -27,7 +31,7 @@ fn near_each(actual: impl IntoIterator<Item: Borrow<f64>>, expected: impl IntoIt
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub fn cases() -> impl Iterator<Item = Case> {
     dependencies::cases()
         .chain(layout::cases())
         .chain(networks::cases())

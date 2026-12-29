@@ -7,7 +7,6 @@ use futures::future::Either;
 use rasm_processes::Group;
 use rasm_processes_tests::Mode;
 use rstest::rstest;
-use tempfile::TempDir;
 #[cfg(unix)]
 use tokio::io::AsyncReadExt as _;
 use tokio::io::AsyncWriteExt as _;
@@ -23,8 +22,8 @@ use crate::Failure;
 #[case::hung_reader(None)]
 #[tokio::test]
 async fn normal_exit_reaps_even_when_the_reader_hangs(#[case] expected: Option<&str>) -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let child = Group::spawn(peer(folder.path(), Mode::Clean)?, GRACE)?;
+    let (_folder, command) = peer(Mode::Clean)?;
+    let child = Group::spawn(command, GRACE)?;
     let reader = match expected {
         Some(value) => Either::Left(ready(value)),
         None => Either::Right(pending()),
@@ -36,11 +35,10 @@ async fn normal_exit_reaps_even_when_the_reader_hangs(#[case] expected: Option<&
 
 #[tokio::test]
 async fn a_stop_with_remaining_time_allows_normal_exit() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut command = peer(folder.path(), Mode::WaitInput)?;
+    let (_folder, mut command) = peer(Mode::WaitInput)?;
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = Group::spawn(command, GRACE)?;
-    let _reader = ready_reader(child.stdout().take().ok_or(Location::caller())?).await?;
+    let _reader = ready_reader(child.stdout().take()).await?;
     let mut writer = child.stdin().take().ok_or(Location::caller())?;
     let stopping = tokio::sync::Notify::new();
     let requested = async {
@@ -69,11 +67,10 @@ async fn stop_lets_term_handler_finish_or_kills_after_grace(
     #[case] expected: &str,
 ) -> Result<(), Failure> {
     use std::os::unix::process::ExitStatusExt as _;
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut command = peer(folder.path(), mode)?;
+    let (_folder, mut command) = peer(mode)?;
     command.stdout(Stdio::piped());
     let mut child = Group::spawn(command, GRACE)?;
-    let mut reader = ready_reader(child.stdout().take().ok_or(Location::caller())?).await?;
+    let mut reader = ready_reader(child.stdout().take()).await?;
     let mut output = String::new();
     let (status, read) = timeout(BOUND, child.reap(grace, ready(Duration::ZERO), reader.read_to_string(&mut output))).await??;
     assert_eq!((status.code(), status.signal(), read.transpose()?, output.as_str()), (code, signal, Some(expected.len()), expected));

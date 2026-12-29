@@ -230,11 +230,12 @@ where S: AsRef<Place> {
     let cold_wind = ranked(within(coldest).iter().copied(), speed);
     let range = within(hottest)
         .iter()
-        .copied()
-        .into_group_map_by(|sample| sample.0.date())
+        .filter_map(|&sample| dry_bulb(sample).map(|value| (sample.0.date(), value)))
+        .into_grouping_map()
+        .minmax_by(|_, left, right| left.total_cmp(right))
         .into_iter()
         .sorted_by_key(|&(date, _)| date)
-        .filter_map(|(_, day)| day.into_iter().filter_map(dry_bulb).minmax_by(f64::total_cmp).into_option())
+        .filter_map(|(_, day)| day.into_option())
         .map(|(low, high)| (high - low, 1.0));
     let humidification = |share: f64| Humidification {
         dew_point: temperature(level(&dew, share)),
@@ -301,20 +302,17 @@ pub fn profile(peak: ThermodynamicTemperature, range: TemperatureInterval) -> [T
 
 // --- [EPW_CODEC]
 
-pub(crate) fn decode(record: &StringRecord) -> Result<Option<Design>, csv::Error> {
-    let missing = |field: &str| matches!(field, "N/A" | "N_A");
-    let normalized = record.iter().any(missing).then(|| {
-        let mut normalized = record
-            .iter()
-            .map(|field| match field {
-                absent if missing(absent) => "",
-                value => value,
-            })
-            .collect::<StringRecord>();
-        normalized.set_position(record.position().cloned());
-        normalized
-    });
-    let record = normalized.as_ref().unwrap_or(record);
+pub(crate) fn decode(header: &StringRecord) -> Result<Option<Design>, csv::Error> {
+    let mut record = StringRecord::new();
+    header
+        .iter()
+        .skip(1)
+        .map(|field| match field {
+            "N/A" | "N_A" => None,
+            value => Some(value),
+        })
+        .for_each(|field| record.push_field(field.unwrap_or_default()));
+    record.set_position(header.position().cloned());
     macro_rules! measure {
         ($quantity:ty, $unit:ty) => { DeserializeAsWrap<Option<$quantity>, Option<Stated<$unit>>> };
     }

@@ -1,13 +1,13 @@
 use std::collections::HashSet;
 
-use hayro_syntax::object::dict::keys::{AS, BASE_STATE, D, INTENT, NAME, OCG, OCGS, OFF, ON, ORDER, UNCHANGED};
+use hayro_syntax::object::dict::keys::{AS, BASE_STATE, D, INTENT, NAME, OCG, OCGS, OFF, ON, ORDER};
 use indexmap::{IndexMap, IndexSet};
-use itertools::{Either, Itertools as _};
+use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary, text_string};
 use rasm_drawing::Visibility;
 
-use super::{CONFIGS, RADIO_GROUPS, configuration, initial, intents, properties, shares_intent};
-use crate::objects::{entry, listed, place, resolved, trees};
+use super::{CONFIGS, RADIO_GROUPS, catalog, configuration, initial, intents, properties, shares_intent};
+use crate::objects::{array, decoded, place, resolved, trees};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -66,19 +66,9 @@ impl Selection<'_> {
             })
             .filter_map(Result::transpose)
             .collect::<Result<IndexSet<_>, _>>()?;
-        let base = entry(self.source, raw, BASE_STATE)?.map(Object::as_name).transpose()?.unwrap_or(ON);
+        let base = decoded(self.source, raw, BASE_STATE, Object::as_name)?.unwrap_or(ON);
         let [on, off] = [ON, OFF].try_map(|key| result.as_hashmap().get(key).map(Object::as_array).transpose()?.into_iter().flatten().map(Object::as_reference).collect::<Result<HashSet<_>, _>>())?;
-        let states = self.groups.values().filter_map(|id| {
-            let state = participants.get(id).map_or(Some(Visibility::Visible), |group| initial(group, base, &on, &off));
-            state.map(|visibility| (visibility, Object::Reference(*id)))
-        });
-        let (visible, hidden): (Vec<_>, Vec<_>) = states.partition_map(|(state, group)| match state {
-            Visibility::Visible => Either::Left(group),
-            Visibility::Hidden => Either::Right(group),
-        });
-        result.set(ON, visible);
-        result.set(OFF, hidden);
-        result.set(BASE_STATE, Object::Name(UNCHANGED.to_vec()));
+        catalog::states(result, self.groups.values().copied(), None, |id| participants.get(&id).map_or(Some(Visibility::Visible), |group| initial(group, base, &on, &off)));
         result.set(INTENT, selected.into_iter().map(|name| Object::Name(name.to_vec())).collect::<Vec<_>>());
         Ok(participants)
     }
@@ -126,7 +116,7 @@ pub(crate) fn combine<'source>(sources: impl Iterator<Item = Selection<'source>>
         let mut default = selection.configuration(configuration(source, props, 0)?.unwrap_or(&absent), scoped)?;
         (scoped && !default.has(ORDER)).then(|| default.set(ORDER, selection.groups.values().copied().map(Object::Reference).collect::<Vec<_>>()));
         defaults.push(default);
-        listed(source, props, CONFIGS)?.into_iter().flatten().try_for_each(|item| {
+        array(source, props, CONFIGS)?.iter().try_for_each(|item| {
             let raw = resolved(source, item)?.as_dict()?;
             let name = raw.get_deref(NAME, source).and_then(decode_text_string)?;
             let config = selection.configuration(raw, scoped)?;

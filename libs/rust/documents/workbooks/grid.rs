@@ -123,16 +123,13 @@ struct LinkedTable {
 
 impl PartialEq for LinkedTable {
     fn eq(&self, other: &Self) -> bool {
+        let equal = |left: &LiteralValue, right: &LiteralValue| match (left, right) {
+            (LiteralValue::Number(left), LiteralValue::Number(right)) => left.to_bits() == right.to_bits(),
+            _ => left == right,
+        };
         self.column == other.column
-            && self.headings.iter().eq(other.headings.iter())
-            && self.rows.len() == other.rows.len()
-            && self.rows.iter().zip(other.rows.iter()).all(|(left, right)| {
-                left.len() == right.len()
-                    && iter::zip(left, right).all(|(left, right)| match (left, right) {
-                        (LiteralValue::Number(left), LiteralValue::Number(right)) => left.to_bits() == right.to_bits(),
-                        _ => left == right,
-                    })
-            })
+            && (Arc::ptr_eq(&self.headings, &other.headings) || self.headings.iter().eq(other.headings.iter()))
+            && (Arc::ptr_eq(&self.rows, &other.rows) || self.rows.iter().eq_by(other.rows.iter(), |left, right| left.iter().eq_by(right, equal)))
     }
 }
 
@@ -265,7 +262,7 @@ impl Captures {
 #[derive(derive_more::Debug)]
 pub struct Grid {
     #[debug(skip)]
-    engine: Engine<Sources>,
+    pub engine: Engine<Sources>,
     sources: Sources,
     revisions: BTreeMap<WorkbookId, (u64, bool)>,
 }
@@ -276,10 +273,6 @@ impl Grid {
         let sources = Sources::default();
         Self { engine: Engine::new(sources.clone(), config), sources, revisions: BTreeMap::new() }
     }
-
-    pub const fn engine(&self) -> &Engine<Sources> { &self.engine }
-
-    pub const fn engine_mut(&mut self) -> &mut Engine<Sources> { &mut self.engine }
 
     pub fn set_formula(&mut self, at: &CellAddress, mut formula: ASTNode) -> Result<(), ExcelError> {
         bind_external_references(&mut formula)?;
@@ -356,7 +349,7 @@ impl Grid {
             let mut records = HashSet::with_capacity(selections.len());
             selections.iter().try_for_each(|&(symbol, selection)| {
                 let sheet = selection.sheet;
-                (selection.workspace.owner(sheet)? == workbook && selection.workspace.revision() == selections[0].1.workspace.revision())
+                (selection.workspace.owner(sheet)? == workbook && selection.workspace.revision == selections[0].1.workspace.revision)
                     .then_some(())
                     .ok_or_else(|| BindingError::Selection { symbol: symbol.to_owned(), workbook })?;
                 (!symbol.is_empty() && records.insert(symbol)).then_some(()).ok_or_else(|| BindingError::Name { name: symbol.to_owned(), reason: NameError::Symbol })?;
@@ -516,9 +509,8 @@ fn bind_external_references(formula: &mut ASTNode) -> Result<(), ExcelError> {
     let external_range =
         |node: &ASTNode| matches!(&node.node_type, ASTNodeType::Reference { reference: ReferenceType::External(external), .. } if matches!(external.kind, ExternalRefKind::Range { .. }));
     let intersection = || ExcelError::new(ExcelErrorKind::NImpl).with_message("implicit intersection needs the original external cell positions");
-    let mut nodes = vec![formula];
     let bind = |reference: &mut ReferenceType| {
-        let bound = match reference {
+        let linked = match reference {
             ReferenceType::External(external) => {
                 let name = mem::take(&mut external.raw);
                 Some(match external.kind {
@@ -528,8 +520,9 @@ fn bind_external_references(formula: &mut ASTNode) -> Result<(), ExcelError> {
             }
             _ => None,
         };
-        bound.into_iter().for_each(|value| *reference = value);
+        linked.into_iter().for_each(|target| *reference = target);
     };
+    let mut nodes = vec![formula];
     iter::from_fn(|| {
         let node = nodes.pop()?;
         Some(match &mut node.node_type {
@@ -551,7 +544,7 @@ fn bind_external_references(formula: &mut ASTNode) -> Result<(), ExcelError> {
             }
         })
     })
-    .try_for_each(core::convert::identity)
+    .collect()
 }
 
 fn index_headings<'name>(mut names: impl Iterator<Item = &'name str>) -> Result<Arc<IndexMap<String, String>>, BindingError> {

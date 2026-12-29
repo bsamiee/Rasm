@@ -10,8 +10,8 @@ use std::sync::nonpoison::Mutex;
 use bytes::{Buf as _, BytesMut};
 use dap_types::events::{self, Event as _};
 use dap_types::messages::{self, Events, Message, Response};
-use dap_types::requests::{Cancel, Disconnect, Request};
-use dap_types::{CancelArguments, Capabilities, DisconnectArguments, ErrorResponse};
+use dap_types::requests::{Cancel, Disconnect, Request, Threads};
+use dap_types::{CancelArguments, Capabilities, DisconnectArguments, ErrorResponse, Thread, ThreadsArgument};
 use futures::StreamExt as _;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use serde::de::value::{MapDeserializer, SeqDeserializer};
@@ -191,11 +191,6 @@ impl Requests {
             None => (),
         }
     }
-
-    fn close(&mut self, cause: Option<Arc<io::Error>>) {
-        self.outgoing = Err(self.outgoing.as_mut().err().and_then(Option::take).or(cause));
-        self.waiters = HashMap::new();
-    }
 }
 
 #[derive(Debug)]
@@ -232,37 +227,32 @@ impl Connection {
 
     pub(crate) async fn begin<R>(&self, arguments: R::Arguments) -> Result<impl Future<Output = Result<R::Response, DerangError>>, DerangError>
     where R: Request {
-        let pending = self.start_request(R::COMMAND, serde_json::to_value(arguments).map_err(io::Error::from)?).await?;
-        Ok(async move {
-            match pending.await? {
-                Some(body) => serde_path_to_error::deserialize(Payload(body)),
-                None => serde_path_to_error::deserialize(Value::Null).or_else(|_null| serde_path_to_error::deserialize(Value::Object(Map::new()))),
-            }
-            .map_err(|source| DerangError::from(Fault::Answer { command: R::COMMAND, source }))
-        })
-    }
-
-    async fn start_request(&self, command: &'static str, arguments: Value) -> Result<impl Future<Output = Result<Option<Value>, DerangError>>, DerangError> {
+        let arguments = Some(serde_json::to_value(arguments).map_err(io::Error::from)?);
         let (waiter, answered) = oneshot::channel();
-        let sent = self.send(Some(waiter), |seq| Message::Request(messages::Request { seq, command: command.to_owned(), arguments: Some(arguments) })).await?;
+        let sent = self.send(Some(waiter), |seq| Message::Request(messages::Request { seq, command: R::COMMAND.to_owned(), arguments })).await?;
         let abandoned = DropGuard::new(sent, |seq| self.0.requests.with_mut(|link| link.abandon(seq)));
-        let substitute = |format: String, variables: Option<BTreeMap<String, String>>| variables.iter().flatten().fold(format, |text, (name, value)| text.replace(&format!("{{{name}}}"), value));
         Ok(async move {
-            let _abandoned = abandoned;
+            let answer = answered.await;
+            _ = DropGuard::dismiss(abandoned);
             let closed = |oneshot::error::RecvError { .. }| DerangError::Died { suspension: None, source: self.cause() };
-            let Response { success, body, message, .. } = answered.await.map_err(closed)?;
-            let unreadable = |source| DerangError::from(Fault::Answer { command, source });
-            if success {
-                Ok(body)
-            } else {
-                let refusal = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose().map_err(unreadable)?.and_then(|refused| refused.error);
-                let variables = refusal.as_ref().and_then(|held| held.variables.as_ref()).map(serde_path_to_error::deserialize::<_, BTreeMap<String, String>>).transpose().map_err(unreadable)?;
-                Err(Fault::Refused { command, message, detail: refusal.map(|held| substitute(held.format, variables)) }.into())
+            let unreadable = |source| DerangError::from(Fault::Answer { command: R::COMMAND, source });
+            match answer.map_err(closed)? {
+                Response { success: false, message, body, .. } => Err(Fault::Refused { command: R::COMMAND, message, detail: refusal(body).map_err(unreadable)? }.into()),
+                Response { body: Some(body), .. } => serde_path_to_error::deserialize(Payload(body)).map_err(unreadable),
+                Response { body: None, .. } => serde_path_to_error::deserialize(Value::Null).or_else(|_null| serde_path_to_error::deserialize(Value::Object(Map::new()))).map_err(unreadable),
             }
         })
     }
 
     pub(crate) fn answer(&self, response: Response) { _ = self.0.requests.with_mut(|link| link.waiters.remove(&response.request_seq)).map(|waiter| drop(waiter.send(response))); }
+
+    pub(crate) async fn threads(&self) -> Result<Option<Vec<Thread>>, DerangError> {
+        match self.request::<Threads>(ThreadsArgument {}).await {
+            Ok(answer) => Ok(Some(answer.threads)),
+            Err(DerangError::Fault(Fault::Refused { .. })) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
 
     pub(crate) async fn respond(&self, asked: &messages::Request, refusal: Option<String>) -> Result<(), DerangError> {
         self.send(None, |seq| Message::Response(Response { seq, request_seq: asked.seq, success: refusal.is_none(), command: asked.command.clone(), body: None, message: refusal })).await.map(drop)
@@ -293,7 +283,10 @@ impl Connection {
     }
 
     pub(crate) fn close(&self, cause: Option<Arc<io::Error>>) {
-        self.0.requests.with_mut(|link| link.close(cause));
+        self.0.requests.with_mut(|link| {
+            link.outgoing = Err(link.outgoing.as_mut().err().and_then(Option::take).or(cause));
+            link.waiters = HashMap::new();
+        });
         self.0.closed.cancel();
     }
 
@@ -301,6 +294,16 @@ impl Connection {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn refusal(body: Option<Value>) -> Result<Option<String>, serde_path_to_error::Error<serde_json::Error>> {
+    let error = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose()?.and_then(|response| response.error);
+    error
+        .map(|error| {
+            let variables = error.variables.map(serde_path_to_error::deserialize::<_, BTreeMap<String, String>>).transpose()?;
+            Ok(variables.into_iter().flatten().fold(error.format, |text, (name, value)| text.replace(&format!("{{{name}}}"), &value)))
+        })
+        .transpose()
+}
 
 pub(crate) fn decoded<T>(input: &[u8]) -> Result<T, serde_path_to_error::Error<serde_json::Error>>
 where T: DeserializeOwned {

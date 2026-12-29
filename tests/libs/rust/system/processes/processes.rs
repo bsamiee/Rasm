@@ -1,12 +1,12 @@
 use core::num::NonZero;
 use core::time::Duration;
 use std::io;
-use std::path::Path;
 use std::process::Stdio;
 
 use rasm_processes::ProgramError;
 use rasm_processes_tests::Mode;
 use rasm_testing::process::isolated;
+use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::process::{ChildStdout, Command};
 use tokio::time::error::Elapsed;
@@ -36,18 +36,15 @@ enum Failure {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[cfg(any(target_vendor = "apple", target_os = "linux"))]
-async fn pids(stream: ChildStdout) -> Result<[NonZero<u32>; 2], Failure> {
+async fn greeting(stream: Option<ChildStdout>) -> Result<(String, BufReader<ChildStdout>), Failure> {
+    let mut reader = BufReader::new(stream.ok_or(core::panic::Location::caller())?);
     let mut line = String::new();
-    timeout(BOUND, BufReader::new(stream).read_line(&mut line)).await??;
-    let (parent, leaf) = line.trim_end().split_once(' ').ok_or(core::panic::Location::caller())?;
-    Ok([parent.parse()?, leaf.parse()?])
+    timeout(BOUND, reader.read_line(&mut line)).await??;
+    Ok((line, reader))
 }
 
-async fn ready_reader(stream: ChildStdout) -> Result<BufReader<ChildStdout>, Failure> {
-    let mut reader = BufReader::new(stream);
-    let mut started = String::new();
-    timeout(BOUND, reader.read_line(&mut started)).await??;
+async fn ready_reader(stream: Option<ChildStdout>) -> Result<BufReader<ChildStdout>, Failure> {
+    let (started, reader) = greeting(stream).await?;
     assert_eq!(started, "ready\n");
     Ok(reader)
 }
@@ -58,8 +55,9 @@ const BOUND: Duration = Duration::from_secs(8);
 const BUFFER: NonZero<usize> = NonZero::new(4096).unwrap();
 const GRACE: Duration = Duration::from_millis(100);
 
-fn peer(folder: &Path, mode: Mode) -> io::Result<Command> {
-    let mut command = mode.command(isolated(env!("CARGO_BIN_EXE_proc-peer"), folder)?)?;
+fn peer(mode: Mode) -> io::Result<(TempDir, Command)> {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let mut command = mode.command(isolated(env!("CARGO_BIN_EXE_proc-peer"), folder.path())?)?;
     command.stderr(Stdio::null());
-    Ok(command)
+    Ok((folder, command))
 }

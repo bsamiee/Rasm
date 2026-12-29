@@ -5,7 +5,7 @@ use typst::foundations::Bytes;
 use typst_library::diag::FileResult;
 use typst_syntax::{FileId, Source};
 
-use super::{Cache, Slot, Storage, missing};
+use super::{Cache, Slot, Storage, missing, slot};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -129,7 +129,7 @@ impl<'store> Observations<'store> {
     fn observe<R>(&self, id: FileId, read: impl FnOnce(&OnceLock<Slot>, &dyn Storage) -> R) -> R {
         match &self.main {
             (main, slot) if *main == id => read(slot, self.cache.loader),
-            _ => read(&self.cache.slot(id), self.cache.loader),
+            _ => read(&slot(&self.cache.files, &id, |&key| key), self.cache.loader),
         }
     }
 }
@@ -139,7 +139,7 @@ impl Storage for Observations<'_> {
         self.observe(id, |cell, store| {
             let slot = cell.get_or_init(|| {
                 let (source, bytes) = store.source_file(id);
-                Slot::new(bytes, source.into())
+                Slot { bytes, source: source.into(), .. }
             });
             slot.source.get_or_init(|| store.source(id)).clone()
         })
@@ -147,7 +147,7 @@ impl Storage for Observations<'_> {
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
         self.observe(id, |cell, store| {
-            let slot = cell.get_or_init(|| Slot::new(store.file(id), OnceLock::new()));
+            let slot = cell.get_or_init(|| Slot { bytes: store.file(id), .. });
             slot.read_bytes.get_or_init(|| ());
             slot.bytes.clone()
         })

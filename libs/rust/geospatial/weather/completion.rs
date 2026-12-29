@@ -32,21 +32,18 @@ use crate::{Hour, Hours, WeatherError};
 impl Hours<Sun> {
     pub fn completed(&self, rule: &GaussLegendre) -> Result<Self, WeatherError> {
         fn irradiance(hour: &Hour, site: &Sun) -> Result<[Option<HeatFluxDensity>; 2], WeatherError> {
-            let available = [hour.direct_irradiance, hour.diffuse_irradiance];
-            match (hour.global_irradiance, available) {
-                (None, _) | (Some(_), [Some(_), Some(_)]) => Ok(available),
-                (Some(global), missing) => {
+            match (hour.global_irradiance, hour.direct_irradiance, hour.diffuse_irradiance) {
+                (Some(global), Some(direct), None) => {
+                    let (_, solar) = position(site, hour.interval)?;
+                    Ok([Some(direct), Some((global - direct * cos_zenith(&solar)).max(HeatFluxDensity::ZERO))])
+                }
+                (Some(global), None, diffuse) => {
                     let (prepared, solar) = position(site, hour.interval)?;
                     let cosine = cos_zenith(&solar);
                     let arriving = extraterrestrial(&prepared);
-                    let normal = |horizontal: HeatFluxDensity| match cosine {
-                        positive if positive > 0.0 => (horizontal / positive).min(arriving),
-                        _ => HeatFluxDensity::ZERO,
-                    };
-                    let [direct, diffuse] = match missing {
-                        [Some(direct), None] => [direct, (global - direct * cosine).max(HeatFluxDensity::ZERO)],
-                        [None, Some(diffuse)] => [normal((global - diffuse).max(HeatFluxDensity::ZERO)), diffuse],
-                        [None, None] => {
+                    let (horizontal, diffuse) = match diffuse {
+                        Some(stated) => ((global - stated).max(HeatFluxDensity::ZERO), stated),
+                        None => {
                             let clearness = match arriving * cosine {
                                 positive if positive > HeatFluxDensity::ZERO => (global / positive).get::<ratio>(),
                                 _ => 0.0,
@@ -56,13 +53,17 @@ impl Hours<Sun> {
                                 ..=0.8 => 12.336_f64.mul_add(clearness, -16.638).mul_add(clearness, 4.388).mul_add(clearness, -0.1604).mul_add(clearness, 0.9511),
                                 _ => 0.165,
                             };
-                            let diffuse = global * fraction;
-                            [normal(global - diffuse), diffuse]
+                            let scattered = global * fraction;
+                            (global - scattered, scattered)
                         }
-                        [Some(direct), Some(diffuse)] => [direct, diffuse],
+                    };
+                    let direct = match cosine {
+                        positive if positive > 0.0 => (horizontal / positive).min(arriving),
+                        _ => HeatFluxDensity::ZERO,
                     };
                     Ok([Some(direct), Some(diffuse)])
                 }
+                (_, direct, diffuse) => Ok([direct, diffuse]),
             }
         }
 
@@ -120,13 +121,12 @@ impl<S: AsRef<Place> + Clone> Hours<S> {
             .records
             .iter()
             .map(|hour| {
-                let lifted = hour.dry_bulb.map(|air| lapsed(air, rise));
-                let dry_bulb = lifted.map(|(air, _)| air);
+                let (dry_bulb, scale) = hour.dry_bulb.map(|air| lapsed(air, rise)).unzip();
                 let dew_point = match (dry_bulb, hour.relative_humidity) {
                     (Some(air), Some(humidity)) => dew_point(air, humidity)?,
-                    (None | Some(_), _) => hour.dew_point,
+                    _ => hour.dew_point,
                 };
-                let pressure = hour.pressure.map(|stated| lifted.map_or(stated, |(_, scale)| stated * scale));
+                let pressure = hour.pressure.map(|stated| scale.map_or(stated, |factor| stated * factor));
                 Ok(Hour { dry_bulb, dew_point, pressure, ..hour.clone() })
             })
             .collect::<Result<Vec<_>, WeatherError>>()?;

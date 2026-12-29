@@ -13,7 +13,7 @@ use rustc_lint::{LateContext, LateLintPass, Lint};
 use rustc_span::{ExpnId, MacroKind, Span};
 
 use crate::bodies::{literal_or_const, parameter, receiver_and_arguments};
-use crate::definitions::{item_path, option_result_methods, path, paths};
+use crate::definitions::{item_path, path, paths};
 use crate::gate::Gate;
 use crate::origins::expanded_externally;
 use crate::places::pattern_variant;
@@ -23,8 +23,7 @@ use crate::report::emit;
 
 lint!(|tcx, shared| Pass {
     format_args: FormatArgsStorage = shared.format_args.clone(),
-    methods: FxHashMap<DefId, (&'static Lint, (&'static str, &'static str))> = option_result_methods(tcx)
-        .filter_map(|(method, owner, name)| {
+    methods: FxHashMap<DefId, (&'static Lint, (&'static str, &'static str))> = shared.option_result_methods(tcx, |owner, name| {
             let lint = match name {
                 sym::unwrap | sym::unwrap_err => Some(UNWRAP_USED_IN_MACRO),
                 sym::expect | sym::expect_err => Some(EXPECT_USED_IN_MACRO),
@@ -35,7 +34,7 @@ lint!(|tcx, shared| Pass {
                 (_, sym::unwrap_err | sym::expect_err) => ("`Ok`", "match the `Result` and handle `Ok`"),
                 _ => ("`Err`", "return the error with `?`"),
             };
-            Some((method, (lint, failure)))
+            Some((lint, failure))
         })
         .collect(),
 

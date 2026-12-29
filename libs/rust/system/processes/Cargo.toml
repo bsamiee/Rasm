@@ -25,8 +25,8 @@ bench   = false
 default     = ["capture", "signals", "stdio", "streams", "supervision"]
 capture     = ["dep:futures", "tokio/io-util", "tokio/process", "tokio/time"]
 identity    = ["dep:file-id", "dep:jiff", "dep:serde", "dep:sysinfo", "dep:thiserror", "dep:which"]
-signals     = ["dep:derive_more", "dep:futures", "dep:futures-core", "dep:strum", "dep:windows", "tokio/signal", "tokio/sync", "windows/Win32_Foundation"]
-stdio       = ["dep:nix", "dep:rustix", "dep:tokio-util", "nix/fs", "nix/ioctl", "tokio/io-std", "tokio/net"]
+signals     = ["dep:derive_more", "dep:futures", "dep:futures-core", "dep:strum", "dep:windows", "tokio/signal", "tokio/sync"]
+stdio       = ["dep:nix", "dep:rustix", "dep:tokio-util", "nix/fs", "nix/ioctl", "rustix/fs", "tokio/io-std", "tokio/net"]
 streams     = ["dep:bstr", "dep:futures", "dep:opentelemetry-semantic-conventions", "dep:tracing", "tokio/io-util"]
 supervision = [
     "dep:bstr",
@@ -42,13 +42,14 @@ supervision = [
     "nix/event",
     "nix/poll",
     "nix/signal",
+    "nix/user",
+    "rustix/process",
     "tokio/io-util",
     "tokio/macros",
     "tokio/net",
     "tokio/process",
     "tokio/sync",
     "tokio/time",
-    "windows/Win32_Foundation",
     "windows/Win32_Security",
     "windows/Win32_System_Environment",
     "windows/Win32_System_Threading",
@@ -81,7 +82,7 @@ socket2    = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 
 [target."cfg(windows)".dependencies]
-windows = { workspace = true, optional = true }
+windows = { workspace = true, optional = true, features = ["Win32_Foundation"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use acadrust::classes::ToolsetObject;
 use acadrust::objects::ObjectType;
-use acadrust::{AuditIssueCode, AuditLocation, CadDocument, DwgReadOptions, EntityType, Handle, Line, Vector3};
+use acadrust::{AuditIssueCode, AuditLocation, CadDocument, EntityType, Handle, Line, Vector3};
 use rasm_dwg::{CadError, Format, Operation, Reading};
 use rstest::rstest;
 
@@ -14,16 +14,12 @@ use crate::{Failure, drawing, exact_count, mm_doc};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn roundtrip(format: Format, doc: &CadDocument) -> Result<CadDocument, CadError> { reading().read(Cursor::new(encode(format, doc)?)).map(|outcome| outcome.document) }
+pub(super) fn roundtrip(format: Format, doc: &CadDocument) -> Result<CadDocument, CadError> { Reading::default().read(Cursor::new(encode(format, doc)?)).map(|outcome| outcome.document) }
 
 fn encode(format: Format, doc: &CadDocument) -> Result<Vec<u8>, CadError> {
     let mut buffer = Cursor::new(Vec::new());
     format.write(doc, |_| false, &mut buffer).map(|()| buffer.into_inner())
 }
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-fn reading() -> Reading { Reading { options: DwgReadOptions::default(), .. } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -43,7 +39,7 @@ fn write_and_read_roundtrip_across_all_three_cad_formats(#[case] format: Format)
     assert!(bytes.starts_with(signature), "{format} header: {:?}", &bytes[..bytes.len().min(32)]);
     let progressed = Arc::new(AtomicBool::new(false));
     let observed = progressed.clone();
-    let outcome = Reading { progress: Some(Arc::new(move |_| observed.store(true, Ordering::Relaxed))), ..reading() }.read(Cursor::new(bytes))?;
+    let outcome = Reading { progress: Some(Arc::new(move |_| observed.store(true, Ordering::Relaxed))), ..Reading::default() }.read(Cursor::new(bytes))?;
     let lines = outcome.document.entities().filter_map(|entity| match entity {
         EntityType::Line(line) => Some(line),
         _ => None,
@@ -61,7 +57,7 @@ fn write_and_read_roundtrip_across_all_three_cad_formats(#[case] format: Format)
 #[case::truncated_dwg(b"AC1032")]
 #[case::garbage_dxf(b"NOT_A_VALID_DXF_STREAM")]
 fn truncated_or_corrupt_streams_fail_with_read_operation(#[case] bytes: &'static [u8]) {
-    let got = reading().read(Cursor::new(bytes));
+    let got = Reading::default().read(Cursor::new(bytes));
     assert_matches!(got, Err(CadError::Drawing { operation: Operation::Read, .. }), "bytes len {}", bytes.len());
 }
 
@@ -83,7 +79,7 @@ fn write_honors_caller_audit_refusal_predicate() -> Result<(), Failure> {
     assert_eq!(issues.first().code, AuditIssueCode::DanglingReference);
     assert_eq!(sink.get_ref().as_slice(), b"");
     Format::Dxf.write(&doc, |_| false, &mut sink)?;
-    let reloaded = reading().read(Cursor::new(sink.into_inner()))?.document;
+    let reloaded = Reading::default().read(Cursor::new(sink.into_inner()))?.document;
     assert_matches!(reloaded.get_entity(handle), Some(EntityType::Line(recovered)) if recovered.start == Vector3::ZERO && recovered.end == Vector3::new(5.0, 0.0, 0.0));
     Ok(())
 }

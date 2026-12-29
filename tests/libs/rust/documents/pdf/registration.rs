@@ -3,39 +3,27 @@ use core::panic::Location;
 
 use color::palette;
 use kurbo::{Affine, Point, Rect, Size};
-use pdf_writer::writers::Page;
-use pdf_writer::{Pdf, Ref};
 use pixel_diff::{DiffOptions, PixelRect};
+use rasm_pdf::frame;
 use rasm_pdf::proofs::overlay::{Overlay, Registration};
 use rasm_pdf::proofs::review::{Alignment, PageMatch, Review};
 use rasm_pdf::proofs::text::Options;
 use rasm_pdf::proofs::{Appearance, Comparison, Raster, Renderer, difference_tiles};
-use rasm_pdf::{Document, frame};
 
 use crate::errors::Failure;
-use crate::fixtures::{raster, raw_pages, raw_pdf};
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-fn sheet(size: [f32; 2], stream: &[u8], mut configure: impl FnMut(&mut Page<'_>)) -> Result<Document, Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, size, [stream], |_, page| configure(page))?;
-    pdf.catalog(ids.bump()).pages(tree);
-    Ok(Document::new(pdf.finish(), None)?)
-}
+use crate::fixtures::{configured_pdf, page_image, raster, raw_pdf};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn fractional_crop_uses_physical_extent_before_raster_rounding() -> Result<(), Failure> {
-    let source = sheet([40.0; 2], b"1 0 0 rg 10 20 0.5 0.25 re f", |page| {
+    let source = configured_pdf([40.0; 2], [b"1 0 0 rg 10 20 0.5 0.25 re f"], |_, page| {
         page.crop_box(pdf_writer::Rect::new(10.0, 20.0, 10.5, 20.25)).rotate(90).user_unit(100.0);
     })?;
     let (map, size) = frame(source.page(0)?);
     assert_eq!(size, Size::new(25.0, 50.0));
     assert_eq!(map.transform_rect_bbox(Rect::new(10.0, 20.0, 10.5, 20.25)), size.to_rect());
-    let image = Renderer::new(&source, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&source, 0)?;
     assert_eq!(image.dimensions(), (25, 50));
     assert_eq!(image.get_pixel(12, 25).0, [255, 0, 0, 255]);
     Ok(())
@@ -43,8 +31,8 @@ fn fractional_crop_uses_physical_extent_before_raster_rounding() -> Result<(), F
 
 #[test]
 fn registered_difference_clips_source_crop_and_projects_masks_and_changes_to_each_page() -> Result<(), Failure> {
-    let before = sheet([200.0; 2], b"0 g 20 125 20 40 re f", |_| {})?;
-    let after = sheet([120.0, 100.0], b"0 g 80 35 10 20 re f 30 40 5 5 re f 4 38 4 4 re f", |page| {
+    let before = configured_pdf([200.0; 2], [b"0 g 20 125 20 40 re f"], |_, _| {})?;
+    let after = configured_pdf([120.0, 100.0], [b"0 g 80 35 10 20 re f 30 40 5 5 re f 4 38 4 4 re f"], |_, page| {
         page.crop_box(pdf_writer::Rect::new(10.0, 20.0, 110.0, 80.0)).rotate(90).user_unit(2.0);
     })?;
     let registration = Registration { pages: [0; 2], transforms: [Affine::IDENTITY, Affine::new([0.0, 1.0, -1.0, 0.0, 180.0, 5.0])], area: Some(Rect::new(13.0, 23.0, 196.0, 96.0)) };
@@ -127,7 +115,7 @@ fn drawing_correspondence_uses_source_ink_with_a_black_preview_background() -> R
 #[test]
 fn maximum_tile_size_preserves_differences_at_the_far_edge() -> Result<(), Failure> {
     let page = |stream: &[u8]| {
-        sheet([13_107.0, 4.0], stream, |page| {
+        configured_pdf([13_107.0, 4.0], [stream], |_, page| {
             page.user_unit(5.0);
         })
     };

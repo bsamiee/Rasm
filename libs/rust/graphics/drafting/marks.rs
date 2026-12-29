@@ -3,7 +3,7 @@ use core::range::Range;
 use core::{fmt, iter};
 
 use itertools::{EitherOrBoth, Itertools as _};
-use kurbo::{Affine, Arc, BezPath, Circle, Line, ParamCurve as _, ParamCurveArea as _, PathEl, PathSeg, Point, Rect, Shape as _, Size, Vec2};
+use kurbo::{Affine, Arc, BezPath, Circle, Line, ParamCurve as _, ParamCurveArea as _, PathEl, Point, Rect, Shape as _, Size, Vec2};
 use linesweeper::FillRule;
 use nonempty_collections::NEVec;
 use rasm_drawing::strokes::{Linetype, Pen};
@@ -97,7 +97,6 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
     match mark {
         Mark::Cloud { boundary, arc } => {
             let mut cloud = BezPath::new();
-            let sample = |(segment, parameter): (PathSeg, f64)| segment.eval(parameter);
             let mut scalloped = |elements: &[PathEl]| -> Result<(), DraftingError> {
                 let ring = kurbo::segments(elements.iter().copied().chain((!matches!(elements.last(), Some(PathEl::ClosePath))).then_some(PathEl::ClosePath))).map(|segment| *placement * segment);
                 let measured = MeasuredPath::new(ring, accuracy).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
@@ -106,16 +105,13 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
                 let count = (perimeter / arc.get()).round().max(2.0).to_int_saturating::<u32>();
                 let step = perimeter / f64::from(count);
                 let sweep = PI.copysign(measured.spans.iter().map(|&(segment, ..)| segment.signed_area()).sum());
-                let mut points = measured.stations((0..count).map(|index| f64::from(index) * step)).map(|station| station.map(sample).ok_or(DraftingError::Geometry(Geometry::Coincident)));
-
-                let first = points.next().transpose()?.ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+                let first = measured.spans.first().0.start();
+                let points = measured.stations(1..count, step).map(|(segment, parameter)| segment.eval(parameter));
                 cloud.move_to(first);
-                points.chain([Ok(first)]).try_fold(first, |start, point| {
-                    let end = point?;
+                iter::once(first).chain(points).chain([first]).array_windows().for_each(|[start, end]| {
                     let middle = start.midpoint(end);
                     cloud.extend(Arc::new(middle, Vec2::splat(start.distance(end) * 0.5), (start - middle).atan2(), sweep, 0.0).append_iter(accuracy));
-                    Ok::<_, DraftingError>(end)
-                })?;
+                });
                 cloud.close_path();
                 Ok(())
             };
@@ -280,12 +276,9 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
             let step = pitch.map_or(half, |pitch| units(*pitch, style.unit) * scale);
             [half, step].into_iter().all(|size| size.is_finite() && size >= accuracy).ok_or(DraftingError::Geometry(Geometry::Extent))?;
             let measured = MeasuredPath::new(path.segments().map(|segment| *placement * segment), accuracy).ok_or(DraftingError::Geometry(Geometry::Extent))?;
-            let length = measured.spans.last().2;
-            let count = (length / step).to_int_saturating::<u32>();
+            let count = (measured.spans.last().2 / step).to_int_saturating::<u32>();
             (count > 0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
-            let distances = (0..=count).map(|index| (f64::from(index) * step).min(length));
-            let mut loops = iter::zip(measured.stations(distances), [-half, half].into_iter().cycle()).map(|(station, crest)| {
-                let (segment, parameter) = station?;
+            let mut loops = iter::zip(measured.stations(0..=count, step), [-half, half].into_iter().cycle()).map(|((segment, parameter), crest)| {
                 let along = tangent(segment, parameter)?;
                 Some((segment.eval(parameter) + along.turn_90() * crest, along))
             });

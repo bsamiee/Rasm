@@ -356,7 +356,7 @@ impl AttachTarget {
             Self::Address(_) | Self::Websocket(_) | Self::Specifier(_) => (None, None),
         };
 
-        let mut environment = Environment::of(start.cwd.clone().or(folder), caller).await?;
+        let (mut environment, roots) = Environment::of(start.cwd.clone().or(folder), caller).await?;
         let (language, native, running) = (start.language, start.language.profile().native, !start.stop_on_entry);
         let inspected = |address: SocketAddr| json!({ "continueOnAttach": running, "address": address.ip(), "port": address.port() });
         let connected = |address: SocketAddr| json!({ "connect": { "host": address.ip(), "port": address.port() }, "pathMappings": [{ "localRoot": "/", "remoteRoot": "/" }] });
@@ -395,9 +395,8 @@ impl AttachTarget {
                 Err(Fault::Unsupported { language, target: unattached.into() }),
         }?;
 
-        let mut prepared = super::configuration::adapter(start, environment, &[], None, binary.as_deref(), address, specific).await?;
-        prepared.adapter.release = release;
-        Ok(prepared)
+        let prepared = super::configuration::adapter(start, environment, roots, &[], None, binary.as_deref(), address, specific).await?;
+        Ok(Prepared { on_detach: release, ..prepared })
     }
 }
 

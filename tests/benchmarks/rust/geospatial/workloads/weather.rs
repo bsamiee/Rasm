@@ -12,7 +12,7 @@ use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, ToSpan as _, civil};
 use nalgebra::UnitQuaternion;
 use ndarray::{Array1, s};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_site::solar::dome::patches;
 use rasm_site::solar::{Refraction, Sun};
 use rasm_site::{Elevation, Place, Position};
@@ -185,7 +185,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Model::Cie(_) => "cie",
             };
             let count = 144 * u64::from(subdivision.get()).pow(2) + 1;
-            (Id::new("sky-matrix", regime, Size::new(count, "patches")), Throughput::Elements(count * u64::from(JANUARY_HOURS)))
+            (Id::count("sky-matrix", regime, count, "patches"), Throughput::Elements(count * u64::from(JANUARY_HOURS)))
         },
         |(model, subdivision)| Dome {
             hours: climate(),
@@ -210,7 +210,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         iproduct!(Exposure::VARIANTS, [500_u32, 50_000]),
-        |(&exposure, sensors)| Id::new("irradiance", exposure.into(), Size::new(u64::from(sensors), "sensors")),
+        |(&exposure, sensors)| Id::count("irradiance", exposure.into(), sensors, "sensors"),
         |(&exposure, sensors)| {
             let hours = climate();
             let records: &[Hour] = hours.as_ref();
@@ -241,7 +241,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .map(Case::pooled)
     .chain(Case::new(
         RECORDS,
-        |records| Id::new("epw-read", "hourly", Size::new(u64::from(records), "records")),
+        |records| Id::count("epw-read", "hourly", records, "records"),
         |records| (weather_file(records), must(usize::try_from(records))),
         |(text, _)| epw::read(text.as_bytes()),
         |(_, records), found| {
@@ -256,7 +256,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         RECORDS,
-        |records| Id::new("epw-write", "hourly", Size::new(u64::from(records), "records")),
+        |records| Id::count("epw-write", "hourly", records, "records"),
         |records| must(epw::read(weather_file(records).as_bytes())),
         |read| {
             let mut sink = Vec::new();
@@ -270,7 +270,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         [1_u8, 100],
-        |years| (Id::new("typical-year", "multi-year", Size::new(u64::from(years), "years")), Throughput::Elements(u64::from(years) * u64::from(HOURS_PER_YEAR))),
+        |years| (Id::count("typical-year", "multi-year", years, "years"), Throughput::Elements(u64::from(years) * u64::from(HOURS_PER_YEAR))),
         |years| {
             let others = (1_u8..).flat_map(|step| [0.125 * f64::from(step), -0.125 * f64::from(step)]).take(usize::from(years - 1));
             let planted = WIND + others.clone().sum::<f64>() / f64::from((years - 1).max(1));
@@ -302,8 +302,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                             interval: Range { start, end: start + HOUR },
                             dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(4.0_f64.mul_add(heating, mean))),
                             relative_humidity: Some(humidity),
-                            global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(solar * shade)),
                             wind_speed: Some(wind),
+                            global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(solar * shade)),
                             ..
                         }
                     })
@@ -324,7 +324,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         [100_u32, 10_000],
-        |sites| (Id::new("grib-sample", "affine", Size::new(u64::from(sites), "sites")), Throughput::Elements(u64::from(sites) * u64::from(LEADS))),
+        |sites| (Id::count("grib-sample", "affine", sites, "sites"), Throughput::Elements(u64::from(sites) * u64::from(LEADS))),
         |sites| {
             let span = u32::from(LATTICE - 1);
             let cells = span.pow(2);

@@ -9,10 +9,26 @@ use rasm_processes::{Group, exited};
 use rasm_processes_tests::Mode;
 use rasm_testing::process::isolated;
 use tempfile::TempDir;
+use tokio::process::ChildStdout;
 use tokio::time::timeout;
 
-use super::{BOUND, GRACE, peer, pids};
+use super::{BOUND, GRACE, greeting, peer};
 use crate::Failure;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+async fn pids(stream: Option<ChildStdout>) -> Result<[NonZero<u32>; 2], Failure> {
+    let (line, _) = greeting(stream).await?;
+    let (parent, leaf) = line.trim_end().split_once(' ').ok_or(Location::caller())?;
+    let pair = [parent.parse()?, leaf.parse()?];
+    assert_ne!(pair[0], pair[1]);
+    Ok(pair)
+}
+
+async fn exited_tree([leader, grandchild]: [NonZero<u32>; 2]) -> Result<(), Failure> {
+    let (parent, leaf) = timeout(BOUND, join(exited(leader), exited(grandchild))).await?;
+    parent.and(leaf).map_err(Failure::from)
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -34,32 +50,25 @@ async fn immediately_exiting_children_can_join_owned_groups() -> Result<(), Fail
 
 #[tokio::test]
 async fn dropping_group_ends_child_and_grandchild() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut command = peer(folder.path(), Mode::Tree)?;
+    let (_folder, mut command) = peer(Mode::Tree)?;
     command.stdout(Stdio::piped());
     let mut child = Group::spawn(command, GRACE)?;
     let leader = child.id().and_then(NonZero::new).ok_or(Location::caller())?;
-    let [reported, grandchild] = pids(child.stdout().take().ok_or(Location::caller())?).await?;
+    let tree @ [reported, _] = pids(child.stdout().take()).await?;
     assert_eq!(reported, leader);
-    assert_ne!(grandchild, leader);
     drop(child);
-    let (leader_exit, grandchild_exit) = timeout(BOUND, join(exited(leader), exited(grandchild))).await?;
-    leader_exit.and(grandchild_exit)?;
-    Ok(())
+    exited_tree(tree).await
 }
 
 #[tokio::test]
 async fn killing_owner_process_ends_orphaned_tree() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut owner = peer(folder.path(), Mode::Owner)?.stdout(Stdio::piped()).spawn()?;
+    let (_folder, mut command) = peer(Mode::Owner)?;
+    let mut owner = command.stdout(Stdio::piped()).spawn()?;
     let owner_pid = owner.id().and_then(NonZero::new).ok_or(Location::caller())?;
-    let [leader, grandchild] = pids(owner.stdout.take().ok_or(Location::caller())?).await?;
+    let tree @ [leader, _] = pids(owner.stdout.take()).await?;
     assert_ne!(leader, owner_pid);
-    assert_ne!(grandchild, leader);
     owner.start_kill()?;
     let status = timeout(BOUND, owner.wait()).await??;
     assert_eq!(status.signal(), Some(nix::libc::SIGKILL));
-    let (leader_exit, grandchild_exit) = timeout(BOUND, join(exited(leader), exited(grandchild))).await?;
-    leader_exit.and(grandchild_exit)?;
-    Ok(())
+    exited_tree(tree).await
 }

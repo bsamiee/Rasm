@@ -81,18 +81,18 @@ impl Pivot<'_> {
 
 struct Axis<'workspace> {
     children: Vec<IndexMap<Content<'workspace>, usize>>,
+    path: Vec<usize>,
 }
 
 impl<'workspace> Axis<'workspace> {
-    fn new() -> Self { Self { children: vec![IndexMap::new()] } }
+    fn new(levels: usize) -> Self { Self { children: vec![IndexMap::new()], path: Vec::with_capacity(levels + 1) } }
 
-    fn path(&mut self, keys: &[Content<'workspace>], indices: &mut Vec<usize>) {
-        indices.clear();
-        indices.push(0);
-        keys.iter().for_each(|&key| {
+    fn path(&mut self, keys: &[Content<'workspace>]) -> impl Iterator<Item = usize> + Clone + '_ {
+        self.path.clear();
+        self.path.push(0);
+        self.path.extend(keys.iter().scan(0, |parent, &key| {
             let next = self.children.len();
-            let parent = indices[indices.len() - 1];
-            let index = match self.children[parent].entry(key) {
+            *parent = match self.children[*parent].entry(key) {
                 Entry::Occupied(entry) => *entry.get(),
                 Entry::Vacant(entry) => {
                     entry.insert(next);
@@ -100,8 +100,9 @@ impl<'workspace> Axis<'workspace> {
                     next
                 }
             };
-            indices.push(index);
-        });
+            Some(*parent)
+        }));
+        self.path.iter().copied()
     }
 
     fn outline(self) -> (IndexSet<Vec<Content<'workspace>>>, Vec<usize>, Vec<Option<usize>>) {
@@ -130,10 +131,10 @@ impl<'workspace> Selection<'workspace> {
     pub fn pivot<'measure>(&self, row_levels: usize, measures: impl IntoIterator<Item = (&'measure str, &'measure Compiled)>) -> Result<Pivot<'workspace>, AggregationError> {
         let (row_dimensions, column_dimensions) = self.dimensions.split_at_checked(row_levels).ok_or(AggregationError::Axis { row_levels, dimensions: self.dimensions.len() })?;
         let (measures, programs): (Vec<_>, Vec<_>) = measures.into_iter().map(|(name, formula)| (name.to_owned(), formula)).unzip();
-        programs.iter().flat_map(|program| program.dependencies()).unique().try_for_each(|id| self.workspace.scalar(self.sheet, id).map(drop))?;
+        programs.iter().flat_map(|program| program.dependencies()).unique().try_for_each(|id| self.workspace.field(self.sheet, id)?.scalar(id).map(drop))?;
 
-        let mut rows = Axis::new();
-        let mut columns = Axis::new();
+        let mut rows = Axis::new(row_dimensions.len());
+        let mut columns = Axis::new(column_dimensions.len());
         let groups = (!self.groups.is_empty()).then(|| self.memberships(row_levels, &mut rows, &mut columns));
         let (row_keys, row_indices, row_parents) = rows.outline();
         let (column_keys, column_indices, column_parents) = columns.outline();
@@ -145,7 +146,7 @@ impl<'workspace> Selection<'workspace> {
             })
             .collect();
         Ok(Pivot {
-            revision: self.workspace.revision(),
+            revision: self.workspace.revision,
             sheet: self.sheet,
             row_dimensions: row_dimensions.to_vec(),
             column_dimensions: column_dimensions.to_vec(),
@@ -162,18 +163,14 @@ impl<'workspace> Selection<'workspace> {
         let mut heads = self.rows.iter().map(|record| (record, None::<usize>)).collect::<IndexMap<_, _>>();
         let mut links = Vec::with_capacity(self.rows.len());
         let mut indices = IndexSet::new();
-        let mut row_path = Vec::with_capacity(row_levels + 1);
-        let mut column_path = Vec::with_capacity(self.dimensions.len() - row_levels + 1);
         let paths = self
             .groups
             .iter()
             .enumerate()
             .map(|(leaf, (keys, records))| {
                 let (row, column) = keys.split_at(row_levels);
-                rows.path(row, &mut row_path);
-                columns.path(column, &mut column_path);
                 records.iter().for_each(|record| links.push((leaf, heads[record].replace(links.len()))));
-                row_path.iter().copied().cartesian_product(column_path.iter().copied()).skip(1).map(|index| indices.insert_full(index).0).collect::<Vec<_>>()
+                rows.path(row).cartesian_product(columns.path(column)).skip(1).map(|index| indices.insert_full(index).0).collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
         let mut members = vec![Vec::new(); indices.len()];

@@ -22,6 +22,7 @@ use rmcp::service::{NotificationContext, PeerRequestOptions, RequestContext};
 use rmcp::{ErrorData, Peer, RoleClient, RoleServer, Service, ServiceError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{self, Instant};
+use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::Instrument as _;
@@ -148,29 +149,26 @@ impl Relay {
         let legacy = uses_legacy_lifecycle(&context);
         let (dispatch, callbacks) = legacy.then(|| mpsc::channel(1)).unzip();
         let caller = Arc::new(Caller { callbacks: dispatch, key: (incoming.method().to_owned(), target.map(str::to_owned)) });
-        let (generation, (peer, info), registration) =
-            self.reach(&context.ct, |generation| generation.register(&caller).map(|(connection, registration)| (generation.clone(), connection, registration))).await?;
+        let (registration, peer, protocol) = self.reach(&context.ct, |generation, (peer, info)| Some((generation.register(&caller)?, peer.clone(), info.protocol_version.clone()))).await?;
 
-        let meta = context.client_info().zip(context.client_capabilities()).map(|(client, capabilities)| RequestMetaObject::with_client_context(info.protocol_version.clone(), client, capabilities));
+        let meta = context.client_info().zip(context.client_capabilities()).map(|(client, capabilities)| RequestMetaObject::with_client_context(protocol.clone(), client, capabilities));
         let progress = Progress::default();
-        let exchange = |request| {
-            let mut options = PeerRequestOptions::default();
-            options.meta.clone_from(&meta);
-            self.exchange(&generation, &peer, request, options, &context.ct, &progress)
-        };
         let finished = context.ct.child_token();
         let served = async {
-            let served = match (&caller.key.1, legacy, info.protocol_version.has_initialize()) {
+            let _complete = finished.drop_guard_ref();
+            let generation = registration;
+            let exchange = |request| {
+                let options = meta.clone().map_or_default(|metadata| PeerRequestOptions::default().with_meta(metadata));
+                self.exchange(&generation, &peer, request, options, &context.ct, &progress)
+            };
+            match (&caller.key.1, legacy, protocol.has_initialize()) {
                 (Some(_), true, false) => Caller::drive(&generation, &context, incoming, exchange).await,
                 _ => exchange(incoming).await,
-            };
-            drop(registration);
-            finished.cancel();
-            served
+            }
         };
 
-        let callbacks = OptionFuture::from(callbacks.map(async |mut queued| {
-            stream::poll_fn(|task| queued.poll_recv(task)).take_until(finished.cancelled()).for_each_concurrent(None, |callback: Callback| callback.reply(&context.peer, &finished)).await;
+        let callbacks = OptionFuture::from(callbacks.map(async |queued| {
+            ReceiverStream::new(queued).take_until(finished.cancelled()).for_each_concurrent(None, |callback| callback.reply(&context.peer, &finished)).await;
         }));
         Box::pin(join(progress.relay(&context, Duration::from_secs(1), served), callbacks)).await.0
     }
@@ -208,7 +206,7 @@ impl Relay {
         }
     }
 
-    async fn reach<T>(&self, cancelled: &CancellationToken, mut take: impl FnMut(&Arc<Generation>) -> Option<T>) -> Result<T, ErrorData> {
+    async fn reach<T>(&self, cancelled: &CancellationToken, mut take: impl FnMut(&Arc<Generation>, &(Peer<RoleClient>, Arc<ServerPeerInfo>)) -> Option<T>) -> Result<T, ErrorData> {
         let mut states = self.state.subscribe();
         states.mark_changed();
         let changes = stream::unfold(states, async |mut watched| {
@@ -219,8 +217,7 @@ impl Relay {
             let held = self.state.borrow();
             ready(match &held.route {
                 Route::Stopped => Some(Err(McpError::Stopping.into())),
-                Route::Active(generation) if generation.available() => take(generation).map(Ok),
-                Route::Active(_) => None,
+                Route::Active(generation) => generation.connection().and_then(|connection| take(generation, connection)).map(Ok),
                 Route::Down { retry_at, cause } if *retry_at > Instant::now() => Some(Err(ToolError(ProxyError::Unavailable { outage: Outage::Down, cause }).into())),
                 Route::Idle | Route::Down { .. } => {
                     drop(held);
@@ -274,7 +271,7 @@ impl Relay {
     pub(super) fn follow(&self, requested: SubscriptionFilter) -> BoxFuture<'static, ()> {
         Box::pin(
             stream::unfold((self.state.subscribe(), self.notifier.clone(), requested), async |(mut state, notifier, filter)| {
-                let generation = state.wait_for(|held| held.route.active().is_some_and(|generation| generation.available())).await.ok()?.route.active()?.clone();
+                let generation = state.wait_for(|held| held.route.active().is_some_and(|generation| generation.connection().is_some())).await.ok()?.route.active()?.clone();
                 let connection = generation.ready.get()?;
                 let changed = {
                     let mut replaced = pin!(state.wait_for(|held| !held.route.active().is_some_and(|current| Arc::ptr_eq(current, &generation))).map(|changed| changed.is_ok()));
@@ -298,17 +295,14 @@ impl Service<RoleServer> for Relay {
     fn get_info(&self) -> ServerConfig { self.state.borrow().last.as_ref().map_or_default(|(info, _)| server_config(info)) }
 
     async fn handle_request(&self, request: ClientRequest, context: RequestContext<RoleServer>) -> Result<ServerResult, ErrorData> {
+        let config = || self.reach(&context.ct, |_, (_, info)| Some(server_config(info)));
         match request {
             ClientRequest::InitializeRequest(request) => {
-                self.reach(&context.ct, |_| Some(())).await?;
-                let negotiated = negotiate_initialize(self.get_info(), self.supported_protocol_versions(), &request.params);
+                let negotiated = negotiate_initialize(config().await?, self.supported_protocol_versions(), &request.params);
                 context.peer.set_peer_info(request.params);
                 negotiated.map(ServerResult::InitializeResult)
             }
-            ClientRequest::DiscoverRequest(_) => {
-                let info = self.reach(&context.ct, |generation| generation.ready.get().map(|(_, info)| info.clone())).await?;
-                Ok(ServerResult::DiscoverResult(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), server_config(&info))))
-            }
+            ClientRequest::DiscoverRequest(_) => Ok(ServerResult::DiscoverResult(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), config().await?))),
             ClientRequest::PingRequest(_) => Ok(ServerResult::empty(())),
             ClientRequest::SetLevelRequest(_) => Err(ErrorData::method_not_found::<SetLevelRequestMethod>()),
             incoming => self.forward(incoming, context).await,

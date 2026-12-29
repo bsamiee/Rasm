@@ -1,6 +1,6 @@
-use core::convert::identity;
 use core::iter;
 use core::num::NonZero;
+use std::collections::HashSet;
 use std::env;
 use std::ffi::OsStr;
 use std::sync::Arc;
@@ -70,15 +70,15 @@ impl Client {
     #[must_use]
     pub fn sandbox(&self, id: impl Into<String>) -> SandboxClient { SandboxClient { client: self.clone(), id: id.into() } }
 
-    pub fn limits(&self) -> Result<Limits, ProviderError> { self.scoped(Method::GET, &["limits"], |request| request.query(&[("include", "features")])) }
+    pub fn limits(&self) -> Result<Limits, ProviderError> { reply(self.scoped(Method::GET, &["limits"])?.query(&[("include", "features")])) }
 
-    pub fn environments(&self) -> Result<Vec<Environment>, ProviderError> { self.scoped(Method::GET, &["environments"], identity).map(payload!(environments)) }
+    pub fn environments(&self) -> Result<Vec<Environment>, ProviderError> { reply(self.scoped(Method::GET, &["environments"])?).map(payload!(environments)) }
 
     pub fn environment(&self, name: &str) -> Result<Option<Environment>, ProviderError> { Ok(self.environments()?.into_iter().find(|environment| environment.name == name)) }
 
     pub fn upgrade_environment(&self, id: &str, sandboxes: Option<&[&str]>) -> Result<EnvironmentUpgrade, ProviderError> {
         let body = sandboxes.map_or_else(|| json!({}), |ids| json!({ "agentIds": ids }));
-        self.scoped(Method::POST, &["environments", id, "upgrade"], |request| request.json(&body))
+        reply(self.scoped(Method::POST, &["environments", id, "upgrade"])?.json(&body))
     }
 
     pub fn sandboxes<'label>(&self, labels: impl IntoIterator<Item = (&'label str, &'label str)>, prefix: Option<&str>) -> impl Iterator<Item = Result<Sandbox, ProviderError>> {
@@ -95,11 +95,12 @@ impl Client {
             page_info: Option<PageInfo>,
         }
         let labels = labels.into_iter().map(|(key, value)| ("label", format!("{key}={value}"))).collect_vec();
-        let pages = iter::repeat(()).scan(Some(None::<String>), move |next, ()| {
+        let pages = iter::repeat(()).scan((Some(None::<String>), HashSet::new()), move |(next, seen), ()| {
             let cursor = next.take()?;
             let query = [("cursor", cursor.as_deref()), ("namePrefix", prefix), ("include", Some("environmentId"))];
-            let advance = |info: PageInfo| info.next_cursor.filter(|value| !value.is_empty() && Some(value) != cursor.as_ref()).ok_or(ErrorKind::InvalidResponse);
-            let page = self.scoped(Method::GET, &["sandboxes"], |request| request.query(&labels).query(&query));
+            let page = self.scoped(Method::GET, &["sandboxes"]).and_then(|request| reply(request.query(&labels).query(&query)));
+            seen.extend(cursor);
+            let advance = |info: PageInfo| info.next_cursor.filter(|value| !value.is_empty() && !seen.contains(value)).ok_or(ErrorKind::InvalidResponse);
             Some(page.and_then(|Listing { sandboxes, page_info }| {
                 *next = page_info.filter(|info| info.has_more).map(advance).transpose()?.map(Some);
                 Ok(sandboxes)
@@ -108,62 +109,60 @@ impl Client {
         pages.flatten_ok()
     }
 
-    pub fn require(&self, id: &str) -> Result<Sandbox, ProviderError> { self.request(Method::GET, &["sandboxes", id], |request| request.query(&[("include", "environmentId")])).map(payload!(sandbox)) }
+    pub fn require(&self, id: &str) -> Result<Sandbox, ProviderError> { reply(self.request(Method::GET, ["sandboxes", id])?.query(&[("include", "environmentId")])).map(payload!(sandbox)) }
 
     pub fn get(&self, id: &str) -> Result<Option<Sandbox>, ProviderError> { found(self.require(id)) }
 
     pub fn create(&self, sandbox: &CreateSandbox<'_>, key: Option<&str>) -> Result<Sandbox, ProviderError> {
-        self.scoped(Method::POST, &["sandboxes"], |request| keyed(request, key).json(sandbox)).map(payload!(sandbox))
+        reply(keyed(self.scoped(Method::POST, &["sandboxes"])?, key).json(sandbox)).map(payload!(sandbox))
     }
 
     pub fn create_many(&self, template: &str, count: NonZero<u16>, key: Option<&str>) -> Result<Vec<Sandbox>, ProviderError> {
         #[derive(Deserialize)]
         struct Created {
-            sandbox: Sandbox,
+            sandbox: Option<Sandbox>,
             sandboxes: Option<Vec<Sandbox>>,
         }
         let body = json!({ "from": template, "count": count });
-        let Created { sandbox, sandboxes } = self.scoped(Method::POST, &["sandboxes"], |request| keyed(request, key).json(&body))?;
-        Ok(sandboxes.unwrap_or_else(|| vec![sandbox]))
+        let Created { sandbox, sandboxes } = reply(keyed(self.scoped(Method::POST, &["sandboxes"])?, key).json(&body))?;
+        sandboxes.or_else(|| sandbox.map(|one| vec![one])).ok_or_else(|| ErrorKind::InvalidResponse.into())
     }
 
-    pub fn update(&self, id: &str, changes: &UpdateSandbox<'_>) -> Result<Sandbox, ProviderError> {
-        self.request(Method::PATCH, &["sandboxes", id], |request| request.json(changes)).map(payload!(sandbox))
-    }
+    pub fn update(&self, id: &str, changes: &UpdateSandbox<'_>) -> Result<Sandbox, ProviderError> { reply(self.request(Method::PATCH, ["sandboxes", id])?.json(changes)).map(payload!(sandbox)) }
 
     pub fn transition(&self, id: &str, action: &SandboxAction<'_>) -> Result<Transition, ProviderError> {
         let key = match action {
             SandboxAction::Fork { idempotency_key, .. } => *idempotency_key,
             SandboxAction::Stop { .. } | SandboxAction::Resume { .. } => None,
         };
-        self.request(Method::POST, &["sandboxes", id, action.into()], |request| keyed(request, key).json(action))
+        reply(keyed(self.request(Method::POST, ["sandboxes", id, action.into()])?, key).json(action))
     }
 
-    pub fn stop_operation(&self, id: &str, operation: &str) -> Result<StopOperation, ProviderError> { self.request(Method::GET, &["sandboxes", id, "stops", operation], identity).map(payload!(stop)) }
+    pub fn stop_operation(&self, id: &str, operation: &str) -> Result<StopOperation, ProviderError> { reply(self.request(Method::GET, ["sandboxes", id, "stops", operation])?).map(payload!(stop)) }
 
-    pub fn recover(&self, id: &str) -> Result<(), ProviderError> { self.send(Method::POST, &["sandboxes", id, "recover"], identity).map(drop) }
+    pub fn recover(&self, id: &str) -> Result<(), ProviderError> { send(self.request(Method::POST, ["sandboxes", id, "recover"])?).map(drop) }
 
     pub fn delete(&self, id: &str) -> Result<Option<Deletion>, ProviderError> {
-        found(self.request(Method::DELETE, &["sandboxes", id], |request| request.header("X-Ascii-Confirm-Delete", id)).map(payload!(operation)))
+        found(reply(self.request(Method::DELETE, ["sandboxes", id])?.header("X-Ascii-Confirm-Delete", id)).map(payload!(operation)))
     }
 
-    pub fn deletion(&self, id: &str) -> Result<Deletion, ProviderError> { self.request(Method::GET, &["deletion-operations", id], identity).map(payload!(operation)) }
+    pub fn deletion(&self, id: &str) -> Result<Deletion, ProviderError> { reply(self.request(Method::GET, ["deletion-operations", id])?).map(payload!(operation)) }
 
     pub fn save_snapshot(&self, sandbox: &str, name: &str, exact: bool) -> Result<SavedSnapshot, ProviderError> {
         let body = json!({ "sandboxId": sandbox, "name": name, "exact": exact });
-        self.request(Method::POST, &["saved-snapshots"], |request| request.json(&body)).map(payload!(snapshot))
+        reply(self.request(Method::POST, ["saved-snapshots"])?.json(&body)).map(payload!(snapshot))
     }
 
     pub fn saved_snapshots(&self, prefix: Option<&str>) -> Result<Vec<SavedSnapshot>, ProviderError> {
-        self.scoped(Method::GET, &["saved-snapshots"], |request| request.query(&[("include", Some("origin")), ("namePrefix", prefix)])).map(payload!(snapshots))
+        reply(self.scoped(Method::GET, &["saved-snapshots"])?.query(&[("include", Some("origin")), ("namePrefix", prefix)])).map(payload!(snapshots))
     }
 
     pub fn saved_snapshot(&self, name: &str) -> Result<Option<SavedSnapshot>, ProviderError> {
-        found(self.request(Method::GET, &["saved-snapshots", name], |request| request.query(&[("include", "origin")])).map(payload!(snapshot)))
+        found(reply(self.request(Method::GET, ["saved-snapshots", name])?.query(&[("include", "origin")])).map(payload!(snapshot)))
     }
 
     pub fn snapshot_file(&self, artifact: &str, path: &str) -> Result<Option<Response>, ProviderError> {
-        found(self.send(Method::GET, &["snapshots", artifact, "files"], |request| request.query(&[("path", path)])))
+        found(send(self.request(Method::GET, ["snapshots", artifact, "files"])?.query(&[("path", path)])))
     }
 
     pub fn snapshot_json<T>(&self, artifact: &str, path: &str) -> Result<Option<T>, ProviderError>
@@ -171,29 +170,14 @@ impl Client {
         self.snapshot_file(artifact, path).or_else(|error| (*error.kind() == ErrorKind::SnapshotUnavailable).then_some(None).ok_or(error))?.map(|file| decode(&file.bytes()?)).transpose()
     }
 
-    pub fn delete_saved_snapshot(&self, name: &str) -> Result<bool, ProviderError> { found(self.send(Method::DELETE, &["saved-snapshots", name], identity)).map(|deleted| deleted.is_some()) }
+    pub fn delete_saved_snapshot(&self, name: &str) -> Result<bool, ProviderError> { found(send(self.request(Method::DELETE, ["saved-snapshots", name])?)).map(|deleted| deleted.is_some()) }
 
-    fn scoped<T>(&self, method: Method, path: &[&str], prepare: impl FnOnce(RequestBuilder) -> RequestBuilder) -> Result<T, ProviderError>
-    where T: DeserializeOwned {
-        self.request(method, path, |request| prepare(request.query(&[("org", self.organization.as_deref())])))
-    }
+    fn scoped(&self, method: Method, path: &[&str]) -> Result<RequestBuilder, ProviderError> { Ok(self.request(method, path)?.query(&[("org", self.organization.as_deref())])) }
 
-    pub(super) fn request<T>(&self, method: Method, path: &[&str], prepare: impl FnOnce(RequestBuilder) -> RequestBuilder) -> Result<T, ProviderError>
-    where T: DeserializeOwned {
-        decode(&self.send(method, path, prepare)?.bytes()?)
-    }
-
-    pub(super) fn send(&self, method: Method, path: &[&str], prepare: impl FnOnce(RequestBuilder) -> RequestBuilder) -> Result<Response, ProviderError> {
+    pub(super) fn request(&self, method: Method, path: impl IntoIterator<Item = impl AsRef<str>>) -> Result<RequestBuilder, ProviderError> {
         let mut url = self.endpoint.clone();
         url.path_segments_mut().map_err(|()| ErrorKind::InvalidRequest)?.pop_if_empty().extend(path);
-        Self::accept(prepare(self.http.request(method, url).bearer_auth(&self.key)).send()?)
-    }
-
-    pub(super) fn accept(response: Response) -> Result<Response, ProviderError> {
-        match response.error_for_status_ref() {
-            Ok(_) => Ok(response),
-            Err(_) => Err(ProviderError::refused(response)),
-        }
+        Ok(self.http.request(method, url).bearer_auth(&self.key))
     }
 }
 
@@ -207,6 +191,19 @@ fn keyed(request: RequestBuilder, key: Option<&str>) -> RequestBuilder {
 }
 
 fn found<T>(answer: Result<T, ProviderError>) -> Result<Option<T>, ProviderError> { answer.map(Some).or_else(|error| error.is_missing().then_some(None).ok_or(error)) }
+
+pub(super) fn send(request: RequestBuilder) -> Result<Response, ProviderError> {
+    let response = request.send()?;
+    match response.error_for_status_ref() {
+        Ok(_) => Ok(response),
+        Err(_) => Err(ProviderError::refused(response)),
+    }
+}
+
+pub(super) fn reply<T>(request: RequestBuilder) -> Result<T, ProviderError>
+where T: DeserializeOwned {
+    decode(&send(request)?.bytes()?)
+}
 
 pub(super) fn decode<T>(bytes: &[u8]) -> Result<T, ProviderError>
 where T: DeserializeOwned {

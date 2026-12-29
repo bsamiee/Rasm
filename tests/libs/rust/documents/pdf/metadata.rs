@@ -9,7 +9,7 @@ use rasm_pdf::{Document, PdfError, Refusal, Scope};
 use xmp_writer::{LangId, Namespace, RdfCollectionType, ResourceEventAction, XmpWriter};
 
 use crate::errors::Failure;
-use crate::fixtures::{RAW_SIZE, raw_pages};
+use crate::fixtures::{RAW_SIZE, configured_pdf, raw_pages};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -372,13 +372,9 @@ fn scoped_private_fields_edit_one_owner_without_flattening_shared_native_data() 
 
 #[test]
 fn malformed_packet_storage_cannot_be_overwritten_silently() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| {
+    let document = configured_pdf(RAW_SIZE, [b""], |_, page| {
         page.pair(Name(b"Metadata"), 17);
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let document = Document::new(pdf.finish(), None)?;
     let new = XmpWriter::new().finish(None);
     assert_matches!(replace_packets(&document, [(Scope::Page(0), Some(new.as_bytes()))]), Err(PdfError::Structure(_)));
     Ok(())

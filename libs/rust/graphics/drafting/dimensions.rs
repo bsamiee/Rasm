@@ -246,22 +246,21 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         };
         let text = strip.transformed(basis)?;
 
-        let crossing = position.is_none() && text_inside && settings.orientation == Orientation::Unidirectional;
-        let leader = position.map(|at| Line::new(middle, at));
-        let region = (crossing || leader.is_some()).then(|| Region::union(&text.masks, style.tolerance)).transpose().map_err(DraftingError::from)?;
-        let outside = |element: Element| match &region {
-            Some(kept) => Element::Clip { region: kept.clone(), keep: Side::Outside, elements: vec![element].into() },
-            None => element,
-        };
+        let crossing = position.is_some() || text_inside && settings.orientation == Orientation::Unidirectional;
+        let mask = crossing.then(|| Region::union(&text.masks, style.tolerance)).transpose().map_err(DraftingError::from)?;
         let mut path = curve.subsegment(-before..end).into_path(accuracy);
         path.extend(underline);
-        let line = style.stroke(path).map(|stroke| match stroke {
-            stroke if crossing => outside(stroke),
-            stroke => stroke,
+        let line = style.stroke(path);
+        let (plain, last) = match position {
+            Some(at) => (Some(line), style.stroke(Line::new(middle, at))),
+            None => (None, line),
+        };
+        let last = last.map(|element| match mask {
+            Some(region) => Element::Clip { region, keep: Side::Outside, elements: vec![element].into() },
+            None => element,
         });
-        let leg = leader.map(|segment| style.stroke(segment).map(outside));
-        let arrows = iter::chain(opening, [(1.0, 1.0)]).map(|(at, sign)| terminated(&settings.terminator, head, curve.eval(at), curve.direction(at) * (sign * turn), style.tolerance));
-        joined(iter::once(line).chain(leg).chain(arrows), [Ok(text)])
+        let heads = iter::chain(opening, [(1.0, 1.0)]).map(|(at, sign)| terminated(&settings.terminator, head, curve.eval(at), curve.direction(at) * (sign * turn), style.tolerance));
+        joined(iter::chain(plain, [last]).chain(heads), [Ok(text)])
     }
 
     let nominal = |length: Length| {
@@ -343,19 +342,8 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             };
 
             let [first, rest] = dimension.extensions;
-            joined(
-                reaches.enumerate().filter_map(|(index, (point, level))| {
-                    extended(
-                        match index {
-                            0 => first,
-                            _ => rest,
-                        },
-                        *placement * point,
-                        foot(point, level),
-                    )
-                }),
-                [spans],
-            )
+            let extensions = iter::once(first).chain(iter::repeat(rest));
+            joined(iter::zip(reaches, extensions).filter_map(|((point, level), extension)| extended(extension, *placement * point, foot(point, level))), [spans])
         }
         Measure::Angular { first, second, radius, sweep, tolerancing } => {
             let vertex = first.crossing_point(*second).filter(|vertex| vertex.is_finite()).ok_or(DraftingError::Geometry(Geometry::Parallel))?;
@@ -429,17 +417,14 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 _ => (middle - center).normalize(),
             };
             bisector.is_finite().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
-            let discriminant = |point: Point| {
+            let intersection = |point: Point| {
                 let relative = point - center;
                 let projected = relative.dot(bisector);
-                projected.mul_add(projected, radius.mul_add(radius, -relative.hypot2()))
+                let discriminant = projected.mul_add(projected, radius.mul_add(radius, -relative.hypot2()));
+                (discriminant >= 0.0).then(|| point + bisector * (discriminant.sqrt() - projected))
             };
-            let parallel = (sweep.abs() <= FRAC_PI_2 && [start, end].into_iter().all(|point| discriminant(point) >= 0.0)).then_some(bisector);
-            let foot = |point: Point| {
-                let relative = point - center;
-                parallel.map_or_else(|| center + relative.normalize() * radius, |direction| point + direction * (discriminant(point).sqrt() - relative.dot(direction)))
-            };
-            let [near, far] = [start, end].map(foot);
+            let parallel = (sweep.abs() <= FRAC_PI_2).then(|| [start, end].try_map(intersection)).flatten();
+            let [near, far] = parallel.unwrap_or_else(|| [from, to].map(|direction| center + direction.normalize() * radius));
             let [opening, closing] = [near, far].map(|point| point - center);
             let amount = parallel.map_or(sweep, |_| opening.cross(closing).atan2(opening.dot(closing)));
             let curve = kurbo::Arc::new(center, Vec2::splat(radius), opening.atan2(), amount, 0.0);

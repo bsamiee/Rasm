@@ -8,7 +8,7 @@ use acadrust::tables::BlockRecord;
 use acadrust::{CadDocument, DwgReadOptions, DwgReader, DwgWriter, DxfVersion, Vector3};
 use itertools::{Itertools as _, iproduct};
 use kurbo::{Affine, PathEl, Point, Rect, Shape as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_drawing::pages::Layer;
 use rasm_drawing::{Element, Path, PositiveLength};
 use rasm_dwg::{Authoring, Projection, Unit, layouts};
@@ -229,7 +229,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
 
     Case::mutating(
         iproduct!(Content::VARIANTS, ENTITIES),
-        |(&content, entities)| Id::new("dwg-linework", content.into(), Size::new(u64::from(entities), "entities")),
+        |(&content, entities)| Id::count("dwg-linework", content.into(), entities, "entities"),
         |(&content, entities)| {
             let cycle = match content {
                 Content::Inserts => [Insert, Insert, Insert, Drawn(Line)],
@@ -245,7 +245,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::mutating(
         [1_u32, 100],
-        |viewports| Id::new("dwg-layouts", "viewports", Size::new(u64::from(viewports), "viewports")),
+        |viewports| Id::count("dwg-layouts", "viewports", viewports, "viewports"),
         |viewports| Drafted::new(Mix { cycle: [Drawn(Line), Drawn(Line), Drawn(Arc), Insert], block: &[Line, Arc] }, 500, viewports),
         |drafted| layouts::project_pages(&mut drafted.document, &drafted.projection, None),
         |drafted, found| {
@@ -266,9 +266,9 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                 .process_results(|traced| digest(traced.map(u64::to_le_bytes)))
         },
     ))
-    .chain(Case::consumed_per_call(
+    .chain(Case::per_call(
         iproduct!(Encoding::VARIANTS, ENTITIES),
-        |(&encoding, elements)| Id::new("dwg-drawing", encoding.into(), Size::new(u64::from(elements), "elements")),
+        |(&encoding, elements)| Id::count("dwg-drawing", encoding.into(), elements, "elements"),
         |(&encoding, elements)| {
             let cycle = match encoding {
                 Encoding::Compact => [Drawn(Line), Drawn(Line), Drawn(Arc), Drawn(Line)],

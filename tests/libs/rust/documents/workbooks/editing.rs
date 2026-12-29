@@ -14,7 +14,7 @@ use umya_spreadsheet::helper::coordinate::coordinate_from_index_with_lock;
 use umya_spreadsheet::{Cell, CellRawValue, DefinedName, Font, Workbook, reader, writer};
 
 use crate::errors::Failure;
-use crate::fixtures::{grid, serialized_sheet};
+use crate::fixtures::{formula_book, grid, serialized_sheet};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -159,9 +159,7 @@ fn replace_preserves_the_merged_cell_and_refuses_a_covered_destination() -> Resu
 
 #[test]
 fn replace_refuses_a_partial_array_and_accepts_replacing_the_full_extent() -> Result<(), Failure> {
-    let mut source = rust_xlsxwriter::Workbook::new();
-    source.add_worksheet().write_array_formula(1, 1, 2, 2, "={1,2;3,4}")?;
-    let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
+    let mut book = formula_book(|sheet| sheet.write_array_formula(1, 1, 2, 2, "={1,2;3,4}"))?;
     let before = grid((0, 0), [[Data::Int(51)]])?;
     let target = |cell| Target::Area { sheet: 0, bounds: Dimensions::new(cell, cell) };
     assert_matches!(replace(&mut book, target((2, 2)), &before), Err(WorkbooksError::Edit { .. }));
@@ -338,15 +336,12 @@ fn replace_resolves_local_shadowing_and_reopened_workbook_names() -> Result<(), 
     writer::xlsx::write_writer(&book, &mut bytes)?;
     let mut reopened = reader::xlsx::read_reader(Cursor::new(bytes), true)?;
     let data = grid((3, 4), [[Data::Int(8)]])?;
-    [(Some(1), (1, Dimensions::new((1, 1), (1, 1)))), (Some(2), (2, Dimensions::new((2, 2), (2, 2)))), (None, (0, Dimensions::new((0, 0), (0, 0))))].into_iter().try_for_each(
-        |(sheet, expected)| {
-            assert_eq!(replace(&mut reopened, Target::Name { name: "INPUT", sheet }, &data)?, expected);
-            let (index, bounds) = expected;
-            assert_eq!(reopened.sheet(index)?.value_number((bounds.start.1 + 1, bounds.start.0 + 1)), Some(8.0));
-            Ok::<_, Failure>(())
-        },
-    )?;
-    Ok(())
+    [(Some(1), (1, Dimensions::new((1, 1), (1, 1)))), (Some(2), (2, Dimensions::new((2, 2), (2, 2)))), (None, (0, Dimensions::new((0, 0), (0, 0))))].into_iter().try_for_each(|(sheet, expected)| {
+        assert_eq!(replace(&mut reopened, Target::Name { name: "INPUT", sheet }, &data)?, expected);
+        let (index, bounds) = expected;
+        assert_eq!(reopened.sheet(index)?.value_number((bounds.start.1 + 1, bounds.start.0 + 1)), Some(8.0));
+        Ok(())
+    })
 }
 
 #[test]

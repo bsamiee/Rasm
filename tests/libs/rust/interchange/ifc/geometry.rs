@@ -13,7 +13,7 @@ use rasm_ifc::{Fault, IfcError, Model, Node, Path};
 use rstest::rstest;
 use serde_json::json;
 
-use crate::{Failure, composed, described, layer, links, node, object, objects, path, schemas};
+use crate::{Failure, composed, layer, links, node, object, objects, path, schemas};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,13 +36,13 @@ fn single_instance(model: &Model, scope: Option<&[Path]>) -> Result<Instance, Fa
 
 fn geometry_model(id: &str, base64: DataType, pcd: DataType, nodes: Vec<Node>) -> Result<Model, Failure> {
     let object_types = objects(["usd::xformop", "usd::usdgeom::mesh", "usd::usdgeom::basiscurves", "usd::usdgeom::visibility", "points::array", "gltf::material"]);
-    let positions = described(base64);
+    let positions = ValueDescription::from(base64);
     let colors = ValueDescription { optional: true, ..positions.clone() };
     let real = DataType::Real { quantity_kind: None };
     let definitions = schemas(object_types.chain([
         ("points::base64", object([("positions", positions), ("colors", colors)])),
         ("pcd::base64", pcd),
-        ("bsi::ifc::presentation::diffuseColor", DataType::Array { restrictions: Box::new(ArrayRestrictions { min: Some(3), max: Some(3), value: described(real.clone()) }) }),
+        ("bsi::ifc::presentation::diffuseColor", DataType::Array { restrictions: Box::new(ArrayRestrictions { min: Some(3), max: Some(3), value: real.clone().into() }) }),
         ("bsi::ifc::presentation::opacity", real),
     ]));
     composed(layer(id, definitions, nodes))

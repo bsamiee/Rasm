@@ -14,7 +14,7 @@ use rustc_middle::ty::Ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
 use crate::bodies::{fn_item_value, text_view};
-use crate::definitions::{associated_trait, impl_owner, item_path, path, paths, resolve};
+use crate::definitions::{associated_trait, impl_owner, inherent_methods, item_path, path, paths, resolve};
 use crate::origins::{cargo_test_target, expanded_externally};
 use crate::report::emit;
 use crate::types::signature;
@@ -36,16 +36,7 @@ enum Document {
 lint!(|tcx, _| {
     let documents = if cargo_test_target(tcx) { FxHashMap::default() } else { resolve(tcx, PathNS::Type, &[("serde_json::Value", Document::Value), ("serde_json::Map", Document::Map)]) };
     let built = paths(tcx, PathNS::Value, &["serde_json::Map::insert", "serde_json::Map::entry"]);
-    let methods = documents
-        .iter()
-        .flat_map(|(&document, &kind)| {
-            tcx.inherent_impls(document)
-                .iter()
-                .flat_map(|&implementation| tcx.associated_items(implementation).in_definition_order())
-                .filter(|item| item.is_method() && !built.contains(&item.def_id))
-                .map(move |method| (method.def_id, kind))
-        })
-        .collect();
+    let methods = inherent_methods(tcx, documents.iter().map(|(&item, &kind)| (item, kind))).filter(|(method, _)| !built.contains(method)).collect();
 } Pass {
     documents: FxHashMap<DefId, Document> = documents,
     methods: FxHashMap<DefId, Document> = methods,

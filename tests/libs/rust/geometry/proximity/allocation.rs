@@ -6,7 +6,7 @@ use nalgebra::{Isometry3, Point3, Vector3};
 use nonempty_collections::NEVec;
 use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::SharedShape;
-use rasm_proximity::rays::{self, Hit};
+use rasm_proximity::rays::{self, Hit, RayQuery};
 use rasm_proximity::{Assembly, ProximityError};
 use rasm_testing::{CountingAlloc, Reallocation, Tally};
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
@@ -32,10 +32,10 @@ fn ray_batches_allocate_their_answers_and_one_stack_per_split() -> Result<Result
             assert!(tally.alloc_count <= max_allocations && tally.alloc_bytes <= max_bytes, "{query} allocated {} blocks of {} bytes over {count} rays", tally.alloc_count, tally.alloc_bytes);
         };
 
-        drop(rays::hits(&assembly, rays())?);
-        let (hits, hit_allocations) = ALLOCATOR.measure(|| rays::hits(&assembly, rays()));
+        drop(rays::query(&assembly, rays(), RayQuery::first)?);
+        let (hits, hit_allocations) = ALLOCATOR.measure(|| rays::query(&assembly, rays(), RayQuery::first));
         drop(hits?);
-        let (occlusion, occlusion_allocations) = ALLOCATOR.measure(|| rays::occluded(&assembly, rays()));
+        let (occlusion, occlusion_allocations) = ALLOCATOR.measure(|| rays::query(&assembly, rays(), RayQuery::occluded));
         drop(occlusion?);
         within("hits", hit_allocations, size_of::<Option<Hit>>());
         within("occlusion", occlusion_allocations, size_of::<bool>());

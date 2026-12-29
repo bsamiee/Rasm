@@ -61,6 +61,16 @@ pub struct Integral<T> {
     pub evaluations: usize,
 }
 
+impl<T> Integral<T>
+where T: DualNum<Primitive = f64>
+{
+    fn convergence_error(&self, settings: Settings, norm: &impl Fn(&T) -> f64) -> Option<AnalysisError> {
+        let estimate = magnitude(&self.estimate, norm);
+        let tolerance = settings.absolute.map_or_default(f64::from).max(settings.relative.get() * estimate);
+        (!estimate.is_finite() || !self.error.is_finite() || self.error > tolerance).then_some(AnalysisError::Integral { estimate, error: self.error })
+    }
+}
+
 // --- [COORDINATE_MAPS]
 
 enum Chart {
@@ -277,7 +287,7 @@ where
 
     let Refinement { integral, .. } = (refinement.pieces.len()..settings.limit.get())
         .try_fold(refinement, |mut state, index| match state.pieces.last_entry() {
-            Some(entry) if !converged(&state.integral, settings, &norm) => {
+            Some(entry) if state.integral.convergence_error(settings, &norm).is_some() => {
                 let ((share, ..), piece) = entry.remove_entry();
                 piece
                     .bisect(&measured, &norm, cost(piece.bounds.len()))
@@ -288,7 +298,7 @@ where
         })
         .map_continue(Ok)
         .into_value()?;
-    accepted(integral, settings, &norm).map_err(NEVec::from)
+    integral.convergence_error(settings, &norm).map_or(Ok(integral), |error| Err(error.into()))
 }
 
 pub fn weighted<F, T>(integrand: F, weighting: Weight, settings: Settings, norm: impl Fn(&T) -> f64) -> Result<Integral<T>, AnalysisError>
@@ -324,11 +334,11 @@ where
                 Integral { estimate, error, evaluations: current.evaluations.saturating_add(count) }
             }) {
                 Err(error) => ControlFlow::Break(Err(error)),
-                Ok(next) if converged(&next, settings, &norm) => ControlFlow::Break(Ok(next)),
+                Ok(next) if next.convergence_error(settings, &norm).is_none() => ControlFlow::Break(Ok(next)),
                 Ok(next) => ControlFlow::Continue(next),
             }
         })
-        .map_continue(|last| accepted(last, settings, &norm))
+        .map_continue(|last| last.convergence_error(settings, &norm).map_or(Ok(last), Err))
         .into_value()
 }
 
@@ -359,17 +369,6 @@ where
     magnitude(&sum, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() }).map(|()| sum)
 }
 
-fn accepted<T>(integral: Integral<T>, settings: Settings, norm: &impl Fn(&T) -> f64) -> Result<Integral<T>, AnalysisError>
-where T: DualNum<Primitive = f64> {
-    converged(&integral, settings, norm).ok_or_else(|| AnalysisError::Integral { estimate: magnitude(&integral.estimate, norm), error: integral.error }).map(|()| integral)
-}
-
-fn converged<T>(Integral { estimate, error, .. }: &Integral<T>, settings: Settings, norm: &impl Fn(&T) -> f64) -> bool
-where T: DualNum<Primitive = f64> {
-    let size = magnitude(estimate, norm);
-    size.is_finite() && error.is_finite() && *error <= settings.absolute.map_or_default(f64::from).max(settings.relative.get() * size)
-}
-
 fn magnitude<T>(values: &DVector<T>, norm: &impl Fn(&T) -> f64) -> f64
 where T: DualNum<Primitive = f64> {
     values.iter().map(norm).fold(0.0, f64::maximum)
@@ -385,17 +384,12 @@ fn exact(value: f64) -> Option<FBig<HalfEven>> {
 }
 
 fn half_width(start: f64, last: f64) -> (f64, (f64, isize)) {
-    match last - start {
-        width if width.is_finite() => {
-            let (mantissa, exponent) = frexp(width);
-            (width / 2.0, (mantissa, (exponent - 1).strict_cast::<isize>()))
-        }
-        _ => {
-            let half = last / 2.0 - start / 2.0;
-            let (mantissa, exponent) = frexp(half);
-            (half, (mantissa, exponent.strict_cast::<isize>()))
-        }
-    }
+    let (extent, shift) = match last - start {
+        width if width.is_finite() => (width, 1),
+        _ => (last / 2.0 - start / 2.0, 0),
+    };
+    let (mantissa, exponent) = frexp(extent);
+    (f64::midpoint(last, -start), (mantissa, (exponent - shift).strict_cast::<isize>()))
 }
 
 fn mass(factors: impl IntoIterator<Item = (f64, isize)>) -> (f64, isize) {

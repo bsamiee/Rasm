@@ -12,7 +12,7 @@ use tokio::runtime::Runtime;
 use validated::Validated;
 
 use crate::errors::Fault;
-use crate::{BenchError, Id, Label, Refused, must};
+use crate::{BenchError, Id, Refused, must};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,11 +46,11 @@ impl Case {
     fn family<P, L, W>(points: impl IntoIterator<Item = P>, label: fn(P) -> L, prepare: impl Fn(Id, P) -> Result<W, Fault> + Clone + 'static) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
-        L: Label,
+        L: Into<(Id, Throughput)>,
         W: Workload + 'static,
     {
         points.into_iter().map(move |point| {
-            let (id, throughput) = label(point).parts();
+            let (id, throughput) = label(point).into();
             let prepare = prepare.clone();
             let prepare = Box::new(move |case_id| -> Result<Held, BenchError> {
                 let mut workload = prepare(case_id, point)?;
@@ -68,7 +68,7 @@ impl Case {
     pub fn new<P, L, I, O>(points: impl IntoIterator<Item = P>, label: fn(P) -> L, input: fn(P) -> I, run: fn(&I) -> O, check: fn(&I, &O) -> Result<u64, Refused>) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
-        L: Label,
+        L: Into<(Id, Throughput)>,
         I: 'static,
         O: 'static,
     {
@@ -92,18 +92,17 @@ impl Case {
     ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
-        L: Label,
+        L: Into<(Id, Throughput)>,
         I: Clone + 'static,
         O: 'static,
     {
         Self::family(points, label, move |_, point| {
-            Ok(Staged::new(
+            Ok(workload(
                 input(point),
-                run,
-                |fixture, _| fixture.clone(),
-                |_, mut ready, run| (run(black_box(&mut ready)), ready),
+                I::clone,
+                move |_, mut ready| (run(black_box(&mut ready)), ready),
                 move |_, (output, ready)| check(&ready, &output),
-                |bencher, fixture, run| {
+                move |bencher, fixture| {
                     bencher.iter_batched_ref(|| fixture.clone(), |ready| run(black_box(ready)), BatchSize::LargeInput);
                 },
             ))
@@ -119,7 +118,7 @@ impl Case {
     ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
-        L: Label,
+        L: Into<(Id, Throughput)>,
         I: 'static,
         O: 'static,
     {
@@ -132,29 +131,11 @@ impl Case {
         input: fn(P) -> S,
         setup: fn(&S) -> R,
         run: fn(&S, R) -> O,
-        check: fn(&S, &O) -> Result<u64, Refused>,
-    ) -> impl Iterator<Item = Self>
-    where
-        P: Copy + 'static,
-        L: Label,
-        S: 'static,
-        R: 'static,
-        O: 'static,
-    {
-        Self::consumed_per_call(points, label, input, setup, run, move |subject, output| check(subject, &output))
-    }
-
-    pub fn consumed_per_call<P, L, S, R, O>(
-        points: impl IntoIterator<Item = P>,
-        label: fn(P) -> L,
-        input: fn(P) -> S,
-        setup: fn(&S) -> R,
-        run: fn(&S, R) -> O,
         check: impl Fn(&S, O) -> Result<u64, Refused> + Clone + 'static,
     ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
-        L: Label,
+        L: Into<(Id, Throughput)>,
         S: 'static,
         R: 'static,
         O: 'static,
@@ -180,7 +161,7 @@ impl Case {
     ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
-        L: Label,
+        L: Into<(Id, Throughput)>,
         S: 'static,
         M: 'static,
         R: 'static,
@@ -201,27 +182,26 @@ impl Case {
         points: impl IntoIterator<Item = P>,
         label: fn(P) -> L,
         input: impl Fn(P) -> (S, M) + Clone + 'static,
-        setup: impl Fn(&S) -> R + Clone + 'static,
-        run: impl FnMut(&S, &mut M, R) -> O + Clone + 'static,
+        setup: impl Fn(&S) -> R + Copy + 'static,
+        run: impl Fn(&S, &mut M, R) -> O + Copy + 'static,
         check: impl Fn(&(S, M), O) -> Result<u64, Refused> + Clone + 'static,
         batch: BatchSize,
     ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
-        L: Label,
+        L: Into<(Id, Throughput)>,
         S: 'static,
         M: 'static,
         R: 'static,
         O: 'static,
     {
         Self::family(points, label, move |_, point| {
-            Ok(Staged::new(
+            Ok(workload(
                 input(point),
-                (setup.clone(), run.clone()),
-                |(subject, _), (setup, _)| setup(subject),
-                |(subject, state), ready, (_, run)| run(subject, state, ready),
+                move |(subject, _)| setup(subject),
+                move |(subject, state), ready| run(subject, state, ready),
                 check.clone(),
-                move |bencher, (subject, state), (setup, run)| {
+                move |bencher, (subject, state)| {
                     let subject = &*subject;
                     bencher.iter_batched(|| setup(subject), |ready| run(subject, state, ready), batch);
                 },
@@ -241,7 +221,7 @@ impl Case {
     ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
-        L: Label,
+        L: Into<(Id, Throughput)>,
         I: 'static,
         O: 'static,
     {
@@ -259,7 +239,7 @@ impl Case {
     ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
-        L: Label,
+        L: Into<(Id, Throughput)>,
         S: 'static,
         R: 'static,
         O: 'static,
@@ -267,37 +247,35 @@ impl Case {
         Self::asynchronous(runtime, points, label, input, setup, run, check, BatchSize::PerIteration)
     }
 
-    fn asynchronous<P, L, S, R, O, F>(
+    fn asynchronous<P, L, S, R, O>(
         runtime: fn() -> io::Result<Runtime>,
         points: impl IntoIterator<Item = P>,
         label: fn(P) -> L,
         input: impl AsyncFn(P) -> Result<S, Refused> + Clone + 'static,
         setup: fn(&S) -> R,
-        run: F,
+        run: impl AsyncFn(&S, R) -> O + Clone + 'static,
         check: fn(&S, &O) -> Result<u64, Refused>,
         batch: BatchSize,
     ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
-        L: Label,
+        L: Into<(Id, Throughput)>,
         S: 'static,
         R: 'static,
         O: 'static,
-        F: AsyncFn(&S, R) -> O + Clone + 'static,
     {
         Self::family(points, label, move |id, point| {
             let engine = runtime().map_err(Fault::host(id))?;
             let subject = engine.block_on(async { input(point).await }).map_err(|refusal| Fault::Refused { id, refusal })?;
-            Ok(Staged::new(
-                (subject, engine),
-                (setup, run.clone()),
-                |(subject, engine), (setup, _)| {
+            Ok(workload(
+                (run.clone(), subject, engine),
+                move |(_, subject, engine)| {
                     let _entered = engine.enter();
                     setup(subject)
                 },
-                |(subject, engine), ready, (_, run)| engine.block_on(async { run(black_box(subject), ready).await }),
-                move |(subject, _), output| check(subject, &output),
-                move |bencher, (subject, engine), (setup, run)| {
+                |(run, subject, engine), ready| engine.block_on(async { run(black_box(subject), ready).await }),
+                move |(_, subject, _), output| check(subject, &output),
+                move |bencher, (run, subject, engine)| {
                     let subject = &*subject;
                     bencher.to_async(&*engine).iter_batched(|| setup(subject), |ready| run(black_box(subject), ready), batch);
                 },
@@ -389,16 +367,17 @@ impl Held {
     }
 }
 
+#[derive(Default)]
 enum Trial<R, O> {
+    #[default]
     Empty,
     Ready(R),
     Output(O),
 }
 
-struct Staged<I, R, O, F, A, U, C, T> {
+struct Staged<I, R, O, A, U, C, T> {
     trial: Trial<R, O>,
 
-    routine: F,
     setup: A,
     call: U,
     check: C,
@@ -406,37 +385,27 @@ struct Staged<I, R, O, F, A, U, C, T> {
     fixture: I,
 }
 
-impl<I, R, O, F, A, U, C, T> Staged<I, R, O, F, A, U, C, T>
+impl<I, R, O, A, U, C, T> Workload for Staged<I, R, O, A, U, C, T>
 where
-    A: Fn(&I, &F) -> R,
-    U: Fn(&mut I, R, &mut F) -> O,
+    A: Fn(&I) -> R,
+    U: Fn(&mut I, R) -> O,
     C: Fn(&I, O) -> Result<u64, Refused>,
-    T: Fn(&mut Bencher<'_>, &mut I, &mut F),
+    T: Fn(&mut Bencher<'_>, &mut I),
 {
-    fn new(fixture: I, routine: F, setup: A, call: U, check: C, time: T) -> Self { Self { trial: Trial::Empty, routine, setup, call, check, time, fixture } }
-}
+    fn time(&mut self, bencher: &mut Bencher<'_>) { (self.time)(bencher, &mut self.fixture) }
 
-impl<I, R, O, F, A, U, C, T> Workload for Staged<I, R, O, F, A, U, C, T>
-where
-    A: Fn(&I, &F) -> R,
-    U: Fn(&mut I, R, &mut F) -> O,
-    C: Fn(&I, O) -> Result<u64, Refused>,
-    T: Fn(&mut Bencher<'_>, &mut I, &mut F),
-{
-    fn time(&mut self, bencher: &mut Bencher<'_>) { (self.time)(bencher, &mut self.fixture, &mut self.routine) }
-
-    fn stage(&mut self) { self.trial = Trial::Ready((self.setup)(&self.fixture, &self.routine)) }
+    fn stage(&mut self) { self.trial = Trial::Ready((self.setup)(&self.fixture)) }
 
     fn call(&mut self) {
-        let ready = match mem::replace(&mut self.trial, Trial::Empty) {
+        let ready = match mem::take(&mut self.trial) {
             Trial::Ready(ready) => ready,
-            Trial::Empty | Trial::Output(_) => (self.setup)(&self.fixture, &self.routine),
+            Trial::Empty | Trial::Output(_) => (self.setup)(&self.fixture),
         };
-        self.trial = Trial::Output((self.call)(&mut self.fixture, ready, &mut self.routine));
+        self.trial = Trial::Output((self.call)(&mut self.fixture, ready));
     }
 
     fn digest(&mut self) -> Result<u64, Refused> {
-        match mem::replace(&mut self.trial, Trial::Empty) {
+        match mem::take(&mut self.trial) {
             Trial::Output(output) => (self.check)(&self.fixture, output),
             pending @ (Trial::Empty | Trial::Ready(_)) => {
                 self.trial = pending;
@@ -444,4 +413,10 @@ where
             }
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn workload<I, R, O>(fixture: I, setup: impl Fn(&I) -> R, call: impl Fn(&mut I, R) -> O, check: impl Fn(&I, O) -> Result<u64, Refused>, time: impl Fn(&mut Bencher<'_>, &mut I)) -> impl Workload {
+    Staged { trial: Trial::Empty, setup, call, check, time, fixture }
 }

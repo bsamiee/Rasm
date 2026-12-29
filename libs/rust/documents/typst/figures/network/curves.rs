@@ -20,7 +20,7 @@ pub(super) struct Painter<'graph> {
     graph: &'graph Graph,
     clearance: Clearance,
     stitches: FxHashMap<usize, Vec<BorderStitch>>,
-    contacts: Vec<[(route_types::Endpoint, Side); 2]>,
+    contacts: Vec<[(route_types::Endpoint, Side, Marker); 2]>,
     scratch: RoutePaintScratch,
 }
 
@@ -29,25 +29,24 @@ impl<'graph> Painter<'graph> {
         let nodes = iter::zip(0.., &geometry.nodes).map(|(index, &rect)| (rectangle(rect), ObstacleOwner::Node(index)));
         let titles = izip!(0.., &geometry.groups, &graph.groups).filter_map(|(index, group, spec)| Some((centered(group.title_center?, spec.title?), ObstacleOwner::GroupTitle(index))));
         let labels = iter::zip(&geometry.edges, &graph.edges).enumerate().flat_map(|(index, (edge, spec))| captions(edge, spec).map(move |rect| (rect, ObstacleOwner::EdgeLabel(index))));
-        let contacts = endpoints(graph, &geometry.truncated_routes)
-            .zip(&geometry.edges)
-            .map(|([start, end], edge)| {
+        let contacts = izip!(endpoints(graph, &geometry.truncated_routes), &geometry.edges, markers)
+            .map(|([start, end], edge, [head, tail])| {
                 let (start_side, end_side) = edge.ports;
                 let points = &edge.points;
                 let lead = |endpoint, side, contact, neighbor| match (endpoint, contact, neighbor) {
                     (Endpoint::Group(_), Some(&contact), Some(&neighbor)) => group_lead_side(side, contact, neighbor),
                     _ => side,
                 };
-                [(endpoint(start), lead(start, start_side, points.first(), points.get(1))), (endpoint(end), lead(end, end_side, points.last(), points.iter().rev().nth(1)))]
+                [(endpoint(start), lead(start, start_side, points.first(), points.get(1)), head), (endpoint(end), lead(end, end_side, points.last(), points.iter().rev().nth(1)), tail)]
             })
             .collect::<Vec<_>>();
-        let markers = izip!(&geometry.edges, &contacts, markers).enumerate().flat_map(|(index, (edge, &ports, markers))| {
-            izip!([edge.points.first(), edge.points.last()], ports, markers).filter_map(move |(point, (endpoint, side), marker)| {
+        let footprints = iter::zip(&geometry.edges, &contacts).enumerate().flat_map(|(index, (edge, &ports))| {
+            iter::zip([edge.points.first(), edge.points.last()], ports).filter_map(move |(point, (endpoint, side, marker))| {
                 let footprint = Marker { trim: 0.0, depth: marker.trim + marker.depth, width: marker.width };
                 marker_obstacle(index, endpoint, *point?, side, footprint)
             })
         });
-        let clearance = Clearance::new(nodes.chain(titles).chain(labels).chain(markers).collect())?;
+        let clearance = Clearance::new(nodes.chain(titles).chain(labels).chain(footprints).collect())?;
         let stitches = geometry
             .border_stitches
             .iter()
@@ -56,12 +55,12 @@ impl<'graph> Painter<'graph> {
         Ok(Self { geometry, graph, clearance, stitches, contacts, scratch: RoutePaintScratch::default() })
     }
 
-    pub(super) fn sides(&self, index: usize) -> [Side; 2] { self.contacts[index].map(|(_, side)| side) }
+    pub(super) fn sides(&self, index: usize) -> [Side; 2] { self.contacts[index].map(|(_, side, _)| side) }
 
-    pub(super) fn path(&mut self, index: usize, style: RouteStyle, markers: [Marker; 2]) -> Result<(Bounds, BezPath), RoutePaintError> {
+    pub(super) fn path(&mut self, index: usize, style: RouteStyle) -> Result<(Bounds, BezPath), RoutePaintError> {
         let spec = &self.graph.edges[index];
         let edge = &self.geometry.edges[index];
-        let [(from, from_side), (to, to_side)] = self.contacts[index];
+        let [(from, from_side, head), (to, to_side, tail)] = self.contacts[index];
         let clearance = self
             .clearance
             .for_edge(index, (from, to), Vec2::ZERO, spec.shaft_width / 2.0)
@@ -75,7 +74,7 @@ impl<'graph> Painter<'graph> {
             points: &edge.points,
             sides: (from_side, to_side),
             style,
-            markers: markers.into(),
+            markers: (head, tail),
             curve_terminals: CurveTerminals::Fixed,
             stitches: self.stitches.get(&index).map_or(&[], Vec::as_slice),
             clearance: Some(clearance),

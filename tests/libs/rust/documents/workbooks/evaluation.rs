@@ -9,10 +9,10 @@ use ironcalc::base::expressions::types::CellReferenceIndex;
 use rasm_workbooks::WorkbooksError;
 use rasm_workbooks::xlsx::evaluation::{Session, Uncached, model, recalculate};
 use rstest::rstest;
-use umya_spreadsheet::{CellRawValue, reader};
+use umya_spreadsheet::CellRawValue;
 
 use crate::errors::Failure;
-use crate::fixtures::{grid, serialized_sheet};
+use crate::fixtures::{formula_book, grid, serialized_sheet};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -69,16 +69,10 @@ fn recalculate_uses_the_workbooks_date_system(#[case] date1904: bool, #[case] se
 
 #[test]
 fn recalculate_updates_a_shrinking_text_spill_and_preserves_cells_and_styles() -> Result<(), Failure> {
-    let mut source = rust_xlsxwriter::Workbook::new();
     let format = rust_xlsxwriter::Format::new().set_bold();
-    source
-        .add_worksheet()
-        .write_number(0, 0, 3)?
-        .write_dynamic_formula(0, 1, r#"="item "&SEQUENCE(A1)"#)?
-        .write_blank(2, 1, &format)?
-        .write_formula(0, 2, "=COUNTA(B1:B3)")?
-        .write_string(3, 1, "neighbor")?;
-    let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
+    let mut book = formula_book(|sheet| {
+        sheet.write_number(0, 0, 3)?.write_dynamic_formula(0, 1, r#"="item "&SEQUENCE(A1)"#)?.write_blank(2, 1, &format)?.write_formula(0, 2, "=COUNTA(B1:B3)")?.write_string(3, 1, "neighbor")
+    })?;
     book.calculation_properties_mut().set_full_calc_on_load(true);
 
     assert_eq!(recalculate(&mut book, "en", "UTC")?, []);
@@ -109,9 +103,7 @@ fn recalculate_updates_a_shrinking_text_spill_and_preserves_cells_and_styles() -
 
 #[test]
 fn recalculate_serializes_every_spill_cell_and_dependent_sum() -> Result<(), Failure> {
-    let mut source = rust_xlsxwriter::Workbook::new();
-    source.add_worksheet().write_dynamic_formula(1, 2, "=SEQUENCE(2,3,10,2)")?.write_formula(4, 2, "=SUM(C2:E3)")?;
-    let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
+    let mut book = formula_book(|sheet| sheet.write_dynamic_formula(1, 2, "=SEQUENCE(2,3,10,2)")?.write_formula(4, 2, "=SUM(C2:E3)"))?;
 
     assert_eq!(recalculate(&mut book, "en", "UTC")?, []);
     let range = serialized_sheet(&book)?;
@@ -122,9 +114,7 @@ fn recalculate_serializes_every_spill_cell_and_dependent_sum() -> Result<(), Fai
 
 #[test]
 fn session_keeps_fixed_array_extent_and_refuses_edits_to_spill_results() -> Result<(), Failure> {
-    let mut source = rust_xlsxwriter::Workbook::new();
-    source.add_worksheet().write_number(0, 0, 3)?.write_array_formula(1, 1, 3, 1, "=ROW(A2:A4)*A1")?;
-    let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
+    let mut book = formula_book(|sheet| sheet.write_number(0, 0, 3)?.write_array_formula(1, 1, 3, 1, "=ROW(A2:A4)*A1"))?;
     let mut session = Session::new(&mut book, "en", "UTC", "en")?;
     let anchor = CellReferenceIndex { sheet: 0, row: 2, column: 2 };
     let member = CellReferenceIndex { row: 3, ..anchor };
@@ -191,11 +181,7 @@ fn recalculate_reports_oversized_text_and_removes_its_stale_cache() -> Result<()
 #[case::unimplemented("=FORECAST.ETS(5,{1,2,3},{1,2,3})", None, Error::NIMPL)]
 #[case::invalid_formula("=1+", None, Error::ERROR)]
 fn recalculate_reports_exact_uncached_error_and_keeps_formula(#[case] formula: &str, #[case] obstruction: Option<f64>, #[case] kind: Error) -> Result<(), Failure> {
-    let mut source = rust_xlsxwriter::Workbook::new();
-    let sheet = source.add_worksheet();
-    sheet.write_dynamic_formula(0, 0, formula)?;
-    sheet.write_column(1, 0, obstruction)?;
-    let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
+    let mut book = formula_book(|sheet| sheet.write_dynamic_formula(0, 0, formula)?.write_column(1, 0, obstruction))?;
     assert_matches!(
         recalculate(&mut book, "en", "UTC")?.as_slice(),
         [Uncached::Error { at: CellReferenceIndex { sheet: 0, row: 1, column: 1 }, kind: observed, details: Some(_) }] if *observed == kind

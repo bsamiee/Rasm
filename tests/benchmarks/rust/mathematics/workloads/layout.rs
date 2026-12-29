@@ -8,7 +8,7 @@ use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_graphs::layout::export::{Format, write};
 use rasm_graphs::layout::{Drawing, Extent, Node, force, layered};
 use strum::{IntoStaticStr, VariantArray};
@@ -118,7 +118,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let sizes = [50_usize, 5_000];
     Case::per_call(
         iproduct!(Ranking::VARIANTS, sizes),
-        |(&ranking, count)| Id::new("layered-layout", ranking.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+        |(&ranking, count)| Id::count("layered-layout", ranking.into(), count, "nodes"),
         |(&ranking, count)| Layout { graph: ranking.graph(count), extent: must(Extent::try_new(FRAME)) },
         |ranked| ranked.graph.clone(),
         |&Layout { extent, .. }, graph| layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| layered::Edge { .. }, graph),
@@ -138,7 +138,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::per_call(
         sizes,
-        |count| Id::new("force-layout", "clustered", Size::new(count.strict_cast::<u64>(), "nodes")),
+        |count| Id::count("force-layout", "clustered", count, "nodes"),
         |count| {
             let nodes = count / CLUSTER * CLUSTER;
             let offsets = iproduct!(0..CLUSTER, [1, 2]).map(|(member, step)| (member, (member + step) % CLUSTER)).chain([(0, CLUSTER)]);
@@ -157,7 +157,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     ))
     .chain(Case::new(
         iproduct!(Syntax::VARIANTS, sizes),
-        |(&syntax, count)| Id::new("layout-export", syntax.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+        |(&syntax, count)| Id::count("layout-export", syntax.into(), count, "nodes"),
         |(&syntax, count)| {
             let extent = must(Extent::try_new(FRAME));
             let drawing = must(layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| layered::Edge { .. }, Ranking::Aligned.graph(count)));

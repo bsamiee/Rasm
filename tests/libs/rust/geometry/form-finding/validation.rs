@@ -43,14 +43,14 @@ fn loaded_span() -> Result<Network, NEVec<FormError>> { span_network(Point3::ori
 #[case::infinite_free_load(Node::Free { position: Point3::new(1.0, 0.0, 0.0), load: Vector3::new(0.0, 0.0, f64::NEG_INFINITY) })]
 fn network_refuses_invalid_free_node(#[case] node: Node) {
     let result = chain_network([COINCIDENT_SUPPORT, node]);
-    assert_matches!(result.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Entry { input: Input::Nodes, index: 1 }]));
+    assert_matches!(result.as_ref().map_err(NEVec::as_ref), Err([FormError::Entry { input: Input::Nodes, index: 1 }]));
 }
 
 #[test]
 fn network_accumulates_node_and_edge_errors() {
     let result = Network::new(vec![Node::Support(Point3::new(f64::NAN, 0.0, 0.0)), Node::Free { position: Point3::origin(), load: Vector3::zeros() }], vec![[0, 0], [0, 5]]);
     assert_matches!(
-        result.as_ref().map_err(|errors| errors.iter().as_slice()),
+        result.as_ref().map_err(NEVec::as_ref),
         Err([FormError::Entry { input: Input::Nodes, index: 0 }, FormError::Entry { input: Input::Edges, index: 0 }, FormError::Entry { input: Input::Edges, index: 1 }])
     );
 }
@@ -81,7 +81,7 @@ fn network_refuses_every_ungrounded_node(#[case] nodes: Vec<Node>, #[case] edges
 fn densities_refuses_wrong_shape(#[case] values: &[f64]) -> Result<(), NEVec<FormError>> {
     let network = loaded_span()?;
     let result = densities::equilibrium(&network, values.into());
-    assert_matches!(result.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Shape { input: Input::Densities, expected: 2, found }]) if *found == values.len());
+    assert_matches!(result.as_ref().map_err(NEVec::as_ref), Err([FormError::Shape { input: Input::Densities, expected: 2, found }]) if *found == values.len());
     Ok(())
 }
 
@@ -91,7 +91,7 @@ fn densities_refuses_wrong_shape(#[case] values: &[f64]) -> Result<(), NEVec<For
 fn densities_refuses_nonfinite_entry(#[case] value: f64) -> Result<(), NEVec<FormError>> {
     let network = loaded_span()?;
     let result = densities::equilibrium(&network, [1.0, value].as_slice().into());
-    assert_matches!(result.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Entry { input: Input::Densities, index: 1 }]));
+    assert_matches!(result.as_ref().map_err(NEVec::as_ref), Err([FormError::Entry { input: Input::Densities, index: 1 }]));
     Ok(())
 }
 
@@ -99,10 +99,7 @@ fn densities_refuses_nonfinite_entry(#[case] value: f64) -> Result<(), NEVec<For
 fn densities_accumulates_shape_and_entry_errors() -> Result<(), NEVec<FormError>> {
     let network = loaded_span()?;
     let result = densities::equilibrium(&network, [f64::INFINITY].as_slice().into());
-    assert_matches!(
-        result.as_ref().map_err(|errors| errors.iter().as_slice()),
-        Err([FormError::Shape { input: Input::Densities, expected: 2, found: 1 }, FormError::Entry { input: Input::Densities, index: 0 }])
-    );
+    assert_matches!(result.as_ref().map_err(NEVec::as_ref), Err([FormError::Shape { input: Input::Densities, expected: 2, found: 1 }, FormError::Entry { input: Input::Densities, index: 0 }]));
     Ok(())
 }
 
@@ -110,7 +107,7 @@ fn densities_accumulates_shape_and_entry_errors() -> Result<(), NEVec<FormError>
 fn densities_refuses_singular_laplacian() -> Result<(), NEVec<FormError>> {
     let network = loaded_span()?;
     let result = densities::equilibrium(&network, [3.0, -3.0].as_slice().into());
-    assert_matches!(result.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Singular]));
+    assert_matches!(result.as_ref().map_err(NEVec::as_ref), Err([FormError::Singular]));
     Ok(())
 }
 
@@ -128,7 +125,7 @@ fn relaxation_refuses_invalid_member(#[case] stiffness: f64, #[case] rest: f64) 
     let network = loaded_span()?;
     let members = [Member { stiffness: 1.0, rest: 0.0, response: Response::Bar }, Member { stiffness, rest, response: Response::Bar }];
     let result = relaxation::equilibrium(&network, &members, RELAXATION_TOLERANCE, const { NonZero::new(50).unwrap() });
-    assert_matches!(result.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Entry { input: Input::Members, index: 1 }]));
+    assert_matches!(result.as_ref().map_err(NEVec::as_ref), Err([FormError::Entry { input: Input::Members, index: 1 }]));
     Ok(())
 }
 
@@ -136,10 +133,7 @@ fn relaxation_refuses_invalid_member(#[case] stiffness: f64, #[case] rest: f64) 
 fn relaxation_accumulates_shape_and_member_entry_errors() -> Result<(), NEVec<FormError>> {
     let network = loaded_span()?;
     let result = relaxation::equilibrium(&network, &[Member { stiffness: 0.0, rest: 0.0, response: Response::Bar }], RELAXATION_TOLERANCE, const { NonZero::new(50).unwrap() });
-    assert_matches!(
-        result.as_ref().map_err(|errors| errors.iter().as_slice()),
-        Err([FormError::Shape { input: Input::Members, expected: 2, found: 1 }, FormError::Entry { input: Input::Members, index: 0 }])
-    );
+    assert_matches!(result.as_ref().map_err(NEVec::as_ref), Err([FormError::Shape { input: Input::Members, expected: 2, found: 1 }, FormError::Entry { input: Input::Members, index: 0 }]));
     Ok(())
 }
 
@@ -170,7 +164,7 @@ fn relaxation_coincident_cable_with_positive_rest_clamps_slack() -> Result<(), N
 fn relaxation_rejects_undefined_supported_member_force(#[case] end_x: f64, #[case] member: Member) -> Result<(), NEVec<FormError>> {
     let network = chain_network([COINCIDENT_SUPPORT, Node::Support(Point3::new(end_x, 0.0, 0.0))])?;
     let result = relaxation::equilibrium(&network, &[member], RELAXATION_TOLERANCE, const { NonZero::new(10).unwrap() });
-    assert_matches!(result.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Diverged { step: 0 }]));
+    assert_matches!(result.as_ref().map_err(NEVec::as_ref), Err([FormError::Diverged { step: 0 }]));
     Ok(())
 }
 
@@ -187,7 +181,7 @@ fn relaxation_reports_residual_at_step_limit(
     let network = loaded_span()?;
     let result = relaxation::equilibrium(&network, &[Member { stiffness, rest: 0.0, response }; 2], tolerance, steps);
     assert_matches!(
-        result.as_ref().map_err(|errors| errors.iter().as_slice()),
+        result.as_ref().map_err(NEVec::as_ref),
         Err([FormError::Unconverged { steps: actual, residual }]) if *actual == steps && (*residual - expected).abs() < 1e-12
     );
     Ok(())
@@ -208,7 +202,7 @@ fn optima_refuses_invalid_goal_entry(#[case] weight: f64, #[case] measure: Measu
     let (network, space, settings) = bounded_span()?;
     let goals = [Goal { weight: 1.0, measure: Measure::Force { edge: 0, target: -1.0 } }, Goal { weight, measure }];
     let result = optima(&network, &goals, &space, &["group"; 2], matrix![1.0].as_view(), &settings);
-    assert_matches!(result.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Entry { input: Input::Goals, index: 1 }]));
+    assert_matches!(result.as_ref().map_err(NEVec::as_ref), Err([FormError::Entry { input: Input::Goals, index: 1 }]));
     Ok(())
 }
 
@@ -223,18 +217,11 @@ fn optima_refuses_bad_groups_and_invalid_goals_together() -> Result<(), Failure>
         Goal { weight: 1.0, measure: Measure::Plane { node: 1, plane: Isometry3::translation(f64::NAN, 0.0, 0.0) } },
     ];
     let result = optima(&network, &bad_goals, &space, &["missing"], matrix![1.0].as_view(), &settings);
-    assert_matches!(
-        result.as_ref().map_err(|errors| errors.iter().as_slice()),
-        Err([
-            FormError::Shape { input: Input::Groups, expected: 2, found: 1 },
-            FormError::Entry { input: Input::Groups, index: 0 },
-            FormError::Entry { input: Input::Goals, index: 0 },
-            FormError::Entry { input: Input::Goals, index: 1 },
-            FormError::Entry { input: Input::Goals, index: 2 },
-            FormError::Entry { input: Input::Goals, index: 3 },
-            FormError::Entry { input: Input::Goals, index: 4 },
-        ])
-    );
+    assert_matches!(result.as_ref().map_err(NEVec::as_ref), Err([
+        FormError::Shape { input: Input::Groups, expected: 2, found: 1 },
+        FormError::Entry { input: Input::Groups, index: 0 },
+        goals @ ..
+    ]) if goals.iter().eq_by(0..bad_goals.len(), |error, goal| matches!(error, FormError::Entry { input: Input::Goals, index } if *index == goal)));
     Ok(())
 }
 
@@ -243,7 +230,7 @@ fn optima_reports_invalid_start_in_its_column_without_discarding_other_columns()
     let (network, space, settings) = bounded_span()?;
     let goals = [Goal { weight: 1.0, measure: Measure::Position { node: 1, target: Point3::new(0.0, 0.0, -0.5) } }];
     let [bad, good] = Failure::start_outcomes(optima(&network, &goals, &space, &["group"; 2], matrix![0.0, 1.0].as_view(), &settings)?)?;
-    assert_matches!(bad.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Optimize(OptimizeError::Entry { input: rasm_optimization::Input::Start, index: 0 })]));
+    assert_matches!(bad.as_ref().map_err(NEVec::as_ref), Err([FormError::Optimize(OptimizeError::Entry { input: rasm_optimization::Input::Start, index: 0 })]));
     approx::assert_abs_diff_eq!(good?.solution.point[0], 2.0, epsilon = 1.0e-6);
     Ok(())
 }

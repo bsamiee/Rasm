@@ -32,7 +32,7 @@ thiserror.workspace   = true
 fs-err.workspace     = true
 rasm-files.workspace = true
 rasm-processes       = { workspace = true, features = ["capture"] }
-rustix.workspace     = true
+rustix               = { workspace = true, features = ["process"] }
 tempfile.workspace   = true
 
 # --- [LINTS] ----------------------------------------------------------------------------

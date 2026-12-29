@@ -21,7 +21,7 @@ use crate::fixtures::{perspective_camera_xml, viewpoint_fixture};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-fn component(raw: u128) -> Component { Component { originating_system: None, reference: guid_ref(raw) } }
+fn component(raw: u128) -> Component { Component { reference: guid_ref(raw), .. } }
 
 fn guid_ref(raw: u128) -> EitherOrBoth<IfcGuid, Text> { EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(raw))) }
 
@@ -49,11 +49,8 @@ fn presentation_applies_selection_and_first_coloring_precedence() -> Result<(), 
     let id = IfcGuid::from(Uuid::from_u128(10));
     let tool = Text::try_new("revit-10")?;
     let both = EitherOrBoth::Both(id, tool.clone());
-    let components = Components {
-        selection: vec![Component { originating_system: None, reference: EitherOrBoth::Right(tool) }],
-        visibility: None,
-        coloring: [red, blue].map(|color| Coloring { color, components: nev![component(10)] }).into(),
-    };
+    let components =
+        Components { selection: vec![Component { reference: EitherOrBoth::Right(tool), .. }], coloring: [red, blue].map(|color| Coloring { color, components: nev![component(10)] }).into(), .. };
     let present = components.presentation();
     assert_eq!(present(Some(&both), None), Some(Presentation { selected: true, color: Some(red) }));
     assert_eq!(present(None, None), Some(Presentation { selected: false, color: None }));
@@ -71,11 +68,8 @@ fn presentation_applies_selection_and_first_coloring_precedence() -> Result<(), 
 #[case::hint_not_in_set_exception(true, true, Some(ViewSetupHint::Openings), true)]
 fn presentation_follows_visibility_and_hint_xor_truth_table(#[case] default: bool, #[case] is_exception: bool, #[case] hint: Option<ViewSetupHint>, #[case] want_visible: bool) {
     let target = guid_ref(42);
-    let components = Components {
-        selection: Vec::new(),
-        visibility: Some(Visibility { default, view_setup_hints: BTreeSet::from([ViewSetupHint::Spaces]), exceptions: is_exception.then(|| component(42)).into_iter().collect() }),
-        coloring: Vec::new(),
-    };
+    let components =
+        Components { visibility: Some(Visibility { default, view_setup_hints: BTreeSet::from([ViewSetupHint::Spaces]), exceptions: is_exception.then(|| component(42)).into_iter().collect() }), .. };
     let present = components.presentation();
     assert_eq!(present(Some(&target), hint).is_some(), want_visible, "default={default} exception={is_exception} hint={hint:?}");
 }
@@ -86,7 +80,7 @@ fn visibility_builder_roundtrips_through_presentation(default: bool, #[strategy 
     let hidden = (100..).zip(hidden.iter().copied());
     let to_component = |(id, hint)| (component(id), hint);
     let built = Visibility::from_components(default, visible.clone().map(to_component), hidden.clone().map(to_component));
-    let components = Components { visibility: Some(built), ..Components::default() };
+    let components = Components { visibility: Some(built), .. };
     let present = components.presentation();
     [visible.zip(core::iter::repeat(true)), hidden.zip(core::iter::repeat(false))].into_iter().flatten().try_for_each(|((id, hint), expected)| {
         prop_assert_eq!(present(Some(&guid_ref(id)), hint).is_some(), expected, "component {} with default={} hint={:?}", id, default, hint);

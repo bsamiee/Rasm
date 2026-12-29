@@ -7,7 +7,7 @@ use itertools::Itertools as _;
 use tempfile::NamedTempFile;
 
 use crate::command::pipe;
-use crate::{GitError, Remote, Snapshot};
+use crate::{GitError, Remote, Snapshot, Worktree};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,23 +21,25 @@ pub enum History {
 }
 
 #[derive(Debug)]
-pub struct Pack<'snapshot> {
-    snapshot: &'snapshot Snapshot<'snapshot>,
+pub struct Pack<'tree> {
+    worktree: &'tree Worktree,
+    head: ObjectId,
     history: History,
     pub mut(self) tips: Vec<ObjectId>,
     pub mut(self) references: Vec<Reference>,
     pub mut(self) shallow: Vec<ObjectId>,
 }
 
-impl<'snapshot> Pack<'snapshot> {
-    pub fn new(snapshot: &'snapshot Snapshot<'snapshot>, history: History, remote: Option<&Remote>, fallbacks: &[&str], include: &[Category<'_>]) -> Result<Self, GitError> {
+impl<'tree> Pack<'tree> {
+    pub fn new(snapshot: &Snapshot<'tree>, history: History, remote: Option<&Remote>, fallbacks: &[&str], include: &[Category<'_>]) -> Result<Self, GitError> {
+        let worktree = snapshot.worktree;
         let ((default_tip, references), boundary) = match history {
             History::Head => ((None, Vec::new()), None),
-            History::Full => (snapshot.worktree.remote_refs(remote, fallbacks, include)?, snapshot.worktree.repo.to_thread_local().shallow_commits()?),
+            History::Full => (worktree.remote_refs(remote, fallbacks, include)?, worktree.repo.to_thread_local().shallow_commits()?),
         };
         let shallow = boundary.iter().flat_map(|ids| ids.iter().copied()).collect();
         let tips = iter::chain([snapshot.commit, snapshot.head], default_tip).unique().collect();
-        Ok(Self { snapshot, history, tips, references, shallow })
+        Ok(Self { worktree, head: snapshot.head, history, tips, references, shallow })
     }
 
     pub fn write(&self, known: Option<(History, &[ObjectId])>, include_refs: bool) -> Result<Option<NamedTempFile>, GitError> {
@@ -48,7 +50,7 @@ impl<'snapshot> Pack<'snapshot> {
     }
 
     fn thin_pack(&self, wanted: &BTreeSet<ObjectId>, held: &BTreeSet<ObjectId>) -> Result<NamedTempFile, GitError> {
-        let worktree = self.snapshot.worktree;
+        let worktree = self.worktree;
         let repo = worktree.repo.to_thread_local();
         let shallow = self.history == History::Head;
         let present: BTreeSet<_> = held
@@ -57,7 +59,7 @@ impl<'snapshot> Pack<'snapshot> {
             .filter(|id| id.kind() == repo.object_hash())
             .map(|id| repo.try_find_header(id).map(|header| header.filter(|header| !shallow || header.kind().is_commit()).map(|_| id)))
             .process_results(|ids| ids.flatten().collect())?;
-        let boundary = shallow.then(|| iter::once(&self.snapshot.head).chain(&present)).into_iter().flatten().map(|id| ("--shallow ", id));
+        let boundary = shallow.then(|| iter::once(&self.head).chain(&present)).into_iter().flatten().map(|id| ("--shallow ", id));
         let revs = boundary
             .chain(wanted.difference(&present).map(|id| ("", id)))
             .chain(present.iter().map(|id| ("^", id)))

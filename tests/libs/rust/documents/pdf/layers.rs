@@ -21,7 +21,7 @@ use rasm_pdf::{Document, PdfError, Refusal};
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::{TOLERANCE, base_options, cmyk_intent, filled_layer, raster, simple_page};
+use crate::fixtures::{TOLERANCE, base_options, cmyk_intent, filled_layer, page_image, raster, simple_page};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -265,7 +265,7 @@ fn print_preview_applies_usage_without_changing_live_layer_choices() -> Result<(
     let session = Session::new(&document)?.ok_or(Location::caller())?;
     let id = session.inventory.groups.first().ok_or(Location::caller())?.id;
     let output = session.preview(Event::Print)?;
-    let image = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&output, 0)?;
     assert_eq!(image.get_pixel(20, 20).0, [255, 255, 255, 255]);
     assert_eq!(session.visibility(id), Some(Visibility::Visible));
     Ok(())

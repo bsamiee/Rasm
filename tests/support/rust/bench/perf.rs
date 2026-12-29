@@ -1,4 +1,3 @@
-use core::cell::Cell;
 use core::iter;
 use core::mem::DropGuard;
 use core::time::Duration;
@@ -35,11 +34,11 @@ impl Counters {
         self.group.reset().map_err(Fault::host(id))?;
         self.group.enable().map_err(Fault::host(id))?;
 
-        let disabled = Cell::new(Ok(()));
-        let interval = DropGuard::new(&mut self.group, |group| disabled.set(group.disable()));
+        let mut disabled = Ok(());
+        let interval = DropGuard::new(&mut self.group, |group| disabled = group.disable());
         operation();
         drop(interval);
-        disabled.into_inner().map_err(Fault::host(id))?;
+        disabled.map_err(Fault::host(id))?;
 
         let after = self.group.read().map_err(Fault::host(id))?;
         let unavailable = || Fault::Counters { id, reason: CounterFault::Unavailable };

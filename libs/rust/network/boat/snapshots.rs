@@ -35,24 +35,22 @@ impl SavedSnapshot {
     pub fn save<E>(sandbox: &SandboxClient, name: &str, exact: bool, wait: Wait, mut active: impl FnMut() -> Result<(), E>) -> Result<Option<String>, E>
     where E: From<ProviderError> {
         let started = Instant::now();
-        let read = || sandbox.client.saved_snapshot(name);
+        let read = |()| sandbox.client.saved_snapshot(name);
         let baseline = wait.until(|budget| {
-            active()?;
-            let snapshot = budget.retry(read)?;
+            let snapshot = budget.retry_while(&mut active, read, ProviderError::is_transient)?;
             Ok::<_, E>(snapshot.as_ref().is_none_or(|saved| saved.status != SnapshotStatus::Saving).then_some(snapshot))
         })?;
         let rejected = |error: &ProviderError| [ErrorKind::RequestRateLimited, ErrorKind::Busy { reason: BusyReason::SaveInProgress }].contains(error.kind());
         let save = |previous: Option<Self>| {
-            let send = || active().map_or_else(|error| Ok(Err(error)), |()| sandbox.client.save_snapshot(&sandbox.id, name, exact).map(Ok));
-            let uncertain = match wait.remaining(started).retry_if(send, rejected) {
-                Ok(receipt) => receipt.map(|_| None),
+            let send = |()| match sandbox.client.save_snapshot(&sandbox.id, name, exact) {
+                Ok(_) => Ok(None),
                 Err(error) if error.is_indeterminate() => Ok(Some(error)),
-                Err(error) => Err(error.into()),
-            }?;
+                Err(error) => Err(error),
+            };
+            let uncertain = wait.remaining(started).retry_while(&mut active, send, rejected)?;
             let current = |snapshot: &Self| snapshot.source_id.as_ref() == Some(&sandbox.id) && (uncertain.is_none() || previous.as_ref() != Some(snapshot));
             let result = wait.remaining(started).until(|remaining| {
-                active()?;
-                let observed = remaining.retry(read)?.filter(current);
+                let observed = remaining.retry_while(&mut active, read, ProviderError::is_transient)?.filter(current);
                 observed.map_or(Ok(None), |snapshot| snapshot.completion(previous.as_ref())).map_err(E::from)
             })?;
             match (result, uncertain) {

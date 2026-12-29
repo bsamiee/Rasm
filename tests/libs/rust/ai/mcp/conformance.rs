@@ -17,7 +17,7 @@ use crate::http::endpoint;
 #[tokio::test]
 async fn server_passes_conformance_except_listed_checks(#[case] revision: &str) -> Result<(), Scope> {
     scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| -> Result<(), Failure> {
-        let (hub, _app) = everything().await?;
+        let hub = everything().await?;
         let output = endpoint(&hub, StreamableHttpServerConfig::default(), async |address| {
             Ok(isolated("conformance", folder)?
                 .args(["server", "--url", &format!("http://{address}/mcp"), "--requirements", revision, "--expected-failures"])

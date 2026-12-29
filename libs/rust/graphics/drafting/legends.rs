@@ -139,27 +139,19 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
 
 pub(crate) fn swatched(typesetter: &mut Typesetter, style: &crate::Style, placement: Placement, sample: &Swatch, rect: Rect) -> Result<Graphics, NEVec<DraftingError>> {
     let accuracy = style.tolerance.get();
-    let single = |element: Element| Graphics { elements: vec![element], .. };
     match sample {
         Swatch::Line { pen, linetype } => {
             let middle = rect.center().y;
-            stroked(Line::new((rect.x0, middle), (rect.x1, middle)).to_path(accuracy), pen, linetype.clone()).map(single).map_err(NEVec::from)
+            joined([stroked(Line::new((rect.x0, middle), (rect.x1, middle)).to_path(accuracy), pen, linetype.clone())], [])
         }
-        Swatch::Fill { color, opacity } => filled(rect, FillRule::NonZero, color.clone(), *opacity, style.tolerance).map(single).map_err(NEVec::from),
-        Swatch::Hatch { pattern, pen } => style
-            .mask(rect)
-            .map(|region| {
-                single(Element::Hatch {
-                    region,
-                    pattern: pattern.clone(),
-                    placement: match pattern.target {
-                        Target::Model => placement,
-                        Target::Drafting => Placement::default(),
-                    },
-                    pen: pen.clone(),
-                })
-            })
-            .map_err(NEVec::from),
+        Swatch::Fill { color, opacity } => joined([filled(rect, FillRule::NonZero, color.clone(), *opacity, style.tolerance)], []),
+        Swatch::Hatch { pattern, pen } => {
+            let placement = match pattern.target {
+                Target::Model => placement,
+                Target::Drafting => Placement::default(),
+            };
+            joined([style.mask(rect).map(|region| Element::Hatch { region, pattern: pattern.clone(), placement, pen: pen.clone() })], [])
+        }
         Swatch::Symbol(definition) => {
             let extent = definition.extent;
             let scale = (rect.width() / extent.width()).min(rect.height() / extent.height());

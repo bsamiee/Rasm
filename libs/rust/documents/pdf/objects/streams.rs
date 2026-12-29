@@ -1,7 +1,7 @@
 use core::ptr;
 use std::borrow::Cow;
 
-use hayro_syntax::object::dict::keys::{CONTENTS, DECODE_PARMS, FILTER};
+use hayro_syntax::object::dict::keys::{CONTENTS, DECODE_PARMS, DL, F, F_DECODE_PARMS, F_FILTER, FILTER};
 use itertools::{Either, Itertools as _};
 use lopdf::{Object, ObjectId, Stream};
 
@@ -40,7 +40,14 @@ fn page_stream<'document>(structure: &'document lopdf::Document, item: &'documen
     }
 }
 
-// --- [STREAM_DECODING]
+// --- [STREAM_CONTENT]
+
+pub(crate) fn replacement(prior: Option<&Stream>, bytes: Vec<u8>) -> Stream {
+    let mut stream = Stream::new(prior.map_or_default(|stream| stream.dict.clone()), Vec::new());
+    [F, F_FILTER, F_DECODE_PARMS, DL].into_iter().for_each(|key| drop(stream.dict.remove(key)));
+    stream.set_plain_content(bytes);
+    stream.with_compression(prior.is_some_and(|original| original.allows_compression))
+}
 
 pub(crate) fn content<'held>(structure: &lopdf::Document, stream: &'held Stream) -> Result<Cow<'held, [u8]>, lopdf::Error> {
     let raw = stream.dict.as_hashmap().get(FILTER);

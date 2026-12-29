@@ -24,7 +24,7 @@ use rand::seq::index;
 use rasm_arrow::columns::{Column as _, Key};
 use rasm_arrow::storage::{Scan, lookup, read, write};
 use rasm_arrow::{Record, RecordError};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, must};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use strum::{IntoStaticStr, VariantArray};
@@ -81,7 +81,7 @@ where R: Record
 
 fn written<R>(chunks: impl IntoIterator<Item: Borrow<[SensorRow<R>]>>, settings: &WriterProperties, mut buffer: Vec<u8>) -> Result<(Vec<u8>, ParquetMetaData), RecordError>
 where R: Reading {
-    let metadata = block_on(write::<SensorRow<R>, _, _, RecordError>(&mut buffer, stream::iter(chunks.into_iter().map(Ok)), Some(settings)))?;
+    let metadata = block_on(write::<SensorRow<R>, RecordError>(&mut buffer, stream::iter(chunks.into_iter().map(Ok)), Some(settings)))?;
     Ok((buffer, metadata))
 }
 
@@ -180,10 +180,10 @@ impl Probe {
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     writes::<Metered>().chain(writes::<Profiled>()).chain(scans::<Metered>()).chain(scans::<Profiled>()).chain(Case::per_call(
         iproduct!(Keys::VARIANTS, [1_000_u32, 100_000]),
-        |(&keys, count)| Id::new("parquet-lookup", keys.into(), Size::new(u64::from(count), "keys")),
+        |(&keys, count)| Id::count("parquet-lookup", keys.into(), count, "keys"),
         |(&distribution, count)| Probe::new(distribution, count),
         |probe| probe.file.reader(),
-        |probe, reader| block_on(async { lookup::<SensorRow<Metered>, _, _, _>(reader, Scan::default(), SensorKind::COLUMN, &probe.keys).await?.try_collect::<Vec<_>>().await }),
+        |probe, reader| block_on(async { lookup::<SensorRow<Metered>, _>(reader, Scan::default(), SensorKind::COLUMN, &probe.keys).await?.try_collect::<Vec<_>>().await }),
         |probe, batches| {
             let batches = batches.as_ref().or_refuse("parquet lookup")?;
             Refused::equal(batches.iter().map(Vec::len).sum::<usize>(), probe.keys.len(), "matched row count")?;
@@ -195,7 +195,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
 
 fn writes<R>() -> impl Iterator<Item = Case>
 where R: Reading {
-    Case::consumed_per_call(
+    Case::per_call(
         ROWS,
         |count| R::label("parquet-write", count),
         |count| {
@@ -209,7 +209,7 @@ where R: Reading {
             let written = metadata.file_metadata().num_rows();
             Refused::equal(written, i64::try_from(rows.len()).or_refuse("row count fits the footer")?, "written row count")?;
             let builder = block_on(ParquetRecordBatchStreamBuilder::new(Memory(bytes.into()))).or_refuse("written footer")?;
-            let batches = read::<SensorRow<R>, _>(builder).or_refuse("read-back stream")?;
+            let batches = read::<SensorRow<R>>(builder).or_refuse("read-back stream")?;
             let actual = block_on(batches.try_fold(Xxh3::new(), async |mut hash, batch| {
                 batch.iter().for_each(|row| row.hash(&mut hash));
                 Ok(hash)
@@ -227,7 +227,7 @@ where R: Reading {
         ROWS,
         |count| R::label("parquet-scan", count),
         |count| (Stored::new(SensorRow::<R>::generated(count), ArrowReaderOptions::new()), count),
-        |(file, _)| read::<R, _>(file.reader()),
+        |(file, _)| read::<R>(file.reader()),
         |_, reader| reader.and_then(|stream| block_on(stream.try_collect::<Vec<_>>())),
         |(_, count), readings| R::verified(*count, readings.as_ref().or_refuse("parquet scan")?.iter().flatten(), "scanned readings equal the generator's"),
     )

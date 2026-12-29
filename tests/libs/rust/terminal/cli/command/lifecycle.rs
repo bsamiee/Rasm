@@ -9,6 +9,7 @@ use std::process::Stdio;
 
 use camino::Utf8PathBuf;
 use rasm_cli_tests::invocation::Report;
+use rasm_testing::fixtures::decoded;
 use rasm_testing::process::isolated;
 #[cfg(unix)]
 use rasm_testing::process::signal;
@@ -20,13 +21,15 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::errors::Failure;
-use crate::json;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn invoked(command: &mut Command) -> Result<Report, Failure> {
+async fn invoked(args: &[&str], environment: &[(&str, &str)]) -> Result<Report, Failure> {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let mut command = command(&folder)?;
+    command.args(["--required", "go"]).args(args).envs(environment.iter().copied());
     match timeout(PATIENCE, command.output()).await?? {
-        Output { status, stdout, .. } if status.success() => json::read(&stdout),
+        Output { status, stdout, .. } if status.success() => decoded(&stdout).map_err(Failure::from),
         refused => Err(Failure::Exited(refused)),
     }
 }
@@ -89,16 +92,14 @@ async fn completion_registers_the_program_without_invoking_work() -> Result<(), 
 
 #[tokio::test]
 async fn prefixed_settings_override_unqualified_environment() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let actual = invoked(command(&folder)?.args(["--required", "go"]).env("SETTINGS", "wrong.toml").env("CLI_FIXTURE_SETTINGS", "right.toml").env("CLI_FIXTURE_TAG", "from-env")).await?;
+    let actual = invoked(&[], &[("SETTINGS", "wrong.toml"), ("CLI_FIXTURE_SETTINGS", "right.toml"), ("CLI_FIXTURE_TAG", "from-env")]).await?;
     assert_eq!((actual.layers, actual.tags), (vec![Utf8PathBuf::from("right.toml")], vec!["from-env".to_owned()]));
     Ok(())
 }
 
 #[tokio::test]
 async fn settings_keep_every_explicit_value() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let actual = invoked(command(&folder)?.args(["--required", "go", "--tag", "first", "--tag", "second"])).await?;
+    let actual = invoked(&["--tag", "first", "--tag", "second"], &[]).await?;
     assert_eq!(actual.tags, ["first", "second"]);
     let values = actual.settings.iter().filter(|(name, _)| name.as_deref() == Some("CLI_FIXTURE_TAG")).map(|(_, value)| value.as_deref()).collect::<Vec<_>>();
     assert_eq!(values, [Some("first"), Some("second")]);
@@ -111,16 +112,13 @@ async fn settings_keep_every_explicit_value() -> Result<(), Failure> {
 #[case::both("tracecontext,baggage")]
 #[tokio::test]
 async fn propagation_headers_are_never_exported_to_child_environment(#[case] propagators: &str) -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let actual = invoked(
-        command(&folder)?
-            .args(["--required", "go"])
-            .env("OTEL_PROPAGATORS", propagators)
-            .env("OTEL_SERVICE_NAME", "external")
-            .env("TRACEPARENT", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
-            .env("TRACESTATE", "vendor=value")
-            .env("BAGGAGE", "shop=book"),
-    )
+    let actual = invoked(&[], &[
+        ("OTEL_PROPAGATORS", propagators),
+        ("OTEL_SERVICE_NAME", "external"),
+        ("TRACEPARENT", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
+        ("TRACESTATE", "vendor=value"),
+        ("BAGGAGE", "shop=book"),
+    ])
     .await?;
     let pairs = actual.export.iter().map(|(name, value)| (name.as_deref(), value.as_deref())).collect::<BTreeSet<_>>();
     assert_eq!(pairs, BTreeSet::from([(Some("OTEL_SERVICE_NAME"), Some("external")), (Some("OTEL_PROPAGATORS"), Some(propagators))]));
@@ -130,8 +128,7 @@ async fn propagation_headers_are_never_exported_to_child_environment(#[case] pro
 
 #[tokio::test]
 async fn explicit_folder_roots_are_resolved_by_artifact_kind() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let actual = invoked(command(&folder)?.args(["--required", "go", "--output-dir", "out", "--cache-dir", "cache", "--state-dir", "state", "--runtime-dir", "run"])).await?;
+    let actual = invoked(&["--output-dir", "out", "--cache-dir", "cache", "--state-dir", "state", "--runtime-dir", "run"], &[]).await?;
     assert_eq!([actual.log, actual.image, actual.cache, actual.state, actual.runtime], ["out/log", "out/image", "cache", "state", "run"].map(|path| Some(Utf8PathBuf::from(path))));
     Ok(())
 }
@@ -149,7 +146,7 @@ async fn registered_signals_reach_work(#[case] kind: nix::sys::signal::Signal) -
     let mut child = command(&folder)?.args(["--required", "go", "--wait"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut lines = BufReader::new(child.stdout.take().ok_or(Location::caller())?).lines();
     let ready = timeout(PATIENCE, lines.next_line()).await??.ok_or(Location::caller())?;
-    let actual: Report = json::read(ready.as_bytes())?;
+    let actual: Report = decoded(ready.as_bytes())?;
     assert_eq!(actual.required, "go");
     signal(child.id().ok_or(Location::caller())?, kind)?;
     assert_eq!(timeout(PATIENCE, lines.next_line()).await??.as_deref(), Some("shutdown"));

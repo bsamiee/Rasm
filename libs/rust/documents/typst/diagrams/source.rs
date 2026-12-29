@@ -1,7 +1,6 @@
 use core::any::type_name;
 use core::error::Error;
 use core::iter;
-use core::ops::Range;
 use std::error::Report;
 use std::sync::LazyLock;
 
@@ -150,15 +149,16 @@ pub(super) fn diagnostic(world: &Project<Sources>, origin: &Origin, error: &Rend
         )
     });
     let bom = origin.text.len() - without_bom(&origin.text).len();
+    let project = |offset: usize| {
+        let lines = lines.as_ref()?;
+        let (base, range) = lines[..lines.partition_point(|(start, _)| *start <= offset)].last()?;
+        Some(range.start + (offset - base).min(range.len()))
+    };
     let location = |bounds: Option<SourceSpan>| {
-        let offset = |position| position + bom;
-        match (origin.file, &lines, bounds) {
-            (Some(file), _, bounds) => DiagSpan::from_range(file, bounds.map_or(bom..bom, |span| offset(span.start)..offset(span.end))),
-            (None, Some(lines), Some(span)) => {
-                let sub_range = project_range(lines, offset(span.start), offset(span.end)).and_then(|range| SubRange::new(range.start, range.end));
-                DiagSpan::from_span(origin.span, sub_range)
-            }
-            _ => origin.span.into(),
+        let range = bounds.map(|span| span.start + bom..span.end + bom);
+        match origin.file {
+            Some(file) => DiagSpan::from_range(file, range.unwrap_or(bom..bom)),
+            None => DiagSpan::from_span(origin.span, range.and_then(|range| SubRange::new(project(range.start)?, project(range.end)?))),
         }
     };
     let mut warning = SourceDiagnostic::warning(location(details.as_ref().and_then(|details| details.span)), format!("Mermaid: {error}"));
@@ -167,12 +167,4 @@ pub(super) fn diagnostic(world: &Project<Sources>, origin: &Origin, error: &Rend
         details.related.into_iter().for_each(|related| warning.spanned_hint(related.message, location(Some(related.span))));
     });
     warning
-}
-
-fn project_range(lines: &[(usize, Range<usize>)], start: usize, end: usize) -> Option<Range<usize>> {
-    let project = |offset: usize| {
-        let (base, range) = lines.iter().rev().find(|(line, _)| offset >= *line)?;
-        Some(range.start + (offset - base).min(range.len()))
-    };
-    Some(project(start)?..project(end)?)
 }

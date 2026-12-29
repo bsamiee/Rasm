@@ -442,23 +442,20 @@ impl SerializeAs<Option<[u8; 9]>> for WeatherCodes {
 pub fn read<R>(reader: R) -> Result<Epw, WeatherError>
 where R: io::Read {
     fn classify(record: &StringRecord, trimmed: &mut StringRecord) -> Either<(Keyword, StringRecord), (Record, Result<Row, csv::Error>)> {
-        let kind = match record.get(0).map(|first| Keyword::deserialize(value::StrDeserializer::<value::Error>::new(first.trim()))) {
-            Some(Ok(kind)) => Some(kind),
-            None | Some(Err(_)) => None,
-        };
+        let kind = record.get(0).map(|first| Keyword::deserialize(value::StrDeserializer::<value::Error>::new(first.trim())));
         let fields = match kind {
-            Some(Keyword::FirstComment | Keyword::SecondComment) => record,
+            Some(Ok(Keyword::FirstComment | Keyword::SecondComment)) => record,
             _ if record.iter().any(|field| field.trim().len() != field.len()) => {
                 trimmed.clear();
                 trimmed.set_position(record.position().cloned());
                 record.iter().map(str::trim).for_each(|field| trimmed.push_field(field));
                 trimmed
             }
-            None | Some(Keyword::Location | Keyword::DesignConditions | Keyword::Periods | Keyword::GroundTemperatures | Keyword::Holidays | Keyword::DataPeriods) => record,
+            None | Some(Err(_) | Ok(Keyword::Location | Keyword::DesignConditions | Keyword::Periods | Keyword::GroundTemperatures | Keyword::Holidays | Keyword::DataPeriods)) => record,
         };
         match kind {
-            Some(kind) => Either::Left((kind, fields.clone())),
-            None => Either::Right((Record::Row(record.position().map_or_default(csv::Position::line)), fields.deserialize(None))),
+            Some(Ok(kind)) => Either::Left((kind, fields.clone())),
+            None | Some(Err(_)) => Either::Right((Record::Row(record.position().map_or_default(csv::Position::line)), fields.deserialize(None))),
         }
     }
 
@@ -468,7 +465,9 @@ where R: io::Read {
 
     fn repeated<T>(record: &StringRecord, preceding: usize) -> Result<impl Iterator<Item = T>, csv::Error>
     where T: DeserializeOwned {
-        trailing(record, preceding).deserialize::<Vec<Option<T>>>(None).map(|stated| stated.into_iter().flatten())
+        let mut fields = record.iter().skip(preceding).collect::<StringRecord>();
+        fields.set_position(record.position().cloned());
+        fields.deserialize::<Vec<Option<T>>>(None).map(|stated| stated.into_iter().flatten())
     }
 
     let mut reader = ReaderBuilder::new().has_headers(false).flexible(true).from_reader(reader);
@@ -516,14 +515,8 @@ where R: io::Read {
         let span = SignedDuration::from_hours(1) / i32::from(per_hour.get());
         move |row: Row| row.hour(offset, span)
     });
-    let observation = |(record, row)| {
-        let decoded = match (row, &hour) {
-            (Ok(row), Some(hour)) => hour(row).map(Some),
-            (Ok(_), None) => Ok(None),
-            (Err(source), _) => Err(Malformed::Csv(source)),
-        };
-        decoded.map_err(|malformed| (record, malformed)).transpose()
-    };
+    let observation =
+        |(record, row): (_, Result<Row, csv::Error>)| row.map_err(Malformed::Csv).and_then(|row| hour.as_ref().map(|hour| hour(row)).transpose()).map_err(|source| (record, source)).transpose();
     let decoded = lines.process_results(|lines| {
         let rows = lines.filter_map(|line| match line {
             Either::Right(row) => Some(row),
@@ -535,7 +528,7 @@ where R: io::Read {
         iter::chain(leading_rows, rows).filter_map(observation).collect::<Validated<Vec<Hour>, _>>()
     })?;
 
-    let design = header(&headers, Keyword::DesignConditions, |record| Ok(design::decode(&trailing(record, 1))?));
+    let design = header(&headers, Keyword::DesignConditions, |record| Ok(design::decode(record)?));
     let periods = header(&headers, Keyword::Periods, |record| {
         Ok(repeated::<(String, Kind, Day, Day)>(record, 2)?.map(|(name, kind, start, last)| Period { name, kind, days: RangeInclusive { start, last } }).collect_vec())
     });
@@ -584,20 +577,13 @@ fn named<T>(field: fn(&BrokenDownTime) -> Option<T>, format: &str, term: Term, t
     field(&strtime::parse(format, token.get(..3).unwrap_or(token))?).ok_or_else(|| Malformed::Day { text: token.to_owned(), term })
 }
 
-fn trailing(record: &StringRecord, preceding: usize) -> StringRecord {
-    let mut trailing = record.iter().skip(preceding).collect::<StringRecord>();
-    trailing.set_position(record.position().cloned());
-    trailing
-}
-
 // --- [ENCODING]
 
 pub fn write<W>(epw: &Epw, writer: W) -> Result<(), WeatherError>
 where W: io::Write {
     let Epw { station, design, periods, ground, daylight_saving, holidays, comments: [first_comment, second_comment], weekday, years, hours } = epw;
-    let place: &Place = hours.as_ref();
+    let Hours { site: place, records: series } = hours;
     let offset = place.zone.to_fixed_offset()?;
-    let series: &[Hour] = hours.as_ref();
     let hour = SignedDuration::from_hours(1);
     let minute = SignedDuration::from_mins(1);
     let step = series.first().map_or(hour, |record| length(record.interval));

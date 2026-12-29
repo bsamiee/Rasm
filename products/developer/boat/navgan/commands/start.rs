@@ -32,7 +32,7 @@ struct StartedSandbox<'taken> {
 pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
     let pool = Pool::open(ctx)?;
     let key = pool.workspace.key();
-    let mut taken = pool.acquire(&Want::Own, None)?;
+    let mut taken = Taken::acquire(&pool, Want::Own, None)?;
     taken.renewed();
     let Taken { member, acquired, target, .. } = taken;
     let sandbox = pool.provider.require(&target.alias)?;

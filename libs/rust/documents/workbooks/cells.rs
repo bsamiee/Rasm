@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use calamine::{CellErrorType, DataType};
 #[cfg(any(feature = "xlsx", feature = "ods"))]
 use calamine::{CellType, Range};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use formualizer_common::{DateSystem, validate_excel_serial};
 use jiff::fmt::temporal::Pieces;
 use jiff::tz::TimeZone;
@@ -22,7 +23,7 @@ pub(super) const DAY: SignedDuration = SignedDuration::from_hours(24);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, derive_more::Display)]
 pub enum Value<'cell> {
     Integer(i64),
     Number(f64),
@@ -34,7 +35,9 @@ pub enum Value<'cell> {
     DateTime(civil::DateTime),
     Duration(SignedDuration),
 
+    #[display("{}", excel_error(_0))]
     Error(&'cell CellErrorType),
+    #[display("")]
     Empty,
 }
 
@@ -105,6 +108,14 @@ where
         Ok((coordinates(target)?, Value::from_cell((source_row + down, source_column + across), cell)?))
     })
 }
+
+pub(super) fn naive_date(value: civil::Date) -> Option<NaiveDate> { NaiveDate::from_ymd_opt(i32::from(value.year()), value.month().cast_unsigned().into(), value.day().cast_unsigned().into()) }
+
+pub(super) fn naive_time(value: civil::Time) -> Option<NaiveTime> {
+    NaiveTime::from_hms_nano_opt(value.hour().cast_unsigned().into(), value.minute().cast_unsigned().into(), value.second().cast_unsigned().into(), value.subsec_nanosecond().cast_unsigned())
+}
+
+pub(super) fn naive_datetime(value: civil::DateTime) -> Option<NaiveDateTime> { Some(naive_date(value.date())?.and_time(naive_time(value.time())?)) }
 
 fn serial_date(serial: calamine::ExcelDateTime) -> Result<civil::DateTime, jiff::Error> {
     let days = serial.as_f64();

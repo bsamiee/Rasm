@@ -1,6 +1,6 @@
 use core::future::ready;
 use core::net::SocketAddr;
-use core::pin::{Pin, pin};
+use core::pin::pin;
 use core::time::Duration;
 use std::io;
 
@@ -99,7 +99,7 @@ pub async fn serve(
     let _accepting_guard = accepting.drop_guard_ref();
     let closing = CancellationToken::new();
     let mut close = Some(closing.drop_guard_ref());
-    let servers = run_listeners(listeners, router(closing.clone()), accepting.clone(), closing.clone());
+    let servers = run_listeners(listeners, router(closing.clone()), &accepting, closing.clone());
 
     let mut requests = pin!(requests.fuse());
     let (requested, finishing) = {
@@ -136,26 +136,21 @@ pub async fn serve(
 fn run_listeners(
     listeners: NEVec<(SocketAddr, TcpListener)>,
     router: Router,
-    accepting: CancellationToken,
+    accepting: &CancellationToken,
     closing: CancellationToken,
-) -> Pin<Box<dyn Future<Output = Result<(), ServeError>> + Send>> {
+) -> impl Future<Output = Result<(), ServeError>> + Send + Unpin {
     let router = router.layer(middleware::map_response(move |response: Response| {
         ready(response.map(|body| match body.size_hint().exact() {
             Some(_) => body,
             None => Body::new(StreamBody::new(BodyStream::new(body).take_until(closing.clone().cancelled_owned()))),
         }))
     }));
-    Box::pin(
-        listeners
-            .into_iter()
-            .map(move |(address, listener)| {
-                axum::serve(listener, router.clone()).with_graceful_shutdown(accepting.clone().cancelled_owned()).into_future().map_err(move |source| ServeError::Endpoint {
-                    stage: Stage::Server,
-                    address,
-                    source,
-                })
-            })
-            .collect::<stream::FuturesUnordered<_>>()
-            .try_collect::<()>(),
-    )
+    let serving = listeners.into_iter().map(|(address, listener)| {
+        axum::serve(listener, router.clone()).with_graceful_shutdown(accepting.clone().cancelled_owned()).into_future().map_err(move |source| ServeError::Endpoint {
+            stage: Stage::Server,
+            address,
+            source,
+        })
+    });
+    serving.collect::<stream::FuturesUnordered<_>>().try_collect::<()>()
 }

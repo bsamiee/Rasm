@@ -1,8 +1,8 @@
 use std::fs::File;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use rasm_files::{Publication, lock, optional, try_lock, write_atomic};
+use rasm_files::{Publication, lock, optional, try_lock};
 
 use super::{Member, ProjectState};
 use crate::paths::Paths;
@@ -36,11 +36,7 @@ impl Store {
 
     pub(crate) fn affiliated(paths: &Paths, workspace: &str) -> Result<Vec<(String, Self)>, StateError> {
         let entries = optional(fs_err::read_dir(&paths.state)).map_err(StateError::at(&paths.state))?;
-        let held = |member: &Member| {
-            member.affinity.as_deref() == Some(workspace)
-                || member.last_workspace.as_deref() == Some(workspace) && !member.busy()
-                || member.live_leases().any(|lease| lease.workspace.as_deref() == Some(workspace))
-        };
+        let held = |member: &Member| member.affinity.as_deref() == Some(workspace) || member.last_workspace.as_deref() == Some(workspace) && !member.busy() || member.leased_to(workspace);
         let attached = |project: String| {
             let store = Self::new(paths, &project);
             let owns = store.load()?.pool().any(held);
@@ -72,7 +68,7 @@ impl Store {
         let result = change(&mut state)?;
         let bytes = serde_json::to_vec(&state).map_err(|source| StateError::Invalid { path: self.document.clone(), source })?;
         let changed = previous.as_ref().map_or_else(|| state != ProjectState::default(), |previous| previous != &bytes);
-        changed.then(|| write_atomic(&self.document, Publication::Replace, |file| file.write_all(&bytes))).transpose().map_err(StateError::at(&self.document))?;
+        changed.then(|| Publication::Replace.write(&self.document, &bytes)).transpose().map_err(StateError::at(&self.document))?;
         Ok(result)
     }
 

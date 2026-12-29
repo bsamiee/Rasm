@@ -159,14 +159,14 @@ impl Sandbox {
     where E: From<ProviderError> {
         let id = self.id.clone();
         let mut initial = Some(self);
-        let mut inspect = || match continue_waiting(&id) {
-            Ok(true) => client.get(&id).map(|sandbox| Ok(sandbox.map_or(Some(StartOutcome::Missing), Self::start_outcome))),
-            Ok(false) => Ok(Ok(Some(StartOutcome::Abandoned))),
-            Err(error) => Ok(Err(error)),
+        let inspect = |active: bool| match active.then(|| client.get(&id)).transpose()? {
+            Some(Some(sandbox)) => Ok(sandbox.start_outcome()),
+            Some(None) => Ok(Some(StartOutcome::Missing)),
+            None => Ok(Some(StartOutcome::Abandoned)),
         };
         wait.until(|remaining| match initial.take() {
             Some(sandbox) => Ok(sandbox.start_outcome()),
-            None => remaining.retry(&mut inspect)?,
+            None => remaining.retry_while(|| continue_waiting(&id), inspect, ProviderError::is_transient),
         })
         .map(|outcome| outcome.unwrap_or(StartOutcome::TimedOut))
     }

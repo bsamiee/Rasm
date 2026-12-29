@@ -5,7 +5,7 @@ use basin::RootError;
 use grib::GribError;
 use itertools::Itertools as _;
 use jiff::{SignedDuration, Timestamp};
-use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
+use nonempty_collections::NEVec;
 use rasm_site::SiteError;
 use thermalcomfort::environment::ScaleWindSpeedLogError;
 use uom::si::f64::{Length, Pressure, Ratio, ThermodynamicTemperature, Velocity};
@@ -101,37 +101,29 @@ pub enum Malformed {
     Outside,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, derive_more::From)]
 pub enum WeatherError {
     #[error("refused {}", .refusals.iter().format(", "))]
     Refused { refusals: NEVec<Refusal> },
     #[error("malformed records{}", fmt::from_fn(|formatter| .records.iter().try_for_each(|(record, malformed)| write!(formatter, "\n{record}: {malformed}"))))]
     Records { records: NEVec<(Record, Malformed)> },
     #[error(transparent)]
-    Csv(#[from] csv::Error),
+    Csv(csv::Error),
     #[error(transparent)]
-    Grib(#[from] GribError),
+    Grib(GribError),
     #[error(transparent)]
-    Wind(#[from] ScaleWindSpeedLogError),
+    Wind(ScaleWindSpeedLogError),
     #[error(transparent)]
-    Site(#[from] SiteError),
+    Site(SiteError),
     #[error(transparent)]
-    Time(#[from] jiff::Error),
+    Time(jiff::Error),
     #[error(transparent)]
-    Root(#[from] RootError<!>),
-}
-
-impl From<NEVec<Refusal>> for WeatherError {
-    fn from(value: NEVec<Refusal>) -> Self { Self::Refused { refusals: value } }
-}
-
-impl From<NEVec<(Record, Malformed)>> for WeatherError {
-    fn from(value: NEVec<(Record, Malformed)>) -> Self { Self::Records { records: value } }
+    Root(RootError<!>),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn refused<I>(refusals: I) -> Result<(), WeatherError>
 where I: IntoIterator<Item = Refusal> {
-    refusals.try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map_or(Ok(()), |refusals| Err(refusals.into()))
+    NEVec::try_from_vec(refusals.into_iter().collect()).map_or(Ok(()), |refusals| Err(refusals.into()))
 }

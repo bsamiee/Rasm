@@ -60,7 +60,7 @@ opentelemetry-semantic-conventions.workspace = true
 rand.workspace                               = true
 rasm-bench.workspace                         = true
 rasm-mcp                                     = { workspace = true, features = ["http"] }
-rasm-testing.workspace                       = true
+rasm-testing                                 = { workspace = true, features = ["process"] }
 reqwest.workspace                            = true
 rmcp                                         = { workspace = true, features = ["client", "transport-child-process", "transport-streamable-http-server"] }
 serde_json.workspace                         = true

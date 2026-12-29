@@ -43,9 +43,7 @@ pub(crate) struct ProjectState {
 }
 
 impl ProjectState {
-    pub(crate) fn working_member(&self, workspace: &str, selected: Option<&str>) -> Option<&Member> {
-        self.pool().find(|member| selected.map_or(member.affinity.as_deref() == Some(workspace), |key| member.is(key)))
-    }
+    pub(crate) fn working_member(&self, workspace: &str) -> Option<&Member> { self.pool().find(|member| member.affinity.as_deref() == Some(workspace)) }
 
     pub(crate) fn pool(&self) -> impl Iterator<Item = &Member> { self.members.iter().filter(|member| member.role == Role::Pool) }
 
@@ -54,15 +52,13 @@ impl ProjectState {
         self.requests.iter().filter_map(move |(&pid, request)| live(pid, request.at).then_some(request))
     }
 
-    pub(crate) fn waiting(&self, requirements: &Requirements, now: u64) -> usize { self.uncovered(requirements, now, self.live_requests()) }
-
     pub(crate) fn requesting(&self, requirements: &Requirements, now: u64) -> usize {
         let refused_at = self.refusal_for(requirements).map(|refusal| refusal.at);
         self.uncovered(requirements, now, self.live_requests().filter(|request| Some(request.at) > refused_at))
     }
 
     pub(crate) fn uncovered<'request>(&self, requirements: &Requirements, now: u64, requests: impl Iterator<Item = &'request Request>) -> usize {
-        let covered = |workspace: &str| self.working_member(workspace, None).is_some_and(|member| member.is_usable(now) && !member.is_occupied(workspace, false) && member.serves(requirements));
+        let covered = |workspace: &str| self.working_member(workspace).is_some_and(|member| member.is_usable(now) && !member.is_occupied(workspace, false) && member.serves(requirements));
         requests
             .filter(|request| &request.requirements == requirements)
             .counts_by(|request| request.workspace.as_deref())
@@ -83,18 +79,12 @@ impl ProjectState {
 
     pub(crate) fn find_mut(&mut self, id: &str) -> Option<&mut Member> { self.members.iter_mut().find(|member| member.id.as_deref() == Some(id)) }
 
-    pub(crate) fn claim_mut(&mut self, key: &Creation) -> Option<&mut Member> { self.members.iter_mut().find(|member| member.create_key == *key) }
+    pub(crate) fn claim_mut(&mut self, original: &Member) -> Option<&mut Member> { self.members.iter_mut().find(|held| held.same_claim(original)) }
 
-    pub(crate) fn remove(&mut self, member: &Member) -> Option<Member> {
-        self.members
-            .extract_if(.., |held| match &member.id {
-                Some(id) => held.id.as_ref() == Some(id),
-                None => held.create_key == member.create_key,
-            })
-            .next()
+    pub(crate) fn drop_own_leases(&mut self) {
+        let pid = std::process::id();
+        self.members.iter_mut().for_each(|member| member.leases.retain(|lease| lease.pid != pid));
     }
-
-    pub(crate) fn drop_leases_of(&mut self, pid: u32) { self.members.iter_mut().for_each(|member| member.leases.retain(|lease| lease.pid != pid)); }
 
     pub(crate) fn add(&mut self, name: String, role: Role, now: u64) -> &mut Member { self.members.push_mut(Member { name, role, created_at: now, ..Member::default() }) }
 
@@ -182,6 +172,13 @@ impl Member {
         self.leases.iter().filter(move |lease| runs_since(lease.pid, lease.started_at))
     }
 
+    pub(crate) fn leased_to(&self, workspace: &str) -> bool { self.live_leases().any(|lease| lease.workspace.as_deref() == Some(workspace)) }
+
+    pub(crate) fn same_claim(&self, original: &Self) -> bool {
+        let generation = |member: &Self| member.bringing_up.as_ref().map(|claim| (claim.pid, claim.started_at));
+        self.create_key == original.create_key && generation(self) == generation(original)
+    }
+
     pub(crate) fn claimed(&self) -> Option<&BringingUp> { self.bringing_up.as_ref().filter(|claim| claim.pid.is_some_and(|pid| system::liveness()(pid.get(), claim.started_at))) }
 
     pub(crate) fn holders(&self) -> Vec<String> {
@@ -239,7 +236,6 @@ impl Member {
 
     pub(crate) fn hold(&mut self, lease: &Lease, workspace: Option<&str>, started_at: u64) {
         self.drop_dead_leases();
-        self.leases.retain(|held| held.pid != lease.pid);
         self.leases.push(Lease { started_at, workspace: workspace.map(str::to_owned), ..lease.clone() });
     }
 }
@@ -316,7 +312,7 @@ impl Lease {
         Self { pid: std::process::id(), kind, label: label.chars().take(120).collect(), started_at: 0, shared: false, workspace: None, service: None, run: None }
     }
 
-    pub(crate) fn beside_others(self) -> Self { Self { shared: true, ..self } }
+    pub(crate) fn same_holder(&self, held: &Self) -> bool { (self.pid, self.started_at) == (held.pid, held.started_at) }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -378,8 +374,6 @@ pub(crate) struct BringingUp {
 
 impl BringingUp {
     pub(crate) fn new(step: Step, now: u64) -> Self { Self { pid: NonZero::new(std::process::id()), started_at: now, step, since: now, requirements: None, deletion: None } }
-
-    pub(crate) fn same_generation(&self, previous: &Self) -> bool { self.pid == previous.pid && self.started_at == previous.started_at }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

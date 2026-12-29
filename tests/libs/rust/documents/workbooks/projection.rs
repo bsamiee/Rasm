@@ -9,7 +9,7 @@ use rasm_workbooks::{Content, Field, FieldId, FieldKind, ModelError, RecordId, S
 use uuid::Uuid;
 
 use crate::errors::Failure;
-use crate::fixtures::{grid, xlsx_sheet};
+use crate::fixtures::{grid, text, xlsx_sheet};
 
 // --- [TESTS] ----------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ fn imports_absolute_columns_in_the_requested_order_with_typed_values() -> Result
         (date, LiteralValue::Date(started)),
         (interval, LiteralValue::Duration(TimeDelta::nanoseconds(-2_000_000_001))),
         (failure, ExcelError::new(ExcelErrorKind::Ref).into()),
-        (label, LiteralValue::Text("0014".to_owned())),
+        (label, text("0014")),
     ])]);
     assert_matches!(Import::new([(11, count)])?.range(&source, Coverage::Overlay(None)).next(), None);
     assert_matches!(Import::new([(12, count), (13, count)]), Err(ModelError::Field { field, reason: rasm_workbooks::FieldViolation::Duplicate }) if field == count);
@@ -50,7 +50,7 @@ fn applies_sparse_workbook_rows_by_key_without_erasing_absent_fields() -> Result
         ..Sheet::new("Inventory", [(key, Field { unique: true, ..Field::new("SKU", FieldKind::Text) }), (label, Field::new("Label", FieldKind::Text)), (stock, Field::new("Stock", FieldKind::Number))])
     };
     let mut workspace = Workspace::new([(WorkbookId(Uuid::from_u128(8)), Workbook::new("Inventory", [(sheet, model)]))])?;
-    workspace.edit(|edit| edit.insert(sheet, existing, [(key, LiteralValue::Text("0007".into())), (label, LiteralValue::Text("Warehouse".into())), (stock, LiteralValue::Number(12.0))]))?;
+    workspace.edit(|edit| edit.insert(sheet, existing, [(key, text("0007")), (label, text("Warehouse")), (stock, LiteralValue::Number(12.0))]))?;
 
     let mut workbook = rust_xlsxwriter::Workbook::new();
     workbook
@@ -194,10 +194,9 @@ fn projects_selected_record_order_and_fields_into_an_xlsx_writer() -> Result<(),
         Workbook::new("Inventory", [(sheet, Sheet::new("Available", fields)), (elsewhere, Sheet::new("Archive", [(archived_location, Field::new("Location", FieldKind::Text))]))]),
     )])?;
     data.edit(|draft| {
-        draft.insert(sheet, north, [(location, LiteralValue::Text("North".to_owned())), (stock, LiteralValue::Int(12))])?;
-        draft.insert(sheet, west, [(location, LiteralValue::Text("West".to_owned())), (stock, LiteralValue::Int(0))])?;
-        draft.insert(elsewhere, other, [])?;
-        Ok(())
+        draft.insert(sheet, north, [(location, text("North")), (stock, LiteralValue::Int(12))])?;
+        draft.insert(sheet, west, [(location, text("West")), (stock, LiteralValue::Int(0))])?;
+        draft.insert(elsewhere, other, [])
     })?;
     let columns = Columns::new(&data, sheet, [stock, location])?;
     let rows = columns.rows([west, north], Cell::to_data).collect::<Result<Vec<_>, _>>()?;
@@ -223,7 +222,7 @@ fn caller_renders_a_cross_workbook_link_with_its_target_value() -> Result<(), Fa
     ])?;
     data.edit(|draft| {
         draft.insert(orders, order, [])?;
-        draft.insert(people, person, [(name, LiteralValue::Text("Jordan".to_owned()))])?;
+        draft.insert(people, person, [(name, text("Jordan"))])?;
         draft.set_links(order, assignee, [person])
     })?;
     let columns = Columns::new(&data, orders, [assignee])?;
@@ -239,7 +238,7 @@ fn caller_renders_a_cross_workbook_link_with_its_target_value() -> Result<(), Fa
 fn lists_and_links_require_an_explicit_representation() {
     let record = RecordId(Uuid::from_u128(1));
     let field = FieldId(Uuid::from_u128(2));
-    let list = LiteralValue::Array(vec![vec![LiteralValue::Text("A".to_owned()), LiteralValue::Text("B".to_owned())]]);
+    let list = LiteralValue::Array(vec![vec![text("A"), text("B")]]);
     let linked = [RecordId(Uuid::from_u128(3))];
     [Content::Value(&list), Content::Links(&linked)].into_iter().for_each(|content| {
         let cell = Cell { record, field, content };

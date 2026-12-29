@@ -9,14 +9,10 @@ use jiff::fmt::temporal::Pieces;
 use jiff::{Timestamp, civil};
 use newtype_uuid::{GenericUuid as _, TypedUuid, TypedUuidKind};
 use nonempty_collections::NEVec;
-use sha2::Sha256;
-use sha2::digest::Output;
 use typed_path::Utf8UnixPath;
 use uuid::Uuid;
 use validated::Validated;
-use xot::output::xml::{Declaration, Parameters};
 use xot::{Node, Xot};
-use zip::CompressionMethod;
 use zip::result::ZipError;
 
 use crate::archive::{EntryContents, ReadEntry, WriteEntry, archive_error, resolve};
@@ -303,14 +299,7 @@ impl<'path> XmlFile<'path> {
         let mut writer = Writer { xot: &mut xot, entry, archive };
         let document = writer.xot.new_document_with_element(element).map_err(writer.xml())?;
         write(&mut writer, element)?;
-        let xml = writer.xml();
-        writer.archive.store(
-            entry,
-            EntryContents::Xml(&mut |bytes| {
-                let parameters = Parameters { declaration: Some(Declaration { encoding: Some("UTF-8".to_owned()), standalone: None }), ..Parameters::default() };
-                writer.xot.serialize_xml_write(parameters, document, bytes).map_err(&xml)
-            }),
-        )
+        writer.archive.store(entry, EntryContents::Xml { tree: writer.xot, document })
     }
 }
 
@@ -322,27 +311,22 @@ pub(crate) struct Reader<'xml> {
 }
 
 impl Reader<'_> {
-    pub(crate) fn local_name(&self, node: Node) -> Result<&str, BcfError> {
-        self.xot.node_name(node).map(|name| self.xot.local_name_str(name)).ok_or_else(|| BcfError::Xml { entry: self.entry.as_str().into(), source: xot::Error::NotElement(node) })
+    pub(crate) fn element_error(&self, node: Node, error: impl FnOnce(&str) -> BcfError) -> BcfError {
+        self.xot.node_name(node).map_or_else(|| BcfError::Xml { entry: self.entry.as_str().into(), source: xot::Error::NotElement(node) }, |name| error(self.xot.local_name_str(name)))
     }
 
-    pub(crate) fn text(&self, node: Node) -> Cow<'_, str> { self.xot.text_content_str(node).map_or_else(|| Cow::Owned(self.xot.string_value(node)), Cow::Borrowed) }
+    pub(crate) fn text(&self, node: Node) -> Cow<'_, str> {
+        let text = self.xot.attribute_node(node).map(xot::Attribute::value).or_else(|| self.xot.text_content_str(node));
+        text.map_or_else(|| Cow::Owned(self.xot.string_value(node)), Cow::Borrowed)
+    }
 
     pub(crate) fn refused(&self, element: &str, text: Option<&str>) -> BcfError { BcfError::Element { entry: self.entry.as_str().into(), element: element.into(), text: text.map(Into::into) } }
-
-    fn malformed(&self, element: &str) -> impl FnOnce(BcfError) -> BcfError { move |source| BcfError::Content { entry: self.entry.as_str().into(), element: element.into(), source: Box::new(source) } }
 
     pub(crate) fn attribute<T>(&self, node: Node, ancestors: &[&'static str], attribute: &'static str) -> Validated<T, BcfError>
     where T: Occurs<Item: Simple> {
         let xot = self.xot;
-        T::collect(
-            xot.name(attribute)
-                .into_iter()
-                .flat_map(|name| elements(xot, node, ancestors).filter_map(move |ancestor| xot.get_attribute(ancestor, name)))
-                .map(str::trim)
-                .map(|text| (!text.is_empty()).then(|| Validated::from(T::Item::decode(text).map_err(self.malformed(attribute))))),
-            |text| self.refused(attribute, text),
-        )
+        let nodes = xot.name(attribute).into_iter().flat_map(|name| elements(xot, node, ancestors).filter_map(move |parent| xot.attributes(parent).get_node(name)));
+        T::collect(nodes.map(|field| T::Item::occurrence(self, field)), |text| self.refused(attribute, text))
     }
 
     pub(crate) fn element<T>(&self, node: Node, ancestors: &[&'static str], element: &'static str) -> Validated<T, BcfError>
@@ -357,7 +341,9 @@ impl Reader<'_> {
 
     fn scalar<T>(&self, node: Node, text: &str) -> Validated<T, BcfError>
     where T: Simple {
-        Validated::from(T::decode(text).map_err(|source| self.local_name(node).map_or_else(|invalid| invalid, |element| self.malformed(element)(source))))
+        Validated::from(
+            T::decode(text).map_err(|source| self.element_error(node, |element| BcfError::Content { entry: self.entry.as_str().into(), element: element.into(), source: Box::new(source) })),
+        )
     }
 
     fn children(&self, node: Node, ancestors: &[&str], name: &str) -> impl Iterator<Item = Node> { elements(self.xot, node, ancestors).flat_map(move |parent| named(self.xot, parent, name)) }
@@ -506,9 +492,7 @@ impl<'xml> Writer<'xml> {
         XmlFile::new(entry.as_str(), root).write(self.archive, write)
     }
 
-    pub(crate) fn file(&mut self, name: &str, bytes: &[u8], digest: Option<Output<Sha256>>, method: CompressionMethod) -> Result<(), BcfError> {
-        self.archive.store(&resolve(self.entry, name)?, EntryContents::Bytes { bytes, digest, method })
-    }
+    pub(crate) fn store(&mut self, name: &str, contents: EntryContents<'_>) -> Result<(), BcfError> { self.archive.store(&resolve(self.entry, name)?, contents) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -556,8 +540,7 @@ pub(crate) fn holds_text(xot: &Xot, node: Node) -> bool {
 }
 
 pub(crate) fn named(xot: &Xot, node: Node, name: &str) -> impl Iterator<Item = Node> {
-    let name = xot.name_ns(name, namespace(xot, node));
-    xot.children(node).filter(move |&child| name.is_some_and(|expected| xot.node_name(child) == Some(expected)))
+    xot.name_ns(name, namespace(xot, node)).into_iter().flat_map(move |expected| xot.children(node).filter(move |&child| xot.node_name(child) == Some(expected)))
 }
 
 fn elements(xot: &Xot, root: Node, ancestors: &[&str]) -> impl Iterator<Item = Node> {
@@ -565,20 +548,18 @@ fn elements(xot: &Xot, root: Node, ancestors: &[&str]) -> impl Iterator<Item = N
 }
 
 fn next_element(xot: &Xot, root: Node, ancestors: &[&str], previous: Option<Node>) -> Option<Node> {
-    let namespace = namespace(xot, root);
-    let matches = |(candidate, depth): (Node, usize)| xot.node_name(candidate).is_some_and(|name| xot.namespace_for_name(name) == namespace && xot.local_name_str(name) == ancestors[depth]);
-    let after = |cursor| {
-        iter::successors(Some(cursor), |&(candidate, depth): &(Node, usize)| xot.parent(candidate).zip(depth.checked_sub(1)))
-            .find_map(|(candidate, depth)| xot.next_sibling(candidate).map(|sibling| (sibling, depth)))
+    let after = |node, depth| {
+        xot.ancestors(node).zip((1..=depth).rev()).find_map(|(visited, level)| {
+            let name = xot.node_name(visited);
+            xot.following_siblings(visited).skip(1).find(|&sibling| xot.node_name(sibling) == name).map(|sibling| (sibling, level))
+        })
     };
-    let descend = |(candidate, depth), last| (depth < last && matches((candidate, depth))).then(|| xot.first_child(candidate).map(|child| (child, depth + 1))).flatten();
-    match ancestors.len().checked_sub(1) {
-        None => previous.is_none().then_some(root),
-        Some(last) => {
-            let first = previous.map_or_else(|| xot.first_child(root).map(|child| (child, 0)), |prior| after((prior, last)));
-            iter::successors(first, |&cursor| descend(cursor, last).or_else(|| after(cursor))).find(|&(candidate, depth)| depth == last && matches((candidate, depth))).map(|(candidate, _)| candidate)
-        }
-    }
+    let first = previous.map_or(Some((root, 0)), |node| after(node, ancestors.len()));
+    iter::successors(first, |&(node, depth)| {
+        let name = ancestors.get(depth)?;
+        named(xot, node, name).next().map(|child| (child, depth + 1)).or_else(|| after(node, depth))
+    })
+    .find_map(|(node, depth)| (depth == ancestors.len()).then_some(node))
 }
 
 fn ancestor(xot: &mut Xot, node: Node, names: &[&str]) -> Result<Node, xot::Error> {

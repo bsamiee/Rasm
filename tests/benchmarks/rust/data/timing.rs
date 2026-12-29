@@ -1,9 +1,3 @@
-#![feature(iter_order_by)]
-
-// --- [MODULES] -------------------------------------------------------------------------
-
-mod workloads;
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-fn main() { rasm_bench::must(rasm_bench::timing(workloads::cases())) }
+fn main() { rasm_bench::must(rasm_bench::timing(rasm_bench_data::cases())) }

@@ -19,7 +19,7 @@ use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{Document, PdfError, layers};
 
 use crate::errors::Failure;
-use crate::fixtures::{optional_content, raster, raw_pages, raw_pdf, self_signed_credentials};
+use crate::fixtures::{optional_content, page_image, raster, raw_pages, raw_pdf, self_signed_credentials};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -199,12 +199,12 @@ fn custom_checkbox_state_survives_filling_and_is_drawn_when_flattened() -> Resul
     assert_eq!(revision[0].source.value, FieldValue::Name("Approved".to_owned()));
     assert_eq!(revision[0].widgets[0].on_states, widget.on_states);
     let baked = forms::flatten(&revised, |_, _| true)?.0;
-    let pixels = Renderer::new(&baked, &raster(72.0)?)?.render(0, None)?.image;
+    let pixels = page_image(&baked, 0)?;
     assert_eq!(pixels.get_pixel(20, 80).0, [0, 0, 255, 255]);
 
     let flattened = forms::fill(&document, values, Finish::Flattened)?;
     assert!(forms::read(&flattened)?.is_empty());
-    let image = Renderer::new(&flattened, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&flattened, 0)?;
     assert_eq!(image.get_pixel(20, 80).0, [255, 0, 0, 255]);
     Ok(())
 }
@@ -234,7 +234,7 @@ fn annotations_import_vector_appearances_and_preserve_the_original_revision() ->
     assert_eq!(layers::groups(&stamped)?[0].1.view, Visibility::Hidden);
     assert_eq!(forms::read(&stamped)?[0].widgets.len(), 2);
 
-    let image = Renderer::new(&stamped, &raster(72.0)?)?.render(1, None)?.image;
+    let image = page_image(&stamped, 1)?;
     assert_eq!(image.get_pixel(32, 50).0, [255, 0, 0, 255]);
     assert_eq!(image.get_pixel(27, 50).0, [255, 255, 255, 255]);
     assert_eq!(image.get_pixel(90, 60).0, [255, 255, 255, 255]);
@@ -272,9 +272,8 @@ fn selective_annotations_bake_the_transformed_appearance_and_keep_other_annotati
     let annotations = annotations::read(&changed, [0])?;
     let [retained] = annotations[0].as_array::<1>().ok_or(Location::caller())?;
     assert_eq!(retained.source.contents.as_deref(), Some("Retain this note"));
-    let raster = raster(72.0)?;
-    let before = Renderer::new(&document, &raster)?.render(0, None)?.image;
-    let after = Renderer::new(&changed, &raster)?.render(0, None)?.image;
+    let before = page_image(&document, 0)?;
+    let after = page_image(&changed, 0)?;
     assert_eq!(after.get_pixel(20, 65).0, [255, 0, 0, 255]);
     assert_eq!(after, before);
     Ok(())

@@ -100,6 +100,10 @@ pub(crate) fn captured(command: Command, stdout: Stdio, input: &[u8], step: &str
     capture(command, stdout, input, limit).map_err(TransferError::io(step))?.ok_or_else(|| TransferError::StepTimeout { step: step.to_owned(), limit })
 }
 
+pub(crate) fn completed(reply: &Output, step: impl Into<String>) -> Result<(), TransferError> {
+    reply.status.success().ok_or_else(|| TransferError::Ssh { step: step.into(), status: reply.status, stderr: text(&reply.stderr) })
+}
+
 pub(crate) fn forward_url(forward: &Forward) -> String { format!("http://{}", forward.listen_address()) }
 
 pub(crate) fn forwarding(forward: &Forward) -> impl fmt::Display {

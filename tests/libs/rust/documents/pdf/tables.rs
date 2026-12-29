@@ -13,7 +13,7 @@ use rasm_pdf::{Document, PdfError};
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::{RAW_SIZE, raw_pages};
+use crate::fixtures::{RAW_SIZE, configured_pdf, raw_pages};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -21,8 +21,6 @@ use crate::fixtures::{RAW_SIZE, raw_pages};
 #[case::horizontal("1 0 0 1 0 0", Point::new(156.0, 42.0))]
 #[case::upright_after_rotation("0 1 -1 0 200 0", Point::new(22.0, 184.0))]
 fn ruled_cells_select_the_source_word_in_display_points(#[case] matrix: &str, #[case] inside: Point) -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
     let sheet = format!(
         "q {matrix} cm
         20 20 m 20 110 l S 75 20 m 75 110 l S 130 20 m 130 110 l S 185 20 m 185 110 l S
@@ -32,11 +30,9 @@ fn ruled_cells_select_the_source_word_in_display_points(#[case] matrix: &str, #[
         -110 -30 Td (Bolt) Tj 55 0 Td (12) Tj 55 0 Td (30) Tj
         -110 -30 Td (Nut) Tj 55 0 Td (12) Tj 55 0 Td (15) Tj ET Q"
     );
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [200.0, 210.0], [sheet.as_bytes()], |_, page| {
+    let document = configured_pdf([200.0, 210.0], [sheet.as_bytes()], |_, page| {
         page.crop_box(pdf_writer::Rect::new(10.0, 20.0, 190.0, 200.0)).rotate(90).user_unit(2.0);
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let document = Document::new(pdf.finish(), None)?;
     let mut requested = pages(&document, [4, 0], ReadingOrder::ContentStream, TableDetectionConfig::strict())?;
     assert_matches!(requested.next(), Some(Err(error)) if matches!(error.source, PdfError::Page { index: 4, count: 1 }));
     let extracted = requested.next().ok_or(Location::caller())??;

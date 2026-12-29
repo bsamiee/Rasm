@@ -17,7 +17,7 @@ use super::coordinates::{GEOGRAPHIC, Grid, PROJECTED, crs, includes, pairs, unit
 use crate::document::frame;
 use crate::extraction::resources::ImagePlacement;
 use crate::measurement::{append_viewports, inverse_point};
-use crate::objects::{PDF_2_0, entry, listed, nested, page_id, place, rectangle, resolved, version};
+use crate::objects::{PDF_2_0, array, decoded, entry, listed, nested, page_id, place, rectangle, resolved, version};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -81,17 +81,14 @@ impl Georeference {
         placement: impl FnOnce() -> Result<(Option<String>, Affine), RegistrationError>,
     ) -> Result<Option<Self>, RegistrationError> {
         match nested(source, owner, &[MEASURE])? {
-            Some(fields) if entry(source, fields, SUBTYPE)?.map(Object::as_name).transpose()? == Some(b"GEO") => {
+            Some(fields) if decoded(source, fields, SUBTYPE, Object::as_name)? == Some(b"GEO") => {
                 let (name, transform) = placement()?;
                 let unit_to_display = registered(transform, RegistrationError::Bounds)?;
                 let mut measure = GeospatialMeasure::default();
                 measure.gcs = system(source, fields, b"GCS")?;
                 measure.dcs = system(source, fields, b"DCS")?;
-                measure.display_units = listed(source, fields, b"PDU")?
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|value| Ok::<_, RegistrationError>(str::from_utf8(resolved(source, value)?.as_name()?)?.to_owned()))
-                    .collect::<Result<_, _>>()?;
+                measure.display_units =
+                    array(source, fields, b"PDU")?.iter().map(|value| Ok::<_, RegistrationError>(str::from_utf8(resolved(source, value)?.as_name()?)?.to_owned())).collect::<Result<_, _>>()?;
                 [measure.local_points, measure.geo_points] = controls(source, fields)?;
                 measure.bounds = match listed(source, fields, BOUNDS)? {
                     Some(boundary) => values(source, boundary)?,
@@ -191,11 +188,11 @@ pub fn viewports(document: &Document, page: usize) -> Result<Vec<Result<Georefer
     let read = |value| {
         let viewport = resolved(source, value)?.as_dict()?;
         Georeference::read(source, viewport, size.to_rect(), iso, || {
-            let name = entry(source, viewport, NAME)?.map(decode_text_string).transpose()?;
+            let name = decoded(source, viewport, NAME, decode_text_string)?;
             Ok((name, to_display * Affine::map_unit_square(bounds(source, viewport)?)))
         })
     };
-    Ok(listed(source, source.get_dictionary(page_id(sheet)?)?, VP)?.unwrap_or_default().iter().map(read).filter_map(Result::transpose).collect())
+    Ok(array(source, source.get_dictionary(page_id(sheet)?)?, VP)?.iter().map(read).filter_map(Result::transpose).collect())
 }
 
 pub fn xobject(document: &Document, page: usize, object: ObjectRef, object_to_page: Affine) -> Result<Option<Georeference>, RegistrationError> {
@@ -218,7 +215,7 @@ pub fn image(document: &Document, placement: &ImagePlacement<'_>) -> Result<Opti
 fn read_object(document: &Document, id: ObjectId, to_display: Affine, clip: Rect) -> Result<Option<Georeference>, RegistrationError> {
     let source = document.structure()?;
     match source.get_object(id)? {
-        Object::Stream(stream) => match entry(source, &stream.dict, SUBTYPE)?.map(Object::as_name).transpose()? {
+        Object::Stream(stream) => match decoded(source, &stream.dict, SUBTYPE, Object::as_name)? {
             Some(IMAGE) => Georeference::read(source, &stream.dict, clip, version(source)? >= PDF_2_0, || Ok((None, to_display))),
             Some(FORM) => Georeference::read(source, &stream.dict, clip, version(source)? >= PDF_2_0, || Ok((None, to_display * Affine::map_unit_square(bounds(source, &stream.dict)?.abs())))),
             _ => Ok(None),
@@ -240,14 +237,14 @@ fn numbers<const N: usize>(source: &lopdf::Document, data: &Object, error: fn() 
 
 fn values(source: &lopdf::Document, data: &[Object]) -> Result<Vec<f64>, lopdf::Error> { data.iter().map(|value| resolved(source, value)?.as_float_f64()).collect() }
 
-fn controls(source: &lopdf::Document, fields: &Dictionary) -> Result<[Vec<f64>; 2], lopdf::Error> { [b"LPTS", b"GPTS"].try_map(|key| values(source, listed(source, fields, key)?.unwrap_or_default())) }
+fn controls(source: &lopdf::Document, fields: &Dictionary) -> Result<[Vec<f64>; 2], lopdf::Error> { [b"LPTS", b"GPTS"].try_map(|key| values(source, array(source, fields, key)?)) }
 
 fn system(source: &lopdf::Document, fields: &Dictionary, key: &[u8]) -> Result<Option<CoordinateSystem>, RegistrationError> {
     nested(source, fields, &[key])?
         .map(|definition| {
             let mut system = CoordinateSystem::default();
             system.kind = str::from_utf8(entry(source, definition, TYPE)?.ok_or(RegistrationError::MissingCrs)?.as_name()?)?.to_owned();
-            system.epsg = entry(source, definition, b"EPSG")?.map(Object::as_i64).transpose()?;
+            system.epsg = decoded(source, definition, b"EPSG", Object::as_i64)?;
             system.wkt = entry(source, definition, b"WKT")?
                 .map(|value| match value.as_str()? {
                     [0xFE, 0xFF, ..] => Ok::<_, RegistrationError>(decode_text_string(value)?),
@@ -318,7 +315,7 @@ fn adobe_extension(structure: &lopdf::Document) -> Result<Dictionary, PdfError> 
     let mut catalog = structure.catalog()?.clone();
     let mut extensions = nested(structure, &catalog, &[EXTENSIONS])?.cloned().unwrap_or_default();
     let mut adobe = nested(structure, &extensions, &[ADBE])?.cloned().unwrap_or_default();
-    let level = entry(structure, &adobe, EXTENSION_LEVEL)?.map(Object::as_i64).transpose()?;
+    let level = decoded(structure, &adobe, EXTENSION_LEVEL, Object::as_i64)?;
     level.is_none_or(|current| current < 3).then(|| {
         adobe.set(BASE_VERSION, "1.7");
         adobe.set(EXTENSION_LEVEL, 3);

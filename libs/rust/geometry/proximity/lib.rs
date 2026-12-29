@@ -1,4 +1,4 @@
-#![feature(const_trait_impl, control_flow_into_value, default_field_values, deref_patterns, float_conversions, integer_casts, nonpoison_mutex, sync_nonpoison)]
+#![feature(const_trait_impl, default_field_values, deref_patterns, float_conversions, integer_casts, nonpoison_mutex, sync_nonpoison)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

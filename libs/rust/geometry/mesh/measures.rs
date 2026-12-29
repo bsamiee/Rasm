@@ -32,7 +32,7 @@ pub fn curvature(solid: &Solid) -> Result<(TriMesh, Vec<Curvature>), MeshError> 
 
     let mut degrees = vec![0_u32; buffers.num_vert()];
     buffers.tri_verts.iter().copied().map(u32::strict_cast::<usize>).for_each(|vertex| degrees[vertex] += 1);
-    let seams = iter::zip(buffers.merge_from_vert, buffers.merge_to_vert).map(|(duplicate, canonical)| (duplicate.strict_cast::<usize>(), canonical.strict_cast::<usize>()));
+    let seams = iter::zip(&buffers.merge_from_vert, &buffers.merge_to_vert).map(|(&duplicate, &canonical)| (duplicate.strict_cast::<usize>(), canonical.strict_cast::<usize>()));
     seams.clone().for_each(|(duplicate, canonical)| degrees[canonical] += degrees[duplicate]);
     seams.for_each(|(duplicate, canonical)| degrees[duplicate] = degrees[canonical]);
 

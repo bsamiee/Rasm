@@ -32,11 +32,11 @@ impl Assembly {
     where I: IntoIterator<Item = (Isometry3<f64>, SharedShape)> {
         let elements = elements.into_iter().map(|(pose, shape)| (DPose3::from(pose), shape)).collect::<Vec<_>>();
         let bounds = elements.par_iter().map(|(pose, shape)| shape.compute_aabb(pose)).collect::<Vec<_>>();
-        Self::capacity(elements.len(), invalid(iter::zip(&elements, &bounds).enumerate().filter_map(|(index, ((pose, _), aabb))| (!bounded(pose, aabb)).then_some(index))))?;
+        Self::capacity(elements.len(), iter::zip(&elements, &bounds).map(|((pose, _), aabb)| bounded(pose, aabb)))?;
         Ok(Self { elements: elements.into_iter().map(Some).collect(), bvh: Bvh::from_leaves(strategy, &bounds), workspace: None })
     }
 
-    pub(super) fn element(&self, leaf: u32) -> Option<(usize, &DPose3, &SharedShape)> {
+    fn element(&self, leaf: u32) -> Option<(usize, &DPose3, &SharedShape)> {
         let index = leaf.strict_cast::<usize>();
         self.elements[index].as_ref().map(|(pose, shape)| (index, pose, shape))
     }
@@ -50,18 +50,26 @@ impl Assembly {
         self.elements.par_iter().enumerate().filter_map(|(index, _)| self.leaf(index.strict_cast::<u32>()))
     }
 
-    pub(super) fn nearest<T>(&self, limit: f64, aabb_cost: impl Fn(&BvhNode, f64) -> f64, leaf_cost: impl Fn(u32, f64) -> Option<(f64, T)>) -> Option<(f64, T)> {
-        let selected = RefCell::new(None::<(u32, f64, T)>);
+    pub(super) fn candidates(&self, intersects: impl Fn(&BvhNode) -> bool) -> impl Iterator<Item = (usize, &DPose3, &SharedShape)> { self.bvh.leaves(intersects).filter_map(|leaf| self.element(leaf)) }
+
+    pub(super) fn nearest<T>(
+        &self,
+        limit: f64,
+        aabb_cost: impl Fn(&BvhNode, f64) -> f64,
+        leaf_cost: impl Fn((usize, &DPose3, &SharedShape), f64) -> Option<(f64, T)>,
+    ) -> Option<(f64, (usize, &DPose3, &SharedShape), T)> {
+        let selected = RefCell::new(None::<(f64, (usize, &DPose3, &SharedShape), T)>);
         _ = self.bvh.find_best(limit, aabb_cost, |leaf, best| {
-            let (cost, value) = leaf_cost(leaf, best)?;
+            let element = self.element(leaf)?;
+            let (cost, value) = leaf_cost(element, best)?;
             let mut current = selected.borrow_mut();
-            let wins = cost < limit && current.as_ref().is_none_or(|&(index, distance, _)| cost.total_cmp(&distance).then(leaf.cmp(&index)).is_lt());
+            let wins = cost < limit && current.as_ref().is_none_or(|&(distance, (index, ..), _)| cost.total_cmp(&distance).then(element.0.cmp(&index)).is_lt());
             wins.then(|| {
-                *current = Some((leaf, cost, value));
+                *current = Some((cost, element, value));
                 cost.next_up()
             })
         });
-        selected.into_inner().map(|(_, cost, value)| (cost, value))
+        selected.into_inner()
     }
 
     pub fn place<I>(&mut self, changes: I) -> Result<(), NEVec<ProximityError>>
@@ -72,7 +80,7 @@ impl Assembly {
             let end = index.saturating_add(1);
             (slots.max(end), element.as_ref().map_or(required, |_| required.max(end)))
         });
-        Self::capacity(slots, invalid(changes.iter().enumerate().filter_map(|(index, (_, element))| element.as_ref().filter(|(pose, _, aabb)| !bounded(pose, aabb)).map(|_| index))))?;
+        Self::capacity(slots, changes.iter().map(|(_, element)| element.as_ref().is_none_or(|(pose, _, aabb)| bounded(pose, aabb))))?;
 
         let refit = required > 0 || changes.iter().any(|(index, _)| self.elements.get(*index).is_some_and(Option::is_some));
         self.elements.resize_with(self.elements.len().max(required), || None);
@@ -100,7 +108,8 @@ impl Assembly {
         Ok(())
     }
 
-    fn capacity(count: usize, bounds: Result<(), ProximityError>) -> Result<(), NEVec<ProximityError>> {
+    fn capacity(count: usize, bounds: impl Iterator<Item = bool>) -> Result<(), NEVec<ProximityError>> {
+        let bounds = invalid(bounds.enumerate().filter_map(|(index, valid)| (!valid).then_some(index)).collect());
         Validated::from((count <= Self::MAX_LEAF_COUNT).ok_or(ProximityError::Capacity { count })).map2(Validated::from(bounds), |(), ()| ()).ok()
     }
 }

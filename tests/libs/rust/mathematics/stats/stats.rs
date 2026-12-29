@@ -1,4 +1,4 @@
-#![feature(const_result_trait_fn, const_trait_impl, integer_casts)]
+#![feature(const_result_trait_fn, const_trait_impl, deref_patterns, integer_casts)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

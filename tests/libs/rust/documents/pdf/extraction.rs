@@ -20,7 +20,7 @@ use uom::si::f64::Length;
 use uom::si::length::{Units, meter};
 
 use crate::errors::Failure;
-use crate::fixtures::{RAW_SIZE, TOLERANCE, optional_content, raster, raw_pages, raw_pdf};
+use crate::fixtures::{RAW_SIZE, TOLERANCE, configured_pdf, optional_content, page_image, raster, raw_pages, raw_pdf};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -59,13 +59,12 @@ fn recognizes_pixels_with_the_cropped_raster_transform() -> Result<(), Failure> 
 #[test]
 fn grafts_only_missing_unicode_text_and_preserves_visible_content() -> Result<(), Failure> {
     let document = raw_pdf([b"1 0 0 rg 65 20 100 30 re f BT /F1 12 Tf 10 60 Td (native) Tj ET 1 0 0 1 50 0 cm"])?;
-    let raster = raster(72.0)?;
     let retained = recognition("native", [10.0, 27.0, 42.0, 41.0]);
     let scan = recognition("Système 𐍈", [68.0, 54.0, 135.0, 78.0]);
     let (edited, written) = searchable(&document, [(0, &retained), (0, &scan), (0, &scan)])?;
     assert_eq!(written.get(&0), Some(&1));
     assert!(edited.bytes().starts_with(document.bytes()));
-    assert_eq!(Renderer::new(&edited, &raster)?.render(0, None)?.image, Renderer::new(&document, &raster)?.render(0, None)?.image);
+    assert_eq!(page_image(&edited, 0)?, page_image(&document, 0)?);
     let text = extracted(&edited)?;
     assert_eq!(text.matches("native").count(), 1);
     assert!(text.contains("Système 𐍈"), "{text:?}");
@@ -101,11 +100,7 @@ fn graft_preserves_mixed_direction_text_in_logical_order() -> Result<(), Failure
 
 #[test]
 fn graft_keeps_unicode_mappings_across_multiple_font_subsets() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [1500.0, 140.0], [b""], |_, _| {})?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let document = Document::new(pdf.finish(), None)?;
+    let document = configured_pdf([1500.0, 140.0], [b""], |_, _| {})?;
     let characters = ('\u{4e00}'..='\u{4f08}').collect::<String>();
     let scan = recognition(&characters, [30.0, 30.0, 1400.0, 46.0]);
     let (edited, written) = searchable(&document, [(0, scan)])?;
@@ -117,13 +112,9 @@ fn graft_keeps_unicode_mappings_across_multiple_font_subsets() -> Result<(), Fai
 
 #[test]
 fn graft_uses_display_space_on_a_rotated_crop_with_user_units() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"0 0 1 rg 24 15 80 54 re f"], |_, page| {
+    let document = configured_pdf(RAW_SIZE, [b"0 0 1 rg 24 15 80 54 re f"], |_, page| {
         page.crop_box(pdf_writer::Rect::new(20.0, 10.0, 160.0, 90.0)).rotate(90).pair(Name(b"UserUnit"), 2.0);
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let document = Document::new(pdf.finish(), None)?;
     let scan = recognition("rotation", [10.0, 20.0, 70.0, 35.0]);
     let (edited, written) = searchable(&document, [(0, &scan)])?;
     assert_eq!(written.get(&0), Some(&1));
@@ -148,7 +139,7 @@ fn graft_remains_searchable_after_adding_foreground_artwork() -> Result<(), Fail
     assert_eq!(repeated.len(), 0);
     assert_eq!(again.bytes(), result.bytes());
     assert_eq!(extracted(&result)?.trim(), "Searchable");
-    let image = Renderer::new(&result, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&result, 0)?;
     assert_eq!([20, 90].map(|x| image.get_pixel(x, 10).0), [[0, 0, 255, 255], [255, 255, 255, 255]]);
     Ok(())
 }

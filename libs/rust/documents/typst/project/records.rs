@@ -1,9 +1,10 @@
+use core::future::ready;
 use core::num::NonZero;
 use std::sync::Arc;
 
 use futures_core::stream::{FusedStream, Stream};
-use futures_util::StreamExt as _;
 use futures_util::future::Either;
+use futures_util::{StreamExt as _, TryFutureExt as _};
 use tokio::task::spawn_blocking;
 use tokio_util::task::AbortOnDropHandle;
 use typst::foundations::Output;
@@ -35,14 +36,9 @@ impl<F: Storage + 'static> Project<F> {
     {
         let base = self.clone();
         let jobs = records.map(move |record| {
-            let work = base.configured(|project| configure(project, &record)).map(|project| base.job(project));
-            async move {
-                let result = match work {
-                    Ok(compile) => compile.await,
-                    Err(error) => Err(error),
-                };
-                (record, result)
-            }
+            let configured = base.configured(|project| configure(project, &record));
+            let work = ready(configured.map(|project| base.job(project))).try_flatten();
+            async move { (record, work.await) }
         });
         match delivery {
             Delivery::Ordered(limit) => Either::Left(jobs.buffered(limit.get())),

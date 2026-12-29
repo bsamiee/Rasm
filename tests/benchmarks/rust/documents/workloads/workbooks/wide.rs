@@ -1,5 +1,5 @@
 use formualizer_common::LiteralValue;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_workbooks::{Field, FieldId, FieldKind, RecordId, Workspace};
 use uuid::Uuid;
 
@@ -33,7 +33,7 @@ fn accounts(width: u32) -> (Ledger, Workspace, FieldId, RecordId) {
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::mutating(
         [8, 32, 128, 512],
-        |width| Id::new("workbook-edit", "wide", Size::new(u64::from(width), "fields")),
+        |width| Id::count("workbook-edit", "wide", width, "fields"),
         accounts,
         |(ledger, _, field, target)| ledger.workspace.edit(|edit| edit.set_links(Ledger::FIRST, *field, [*target])),
         |(ledger, previous, field, target), result| {

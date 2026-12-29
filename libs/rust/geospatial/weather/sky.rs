@@ -15,7 +15,7 @@ use rasm_site::solar::{Sun, direction};
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, ParallelIterator as _};
 use solar_positioning::{PreparedPositions, SolarPosition};
 use uom::si::angle::{degree, radian};
-use uom::si::f64::{Angle, Ratio, Time};
+use uom::si::f64::{Angle, Illuminance, Ratio, Time};
 use uom::si::heat_flux_density::watt_per_square_meter;
 use uom::si::illuminance::lux;
 use uom::si::length::centimeter;
@@ -30,7 +30,7 @@ use {
     nalgebra::Vector3,
     ndarray::{ArrayView1, linalg::general_mat_mul},
     rasm_site::solar::exposure::{Occlusion, Sensor},
-    uom::si::f64::{HeatFluxDensity, Illuminance},
+    uom::si::f64::HeatFluxDensity,
 };
 
 use crate::completion::{cos_zenith, extraterrestrial};
@@ -207,17 +207,16 @@ where K: Ord + Hash {
             let diffuse = luminous.mul_add(brightness.ln(), overhead.mul_add(zenith.cos(), wet.mul_add(water, scattered)));
             Some((hour.diffuse_irradiance?.get::<watt_per_square_meter>() * diffuse, hour.direct_irradiance?.get::<watt_per_square_meter>() * beam))
         });
+        let visible = |stated: Option<Illuminance>, component: fn((f64, f64)) -> f64| stated.map(|value| value.get::<lux>()).or_else(|| estimates.map(component));
         let beam = match spectrum {
             Spectrum::Solar => hour.direct_irradiance.map(|value| value.get::<watt_per_square_meter>()),
-            Spectrum::Visible => hour.direct_illuminance.map(|value| value.get::<lux>()).or_else(|| estimates.map(|(_, beam)| beam)),
+            Spectrum::Visible => visible(hour.direct_illuminance, |(_, beam)| beam),
         };
-        let skylight = |reflected_beam| {
+        let beam = beam.or_else(|| matches!((light, model), (Light::Diffuse, Model::Cie(_))).then_some(0.0))?;
+        let skylight = || {
             let diffuse = match spectrum {
                 Spectrum::Solar => hour.diffuse_irradiance.map(|value| value.get::<watt_per_square_meter>()),
-                Spectrum::Visible => match hour.diffuse_illuminance {
-                    Some(stated) => Some(stated.get::<lux>()),
-                    None => Some((*estimates)?.0),
-                },
+                Spectrum::Visible => visible(hour.diffuse_illuminance, |(diffuse, _)| diffuse),
             }?;
             let (coefficients, baseline, zenith) = match model {
                 Model::Perez => {
@@ -229,34 +228,35 @@ where K: Ord + Hash {
                     (coefficients, circumsolar.mul_add(-(width * FRAC_PI_2).exp(), 1.0), position.zenith_angle().clamp(0.0, 90.0).to_radians())
                 }
             };
-            Some(Scattering { diffuse, beam: reflected_beam, coefficients, baseline, zenith })
+            Some(Scattering { diffuse, beam, coefficients, baseline, zenith })
         };
-        match (light, model, beam) {
-            (Light::Diffuse, Model::Cie(_), None) => skylight(0.0).map(EitherOrBoth::Left),
-            (Light::Diffuse, Model::Perez, None) | (Light::Direct | Light::Global, Model::Perez | Model::Cie(_), None) => None,
-            (Light::Diffuse, Model::Perez | Model::Cie(_), Some(beam)) => skylight(beam).map(EitherOrBoth::Left),
-            (Light::Direct, Model::Perez | Model::Cie(_), Some(beam)) => Some(EitherOrBoth::Right(beam)),
-            (Light::Global, Model::Perez | Model::Cie(_), Some(beam)) => skylight(beam).map(|scattered| EitherOrBoth::Both(scattered, beam)),
-        }
+        Some(match light {
+            Light::Diffuse => EitherOrBoth::Left(skylight()?),
+            Light::Direct => EitherOrBoth::Right(beam),
+            Light::Global => EitherOrBoth::Both(skylight()?, beam),
+        })
     }
 
     let Sky { subdivision, reflectance, .. } = sky;
     let dome = patches(subdivision, UnitQuaternion::identity()).skip(1).map(|patch| (patch.direction, patch.direction.z * patch.solid_angle.get::<steradian>())).collect_vec();
     let horizontal_uniform = dome.iter().map(|&(_, horizontal)| horizontal).sum::<f64>();
-    let groups = hours
+    let (groups, runs): (Vec<_>, Vec<_>) = hours
         .records
         .iter()
         .enumerate()
-        .filter_map(|(index, hour)| key(local(hours, hour), hour).map(|group| (group, (index, hour))))
+        .filter_map(|(index, hour)| key(local(hours, hour), hour).map(|group| (group, (index, hour, length(hour.interval).as_secs_f64()))))
         .into_group_map()
         .into_iter()
         .sorted_by(|(left, _), (right, _)| left.cmp(right))
-        .map(|(group, run)| (group, run.iter().map(|&(_, hour)| length(hour.interval).as_secs_f64()).sum::<f64>(), run))
-        .collect_vec();
-    let members =
-        groups.iter().enumerate().flat_map(|(column, (_, total, run))| run.iter().map(move |&(index, hour)| (column, index, hour, length(hour.interval).as_secs_f64() / total))).collect_vec();
-    let hourly = members
+        .map(|(group, run)| {
+            let total = run.iter().map(|&(_, _, elapsed)| elapsed).sum::<f64>();
+            ((group, Time::new::<second>(total)), (run, total))
+        })
+        .unzip();
+    let hourly = runs
         .into_par_iter()
+        .enumerate()
+        .flat_map(|(column, (run, total))| run.into_par_iter().map(move |(index, hour, elapsed)| (column, index, hour, elapsed / total)))
         .map(|member @ (_, index, hour, _)| {
             let (prepared, position) = crate::completion::position(&hours.site, hour.interval)?;
             Ok::<_, WeatherError>(daylight(sky, hour, &prepared, &position).map(|reading| (member, reading, position)).ok_or(Refusal::Hour { index, defect: HourDefect::Incomplete }))
@@ -301,7 +301,7 @@ where K: Ord + Hash {
                 });
         },
     );
-    Ok((groups.into_iter().map(|(group, total, _)| (group, Time::new::<second>(total))).collect(), Matrix { sky, radiance, sun }))
+    Ok((groups, Matrix { sky, radiance, sun }))
 }
 
 #[cfg(feature = "proximity")]

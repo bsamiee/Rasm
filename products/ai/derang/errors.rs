@@ -21,7 +21,7 @@ use crate::adapter::attach::{DebugpyFailure, InspectorFailure};
 use crate::adapter::configuration::CODE;
 use crate::adapter::target::Target;
 use crate::adapter::{Invocation, Language};
-use crate::session::inspection::{Read, Subject};
+use crate::session::inspection::Subject;
 use crate::session::shutdown::{DetachOutcome, Ending};
 use crate::session::stops::{Action, Resume};
 use crate::session::{SessionId, Suspension};
@@ -72,16 +72,15 @@ impl Remedy for DerangError {
     fn next(&self) -> Option<Next> {
         fn remedy(failure: &DerangError, session: Option<SessionId>, program: Option<usize>) -> Option<Call> {
             let lifecycle = |asked: Lifecycle| Call::new(Derang::session_tool_attr, &asked);
-            let read = |of: Subject| session.map(|session| Call::new(Derang::read_tool_attr, &Read { session, of, program }));
+            let frames = |target| Some(Subject::Frames { thread: None, start: None, count: None }.call(session?, target));
             match failure {
                 DerangError::Session { session: id, program: index, source } => remedy(source, Some(*id), *index),
                 DerangError::Held { holder, .. } => Some(lifecycle(Lifecycle::Detach { session: *holder, ending: Ending::Detach })),
                 DerangError::Handle(_) => Some(lifecycle(Lifecycle::List)),
                 DerangError::Exited { .. } | DerangError::Failed { .. } | DerangError::Detached => session.map(|session| lifecycle(Lifecycle::Restart { session })),
-                DerangError::Thread | DerangError::Frame { .. } | DerangError::Unthrown => read(Subject::Frames { thread: None, start: None, count: None }),
-                DerangError::Reference { program: index, .. } | DerangError::StaleStop { program: index } =>
-                    session.map(|session| Call::new(Derang::read_tool_attr, &Read { session, of: Subject::Frames { thread: None, start: None, count: None }, program: Some(*index) })),
-                DerangError::Died { .. } => read(Subject::Output { since: 0 }),
+                DerangError::Thread | DerangError::Frame { .. } | DerangError::Unthrown => frames(program),
+                DerangError::Reference { program: index, .. } | DerangError::StaleStop { program: index } => frames(Some(*index)),
+                DerangError::Died { .. } => Some(Subject::Output { since: 0 }.call(session?, program)),
                 DerangError::Unpaused { .. } => session.map(|session| Call::new(Derang::resume_tool_attr, &Resume { action: Action::Wait, session, program, .. })),
                 DerangError::Fault(_) | DerangError::File(_) => None,
             }

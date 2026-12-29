@@ -88,22 +88,24 @@ impl Worktree {
                 iter::chain(["HEAD"], fallbacks.iter().copied()).map(move |branch| BString::from([prefix.as_slice(), branch.as_bytes()].concat()))
             })
             .collect_vec();
-        let prefixes = additional.iter().map(Category::prefix).collect_vec();
-        let patterns = names.iter().map(|name| name.as_bstr()).chain(prefixes.iter().copied()).map(|pattern| gix_path::from_byte_slice(pattern)).collect::<Result<Vec<_>, _>>()?;
+        let prefixes = additional.iter().map(Category::prefix);
+        let patterns = names.iter().map(|name| name.as_bstr()).chain(prefixes.clone()).map(|pattern| gix_path::from_byte_slice(pattern)).collect::<Result<Vec<_>, _>>()?;
         let list = || run(self.git(&["for-each-ref", "--format=%(objectname) %(refname) %(symref)", "--"]).args(&patterns));
         let output = (!patterns.is_empty()).then(list).transpose()?.unwrap_or_default();
-        let rows = output.lines().filter_map(|line| line.splitn(3, |&byte| byte == b' ').collect_array::<3>());
-        let find = |name: &BString| rows.clone().find(|[_, reference, _]| *reference == name.as_bytes());
-        let symbolic = names.first().and_then(find).filter(|[_, _, target]| named_target(target).is_some());
-        let head = symbolic.or_else(|| names.iter().skip(1).find_map(find));
-        let default_tip = head.map(|[id, _, _]| ObjectId::from_hex(id)).transpose()?;
-        let extras = rows.filter(|[_, name, _]| prefixes.iter().any(|prefix| name.starts_with(prefix.as_bytes())));
+        let rows = output.lines().filter_map(|line| {
+            let [id, name, target] = line.splitn(3, |&byte| byte == b' ').collect_array()?;
+            Some((id, name, target.starts_with(b"refs/").then_some(target)))
+        });
+        let find = |name: &BString| rows.clone().find(|(_, reference, _)| *reference == name.as_bytes());
+        let head = names.split_first().and_then(|(head, branches)| find(head).filter(|(_, _, target)| target.is_some()).or_else(|| branches.iter().find_map(find)));
+        let default_tip = head.map(|(id, ..)| ObjectId::from_hex(id)).transpose()?;
+        let extras = rows.filter(|(_, name, _)| prefixes.clone().any(|prefix| name.starts_with(prefix.as_bytes())));
         let references = iter::chain(head, extras)
-            .flat_map(|row @ [id, _, target]| iter::chain([row], named_target(target).map(|name| [id, name, &[]])))
-            .unique_by(|[_, name, _]| *name)
-            .map(|[id, name, target]| {
+            .flat_map(|row @ (id, _, target)| iter::chain([row], target.map(|name| (id, name, None))))
+            .unique_by(|(_, name, _)| *name)
+            .map(|(id, name, target)| {
                 let reference = |value: &[u8]| FullName::try_from(value.as_bstr()).map_err(gix_error::Error::from_error);
-                let target = match named_target(target) {
+                let target = match target {
                     Some(symbol) => Target::Symbolic(reference(symbol)?),
                     None => Target::Object(ObjectId::from_hex(id)?),
                 };
@@ -156,7 +158,3 @@ pub struct TreeChanges {
 impl TreeChanges {
     pub fn paths(&self) -> impl Iterator<Item = &[u8]> { self.bytes.split(|&byte| byte == 0).tuples().map(|(_, path)| path) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn named_target(name: &[u8]) -> Option<&[u8]> { name.starts_with(b"refs/").then_some(name) }

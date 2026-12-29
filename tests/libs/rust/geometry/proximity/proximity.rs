@@ -1,4 +1,4 @@
-#![feature(array_try_map, default_field_values, deref_patterns, iter_order_by)]
+#![feature(array_try_map, default_field_values, deref_patterns)]
 
 use nonempty_collections::NEVec;
 use rasm_proximity::ProximityError;

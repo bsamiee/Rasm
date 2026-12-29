@@ -1,6 +1,7 @@
+use core::cmp::Ordering;
+use core::fmt;
 use core::num::NonZero;
 use core::ops::Div;
-use core::{fmt, iter};
 
 use rasm_drawing::Visibility;
 use rust_decimal::RoundingStrategy;
@@ -130,19 +131,30 @@ pub enum Slope {
 
 #[must_use]
 pub fn decimal(notation: &Decimal, value: f64, sign: Sign) -> impl fmt::Display {
-    fmt::from_fn(move |formatter| match rounded(value, notation.increment.into_inner()) {
-        None => write!(formatter, "{value}"),
-        Some(total) => write!(formatter, "{}{}", signed(total, sign), written(notation, total.abs())),
-    })
+    fmt::from_fn(move |formatter| rounded(formatter, value, notation.increment.into_inner(), sign, |output, magnitude| written(output, *notation, magnitude)))
 }
 
-fn written(notation: &Decimal, magnitude: rust_decimal::Decimal) -> impl fmt::Display + use<> {
-    let Decimal { leading, trailing, separator, grouping, .. } = *notation;
+fn rounded(formatter: &mut fmt::Formatter<'_>, value: f64, step: rust_decimal::Decimal, sign: Sign, render: impl FnOnce(&mut fmt::Formatter<'_>, rust_decimal::Decimal) -> fmt::Result) -> fmt::Result {
+    let total = rust_decimal::Decimal::from_f64(value).and_then(|number| number.checked_div(step)?.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero).checked_mul(step));
+    match total {
+        None => write!(formatter, "{value}"),
+        Some(total) => {
+            formatter.write_str(match total.cmp(&rust_decimal::Decimal::ZERO) {
+                Ordering::Less => "-",
+                Ordering::Greater if sign == Sign::Explicit => "+",
+                Ordering::Equal | Ordering::Greater => "",
+            })?;
+            render(formatter, total.abs())
+        }
+    }
+}
+
+fn written(formatter: &mut fmt::Formatter<'_>, Decimal { leading, trailing, separator, grouping, .. }: Decimal, magnitude: rust_decimal::Decimal) -> fmt::Result {
     let shown = match trailing {
         Visibility::Visible => magnitude,
         Visibility::Hidden => magnitude.normalize(),
     };
-    fmt::from_fn(move |formatter| match (leading, separator, grouping) {
+    match (leading, separator, grouping) {
         (Visibility::Visible, Separator::Point, None) => write!(formatter, "{shown}"),
         (Visibility::Hidden, Separator::Point | Separator::Comma, _) | (Visibility::Visible, Separator::Comma, _) | (Visibility::Visible, Separator::Point, Some(_)) => {
             let (places, digits) = (shown.scale(), shown.mantissa().unsigned_abs());
@@ -151,26 +163,16 @@ fn written(notation: &Decimal, magnitude: rust_decimal::Decimal) -> impl fmt::Di
             _ = (!matches!((leading, places, integer), (Visibility::Hidden, 1.., 0))).then(|| grouped(formatter, integer, grouping)).transpose()?;
             NonZero::new(places).map_or(Ok(()), |width| write!(formatter, "{separator}{fraction:0width$}", width = width.get().strict_cast::<usize>()))
         }
-    })
+    }
 }
 
 fn grouped(formatter: &mut fmt::Formatter<'_>, integer: u128, grouping: Option<Grouping>) -> fmt::Result {
-    let groups = grouping.and_then(|_| integer.checked_ilog(1000)).unwrap_or_default();
-    (0..=groups).rev().zip(iter::chain([None], iter::repeat(grouping))).try_for_each(|(power, mark)| match mark {
-        None => write!(formatter, "{}", integer / 1000_u128.pow(power)),
-        Some(mark) => write!(formatter, "{mark}{:03}", integer / 1000_u128.pow(power) % 1000),
-    })
-}
-
-fn rounded(value: f64, step: rust_decimal::Decimal) -> Option<rust_decimal::Decimal> {
-    rust_decimal::Decimal::from_f64(value)?.checked_div(step)?.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero).checked_mul(step)
-}
-
-const fn signed(value: rust_decimal::Decimal, sign: Sign) -> &'static str {
-    match (sign, value.is_zero(), value.is_sign_negative()) {
-        (Sign::Negative | Sign::Explicit, true, _) | (Sign::Negative, false, false) => "",
-        (Sign::Negative | Sign::Explicit, false, true) => "-",
-        (Sign::Explicit, false, false) => "+",
+    match grouping.filter(|_| integer >= 1000) {
+        None => write!(formatter, "{integer}"),
+        Some(mark) => {
+            grouped(formatter, integer / 1000, grouping)?;
+            write!(formatter, "{mark}{:03}", integer % 1000)
+        }
     }
 }
 
@@ -212,33 +214,23 @@ fn imperial(formatter: &mut fmt::Formatter<'_>, length: Length, inches: Inches, 
     };
     let shown = |magnitude, lead| {
         fmt::from_fn(move |rendered| match inches {
-            Inches::Decimal(digits) => write!(rendered, "{}", written(&digits, magnitude)),
+            Inches::Decimal(digits) => written(rendered, digits, magnitude),
             Inches::Fractional(denominator) => fraction(rendered, magnitude, lead, denominator.into_inner().get()),
         })
     };
-    let value = length.get::<inch>();
     let step = match inches {
         Inches::Fractional(denominator) => rust_decimal::Decimal::ONE / rust_decimal::Decimal::from(denominator.into_inner().get()),
         Inches::Decimal(digits) => digits.increment.into_inner(),
     };
 
-    match rounded(value, step) {
-        None => write!(formatter, "{value}"),
-        Some(total) => {
-            formatter.write_str(signed(total, sign))?;
-            let magnitude = total.abs();
-            let parts = feet.map(|zeros| {
-                let radix = Length::new::<foot>(1.0).get::<inch>().round().to_int_saturating::<u32>().into();
-                (zeros, split(magnitude, radix))
-            });
-            match parts {
-                Some((zeros, (count, _))) if zeros.feet == Visibility::Hidden && count.is_zero() => write!(formatter, "{}\"", shown(magnitude, Visibility::Hidden)),
-                Some((zeros, (count, rest))) if zeros.inches == Visibility::Hidden && rest.is_zero() => write!(formatter, "{count}'"),
-                Some((_, (count, rest))) => write!(formatter, "{count}'-{}\"", shown(rest, Visibility::Visible)),
-                None => write!(formatter, "{}\"", shown(magnitude, Visibility::Hidden)),
-            }
+    rounded(formatter, length.get::<inch>(), step, sign, |output, magnitude| {
+        let parts = feet.map(|zeros| (zeros, split(magnitude, Length::new::<foot>(1.0).get::<inch>()))).filter(|(zeros, (count, _))| zeros.feet == Visibility::Visible || !count.is_zero());
+        match parts {
+            None => write!(output, "{}\"", shown(magnitude, Visibility::Hidden)),
+            Some((zeros, (count, rest))) if zeros.inches == Visibility::Hidden && rest.is_zero() => write!(output, "{count}'"),
+            Some((_, (count, rest))) => write!(output, "{count}'-{}\"", shown(rest, Visibility::Visible)),
         }
-    }
+    })
 }
 
 #[must_use]
@@ -250,19 +242,15 @@ pub fn angular(notation: &Angular, angle: Angle, sign: Sign) -> impl fmt::Displa
             Subdivision::Second => (Unit::<Angle>::new::<second>(), &majors[..]),
         };
         let value = (angle / finest.one).get::<ratio>();
-        match rounded(value, digits.increment.into_inner()) {
-            None => write!(formatter, "{value}"),
-            Some(total) => {
-                formatter.write_str(signed(total, sign))?;
-                let remaining = majors.iter().try_fold(total.abs(), |held, unit| {
-                    let radix = (unit.one / finest.one).get::<ratio>().round().to_int_saturating::<u32>().into();
-                    let (place, rest) = split(held, radix);
-                    write!(formatter, "{place}{}", unit.symbol)?;
-                    Ok::<_, fmt::Error>(rest)
-                })?;
-                write!(formatter, "{}{}", written(&digits, remaining), finest.symbol)
-            }
-        }
+        rounded(formatter, value, digits.increment.into_inner(), sign, |output, magnitude| {
+            let remaining = majors.iter().try_fold(magnitude, |held, unit| {
+                let (place, rest) = split(held, (unit.one / finest.one).get::<ratio>());
+                write!(output, "{place}{}", unit.symbol)?;
+                Ok::<_, fmt::Error>(rest)
+            })?;
+            written(output, digits, remaining)?;
+            output.write_str(finest.symbol)
+        })
     };
     fmt::from_fn(move |formatter| match *notation {
         Angular::Decimal { unit, decimal: digits } => write!(formatter, "{}", quantity(&digits, unit, Visibility::Visible, angle, sign)),
@@ -297,7 +285,8 @@ pub fn slope(notation: &Slope, gradient: Ratio) -> impl fmt::Display {
     })
 }
 
-fn split(value: rust_decimal::Decimal, radix: rust_decimal::Decimal) -> (rust_decimal::Decimal, rust_decimal::Decimal) {
+fn split(value: rust_decimal::Decimal, radix: f64) -> (rust_decimal::Decimal, rust_decimal::Decimal) {
+    let radix = rust_decimal::Decimal::from(radix.round().to_int_saturating::<u32>());
     let rest = value % radix;
     (((value - rest) / radix).trunc(), rest)
 }

@@ -3,9 +3,9 @@ use core::range::Range;
 use jiff::tz::Offset;
 use jiff::{SignedDuration, Timestamp};
 use nalgebra::{Unit, UnitQuaternion, UnitVector3, Vector3};
-use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
-use solar_positioning::{ElevationTarget, Location, PreparedPositions, RefractionCorrection, SolarPosition, SolarPositions};
-use uom::si::angle::{degree, radian};
+use nonempty_collections::NEVec;
+use solar_positioning::{Location, PreparedPositions, RefractionCorrection, SolarPosition, SolarPositions};
+use uom::si::angle::radian;
 use uom::si::f64::{Angle, Length, Ratio, TemperatureInterval, ThermodynamicTemperature};
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
@@ -96,8 +96,6 @@ impl Sun {
         self.observe(&prepared).map(|position| (prepared, position))
     }
 
-    fn target(&self, angle: Angle) -> ElevationTarget { ElevationTarget { angle: angle.get::<degree>(), height: self.place.elevation.get::<meter>(), refraction: self.refraction } }
-
     fn location(&self) -> Location {
         let (longitude, latitude) = self.place.position.0.x_y();
         Location { latitude, longitude }
@@ -146,5 +144,5 @@ fn finite(values: &[f64]) -> bool { values.iter().all(|value| value.is_finite())
 
 fn refused<I>(inputs: I) -> Result<(), SiteError>
 where I: IntoIterator<Item = Input> {
-    inputs.try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map_or(Ok(()), |inputs| Err(inputs.into()))
+    NEVec::try_from_vec(inputs.into_iter().collect()).map_or(Ok(()), |inputs| Err(inputs.into()))
 }

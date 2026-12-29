@@ -127,15 +127,11 @@ impl Settings<'_> {
             nlopt.set_ftol_rel(optimizer.ftol_rel.map_or_default(f64::from))?;
             nlopt.set_ftol_abs(optimizer.ftol_abs.map_or_default(f64::from))?;
             nlopt.set_xtol_rel(optimizer.xtol_rel.map_or_default(f64::from))?;
-            optimizer
-                .xtol_abs
-                .as_ref()
-                .map(|xtol_abs| {
-                    values.clear();
-                    values.extend(xtol_abs.iter().copied().map(f64::from));
-                    nlopt.set_xtol_abs(values)
-                })
-                .transpose()?;
+            optimizer.xtol_abs.iter().try_for_each(|xtol_abs| {
+                values.clear();
+                values.extend(xtol_abs.iter().copied().map(f64::from));
+                nlopt.set_xtol_abs(values).map(drop)
+            })?;
             optimizer.population.map(|population| nlopt.set_population(NonZero::<usize>::from(population).get())).transpose()?;
             nlopt.set_vector_storage(optimizer.vector_storage.map(|storage| NonZero::<usize>::from(storage).get())).map(drop)
         }
@@ -148,25 +144,26 @@ impl Settings<'_> {
         let iterates = RefCell::new(Iterates { point: Vec::new(), objective: None, feasible: vec![false; self.constraints.len()], best: None });
         let history = &iterates;
         let algorithm = self.optimizer.algorithm;
+        let finite = |entries: &[f64]| entries.iter().copied().all(f64::is_finite);
         let mut nlopt = Nlopt::new(
             algorithm,
             bounds.len(),
             move |candidate: &[f64], mut slot: Option<&mut [f64]>, (objective, failure, observed): &mut (F, Option<E>, bool)| {
                 slot.as_deref_mut().into_iter().for_each(|gradient| gradient.fill(f64::NAN));
-                let result = (failure.is_none() && candidate.iter().all(|value| value.is_finite())).then(|| objective(candidate, slot.as_deref_mut()));
-                match result {
-                    Some(Ok(value)) if value.is_finite() && slot.as_deref().is_none_or(|gradient| gradient.iter().all(|slope| slope.is_finite())) => {
-                        *observed = true;
-                        history.borrow_mut().observe(candidate, improves, |iterate| iterate.objective = Some(value));
-                        value
+                let value = match (failure.is_none() && finite(candidate)).then(|| objective(candidate, slot.as_deref_mut())) {
+                    Some(Ok(value)) => (value.is_finite() && slot.as_deref().is_none_or(finite)).then_some(value),
+                    Some(Err(error)) => {
+                        *failure = Some(error);
+                        None
                     }
-                    invalid => {
-                        *failure = failure.take().or_else(|| invalid.and_then(Result::err));
-                        slot.into_iter().for_each(|gradient| gradient.fill(0.0));
-                        history.borrow_mut().observe(candidate, improves, |iterate| iterate.objective = None);
-                        worst
-                    }
-                }
+                    None => None,
+                };
+                *observed |= value.is_some();
+                history.borrow_mut().observe(candidate, improves, |iterate| iterate.objective = value);
+                value.unwrap_or_else(|| {
+                    slot.into_iter().for_each(|gradient| gradient.fill(0.0));
+                    worst
+                })
             },
             target,
             (evaluate_objective, None, false),
@@ -210,7 +207,7 @@ impl Settings<'_> {
         Nlopt::<fn(&[f64], Option<&mut [f64]>, &mut ()) -> f64, ()>::srand_seed(Some(u64::from(self.seed)));
         let outcome = nlopt.optimize(point.as_mut_slice());
         let (_, failure, observed) = nlopt.recover_user_data();
-        let incumbent = iterates.into_inner().best;
+        let incumbent = iterates.into_inner().best.map(|(best, value)| (DVector::from_vec(best), value));
         match (outcome, failure) {
             (_, Some(failure)) => Err(Either::Left(failure)),
             (Err((state @ (FailState::InvalidArgs | FailState::OutOfMemory), _)), None) => Err(reject(algorithm, state)),
@@ -261,30 +258,25 @@ struct Iterates {
     point: Vec<f64>,
     objective: Option<f64>,
     feasible: Vec<bool>,
-    best: Option<(DVector<f64>, f64)>,
+    best: Option<(Vec<f64>, f64)>,
 }
 
 impl Iterates {
     fn observe(&mut self, point: &[f64], improves: fn(f64, f64) -> bool, update: impl FnOnce(&mut Self)) {
-        let same = self.feasible.is_empty() || self.point.len() == point.len() && iter::zip(&self.point, point).all(|(left, right)| left.to_bits() == right.to_bits());
+        let bits = |value: &f64| value.to_bits();
         self.objective = match self.objective {
-            objective if same => objective,
+            objective if self.feasible.is_empty() || self.point.iter().map(bits).eq(point.iter().map(bits)) => objective,
             _ => {
-                self.point.clear();
-                self.point.extend_from_slice(point);
+                point.clone_into(&mut self.point);
                 self.feasible.fill(false);
                 None
             }
         };
         update(self);
-        self.objective.filter(|&value| self.best.as_ref().is_none_or(|(_, best)| improves(value, *best)) && self.feasible.iter().all(|&feasible| feasible)).into_iter().for_each(
-            |value| match &mut self.best {
-                Some((best, objective)) => {
-                    best.as_mut_slice().copy_from_slice(point);
-                    *objective = value;
-                }
-                None => self.best = Some((DVector::from_column_slice(point), value)),
-            },
-        );
+        self.objective.filter(|&value| self.best.as_ref().is_none_or(|(_, best)| improves(value, *best)) && self.feasible.iter().all(|&feasible| feasible)).into_iter().for_each(|value| {
+            let (best, objective) = self.best.get_or_insert_default();
+            point.clone_into(best);
+            *objective = value;
+        });
     }
 }

@@ -8,7 +8,7 @@ use rasm_pdf::extraction::text::{Matching, Text, pages};
 use rasm_pdf::{Document, PdfError};
 
 use crate::errors::Failure;
-use crate::fixtures::{RAW_SIZE, raw_pages, raw_pdf};
+use crate::fixtures::{RAW_SIZE, configured_pdf, raw_pages, raw_pdf};
 
 #[test]
 fn search_resolves_unicode_and_wraps_in_original_byte_ranges() -> Result<(), Failure> {
@@ -38,15 +38,10 @@ fn search_resolves_unicode_and_wraps_in_original_byte_ranges() -> Result<(), Fai
 
 #[test]
 fn selection_uses_cropped_rotated_page_points_and_the_glyph_advance() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
     let stream = b"BT /F1 12 Tf 20 60 Td (ABCD) Tj ET";
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [stream], |_, page| {
+    let document = configured_pdf(RAW_SIZE, [stream], |_, page| {
         page.crop_box(pdf_writer::Rect::new(10.0, 10.0, 180.0, 85.0)).rotate(90).user_unit(2.0);
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-
-    let document = Document::new(pdf.finish(), None)?;
     let page = positioned(&document, ReadingOrder::TopToBottom)?;
     assert_eq!(page.size, Size::new(150.0, 340.0));
     let located = page.hit(Point::new(110.0, 24.0), 0.0).ok_or(Location::caller())?;
@@ -70,15 +65,10 @@ fn selection_does_not_hit_empty_space_inside_a_rotated_glyph_bounding_box() -> R
 
 #[test]
 fn cropped_text_keeps_visible_glyphs_from_a_partly_hidden_run() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
     let stream = b"BT /F1 12 Tf 20 60 Td (ABCD) Tj 110 0 Td (off crop) Tj ET";
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [stream], |_, page| {
+    let document = configured_pdf(RAW_SIZE, [stream], |_, page| {
         page.crop_box(pdf_writer::Rect::new(29.0, 10.0, 50.0, 85.0)).rotate(90).user_unit(2.0);
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-
-    let document = Document::new(pdf.finish(), None)?;
     let page = positioned(&document, ReadingOrder::ContentStream)?;
     assert_eq!(page.as_ref(), "BCD");
     let search = page.search(Matching::default());

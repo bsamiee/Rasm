@@ -1,12 +1,11 @@
 use core::ops::RangeBounds;
-use std::collections::btree_map::Entry;
 
 use hayro_syntax::object::dict::keys;
 use kurbo::{Affine, Point, Vec2};
 use lopdf::{Dictionary, Object, ObjectId};
 use nalgebra::{Matrix2, MatrixXx2};
 
-use crate::objects::{entry, graph, listed};
+use crate::objects::{append, decoded, graph};
 use crate::{Document, PdfError};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -73,7 +72,7 @@ pub(crate) fn upgrade(source: &lopdf::Document, delta: &mut lopdf::Document) -> 
 
 fn projected<'object>(source: &lopdf::Document, objects: impl Iterator<Item = (&'object ObjectId, &'object Object)>) -> Result<Vec<(ObjectId, Object)>, PdfError> {
     let mut convert = |fields: &Dictionary| match fields {
-        measure if (measure.has(b"GPTS") || measure.has(b"PCSM")) && matches!(entry(source, measure, keys::SUBTYPE)?.map(Object::as_name).transpose()?, Some(b"GEO")) => cfg_select! {
+        measure if (measure.has(b"GPTS") || measure.has(b"PCSM")) && matches!(decoded(source, measure, keys::SUBTYPE, Object::as_name)?, Some(b"GEO")) => cfg_select! {
             feature = "geospatial" => geospatial::promote(measure, source).map_err(|error| PdfError::Projection(Box::new(error))),
             _ => {{
                 let gcs = crate::objects::nested(source, measure, &[b"GCS"])?.ok_or(PdfError::Projection)?;
@@ -91,35 +90,16 @@ fn projected<'object>(source: &lopdf::Document, objects: impl Iterator<Item = (&
 fn append_viewports(document: &Document, additions: Vec<(ObjectId, Dictionary)>, configure: impl FnOnce(&lopdf::Document) -> Result<Option<Dictionary>, PdfError>) -> Result<Document, PdfError> {
     match additions {
         [] => Ok(document.clone()),
-        additions => document
-            .revise(|prior, delta| {
-                additions.into_iter().try_for_each(|(id, viewport)| append(prior, delta, id, viewport))?;
-                configure(prior)?
-                    .map(|catalog| {
-                        let root = prior.trailer.get(keys::ROOT)?.as_reference()?;
-                        delta.set_object(root, catalog);
-                        Ok::<_, lopdf::Error>(())
-                    })
-                    .transpose()?;
-                Ok(())
-            })
-            .map(|(document, ())| document),
+        additions => document.update(|prior, delta| {
+            additions.into_iter().try_for_each(|(id, viewport)| append(prior, delta, id, keys::VP, viewport.into()))?;
+            configure(prior)?
+                .map(|catalog| {
+                    let root = prior.trailer.get(keys::ROOT)?.as_reference()?;
+                    delta.set_object(root, catalog);
+                    Ok::<_, lopdf::Error>(())
+                })
+                .transpose()?;
+            Ok(())
+        }),
     }
-}
-
-fn append(prior: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, viewport: Dictionary) -> Result<(), lopdf::Error> {
-    let page = match delta.objects.entry(id) {
-        Entry::Occupied(page) => page.into_mut(),
-        Entry::Vacant(slot) => slot.insert(Object::Dictionary(prior.get_dictionary(id)?.clone())),
-    }
-    .as_dict_mut()?;
-    match page.as_hashmap_mut().get_mut(keys::VP) {
-        Some(Object::Array(views)) => views.push(viewport.into()),
-        _ => {
-            let mut views = listed(prior, page, keys::VP)?.unwrap_or_default().to_vec();
-            views.push(viewport.into());
-            page.set(keys::VP, views);
-        }
-    }
-    Ok(())
 }

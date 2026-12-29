@@ -140,7 +140,7 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
             let current = &path[1..];
             let placed = match opinion {
                 Some(opinion) => apply(&mut root, heads, current, opinion),
-                None if below.is_some() => Ok(current.iter().try_fold(root.as_ref(), |node, name| node.children.get(name).map(Arc::as_ref))),
+                None if below.is_some() => Ok(descend(&root, current).map(Arc::as_ref)),
                 None => Ok(None),
             };
             match placed {
@@ -153,12 +153,17 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
 
     fn apply<'root>(root: &'root mut Arc<Composed>, heads: &IndexMap<Name, Arc<Composed>>, current: &[Name], opinion: &Node<Arc<Value>>) -> Result<Option<&'root Composed>, NEVec<IfcError>> {
         let Node { path, children: listed, inherits, attributes: written } = opinion;
-        let resolve = |target: &Path| resolved(path.head(), root, heads, target);
+        let local = &*root;
+        let resolve = |target: &Path| {
+            let (owner, names) = target.0.split_first();
+            let source = (owner == path.head()).then_some(local).or_else(|| heads.get(owner));
+            source.and_then(|source| descend(source, names)).cloned().ok_or_else(|| IfcError::Missing { path: target.clone() })
+        };
         let sources = inherits.values().flatten().map(resolve).collect::<Validated<Vec<_>, _>>();
         let children = listed.iter().filter_map(|(name, target)| target.as_ref().map(|target| resolve(target).map(|child| (name.clone(), child)))).collect::<Validated<Vec<_>, _>>();
         let (origins, links) = sources.map2(children, |origins, links| (origins, links)).ok()?;
         match &origins {
-            deref!([]) if listed.is_empty() && written.is_empty() => Ok(current.iter().try_fold(&**root, |node, name| node.children.get(name).map(Arc::as_ref))),
+            deref!([]) if listed.is_empty() && written.is_empty() => Ok(descend(root, current).map(Arc::as_ref)),
             _ => Ok(current.iter().try_fold(root, |node, name| Arc::make_mut(node).children.get_mut(name)).map(Arc::make_mut).map(|node| {
                 let kept_child = |name: &Name| listed.get(name).is_none_or(Option::is_some);
                 let kept_attribute = |id: &str| written.get(id).is_none_or(Option::is_some);
@@ -178,15 +183,6 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
         }
     }
 
-    fn resolved(head: &Name, root: &Arc<Composed>, heads: &IndexMap<Name, Arc<Composed>>, target: &Path) -> Result<Arc<Composed>, IfcError> {
-        let (_, names) = target.0.split_first();
-        let found = match target.head() {
-            owner if owner == head => names.iter().try_fold(root, |node, name| node.children.get(name)),
-            _ => descend(heads, target),
-        };
-        found.cloned().ok_or_else(|| IfcError::Missing { path: target.clone() })
-    }
-
     fn unplaced<'path>(
         head: &'path Name,
         current: &'path [Name],
@@ -201,8 +197,11 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
     }
 
     let (_, schemas, data) = folded(layers);
-    let decode = Decoder::new(schemas.iter().map(|(id, schema)| (&**id, schema)));
-    let (opinions, refused) = transcoded(data, move |path, id, value| decode.decode(path, id, value).map(Arc::new));
+    let (opinions, refused) = {
+        let scope = schemas.iter().map(|(id, schema)| (&**id, schema)).collect();
+        let decode = Decoder::new(&scope);
+        transcoded(data, |path, id, value| decode.decode(path, id, value).map(Arc::new))
+    };
 
     let mut stated = HashMap::<_, IndexSet<_>>::new();
     opinions.keys().for_each(|path| {
@@ -257,18 +256,11 @@ pub(crate) fn transcoded<V, U>(nodes: impl IntoIterator<Item = (Path, Node<V>)>,
     let mut refused = Vec::new();
     let held = nodes
         .into_iter()
-        .map(|(key, Node { path, children, inherits, attributes })| {
-            let attributes = attributes
-                .into_iter()
-                .filter_map(|(id, opinion)| match opinion.map(|stated| value(&path, &id, stated)).transpose() {
-                    Ok(opinion) => Some((id, opinion)),
-                    Err(failure) => {
-                        refused.push(failure);
-                        None
-                    }
-                })
-                .collect();
-            (key, Node { path, children, inherits, attributes })
+        .map(|(key, node)| {
+            let (attributes, failures): (IndexMap<_, _>, Vec<_>) =
+                node.attributes.into_iter().map(|(id, opinion)| opinion.map(|stated| value(&node.path, &id, stated)).transpose().map(|opinion| (id, opinion))).partition_result();
+            refused.extend(failures);
+            (key, Node { attributes, ..node })
         })
         .collect();
     (held, refused)

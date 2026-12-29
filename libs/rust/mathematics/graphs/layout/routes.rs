@@ -1,6 +1,5 @@
 use core::cmp::{self, Ordering};
 use core::iter;
-use std::collections::HashMap;
 
 use itertools::Itertools as _;
 use kurbo::{BezPath, DEFAULT_ACCURACY, Ellipse, Line, ParamCurve as _, PathEl, Point, QuadBez, Rect, Shape as _, Size, Vec2};
@@ -78,25 +77,23 @@ impl Interpolation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn offsets<S>(step: f64, edges: &[(EdgeIndex, NodeIndex, NodeIndex, S)]) -> HashMap<EdgeIndex, f64> {
+pub(super) fn offsets<S>(step: f64, edges: Vec<(EdgeIndex, NodeIndex, NodeIndex, S)>) -> impl Iterator<Item = (EdgeIndex, NodeIndex, NodeIndex, S, f64)> {
     let series = move |base: f64| iter::successors(Some(base), move |offset| Some(offset + step));
-    edges
-        .iter()
-        .into_group_map_by(|&&(_, source, target, _)| cmp::minmax(source, target))
-        .into_iter()
-        .flat_map(|([low, high], group)| {
-            let (base, skipped) = match group.len() % 2 {
-                0 => (step / 2.0, 0),
-                _ => (0.0, 1),
+    edges.into_iter().into_group_map_by(|&(_, source, target, _)| cmp::minmax(source, target)).into_iter().flat_map(move |([low, high], group)| {
+        let (base, skipped) = match group.len() % 2 {
+            0 => (step / 2.0, 0),
+            _ => (0.0, 1),
+        };
+        let fanned = series(base).flat_map(|offset| [offset, -offset]).skip(skipped);
+        iter::zip(group, iter::zip(fanned, series(step))).map(move |((index, source, target, style), (offset, extra))| {
+            let shift = match (low == high, source == low) {
+                (true, _) => extra,
+                (false, true) => offset,
+                (false, false) => -offset,
             };
-            let fanned = series(base).flat_map(|offset| [offset, -offset]).skip(skipped);
-            iter::zip(group, iter::zip(fanned, series(step))).map(move |(&(index, source, ..), (offset, extra))| match (low == high, source == low) {
-                (true, _) => (index, extra),
-                (false, true) => (index, offset),
-                (false, false) => (index, -offset),
-            })
+            (index, source, target, style, shift)
         })
-        .collect()
+    })
 }
 
 pub(super) fn route(

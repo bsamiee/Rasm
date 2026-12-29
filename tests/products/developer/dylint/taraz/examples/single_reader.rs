@@ -350,7 +350,7 @@ fn ranked(score: usize) -> usize {
 
 fn started(steps: usize) -> usize { countdown(steps).strict_add(1) }
 
-fn countdown(steps: usize) -> usize { if steps == 0 { 0 } else { countdown(steps.strict_sub(1)) } } //~ single_reader
+fn countdown(steps: usize) -> usize { if steps == 0 { 0 } else { countdown(steps.strict_sub(1)) } }
 
 fn stepped(cursor: &Cursor) -> [usize; 2] { [advanced(cursor), rewound(cursor)] }
 
@@ -381,7 +381,7 @@ fn listed<T>(item: T) -> Vec<T> { vec![item] } //~ single_reader
 fn tripled<T: Copy>(item: T) -> Vec<T> { repeated(item, 3) }
 
 //~v manual_map_or_default
-fn repeated<T: Copy>(item: T, levels: usize) -> Vec<T> { levels.checked_sub(1).map_or_else(Vec::new, |rest| [vec![item], repeated(item, rest)].concat()) } //~ single_reader
+fn repeated<T: Copy>(item: T, levels: usize) -> Vec<T> { levels.checked_sub(1).map_or_else(Vec::new, |rest| [vec![item], repeated(item, rest)].concat()) }
 
 fn composite(value: &Tree<'_>) -> bool { leaves(value) > 1 }
 

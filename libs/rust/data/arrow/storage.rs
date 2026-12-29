@@ -3,7 +3,7 @@ use core::iter;
 use core::num::TryFromIntError;
 
 use arrow::array::{AsArray as _, BooleanArray};
-use arrow::datatypes::{DataType, Fields, Schema};
+use arrow::datatypes::{DataType, Schema, SchemaRef};
 use arrow_array::{RecordBatch, RecordBatchOptions};
 use arrow_schema::extension::Uuid;
 use futures::future::OptionFuture;
@@ -25,7 +25,7 @@ use parquet::file::page_index::offset_index::OffsetIndexMetaData;
 use parquet::file::properties::WriterProperties;
 use parquet::file::statistics::Statistics;
 use parquet::schema::types::SchemaDescriptor;
-use serde_arrow::{ArrayBuilder, Deserializer};
+use serde_arrow::ArrayBuilder;
 use serde_core::Serialize;
 use serde_core::de::DeserializeOwned;
 
@@ -52,11 +52,9 @@ pub fn properties(schema: &Schema, settings: Option<&WriterProperties>) -> Resul
     }
 }
 
-pub async fn write<T, W, S, E>(async_writer: W, rows: S, settings: Option<&WriterProperties>) -> Result<ParquetMetaData, E>
+pub async fn write<T, E>(async_writer: impl AsyncFileWriter, rows: impl TryStream<Ok: Borrow<[T]>, Error = E>, settings: Option<&WriterProperties>) -> Result<ParquetMetaData, E>
 where
     T: Record + Serialize,
-    W: AsyncFileWriter,
-    S: TryStream<Ok: Borrow<[T]>, Error = E>,
     E: From<RecordError>,
 {
     let schema = T::schema();
@@ -71,6 +69,7 @@ where
     let mut builder = ArrayBuilder::from_arrow(schema.fields()).map_err(RecordError::from)?;
     rows.try_fold((&mut output, &mut builder), async |(writer, arrays), chunk| {
         let chunk: &[T] = chunk.borrow();
+        (chunk.is_empty() || !schema.fields().is_empty()).ok_or_else(|| RecordError::Parquet(ParquetError::ArrowError("Parquet needs at least one column to store rows".into())))?;
         arrays.reserve(chunk.len());
         arrays.extend(chunk).map_err(RecordError::from)?;
         let options = RecordBatchOptions::new().with_row_count(Some(chunk.len()));
@@ -95,42 +94,36 @@ fn defaults(schema: &Schema) -> Result<(SchemaDescriptor, WriterProperties), Par
 
 // --- [READING]
 
-pub fn read<T, R>(builder: ParquetRecordBatchStreamBuilder<R>) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>>, RecordError>
-where
-    T: Record + DeserializeOwned,
-    R: AsyncFileReader + Unpin + 'static,
-{
-    read_schema(builder, T::schema().fields())
+pub fn read<T>(builder: ParquetRecordBatchStreamBuilder<impl AsyncFileReader + Unpin + 'static>) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>>, RecordError>
+where T: Record + DeserializeOwned {
+    read_schema(builder, T::schema())
 }
 
-fn read_schema<T, R>(builder: ParquetRecordBatchStreamBuilder<R>, fields: &Fields) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>> + use<T, R>, RecordError>
-where
-    T: DeserializeOwned,
-    R: AsyncFileReader + Unpin + 'static,
-{
+fn read_schema<T>(builder: ParquetRecordBatchStreamBuilder<impl AsyncFileReader + Unpin + 'static>, schema: SchemaRef) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>>, RecordError>
+where T: DeserializeOwned {
     let source = builder.schema();
-    let projection = Projection::new(fields, source);
-    let empty = projection.columns(None)?;
-    Deserializer::from_arrow(fields, &empty)?;
-    let descriptor = builder.parquet_schema();
+    let projection = Projection::for_reading(schema, source)?;
     let roots = projection.positions.iter().copied().flatten();
     let mask = match roots.clone().find(|&index| is_virtual_column(source.field(index))) {
         Some(_) => ProjectionMask::all(),
-        None => ProjectionMask::roots(descriptor, roots),
+        None => ProjectionMask::roots(builder.parquet_schema(), roots),
     };
     let stream = builder.with_projection(mask).build()?;
-    let projected = Projection::new(fields, stream.schema());
+    let projected = projection.projected(stream.schema());
     Ok(stream.map(move |batch| projected.decode(&batch?)))
 }
 
 // --- [KEY_LOOKUP]
 
-pub async fn lookup<T, R, K, I>(builder: ParquetRecordBatchStreamBuilder<R>, scan: Scan, name: &str, keys: I) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>>, RecordError>
+pub async fn lookup<T, K>(
+    builder: ParquetRecordBatchStreamBuilder<impl AsyncFileReader + Unpin + 'static>,
+    scan: Scan,
+    name: &str,
+    keys: impl IntoIterator<Item: Borrow<TypedUuid<K>>>,
+) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>>, RecordError>
 where
     T: Record + DeserializeOwned,
-    R: AsyncFileReader + Unpin + 'static,
     K: TypedUuidKind,
-    I: IntoIterator<Item: Borrow<TypedUuid<K>>>,
 {
     let schema = T::schema();
     let field = schema.fields().find(name).map(|(_, field)| field).filter(|field| field.try_extension_type::<Uuid>().is_ok()).ok_or_else(|| RecordError::KeyColumn { column: name.to_owned() })?;
@@ -158,7 +151,7 @@ where
         }
         None => builder.with_row_groups(Vec::new()).with_row_selection(RowSelection::default()),
     };
-    read_schema(configured, schema.fields())
+    read_schema(configured, schema)
 }
 
 async fn prune<R>(
@@ -213,7 +206,7 @@ fn page_selectors<'scan>(
                 && page_rows.clone().next() == Some(0)
                 && page_rows.clone().next_back().is_some_and(|end| end < rows)
                 && page_rows.clone().is_sorted() =>
-            Some(page_rows.chain(iter::once(rows)).tuple_windows().enumerate().map(move |(page, (start, end))| {
+            Some(page_rows.chain(iter::once(rows)).array_windows().enumerate().map(move |(page, [start, end])| {
                 let matches = bounded(keys, [stats.min_value(page), stats.max_value(page)]);
                 let skip = stats.is_null_page(page) || !may_contain(matches, bloom);
                 Ok(RowSelector { row_count: usize::try_from(end - start)?, skip })

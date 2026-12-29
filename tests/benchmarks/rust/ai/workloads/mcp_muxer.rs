@@ -17,7 +17,7 @@ use nix::sys::signal::{Signal, kill};
 #[cfg(unix)]
 use nix::unistd::Pid;
 use opentelemetry_semantic_conventions::attribute::SERVER_PORT;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, decoded, digest};
+use rasm_bench::{Case, Id, Refuse as _, Refused, decoded, digest};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::Value;
@@ -191,7 +191,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::awaited(
         runtime,
         iproduct!(Routing::VARIANTS, [10_usize, 1_000]),
-        |(&routing, count)| Id::new("muxer-relay", routing.into(), Size::new(count.strict_cast(), "calls")),
+        |(&routing, count)| Id::count("muxer-relay", routing.into(), count, "calls"),
         async |(&routing, count)| Relay::new(routing, count).await,
         async |relay: &Relay| stream::iter(&relay.calls).map(|(endpoint, call)| call.send(&relay.http, &relay.endpoints[*endpoint])).buffered(64).try_collect::<Vec<_>>().await,
         |relay, relayed| {

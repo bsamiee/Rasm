@@ -6,7 +6,7 @@ use imbl::{HashMap, Vector};
 use indexmap::IndexSet;
 use serde::Serialize;
 
-use super::{GroupBy, Selection, SortColumn, View, grouped};
+use super::{GroupBy, Input, Selection, SortColumn, View};
 use crate::{Changes, FieldId, ModelError, RecordId, SheetId, Workspace};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -40,17 +40,11 @@ pub struct SelectionIndex {
 }
 
 impl SelectionIndex {
-    pub(super) fn new(view: &View, workspace: &Workspace, sheet: SheetId) -> Result<Self, ModelError> {
-        let mut ranks = HashMap::new();
-        let candidates = workspace.rows(sheet)?.enumerate().map(|(position, id)| {
-            ranks.insert(id, position);
-            id
-        });
-        let Selection { fields, rows, .. } = view.project(workspace, sheet, candidates, None)?;
+    pub(super) fn new(view: &View, workspace: &Workspace, sheet: SheetId, fields: Vec<FieldId>, rows: Vector<RecordId>, ranks: HashMap<RecordId, usize>) -> Self {
         let criteria = view.filter.fields().chain(view.sort.iter().map(|sort| sort.field)).collect();
         let visible = fields.iter().copied().chain(view.group.iter().copied().map(GroupBy::field)).collect();
         let next_rank = ranks.len();
-        Ok(Self { view: view.clone(), workspace: workspace.clone(), sheet, fields, criteria, visible, ranks, next_rank, rows: rows.into() })
+        Self { view: view.clone(), workspace: workspace.clone(), sheet, fields, criteria, visible, ranks, next_rank, rows }
     }
 
     // --- [SELECTION]
@@ -60,18 +54,13 @@ impl SelectionIndex {
     #[must_use]
     pub fn fields(&self) -> &[FieldId] { &self.fields }
 
-    pub fn selection(&self) -> Result<Selection<'_>, ModelError> {
-        let data = &self.workspace;
-        let dimensions = self.view.group.iter().copied().map(|group| data.field(self.sheet, group.field()).map(|definition| (group, definition))).collect::<Result<Vec<_>, _>>()?;
-        let (rows, groups) = grouped(data, self.rows().map(|id| data.record(id).map(|row| (id, row))), &dimensions)?;
-        Ok(Selection { workspace: data, sheet: self.sheet, fields: self.fields.clone(), rows, dimensions: self.view.group.clone(), groups })
-    }
+    pub fn selection(&self) -> Result<Selection<'_>, ModelError> { self.view.selection(&self.workspace, self.sheet, self.fields.clone(), self.rows().collect()) }
 
     // --- [UPDATES]
 
     pub fn update(&mut self, workspace: &Workspace, changes: &Changes) -> Result<Delta, ModelError> {
-        let previous = self.workspace.revision();
-        let current = workspace.revision();
+        let previous = self.workspace.revision;
+        let current = workspace.revision;
         match (changes.before, changes.after, self.next_rank.checked_add(changes.inserted.len())) {
             _ if previous == current => Ok(Delta::default()),
             (before, after, Some(_)) if (before, after) == (previous, current) && !changes.reordered.contains(&self.sheet) => self.apply(workspace, changes),
@@ -81,22 +70,12 @@ impl SelectionIndex {
 
     pub fn rebind(&mut self, workspace: &Workspace) -> Result<Delta, ModelError> {
         let next = self.view.live(workspace, self.sheet)?;
-        let positions = self.rows().enumerate().map(|(index, id)| (id, index)).collect::<std::collections::HashMap<_, _>>();
-        let retained = next.rows().filter_map(|record| positions.get(&record).map(|&former| (record, former)));
-        let stable = increasing(retained);
-        let selected = next.rows().collect::<HashSet<_>>();
-        let removed = self.rows().filter(|id| !selected.contains(id)).collect();
-        let placements = next
-            .rows()
-            .enumerate()
-            .rev()
-            .filter(|(_, record)| !stable.contains(record))
-            .map(|(index, record)| Placement { record, before: next.rows.get(index + 1).copied(), inserted: !positions.contains_key(&record) })
-            .collect();
-        let edited = next
-            .rows()
-            .filter(|&record| positions.contains_key(&record) && next.visible.iter().any(|&field| self.workspace.content(record, field).ok() != workspace.content(record, field).ok()))
-            .collect();
+        let previous = self.rows().collect::<IndexSet<_>>();
+        let selected = next.rows().collect::<IndexSet<_>>();
+        let removed = previous.difference(&selected).copied().collect();
+        let placements = placements(&next.rows, selected.iter().enumerate().map(|(index, &record)| (index, record, previous.get_index_of(&record))), None);
+        let edited =
+            selected.intersection(&previous).copied().filter(|&record| next.visible.iter().any(|&field| self.workspace.content(record, field).ok() != workspace.content(record, field).ok())).collect();
         let fields_changed = self.fields != next.fields || next.visible.iter().copied().any(|field| self.workspace.output(self.sheet, field).ok() != workspace.output(self.sheet, field).ok());
         *self = next;
         Ok(Delta { fields_changed, removed, edited, placements })
@@ -106,10 +85,7 @@ impl SelectionIndex {
         let binding = self.view.bind_sort(workspace, self.sheet)?;
         let columns = &workspace.sheet(self.sheet)?.fields;
         let mut ranks = self.ranks.clone();
-        let mut affected = changes.removed.iter().copied().filter(|id| self.ranks.contains_key(id)).collect::<IndexSet<_>>();
-        affected.iter().for_each(|id| {
-            ranks.remove(id);
-        });
+        let mut affected = changes.removed.iter().copied().filter(|id| ranks.remove(id).is_some()).collect::<IndexSet<_>>();
         let inserted = changes.inserted.iter().copied().filter(|&id| workspace.state.record(id).is_some_and(|record| record.sheet == self.sheet));
         let mut available = self.next_rank..;
         inserted.zip(&mut available).for_each(|(id, rank)| {
@@ -130,10 +106,13 @@ impl SelectionIndex {
         let mut additions = Vec::new();
         let mut delta = Delta::default();
         affected.into_iter().try_for_each(|id| {
-            let old = self.ranks.contains_key(&id).then(|| position(&self.rows, &self.workspace, &self.ranks, id)).flatten();
+            let old = self.ranks.get(&id).and_then(|_| position(&self.rows, &self.workspace, &self.ranks, id));
             let qualifies = ranks.contains_key(&id) && self.view.in_scope(workspace, id) && {
                 let row = workspace.record(id)?;
-                self.view.filter.candidate_matches(|field| workspace.state.content_from((id, row), (field, &columns[&field])))?
+                self.view.filter.try_matches(|input| match input {
+                    Input::Candidate(field) => Ok(workspace.state.content_from((id, row), (field, &columns[&field]))),
+                    Input::Origin(field) => Err(ModelError::Field { field, reason: crate::FieldViolation::OriginRequired }),
+                })?
             };
             match (old, qualifies) {
                 (Some(index), true) if compare(&binding, (&self.workspace, id), (workspace, id)).is_ne() => {
@@ -157,20 +136,16 @@ impl SelectionIndex {
         removals.iter().rev().for_each(|&index| {
             rows.remove(index);
         });
-        additions.iter().for_each(|&(id, _)| rows.insert_ord_by(id, |&left, &right| order(workspace, &ranks, left, right)));
-        let mut placed = additions.into_iter().filter_map(|(record, previous)| position(&rows, workspace, &ranks, record).map(|index| (index, record, previous))).collect::<Vec<_>>();
-        placed.sort_unstable_by_key(|&(index, ..)| index);
-        let stable = increasing(placed.iter().enumerate().filter_map(|(offset, &(index, record, previous))| {
-            let previous = previous?;
-            let unchanged_before = previous - removals.partition_point(|&removed| removed < previous);
-            (unchanged_before == index - offset).then_some((record, previous))
-        }));
-        delta.placements = placed
+        additions.sort_unstable_by(|&(left, _), &(right, _)| order(workspace, &ranks, left, right));
+        let placed = additions
             .into_iter()
-            .rev()
-            .filter(|(_, record, _)| !stable.contains(record))
-            .map(|(index, record, previous)| Placement { record, before: rows.get(index + 1).copied(), inserted: previous.is_none() })
-            .collect();
+            .map(|(record, previous)| {
+                let index = rows.binary_search_by(|&row| order(workspace, &ranks, row, record)).unwrap_or_else(core::convert::identity);
+                rows.insert(index, record);
+                (index, record, previous)
+            })
+            .collect::<Vec<_>>();
+        delta.placements = placements(&rows, placed.iter().copied(), Some(&removals));
         edited.retain(|&id| position(&rows, workspace, &ranks, id).is_some());
         delta.edited = edited;
         self.rows = rows;
@@ -196,7 +171,12 @@ fn compare(sort: &[SortColumn<'_>], (left, left_id): (&Workspace, RecordId), (ri
     .unwrap_or(Ordering::Equal)
 }
 
-fn increasing(positions: impl Iterator<Item = (RecordId, usize)>) -> HashSet<RecordId> {
+fn placements(rows: &Vector<RecordId>, candidates: impl DoubleEndedIterator<Item = (usize, RecordId, Option<usize>)> + Clone, removals: Option<&[usize]>) -> Vec<Placement> {
+    let positions = candidates.clone().enumerate().filter_map(|(offset, (index, record, previous))| {
+        let previous = previous?;
+        let eligible = removals.is_none_or(|removed| previous - removed.partition_point(|&old| old < previous) == index - offset);
+        eligible.then_some((record, previous))
+    });
     let mut tails = Vec::<(usize, usize)>::new();
     let mut entries = Vec::<(RecordId, Option<usize>)>::new();
     positions.for_each(|(new, old)| {
@@ -209,5 +189,10 @@ fn increasing(positions: impl Iterator<Item = (RecordId, usize)>) -> HashSet<Rec
             None => tails.push(current),
         }
     });
-    iter::successors(tails.last().map(|&(_, last)| last), |&index| entries[index].1).map(|index| entries[index].0).collect()
+    let stable = iter::successors(tails.last().map(|&(_, last)| last), |&index| entries[index].1).map(|index| entries[index].0).collect::<HashSet<_>>();
+    candidates
+        .rev()
+        .filter(|(_, record, _)| !stable.contains(record))
+        .map(|(index, record, previous)| Placement { record, before: rows.get(index + 1).copied(), inserted: previous.is_none() })
+        .collect()
 }

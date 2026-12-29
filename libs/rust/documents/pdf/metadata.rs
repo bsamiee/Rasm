@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use hayro_syntax::object::dict::keys::{DISPLAY_DOC_TITLE, INFO, LANG, VIEWER_PREFERENCES};
 use lopdf::{Dictionary, Object, decode_text_string, text_string};
 
-use crate::objects::{entry, nested, place};
+use crate::objects::{decoded, nested, place};
 use crate::{Document, PdfError, Scope};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -31,8 +31,8 @@ pub fn read(document: &Document) -> Result<Metadata, PdfError> {
     Ok(Metadata {
         information: nested(structure, &structure.trailer, &[INFO])?.cloned(),
         xmp: packet(structure)?,
-        language: entry(structure, catalog, LANG)?.map(decode_text_string).transpose()?,
-        display_title: nested(structure, catalog, &[VIEWER_PREFERENCES])?.map(|preferences| entry(structure, preferences, DISPLAY_DOC_TITLE)?.map(Object::as_bool).transpose()).transpose()?.flatten(),
+        language: decoded(structure, catalog, LANG, decode_text_string)?,
+        display_title: nested(structure, catalog, &[VIEWER_PREFERENCES])?.map(|preferences| decoded(structure, preferences, DISPLAY_DOC_TITLE, Object::as_bool)).transpose()?.flatten(),
     })
 }
 

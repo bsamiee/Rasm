@@ -11,7 +11,7 @@ use typst_syntax::package::{PackageManifest, PackageSpec};
 use typst_syntax::{FileId, PathError, VirtualPath, VirtualRoot};
 
 use super::directory::Root;
-use super::{Files, project_id};
+use super::{Files, missing, project_id};
 use crate::TypstError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -81,23 +81,17 @@ impl Template {
                     Err(error) => Some(Err(other(error))),
                 })
                 .collect::<FileResult<HashMap<_, _>>>()?;
-            self.root
-                .as_ref()
-                .map(|root| -> FileResult<()> {
-                    root.paths()?.try_for_each(|path| {
-                        let path = path?;
-                        match files.entry(project_id(path)) {
-                            Entry::Occupied(_) => Ok(()),
-                            Entry::Vacant(slot) => {
-                                let bytes = root.read(slot.key().vpath())?;
-                                slot.insert(bytes);
-                                Ok(())
-                            }
-                        }
-                    })
+            self.root.iter().try_for_each(|root| {
+                root.paths()?.try_for_each(|path| match files.entry(project_id(path?)) {
+                    Entry::Occupied(_) => Ok(()),
+                    Entry::Vacant(slot) => {
+                        let bytes = root.read(slot.key().vpath())?;
+                        slot.insert(bytes);
+                        Ok::<_, FileError>(())
+                    }
                 })
-                .transpose()?;
-            files.contains_key(&self.main).ok_or_else(|| FileError::NotFound(self.main.vpath().get_without_slash().into()))?;
+            })?;
+            files.contains_key(&self.main).ok_or_else(|| missing(self.main))?;
             files
         })
         .map_err(|source| TypstError::Template { spec: self.spec.clone(), source })

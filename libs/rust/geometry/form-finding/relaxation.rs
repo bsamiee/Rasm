@@ -63,17 +63,13 @@ pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPos
 
     let mut form = Form::new(network.positions(), members.len());
     let mut motion = vec![(Vector3::zeros(), 0.0); network.free.len()];
-    let outcome = (0..steps.get()).try_fold(0.0, |previous, step| match observe(network, members, &mut form, &mut motion, step) {
+    let outcome = (0..=steps.get()).try_fold(0.0, |previous, step| match observe(network, members, &mut form, &mut motion, step) {
         Err(error) => ControlFlow::Break(Err(error)),
         Ok(peak) if peak <= tolerance.get() => ControlFlow::Break(Ok(())),
+        Ok(residual) if step == steps.get() => ControlFlow::Break(Err(FormError::Unconverged { steps, residual })),
         Ok(_) => advance(&network.free, &mut form, &mut motion, previous, step),
     });
-
-    match outcome {
-        ControlFlow::Break(result) => result,
-        ControlFlow::Continue(_) => observe(network, members, &mut form, &mut motion, steps.get()).and_then(|residual| (residual <= tolerance.get()).ok_or(FormError::Unconverged { steps, residual })),
-    }?;
-    Ok(form)
+    outcome.break_value().transpose().map(|_| form).map_err(Into::into)
 }
 
 fn observe(network: &Network, members: &[Member], form: &mut Form, motion: &mut [(Vector3<f64>, f64)], step: u32) -> Result<f64, FormError> {

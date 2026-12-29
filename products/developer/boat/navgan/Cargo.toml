@@ -31,7 +31,7 @@ camino.workspace                             = true
 clap.workspace                               = true
 clap_lex.workspace                           = true
 data-encoding.workspace                      = true
-derive_more.workspace                        = true
+derive_more                                  = { workspace = true, features = ["is_variant"] }
 enum-map.workspace                           = true
 etcetera.workspace                           = true
 fs-err.workspace                             = true
@@ -55,7 +55,7 @@ rasm-ssh.workspace                           = true
 rasm-telemetry                               = { workspace = true, features = ["export", "rotation"] }
 rasm-worktrees.workspace                     = true
 reqwest                                      = { workspace = true, features = ["blocking"] }
-rustix                                       = { workspace = true, features = ["system"] }
+rustix                                       = { workspace = true, features = ["process", "system"] }
 serde.workspace                              = true
 serde_json.workspace                         = true
 serde_path_to_error.workspace                = true
@@ -69,7 +69,7 @@ tokio-stream                                 = { workspace = true, features = ["
 tokio-util                                   = { workspace = true, features = ["codec", "io", "rt"] }
 tracing.workspace                            = true
 typed_floats.workspace                       = true
-uuid.workspace                               = true
+uuid                                         = { workspace = true, features = ["v4"] }
 walkdir.workspace                            = true
 which.workspace                              = true
 xxhash-rust.workspace                        = true

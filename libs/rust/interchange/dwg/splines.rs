@@ -8,11 +8,11 @@ use crate::curves::NOISE;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn nurbs(degree: usize, control: &(impl ExactSizeIterator<Item = (Point, f64)> + Clone), knots: &[f64], tolerance: f64) -> Option<BezPath> {
-    fn polynomial<T>(piece: &[T], point: impl Fn(&T) -> Point) -> Option<PathEl> {
-        match piece {
-            [_, end] => Some(PathEl::LineTo(point(end))),
-            [_, handle, end] => Some(PathEl::QuadTo(point(handle), point(end))),
-            [_, leading, trailing, end] => Some(PathEl::CurveTo(point(leading), point(trailing), point(end))),
+    fn polynomial(mut poles: impl ExactSizeIterator<Item = Point>) -> Option<PathEl> {
+        match poles.len() {
+            1 => Some(PathEl::LineTo(poles.next()?)),
+            2 => Some(PathEl::QuadTo(poles.next()?, poles.next()?)),
+            3 => Some(PathEl::CurveTo(poles.next()?, poles.next()?, poles.next()?)),
             _ => None,
         }
     }
@@ -28,23 +28,20 @@ pub(crate) fn nurbs(degree: usize, control: &(impl ExactSizeIterator<Item = (Poi
             let reach = (tolerance / scale).max(NOISE);
             controls.all(|point| chord.nearest(normalized(point), 0.0).distance_sq <= reach * reach).then_some(PathEl::LineTo(end))
         };
-        match (!rational).then(|| polynomial(piece, cartesian)).flatten().or_else(approximated) {
+        let midpoint = |low: [f128; 3], high: [f128; 3]| array::from_fn(|axis| low[axis].midpoint(high[axis]));
+        match (!rational).then(|| polynomial(piece[1..].iter().map(cartesian))).flatten().or_else(approximated) {
             Some(element) => path.push(element),
             None => {
-                let mut work = piece.to_vec();
-                let (left, mut right): (Vec<_>, Vec<_>) = iter::once((piece[0], piece[piece.len() - 1]))
-                    .chain((1..piece.len()).rev().map(|remaining| {
-                        (0..remaining).for_each(|index| {
-                            let (low, high) = (work[index], work[index + 1]);
-                            work[index] = array::from_fn(|axis| low[axis].midpoint(high[axis]));
-                        });
-                        (work[0], work[remaining - 1])
-                    }))
-                    .unzip();
-                right.reverse();
+                let mut halves = Vec::with_capacity(2 * piece.len());
+                halves.extend_from_slice(piece);
+                (0..piece.len()).rev().for_each(|remaining| {
+                    halves.push(halves[0]);
+                    (0..remaining).for_each(|index| halves[index] = midpoint(halves[index], halves[index + 1]));
+                });
+                let (right, left) = halves.split_at(piece.len());
                 (left != piece && right != piece).then_some(())?;
-                subdivided(path, &left, rational, tolerance)?;
-                subdivided(path, &right, rational, tolerance)?;
+                subdivided(path, left, rational, tolerance)?;
+                subdivided(path, right, rational, tolerance)?;
             }
         }
         Some(())
@@ -92,8 +89,8 @@ pub(crate) fn nurbs(degree: usize, control: &(impl ExactSizeIterator<Item = (Poi
             })
             .collect::<Vec<_>>();
         let mut path = BezPath::with_capacity(domain.len());
-        let mut piece = Vec::with_capacity(width);
-        let mut work = Vec::with_capacity(width);
+        let mut piece = Vec::new();
+        let mut work = Vec::new();
         domain.array_windows().zip(points.windows(width).zip(knots[1..].windows(2 * degree))).filter(|(span, _)| span[0] < span[1]).try_for_each(|(&[low, high], (local_points, local_knots))| {
             let poles = match local_knots {
                 interval if clamped(interval, low, high) => local_points,
@@ -110,10 +107,10 @@ pub(crate) fn nurbs(degree: usize, control: &(impl ExactSizeIterator<Item = (Poi
     };
 
     match *domain {
-        [low, high] if low < high && !rational && width <= 4 && clamped(knots, low, high) => {
+        [low, high] if low < high && !rational && clamped(knots, low, high) => {
             let mut points = control.clone().map(|(point, _)| point);
-            let controls: [Point; 4] = array::from_fn(|_| points.next().unwrap_or_default());
-            polynomial(&controls[..width], |&point| point).map(|element| [PathEl::MoveTo(controls[0]), element].into_iter().collect())
+            let first = points.next()?;
+            polynomial(points).map(|element| [PathEl::MoveTo(first), element].into_iter().collect())
         }
         _ => None,
     }

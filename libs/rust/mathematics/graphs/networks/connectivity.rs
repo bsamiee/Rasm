@@ -1,15 +1,14 @@
 use core::cmp;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use itertools::Itertools as _;
 use ordered_float::OrderedFloat;
 use petgraph::algo::kosaraju_scc;
-use petgraph::graphmap::UnGraphMap;
 use petgraph::visit::{EdgeRef as _, IntoNeighborsDirected, Visitable};
 use rustworkx_core::connectivity::{articulation_points, connected_components, stoer_wagner_min_cut};
 use typed_floats::tf64::PositiveFinite;
 
-use super::Network;
+use super::{Network, undirected};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,18 +46,13 @@ where G: Network + IntoNeighborsDirected + Visitable {
 #[must_use]
 pub fn biconnected<G>(graph: G) -> Biconnected<G::NodeId, G::EdgeId>
 where G: Network {
-    let parallels = graph
-        .edge_references()
-        .filter(|edge| edge.source() != edge.target())
-        .map(|edge| (cmp::minmax(edge.source(), edge.target()), edge.id()))
-        .into_group_map()
-        .into_iter()
-        .collect::<BTreeMap<_, _>>();
+    let links = graph.edge_references().filter(|edge| edge.source() != edge.target()).map(|edge| (cmp::minmax(edge.source(), edge.target()), edge.id())).into_group_map();
+    let network = undirected([], links);
     let mut labels = <_>::default();
-    let points = articulation_points(&UnGraphMap::<_, ()>::from_edges(parallels.keys().copied().map(<(G::NodeId, G::NodeId)>::from)), Some(&mut labels));
+    let points = articulation_points(&network, Some(&mut labels));
     let blocks = labels
         .into_iter()
-        .flat_map(|((source, target), label)| parallels.get(&cmp::minmax(source, target)).into_iter().flatten().map(move |&edge| (label, edge)))
+        .flat_map(|(ends, label)| network[ends].iter().map(move |&edge| (label, edge)))
         .into_grouping_map()
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -71,19 +65,9 @@ where G: Network {
 #[must_use]
 pub fn min_cut<G>(graph: G, weight: impl Fn(G::EdgeRef) -> PositiveFinite) -> Option<Cut<G::NodeId, G::EdgeId>>
 where G: Network {
-    let mut network = UnGraphMap::<_, _>::new();
-    graph.node_identifiers().sorted_unstable().for_each(|node| {
-        network.add_node(node);
-    });
-    let links = graph
-        .edge_references()
-        .map(|edge| (cmp::minmax(edge.source(), edge.target()), OrderedFloat(weight(edge).get())))
-        .filter(|([left, right], _)| left != right)
-        .into_grouping_map()
-        .sum()
-        .into_iter()
-        .sorted_unstable_by_key(|&(ends, _)| ends);
-    network.extend(links.map(|([left, right], capacity)| (left, right, capacity)));
+    let nodes = graph.node_identifiers().sorted_unstable();
+    let links = graph.edge_references().map(|edge| (cmp::minmax(edge.source(), edge.target()), OrderedFloat(weight(edge).get()))).filter(|([left, right], _)| left != right).into_grouping_map().sum();
+    let network = undirected(nodes, links);
     let cut = stoer_wagner_min_cut(&network, |edge| Ok::<_, !>(*edge.weight())).into_ok();
     cut.map(|(OrderedFloat(value), side)| {
         let side = side.into_iter().collect::<BTreeSet<_>>();

@@ -50,18 +50,14 @@ impl Failure {
 #[derive(Debug, Serialize, thiserror::Error)]
 #[error("{message}")]
 pub(crate) struct AppError {
-    code: &'static str,
-    message: String,
+    pub(crate) code: &'static str,
+    pub(crate) message: String,
     #[serde(skip)]
     pub(crate) cause: Box<Failure>,
 }
 
 impl AppError {
     pub(crate) fn with_hint(self, hint: impl fmt::Display) -> Self { Self { message: format!("{}; {hint}", self.message), ..self } }
-
-    pub(crate) const fn code(&self) -> &'static str { self.code }
-
-    pub(crate) fn message(&self) -> &str { &self.message }
 }
 
 impl<E> From<E> for AppError

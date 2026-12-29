@@ -28,6 +28,7 @@ struct Compiler<'compiler, 'tcx> {
     holes: &'static [(&'static str, &'static [&'static str])],
     types: &'compiler [Option<SimplifiedType>],
 
+    uses: Vec<usize>,
     called: Option<DefId>,
     copies: &'compiler mut FxHashMap<DefId, DefId>,
 }
@@ -41,13 +42,15 @@ impl Compiler<'_, '_> {
             })
         }
 
-        let untyped = |shape| (shape, None);
         match &form.kind {
             rustc_ast::ExprKind::Paren(inner) => self.shape(inner),
             rustc_ast::ExprKind::Path(qualified, written) =>
                 match written.as_single_argless_ident().filter(|_| qualified.is_none()).and_then(|ident| self.holes.iter().position(|&(hole, _)| ident.as_str() == hole)) {
-                    Some(hole) => Some((Shape::Hole(hole), self.types[hole])),
-                    None => self.named(form).map(|item| untyped(Shape::Node(Kind::Item(item), Vec::new()))),
+                    Some(hole) => {
+                        self.uses[hole] += 1;
+                        Some((Shape::Hole(hole), self.types[hole]))
+                    }
+                    None => self.named(form).and_then(|item| self.nodes(Kind::Item(item), [])),
                 },
             rustc_ast::ExprKind::Call(callee, arguments) => {
                 let item = self.named(callee)?;
@@ -65,24 +68,24 @@ impl Compiler<'_, '_> {
                 LitKind::Int(value, _) => Some(Kind::Integer(value.get())),
                 _ => None,
             }
-            .map(|kind| untyped(Shape::Node(kind, Vec::new()))),
+            .and_then(|kind| self.nodes(kind, [])),
 
-            rustc_ast::ExprKind::AddrOf(_, mutability, part) => self.nodes(Kind::Borrow(*mutability), [&**part]).map(untyped),
-            rustc_ast::ExprKind::Unary(operator, part) => self.nodes(Kind::Unary(mem::discriminant(operator)), [&**part]).map(untyped),
+            rustc_ast::ExprKind::AddrOf(_, mutability, part) => self.nodes(Kind::Borrow(*mutability), [&**part]),
+            rustc_ast::ExprKind::Unary(operator, part) => self.nodes(Kind::Unary(mem::discriminant(operator)), [&**part]),
             rustc_ast::ExprKind::Binary(operator, left, right) => {
                 let (kind, operands) = ordered(operator.node, &**left, &**right);
-                self.nodes(kind, operands).map(untyped)
+                self.nodes(kind, operands)
             }
-            rustc_ast::ExprKind::Assign(place, value, _) => self.nodes(Kind::Assign, [&**place, &**value]).map(untyped),
-            rustc_ast::ExprKind::AssignOp(operator, place, value) => self.nodes(Kind::Update(mem::discriminant(&operator.node)), [&**place, &**value]).map(untyped),
-            rustc_ast::ExprKind::Range(start, Some(end), RangeLimits::HalfOpen) => self.nodes(Kind::Range { started: start.is_some() }, iter::chain(start, [end]).map(|bound| &**bound)).map(untyped),
+            rustc_ast::ExprKind::Assign(place, value, _) => self.nodes(Kind::Assign, [&**place, &**value]),
+            rustc_ast::ExprKind::AssignOp(operator, place, value) => self.nodes(Kind::Update(mem::discriminant(&operator.node)), [&**place, &**value]),
+            rustc_ast::ExprKind::Range(start, Some(end), RangeLimits::HalfOpen) => self.nodes(Kind::Range { started: start.is_some() }, iter::chain(start, [end]).map(|bound| &**bound)),
 
-            rustc_ast::ExprKind::Try(part) => self.nodes(Kind::Try, [&**part]).map(untyped),
-            rustc_ast::ExprKind::While(condition, body, _) => self.nodes(Kind::While, iter::once(&**condition).chain(run(body))).map(untyped),
-            rustc_ast::ExprKind::ForLoop(looped) => self.nodes(Kind::For, iter::once(&*looped.iter).chain(run(&looped.body))).map(untyped),
-            rustc_ast::ExprKind::If(condition, then, None) => self.nodes(Kind::If, iter::once(&**condition).chain(run(then))).map(untyped),
-            rustc_ast::ExprKind::Loop(body, ..) => self.nodes(Kind::Loop, run(body)).map(untyped),
-            rustc_ast::ExprKind::Break(None, None) => Some(untyped(Shape::Node(Kind::Break, Vec::new()))),
+            rustc_ast::ExprKind::Try(part) => self.nodes(Kind::Try, [&**part]),
+            rustc_ast::ExprKind::While(condition, body, _) => self.nodes(Kind::While, iter::once(&**condition).chain(run(body))),
+            rustc_ast::ExprKind::ForLoop(looped) => self.nodes(Kind::For, iter::once(&*looped.iter).chain(run(&looped.body))),
+            rustc_ast::ExprKind::If(condition, then, None) => self.nodes(Kind::If, iter::once(&**condition).chain(run(then))),
+            rustc_ast::ExprKind::Loop(body, ..) => self.nodes(Kind::Loop, run(body)),
+            rustc_ast::ExprKind::Break(None, None) => self.nodes(Kind::Break, []),
             _ => None,
         }
     }
@@ -96,11 +99,11 @@ impl Compiler<'_, '_> {
             Some(qualified)
                 if let rustc_ast::TyKind::Path(None, owner) = &qualified.ty.kind
                     && qualified.position == 0 =>
-                Some(Some(owner.segments.iter())),
+                Some(owner.segments.as_slice()),
             Some(_) => None,
-            None => Some(None),
+            None => Some(&[][..]),
         }?;
-        let segments = owner.into_iter().flatten().chain(&path.segments).map(|segment| segment.ident.name).filter(|&name| name != kw::PathRoot).collect::<SmallVec<[_; 4]>>();
+        let segments = iter::chain(owner, &path.segments).map(|segment| segment.ident.name).filter(|&name| name != kw::PathRoot).collect::<SmallVec<[_; 4]>>();
         let found = lookup_path(self.tcx, PathNS::Value, &segments);
         let (&first, copies) = found.split_first()?;
         self.copies.extend(copies.iter().map(|&copy| (copy, first)));
@@ -113,20 +116,15 @@ impl Compiler<'_, '_> {
         Some((Shape::Node(Kind::Call(called), parts), simplify_type(self.tcx, self.tcx.fn_sig(called).skip_binder().skip_binder().output().peel_refs(), TreatParams::AsRigid)))
     }
 
-    fn nodes<'form>(&mut self, kind: Kind, parts: impl IntoIterator<Item = &'form rustc_ast::Expr>) -> Option<Shape> {
-        Some(Shape::Node(kind, parts.into_iter().map(|part| Some(self.shape(part)?.0)).collect::<Option<_>>()?))
+    fn nodes<'form>(&mut self, kind: Kind, parts: impl IntoIterator<Item = &'form rustc_ast::Expr>) -> Option<(Shape, Option<SimplifiedType>)> {
+        let parts = parts.into_iter().map(|part| Some(self.shape(part)?.0)).collect::<Option<_>>()?;
+        Some((Shape::Node(kind, parts), None))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn templates(tcx: TyCtxt<'_>, msrv: Option<rustc_attr_ir::RustcVersion>, rewrites: &'static [Rewrite]) -> Templates {
-    let mut templates = Templates::default();
-    rewrites.iter().for_each(|rewrite| prepare(tcx, msrv, rewrite, &mut templates));
-    templates
-}
-
-fn prepare(tcx: TyCtxt<'_>, msrv: Option<rustc_attr_ir::RustcVersion>, rewrite: &'static Rewrite, templates: &mut Templates) {
+pub(super) fn prepare(tcx: TyCtxt<'_>, msrv: Option<rustc_attr_ir::RustcVersion>, rewrite: &'static Rewrite, templates: &mut Templates) {
     let parse = |source: &str| {
         unwrap_or_emit_fatal(new_parser_from_source_str(&tcx.sess.psess, FileName::anon_source_code(source), source.to_owned(), StripTokens::Nothing)).parse_expr().unwrap_or_else(|refused| {
             refused.emit();
@@ -155,7 +153,7 @@ fn prepare(tcx: TyCtxt<'_>, msrv: Option<rustc_attr_ir::RustcVersion>, rewrite: 
                 .collect::<Option<Rc<[_]>>>()
         })
         .for_each(|types| {
-            let mut compiler = Compiler { tcx, holes: rewrite.holes, types: &types, called: None, copies: &mut templates.copies };
+            let mut compiler = Compiler { tcx, holes: rewrite.holes, types: &types, uses: vec![0; types.len()], called: None, copies: &mut templates.copies };
             let replacement = compiler.shape(&replacements).and_then(|(written, _)| {
                 let called = compiler.called;
                 let gate = called.map_or(Gate::Open, |called| Gate::item(tcx, msrv, Some(called)));
@@ -167,20 +165,11 @@ fn prepare(tcx: TyCtxt<'_>, msrv: Option<rustc_attr_ir::RustcVersion>, rewrite: 
                 .iter()
                 .filter_map(|before| {
                     let (called, gate, unit) = replacement?;
-                    let (shape, _) = compiler.shape(before)?;
-                    let head = match &shape {
-                        Shape::Node(head, _) => Some(*head),
-                        Shape::Hole(_) => None,
-                    }?;
-                    Some((head, Form { rewrite, types: types.clone(), repeated: holes(&shape).into_iter().duplicates().collect(), unit, shape, after: replacements.clone(), called, gate }))
+                    compiler.uses.fill(0);
+                    let (head, parts) = compiler.shape(before)?.0.try_as_node()?;
+                    let repeated = compiler.uses.iter().positions(|&count| count > 1).collect();
+                    Some((head, Form { rewrite, types: types.clone(), repeated, unit, parts, after: replacements.clone(), called, gate }))
                 })
                 .for_each(|(head, form)| templates.forms.entry(head).or_default().push(form));
         });
-}
-
-fn holes(shape: &Shape) -> Vec<usize> {
-    match shape {
-        &Shape::Hole(hole) => vec![hole],
-        Shape::Node(_, parts) => parts.iter().flat_map(holes).collect(),
-    }
 }

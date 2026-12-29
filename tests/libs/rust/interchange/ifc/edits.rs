@@ -10,20 +10,15 @@ use rasm_ifc::schemas::{ArrayRestrictions, DataType, ValueDescription};
 use rasm_ifc::{IfcError, Node, Value};
 use serde_json::json;
 
-use crate::{Failure, composed, definitions, described, header, layer, links, name, node, path, schemas};
+use crate::{Failure, composed, header, layer, links, name, node, path, schemas};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn overlay_validates_against_model_and_prunes_unreachable_schemas() -> Result<(), Failure> {
-    let refined = ValueDescription { inherits: vec!["basis".into()], ..described(DataType::Integer) };
-    let value = ValueDescription { inherits: vec!["refined".into()], ..described(DataType::Integer) };
-    let base_schemas = definitions([
-        ("used", described(DataType::Array { restrictions: Box::new(ArrayRestrictions { min: Some(1), max: Some(1), value }) })),
-        ("refined", refined),
-        ("basis", described(DataType::Integer)),
-        ("unused", described(DataType::String)),
-    ]);
+    let integer = |parent: &str| ValueDescription { data_type: DataType::Integer, inherits: vec![parent.into()], .. };
+    let restrictions = Box::new(ArrayRestrictions { min: Some(1), max: Some(1), value: integer("refined") });
+    let base_schemas = schemas([("used", DataType::Array { restrictions }.into()), ("refined", integer("basis")), ("basis", DataType::Integer.into()), ("unused", DataType::String.into())]);
     let wall = path("W")?;
     let model = composed(layer("base", base_schemas, vec![Node::new(wall.clone())]))?;
     let extra = schemas([("extra_used", DataType::Boolean), ("extra_unused", DataType::String)]);

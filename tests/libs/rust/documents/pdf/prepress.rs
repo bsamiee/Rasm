@@ -6,19 +6,17 @@ use kurbo::{Affine, Axis, Point, Rect, Size, Vec2};
 use lopdf::{Dictionary, Object, ObjectId, Stream, dictionary, text_string};
 use moxcms::RenderingIntent;
 use nonempty_collections::nev;
-use pdf_writer::{Pdf, Ref};
 use rasm_drawing::Visibility;
 use rasm_pdf::authoring::author;
 use rasm_pdf::conformance::{OutputIntent, claims};
 use rasm_pdf::layers::groups;
 use rasm_pdf::placement::{Boundary, Fit, Placement};
 use rasm_pdf::prepress::{Fold, Grid, Intent, Leaf, Sheet, booklet, crop_marks, impose};
-use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{Document, PdfError};
 use typed_floats::as_const;
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, cmyk_intent, filled_layer, raster, raw_pages, raw_pdf, simple_page};
+use crate::fixtures::{RAW_SIZE, base_options, cmyk_intent, configured_pdf, filled_layer, page_image, raw_pdf, simple_page};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -130,7 +128,7 @@ fn grid_keeps_blank_cells_and_clips_filled_cells_independently() -> Result<(), F
     let sheets = grid.arrange([Some(placement), None, Some(placement), None], Fit::Cover)?;
     assert_eq!(sheets.iter().map(Vec::len).collect::<Vec<_>>(), [2, 0]);
     let output = impose(&nev![Sheet { size, placements: sheets[0].clone(), .. }, Sheet { size, .. }])?;
-    let image = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&output, 0)?;
     assert_eq!([5, 90, 135, 175, 265].map(|x| image.get_pixel(x, 40).0), [[255, 0, 0, 255], [255, 255, 255, 255], [255, 255, 255, 255], [255, 255, 255, 255], [255, 0, 0, 255]]);
     Ok(())
 }
@@ -163,29 +161,25 @@ fn reuses_forms_and_keeps_sources_distinct() -> Result<(), Failure> {
     assert_eq!(single, [*red_form]);
     let subtypes = pair.iter().map(|&id| structure.get_object(id)?.as_stream()?.dict.get_deref(b"Subtype", structure)?.as_name()).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(subtypes, [b"Form".as_slice(); 2]);
-    let image = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&output, 0)?;
     assert_eq!([100, 300, 500].map(|x| image.get_pixel(x, 50).0), [[255, 0, 0, 255], [0, 0, 255, 255], [255, 0, 0, 255]]);
     Ok(())
 }
 
 #[test]
 fn clips_to_bleed_outside_crop_after_rotation_and_user_units() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [180.0, 100.0], [b"1 0 0 rg 0 0 180 100 re f"], |_, page| {
+    let source = configured_pdf([180.0, 100.0], [b"1 0 0 rg 0 0 180 100 re f"], |_, page| {
         page.rotate(90)
             .user_unit(2.0)
             .crop_box(pdf_writer::Rect::new(45.0, 20.0, 135.0, 80.0))
             .trim_box(pdf_writer::Rect::new(50.0, 25.0, 130.0, 75.0))
             .bleed_box(pdf_writer::Rect::new(35.0, 10.0, 145.0, 90.0));
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let source = Document::new(pdf.finish(), None)?;
     let sheet = Size::new(200.0, 240.0);
     let placement = Placement { source: (&source, 0), boundary: Boundary::Bleed, .. }.centered(Boundary::Trim, sheet.to_rect(), Fit::ActualSize)?;
     assert_eq!(placement.transform * Point::new(60.0, 90.0), Point::new(100.0, 120.0));
     let output = impose(&nev![Sheet { size: sheet, placements: vec![placement], .. }])?;
-    let image = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&output, 0)?;
     assert_eq!([(19, 50), (21, 50), (50, 9), (50, 11), (179, 50), (181, 50)].map(|(x, y)| image.get_pixel(x, y).0), [
         [255, 255, 255, 255],
         [255, 0, 0, 255],
@@ -199,13 +193,9 @@ fn clips_to_bleed_outside_crop_after_rotation_and_user_units() -> Result<(), Fai
 
 #[test]
 fn preserves_source_group_color_space_and_print_visibility() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [200.0, 100.0], [b"0 0 1 0 k 0 0 200 100 re f"], |_, page| {
+    let document = configured_pdf(RAW_SIZE, [b"0 0 1 0 k 0 0 200 100 re f"], |_, page| {
         page.group().transparency().isolated(true).color_space().device_cmyk();
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let document = Document::new(pdf.finish(), None)?;
     let mut layer = filled_layer("Registration guide".into(), [(Rect::new(2.0, 2.0, 8.0, 8.0), [1.0, 0.0, 0.0])])?;
     layer.view = Visibility::Hidden;
     let size = Size::new(200.0, 100.0);

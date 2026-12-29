@@ -4,8 +4,7 @@ use core::panic::Location;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
-use formualizer_common::LiteralValue;
-use formualizer_common::LiteralValue::{Array, Boolean, Int, Text};
+use formualizer_common::LiteralValue::{Array, Boolean, Int};
 use futures::executor::block_on;
 use futures::{StreamExt as _, stream};
 use rasm_workbooks::formulas::Formula;
@@ -14,34 +13,16 @@ use rasm_workbooks::{Content, Edit, Field, FieldId, FieldKind, Link, ModelError,
 use uuid::Uuid;
 
 use crate::errors::Failure;
+use crate::fixtures::text;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const RACKS: SheetId = SheetId(Uuid::from_u128(1));
-const KITS: SheetId = SheetId(Uuid::from_u128(2));
-const LOANS: SheetId = SheetId(Uuid::from_u128(3));
-const MEMBERS: SheetId = SheetId(Uuid::from_u128(4));
-const RACK: FieldId = FieldId(Uuid::from_u128(5));
-const BARCODE: FieldId = FieldId(Uuid::from_u128(6));
-const SCAN: FieldId = FieldId(Uuid::from_u128(7));
-const RETURNED: FieldId = FieldId(Uuid::from_u128(8));
-const DAYS: FieldId = FieldId(Uuid::from_u128(9));
-const PURPOSE: FieldId = FieldId(Uuid::from_u128(10));
-const BORROWER: FieldId = FieldId(Uuid::from_u128(11));
-const NAME: FieldId = FieldId(Uuid::from_u128(12));
-const CHECKED_OUT: FieldId = FieldId(Uuid::from_u128(13));
-const LOAN_DAYS: FieldId = FieldId(Uuid::from_u128(14));
-const BORROWERS: FieldId = FieldId(Uuid::from_u128(15));
-const EAST: RecordId = RecordId(Uuid::from_u128(16));
-const WEST: RecordId = RecordId(Uuid::from_u128(17));
-const CAMERA: RecordId = RecordId(Uuid::from_u128(18));
-const LIGHT: RecordId = RecordId(Uuid::from_u128(19));
-const MEMBER: RecordId = RecordId(Uuid::from_u128(20));
-const FIRST_LOAN: RecordId = RecordId(Uuid::from_u128(21));
+ids!(SheetId, 3, LOANS);
+ids!(FieldId, 5, RACK, BARCODE, SCAN, RETURNED, DAYS, PURPOSE, BORROWER);
+ids!(FieldId, 13, CHECKED_OUT, LOAN_DAYS, BORROWERS);
+ids!(RecordId, 16, EAST, WEST, CAMERA, LIGHT, MEMBER, FIRST_LOAN);
 
-fn text(value: &str) -> LiteralValue { Text(value.to_owned()) }
-
-fn sums_days() -> Formula { Formula { expression: "=SUM(Durations)".into(), bindings: [("Durations".to_owned(), DAYS)].into() } }
+fn sums_days() -> Formula { Formula::new("=SUM(Durations)", [("Durations", DAYS)]) }
 
 fn outstanding() -> Relation {
     Relation {
@@ -52,34 +33,38 @@ fn outstanding() -> Relation {
 }
 
 fn catalog() -> Result<Workspace, ModelError> {
+    let [rack_sheet, kit_sheet, member_sheet] = [1, 2, 4].map(Uuid::from_u128).map(SheetId);
+    let member_name = FieldId(Uuid::from_u128(12));
     let open_loans = outstanding();
-    let borrowers = Relation { sort: Vec::new(), via: [open_loans.via.as_slice(), &[Link::Forward(BORROWER)]].concat(), filter: Filter::default() };
+    let borrowers = Relation { via: [open_loans.via.as_slice(), &[Link::Forward(BORROWER)]].concat(), ..Relation::default() };
     let racks = Sheet::new("Storage racks", [
         (CHECKED_OUT, Field::new("Open loans", FieldKind::Count(open_loans.clone()))),
         (LOAN_DAYS, Field::new("Days on loan", FieldKind::Rollup { relation: open_loans, formula: sums_days() })),
-        (BORROWERS, Field::new("Member names", FieldKind::Lookup { relation: borrowers, field: NAME })),
+        (BORROWERS, Field::new("Member names", FieldKind::Lookup { relation: borrowers, field: member_name })),
     ]);
-    let kits =
-        Sheet::new("Equipment kits", [(RACK, Field::new("Storage rack", FieldKind::Link { sheet: RACKS, many: false })), (BARCODE, Field { unique: true, ..Field::new("Barcode", FieldKind::Text) })]);
+    let kits = Sheet::new("Equipment kits", [
+        (RACK, Field::new("Storage rack", FieldKind::Link { sheet: rack_sheet, many: false })),
+        (BARCODE, Field { unique: true, ..Field::new("Barcode", FieldKind::Text) }),
+    ]);
     let loans = Sheet::new("Loan ledger", [
         (SCAN, Field::new("Scanned code", FieldKind::Text)),
         (RETURNED, Field { default: Some(Boolean(false)), ..Field::new("Returned", FieldKind::Boolean) }),
         (DAYS, Field::new("Requested days", FieldKind::Integer)),
         (PURPOSE, Field::new("Purpose", FieldKind::Select(["Studio", "Field"].map(|key| (key.to_owned(), key.to_owned())).into()))),
-        (BORROWER, Field::new("Member", FieldKind::Link { sheet: MEMBERS, many: false })),
+        (BORROWER, Field::new("Member", FieldKind::Link { sheet: member_sheet, many: false })),
     ]);
     let mut workspace = Workspace::new([
-        (WorkbookId(Uuid::from_u128(1)), Workbook::new("Catalog", [(RACKS, racks), (KITS, kits)])),
-        (WorkbookId(Uuid::from_u128(2)), Workbook::new("Lending", [(LOANS, loans), (MEMBERS, Sheet::new("Members", [(NAME, Field::new("Name", FieldKind::Text))]))])),
+        (WorkbookId(Uuid::from_u128(1)), Workbook::new("Catalog", [(rack_sheet, racks), (kit_sheet, kits)])),
+        (WorkbookId(Uuid::from_u128(2)), Workbook::new("Lending", [(LOANS, loans), (member_sheet, Sheet::new("Members", [(member_name, Field::new("Name", FieldKind::Text))]))])),
     ])?;
     workspace.edit(|draft| {
-        draft.insert(RACKS, EAST, [])?;
-        draft.insert(RACKS, WEST, [])?;
-        draft.insert(KITS, CAMERA, [(BARCODE, text("CAM-22"))])?;
-        draft.insert(KITS, LIGHT, [(BARCODE, text("LUX-11"))])?;
+        draft.insert(rack_sheet, EAST, [])?;
+        draft.insert(rack_sheet, WEST, [])?;
+        draft.insert(kit_sheet, CAMERA, [(BARCODE, text("CAM-22"))])?;
+        draft.insert(kit_sheet, LIGHT, [(BARCODE, text("LUX-11"))])?;
         draft.link(CAMERA, RACK, EAST)?;
         draft.link(LIGHT, RACK, WEST)?;
-        draft.insert(MEMBERS, MEMBER, [(NAME, text("Ada Bell"))])?;
+        draft.insert(member_sheet, MEMBER, [(member_name, text("Ada Bell"))])?;
         draft.insert(LOANS, FIRST_LOAN, [(SCAN, text("Manual review")), (DAYS, Int(9)), (PURPOSE, text("Studio"))])?;
         draft.link(FIRST_LOAN, BORROWER, MEMBER)
     })?;
@@ -135,7 +120,7 @@ fn matched_loan_batches_update_rack_rollups_and_keep_group_drill_down_by_id() ->
     assert_eq!(workspace.value(EAST, LOAN_DAYS)?.as_serial_number(), Some(0.0));
     assert_eq!(workspace.value(WEST, LOAN_DAYS)?.as_serial_number(), Some(f64::from(total)));
 
-    let view = View { fields: Some(vec![PURPOSE, DAYS]), sort: vec![Sort { field: DAYS, descending: true, blanks_first: false }], group: vec![GroupBy::Value(PURPOSE)], ..View::default() };
+    let view = View { fields: Some(vec![PURPOSE, DAYS]), sort: vec![Sort::descending(DAYS)], group: vec![GroupBy::Value(PURPOSE)], ..View::default() };
     assert_eq!(workspace.rows(LOANS)?.next(), Some(loan(*requests.end())));
     let grouped = view.select_related(&workspace, WEST, &outstanding())?;
     let field = text("Field");

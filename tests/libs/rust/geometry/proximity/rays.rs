@@ -12,7 +12,7 @@ use parry3d_f64::shape::SharedShape;
 use proptest::collection::vec;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
-use rasm_proximity::rays::{self, Hit};
+use rasm_proximity::rays::{self, Hit, RayQuery};
 use rasm_proximity::{Assembly, ProximityError};
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rstest::rstest;
@@ -21,6 +21,10 @@ use typed_floats::tf64::PositiveFinite;
 
 use crate::Failure;
 use crate::queries::shape_items;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn intersections(ray: RayQuery<'_>) -> (Option<Hit>, Vec<Hit>, bool) { (ray.first(), ray.sorted_crossings(), ray.occluded()) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -40,11 +44,9 @@ fn bvh_ray_queries_match_unpruned_shape_casts(
         .chain(items.iter().map(|(pose, _)| Point3::from(pose.translation.vector) + Vector3::new(0.04, 0.03, 0.02)))
         .map(|origin| (origin, Vector3::x_axis(), ..max))
         .collect();
-    let hits = rays::hits(&assembly, inputs.par_iter().copied())?;
-    let occluded = rays::occluded(&assembly, inputs.par_iter().copied())?;
-    let crossings = rays::crossings(&assembly, inputs.par_iter().copied())?;
-    prop_assert_eq!([hits.len(), occluded.len(), crossings.len()], [inputs.len(); 3]);
-    inputs.iter().enumerate().try_for_each(|(idx, &(origin, dir, _))| {
+    let answers = rays::query(&assembly, inputs.par_iter().copied(), intersections)?;
+    prop_assert_eq!(answers.len(), inputs.len());
+    iter::zip(inputs, answers).try_for_each(|((origin, dir, _), (first, crossings, occluded))| {
         let ray = Ray::new(Vector::from(origin), Vector::from(dir.into_inner()));
         let brute = items
             .iter()
@@ -54,8 +56,8 @@ fn bvh_ray_queries_match_unpruned_shape_casts(
             .collect::<Vec<_>>();
         let solid_hit = items.iter().any(|(pose, shape)| shape.cast_ray(&Pose::from(*pose), &ray, reach, true).is_some_and(|time| time < reach));
 
-        prop_assert_eq!(occluded[idx], solid_hit, "solid occlusion from {:?}", origin);
-        prop_assert_eq!(crossings[idx].iter().map(|hit| hit.element).collect::<Vec<_>>(), brute.iter().map(|(element, _)| *element).collect::<Vec<_>>());
+        prop_assert_eq!(occluded, solid_hit, "solid occlusion from {:?}", origin);
+        prop_assert_eq!(crossings.iter().map(|hit| hit.element).collect::<Vec<_>>(), brute.iter().map(|(element, _)| *element).collect::<Vec<_>>());
         let compare = |actual: &Hit, expected: &RayIntersection| {
             prop_assert!((actual.time_of_impact - expected.time_of_impact).abs() < 1.0e-9, "ray from {:?}: {:?} vs {:?}", origin, actual, expected);
             prop_assert!((actual.point - Point3::from(ray.point_at(expected.time_of_impact))).norm() < 1.0e-9, "ray witness {:?}", actual);
@@ -63,9 +65,9 @@ fn bvh_ray_queries_match_unpruned_shape_casts(
             prop_assert_eq!((actual.subshape, actual.feature), (expected.subshape, expected.feature));
             Ok(())
         };
-        iter::zip(&crossings[idx], &brute).try_for_each(|(actual, (_, expected))| compare(actual, expected))?;
+        iter::zip(&crossings, &brute).try_for_each(|(actual, (_, expected))| compare(actual, expected))?;
 
-        match (hits[idx], brute.first()) {
+        match (first, brute.first()) {
             (Some(hit), Some((_, wanted))) => {
                 let expected = brute.iter().find(|(element, _)| *element == hit.element).ok_or_else(|| TestCaseError::fail(format!("unseen hit {hit:?}")))?.1;
                 prop_assert!((expected.time_of_impact - wanted.time_of_impact).abs() < 1.0e-9, "nearest hit {:?} vs {:?}", hit, wanted);
@@ -81,9 +83,7 @@ fn bvh_ray_queries_match_unpruned_shape_casts(
 fn occlusion_is_solid_even_when_surface_exit_is_outside_the_range() -> Result<(), Failure> {
     let wall = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), SharedShape::ball(1.0))])?;
     let ray = [(Point3::origin(), Vector3::x_axis(), ..as_const!(PositiveFinite, 0.5))];
-    assert_eq!(rays::occluded(&wall, ray)?, vec![true]);
-    assert_eq!(rays::hits(&wall, ray)?, vec![None]);
-    assert_eq!(rays::crossings(&wall, ray)?, vec![vec![]]);
+    assert_eq!(rays::query(&wall, ray, intersections)?, [(None, vec![], true)]);
     Ok(())
 }
 
@@ -107,9 +107,10 @@ fn ray_range_bounds_matrix_controls_hit_inclusion(#[case] start: Bound<f64>, #[c
         })
     };
     let ray = [(Point3::origin(), Vector3::x_axis(), (map_bound(start)?, map_bound(end)?))];
-    let hit = rays::hits(&assembly, ray)?[0];
-    assert_eq!(rays::crossings(&assembly, ray)?, vec![hit.into_iter().collect::<Vec<_>>()]);
-    assert_eq!(rays::occluded(&assembly, ray)?, vec![expected.is_some()]);
+    let answers = rays::query(&assembly, ray, intersections)?;
+    let [(hit, crossings, occluded)] = answers.as_array().ok_or(Location::caller())?;
+    assert_eq!(crossings.as_slice(), hit.as_slice());
+    assert_eq!(*occluded, expected.is_some());
     assert_eq!(hit.is_some(), expected.is_some());
     hit.zip(expected).into_iter().for_each(|(actual, want)| {
         assert_abs_diff_eq!(actual.time_of_impact, want, epsilon = 1.0e-10);
@@ -124,11 +125,13 @@ fn zero_length_closed_ray_at_exit_includes_the_surface_crossing() -> Result<(), 
     let wall = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), SharedShape::ball(1.0))])?;
     let zero = as_const!(PositiveFinite, 0.0);
     let ray = [(Point3::new(1.0, 0.0, 0.0), Vector3::x_axis(), zero..=zero)];
-    let hit = rays::hits(&wall, ray.clone())?[0].ok_or(Location::caller())?;
+    let answers = rays::query(&wall, ray, intersections)?;
+    let [(first, crossings, occluded)] = answers.as_array().ok_or(Location::caller())?;
+    let hit = first.ok_or(Location::caller())?;
     assert_abs_diff_eq!(hit.time_of_impact, 0.0, epsilon = 0.0);
     assert_eq!(hit.point, Point3::new(1.0, 0.0, 0.0));
-    assert_eq!(rays::crossings(&wall, ray.clone())?, vec![vec![hit]]);
-    assert_eq!(rays::occluded(&wall, ray)?, vec![true]);
+    assert_eq!(crossings.as_slice(), [hit]);
+    assert!(*occluded, "closed ray at the surface must be occluded");
     Ok(())
 }
 
@@ -198,9 +201,9 @@ fn swept_bvh_matches_nearest_unpruned_shape_cast(
 fn ray_and_sweep_batches_refuse_nonfinite_inputs_with_indices() -> Result<(), Failure> {
     let wall = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), SharedShape::ball(1.0))])?;
     let inputs = [(Point3::origin(), Vector3::x_axis(), ..), (Point3::new(f64::NAN, 0.0, 0.0), Vector3::x_axis(), ..), (Point3::new(1.0e200, 0.0, 0.0), Vector3::x_axis(), ..)];
-    assert_matches!(rays::hits(&wall,inputs),Err(ProximityError::NonFinite {indices}) if indices.as_ref() == &[1,2]);
-    assert_matches!(rays::occluded(&wall,inputs),Err(ProximityError::NonFinite {indices}) if indices.as_ref() == &[1,2]);
-    assert_matches!(rays::crossings(&wall,inputs),Err(ProximityError::NonFinite {indices}) if indices.as_ref() == &[1,2]);
+    assert_matches!(rays::query(&wall, inputs, RayQuery::first), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1,2]);
+    assert_matches!(rays::query(&wall, inputs, RayQuery::occluded), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1,2]);
+    assert_matches!(rays::query(&wall, inputs, RayQuery::sorted_crossings), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1,2]);
     let body = |x| (Isometry3::translation(x, 0.0, 0.0), SharedShape::ball(0.4), Unit::new_normalize(Vector3::x()), ..);
     let refused = rays::sweeps(&wall, as_const!(PositiveFinite, 0.0), [body(0.0), body(f64::NAN), body(1.0e200)]);
     assert_matches!(refused, Err(errors) if matches!(errors.as_ref(),[ProximityError::NonFinite {indices}] if indices.as_ref() == &[1,2]));

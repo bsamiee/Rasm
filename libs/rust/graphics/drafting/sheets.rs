@@ -138,7 +138,12 @@ pub enum Fit {
 pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec<DraftingError>> {
     let Set { layers: table, sheets, targets } = set;
 
-    let visible_for = |usage: Usage| EnumMap::from_fn(|channel| [Visibility::Hidden, Visibility::Visible][usize::from(channel == usage)]);
+    let visible_for = |usage: Usage| {
+        EnumMap::from_fn(|channel| match channel {
+            channel if channel == usage => Visibility::Visible,
+            Usage::Print | Usage::View => Visibility::Hidden,
+        })
+    };
     let usage_names = table
         .iter()
         .filter(|(_, states)| states.values().all(|&state| state == Visibility::Visible))
@@ -164,9 +169,12 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
     let layered = |label: &Arc<str>, visibility: &EnumMap<Usage, Visibility>, elements: Vec<Element>| {
         (!elements.is_empty()).then(|| pages::Layer { name: label.clone(), print: visibility[Usage::Print], view: visibility[Usage::View], elements })
     };
-    let rendered = |name: &Arc<str>, states: &EnumMap<Usage, Visibility>, print, view: Option<Vec<Element>>| match view {
-        Some(view) if print != view => [layered(&usage_names[name][Usage::Print], &visible_for(Usage::Print), print), layered(&usage_names[name][Usage::View], &visible_for(Usage::View), view)],
-        Some(_) | None => [layered(name, states, print), None],
+    let channels = |name: &Arc<str>, states: &EnumMap<Usage, Visibility>, primary, alternate| match alternate {
+        Some(view) if primary != view => {
+            let names = &usage_names[name];
+            [(Usage::Print, primary), (Usage::View, view)].map(|(usage, elements)| layered(&names[usage], &visible_for(usage), elements))
+        }
+        Some(_) | None => [layered(name, states, primary), None],
     };
 
     let resolve = |Reference { view, mut marker, mentions }: Reference| {
@@ -190,7 +198,7 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
         let marked = layers
             .into_iter()
             .filter_map(|(key, layer)| table.get_full(&key).map(|(index, name, states)| (index, name, states, layer)))
-            .sorted_by_key(|&(index, ..)| index)
+            .sorted_unstable_by_key(|&(index, ..)| index)
             .map(|(_, name, states, layer)| {
                 within(&Subject::Named { lookup: Lookup::Layer, name: name.clone() }, validated(annotate(style, placement, layer)))
                     .map(|(model, paper, links, mask)| (name, states, model, paper, links, mask))
@@ -208,11 +216,10 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
         let on_paper = union(Usage::Print)?;
         let on_screen = (!masks(Usage::Print).eq(masks(Usage::View))).then(|| union(Usage::View)).transpose()?;
         let view_mask = match (&on_paper, on_screen) {
-            (_, None) => None,
-            (Some(left), Some(Some(right))) if left == &right => None,
             (Some(left), Some(Some(right)))
-                if left.bounding_box() == right.bounding_box() && boolean(left, [&right], BinaryOp::Xor, style.tolerance).map_err(DraftingError::from)?.contours.is_empty() =>
+                if left == &right || left.bounding_box() == right.bounding_box() && boolean(left, [&right], BinaryOp::Xor, style.tolerance).map_err(DraftingError::from)?.contours.is_empty() =>
                 None,
+            (_, None) => None,
             (_, Some(mask)) => Some(mask.map(trim).transpose()?),
         };
         let print_mask = on_paper.map(trim).transpose()?;
@@ -229,23 +236,23 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
         marked
             .into_iter()
             .map(|(name, states, model, paper, links, _)| {
-                let (printing, viewing) = match (states[Usage::Print], states[Usage::View]) {
+                let (primary, alternate) = match (states[Usage::Print], states[Usage::View]) {
                     (Visibility::Hidden, Visibility::Hidden) => (Ok(model), None),
                     (Visibility::Hidden, Visibility::Visible) => (clipped(view, model), None),
                     (Visibility::Visible, Visibility::Visible) if view_mask.is_some() => (clipped(print, model.clone()), Some(clipped(view, model))),
                     (Visibility::Visible, Visibility::Hidden | Visibility::Visible) => (clipped(print, model), None),
                 };
+                let rendered = validated(primary).map2(validated(alternate.transpose()), |main, other| channels(name, states, main, other));
                 let paper = match boundary {
                     Some(region) if !paper.is_empty() => vec![Element::Clip { region: region.clone(), keep: Side::Inside, elements: paper.into() }],
                     Some(_) | None => paper,
                 };
-                let channel_linework = validated(printing).map2(validated(viewing.transpose()), |printing, viewing| (printing, viewing));
                 let links = links.into_iter().filter_map(|Link { area, destination }| {
                     let overlap = area.intersect(frame.unwrap_or(area));
                     (frame.is_none() || !overlap.is_zero_area()).then_some(Link { area: overlap, destination })
                 });
-                within(&Subject::Named { lookup: Lookup::Layer, name: name.clone() }, channel_linework).map(|(printed, viewed)| {
-                    linework.extend(rendered(name, states, printed, viewed).into_iter().flatten());
+                within(&Subject::Named { lookup: Lookup::Layer, name: name.clone() }, rendered).map(|parts| {
+                    linework.extend(parts.into_iter().flatten());
                     annotations.extend(layered(name, states, paper));
                     hyperlinks.extend(links);
                 })

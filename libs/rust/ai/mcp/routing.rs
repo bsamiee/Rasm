@@ -210,21 +210,20 @@ impl<R> Catalog<R> {
     }
 }
 
-#[derive_where(Clone, Debug)]
+#[derive_where(Debug)]
 pub struct Routers<A> {
     notifier: broadcast::Sender<ServerNotification>,
     tracker: TaskTracker,
 
-    tool_metadata: Option<Arc<MetaObject>>,
-    suggestions: usize,
+    settings: Settings,
     #[derive_where(skip(Debug))]
-    tools: Arc<ArcSwapOption<Catalog<ToolRouter<A>>>>,
+    tools: ArcSwapOption<Catalog<ToolRouter<A>>>,
     #[derive_where(skip(Debug))]
-    prompts: Arc<ArcSwapOption<Catalog<PromptRouter<A>>>>,
+    prompts: ArcSwapOption<Catalog<PromptRouter<A>>>,
     #[derive_where(skip(Debug))]
-    resources: Arc<ArcSwapOption<Resources<A>>>,
+    resources: ArcSwapOption<Resources<A>>,
     #[derive_where(skip(Debug))]
-    completions: Arc<ArcSwapOption<CompletionRouter<A>>>,
+    completions: ArcSwapOption<CompletionRouter<A>>,
 }
 
 impl<A> Routers<A>
@@ -237,8 +236,8 @@ where A: Server
 
     pub fn tools(&self, mut router: ToolRouter<A>) -> Result<(), RouterError> {
         let compiled = mem::take(&mut router.map).into_values().map(|mut route| {
-            self.tool_metadata.iter().for_each(|metadata| route.attr.meta.get_or_insert_default().extend(MetaObject::clone(metadata)));
-            tools::compile(route, self.suggestions)
+            self.settings.tool_metadata.iter().for_each(|metadata| route.attr.meta.get_or_insert_default().extend(metadata.clone()));
+            tools::compile(route, self.settings.suggestions)
         });
         router.map = compiled.collect::<Validated<_, _>>().ok().map_err(|errors| RouterError::Declarations { errors })?;
         router.clear_notifier();
@@ -301,45 +300,36 @@ where A: Server
     fn notify(&self, message: impl Into<ServerNotification>) { drop(self.notifier.send(message.into())); }
 }
 
-#[derive_where(Debug)]
 pub struct Router<A> {
-    #[derive_where(skip)]
-    app: A,
+    pub mut(self) app: A,
+    pub mut(self) routers: Arc<Routers<A>>,
     info: ServerConfig,
-    routers: Routers<A>,
 
-    page: NonZero<usize>,
-    progress_grace: Duration,
-    retention: Duration,
-    task_after: Option<Duration>,
-    versions: &'static [ProtocolVersion],
     ttl_ms: Option<u64>,
-    cache_scope: Option<CacheScope>,
 
-    #[derive_where(skip)]
     paused: Arc<Mutex<BTreeMap<String, (ToolCall, AbortOnDropHandle<()>)>>>,
-    #[derive_where(skip)]
     tasks: TaskManager,
+}
+
+impl<A> fmt::Debug for Router<A> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Router").field("info", &self.info).field("routers", &self.routers).finish_non_exhaustive() }
 }
 
 impl<A> Router<A>
 where A: Server
 {
-    pub async fn new(
-        identity: Implementation,
-        Settings { instructions, page, notifications, progress_grace, suggestions, retention, task_after, versions, tool_metadata, cache_ttl, cache_scope }: Settings,
-        build: impl AsyncFnOnce(Routers<A>) -> Result<A, A::Error>,
-    ) -> Result<Self, A::Error> {
-        let routers = Routers {
-            notifier: notifications.unwrap_or_else(|| broadcast::Sender::new(64)),
+    pub async fn new(identity: Implementation, mut settings: Settings, build: impl AsyncFnOnce(Arc<Routers<A>>) -> Result<A, A::Error>) -> Result<Self, A::Error> {
+        let instructions = settings.instructions.take();
+        let ttl_ms = settings.cache_ttl.map(|ttl| ttl.as_millis().saturating_cast());
+        let routers = Arc::new(Routers {
+            notifier: settings.notifications.take().unwrap_or_else(|| broadcast::Sender::new(64)),
             tracker: TaskTracker::new(),
-            tool_metadata: tool_metadata.map(Arc::new),
-            suggestions,
-            tools: Arc::default(),
-            prompts: Arc::default(),
-            resources: Arc::default(),
-            completions: Arc::default(),
-        };
+            settings,
+            tools: ArcSwapOption::empty(),
+            prompts: ArcSwapOption::empty(),
+            resources: ArcSwapOption::empty(),
+            completions: ArcSwapOption::empty(),
+        });
         let app = build(routers.clone()).await?;
         let capabilities = ServerCapabilities::builder()
             .enable_completions()
@@ -353,13 +343,12 @@ where A: Server
             .enable_tasks()
             .build();
         let info = instructions.into_iter().fold(ServerConfig::new(capabilities).with_server_info(identity), ServerConfig::with_instructions);
-        let ttl_ms = cache_ttl.map(|ttl| ttl.as_millis().saturating_cast());
-        Ok(Self { app, info, routers, page, progress_grace, retention, task_after, versions, ttl_ms, cache_scope, paused: Arc::default(), tasks: TaskManager::default() })
+        Ok(Self { app, routers, info, ttl_ms, paused: Arc::default(), tasks: TaskManager::default() })
     }
 
     fn paginate<'rows, T>(&self, mut rows: impl Iterator<Item = &'rows T>, key: impl Fn(&T) -> &str) -> (Vec<T>, Option<Cursor>)
     where T: Clone + 'rows {
-        let page: Vec<_> = rows.by_ref().take(self.page.get()).cloned().collect();
+        let page: Vec<_> = rows.by_ref().take(self.routers.settings.page.get()).cloned().collect();
         let next = rows.next().and(page.last()).map(|last| key(last).to_owned());
         (page, next)
     }
@@ -377,11 +366,11 @@ where A: Server
         capabilities.prompts.take_if(|_| self.routers.prompts.load().is_none());
         capabilities.resources.take_if(|_| !resources);
         capabilities.tools.take_if(|_| !tools);
-        capabilities.extensions.take_if(|_| !tools || self.task_after.is_none());
+        capabilities.extensions.take_if(|_| !tools || self.routers.settings.task_after.is_none());
         config
     }
 
-    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { Cow::Borrowed(self.versions) }
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { Cow::Borrowed(self.routers.settings.versions) }
 
     async fn complete(&self, request: CompleteRequestParams, _: RequestContext<RoleServer>) -> Result<CompleteResult, ErrorData> {
         let completions = self.routers.completions.load_full();
@@ -406,7 +395,7 @@ where A: Server
         let registered = self.routers.tools.load();
         let listed = registered.iter().flat_map(|tools| tools.after(cursor.as_deref()).filter_map(|name| tools.router.get(name)));
         let (tools, next_cursor) = self.paginate(listed, |tool| &tool.name);
-        ready(Ok(ListToolsResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.cache_scope, ..ListToolsResult::with_all_items(tools) }))
+        ready(Ok(ListToolsResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.routers.settings.cache_scope, ..ListToolsResult::with_all_items(tools) }))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> { self.routers.tools.load().as_deref().and_then(|tools| tools.router.get(name)).cloned() }
@@ -420,7 +409,7 @@ where A: Server
         let registered = self.routers.prompts.load();
         let listed = registered.iter().flat_map(|prompts| prompts.after(cursor.as_deref()).filter_map(|name| prompts.router.map.get(name).map(|route| &route.attr)));
         let (prompts, next_cursor) = self.paginate(listed, |prompt| &prompt.name);
-        ready(Ok(ListPromptsResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.cache_scope, ..ListPromptsResult::with_all_items(prompts) }))
+        ready(Ok(ListPromptsResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.routers.settings.cache_scope, ..ListPromptsResult::with_all_items(prompts) }))
     }
 
     async fn get_prompt(&self, request: GetPromptRequestParams, context: RequestContext<RoleServer>) -> Result<GetPromptResponse, ErrorData> {
@@ -433,7 +422,7 @@ where A: Server
     async fn list_resources(&self, request: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> Result<ListResourcesResult, ErrorData> {
         let registered = self.routers.resources.load_full();
         let after = request.and_then(|params| params.cursor);
-        let limit = self.page.saturating_add(1);
+        let limit = self.routers.settings.page.saturating_add(1);
         let listing = registered.iter().flat_map(|resources| &resources.lists).map(|list| list(self.app.clone(), after.clone(), limit));
         let listed = future::join_all(listing).await.into_iter().collect::<Validated<Vec<_>, _>>();
         let listed = listed.ok().map_err(|errors| serde_json::to_value(&errors).map_or_else(fail, |data| ErrorData { data: Some(data), ..errors.first().clone() }))?;
@@ -443,7 +432,7 @@ where A: Server
         let dynamic = dynamic.filter(|resource| registered.as_deref().is_none_or(|resources| !resources.declared.contains_key(&resource.uri)));
         let ranked = dynamic.k_smallest_by(limit.get(), |left, right| left.uri.cmp(&right.uri));
         let (resources, next_cursor) = self.paginate(declared.merge_by(ranked, |left, right| left.uri <= right.uri), |resource| &resource.uri);
-        Ok(ListResourcesResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.cache_scope, ..ListResourcesResult::with_all_items(resources) })
+        Ok(ListResourcesResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.routers.settings.cache_scope, ..ListResourcesResult::with_all_items(resources) })
     }
 
     fn list_resource_templates(&self, request: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> impl Future<Output = Result<ListResourceTemplatesResult, ErrorData>> + Send {
@@ -452,14 +441,14 @@ where A: Server
         let registered = self.routers.resources.load();
         let templates = registered.as_deref().into_iter().flat_map(|resources| resources.templates.range::<str, _>((start, Unbounded)).map(|(_, (template, _))| template));
         let (templates, next_cursor) = self.paginate(templates, |template| &template.uri_template);
-        ready(Ok(ListResourceTemplatesResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.cache_scope, ..ListResourceTemplatesResult::with_all_items(templates) }))
+        ready(Ok(ListResourceTemplatesResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.routers.settings.cache_scope, ..ListResourceTemplatesResult::with_all_items(templates) }))
     }
 
     async fn read_resource(&self, request: ReadResourceRequestParams, _: RequestContext<RoleServer>) -> Result<ReadResourceResponse, ErrorData> {
         let resources = self.routers.resources.load_full().ok_or_else(ErrorData::method_not_found::<ReadResourceRequestMethod>)?;
         let contents = resources.resolve(&request.uri, |route, variables| route.read(self.app.clone(), &request.uri, variables))?.await?;
         let cached = self.ttl_ms.into_iter().fold(ReadResourceResult::new(contents), ReadResourceResult::with_ttl_ms);
-        Ok(self.cache_scope.into_iter().fold(cached, ReadResourceResult::with_cache_scope).into())
+        Ok(self.routers.settings.cache_scope.into_iter().fold(cached, ReadResourceResult::with_cache_scope).into())
     }
 
     // --- [TASKS]
@@ -507,7 +496,7 @@ where A: Server
 impl<A> Hub<Router<A>>
 where A: Server
 {
-    pub async fn routed(identity: Implementation, settings: Settings, build: impl AsyncFnOnce(Routers<A>) -> Result<A, A::Error>) -> Result<Arc<Self>, A::Error> {
+    pub async fn routed(identity: Implementation, settings: Settings, build: impl AsyncFnOnce(Arc<Routers<A>>) -> Result<A, A::Error>) -> Result<Arc<Self>, A::Error> {
         Router::new(identity, settings, build).await.map(Self::new)
     }
 }

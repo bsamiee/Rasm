@@ -1,7 +1,7 @@
 use core::cmp::Ordering;
 use core::iter;
 use core::ops::RangeInclusive;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use indexmap::IndexMap;
 use itertools::Itertools as _;
@@ -19,7 +19,7 @@ use super::{DrawingError, Extent, Node, Refusal};
 
 pub(super) struct Hierarchy {
     pub(super) titles: IndexMap<NodeIndex, Extent>,
-    pub(super) nodes: BTreeMap<NodeIndex, Node>,
+    pub(super) nodes: IndexMap<NodeIndex, Node>,
     pub(super) parents: DiGraphMap<NodeIndex, ()>,
     subtrees: IndexMap<NodeIndex, RangeInclusive<usize>>,
 }
@@ -35,7 +35,7 @@ impl Hierarchy {
     where
         Ty: EdgeType,
     {
-        let nodes = graph.node_references().map(|(index, weight)| (index, node(index, weight))).collect::<BTreeMap<_, _>>();
+        let nodes = graph.node_references().map(|(index, weight)| (index, node(index, weight))).collect::<IndexMap<_, _>>();
         let parents = DiGraphMap::<NodeIndex, ()>::from_edges(nodes.iter().filter_map(|(&child, &Node { parent, .. })| parent.map(|parent| (child, parent))));
 
         let missing = |member: NodeIndex| (!graph.contains_node(member)).then_some((member, Refusal::Missing));
@@ -91,7 +91,7 @@ impl Hierarchy {
         iter::successors(parent(member), move |&cluster| parent(cluster))
     }
 
-    pub(super) fn is_cluster(&self, member: NodeIndex) -> bool { self.subtrees.get(&member).is_some_and(|range| range.start() != range.end()) }
+    pub(super) fn cluster(&self, member: NodeIndex) -> Option<&RangeInclusive<usize>> { self.subtrees.get(&member).filter(|range| range.start() != range.end()) }
 
     pub(super) fn aggregate<V>(&self, values: impl IntoIterator<Item = (NodeIndex, V)>, join: impl Fn(&V, V) -> V) -> HashMap<NodeIndex, V>
     where V: Copy {
@@ -110,7 +110,7 @@ impl Hierarchy {
             .then_some(&self.nodes)
             .into_iter()
             .flatten()
-            .filter_map(move |(&member, &Node { extent, .. })| self.titles.get(&member).copied().or_else(|| (!self.is_cluster(member)).then_some(extent)).map(|extent| (member, extent)))
+            .filter_map(move |(&member, &Node { extent, .. })| self.titles.get(&member).copied().or_else(|| self.cluster(member).is_none().then_some(extent)).map(|extent| (member, extent)))
             .flat_map(move |(member, extent)| self.ancestors(member).filter_map(move |cluster| self.titles.get(&cluster).map(|&title| ((cluster, title), (member, extent)))))
     }
 
@@ -119,7 +119,7 @@ impl Hierarchy {
     pub(super) fn linked(&self, source: NodeIndex, target: NodeIndex) -> bool {
         match self.nesting(source, target) {
             None => true,
-            Some(Ordering::Equal) => !self.is_cluster(source),
+            Some(Ordering::Equal) => self.cluster(source).is_none(),
             Some(Ordering::Greater | Ordering::Less) => false,
         }
     }
@@ -133,26 +133,19 @@ impl Hierarchy {
         }
     }
 
-    pub(super) fn endpoints<N, E, Ty, I>(&self, graph: &StableGraph<N, E, Ty>, ends: I) -> impl Fn(NodeIndex) -> NodeIndex + use<N, E, Ty, I>
-    where
-        Ty: EdgeType,
-        I: IntoIterator<Item = NodeIndex>,
-    {
-        let children = ends
-            .into_iter()
-            .filter(|&end| self.is_cluster(end))
-            .unique()
-            .filter_map(|cluster| {
-                let outside = graph.neighbors_undirected(cluster).filter(|&neighbor| !self.contains(cluster, neighbor)).collect::<HashSet<_>>();
-                self.subtrees
-                    .get_range(self.subtrees[&cluster].clone())?
-                    .iter()
-                    .filter_map(|(&node, range)| (range.start() == range.end()).then_some(node))
-                    .find_or_last(|&leaf| graph.neighbors_undirected(leaf).all(|neighbor| !outside.contains(&neighbor)))
-                    .map(|leaf| (cluster, leaf))
-            })
-            .collect::<HashMap<_, _>>();
-        move |member| children.get(&member).copied().unwrap_or(member)
+    pub(super) fn endpoints<N, E, Ty, S>(&self, graph: &StableGraph<N, E, Ty>) -> impl FnMut((EdgeIndex, NodeIndex, NodeIndex, S)) -> ((EdgeIndex, NodeIndex, NodeIndex, S), NodeIndex, NodeIndex)
+    where Ty: EdgeType {
+        let mut children = HashMap::new();
+        let child = move |cluster, range: &RangeInclusive<usize>| {
+            let outside = graph.neighbors_undirected(cluster).filter(|&neighbor| !self.contains(cluster, neighbor)).collect::<HashSet<_>>();
+            self.subtrees[range.clone()]
+                .iter()
+                .filter_map(|(&node, range)| (range.start() == range.end()).then_some(node))
+                .find_or_last(|&leaf| graph.neighbors_undirected(leaf).all(|neighbor| !outside.contains(&neighbor)))
+                .unwrap_or(cluster)
+        };
+        let mut leaf = move |member| self.cluster(member).map_or(member, |range| *children.entry(member).or_insert_with(|| child(member, range)));
+        move |edge @ (_, source, target, _)| (edge, leaf(source), leaf(target))
     }
 
     fn contains(&self, cluster: NodeIndex, member: NodeIndex) -> bool { self.subtrees.get(&cluster).zip(self.subtrees.get(&member)).is_some_and(|(cluster, member)| cluster.contains(member.end())) }

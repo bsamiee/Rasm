@@ -3,7 +3,6 @@ use std::collections::{BTreeSet, HashSet};
 
 use indexmap::IndexMap;
 use lopdf::{Dictionary, Object, ObjectId, Stream};
-use smallvec::SmallVec;
 
 use crate::PdfError;
 
@@ -25,29 +24,14 @@ impl Relocation {
         object
     }
 
+    #[stacksafe::stacksafe]
     pub(crate) fn rewrite(&self, object: &mut Object) {
-        let mut pending = SmallVec::<_, 8>::new();
-        pending.push(object);
-        iter::from_fn(|| {
-            let node = pending.pop()?;
-            Some(match node {
-                Object::Reference(source) => {
-                    let target = self.target(*source);
-                    Some((node, target))
-                }
-                Object::Array(items) => {
-                    pending.extend(items);
-                    None
-                }
-                Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => {
-                    pending.extend(entries.as_hashmap_mut().values_mut());
-                    None
-                }
-                _ => None,
-            })
-        })
-        .flatten()
-        .for_each(|(slot, target)| *slot = target.map_or(Object::Null, Object::Reference));
+        match object {
+            Object::Reference(id) => *object = self.target(*id).map_or(Object::Null, Object::Reference),
+            Object::Array(items) => items.iter_mut().for_each(|item| self.rewrite(item)),
+            Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => entries.iter_mut().for_each(|(_, item)| self.rewrite(item)),
+            _ => (),
+        }
     }
 
     pub(crate) fn dictionary(&self, fields: impl IntoIterator<Item = (Vec<u8>, Object)>) -> Dictionary { fields.into_iter().map(|(key, value)| (key, self.remap(value))).collect() }

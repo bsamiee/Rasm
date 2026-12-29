@@ -74,27 +74,20 @@ fn resampling_refuses_impossible_resolution(#[case] seconds: i64) -> Result<(), 
 #[test]
 fn half_hour_upsampling_interpolates_state_and_flux_at_their_distinct_times() -> Result<(), Failure> {
     let start = start()?;
-    let hours = Hours::try_new((), vec![
-        Hour {
-            dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(10.0)),
-            global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(100.0)),
-            wind_direction: Some(Angle::new::<degree>(350.0)),
-            ..hour(start, 0, 3600)?
-        },
-        Hour {
-            dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(30.0)),
-            global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(300.0)),
-            wind_direction: Some(Angle::new::<degree>(10.0)),
-            ..hour(start, 3600, 3600)?
-        },
-    ])?;
+    let source = [(0, 10.0, 100.0, 350.0), (3600, 30.0, 300.0, 10.0)].into_iter().map(|(offset, temperature, flux, direction)| {
+        Ok::<_, jiff::Error>(Hour {
+            dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(temperature)),
+            global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(flux)),
+            wind_direction: Some(Angle::new::<degree>(direction)),
+            ..hour(start, offset, 3600)?
+        })
+    });
+    let hours = Hours::try_new((), source.collect::<Result<_, _>>()?)?;
     let sampled = hours.resampled(SignedDuration::from_secs(1800), SignedDuration::ZERO)?;
-    let records: &[Hour] = sampled.as_ref();
-    assert_eq!(records.iter().map(|hour| hour.interval.end.duration_since(start).as_secs()).collect::<Vec<_>>(), [1800, 3600, 5400, 7200]);
-    let temperatures = records.iter().map(|hour| hour.dry_bulb.map(|value| value.get::<degree_celsius>())).collect::<Vec<_>>();
-    assert_eq!(temperatures, [Some(10.0), Some(10.0), Some(20.0), Some(30.0)]);
-    let fluxes = records.iter().map(|hour| hour.global_irradiance.map(|value| value.get::<watt_per_square_meter>())).collect::<Vec<_>>();
-    assert_eq!(fluxes, [Some(100.0), Some(150.0), Some(250.0), Some(300.0)]);
+    let records = AsRef::<[Hour]>::as_ref(&sampled).as_array::<4>().ok_or(Location::caller())?.each_ref();
+    assert_eq!(records.map(|hour| hour.interval.end.duration_since(start).as_secs()), [1800, 3600, 5400, 7200]);
+    assert_eq!(records.map(|hour| hour.dry_bulb.map(|value| value.get::<degree_celsius>())), [10.0, 10.0, 20.0, 30.0].map(Some));
+    assert_eq!(records.map(|hour| hour.global_irradiance.map(|value| value.get::<watt_per_square_meter>())), [100.0, 150.0, 250.0, 300.0].map(Some));
     let direction = records[2].wind_direction.ok_or(Location::caller())?.get::<degree>();
     assert_abs_diff_eq!((direction + 180.0).rem_euclid(360.0) - 180.0, 0.0, epsilon = 1.0e-10);
     Ok(())
@@ -204,13 +197,13 @@ fn completed_extraterrestrial_irradiance_is_zero_at_night_and_near_solar_constan
 }
 
 #[rstest]
-#[case::overcast(0.1, 0.991, 1.0e-9)]
-#[case::low_boundary_before(0.219_999, 0.980_200_09, 1.0e-9)]
-#[case::low_boundary_after(0.220_001, 0.979_927_476_054, 1.0e-9)]
-#[case::partly_cloudy(0.5, 0.65915, 1.0e-9)]
-#[case::high_boundary_before(0.799_999, 0.165_269_420_444, 1.0e-9)]
-#[case::high_boundary_after(0.800_001, 0.165, 1.0e-9)]
-fn erbs_1982_partitions_global_into_beam_and_diffuse(#[case] clearness: f64, #[case] diffuse_fraction: f64, #[case] tolerance: f64) -> Result<(), Failure> {
+#[case::overcast(0.1, 0.991)]
+#[case::low_boundary_before(0.219_999, 0.980_200_09)]
+#[case::low_boundary_after(0.220_001, 0.979_927_476_054)]
+#[case::partly_cloudy(0.5, 0.65915)]
+#[case::high_boundary_before(0.799_999, 0.165_269_420_444)]
+#[case::high_boundary_after(0.800_001, 0.165)]
+fn erbs_1982_partitions_global_into_beam_and_diffuse(#[case] clearness: f64, #[case] diffuse_fraction: f64) -> Result<(), Failure> {
     let start = start()?;
     let site = place(0.0, 0.0, 0.0)?;
     let midpoint = start.checked_add(SignedDuration::from_secs(1800))?;
@@ -225,7 +218,7 @@ fn erbs_1982_partitions_global_into_beam_and_diffuse(#[case] clearness: f64, #[c
     let records: &[Hour] = filled.as_ref();
     let direct = records[0].direct_irradiance.ok_or(Location::caller())?.get::<watt_per_square_meter>();
     let diffuse = records[0].diffuse_irradiance.ok_or(Location::caller())?.get::<watt_per_square_meter>();
-    assert_abs_diff_eq!(diffuse / global, diffuse_fraction, epsilon = tolerance);
+    assert_abs_diff_eq!(diffuse / global, diffuse_fraction, epsilon = 1.0e-9);
     assert_abs_diff_eq!(direct.mul_add(cosine, diffuse), global, epsilon = 1.0e-9);
     Ok(())
 }

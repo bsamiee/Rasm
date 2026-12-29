@@ -239,26 +239,27 @@ impl Service {
         Ok(Self { socket, client, requests: 0 })
     }
 
+    fn replies(&mut self) -> impl Stream<Item = Result<(String, Map<String, Value>), UxpError>> + Unpin {
+        let (request, client) = (self.requests, self.client);
+        frames(&mut self.socket).try_filter_map(move |frame| {
+            ready(match frame {
+                Frame::Reply { request_id, error, answer } if request_id == request => Ok(Some((error, answer))),
+                Frame::DidRemoveRuntimeClient { id } if id == client => Err(UxpError::Disconnected { id }),
+                Frame::DidAddRuntimeClient { .. } | Frame::DidRemoveRuntimeClient { .. } | Frame::DidCompleteConnection | Frame::Reply { .. } | Frame::Other => Ok(None),
+            })
+        })
+    }
+
     async fn request<T>(&mut self, action: &'static str, fields: impl Serialize) -> Result<T, UxpError>
     where T: DeserializeOwned {
         self.requests = self.requests.strict_add(1);
-        let asked = self.requests;
-        self.socket.send(text(&json!({ "command": "proxy", "clientId": self.client, "requestId": asked, "message": Plugin { action, fields } }))).await?;
-        let replied = frames(&mut self.socket)
-            .try_filter_map(|frame| {
-                ready(Ok(match frame {
-                    Frame::Reply { request_id, error, answer } if request_id == asked => Some((error, answer)),
-                    Frame::DidAddRuntimeClient { .. } | Frame::DidRemoveRuntimeClient { .. } | Frame::DidCompleteConnection | Frame::Reply { .. } | Frame::Other => None,
-                }))
-            })
-            .try_next()
-            .await?;
-        let (error, answer) = replied.ok_or(UxpError::Closed)?;
+        self.socket.send(text(&json!({ "command": "proxy", "clientId": self.client, "requestId": self.requests, "message": Plugin { action, fields } }))).await?;
+        let (error, answer) = self.replies().try_next().await?.ok_or(UxpError::Closed)?;
         error.is_empty().ok_or_else(|| UxpError::Refused { action, error })?;
         serde_path_to_error::deserialize(Value::Object(answer)).map_err(|source| UxpError::Decoded { subject: action.to_owned(), source })
     }
 
-    async fn drain(&mut self) -> Result<(), UxpError> { frames(&mut self.socket).try_for_each(|_| ready(Ok(()))).await }
+    async fn drain(&mut self) -> Result<(), UxpError> { self.replies().try_for_each(|_| ready(Ok(()))).await }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -271,6 +272,8 @@ pub(crate) enum UxpError {
     Unanswered { limit: Duration, source: time::error::Elapsed },
     #[error("UXP Developer Tools closed the connection")]
     Closed,
+    #[error("UXP runtime client {id} disconnected")]
+    Disconnected { id: u64 },
     #[error("UXP session abandoned by its caller")]
     Abandoned,
     #[error("{action} refused: {error}")]
@@ -314,11 +317,14 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
 
         let (service, session) = loaded.insert(
             answered(async {
-                let (stream, starting) = cfg_select! {
-                    target_os = "macos" => tools.connect(&mut owned).await?,
-                    _ => tools.connect().await?,
+                let connecting = async {
+                    let (stream, starting) = cfg_select! {
+                        target_os = "macos" => tools.connect(&mut owned).await?,
+                        _ => tools.connect().await?,
+                    };
+                    Service::connect(stream, &wanted, starting).await
                 };
-                let mut service = Service::connect(stream, &wanted, starting).await?;
+                let mut service = quit.run_until_cancelled(connecting).await.ok_or(UxpError::Abandoned)??;
                 let session = service.request::<Loaded>(action, fields).await?;
                 Ok((service, session))
             })
@@ -346,8 +352,9 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
     }
     .await;
 
-    let disabled = OptionFuture::from(inspector.as_mut().filter(|runtime| !runtime.is_terminated()).map(|runtime| answered(inspector::disable(runtime)))).await;
-    let unloading = loaded.as_mut().filter(|_| entry == Entry::Plugin);
+    let connected = !matches!(run, Err(UxpError::Disconnected { .. }));
+    let disabled = OptionFuture::from(inspector.as_mut().filter(|runtime| connected && !runtime.is_terminated()).map(|runtime| answered(inspector::disable(runtime)))).await;
+    let unloading = loaded.as_mut().filter(|_| connected && entry == Entry::Plugin);
     let unloaded = OptionFuture::from(unloading.map(|(service, session)| answered(service.request::<IgnoredAny>("unload", &*session)))).await;
     iter::chain(disabled, unloaded.map(|outcome| outcome.map(drop))).filter_map(Result::err).for_each(report);
     #[cfg(target_os = "macos")]

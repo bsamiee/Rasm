@@ -21,7 +21,7 @@ use heck::{ToKebabCase as _, ToShoutySnakeCase as _};
 use itertools::{Either, Itertools as _};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use rasm_processes::signals::{Signal, subscribe};
-use rasm_telemetry::process::{self, Filter, Layer, Lenient, MakeWriter, Program, Refusal, Variable};
+use rasm_telemetry::process::{self, Filter, Layer, Lenient, MakeWriter, Program, Variable};
 use strum::VariantArray as _;
 use tokio::runtime::Builder;
 use tracing_subscriber::layer::Identity;
@@ -250,6 +250,14 @@ impl From<InvocationError> for sysexits::ExitCode {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#[cfg(any(feature = "console", feature = "tui"))]
+pub(crate) fn stdout_styles(styles: &Styles) -> &Styles {
+    match anstream::AutoStream::choice(&io::stdout()) {
+        anstream::ColorChoice::Never => const { &Styles::plain() },
+        _ => styles,
+    }
+}
+
 fn augmented(program: Command, augment: impl FnOnce(Command) -> Command) -> Command {
     let (about, long_about) = (program.get_about().cloned(), program.get_long_about().cloned());
     augment(program).about(Resettable::from(about)).long_about(Resettable::from(long_about))
@@ -326,7 +334,7 @@ impl<B, L: Layer> Application<B, L> {
             failures.into_nonempty_iter().next().0.into()
         }
 
-        let Self { telemetry: program, layer, executor } = self;
+        let Self { telemetry: mut program, layer, executor } = self;
         let factory = || {
             fn prefixed(command: Command, prefix: &str) -> Command {
                 command
@@ -378,40 +386,36 @@ impl<B, L: Layer> Application<B, L> {
             error if error.use_stderr() => printed(error, status(sysexits::ExitCode::Usage)),
             error => printed(error, ExitCode::SUCCESS),
         };
-        let started = completed.map_err(|error| Either::Right(exited(&error))).and_then(|completed| {
-            (!completed).ok_or(Either::Right(ExitCode::SUCCESS))?;
-            command.try_get_matches_from_mut(arguments).map_err(|error| manual.get().cloned().map_or_else(|| Either::Right(exited(&error)), Either::Left))
-        });
-        let reported = |error: InvocationError| printed(&clap::Error::raw(ErrorKind::Io, format_args!("{}\n", Report::new(&error))).with_cmd(&command), status(error.into()));
-        let written = |destination: Utf8PathBuf| {
-            try bikeshed Result<(), InvocationError> {
-                fs_err::create_dir_all(&destination).map_err(InvocationError::File)?;
-                let mut documented = factory().disable_help_subcommand(true);
-                documented.build();
-                let applets = documented.is_no_binary_name_set().then(|| documented.get_subcommands().cloned().collect());
-                applets
-                    .unwrap_or_else(|| vec![documented])
-                    .into_iter()
-                    .try_for_each(|page| clap_mangen::generate_to(page, &destination))
-                    .map_err(|source| InvocationError::Io { operation: Operation::Manual(destination), source })?
-            }
-            .map_or_else(reported, |()| ExitCode::SUCCESS)
-        };
-
         let finished = try bikeshed Result<ExitCode, ExitCode> {
-            let mut matches = started.map_err(|action| action.either(written, convert::identity))?;
+            (!completed.map_err(|error| exited(&error))?).ok_or(ExitCode::SUCCESS)?;
+            let parsed = command.try_get_matches_from_mut(arguments);
+            let reported = |error: InvocationError| printed(&clap::Error::raw(ErrorKind::Io, format_args!("{}\n", Report::new(&error))).with_cmd(&command), status(error.into()));
+            let written = |destination: Utf8PathBuf| {
+                try bikeshed Result<(), InvocationError> {
+                    fs_err::create_dir_all(&destination)?;
+                    let mut documented = factory().disable_help_subcommand(true);
+                    documented.build();
+                    let applets = documented.is_no_binary_name_set().then(|| documented.get_subcommands().cloned().collect());
+                    applets
+                        .unwrap_or_else(|| vec![documented])
+                        .into_iter()
+                        .try_for_each(|page| clap_mangen::generate_to(page, &destination))
+                        .map_err(|source| InvocationError::Io { operation: Operation::Manual(destination), source })?
+                }
+                .map_or_else(reported, |()| ExitCode::SUCCESS)
+            };
+            let mut matches = parsed.map_err(|error| manual.get().cloned().map_or_else(|| exited(&error), written))?;
             let (export, settings) = environment(&command, &matches);
-            let chosen = EnumMap::from_fn(|root: Root| matches.remove_one::<Result<Option<Utf8PathBuf>, Refusal>>(root.into()).unwrap_or(Ok(None)));
+            let chosen = EnumMap::from_fn(|root: Root| program.setting::<Utf8PathBuf>(matches.remove_one(root.into())));
             let Augmented { options: Options { color, telemetry }, args } = Augmented::<Options, A>::from_arg_matches_mut(&mut matches).map_err(|error| exited(&error.format(&mut command.clone())))?;
             color.write_global();
 
             let executable = env::current_exe().map_err(|source| reported(InvocationError::Io { operation: Operation::Executable, source }))?;
             let executor = executor(&args).enable_all().build().map_err(|source| reported(InvocationError::Io { operation: Operation::Executor, source }))?;
             let defaults = directories.folders(command.get_name());
-            let folders = EnumMap::from_fn(|folder: Folder| chosen[Root::from(folder)].as_ref().ok().and_then(Option::as_ref).map(|root| folder.nested(root.clone())).or_else(|| defaults(folder)));
+            let folders = EnumMap::from_fn(|folder: Folder| chosen[Root::from(folder)].clone().map(|root| folder.nested(root)).or_else(|| defaults(folder)));
 
             let (log, styles) = (folders[Folder::Output(Artifact::Log)].clone(), command.get_styles().clone());
-            let program = Program { refused: program.refused.into_iter().chain(chosen.into_values().filter_map(Result::err)).collect(), ..program };
             executor.block_on(async {
                 match subscribe(Signal::VARIANTS.iter().copied()) {
                     Ok(signals) => telemetry

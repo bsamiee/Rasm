@@ -1,4 +1,3 @@
-use core::assert_matches;
 use core::net::SocketAddr;
 use core::pin::{Pin, pin};
 use core::time::Duration;
@@ -10,12 +9,12 @@ use futures::{FutureExt as _, future, stream};
 use rasm_mcp::http::{Stage, bind, serve};
 use reqwest::{Client, StatusCode, Version};
 use rstest::rstest;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio::time::{self, Instant};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
 
-use super::{DRAIN, GRACE, LOOPBACK, assert_abandoned};
+use super::{DRAIN, GRACE, LOOPBACK, assert_abandoned, observing};
 use crate::errors::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -108,15 +107,12 @@ async fn drain_precedes_closing_and_in_flight_request_completes(#[case] version:
     let drain_completed = CancellationToken::new();
     let finished = CancellationToken::new();
     let (requests, receive) = mpsc::unbounded_channel();
-    let (send_closing, receive_closing) = oneshot::channel();
+    let (router, receive_closing) = observing(|| gate.router());
 
     let client = client(version)?;
     let server = serve(
         listeners,
-        |closing| {
-            assert_matches!(send_closing.send(closing), Ok(()));
-            gate.router()
-        },
+        router,
         ended.cancelled(),
         async {
             drain_entered.cancel();
@@ -167,19 +163,9 @@ async fn abandoned_server(#[case] version: Version, #[case] deadline: Option<Dur
     let _release = gate.release.drop_guard_ref();
     let ended = CancellationToken::new();
     let (requests, receive) = mpsc::unbounded_channel();
-    let (send_closing, receive_closing) = oneshot::channel();
+    let (router, receive_closing) = observing(|| gate.router());
     let client = client(version)?;
-    let server = serve(
-        listeners,
-        |closing| {
-            assert_matches!(send_closing.send(closing), Ok(()));
-            gate.router()
-        },
-        ended.cancelled(),
-        async { time::sleep(DRAIN).await },
-        UnboundedReceiverStream::new(receive),
-        GRACE,
-    );
+    let server = serve(listeners, router, ended.cancelled(), async { time::sleep(DRAIN).await }, UnboundedReceiverStream::new(receive), GRACE);
     let mut request = pin!(exchange(&client, address, "/held"));
     let coordination = async {
         let _ended = ended.drop_guard_ref();

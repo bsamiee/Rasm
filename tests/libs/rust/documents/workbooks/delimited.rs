@@ -124,10 +124,9 @@ fn rows_streams_a_sorted_workbook_view_with_distinct_date_and_clock_values() -> 
     let [later, earlier] = [visit(16, 12, 0)?, visit(15, 8, 15)?];
     workspace.edit(|edit| {
         edit.insert(sheet, first, iter::zip([due, time], later))?;
-        edit.insert(sheet, second, iter::zip([due, time], earlier))?;
-        Ok(())
+        edit.insert(sheet, second, iter::zip([due, time], earlier))
     })?;
-    let view = View { sort: vec![Sort { field: due, descending: false, blanks_first: false }], fields: Some(vec![time, due]), ..View::default() };
+    let view = View { sort: vec![Sort::ascending(due)], fields: Some(vec![time, due]), ..View::default() };
     let selection = view.select(&workspace, sheet)?;
     let columns = Columns::new(&workspace, selection.sheet, selection.fields.iter().copied())?;
     let headers = columns.headers().map(Data::from).collect::<Vec<_>>();

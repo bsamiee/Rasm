@@ -5,7 +5,7 @@ use core::range::RangeInclusive;
 use csaps::CubicSmoothingSpline;
 use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrixView, DVector};
-use ndarray::{Array1, Array2, ArrayD, ArrayRef1, ArrayRef2, ArrayView, ArrayView1, ArrayView2, ArrayViewD, Axis, Dimension, IxDyn, Slice, Zip, concatenate};
+use ndarray::{Array1, Array2, ArrayD, ArrayRef1, ArrayView, ArrayView1, ArrayView2, ArrayViewD, Axis, Dimension, IxDyn, Slice, Zip, concatenate};
 use nonempty_collections::{NESlice, NEVec};
 use strict_num::NormalizedF64;
 use validated::Validated;
@@ -63,9 +63,12 @@ impl Spline {
         };
         let monotone = |widths: &[f64], lane: ArrayView1<'_, f64>| -> Vec<f64> {
             let secants = iter::zip(widths, lane.iter().array_windows()).map(|(width, [start, last])| (last - start) / width).collect::<Vec<_>>();
+            let fraction = |width: f64, other: f64| {
+                let scale = width.max(other);
+                (width / scale) / (width / scale + other / scale)
+            };
             let edge = |near: f64, far: f64, width: f64, next: f64| {
-                let scale = width.max(next);
-                let share = (width / scale) / (width / scale + next / scale);
+                let share = fraction(width, next);
                 let slope = share.mul_add(-far, share.mul_add(near, near));
                 match slope {
                     _ if near == 0.0 || slope.is_sign_negative() != near.is_sign_negative() => 0.0,
@@ -76,9 +79,7 @@ impl Spline {
             let interior = iter::zip(widths.array_windows(), secants.array_windows()).map(|(&[before, after], &pair)| match pair {
                 [0.0, _] | [_, 0.0] => 0.0,
                 [left, right] if left.is_sign_negative() == right.is_sign_negative() => {
-                    let scale = before.max(after);
-                    let share = (after / scale) / (before / scale + after / scale);
-                    let first = (1.0 + share) / 3.0;
+                    let first = (1.0 + fraction(after, before)) / 3.0;
                     let slope = left.abs().min(right.abs());
                     left.signum() * (slope / first.mul_add(slope / left.abs(), (1.0 - first) * (slope / right.abs())))
                 }
@@ -94,10 +95,6 @@ impl Spline {
                 .collect::<Vec<_>>();
             (0..rows[0].len()).flat_map(|block| rows.iter().map(move |row| row[block])).collect()
         };
-        let fitted_value = |constants: &ArrayRef2<f64>, endpoint: &ArrayRef2<f64>, row, point: usize| match point.checked_sub(constants.ncols()) {
-            Some(boundary) => endpoint[(row, boundary)],
-            None => constants[(row, point)],
-        };
         let cross_validated = |sites: ArrayView1<'_, f64>, weights: Option<ArrayView1<'_, f64>>, lanes: ArrayView2<'_, f64>| -> Result<(Array2<f64>, Option<f64>, f64), AnalysisError> {
             let points = sites.len();
             let responses = Array2::from_shape_fn((points + lanes.nrows(), points), |(lane, point)| match lane.checked_sub(points) {
@@ -111,9 +108,13 @@ impl Spline {
                 let pieces = spline.pieces();
                 let coefficients = spline.coeffs();
                 let constants = coefficients.slice_axis(Axis(1), Slice::from((spline.order() - 1) * pieces..));
-                let endpoint = fit.evaluate(sites.slice_axis_move(Axis(0), Slice::from(pieces..)))?;
-                let freedom = constants.diag().iter().copied().chain(iter::once(endpoint[(pieces, 0)])).map(|entry| 1.0 - entry).sum::<f64>().max(f64::EPSILON * points as f64);
-                let lack = Zip::indexed(lanes).fold(0.0, |sum, (lane, point), observed| (observed - fitted_value(&constants, &endpoint, points + lane, point)).powi(2).mul_add(weight(point), sum));
+                let endpoint = fit.evaluate(sites.slice_axis_move(Axis(0), Slice::from(pieces..)))?.index_axis_move(Axis(1), 0);
+                let freedom = constants.diag().iter().copied().chain(iter::once(endpoint[pieces])).map(|entry| 1.0 - entry).sum::<f64>().max(f64::EPSILON * points as f64);
+                let lack = Zip::indexed(lanes).fold(0.0, |sum, (lane, point), observed| {
+                    let row = points + lane;
+                    let fitted = constants.get((row, point)).unwrap_or(&endpoint[row]);
+                    (observed - fitted).powi(2).mul_add(weight(point), sum)
+                });
                 Ok((fit, (lack / freedom) * (points as f64 / freedom), points as f64 - freedom))
             };
             let reach = -f64::EPSILON.ln();
@@ -263,20 +264,28 @@ impl SplineAxis {
             (power..order).rev().map(move |exponent| ((order - 1 - exponent) * pieces + piece, Spline::falling(exponent, power) * distance.powi((exponent - power).strict_cast::<i32>())))
         };
         let outside = |position| AnalysisError::Outside { dimension, at: position };
-        let at = period.map_or(at, |period| {
-            let offset = match at - span.start {
-                difference if difference.is_finite() => difference,
-                _ => at.rem_euclid(period) - span.start.rem_euclid(period),
-            };
-            span.start + offset.rem_euclid(period)
-        });
-        let edge = at.clamp(span.start, span.last);
-        let derivative = match reading {
-            Reading::Derivative(times) => NonZero::<usize>::from(times).get(),
-            Reading::Value | Reading::Integral(_) => 0,
+        let point = |derivative| {
+            let at = period.map_or(at, |period| {
+                let offset = match at - span.start {
+                    difference if difference.is_finite() => difference,
+                    _ => at.rem_euclid(period) - span.start.rem_euclid(period),
+                };
+                span.start + offset.rem_euclid(period)
+            });
+            let edge = at.clamp(span.start, span.last);
+            match (extrapolation, derivative) {
+                _ if span.contains(&at) => Ok(local(at, derivative).collect()),
+                (Extrapolation::Cubic, _) => Ok(local(at, derivative).collect()),
+                (Extrapolation::Refuse, _) => Err(outside(at)),
+                (Extrapolation::Clamp, 0) | (Extrapolation::Linear, 1) => Ok(local(edge, derivative).collect()),
+                (Extrapolation::Linear, 0) => Ok(local(edge, 0).chain(local(edge, 1).map(|(index, weight)| (index, weight * (at - edge)))).collect()),
+                (Extrapolation::Clamp | Extrapolation::Linear, _) => Ok(Vec::new()),
+            }
         };
-        match (reading, extrapolation) {
-            (Reading::Integral(interval), Extrapolation::Refuse | Extrapolation::Clamp | Extrapolation::Linear | Extrapolation::Cubic) => {
+        match reading {
+            Reading::Value => point(0),
+            Reading::Derivative(times) => point(NonZero::<usize>::from(times).get()),
+            Reading::Integral(interval) => {
                 [interval.start, interval.last].into_iter().find(|end| !span.contains(end)).map_or(Ok(()), |end| Err(outside(end)))?;
                 Ok(breaks
                     .array_windows()
@@ -290,13 +299,6 @@ impl SplineAxis {
                     })
                     .collect())
             }
-            (Reading::Value | Reading::Derivative(_), Extrapolation::Cubic) => Ok(local(at, derivative).collect()),
-            (Reading::Value | Reading::Derivative(_), Extrapolation::Refuse | Extrapolation::Clamp | Extrapolation::Linear) if span.contains(&at) => Ok(local(at, derivative).collect()),
-            (Reading::Value | Reading::Derivative(_), Extrapolation::Refuse) => Err(outside(at)),
-            (Reading::Value, Extrapolation::Clamp) => Ok(local(edge, 0).collect()),
-            (Reading::Value, Extrapolation::Linear) => Ok(local(edge, 0).chain(local(edge, 1).map(|(index, weight)| (index, weight * (at - edge)))).collect()),
-            (Reading::Derivative(times), Extrapolation::Linear) if times == NonZero::<u8>::MIN => Ok(local(edge, 1).collect()),
-            (Reading::Derivative(_), Extrapolation::Clamp | Extrapolation::Linear) => Ok(Vec::new()),
         }
     }
 }

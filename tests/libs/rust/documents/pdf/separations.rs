@@ -17,7 +17,7 @@ use typed_floats::as_const;
 use uom::si::area::square_inch;
 
 use crate::errors::Failure;
-use crate::fixtures::{cmyk_intent, raw_pages, raw_pdf};
+use crate::fixtures::{cmyk_intent, configured_pdf, raw_pages, raw_pdf};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -130,11 +130,7 @@ fn oversized_process_and_spot_plates_share_physical_coordinates(#[case] alpha: f
 
 #[test]
 fn ink_runs_and_areas_keep_the_native_grid_even_on_fractional_paper() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [72.5, 73.5], [b"1 1 1 0 k 0 0 36 74 re f 40 0 36 74 re f"], |_, _| {})?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let document = Document::new(pdf.finish(), None)?;
+    let document = configured_pdf([72.5, 73.5], [b"1 1 1 0 k 0 0 36 74 re f 40 0 36 74 re f"], |_, _| {})?;
     let page = Output::All.page(&document, 0, const { NonZero::new(72).unwrap() })?;
     let tint = |x| page.sample(Point::new(x, 0.5)).into_iter().flatten().find(|(key, _)| *key == "Cyan").map(|(_, tint)| tint);
     assert_eq!([35.9, 36.0, 40.0, 72.5].map(tint), [Some(255), Some(0), Some(255), None]);

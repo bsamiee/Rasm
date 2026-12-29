@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -6,6 +8,12 @@ edition.workspace = true
 description       = "Architectural visibility, linework, and drafting benchmarks"
 
 # --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "workloads/lib.rs"
+test    = false
+doctest = false
+bench   = false
 
 [[bench]]
 name    = "timing"
@@ -24,9 +32,8 @@ harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dev-dependencies]
+[dependencies]
 enum-map.workspace                   = true
-gungraun.workspace                   = true
 indexmap.workspace                   = true
 itertools.workspace                  = true
 kurbo.workspace                      = true
@@ -37,7 +44,7 @@ nonempty-collections.workspace       = true
 parlance.workspace                   = true
 parry3d-f64.workspace                = true
 rand.workspace                       = true
-rasm-bench.workspace                 = true
+rasm-bench                           = { workspace = true, public = true }
 rasm-drafting.workspace              = true
 rasm-drawing                         = { workspace = true, features = ["views"] }
 rasm-mesh.workspace                  = true
@@ -46,6 +53,9 @@ strum.workspace                      = true
 typed_floats.workspace               = true
 typst-assets.workspace               = true
 uom.workspace                        = true
+
+[dev-dependencies]
+gungraun.workspace = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

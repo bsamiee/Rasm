@@ -58,7 +58,7 @@ async fn closure_orders_diamond_dependencies_after_all_importers_without_duplica
     let left = main.join("left.ifcx")?;
     let right = main.join("right.ifcx")?;
     let base = main.join("base.ifcx")?;
-    let imp = |uri: &str| Import { uri: uri.into(), integrity: None };
+    let imp = |uri: &str| Import { uri: uri.into(), .. };
     let head = (main, layer_bytes("main", vec![imp("left.ifcx"), imp("right.ifcx")])?);
     let documents = [(left, layer_bytes("left", vec![imp("base.ifcx")])?), (right, layer_bytes("right", vec![imp("base.ifcx")])?), (base, layer_bytes("base", Vec::new())?)];
     let (got, calls) = resolve(Fetch { .. }, head, documents).await;
@@ -73,8 +73,8 @@ async fn closure_orders_diamond_dependencies_after_all_importers_without_duplica
 async fn closure_reports_the_members_of_a_cyclic_import_dependency() -> Result<(), Failure> {
     let main = Url::parse("https://example.com/main.ifcx")?;
     let child = main.join("child.ifcx")?;
-    let main_bytes = layer_bytes("main", vec![Import { uri: "child.ifcx".into(), integrity: None }])?;
-    let child_bytes = layer_bytes("child", vec![Import { uri: "main.ifcx".into(), integrity: None }])?;
+    let main_bytes = layer_bytes("main", vec![Import { uri: "child.ifcx".into(), .. }])?;
+    let child_bytes = layer_bytes("child", vec![Import { uri: "main.ifcx".into(), .. }])?;
     let (got, _) = resolve(Fetch { .. }, (main.clone(), main_bytes), [(child.clone(), child_bytes)]).await;
     let errors = got.err().ok_or(core::panic::Location::caller())?;
     let cycles = errors
@@ -92,7 +92,7 @@ async fn closure_reports_the_members_of_a_cyclic_import_dependency() -> Result<(
 async fn closure_refuses_unsupported_non_network_import_before_loading() -> Result<(), Failure> {
     let main = Url::parse("https://example.com/main.ifcx")?;
     let refused = Url::parse("urn:ifcx:fixture")?;
-    let bytes = layer_bytes("main", vec![Import { uri: refused.as_str().into(), integrity: None }])?;
+    let bytes = layer_bytes("main", vec![Import { uri: refused.as_str().into(), .. }])?;
     let fixture = layer_bytes("fixture", Vec::new())?;
     let (got, calls) = resolve(Fetch { .. }, (main, bytes), [(refused.clone(), fixture)]).await;
     assert_eq!(calls, 1);
@@ -148,7 +148,7 @@ async fn closure_enforces_strongest_sri_algorithm() -> Result<(), Failure> {
 async fn stack_mirror_without_trailing_slash_preserves_final_path_segment() -> Result<(), Failure> {
     let server = MockServer::start().await;
     let base_bytes = layer_bytes("base", Vec::new())?;
-    let main_bytes = layer_bytes("main", vec![Import { uri: "base.ifcx".into(), integrity: None }])?;
+    let main_bytes = layer_bytes("main", vec![Import { uri: "base.ifcx".into(), .. }])?;
     Mock::given(method("GET")).and(path("/mirror/main.ifcx")).respond_with(ResponseTemplate::new(200).set_body_bytes(main_bytes)).mount(&server).await;
     Mock::given(method("GET")).and(path("/mirror/base.ifcx")).respond_with(ResponseTemplate::new(200).set_body_bytes(base_bytes)).mount(&server).await;
 

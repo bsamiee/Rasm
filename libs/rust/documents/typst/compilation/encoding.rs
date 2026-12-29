@@ -4,7 +4,7 @@ use core::iter;
 use serde_content::{Data, Number};
 use serde_core::de::value::Error;
 use serde_path_to_error::Segment;
-use typst::foundations::{Bytes, Decimal, Dict, Str, Value};
+use typst::foundations::{Decimal, Dict, Str, Value};
 
 use crate::TypstError;
 
@@ -33,12 +33,9 @@ pub(super) fn input(value: serde_content::Value<'_>) -> Result<Dict, TypstError>
 
 fn native(input: serde_content::Value<'_>) -> Result<Value, InputError> {
     match input {
-        serde_content::Value::Unit | serde_content::Value::Option(None) => Ok(Value::None),
-        serde_content::Value::Bool(value) => Ok(Value::Bool(value)),
-        serde_content::Value::Number(value) => number(value),
-        serde_content::Value::Char(value) => Ok(Value::Str(value.into())),
-        serde_content::Value::String(value) => Ok(Value::Str(value.into())),
-        serde_content::Value::Bytes(value) => Ok(Value::Bytes(Bytes::new(value.into_owned()))),
+        serde_content::Value::Number(Number::U64(value)) => integer(value),
+        serde_content::Value::Number(Number::I128(value)) => integer(value),
+        serde_content::Value::Number(Number::U128(value)) => integer(value),
         serde_content::Value::Seq(values) | serde_content::Value::Tuple(values) => sequence(values),
         serde_content::Value::Map(entries) => object(entries.into_iter().map(|(key, value)| string_key(key).map(|key| (key, value)))),
         serde_content::Value::Option(Some(value)) => native(*value),
@@ -50,6 +47,7 @@ fn native(input: serde_content::Value<'_>) -> Result<Value, InputError> {
                 payload => at(|| Segment::Enum { variant: key.as_str().to_owned() }, data(payload)).map(|item| Value::Dict(iter::once((key, item)).collect())),
             }
         }
+        scalar => serde_content::Deserializer::new(scalar).deserialize().map_err(refuse),
     }
 }
 
@@ -88,24 +86,6 @@ fn string_key(key: serde_content::Value<'_>) -> Result<Str, InputError> {
 }
 
 // --- [NUMBERS]
-
-fn number(number: Number) -> Result<Value, InputError> {
-    match number {
-        Number::I8(value) => Ok(Value::Int(value.into())),
-        Number::I16(value) => Ok(Value::Int(value.into())),
-        Number::I32(value) => Ok(Value::Int(value.into())),
-        Number::I64(value) => Ok(Value::Int(value)),
-        Number::U8(value) => Ok(Value::Int(value.into())),
-        Number::U16(value) => Ok(Value::Int(value.into())),
-        Number::U32(value) => Ok(Value::Int(value.into())),
-        Number::U64(value) => integer(value),
-        Number::I128(value) => integer(value),
-        Number::U128(value) => integer(value),
-        Number::F32(value) => Ok(Value::Float(value.into())),
-        Number::F64(value) => Ok(Value::Float(value)),
-        other => Err(refuse(format_args!("unsupported numeric value {other:?}"))),
-    }
-}
 
 fn integer(value: impl Copy + Display + TryInto<i64>) -> Result<Value, InputError> {
     match value.try_into() {

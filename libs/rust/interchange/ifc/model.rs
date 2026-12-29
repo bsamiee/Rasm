@@ -80,7 +80,12 @@ impl Model {
 
     pub fn head(&self, name: &str) -> Option<&Composed> { self.heads.get(name).map(Arc::as_ref) }
 
-    pub fn get(&self, path: &Path) -> Result<&Composed, IfcError> { descend(&self.heads, path).map(Arc::as_ref).ok_or_else(|| IfcError::Missing { path: path.clone() }) }
+    pub fn get(&self, path: &Path) -> Result<&Composed, IfcError> { self.at(path).map(Arc::as_ref).ok_or_else(|| IfcError::Missing { path: path.clone() }) }
+
+    pub(crate) fn at(&self, path: &Path) -> Option<&Arc<Composed>> {
+        let (head, names) = path.0.split_first();
+        descend(self.heads.get(head)?, names)
+    }
 
     // --- [ATTRIBUTES]
 
@@ -110,7 +115,7 @@ impl Model {
     pub fn parents<'model>(&'model self, path: &Path) -> impl Iterator<Item = &'model Composed> + Clone + use<'model> {
         let (head, names) = path.0.split_first();
         let direct = names.split_last().and_then(|(leaf, ancestors)| {
-            let node = ancestors.iter().try_fold(self.heads.get(head)?, |node, name| node.children.get(name))?;
+            let node = descend(self.heads.get(head)?, ancestors)?;
             node.children.contains_key(leaf).then(|| node.as_ref())
         });
         iter::chain(direct, self.holders.get(path).into_iter().flatten().map(|&(parent, _)| self.nodes[parent].as_ref()))
@@ -138,7 +143,7 @@ impl Model {
         let parents = |index: usize| self.incoming[index].iter().filter_map(|&(parent, slot)| self.nodes[parent].children.get_index(slot).map(|(name, _)| (name, parent)));
         let rooted = |&index: &usize, names: &[&Name]| self.incoming[index].is_empty().then(|| self.nodes[index].path.join(names.iter().rev().copied()));
         match self.holders.get(path) {
-            None => descend(&self.heads, path).map(|_| path.clone()).into_iter().collect(),
+            None => self.at(path).map(|_| path.clone()).into_iter().collect(),
             Some(holders) => holders.iter().map(|&(_, index)| index).unique().flat_map(|index| walk(index, &parents, rooted)).flatten().collect(),
         }
     }
@@ -177,10 +182,7 @@ fn equivalent<'node>(starts: impl IntoIterator<Item = (&'node Composed, Option<&
 
 // --- [TRAVERSAL]
 
-pub(crate) fn descend<'nodes>(heads: &'nodes IndexMap<Name, Arc<Composed>>, path: &Path) -> Option<&'nodes Arc<Composed>> {
-    let (head, names) = path.0.split_first();
-    names.iter().try_fold(heads.get(head)?, |node, name| node.children.get(name))
-}
+pub(crate) fn descend<'nodes>(root: &'nodes Arc<Composed>, names: &[Name]) -> Option<&'nodes Arc<Composed>> { names.iter().try_fold(root, |node, name| node.children.get(name)) }
 
 pub(crate) fn reached<T, K, I>(starts: impl IntoIterator<Item = T>, key: impl Fn(T) -> K, next: impl Fn(T) -> I) -> impl Iterator<Item = T>
 where

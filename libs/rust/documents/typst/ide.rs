@@ -1,6 +1,5 @@
 use core::ops::Range;
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use ecow::EcoString;
 use typst::World;
@@ -59,22 +58,6 @@ where F: Catalog
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CATALOGS]
-
-impl<F> Catalog for &F
-where F: Catalog + ?Sized
-{
-    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) { (*self).collect_files(current, files); }
-
-    fn packages(&self) -> &[(PackageSpec, Option<EcoString>)] { (*self).packages() }
-}
-
-impl<F> Catalog for Arc<F>
-where F: Catalog + ?Sized
-{
-    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) { (**self).collect_files(current, files); }
-
-    fn packages(&self) -> &[(PackageSpec, Option<EcoString>)] { (**self).packages() }
-}
 
 impl Catalog for Cache<Files> {
     fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) { files.extend(self.loader.memory_files(current.root())); }

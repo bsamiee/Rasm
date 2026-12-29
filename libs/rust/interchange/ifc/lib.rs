@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns, float_conversions, integer_cast_extras, macro_attr, mut_restriction)]
+#![feature(default_field_values, deref_patterns, float_conversions, integer_cast_extras, macro_attr, mut_restriction, type_changing_struct_update)]
 #![cfg_attr(feature = "geometry", feature(vec_into_chunks))]
 
 // --- [MODULES] -------------------------------------------------------------------------

@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 
 use grib::codetables::grib2::Table4_4;
-use grib::def::grib2::table::StatisticalProcessType;
+use grib::def::grib2::table::{ResolutionAndComponentFlags, StatisticalProcessType};
 use grib::def::grib2::template::param_set::{DateTime, EnsembleForecast, Statistical, StatisticalProcess, TimeRange};
-use grib::def::grib2::template::{Template3_0, Template3_1, Template3_10, Template3_20, Template3_30, Template3_40, Template3_41, Template4_0, Template4_1, Template4_8, Template4_11};
+use grib::def::grib2::template::{Template3_0, Template3_1, Template3_40, Template3_41, Template4_0, Template4_1, Template4_8, Template4_11};
 use grib::def::grib2::{GridDefinitionTemplate, ProductDefinitionTemplate};
-use grib::{Grib2Read, Grib2SubmessageDecoder, GridDefinition, SubMessage};
+use grib::{Grib2Read, Grib2SubmessageDecoder, GridDefinition, GridPointIndex, SubMessage};
 use itertools::Itertools as _;
 use jiff::tz::Offset;
 use jiff::{Span, Timestamp, civil};
@@ -27,6 +27,7 @@ use uom::si::ratio::percent;
 use uom::si::thermodynamic_temperature::kelvin;
 use uom::si::time::second;
 use uom::si::velocity::meter_per_second;
+use validated::Validated;
 
 use self::grids::{geographic, projected, rotated};
 use crate::series::{bearing, heading, length};
@@ -83,15 +84,12 @@ impl<'places> Sampler<'places> {
             }
         };
 
-        let mut malformed = Vec::new();
-        files.into_iter().enumerate().try_for_each(|(file, input)| -> Result<(), WeatherError> {
+        let decoded = files.into_iter().enumerate().map(|(file, input)| {
             let grid = grib::from_reader(input)?;
-            grid.submessages().enumerate().for_each(|(message, (_, submessage))| {
-                malformed.extend(self.sample(submessage, &mut receive).err().map(|source| (Record::Message { file, message }, source)));
-            });
-            Ok(())
-        })?;
-        nonempty_collections::NEVec::try_from_vec(malformed).map_or(Ok(()), |records| Err(WeatherError::from(records)))?;
+            let messages = grid.submessages().enumerate().map(|(message, (_, submessage))| self.sample(submessage, &mut receive).map_err(|source| (Record::Message { file, message }, source)));
+            Ok::<_, grib::GribError>(messages.collect::<Validated<(), _>>())
+        });
+        decoded.process_results(|results| results.collect::<Validated<(), _>>())?.ok()?;
 
         iter::zip(self.places, sites)
             .map(|(place, (surface, readings))| {
@@ -113,23 +111,21 @@ impl<'places> Sampler<'places> {
         }
         let span = |time: &TimeRange<i32>| -> Result<Span, Malformed> {
             let length = i64::from(time.len);
-            match Table4_4::try_from(time.unit.0).ok() {
-                Some(Table4_4::Second) => Some(Span::new().try_seconds(length)),
-                Some(Table4_4::Minute) => Some(Span::new().try_minutes(length)),
-                Some(Table4_4::Hour) => Some(Span::new().try_hours(length)),
-                Some(Table4_4::ThreeHours) => Some(Span::new().try_hours(length * 3)),
-                Some(Table4_4::SixHours) => Some(Span::new().try_hours(length * 6)),
-                Some(Table4_4::TwelveHours) => Some(Span::new().try_hours(length * 12)),
-                Some(Table4_4::Day) => Some(Span::new().try_days(length)),
-                Some(Table4_4::Month) => Some(Span::new().try_months(length)),
-                Some(Table4_4::Year) => Some(Span::new().try_years(length)),
-                Some(Table4_4::Decade) => Some(Span::new().try_years(length * 10)),
-                Some(Table4_4::Normal) => Some(Span::new().try_years(length * 30)),
-                Some(Table4_4::Century) => Some(Span::new().try_years(length * 100)),
-                Some(_) | None => None,
+            match Table4_4::try_from(time.unit.0) {
+                Ok(Table4_4::Second) => Ok(Span::new().try_seconds(length)?),
+                Ok(Table4_4::Minute) => Ok(Span::new().try_minutes(length)?),
+                Ok(Table4_4::Hour) => Ok(Span::new().try_hours(length)?),
+                Ok(Table4_4::ThreeHours) => Ok(Span::new().try_hours(length * 3)?),
+                Ok(Table4_4::SixHours) => Ok(Span::new().try_hours(length * 6)?),
+                Ok(Table4_4::TwelveHours) => Ok(Span::new().try_hours(length * 12)?),
+                Ok(Table4_4::Day) => Ok(Span::new().try_days(length)?),
+                Ok(Table4_4::Month) => Ok(Span::new().try_months(length)?),
+                Ok(Table4_4::Year) => Ok(Span::new().try_years(length)?),
+                Ok(Table4_4::Decade) => Ok(Span::new().try_years(length * 10)?),
+                Ok(Table4_4::Normal) => Ok(Span::new().try_years(length * 30)?),
+                Ok(Table4_4::Century) => Ok(Span::new().try_years(length * 100)?),
+                _ => Err(Malformed::Undated),
             }
-            .transpose()?
-            .ok_or(Malformed::Undated)
         };
         let perturbation = |EnsembleForecast { perturbation_num, .. }: EnsembleForecast| Some(perturbation_num);
         let product = message.prod_def();
@@ -262,21 +258,21 @@ struct SamplingGrid {
 impl SamplingGrid {
     fn new<R>(message: &SubMessage<'_, R>, locations: &[(f64, f64)]) -> Result<Self, Malformed> {
         let section = message.section3()?;
-        let (sites, scanning) = match &section.payload.template {
-            GridDefinitionTemplate::_3_0(Template3_0 { lat_lon, .. }) => geographic(lat_lon, |axis| &mut axis.grid, None, locations).map(|sites| (sites, lat_lon.scanning_mode)),
-            GridDefinitionTemplate::_3_40(Template3_40 { gaussian, .. }) => geographic(gaussian, |axis| &mut axis.grid, None, locations).map(|sites| (sites, gaussian.scanning_mode)),
-            GridDefinitionTemplate::_3_1(Template3_1 { lat_lon, rotation, .. }) =>
-                geographic(lat_lon, |axis| &mut axis.grid, Some(rotated(&lat_lon.grid, rotation)?), locations).map(|sites| (sites, lat_lon.scanning_mode)),
-            GridDefinitionTemplate::_3_41(Template3_41 { gaussian, rotation, .. }) =>
-                geographic(gaussian, |axis| &mut axis.grid, Some(rotated(&gaussian.grid, rotation)?), locations).map(|sites| (sites, gaussian.scanning_mode)),
-            GridDefinitionTemplate::_3_10(Template3_10 { resolution_and_component_flags, scanning_mode, .. })
-            | GridDefinitionTemplate::_3_20(Template3_20 { resolution_and_component_flags, scanning_mode, .. })
-            | GridDefinitionTemplate::_3_30(Template3_30 { resolution_and_component_flags, scanning_mode, .. }) =>
-                projected(message.grid_shape()?, &section.payload.template, resolution_and_component_flags.0 & GRID_RELATIVE != 0, locations).map(|sites| (sites, *scanning_mode)),
+        let template = &section.payload.template;
+        let project = |flags: ResolutionAndComponentFlags| projected(message.grid_shape()?, template, flags.0 & GRID_RELATIVE != 0, locations);
+        let decoded: Result<(_, &dyn GridPointIndex), _> = match template {
+            GridDefinitionTemplate::_3_0(Template3_0 { lat_lon, .. }) => Ok((geographic(lat_lon, |axis| &mut axis.grid, None, locations)?, lat_lon)),
+            GridDefinitionTemplate::_3_40(Template3_40 { gaussian, .. }) => Ok((geographic(gaussian, |axis| &mut axis.grid, None, locations)?, gaussian)),
+            GridDefinitionTemplate::_3_1(Template3_1 { lat_lon, rotation, .. }) => Ok((geographic(lat_lon, |axis| &mut axis.grid, Some(rotated(&lat_lon.grid, rotation)?), locations)?, lat_lon)),
+            GridDefinitionTemplate::_3_41(Template3_41 { gaussian, rotation, .. }) => Ok((geographic(gaussian, |axis| &mut axis.grid, Some(rotated(&gaussian.grid, rotation)?), locations)?, gaussian)),
+            GridDefinitionTemplate::_3_10(grid) => Ok((project(grid.resolution_and_component_flags)?, grid)),
+            GridDefinitionTemplate::_3_20(grid) => Ok((project(grid.resolution_and_component_flags)?, grid)),
+            GridDefinitionTemplate::_3_30(grid) => Ok((project(grid.resolution_and_component_flags)?, grid)),
             _ => Err(Malformed::Grid),
-        }?;
-
-        let (columns, rows) = message.grid_shape()?;
+        };
+        let (sites, grid) = decoded?;
+        let (columns, rows) = grid.grid_shape();
+        let scanning = grid.scanning_mode();
         let _indices = message.ij()?;
         let index = |(row, column)| {
             let (major, minor, width) = [(column, row, rows), (row, column, columns)][usize::from(scanning.is_consecutive_for_i())];
@@ -357,7 +353,7 @@ fn series(place: &Place, readings: Vec<Reading>) -> Result<Hours, WeatherError> 
         _ => Ok(None),
     }?;
 
-    let mut steps = periods.into_iter().into_group_map_by(|reading| reading.field).into_iter().map(|(field, periods)| (field, steps(periods).into_iter().peekable())).collect::<HashMap<_, _>>();
+    let mut steps = periods.into_iter().into_group_map_by(|reading| reading.field).into_iter().map(|(field, periods)| (field, steps(periods).peekable())).collect::<HashMap<_, _>>();
     let instantaneous = instants
         .into_iter()
         .filter(|reading| reading.field != Field::Scalar(Scalar::Precipitation))
@@ -384,16 +380,16 @@ fn series(place: &Place, readings: Vec<Reading>) -> Result<Hours, WeatherError> 
             dew_point,
             relative_humidity: value(Scalar::RelativeHumidity).map(|humidity| Ratio::new::<percent>(humidity).min(Ratio::new::<percent>(100.0))),
             pressure: value(Scalar::Pressure).map(Pressure::new::<pascal>),
-            infrared,
-            global_irradiance,
-            diffuse_irradiance: global_irradiance.zip(beam).map(|(global, beam)| (global - beam).max(HeatFluxDensity::ZERO)),
-            wind_direction,
             wind_speed: value(Scalar::WindSpeed).or_else(|| wind.as_ref().map(Vector2::norm)).map(Velocity::new::<meter_per_second>),
             total_sky_cover: value(Scalar::TotalSkyCover).map(Ratio::new::<percent>),
             visibility: value(Scalar::Visibility).map(Length::new::<meter>),
             precipitable_water: value(Scalar::PrecipitableWater).map(|depth| Length::new::<millimeter>(depth.max(0.0))),
             snow_depth: value(Scalar::SnowDepth).map(|depth| Length::new::<meter>(depth.max(0.0))),
             albedo: value(Scalar::Albedo).map(Ratio::new::<percent>),
+            infrared,
+            global_irradiance,
+            diffuse_irradiance: global_irradiance.zip(beam).map(|(global, beam)| (global - beam).max(HeatFluxDensity::ZERO)),
+            wind_direction,
             precipitation,
             precipitation_period: precipitation.map(|_| Time::new::<second>(elapsed.as_secs_f64())),
             ..
@@ -411,10 +407,12 @@ fn series(place: &Place, readings: Vec<Reading>) -> Result<Hours, WeatherError> 
     Hours::try_new(place.clone(), records)
 }
 
-fn steps(mut readings: Vec<Reading>) -> Vec<(Range<Timestamp>, Vector2<f64>)> {
-    readings.retain(|reading| reading.value.is_some());
-    readings.sort_by_key(|reading| (reading.reference, reading.interval.start, reading.interval.end));
+fn steps(readings: Vec<Reading>) -> impl Iterator<Item = (Range<Timestamp>, Vector2<f64>)> {
     let steps = readings
+        .into_iter()
+        .filter(|reading| reading.value.is_some())
+        .sorted_by_key(|reading| (reading.reference, reading.interval.start, reading.interval.end))
+        .as_slice()
         .chunk_by(|earlier, later| earlier.reference == later.reference && earlier.interval.start == later.interval.start)
         .flat_map(|run| {
             let first = run[0];
@@ -437,25 +435,16 @@ fn steps(mut readings: Vec<Reading>) -> Vec<(Range<Timestamp>, Vector2<f64>)> {
         })
         .collect_vec();
 
-    let events = steps.iter().enumerate().flat_map(|(index, &(interval, ..))| [(interval.end, false, index), (interval.start, true, index)]).sorted_unstable().collect_vec();
-    let priority = |index: usize| {
-        let (interval, reference, _) = steps[index];
-        (length(interval), Reverse(reference), index)
-    };
+    let events = steps.iter().enumerate().flat_map(|(index, &(interval, ..))| [(interval.start, index), (interval.end, index)]).sorted_unstable();
     let mut active = BTreeSet::new();
-    events
-        .chunk_by(|earlier, later| earlier.0 == later.0)
-        .array_windows()
-        .filter_map(|[events, next]| {
-            events.iter().for_each(|&(_, entering, index)| match entering.then_some(index) {
-                Some(index) => {
-                    active.insert(priority(index));
-                }
-                None => {
-                    active.remove(&priority(index));
-                }
-            });
-            active.first().map(|&(_, _, index)| (Range { start: events[0].0, end: next[0].0 }, steps[index].2))
-        })
-        .collect()
+    events.array_windows().filter_map(move |[(start, index), (end, _)]| {
+        let (interval, reference, _) = steps[index];
+        let priority = (length(interval), Reverse(reference), index);
+        _ = match start {
+            at if at == interval.start => active.insert(priority),
+            _ => active.remove(&priority),
+        };
+        let &(_, _, selected) = active.first()?;
+        (start < end).then_some((Range { start, end }, steps[selected].2))
+    })
 }

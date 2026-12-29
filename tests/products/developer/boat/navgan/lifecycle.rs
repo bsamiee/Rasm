@@ -1,11 +1,12 @@
 use jiff::{SignedDuration, Timestamp};
+use rasm_testing::fixtures::decoded;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use wiremock::ResponseTemplate;
+use wiremock::{Request, ResponseTemplate};
 
-use crate::support::boat::ID;
+use crate::support::boat::{ID, creates_sandbox};
 use crate::support::setup::Setup;
-use crate::support::{Failure, commit, decoded, git, write};
+use crate::support::{Failure, commit, git, write};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,6 +15,12 @@ struct Creation {
     #[serde(rename = "ttlSeconds")]
     ttl_seconds: u64,
     snapshots: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Renewal {
+    TtlSeconds(u64),
 }
 
 #[derive(Deserialize)]
@@ -64,7 +71,7 @@ fn a_restoring_sandbox_takes_its_pack_over_ssh_and_rechecks_ready_services() -> 
         r#"case " $* " in *" fetch "*) printf '%s\n' "$*" >>"$TMPDIR/fetches"; exit 97 ;; esac
 PATH=${PATH#*:} exec git "$@""#,
     )?;
-    let sync = setup.run(&["--json", "run", "--", "true"])?.succeeded().decode::<Sync>()?;
+    let sync = setup.run(&["--json", "run", "--", "true"])?.exits(0).decode::<Sync>()?;
     assert_eq!(sync, Sync { pack_route: "ssh".to_owned(), runner_installed: true });
     let sandbox = setup.sandbox();
     assert_eq!(
@@ -78,21 +85,21 @@ PATH=${PATH#*:} exec git "$@""#,
 #[test]
 fn a_day_window_refusal_stops_create_requests_until_the_provider_deadline() -> Result<(), Failure> {
     let setup = Setup::new("")?;
-    setup.account("machine = \"m\"", "acquire_wait_seconds = 1")?;
+    setup.account("acquire_wait_seconds = 1")?;
     let delay = SignedDuration::from_hours(2);
     let refusal = json!({ "ok": false, "code": "rate_limited", "window": "day", "retryAfterSeconds": delay.as_secs() });
-    setup.boat.rule(move |request| (request.method.as_str() == "POST" && request.url.path() == "/sandboxes").then(|| ResponseTemplate::new(429).set_body_json(&refusal)));
+    setup.boat.rule(move |request| creates_sandbox(request).then(|| ResponseTemplate::new(429).set_body_json(&refusal)));
+    let start = || -> Result<_, Failure> {
+        setup.run(&["--json", "start"])?.fails("start_timeout")?;
+        assert!(setup.scratch.settled(), "a supply helper still runs");
+        Ok(decoded::<StartWindow>(&fs_err::read(setup.state_file())?)?.starts_free_at)
+    };
     let began = Timestamp::now();
-    setup.run(&["--json", "start"])?.fails("start_timeout")?;
-    assert!(setup.scratch.settled(), "the initial supply helper still runs");
-    let window = || decoded::<StartWindow>(&fs_err::read(setup.state_file())?);
-    let before = window()?.starts_free_at;
+    let before = start()?;
     let expected = ((began + delay).as_millisecond())..=((Timestamp::now() + delay).as_millisecond());
     assert!(expected.contains(&before), "deadline {before} outside {expected:?}");
 
-    setup.run(&["--json", "start"])?.fails("start_timeout")?;
-    assert!(setup.scratch.settled(), "a second supply helper still runs");
-    let after = window()?.starts_free_at;
+    let after = start()?;
     let creates = setup.boat.world().creates().count();
     assert_eq!((creates, after), (1, before));
     Ok(())
@@ -104,14 +111,14 @@ fn only_requested_workers_start_and_only_used_spares_survive_until_release() -> 
     commit(&setup.repo, "prepare the requested snapshot")?;
     write(&setup.repo.join("a.txt"), "ready\n")?;
     let idle_minutes = 7_u64;
-    setup.account("machine = \"m\"", &format!("spares = 1\nidle_minutes = {idle_minutes}\nacquire_wait_seconds = 10"))?;
+    setup.account(&format!("spares = 1\nidle_minutes = {idle_minutes}\nacquire_wait_seconds = 10"))?;
     let run = |args: &[&str], exit| -> Result<(), Failure> {
         setup.run(args)?.exits(exit);
         assert!(setup.scratch.settled(), "a helper for {args:?} still runs");
         Ok(())
     };
     run(&["run", "--", "true"], 0)?;
-    let creates = || setup.boat.world().creates().map(wiremock::Request::body_json::<Creation>).collect::<Result<Vec<_>, _>>();
+    let creates = || setup.boat.world().creates().map(Request::body_json::<Creation>).collect::<Result<Vec<_>, _>>();
     let ttl_seconds = idle_minutes * 60;
     let creation = Creation { ttl_seconds, snapshots: false };
     assert_eq!(creates()?, [creation]);
@@ -139,19 +146,17 @@ fn only_requested_workers_start_and_only_used_spares_survive_until_release() -> 
         state["starts_free_at"] = json!(starts_free_at);
         fs_err::write(&file, serde_json::to_vec(&state)?)?;
         let began = Timestamp::now();
-        setup.run(&["__helper", "supply", "app-m"])?.succeeded();
+        setup.run(&["__helper", "supply", "app-m"])?.exits(0);
 
         let world = setup.boat.world();
         let window = |at: Timestamp| starts_free_at.map_or(0, |resume| (resume - at.as_millisecond()).unsigned_abs().div_ceil(1000)) + ttl_seconds;
         let expected = window(Timestamp::now())..=window(began);
         let mut changes = world.requests[offset..]
             .iter()
-            .filter(|request| matches!(request.method.as_str(), "PATCH" | "DELETE") || (request.method.as_str(), request.url.path()) == ("POST", "/sandboxes"))
+            .filter(|request| matches!(request.method.as_str(), "PATCH" | "DELETE") || creates_sandbox(request))
             .map(|request| {
-                let body = request.body_json::<Value>()?;
-                let ttl = body["ttlSeconds"].as_u64();
-                assert!(ttl.is_some_and(|seconds| expected.contains(&seconds)), "{body} outside {expected:?}");
-                assert_eq!(body, json!({ "ttlSeconds": ttl }));
+                let Renewal::TtlSeconds(ttl) = request.body_json()?;
+                assert!(expected.contains(&ttl), "{ttl} outside {expected:?}");
                 Ok::<_, serde_json::Error>((request.method.as_str(), request.url.path().to_owned()))
             })
             .collect::<Result<Vec<_>, _>>()?;

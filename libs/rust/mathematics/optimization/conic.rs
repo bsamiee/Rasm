@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use clarabel::algebra::{BlockConcatenate as _, CscMatrix, MatrixConcatenationError, SparseFormatError, TriangularMatrixChecks as _};
 use clarabel::get_infinity;
 use clarabel::solver::{DataUpdateError, DefaultInfo, DefaultSettings, DefaultSolution, DefaultSolver, IPSolver as _, SolverStatus, SupportedConeT};
-use itertools::Itertools as _;
+use itertools::{EitherOrBoth, Itertools as _};
 use nonempty_collections::NEVec;
 #[cfg(target_os = "linux")]
 use openblas_src as _;
@@ -139,29 +139,24 @@ impl<'blocks> Problem<'blocks> {
         let variables = self.solver.solution.x.len();
         let replacement = update.quadratic.as_ref().map(|matrix| triangle(variables, matrix)).transpose()?;
         nonfinite(Input::LinearObjective, &update.linear).collect::<Validated<(), _>>().ok()?;
-        let revised = match update.blocks.as_slice() {
-            [] => None,
-            constraints => Some(constraints),
-        };
-        revised
-            .map(|revised| {
-                self.blocks
-                    .iter()
-                    .map(|block| &block.cone)
-                    .zip_longest(revised.iter().map(|block| &block.cone))
-                    .position(|pair| pair.left() != pair.right())
-                    .map_or(Ok(()), |block| Err(NEVec::from(OptimizeError::Cones { block })))?;
-                block_shape(revised, variables, self.limit).collect::<Validated<(), _>>().ok()
-            })
-            .transpose()?;
+        let revised = update.blocks.as_slice();
+        revised.first().map_or(Ok(()), |_| {
+            self.blocks
+                .iter()
+                .zip_longest(revised)
+                .position(|pair| !matches!(pair, EitherOrBoth::Both(base, next) if base.cone == next.cone))
+                .map_or(Ok(()), |block| Err(OptimizeError::Cones { block }))
+        })?;
+        block_shape(revised, variables, self.limit).collect::<Validated<(), _>>().ok()?;
 
         (try bikeshed Result<(), DataUpdateError> {
             (update.linear.is_empty() || update.linear.len() == variables).ok_or(SparseFormatError::IncompatibleDimension)?;
-            revised.map(|revised| iter::zip(self.blocks, revised).try_for_each(|(base, revised)| base.matrix.check_equal_sparsity(&revised.matrix))).transpose()?;
+            iter::zip(self.blocks, revised).try_for_each(|(base, next)| base.matrix.check_equal_sparsity(&next.matrix))?;
             replacement.as_deref().map(|matrix| self.solver.update_P(matrix)).transpose()?;
             self.solver.update_q(&update.linear)?;
-            revised
-                .map(|revised| {
+            match revised {
+                [] => Ok(()),
+                [_, ..] => {
                     self.coefficients.clear();
                     self.constants.clear();
                     self.coefficients
@@ -169,8 +164,8 @@ impl<'blocks> Problem<'blocks> {
                     self.constants.extend(revised.iter().flat_map(|block| block.b.iter().copied()).map(|constant| rhs(self.limit, constant)));
                     self.solver.update_A(&self.coefficients)?;
                     self.solver.update_b(&self.constants)
-                })
-                .transpose()?;
+                }
+            }?;
         })
         .map_err(|error| OptimizeError::Update(error).into())
     }

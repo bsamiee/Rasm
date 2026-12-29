@@ -35,14 +35,10 @@ use crate::fixtures::{ItemUuid, OptionalRecord, Sample, assert_refused, parquet_
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 #[serde_as]
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, Record)]
 struct KeyOnly {
     #[serde_as(as = "Key")]
     id: ItemUuid,
-}
-
-impl Record for KeyOnly {
-    fn schema() -> Arc<Schema> { Arc::new(Schema::new(vec![ItemUuid::field("id")])) }
 }
 
 fn sample_row(index: u8) -> Result<Sample, jiff::Error> {
@@ -72,7 +68,7 @@ async fn lookup_of_missing_nullable_key_column_yields_no_matching_rows() -> Resu
     let schema = Arc::new(Schema::new(vec![<Option<Length>>::field("span")]));
     let batch = RecordBatch::try_new(schema, vec![Arc::new(Float64Array::from(vec![1.0, 2.0]))])?;
     let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&batch, None)?.0).await?;
-    let found = lookup::<OptionalRecord, _, _, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes([1; 16])]).await?.try_concat().await?;
+    let found = lookup::<OptionalRecord, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes([1; 16])]).await?.try_concat().await?;
     assert_matches!(found.as_slice(), []);
     Ok(())
 }
@@ -81,7 +77,7 @@ async fn lookup_of_missing_nullable_key_column_yields_no_matching_rows() -> Resu
 async fn lookup_refuses_missing_required_key_column() -> Result<(), Failure> {
     let batch = RecordBatch::try_from_iter([("other", Arc::new(Int32Array::from(vec![1])) as ArrayRef)])?;
     let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&batch, None)?.0).await?;
-    assert_refused!(lookup::<KeyOnly, _, _, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes([1; 16])]).await.map(|_| ()), [("id", RecordError::Absent)]);
+    assert_refused!(lookup::<KeyOnly, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes([1; 16])]).await.map(|_| ()), [("id", RecordError::Absent)]);
     Ok(())
 }
 
@@ -92,7 +88,7 @@ async fn lookup_refuses_missing_required_key_column() -> Result<(), Failure> {
 async fn lookup_refuses_column_without_uuid_extension(#[case] column: &str) -> Result<(), Failure> {
     let rows = (0_u8..4).map(sample_row).collect::<Result<Vec<_>, _>>()?;
     let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&Sample::batch(&rows)?, None)?.0).await?;
-    let outcome = lookup::<Sample, _, _, _>(builder, Scan::default(), column, [rows[0].id]).await.err();
+    let outcome = lookup::<Sample, _>(builder, Scan::default(), column, [rows[0].id]).await.err();
     assert_matches!(outcome, Some(RecordError::KeyColumn { column: refused }) if refused == column);
     Ok(())
 }
@@ -105,7 +101,7 @@ async fn lookup_fails_on_malformed_variable_length_binary_key_instead_of_droppin
     let batch = RecordBatch::try_new(schema, vec![Arc::new(BinaryArray::from_iter_values([valid.as_slice(), bad.as_slice()]))])?;
     let properties = WriterProperties::builder().set_statistics_enabled(EnabledStatistics::None).build();
     let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&batch, Some(properties))?.0).await?;
-    let outcome = lookup::<KeyOnly, _, _, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes(valid)]).await?.try_concat().await;
+    let outcome = lookup::<KeyOnly, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes(valid)]).await?.try_concat().await;
     assert_matches!(outcome, Err(RecordError::Parquet(ParquetError::External(source))) if matches!(source.downcast_ref::<ArrowError>(), Some(ArrowError::InvalidArgumentError(_))));
     Ok(())
 }
@@ -126,7 +122,7 @@ async fn lookup_matches_duplicate_rows_but_excludes_null_and_unrequested_keys() 
         Arc::new(Float64Array::from_iter(rows.iter().map(|row| row.span.map(|span| span.get::<meter>())))),
     ])?;
     let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&batch, None)?.0).await?;
-    let found = lookup::<OptionalRecord, _, _, _>(builder, Scan::default(), "id", [wanted, wanted]).await?.try_concat().await?;
+    let found = lookup::<OptionalRecord, _>(builder, Scan::default(), "id", [wanted, wanted]).await?.try_concat().await?;
     let [_, first, _, second] = rows;
     assert_eq!(found, [first, second]);
     Ok(())
@@ -142,8 +138,8 @@ async fn lookup_intersects_selected_row_groups_rows_and_caller_filter() -> Resul
     let predicate = ArrowPredicateFn::new(ProjectionMask::columns(builder.parquet_schema(), ["span"]), move |slice: RecordBatch| gt_eq(slice.column(0), &threshold));
     let selection = RowSelection::from_consecutive_ranges(iter::once(2..10), 12);
     let scan = Scan { row_groups: Some(vec![0, 2]), selection: Some(selection), filter: Some(RowFilter::new(vec![Box::new(predicate)])) };
-    let targets = [rows[1].id, rows[3].id, rows[4].id, rows[9].id, rows[12].id, rows[17].id];
-    let found = lookup::<Sample, _, _, _>(builder, scan, "id", targets).await?.try_concat().await?;
+    let targets = [1, 3, 4, 9, 12, 17].map(|index| rows[index].id);
+    let found = lookup::<Sample, _>(builder, scan, "id", targets).await?.try_concat().await?;
     assert_eq!(found, [rows[4].clone(), rows[12].clone()]);
     Ok(())
 }
@@ -152,7 +148,7 @@ async fn lookup_intersects_selected_row_groups_rows_and_caller_filter() -> Resul
 async fn lookup_refuses_out_of_bounds_row_group() -> Result<(), Failure> {
     let rows = (0_u8..4).map(sample_row).collect::<Result<Vec<_>, _>>()?;
     let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&Sample::batch(&rows)?, None)?.0).await?;
-    let outcome = lookup::<Sample, _, _, _>(builder, Scan { row_groups: Some(vec![1]), .. }, "id", [rows[0].id]).await.err();
+    let outcome = lookup::<Sample, _>(builder, Scan { row_groups: Some(vec![1]), .. }, "id", [rows[0].id]).await.err();
     assert_matches!(outcome, Some(RecordError::Parquet(ParquetError::IndexOutOfBound(1, 1))));
     Ok(())
 }
@@ -174,7 +170,7 @@ fn lookup_matches_brute_force_filter_across_multi_row_group_parquet(
     let (data, _) = parquet_batch(&Sample::batch(&rows)?, Some(props))?;
     let found = block_on(async {
         let builder = ParquetRecordBatchStreamBuilder::new_with_options(data, ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::from(true))).await?;
-        lookup::<Sample, _, _, _>(builder, Scan::default(), "id", &queries).await?.try_concat().await.map_err(Failure::from)
+        lookup::<Sample, _>(builder, Scan::default(), "id", &queries).await?.try_concat().await.map_err(Failure::from)
     })?;
 
     prop_assert_eq!(found, rows.into_iter().filter(|row| queries.contains(&row.id)).collect::<Vec<_>>());
@@ -212,7 +208,7 @@ async fn lookup_matches_exact_subset_across_all_four_pruning_configurations(#[ca
     let pages = builder.metadata().page_index().and_then(|pages| pages.offset_index(0, 0));
     assert_eq!(pages.map(|index| index.page_locations().len()), with_page_index.then_some(3));
 
-    let found = lookup::<Sample, _, _, _>(builder, Scan::default(), "id", targets).await?.try_concat().await?;
+    let found = lookup::<Sample, _>(builder, Scan::default(), "id", targets).await?.try_concat().await?;
     assert_eq!(found, expected);
     Ok(())
 }
@@ -235,7 +231,7 @@ async fn lookup_does_not_use_legacy_signed_statistics_to_exclude_unsigned_uuid()
 
     let reader = ArrowReaderMetadata::try_new(legacy, ArrowReaderOptions::new())?;
     let builder = ParquetRecordBatchStreamBuilder::new_with_metadata(input, reader);
-    let got = lookup::<KeyOnly, _, _, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes(keys[0])]).await?.try_concat().await?;
+    let got = lookup::<KeyOnly, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes(keys[0])]).await?.try_concat().await?;
     assert_eq!(got, [KeyOnly { id: ItemUuid::from_bytes(keys[0]) }]);
     Ok(())
 }

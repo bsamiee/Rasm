@@ -3,11 +3,15 @@ use core::iter;
 use serde_core::de::value::{Error, MapAccessDeserializer, MapDeserializer, SeqDeserializer, StrDeserializer};
 use serde_core::de::{Deserializer, IntoDeserializer, Visitor};
 use serde_core::forward_to_deserialize_any;
-use typst::foundations::{Repr as _, Value};
+use typst::foundations::{Dict, Repr as _, Value};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub(super) struct Native<'value>(pub(super) &'value Value);
+
+impl<'value> Native<'value> {
+    fn fields(dict: &'value Dict) -> impl Iterator<Item = (&'value str, Self)> { dict.iter().map(|(key, value)| (key.as_str(), Self(value))) }
+}
 
 impl IntoDeserializer<'_, Error> for Native<'_> {
     type Deserializer = Self;
@@ -39,10 +43,10 @@ impl<'de> Deserializer<'de> for Native<'_> {
             Value::Symbol(value) => visitor.visit_str(value.get()),
             Value::Bytes(value) => visitor.visit_bytes(value.as_slice()),
             Value::Array(values) => SeqDeserializer::new(values.iter().map(Native)).deserialize_any(visitor),
-            Value::Dict(values) => MapDeserializer::new(values.iter().map(|(key, value)| (key.as_str(), Native(value)))).deserialize_any(visitor),
+            Value::Dict(values) => MapDeserializer::new(Self::fields(values)).deserialize_any(visitor),
             Value::Content(content) => {
                 let function = Value::Str(content.func().name().into());
-                MapDeserializer::new(iter::once(("func", Native(&function))).chain(content.fields().iter().map(|(key, value)| (key.as_str(), Native(value))))).deserialize_any(visitor)
+                MapDeserializer::new(iter::once(("func", Native(&function))).chain(Native::fields(&content.fields()))).deserialize_any(visitor)
             }
             value => visitor.visit_str(&value.repr()),
         }
@@ -83,8 +87,7 @@ impl<'de> Deserializer<'de> for Native<'_> {
     where V: Visitor<'de> {
         match self.0 {
             Value::Str(variant) => StrDeserializer::new(variant.as_str()).deserialize_enum(name, variants, visitor),
-            Value::Dict(value) if value.len() == 1 =>
-                MapAccessDeserializer::new(MapDeserializer::new(value.iter().map(|(key, value)| (key.as_str(), Native(value))))).deserialize_enum(name, variants, visitor),
+            Value::Dict(value) if value.len() == 1 => MapAccessDeserializer::new(MapDeserializer::new(Self::fields(value))).deserialize_enum(name, variants, visitor),
             value => Err(serde_core::de::Error::custom(format_args!("expected a variant name or single-entry dictionary for {name}, found {}", value.ty()))),
         }
     }

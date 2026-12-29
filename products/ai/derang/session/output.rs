@@ -5,11 +5,10 @@ use std::sync::Arc;
 
 use anstream::adapter::StripBytes;
 use itertools::{Either, Itertools as _};
-use rasm_mcp::report::{Call, Report, Row};
+use rasm_mcp::report::{Report, Row};
 
 use super::Core;
-use super::inspection::{Read, Subject};
-use crate::tools::Derang;
+use super::inspection::Subject;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -123,10 +122,7 @@ pub(super) fn read(session: &Core, since: u64, program: Option<usize>) -> Row {
         let lost = NonZero::new(output.first().saturating_sub(since));
         let rows = lines.map(|(index, line)| (index.strict_add(1), line.row(session.first_program())));
         let head = Row::new(["output"]).facts(lost.map(|lost| format!("{lost} older lines dropped")));
-        let (shown, cursor) = head.page(Report::DEFAULT_BUDGET, rows, |cursor| {
-            let of = Subject::Output { since: cursor.copied().unwrap_or(output.next) };
-            Call::new(Derang::read_tool_attr, &Read { session: session.id, of, program })
-        });
+        let (shown, cursor) = head.page(Report::DEFAULT_BUDGET, rows, |cursor| Subject::Output { since: cursor.copied().unwrap_or(output.next) }.call(session.id, program));
         program.is_none().then(|| output.seen = output.seen.max(cursor.unwrap_or(output.next)));
         match cursor {
             Some(_) => shown,
@@ -143,7 +139,7 @@ pub(super) fn take_output(session: &Core, head: &str) -> Vec<Row> {
         output.flush();
         let since = mem::replace(&mut output.seen, output.next);
 
-        let known = mem::replace(&mut held.seen.children, held.debuggees.iter().map(|debuggee| debuggee.ended || debuggee.connection.is_closed()).collect());
+        let known = mem::replace(&mut held.seen.children, held.debuggees.iter().map(|debuggee| !debuggee.live()).collect());
         let changed = iter::zip(&held.debuggees, &held.seen.children).enumerate().skip(first_program.strict_add(1)).filter(|(index, (_, closed))| known.get(*index) != Some(*closed));
         let children = changed.map(|(index, (debuggee, closed))| {
             let facts = iter::chain(debuggee.pid.map(|pid| Either::Left(format!("pid {pid}"))), closed.then_some(Either::Right("ended")));
@@ -155,11 +151,10 @@ pub(super) fn take_output(session: &Core, head: &str) -> Vec<Row> {
         let mut runs = fresh.dedup_with_count();
         let latest = runs.by_ref().take(SHOWN_LINES).collect_vec();
         let skipped = runs.count();
-        let read = Read { session: session.id, of: Subject::Output { since }, .. };
         let lost = start.saturating_sub(since);
         let earlier = (skipped > 0 || lost > 0).then(|| {
             let facts = [NonZero::new(skipped).map(|count| format!("{count} earlier")), NonZero::new(lost).map(|count| format!("{count} older lines dropped"))];
-            Row::new([head]).facts(facts.into_iter().flatten()).call(Call::new(Derang::read_tool_attr, &read))
+            Row::new([head]).facts(facts.into_iter().flatten()).call(Subject::Output { since }.call(session.id, None))
         });
         let shown = latest.into_iter().rev().map(|(times, line)| line.row(first_program).facts((times > 1).then(|| format!("{times} times"))).cut(0));
         children.chain(earlier).chain(shown).collect()

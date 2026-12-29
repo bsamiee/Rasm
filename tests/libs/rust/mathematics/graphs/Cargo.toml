@@ -31,7 +31,7 @@ petgraph.workspace               = true
 proptest.workspace               = true
 proptest-state-machine.workspace = true
 rasm-graphs                      = { workspace = true, features = ["layout", "networks"] }
-rasm-testing.workspace           = true
+rasm-testing                     = { workspace = true, features = ["allocation"] }
 roxmltree.workspace              = true
 rstest.workspace                 = true
 strict-num.workspace             = true

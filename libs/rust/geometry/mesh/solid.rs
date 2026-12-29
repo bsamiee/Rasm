@@ -76,10 +76,11 @@ impl Solid {
     }
 
     pub fn from_mesh_gl(buffers: &MeshGLP<f64, u32>, repair: Option<WindingRule>, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Self>, MeshError> {
-        match repair {
-            None => Self::checked(Operation::Import, Manifold::from_mesh_glp(buffers), token),
-            Some(rule) => Self::repairing(Operation::Import, Manifold::from_mesh_glp_robust(buffers), rule, token, progress),
-        }
+        let manifold = match repair {
+            None => Manifold::from_mesh_glp(buffers),
+            Some(_) => Manifold::from_mesh_glp_robust(buffers),
+        };
+        Self::repairing(Operation::Import, manifold, repair, token, progress)
     }
 
     pub fn extrude(profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>, height: f64, extrusion: Extrusion, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
@@ -107,10 +108,9 @@ impl Solid {
     }
 
     pub fn hull_solids<'solids>(solids: impl IntoIterator<Item = &'solids Self>) -> Result<Option<Self>, MeshError> {
-        let mut solids = solids.into_iter().fuse().peekable();
-        let hull = match (solids.next(), solids.peek()) {
-            (Some(solid), None) => solid.0.convex_hull(),
-            (first, _) => Manifold::hull(&iter::chain(first, solids).flat_map(|solid| solid.0.as_impl().vert_pos.iter().copied()).collect::<Vec<_>>()),
+        let hull = match solids.into_iter().fuse().exactly_one() {
+            Ok(solid) => solid.0.convex_hull(),
+            Err(solids) => Manifold::hull(&solids.flat_map(|solid| solid.0.as_impl().vert_pos.iter().copied()).collect_vec()),
         };
         Self::checked(Operation::Hull, hull, None)
     }
@@ -219,29 +219,19 @@ impl Solid {
 
     // --- [VALIDITY]
 
-    pub(crate) fn checked(operation: Operation, manifold: Manifold, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
-        Self::classify(operation, &manifold, token).map(|accepted| accepted.then_some(Self(manifold)))
-    }
+    pub(crate) fn checked(operation: Operation, manifold: Manifold, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> { Self::repairing(operation, manifold, None, token, None) }
 
-    pub(crate) fn repairing(operation: Operation, manifold: Manifold, rule: WindingRule, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Self>, MeshError> {
-        match Self::classify(operation, &manifold, token) {
-            Err(MeshError::Invalid { .. } | MeshError::Kernel { status: Error::NotManifold, .. }) if manifold.status() == Error::NoError =>
-                Self::checked(operation, Manifold::from_impl(robust::rebuild_with_rule(manifold.as_impl(), rule, token, progress)), token),
-            Err(error @ (MeshError::Invalid { .. } | MeshError::Kernel { .. } | MeshError::Mesh { .. })) => Err(error),
-            Ok(accepted) => Ok(accepted.then_some(Self(manifold))),
-        }
-    }
-
-    fn classify(operation: Operation, manifold: &Manifold, token: Option<&CancelToken>) -> Result<bool, MeshError> {
+    pub(crate) fn repairing(operation: Operation, manifold: Manifold, rule: Option<WindingRule>, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Self>, MeshError> {
         let surface = manifold.as_impl();
         let negligible = LazyCell::new(|| manifold.volume() <= manifold.get_epsilon() * manifold.surface_area());
         let kernel = |status| Err(MeshError::Kernel { operation, status });
+        let rebuild = |error| rule.map_or(Err(error), |winding| Self::checked(operation, Manifold::from_impl(robust::rebuild_with_rule(surface, winding, token, progress)), token));
         let intersections = || soup::has_self_intersections_with_token(surface, token).then_some(Defect::SelfIntersecting);
         match manifold.status() {
             Error::NoError if cancel::is_cancelled(token) => kernel(Error::Cancelled),
-            Error::NoError if surface.is_soup => kernel(Error::NotManifold),
+            Error::NoError if surface.is_soup => rebuild(MeshError::Kernel { operation, status: Error::NotManifold }),
             Error::NoError if !surface.is_finite() => kernel(Error::NonFiniteVertex),
-            Error::NoError if manifold.is_empty() => Ok(false),
+            Error::NoError if manifold.is_empty() => Ok(None),
             Error::NoError => {
                 let defect = match operation {
                     Operation::Import | Operation::Warp => intersections().or_else(|| (!repair::shells_well_nested(&soup::impl_to_tris(surface))).then_some(Defect::Inverted)),
@@ -252,8 +242,8 @@ impl Solid {
                 };
                 match defect {
                     _ if cancel::is_cancelled(token) => kernel(Error::Cancelled),
-                    Some(defect) => Err(MeshError::Invalid { operation, defect }),
-                    None => Ok(!*negligible),
+                    Some(defect) => rebuild(MeshError::Invalid { operation, defect }),
+                    None => Ok((!*negligible).then_some(Self(manifold))),
                 }
             }
             status => kernel(status),

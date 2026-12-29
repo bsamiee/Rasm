@@ -341,26 +341,19 @@ fn merged_areas(sheet: &Worksheet) -> impl Iterator<Item = Dimensions> + '_ {
 // --- [CELLS]
 
 fn editable_value(value: Value<'_>, epoch: f64) -> Result<(CellValue, Option<u32>), XlsxError> {
-    let format = match value {
-        Value::Date(_) => Some(14),
-        Value::Time(_) => Some(21),
-        Value::DateTime(_) => Some(22),
-        Value::Duration(_) => Some(46),
-        Value::Number(_) | Value::Integer(_) | Value::Text(_) | Value::Boolean(_) | Value::Error(_) | Value::Empty => None,
-    };
     let mut cell = CellValue::default();
     let dated = |serial: f64| (serial >= epoch).then_some(serial - epoch).ok_or_else(|| XlsxError::DateTimeRangeError(format!("{serial} precedes the workbook date epoch")));
-    match value.excel()? {
-        Value::Integer(value) => cell.set_value_number(excel_integer(value)?),
-        Value::Number(value) => cell.set_value_number(value),
-        Value::Text(value) => cell.set_value_string(value),
-        Value::Boolean(value) => cell.set_value_bool(value),
-        Value::Date(value) => cell.set_value_number(dated(excel_date(&value)?.to_excel())?),
-        Value::DateTime(value) => cell.set_value_number(dated(excel_date(&value)?.to_excel())?),
-        Value::Time(value) => cell.set_value_number(excel_date(&value)?.to_excel()),
-        Value::Duration(value) => cell.set_value_number(value.div_duration_f64(DAY)),
-        Value::Error(error) => cell.set_error(excel_error(error).into_owned()),
-        Value::Empty => cell.set_blank(),
+    let (_, format) = match value.excel()? {
+        Value::Integer(value) => (cell.set_value_number(excel_integer(value)?), None),
+        Value::Number(value) => (cell.set_value_number(value), None),
+        Value::Text(value) => (cell.set_value_string(value), None),
+        Value::Boolean(value) => (cell.set_value_bool(value), None),
+        Value::Date(value) => (cell.set_value_number(dated(excel_date(&value)?.to_excel())?), Some(14)),
+        Value::DateTime(value) => (cell.set_value_number(dated(excel_date(&value)?.to_excel())?), Some(22)),
+        Value::Time(value) => (cell.set_value_number(excel_date(&value)?.to_excel()), Some(21)),
+        Value::Duration(value) => (cell.set_value_number(value.div_duration_f64(DAY)), Some(46)),
+        Value::Error(error) => (cell.set_error(excel_error(error).into_owned()), None),
+        Value::Empty => (cell.set_blank(), None),
     };
     Ok((cell, format))
 }

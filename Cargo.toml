@@ -98,17 +98,17 @@ sha2  = "0.11.3"
 
 # --- [DERIVES]
 
-derive-where = { version = "1.7.0", features = ["safe"] }                                                                                            # `safe` reads enum discriminants for `Ord` without unsafe code
-derive_more  = { version = "2.1.1", features = ["add", "add_assign", "as_ref", "debug", "deref", "display", "error", "from", "into", "is_variant"] }
+derive-where = { version = "1.7.0", features = ["safe"] }                                        # `safe` reads enum discriminants for `Ord` without unsafe code
+derive_more  = { version = "2.1.1", features = ["as_ref", "debug", "display", "error", "from"] }
 strum        = { version = "0.28.0", features = ["derive"] }
 
 # --- [ERRORS]
 
 annotate-snippets = "0.12.18"
-anyhow            = "1.0.105"                                   # Error type nuts-rs reports, and erased-error lint cases read it
+anyhow            = "1.0.105" # Error type nuts-rs reports, and erased-error lint cases read it
 sysexits          = "0.13.0"
 thiserror         = "2.0.27"
-validated         = { version = "1.0.0", features = ["rayon"] }
+validated         = "1.0.0"
 
 # --- [FILES]
 
@@ -196,9 +196,9 @@ url               = { version = "2.5.9", features = ["serde"] }
 
 # --- [IDENTIFIERS]
 
-newtype-uuid        = { version = "1.4.0", features = ["serde", "v4", "v7"] }
+newtype-uuid        = { version = "1.4.0", features = ["serde"] }
 newtype-uuid-macros = "0.1.1"
-uuid                = { version = "1.30.0", features = ["serde", "v4", "v7"] }
+uuid                = { version = "1.30.0", features = ["serde"] }
 
 # --- [IMAGING]
 
@@ -239,7 +239,7 @@ num-dual     = "0.16.0"
 num-order    = "1.2.0"
 num-traits   = "0.2.19"
 openblas-src = { version = "0.10", features = ["system"] }
-rust_decimal = { version = "1.43.0", features = ["serde-with-str"] }
+rust_decimal = "1.43.0"
 uom          = { version = "0.38.0", features = ["use_serde"] }
 
 # --- [MEMBERS]
@@ -285,7 +285,7 @@ taraz-auxiliary         = { path = "tests/products/developer/dylint/taraz/auxili
 # --- [NEWTYPES]
 
 bounded-integer = { version = "0.6.2", features = ["schemars1", "serde1", "std"] }
-nutype          = { version = "0.8.1", features = ["rust_decimal", "serde"] }
+nutype          = { version = "0.8.1", features = ["serde"] }
 ordered-float   = { version = "5.5.1", features = ["serde"] }
 strict-num      = { version = "0.2.0", default-features = false, features = ["serde"] } # Default `approx-eq` adds float-cmp
 typed_floats    = { version = "1.0.7", features = ["serde"] }
@@ -347,11 +347,11 @@ rasn                = "0.30.0"
 rasn-cms            = "0.30.0"
 serde               = { version = "1.0.230", features = ["derive"] }
 serde-content       = "0.1.2"
-serde_core          = "1.0.230"                                                                              # Defines serde types
-serde_json          = { version = "1.0.157", features = ["float_roundtrip", "preserve_order", "raw_value"] } # `preserve_order` makes `Map` an `IndexMap` for every crate in the graph
+serde_core          = "1.0.230"                                                                 # Defines serde types
+serde_json          = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] } # `preserve_order` makes `Map` an `IndexMap` for every crate in the graph
 serde_path_to_error = "0.1.20"
 serde_urlencoded    = "0.7.1"
-serde_with          = { version = "3.25.0", features = ["base64", "hex"] }
+serde_with          = "3.25.0"
 toml                = { version = "1.2.3", features = ["preserve_order"] }
 yoke                = { version = "0.8.4", features = ["derive"] }
 
@@ -393,7 +393,7 @@ etcetera              = "0.11.0"
 libc                  = "1.0.0-alpha.5"
 libproc               = "0.15.0"
 netstat2              = "0.11.2"
-nix                   = { version = "0.32.0", features = ["resource", "user"] }
+nix                   = "0.32.0"
 objc2                 = "0.6.5"
 objc2-app-kit         = { version = "0.3.2", default-features = false, features = ["std"] }          # Framework bindings opt in to the classes each consumer uses
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
@@ -402,7 +402,7 @@ objc2-security        = { version = "0.3.2", default-features = false, features 
 object                = { version = "0.41.1", default-features = false, features = ["read", "std"] } # Default `compression` adds flate2 and ruzstd for compressed sections
 perf-event2           = "0.7.4"
 process-wrap          = { version = "11.1.0", features = ["tokio1"] }
-rustix                = { version = "1.1.7", features = ["fs", "process"] }
+rustix                = "1.1.7"
 shlex                 = "2.0.1"
 socket2               = "0.6.7"
 which                 = "8.0.7"
@@ -412,7 +412,7 @@ windows               = "0.101.0"
 
 anstream          = "1.0.1"
 anstyle           = "1.0.15"
-clap              = { version = "4.6.10", features = ["cargo", "derive", "env"] }
+clap              = { version = "4.6.10", features = ["derive", "env"] }
 clap_builder      = "4.6.10"                                                                                   # Defines clap types
 clap_complete     = { version = "4.6.12", features = ["unstable-dynamic"] }                                    # `unstable-dynamic` gates `CompleteEnv` and turns on `clap/unstable-ext`
 clap_lex          = "1.1.2"

@@ -4,6 +4,7 @@ use datasketches::tdigest::TDigest;
 use itertools::{Itertools as _, process_results};
 use proptest::property_test;
 use rasm_stats::sketches::Summary;
+use rasm_testing::fixtures::decoded;
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 
 use crate::errors::Failure;
@@ -24,9 +25,7 @@ fn shard_merge_and_serialization_preserve_exact_moments_and_counts(#[strategy = 
     let parallel = shards.par_iter().cloned().collect::<Summary>();
 
     let encoded = serde_json::to_string(&forward)?;
-    let mut input = serde_json::Deserializer::from_str(&encoded);
-    let restored: Summary = serde_path_to_error::deserialize(&mut input)?;
-    input.end()?;
+    let restored = decoded(encoded.as_bytes())?;
 
     [forward, reverse, parallel, restored].into_iter().try_for_each(|merged| {
         let moments: &Variance = merged.as_ref();

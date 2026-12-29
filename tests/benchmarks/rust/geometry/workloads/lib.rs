@@ -1,3 +1,5 @@
+#![feature(default_field_values, integer_casts)]
+
 use itertools::Itertools as _;
 use nalgebra::Vector2;
 use parry3d_f64::mass_properties::details::trimesh_signed_volume_and_center_of_mass;
@@ -36,4 +38,4 @@ fn volume_and_centroid(mesh: &TriMesh) -> (f64, Vector) { trimesh_signed_volume_
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> { mesh::cases().chain(proximity::cases()).chain(planar_geometry::cases()).chain(implicit_modeling::cases()).chain(form_finding::cases()) }
+pub fn cases() -> impl Iterator<Item = Case> { mesh::cases().chain(proximity::cases()).chain(planar_geometry::cases()).chain(implicit_modeling::cases()).chain(form_finding::cases()) }

@@ -22,7 +22,7 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-derive_more.workspace      = true
+derive_more                = { workspace = true, features = ["deref", "into"] }
 fs-err.workspace           = true
 gauss-quad                 = { workspace = true, public = true, optional = true }
 geo                        = { workspace = true, public = true }

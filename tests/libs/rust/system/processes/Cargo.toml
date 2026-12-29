@@ -9,7 +9,10 @@ edition.workspace = true
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]
-path = "lib.rs"
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
 
 [[bin]]
 name  = "proc-peer"
@@ -25,20 +28,21 @@ path = "processes.rs"
 
 [dependencies]
 clap.workspace = true
-rasm-processes = { workspace = true, features = ["capture", "stdio", "streams", "supervision"] }
+rasm-processes = { workspace = true, features = ["stdio", "supervision"] }
 tokio          = { workspace = true, public = true, features = ["io-std", "io-util", "macros", "process", "rt", "signal", "time"] }
 
 [dev-dependencies]
-derive_more.workspace  = true
-futures.workspace      = true
-proptest.workspace     = true
-rasm-testing.workspace = true
-rstest.workspace       = true
-tempfile.workspace     = true
-tokio-test.workspace   = true
+derive_more.workspace = true
+futures.workspace     = true
+proptest.workspace    = true
+rasm-processes        = { workspace = true, features = ["capture", "streams"] }
+rasm-testing          = { workspace = true, features = ["process"] }
+rstest.workspace      = true
+tempfile.workspace    = true
+tokio-test.workspace  = true
 
 [target."cfg(unix)".dependencies]
-nix = { workspace = true, features = ["fs", "ioctl", "process", "signal", "term"] }
+nix = { workspace = true, features = ["fs", "ioctl", "process", "term"] }
 
 [target."cfg(unix)".dev-dependencies]
 fs-err = { workspace = true, features = ["tokio"] }

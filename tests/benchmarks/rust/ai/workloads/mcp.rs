@@ -11,7 +11,7 @@ use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
 use itertools::{Itertools, iproduct};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest};
 use rasm_mcp::report::{Report, Row};
 use rasm_mcp::routing::resources::ResourceRouter;
 use rasm_mcp::routing::{Routers, Server, Settings};
@@ -90,7 +90,7 @@ impl Requests {
     async fn new(request: Request, clients: usize) -> Result<Self, Refused> {
         let asset = Arc::<str>::from(text(0));
         let resource = ResourceRouter::default().resource(Resource::new(ASSET, ASSET), |held: Asset| ready(held.text.to_string()), |_| stream::pending());
-        let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Routers<Asset>| {
+        let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Arc<Routers<Asset>>| {
             routers.tools(Asset::tool_router())?;
             routers.resources(resource)?;
             Ok(Asset { text: asset.clone() })
@@ -166,7 +166,7 @@ impl Submissions {
         let properties = names.into_iter().map(|name| (name, json!({"type": "integer"}))).collect::<JsonObject>();
         let definition = Tool::new(FORM, "Accept every declared parameter", rmcp::object!({"type": "object", "properties": properties}));
         let route = ToolRoute::new_dyn(definition, |_| ready(Ok(CallToolResult::success(vec![ContentBlock::text(ACCEPTED)]).into())).boxed());
-        let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Routers<Form>| {
+        let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Arc<Routers<Form>>| {
             routers.tools(ToolRouter::new().with_route(route))?;
             Ok(Form)
         })
@@ -187,7 +187,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::awaited(
         runtime,
         iproduct!(Request::VARIANTS, [1_usize, 128]),
-        |(&request, clients)| Id::new("hub-request", request.into(), Size::new(clients.strict_cast(), "clients")),
+        |(&request, clients)| Id::count("hub-request", request.into(), clients, "clients"),
         async |(&request, clients)| Requests::new(request, clients).await,
         async |requests: &Requests| join_all(requests.calls.iter().map(|(http, call)| call.send(http, &requests.endpoint))).await.into_iter().collect::<Validated<Vec<_>, _>>(),
         |requests, exchanged| {
@@ -198,7 +198,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     )
     .chain(Case::new(
         iproduct!(Nesting::VARIANTS, [100_usize, 10_000]),
-        |(&nesting, count)| Id::new("report-layout", nesting.into(), Size::new(count.strict_cast(), "rows")),
+        |(&nesting, count)| Id::count("report-layout", nesting.into(), count, "rows"),
         |(&nesting, count)| {
             let mut generator = ChaCha8Rng::seed_from_u64(count.strict_cast());
             let frames = Vec::from_fn(count, |_| {
@@ -243,7 +243,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(Case::awaited_per_call(
         runtime,
         iproduct!(Arguments::VARIANTS, [8_usize, 1024]),
-        |(&arguments, parameters)| (Id::new("tool-arguments", arguments.into(), Size::new(parameters.strict_cast(), "parameters")), Throughput::Elements(SUBMISSIONS.strict_cast())),
+        |(&arguments, parameters)| (Id::count("tool-arguments", arguments.into(), parameters, "parameters"), Throughput::Elements(SUBMISSIONS.strict_cast())),
         async |(&arguments, parameters)| Submissions::new(arguments, parameters).await,
         |submissions| submissions.calls.iter().map(|call| call.request.clone()).collect::<Vec<_>>(),
         async |submissions: &Submissions, calls| stream::iter(calls).then(|call| submissions.client.peer().call_tool(call)).try_collect::<Vec<_>>().await,

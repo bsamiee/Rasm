@@ -1,11 +1,12 @@
 use core::cell::Cell;
 use core::fmt;
 use core::num::ParseFloatError;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io;
 
 use dugong_graphlib::GraphError;
 use either::Either;
+use indexmap::IndexMap;
 use itertools::Itertools as _;
 use kurbo::{BezPath, Rect, Shape as _, Size};
 use nonempty_collections::NEBTreeSet;
@@ -123,7 +124,7 @@ pub enum DrawingError {
 
 fn drawn<N, E, Ty>(
     graph: StableGraph<N, E, Ty>,
-    nodes: &BTreeMap<NodeIndex, Node>,
+    nodes: &IndexMap<NodeIndex, Node>,
     mut frames: HashMap<NodeIndex, (Rect, Option<Rect>)>,
     mut routes: HashMap<EdgeIndex, (BezPath, Option<Rect>)>,
     margins: Option<Rect>,

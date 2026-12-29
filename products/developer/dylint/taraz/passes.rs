@@ -1,10 +1,16 @@
+use core::cell::OnceCell;
 use std::rc::Rc;
 
 use clippy_utils::macros::FormatArgsStorage;
+use clippy_utils::sym;
 use rustc_attr_ir::RustcVersion;
 use rustc_data_structures::unord::UnordSet;
+use rustc_hir::def_id::DefId;
 use rustc_lint::{Lint, LintId};
+use rustc_middle::ty::TyCtxt;
+use rustc_span::Symbol;
 
+use crate::definitions::inherent_methods;
 use crate::duplication::equivalence::Bodies;
 use crate::renderings::Renderings;
 
@@ -14,6 +20,7 @@ pub(crate) struct Shared<'tcx> {
     pub(crate) skippable: &'tcx UnordSet<LintId>,
     pub(crate) msrv: Option<RustcVersion>,
 
+    pub(crate) methods: OnceCell<Box<[(DefId, Symbol, Symbol)]>>,
     pub(crate) format_args: FormatArgsStorage,
     pub(crate) renderings: Renderings,
     pub(crate) bodies: Rc<Bodies<'tcx>>,
@@ -21,6 +28,16 @@ pub(crate) struct Shared<'tcx> {
 
 impl Shared<'_> {
     pub(crate) fn active(&self, lint: &'static Lint) -> bool { !self.skippable.contains(&LintId::of(lint)) }
+
+    pub(crate) fn option_result_methods<T>(&self, tcx: TyCtxt<'_>, classify: impl Fn(Symbol, Symbol) -> Option<T>) -> impl Iterator<Item = (DefId, T)> {
+        self.methods
+            .get_or_init(|| {
+                let owners = [sym::Option, sym::Result].into_iter().filter_map(|owner| Some((tcx.get_diagnostic_item(owner)?, owner)));
+                inherent_methods(tcx, owners).map(|(method, owner)| (method, owner, tcx.item_name(method))).collect()
+            })
+            .iter()
+            .filter_map(move |&(method, owner, name)| Some((method, classify(owner, name)?)))
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -71,17 +88,17 @@ macro_rules! callbacks {
 
 macro_rules! catalog {
     ($($domain:ident { $($rule:ident $(<$lt:lifetime>)?),+ $(,)? })+) => {
-        pub(crate) static LINTS: ::std::sync::LazyLock<::rustc_lint::LintVec> = ::std::sync::LazyLock::new(|| {
-            let mut lints = ::rustc_lint::LintVec::new();
-            $($(lints.extend(crate::$domain::$rule::lints());)+)+
-            lints
-        });
-
         pub(crate) struct Passes<'tcx> {
             $($($rule: Option<crate::$domain::$rule::Pass$(<$lt>)?>,)+)+
         }
 
         impl<'tcx> Passes<'tcx> {
+            pub(crate) fn lints() -> ::rustc_lint::LintVec {
+                let mut lints = ::rustc_lint::LintVec::new();
+                $($(lints.extend(crate::$domain::$rule::lints());)+)+
+                lints
+            }
+
             pub(crate) fn new(tcx: ::rustc_middle::ty::TyCtxt<'tcx>, shared: &Shared<'tcx>) -> Self {
                 Self { $($($rule: crate::$domain::$rule::lints().any(|lint| shared.active(lint)).then(|| crate::$domain::$rule::Pass::new(tcx, shared)),)+)+ }
             }
@@ -89,7 +106,7 @@ macro_rules! catalog {
 
         impl ::rustc_lint::LintPass for Passes<'_> {
             fn name(&self) -> &'static str { stringify!(Passes) }
-            fn get_lints(&self) -> ::rustc_lint::LintVec { (*LINTS).clone() }
+            fn get_lints(&self) -> ::rustc_lint::LintVec { Self::lints() }
         }
 
         impl<'tcx> ::rustc_lint::LateLintPass<'tcx> for Passes<'tcx> {

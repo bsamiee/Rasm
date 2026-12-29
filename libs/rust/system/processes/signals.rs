@@ -113,11 +113,7 @@ impl Interrupts {
     pub fn exit_status(&self) -> Option<u8> { self.received().map(|(first, _)| first.exit_status()) }
 
     pub async fn raised(&self) -> Signal {
-        let mut received = self.received.clone();
-        let first = match received.wait_for(Option::is_some).await {
-            Ok(seen) => *seen,
-            Err(watch::error::RecvError { .. }) => None,
-        };
+        let first = self.received.clone().wait_for(Option::is_some).await.ok().and_then(|seen| *seen);
         match first {
             Some((signal, _)) => signal,
             None => pending().await,

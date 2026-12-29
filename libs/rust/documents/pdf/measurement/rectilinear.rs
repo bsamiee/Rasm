@@ -24,7 +24,7 @@ use validated::Validated;
 use crate::document::frame;
 use crate::editing::annotations::Annotation;
 use crate::measurement::{append_viewports, inverse_point};
-use crate::objects::{listed, page_id, rectangle, resolved, version};
+use crate::objects::{array, listed, page_id, rectangle, resolved, version};
 use crate::{Document, PdfError, Refusal, Subject};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -167,7 +167,7 @@ pub fn annotation(document: &Document, annotation: &Annotation) -> Result<Option
                         (AnnotationSubtype::Line, Some(SubtypeEntries::Line { points: Some([x, y, end_x, end_y]), .. })) => Ok(Line::new((*x, *y), (*end_x, *end_y)).into_path(0.0)),
                         (AnnotationSubtype::Line, _) => {
                             let structure = document.structure()?;
-                            let operands = listed(structure, structure.get_dictionary(id)?, keys::L)?.unwrap_or_default().len();
+                            let operands = array(structure, structure.get_dictionary(id)?, keys::L)?.len();
                             Err(PdfError::MeasurePath { annotation: id, operands })
                         }
                         _ => polygon(document.structure()?, id, kind == AnnotationSubtype::Polygon),

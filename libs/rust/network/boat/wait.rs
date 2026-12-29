@@ -36,6 +36,11 @@ impl Wait {
         self.retry_with((), |()| call(), |(), error| retry(error).then_some(()))
     }
 
+    pub(super) fn retry_while<A, T, E>(self, mut prepare: impl FnMut() -> Result<A, E>, mut call: impl FnMut(A) -> Result<T, ProviderError>, retry: impl Fn(&ProviderError) -> bool) -> Result<T, E>
+    where E: From<ProviderError> {
+        self.retry_if(|| prepare().map_or_else(|error| Ok(Err(error)), |input| call(input).map(Ok)), retry)?
+    }
+
     pub fn retry_with<S, T>(self, initial: S, mut call: impl FnMut(&S) -> Result<T, ProviderError>, retry: impl Fn(S, &ProviderError) -> Option<S>) -> Result<T, ProviderError> {
         let start = Instant::now();
         let mut pauses = ExponentialBuilder::new().with_min_delay(self.interval).with_max_delay(self.max_interval).without_max_times().build();

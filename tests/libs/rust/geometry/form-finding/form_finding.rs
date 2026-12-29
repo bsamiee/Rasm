@@ -1,4 +1,4 @@
-#![feature(default_field_values, iter_order_by)]
+#![feature(default_field_values, deref_patterns, iter_order_by)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

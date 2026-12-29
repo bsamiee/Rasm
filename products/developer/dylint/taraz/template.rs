@@ -14,15 +14,17 @@ use rustc_data_structures::smallvec::SmallVec;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Block, Expr, ExprKind, LetStmt, LoopSource, MatchSource, Node, Pat, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, Lint};
+use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::fast_reject::{SimplifiedType, TreatParams, simplify_type};
 
 use crate::bodies::{fn_item_value, repeatable};
 use crate::gate::Gate;
 use crate::origins::expanded_externally;
+use crate::passes::Shared;
 
 // --- [MODULES] -------------------------------------------------------------------------
 
-pub(crate) mod compile;
+mod compile;
 mod render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -49,6 +51,7 @@ enum Kind {
     Break,
 }
 
+#[derive(strum::EnumTryAs)]
 enum Shape {
     Hole(usize),
     Node(Kind, Vec<Self>),
@@ -69,7 +72,7 @@ struct Form {
     types: Rc<[Option<SimplifiedType>]>,
     repeated: Vec<usize>,
     unit: bool,
-    shape: Shape,
+    parts: Vec<Shape>,
 
     after: Rc<rustc_ast::Expr>,
     called: Option<DefId>,
@@ -99,6 +102,12 @@ pub(crate) struct Templates {
 }
 
 impl Templates {
+    pub(crate) fn compile(tcx: TyCtxt<'_>, shared: &Shared<'_>, rewrites: &'static [Rewrite]) -> Self {
+        let mut templates = Self::default();
+        rewrites.iter().filter(|rewrite| shared.active(rewrite.lint)).for_each(|rewrite| compile::prepare(tcx, shared.msrv, rewrite, &mut templates));
+        templates
+    }
+
     pub(crate) fn check<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let typeck = cx.typeck_results();
         let span = if expr.span.desugaring_kind().is_some() { expr.span.ctxt().outer_expn_data().call_site } else { expr.span };
@@ -113,7 +122,7 @@ impl Templates {
             self.forms.get(&kind)?.iter().find_map(|form| {
                 let suffix = terminator(form.unit)?;
                 let mut slots = iter::repeat_n(None, form.types.len()).collect::<SmallVec<[_; 3]>>();
-                bind(self, cx, &form.types, &form.shape, &parts, &mut slots)?;
+                bind(self, cx, &form.types, &form.parts, &parts, &mut slots)?;
                 let holes = slots.into_iter().collect::<Option<SmallVec<[_; 3]>>>()?;
                 ((form.repeated.is_empty() || form.independent(cx, &holes)) && form.rewrite.when.is_none_or(|when| when(cx, expr, &holes))).then_some((form, suffix, holes))
             })
@@ -173,29 +182,23 @@ impl Templates {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn bind<'tcx>(templates: &Templates, cx: &LateContext<'tcx>, types: &[Option<SimplifiedType>], whole: &Shape, parts: &[&'tcx Expr<'tcx>], bound: &mut [Option<&'tcx Expr<'tcx>>]) -> Option<()> {
-    let shapes = match whole {
-        Shape::Node(_, shapes) => Some(shapes),
-        Shape::Hole(_) => None,
-    }?;
+fn bind<'tcx>(templates: &Templates, cx: &LateContext<'tcx>, types: &[Option<SimplifiedType>], shapes: &[Shape], parts: &[&'tcx Expr<'tcx>], bound: &mut [Option<&'tcx Expr<'tcx>>]) -> Option<()> {
     (shapes.len() == parts.len()).then_some(())?;
-    let effects = parts.iter().map(|&part| {
-        peel_hir_expr_while(part, |expr| match expr.kind {
-            ExprKind::DropTemps(inner) => Some(inner),
-            ExprKind::Block(block, _) => statements(block)?.into_iter().exactly_one().ok(),
-            ExprKind::Call(_, [dropped]) if fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop) => Some(dropped),
-            _ => None,
-        })
-    });
-    iter::zip(shapes, iter::zip(parts, effects)).try_for_each(|(shape, (&part, effect))| match shape {
+    let peel = |expr: &'tcx Expr<'tcx>| match expr.kind {
+        ExprKind::DropTemps(inner) => Some(inner),
+        ExprKind::Block(block, _) => statements(block)?.into_iter().exactly_one().ok(),
+        ExprKind::Call(_, [dropped]) if fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop) => Some(dropped),
+        _ => None,
+    };
+    iter::zip(shapes, parts).try_for_each(|(shape, &part)| match shape {
         &Shape::Hole(hole) => {
             let fits = types[hole].is_none_or(|held| simplify_type(cx.tcx, cx.typeck_results().expr_ty_adjusted(part).peel_refs(), TreatParams::AsRigid) == Some(held));
             let repeats = bound[hole].is_none_or(|earlier| eq_expr_value(cx, earlier.span.ctxt(), earlier.peel_borrows(), part.peel_borrows()));
             (fits && repeats).then(|| _ = bound[hole].get_or_insert(part))
         }
-        Shape::Node(expected, _) => {
-            let (_, inner) = templates.node(cx, effect).filter(|(kind, _)| kind == expected)?;
-            bind(templates, cx, types, shape, &inner, bound)
+        Shape::Node(expected, children) => {
+            let (_, inner) = templates.node(cx, peel_hir_expr_while(part, peel)).filter(|(kind, _)| kind == expected)?;
+            bind(templates, cx, types, children, &inner, bound)
         }
     })
 }

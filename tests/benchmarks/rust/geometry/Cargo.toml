@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -6,6 +8,12 @@ edition.workspace = true
 description       = "Geometry benchmarks for mesh, spatial queries, planar topology, implicit surfaces, and form finding"
 
 # --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "workloads/lib.rs"
+test    = false
+doctest = false
+bench   = false
 
 [[bench]]
 name    = "timing"
@@ -24,11 +32,10 @@ harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dev-dependencies]
+[dependencies]
 bounded-integer.workspace        = true
 cavalier_contours.workspace      = true
 fidget.workspace                 = true
-gungraun.workspace               = true
 itertools.workspace              = true
 manifold-rust.workspace          = true
 meshopt.workspace                = true
@@ -37,7 +44,7 @@ nlopt.workspace                  = true
 nonempty-collections.workspace   = true
 parry3d-f64.workspace            = true
 rand.workspace                   = true
-rasm-bench.workspace             = true
+rasm-bench                       = { workspace = true, public = true }
 rasm-form-finding.workspace      = true
 rasm-implicit-modeling.workspace = true
 rasm-mesh.workspace              = true
@@ -49,6 +56,9 @@ rayon.workspace                  = true
 spade.workspace                  = true
 strum.workspace                  = true
 typed_floats.workspace           = true
+
+[dev-dependencies]
+gungraun.workspace = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

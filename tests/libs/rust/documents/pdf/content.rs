@@ -4,18 +4,16 @@ use core::panic::Location;
 use kurbo::{Affine, Rect, Size};
 use lopdf::{Object, dictionary};
 use pdf_oxide::PdfDocument;
-use pdf_writer::{Pdf, Ref};
 use rasm_drawing::Visibility;
+use rasm_pdf::PdfError;
 use rasm_pdf::authoring::author;
 use rasm_pdf::editing::content::{Addition, Stacking, compose};
 use rasm_pdf::extraction::extract;
 use rasm_pdf::layers::{Group, groups, set};
 use rasm_pdf::placement::Placement;
-use rasm_pdf::proofs::Renderer;
-use rasm_pdf::{Document, PdfError};
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, filled_layer, raster, raw_pages, raw_pdf, simple_page};
+use crate::fixtures::{RAW_SIZE, base_options, configured_pdf, filled_layer, page_image, raw_pdf, simple_page};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -38,7 +36,7 @@ fn composites_around_the_original_content_without_inheriting_its_graphics_state(
     assert!(streams.iter().all(|stream| after.get_page_contents(page).contains(stream) && before.objects.get(stream) == after.objects.get(stream)));
     let xobjects = after.get_dictionary(page)?.get_deref(b"Resources", after)?.as_dict()?.get_deref(b"XObject", after)?.as_dict()?;
     assert_eq!(xobjects.len(), 1);
-    let image = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&output, 0)?;
     assert_eq!([10, 60, 80, 93, 98].map(|x| image.get_pixel(x, 10).0), [[255, 0, 0, 255], [0, 0, 255, 255], [255, 0, 0, 255], [0, 0, 255, 255], [255, 0, 0, 255]]);
     Ok(())
 }
@@ -63,26 +61,22 @@ fn preserves_the_order_and_objects_of_an_indirect_content_array() -> Result<(), 
     assert!(output.bytes().starts_with(original.bytes()));
     assert_eq!([array, first, second].try_map(|id| after.get_object(id))?, [array, first, second].try_map(|id| before.get_object(id))?);
     assert_matches!(after.get_page_contents(page).as_slice(), [_, painted_first, painted_second, _] if (*painted_first, *painted_second) == (first, second));
-    let image = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&output, 0)?;
     assert_eq!([10, 40, 80, 93, 100].map(|x| image.get_pixel(x, 10).0), [[255, 255, 255, 255], [0, 0, 255, 255], [255, 0, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255]]);
     Ok(())
 }
 
 #[test]
 fn places_in_physical_display_space_without_changing_sibling_resources() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [200.0, 100.0], [b"", b"BT /F1 12 Tf 0 40 Td (Sibling) Tj ET"], |index, page| {
+    let original = configured_pdf(RAW_SIZE, [b"", b"BT /F1 12 Tf 0 40 Td (Sibling) Tj ET"], |index, page| {
         (index == 0).then(|| {
             page.rotate(90).crop_box(pdf_writer::Rect::new(20.0, 10.0, 160.0, 90.0)).user_unit(2.0);
         });
     })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let original = Document::new(pdf.finish(), None)?;
     let source = raw_pdf([b"0 1 0 rg 0 0 200 100 re f"])?;
     let artwork = Placement { source: (&source, 0), transform: Affine::scale(0.25).then_translate((33.0, 41.0).into()), .. };
     let output = compose(&original, [(0, Addition { artwork, .. })])?;
-    let images = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
+    let images = page_image(&output, 0)?;
     assert_eq!(images.dimensions(), (160, 280));
     assert_eq!([(32, 50), (35, 50), (82, 50), (84, 50), (50, 66)].map(|(x, y)| images.get_pixel(x, y).0), [[255, 255, 255, 255], [0, 255, 0, 255], [0, 255, 0, 255], [255, 255, 255, 255], [
         255, 255, 255, 255
@@ -112,10 +106,10 @@ fn retains_imported_hidden_groups_and_can_bind_the_placement_to_a_target_group()
     let all = groups(&output)?;
     assert_eq!(all.first(), target_groups.first());
     assert_eq!(all.get(1).map(|(_, group)| (group.name.as_ref(), group.view, group.print)), Some(("Inspection", Visibility::Hidden, Visibility::Visible)));
-    let image = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
+    let image = page_image(&output, 0)?;
     assert_eq!([25, 75, 150].map(|x| image.get_pixel(x, 50).0), [[255, 255, 255, 255], [0, 255, 0, 255], [0, 0, 255, 255]]);
     let changed = set(&output, "review", [(*target_group, Group { view: Visibility::Hidden, ..original.clone() })])?;
-    let concealed = Renderer::new(&changed, &raster(72.0)?)?.render(0, None)?.image;
+    let concealed = page_image(&changed, 0)?;
     assert_eq!([25, 75, 150].map(|x| concealed.get_pixel(x, 50).0), [[255, 255, 255, 255]; 3]);
     Ok(())
 }

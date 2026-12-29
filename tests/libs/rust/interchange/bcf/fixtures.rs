@@ -1,14 +1,14 @@
 use std::io::{Cursor, Write};
 
 use enum_map::EnumMap;
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use itertools::{Either, Itertools as _};
 use jiff::{Timestamp, civil};
 use nalgebra::Isometry3;
 use newtype_uuid::TypedUuid;
 use rasm_bcf::issues::{Document, Project};
 use rasm_bcf::markup::{Topic, Viewpoint};
-use rasm_bcf::visualization::{Camera, Components, FieldOfView, Image, Projection, Visualization};
+use rasm_bcf::visualization::{Camera, FieldOfView, Image, Projection, Visualization};
 use rasm_bcf::{Issues, Text};
 use rasm_testing::fixtures::PNG_1X1;
 use typed_floats::tf64::StrictlyPositiveFinite;
@@ -74,40 +74,19 @@ pub(super) fn sample_issues(topic_id: TypedUuid<Topic>, topic: Topic) -> Result<
 
 pub(super) fn sample_topic(title: &str) -> Result<Topic, Failure> {
     Ok(Topic {
-        files: Vec::new(),
-        server_assigned_id: None,
         r#type: Some(Text::try_new("Clash")?),
         status: Some(Text::try_new("Open")?),
-        reference_links: Vec::new(),
-        title: Text::try_new(title)?,
-        priority: None,
-        index: None,
-        labels: IndexSet::new(),
-        creation_date: timestamp("2026-03-15T10:30:00Z")?,
-        creation_author: Text::try_new("architect@example.com")?,
-        modified_date: None,
-        modified_author: None,
-        due_date: None,
-        assigned_to: None,
-        stage: None,
-        description: None,
-        bim_snippet: None,
-        document_references: IndexMap::new(),
-        related_topics: IndexSet::new(),
-        comments: IndexMap::new(),
-        viewpoints: IndexMap::new(),
+        ..Topic::new(Text::try_new(title)?, timestamp("2026-03-15T10:30:00Z")?, Text::try_new("architect@example.com")?)
     })
 }
 
-pub(super) fn doc_with(name: &str, content: &[u8]) -> Result<Document, Failure> { Ok(Document { filename: Text::try_new(name)?, description: None, content: content.into() }) }
+pub(super) fn doc_with(name: &str, content: &[u8]) -> Result<Document, Failure> { Ok(Document { filename: Text::try_new(name)?, content: content.into(), .. }) }
 
 // --- [VISUALIZATIONS]
 
 pub(super) fn sample_viewpoint(camera: Camera) -> Result<Viewpoint, Failure> {
-    Ok(Viewpoint { visualization: Some(sample_visualization(camera)), snapshot: Some(Image::try_from(Box::<[u8]>::from(PNG_1X1))?) })
+    Ok(Viewpoint { visualization: Some(Visualization { camera, .. }), snapshot: Some(Image::try_from(Box::<[u8]>::from(PNG_1X1))?) })
 }
-
-pub(super) fn sample_visualization(camera: Camera) -> Visualization { Visualization { components: Components::default(), camera, lines: Vec::new(), clipping_planes: Vec::new(), bitmaps: Vec::new() } }
 
 pub(super) fn minimal_camera() -> Result<Camera, Failure> {
     Ok(Camera {

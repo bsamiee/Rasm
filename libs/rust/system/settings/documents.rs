@@ -44,16 +44,17 @@ impl Documents {
 
     pub fn parse<E>(sources: impl IntoIterator<Item = Result<Document, E>>) -> Result<Self, NEVec<E>>
     where E: From<DocumentError> {
-        let (documents, unread): (Vec<_>, Vec<_>) = sources.into_iter().partition_result();
-        let layers = documents
+        let (layers, unread): (Vec<_>, Vec<_>) = sources
             .into_iter()
-            .scan(1, |next, document| {
-                let offset = *next;
-                *next += document.text.len() + 1;
-                Some((offset, document))
+            .scan(1, |next, source| {
+                Some(source.map(|document| {
+                    let offset = *next;
+                    *next += document.text.len() + 1;
+                    (offset, document)
+                }))
             })
-            .collect::<Box<[_]>>();
-        Yoke::try_attach_to_cart(layers, |layers| {
+            .partition_result();
+        Yoke::try_attach_to_cart(layers.into_boxed_slice(), |layers| {
             let mut root = DeTable::new();
             let failures = layers.iter().flat_map(|(offset, document)| {
                 let (table, errors) = DeTable::parse_recoverable(&document.text);

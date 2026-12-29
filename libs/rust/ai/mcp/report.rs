@@ -146,15 +146,15 @@ impl Cell {
     }
 
     fn render(cells: &[Self], depth: usize, level: usize, budget: Option<usize>, used: usize, emit: &mut impl FnMut(&str)) -> usize {
-        let shown = cells.iter().filter(|cell| cell.cut.is_none_or(|cut| cut >= level)).enumerate().scan(used, |tally, (at, cell)| {
+        let visible = cells.iter().filter(|cell| cell.cut.is_none_or(|cut| cut >= level));
+        let shown = visible.enumerate().scan(used, |tally, (at, cell)| {
             let cost = *tally + cell.cost;
             (at == 0 || budget.is_none_or(|limit| cost <= limit)).then_some(())?;
             cell.line.as_deref().into_iter().for_each(&mut *emit);
             *tally = Self::render(&cell.children, depth + usize::from(cell.line.is_some()), level, budget, cost, emit);
-            Some(*tally)
+            Some((cells.len() - at - 1, *tally))
         });
-        let (count, tally) = shown.enumerate().last().map_or((0, used), |(index, tally)| (index + 1, tally));
-        let hidden = cells.len() - count;
+        let (hidden, tally) = shown.last().unwrap_or((cells.len(), used));
         tally
             + (hidden > 0).then(|| format!("{}more: {hidden} rows past the answer budget", "  ".repeat(depth))).map_or(0, |more| {
                 emit(&more);

@@ -1,5 +1,4 @@
 use core::assert_matches;
-use std::io::{Cursor, Read as _};
 
 use calamine::{CellErrorType, Data, ExcelDateTime, ExcelDateTimeType, Range, Reader as _};
 use formualizer_common::LiteralValue;
@@ -10,10 +9,9 @@ use rasm_workbooks::xlsx::{append, replace_ranges, revise};
 use rstest::rstest;
 use rust_xlsxwriter::{Chart, ChartType, Format, Formula, Table, TableColumn, TableFunction, Workbook};
 use xlsx_intact::{CellRef, CellValue, ErrorKind};
-use zip::ZipArchive;
 
 use crate::errors::Failure;
-use crate::fixtures::{grid, xlsx_sheet};
+use crate::fixtures::{compressed_part, grid, xlsx_sheet};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -284,13 +282,4 @@ fn range_revision_uses_the_destinations_temporal_epoch_and_style() -> Result<(),
     assert_eq!(read.get_value((0, 1)), Some(&Data::DateTime(ExcelDateTime::new(1.25, ExcelDateTimeType::TimeDelta, true))));
     assert_eq!(read.get_value((0, 2)), Some(&Data::Float(2025.0)));
     Ok(())
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-fn compressed_part(bytes: &[u8], part: &str) -> Result<Vec<u8>, Failure> {
-    let mut archive = ZipArchive::new(Cursor::new(bytes))?;
-    let mut file = archive.get_raw_by_raw_name(part.as_bytes())?;
-    let mut raw = Vec::new();
-    file.read_to_end(&mut raw).map(|_| raw).map_err(Failure::from)
 }

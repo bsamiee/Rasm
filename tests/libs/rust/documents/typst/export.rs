@@ -49,6 +49,11 @@ fn single_file(files: impl IndexedParallelIterator<Item = Result<File, TypstErro
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+fn svg_plan<'document>(project: &Project, document: &'document PagedDocument, options: &'document SvgOptions, ranges: Option<&'document PageRanges>) -> Result<Plan<'document>, Failure> {
+    let stem = project.main.get().vpath().clone();
+    Ok(Plan::new([Output::Svg { stem, document, ranges, options }]).ok()?)
+}
+
 fn page_project(pages: &[impl AsRef<str>]) -> Result<(Project, PagedDocument), Failure> {
     let project = project(page_source(pages))?;
     let document = compile::<PagedDocument>(&project)?.output;
@@ -374,26 +379,25 @@ fn switching_a_bundle_member_from_html_to_pdf_rewrites_its_incoming_link_and_reu
 fn retry_after_a_partial_write_rebuilds_only_the_missing_page() -> Result<(), Failure> {
     let (project, document) = page_project(&["One", "Two"])?;
     let options = SvgOptions::default();
-    let stem = project.main.get().vpath().clone();
     let folder = tempdir()?;
     let dir = Dir::open_ambient_dir(&folder, ambient_authority())?;
-    dir.create_dir("main.2.svg")?;
-    let mut publication = Publication::new(dir);
-    let plan = Plan::new([Output::Svg { stem, document: &document, ranges: None, options: &options }]).ok()?;
     let [first_page, second_page] = ["main.1.svg", "main.2.svg"].try_map(VirtualPath::new)?;
+    dir.create_dir(second_page.get_without_slash())?;
+    let mut publication = Publication::new(dir);
+    let plan = svg_plan(&project, &document, &options, None)?;
     let entry = plan.get(&first_page).ok_or(Location::caller())?;
     let preview = entry.render()?;
     assert_eq!(entry.path, &preview.path);
     assert_ne!(entry.fingerprint()?, plan.get(&second_page).ok_or(Location::caller())?.fingerprint()?);
     let first = publication.publish(&plan);
-    assert_matches!(first.errors.as_slice(), [TypstError::Publish { operation: Operation::Write, path, .. }] if path.get_without_slash() == "main.2.svg");
-    assert_eq!(first.written, [VirtualPath::new("main.1.svg")?]);
-    assert_eq!(publication.sink.read("main.1.svg")?, preview.bytes.as_slice());
-    publication.sink.remove_dir("main.2.svg")?;
+    assert_matches!(first.errors.as_slice(), [TypstError::Publish { operation: Operation::Write, path, .. }] if path == &second_page);
+    assert_eq!(first.written, core::slice::from_ref(&first_page));
+    assert_eq!(publication.sink.read(first_page.get_without_slash())?, preview.bytes.as_slice());
+    publication.sink.remove_dir(second_page.get_without_slash())?;
     let retry = publication.publish(&plan);
     assert!(retry.errors.is_empty());
-    assert_eq!(retry.written, [VirtualPath::new("main.2.svg")?]);
-    assert_eq!(publication.sink.read("main.2.svg")?, typst_svg::svg(&document.pages()[1], &options).as_bytes());
+    assert_eq!(retry.written, core::slice::from_ref(&second_page));
+    assert_eq!(publication.sink.read(second_page.get_without_slash())?, typst_svg::svg(&document.pages()[1], &options).as_bytes());
     Ok(())
 }
 
@@ -401,8 +405,7 @@ fn retry_after_a_partial_write_rebuilds_only_the_missing_page() -> Result<(), Fa
 fn unchanged_document_has_no_new_or_removed_svg_artifacts() -> Result<(), Failure> {
     let (project, document) = page_project(&["One", "Two"])?;
     let options = SvgOptions::default();
-    let stem = project.main.get().vpath().clone();
-    let plan = Plan::new([Output::Svg { stem, document: &document, ranges: None, options: &options }]).ok()?;
+    let plan = svg_plan(&project, &document, &options, None)?;
     let mut publication = Publication::new(Mutex::<VirtualFs>::default());
     let first = publication.publish(&plan);
     assert!(first.errors.is_empty());
@@ -416,8 +419,7 @@ fn unchanged_document_has_no_new_or_removed_svg_artifacts() -> Result<(), Failur
 fn invalidated_path_is_restored_or_retired_using_its_original_receipt() -> Result<(), Failure> {
     let (project, document) = page_project(&["One", "Two"])?;
     let options = SvgOptions::default();
-    let stem = project.main.get().vpath().clone();
-    let plan = Plan::new([Output::Svg { stem, document: &document, ranges: None, options: &options }]).ok()?;
+    let plan = svg_plan(&project, &document, &options, None)?;
     let [first, second] = ["main.1.svg", "main.2.svg"].try_map(VirtualPath::new)?;
     let mut publication = Publication::new(Mutex::<VirtualFs>::default());
     assert!(publication.publish(&plan).errors.is_empty());
@@ -445,14 +447,13 @@ fn selected_pages_update_published_artifacts_without_retiring_the_remainder() ->
     let (_, initial) = page_project(&["One", "Two"])?;
     let (project, edited) = page_project(&["One", "Revised"])?;
     let options = SvgOptions::default();
-    let stem = project.main.get().vpath();
     let mut publication = Publication::new(Mutex::<VirtualFs>::default());
-    let all = Plan::new([Output::Svg { stem: stem.clone(), document: &initial, ranges: None, options: &options }]).ok()?;
+    let all = svg_plan(&project, &initial, &options, None)?;
     assert!(publication.publish(&all).errors.is_empty());
 
     let selection = Some(const { NonZero::new(2).unwrap() });
     let range = PageRanges::new(vec![selection..=selection]);
-    let selected = Plan::new([Output::Svg { stem: stem.clone(), document: &edited, ranges: Some(&range), options: &options }]).ok()?;
+    let selected = svg_plan(&project, &edited, &options, Some(&range))?;
     let update = publication.update(&selected);
     let [first, second] = ["main.1.svg", "main.2.svg"].try_map(VirtualPath::new)?;
     assert!(update.errors.is_empty() && update.retired.is_empty());
@@ -470,11 +471,10 @@ fn incremental_paged_svg_cache_matches_direct_cold_export_over_page_edits(
 ) -> proptest::test_runner::TestCaseResult {
     let options = SvgOptions::default();
     let mut world = project(page_source(&before))?;
-    let stem = world.main.get().vpath();
     let mut publication = Publication::new(Mutex::<VirtualFs>::default());
     {
         let initial = compile::<PagedDocument>(&world)?.output;
-        let plan = Plan::new([Output::Svg { stem: stem.clone(), document: &initial, ranges: None, options: &options }]).ok().map_err(Failure::from)?;
+        let plan = svg_plan(&world, &initial, &options, None)?;
         prop_assert!(publication.publish(&plan).errors.is_empty())
     };
 
@@ -482,7 +482,7 @@ fn incremental_paged_svg_cache_matches_direct_cold_export_over_page_edits(
     let main = world.main;
     world.revise_files(|files| files.overlay.extend([(main, Bytes::from_string(source.clone()))]));
     let edited = compile::<PagedDocument>(&world)?.output;
-    let plan = Plan::new([Output::Svg { stem: stem.clone(), document: &edited, ranges: None, options: &options }]).ok().map_err(Failure::from)?;
+    let plan = svg_plan(&world, &edited, &options, None)?;
     prop_assert!(publication.publish(&plan).errors.is_empty());
 
     let cold = compile::<PagedDocument>(&project(source)?)?.output;
@@ -523,7 +523,7 @@ fn replacement_retires_only_unchanged_outputs_after_recovery() -> Result<(), Fai
     let folder = tempdir()?;
     let dir = Dir::open_ambient_dir(&folder, ambient_authority())?;
     let mut initial = Publication::new(dir);
-    let svg = Plan::new([Output::Svg { stem: project.main.get().vpath().clone(), document: &document, ranges: None, options: &svg_options }]).ok()?;
+    let svg = svg_plan(&project, &document, &svg_options, None)?;
     let pdf = Plan::new([Output::Pdf { path: VirtualPath::new("main.pdf")?, document: (Some(&project), &document), options: &pdf_options }]).ok()?;
     assert!(initial.publish(&svg).errors.is_empty());
 

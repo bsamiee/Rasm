@@ -151,7 +151,7 @@ pub fn compose<'source>(document: &Document, additions: impl IntoIterator<Item =
         Some(_) => {
             certification_permission(document.reader()?)?
                 .map_or(Ok(()), |permission| Err(pdf_oxide::Error::InvalidOperation(format!("DocMDP certification P {} does not permit page artwork composition", permission.p()))))?;
-            document.revise(edit).map(|(document, ())| document)
+            document.update(edit)
         }
     }
 }

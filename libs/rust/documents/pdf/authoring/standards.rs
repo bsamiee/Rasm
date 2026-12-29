@@ -11,7 +11,7 @@ use xot::{NameId, Node, Xot};
 use super::Options;
 use crate::conformance::{GTS_PDFX_VERSION, OutputIntent};
 use crate::metadata::Xmp;
-use crate::objects::{listed, reference, streams};
+use crate::objects::{array, reference, streams};
 use crate::{PdfError, Refusal};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -76,7 +76,7 @@ pub(super) fn close(structure: &mut lopdf::Document, press: &Press, archival: Op
     let older = archival.is_some_and(|level| level.max() < PdfVersion::Pdf20);
     let press_intent = press.intent.dictionary(structure)?;
     let described = press_intent.iter().filter(|(key, _)| ![TYPE, S].contains(&key.as_slice())).map(|(key, value)| (key.clone(), value.clone()));
-    let mut existing = listed(structure, structure.catalog()?, OUTPUT_INTENTS)?.unwrap_or_default().to_vec();
+    let mut existing = array(structure, structure.catalog()?, OUTPUT_INTENTS)?.to_vec();
     existing.iter().try_for_each(|intent| structure.get_dictionary_mut(intent.as_reference()?).map(|dictionary| dictionary.as_hashmap_mut().extend(described.clone())))?;
     existing.push(press_intent.into());
     structure.catalog_mut()?.set(OUTPUT_INTENTS, existing);

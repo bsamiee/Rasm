@@ -1,12 +1,6 @@
-#![feature(error_reporter, integer_casts, nonpoison_mutex, sync_nonpoison)]
-
-// --- [MODULES] -------------------------------------------------------------------------
-
-mod workloads;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rasm_bench::instructions!(workloads::cases());
+rasm_bench::instructions!(rasm_bench_observability::cases());
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -1,9 +1,9 @@
 use core::time::Duration;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-use rasm_files::{Publication, create_parent, optional, write_atomic};
+use rasm_files::{Publication, create_parent, optional};
 use rasm_processes::capture;
 use tempfile::TempDir;
 
@@ -32,7 +32,7 @@ pub fn ed25519(private: &Path, label: &str, limit: Duration) -> Result<String, K
             (fs_err::exists(private)? || !generate(private, &public, label, limit)?)
                 .then(|| {
                     let key = keygen(&["-y", "-P", ""], private, limit)?;
-                    keep_first(write_atomic(&public, Publication::Create, |file| file.write_all(&key)))
+                    keep_first(Publication::Create.write(&public, &key))
                 })
                 .transpose()?;
             fs_err::read(&public).map_err(unread)?

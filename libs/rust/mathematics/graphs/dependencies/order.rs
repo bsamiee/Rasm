@@ -2,7 +2,6 @@ use core::cmp::Reverse;
 use core::iter;
 use std::collections::HashSet;
 
-use itertools::{Either, Itertools as _};
 use nonempty_collections::NEVec;
 use petgraph::Direction;
 use petgraph::acyclic::Acyclic;
@@ -22,24 +21,19 @@ pub fn layers<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>, direction: Direct
     let levels = pass(evaluation, direction, |node, levels| {
         evaluation.neighbors_directed(node, direction.opposite()).filter_map(|neighbor| levels[neighbor.index()]).max().map_or_default(|level: usize| level + 1)
     });
-    evaluation
-        .node_indices()
-        .filter_map(|node| levels[node.index()].map(|level| (level, node)))
-        .into_group_map()
-        .into_iter()
-        .sorted_unstable_by_key(|&(level, _)| level)
-        .filter_map(|(_, nodes)| NEVec::try_from_vec(nodes))
-        .collect()
+    let count = levels.iter().flatten().max().map_or_default(|level| level + 1);
+    let mut layers = Vec::from_fn(count, |_| Vec::new());
+    levels.into_iter().enumerate().filter_map(|(index, level)| Some((level?, NodeIndex::new(index)))).for_each(|(level, node)| layers[level].push(node));
+    layers.into_iter().filter_map(NEVec::try_from_vec).collect()
 }
 
 pub(super) fn pass<N, E, V>(evaluation: &Acyclic<StableDiGraph<N, E>>, direction: Direction, step: impl Fn(NodeIndex, &[Option<V>]) -> V) -> Vec<Option<V>> {
-    let nodes = evaluation.nodes_iter();
-    let ordered = match direction {
-        Direction::Outgoing => Either::Left(nodes),
-        Direction::Incoming => Either::Right(nodes.collect::<Vec<_>>().into_iter().rev()),
-    };
     let mut values = Vec::from_fn(evaluation.node_bound(), |_| None);
-    ordered.for_each(|node| values[node.index()] = Some(step(node, &values)));
+    let visit = |node: NodeIndex| values[node.index()] = Some(step(node, &values));
+    match direction {
+        Direction::Outgoing => evaluation.nodes_iter().for_each(visit),
+        Direction::Incoming => evaluation.nodes_iter().collect::<Vec<_>>().into_iter().rev().for_each(visit),
+    }
     values
 }
 

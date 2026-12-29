@@ -28,15 +28,22 @@ pub struct Snapshot<'tree> {
 impl<'tree> Snapshot<'tree> {
     pub fn capture(worktree: &'tree Worktree, namespace: &str, revision: Option<ObjectId>) -> Result<Self, GitError> {
         let repo = worktree.repo.to_thread_local();
-        let live = revision.is_none();
-        let _lock = live.then(|| worktree.lock(namespace)).transpose()?;
-        let (head, branch) = revision.map_or_else(|| worktree.head(), |head| Ok((head, None)))?;
-        let base = repo.find_commit(head)?;
-        let committed_tree = base.tree_id()?.detach();
-        let (tree, added) = live.then(|| capture_index(worktree, &base)).transpose()?.unwrap_or((committed_tree, Vec::new()));
-        let excludes = live.then(|| exclusions(&repo, &worktree.root)).transpose()?.unwrap_or_default();
-        let commit = (tree != committed_tree).then(|| record(worktree, &base, namespace, tree)).transpose()?.unwrap_or(head);
-        Ok(Self { worktree, head, branch, tree, commit, added, excludes })
+        match revision {
+            Some(head) => {
+                let tree = repo.find_commit(head)?.tree_id()?.detach();
+                Ok(Self { worktree, head, branch: None, tree, commit: head, added: Vec::new(), excludes: Default::default() })
+            }
+            None => {
+                let _lock = worktree.lock(namespace)?;
+                let (head, branch) = worktree.head()?;
+                let base = repo.find_commit(head)?;
+                let committed_tree = base.tree_id()?.detach();
+                let (tree, added) = capture_index(worktree, &base)?;
+                let excludes = exclusions(&repo, &worktree.root)?;
+                let commit = (tree != committed_tree).then(|| record(worktree, &base, namespace, tree)).transpose()?.unwrap_or(head);
+                Ok(Self { worktree, head, branch, tree, commit, added, excludes })
+            }
+        }
     }
 
     pub fn staged_additions(&self) -> impl Iterator<Item = &[u8]> { self.added.split(|&byte| byte == 0).filter(|path| !path.is_empty()) }
@@ -68,21 +75,17 @@ fn capture_index(worktree: &Worktree, base: &Commit<'_>) -> Result<(ObjectId, Ve
 fn copy_index(repo: &Repository, original: &Path, index: &Path) -> Result<(), GitError> {
     let copy_failed = |source| GitError::io("copying the Git index")(source);
     let source = rasm_files::optional(fs_err::File::open(original)).map_err(copy_failed)?;
-    source
-        .map(|mut source| {
-            let modified = source.metadata().and_then(|info| info.modified()).map_err(copy_failed)?;
-            let mut bytes = Vec::new();
-            source.read_to_end(&mut bytes).map_err(copy_failed)?;
-            let shared = {
-                let (state, _) = gix_index::State::from_bytes(&bytes, modified.into(), repo.object_hash(), gix_index::decode::Options::default())?;
-                state.link().map(|link| link.shared_index_checksum).filter(|id| !id.is_null())
-            };
-            fs_err::write(index, bytes).map_err(copy_failed)?;
-            shared.map(|id| merge_shared_index(repo, original, index, id)).transpose()?;
-            fs_err::OpenOptions::new().write(true).open(index).and_then(|file| file.set_modified(modified)).map_err(copy_failed)
-        })
-        .transpose()
-        .map(drop)
+    source.into_iter().try_for_each(|mut source| {
+        let modified = source.metadata().and_then(|info| info.modified()).map_err(copy_failed)?;
+        let mut bytes = Vec::new();
+        source.read_to_end(&mut bytes).map_err(copy_failed)?;
+        let (state, _) = gix_index::State::from_bytes(&bytes, modified.into(), repo.object_hash(), gix_index::decode::Options::default())?;
+        let shared = state.link().map(|link| link.shared_index_checksum).filter(|id| !id.is_null());
+        drop(state);
+        fs_err::write(index, bytes).map_err(copy_failed)?;
+        shared.map(|id| merge_shared_index(repo, original, index, id)).transpose()?;
+        fs_err::OpenOptions::new().write(true).open(index).and_then(|file| file.set_modified(modified)).map_err(copy_failed)
+    })
 }
 
 fn merge_shared_index(repo: &Repository, original: &Path, index: &Path, id: ObjectId) -> Result<(), GitError> {

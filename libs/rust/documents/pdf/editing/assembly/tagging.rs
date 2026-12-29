@@ -12,8 +12,8 @@ use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary};
 use super::placement::Placement;
 use super::{Assembly, annotations};
 use crate::accessibility::{Child, child, child_objects};
-use crate::objects::trees::{self, Kind, Leaf, aliases, leaves};
-use crate::objects::{dictionary_mut, entry, listed, nested, place, reference, references, resolved};
+use crate::objects::trees::{self, aliases};
+use crate::objects::{array, decoded, dictionary_mut, entry, nested, place, reference, references, resolved};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -57,21 +57,16 @@ impl Tree {
         (self.children.len() != previous)
             .then(|| {
                 self.elements.extend(hierarchy.kept.iter().copied());
-                self.namespaces.extend(references(listed(hierarchy.structure, tree, NAMESPACES)?.unwrap_or_default()));
+                self.namespaces.extend(references(array(hierarchy.structure, tree, NAMESPACES)?));
                 [(AF, &mut self.files), (PRONUNCIATION, &mut self.pronunciation)].into_iter().try_for_each(|(key, target)| {
-                    target.extend_from_slice(listed(hierarchy.structure, tree, key)?.unwrap_or_default());
+                    target.extend_from_slice(array(hierarchy.structure, tree, key)?);
                     Ok::<_, lopdf::Error>(())
                 })?;
                 self.update_elements(&hierarchy.kept, hierarchy.structure, tree)
             })
             .transpose()?;
 
-        let numbers = leaves(hierarchy.structure, tree.as_hashmap().get(PARENT_TREE), Kind::Numbers)
-            .map(|leaf| {
-                let Leaf { key, value, .. } = leaf?;
-                key.as_i64().map(|key| (key, value))
-            })
-            .collect::<Result<HashMap<_, _>, _>>()?;
+        let numbers = trees::read_numbers(hierarchy.structure, tree.as_hashmap().get(PARENT_TREE)).map_ok(|leaf| (leaf.key, leaf.value)).collect::<Result<HashMap<_, _>, _>>()?;
         let assignments = hierarchy
             .structure
             .objects
@@ -87,7 +82,7 @@ impl Tree {
                     .associations
                     .contains(&(id, key))
                     .then(|| {
-                        let value = entry(hierarchy.structure, holder, key)?.map(Object::as_i64).transpose()?;
+                        let value = decoded(hierarchy.structure, holder, key, Object::as_i64)?;
                         value.and_then(|prior| numbers.get(&prior)).map(|object| parent(hierarchy.structure, &hierarchy.kept, object)).transpose().map(Option::flatten)
                     })
                     .transpose()?
@@ -155,7 +150,7 @@ impl Tree {
             let identifier = assigned.remove(&id).map(Object::string_literal);
             node.as_hashmap().get(PG).is_some_and(Object::is_null).then(|| node.remove(PG));
             let attrs = node.as_hashmap().get(A).map(|value| attributes(structure, value, &ids)).transpose()?;
-            let referring = references(listed(structure, &node, REF)?.unwrap_or_default()).filter(|target| kept.contains(target)).map(Object::Reference).collect::<Vec<_>>();
+            let referring = references(array(structure, &node, REF)?).filter(|target| kept.contains(target)).map(Object::Reference).collect::<Vec<_>>();
             [(S, role), (C, class), (ID, identifier), (A, attrs), (REF, (!referring.is_empty()).then_some(Object::Array(referring)))].into_iter().for_each(|(key, value)| place(&mut node, key, value));
             structure.set_object(id, node);
             Ok::<_, lopdf::Error>(())
@@ -169,7 +164,7 @@ impl Tree {
             .find_map(|&id| {
                 structure
                     .get_dictionary(id)
-                    .and_then(|namespace| entry(structure, namespace, NS)?.map(decode_text_string).transpose())
+                    .and_then(|namespace| decoded(structure, namespace, NS, decode_text_string))
                     .map(|namespace| (namespace.as_deref() == Some(PDF20)).then_some(id))
                     .transpose()
             })
@@ -181,7 +176,7 @@ impl Tree {
             };
             let namespace = nested(structure, node, &[NS])?.map(|fields| entry(structure, fields, NS)).transpose()?.flatten();
             let known = namespace.map(decode_text_string).transpose()?;
-            let inherited = entry(structure, node, S)?.map(Object::as_name).transpose()?;
+            let inherited = decoded(structure, node, S, Object::as_name)?;
             let standard = match known.as_deref() {
                 None => iter::successors(inherited, next).take(self.roles.len() + 1).last(),
                 Some("http://iso.org/pdf/ssn" | PDF20) => inherited,
@@ -382,7 +377,7 @@ fn attributes(structure: &lopdf::Document, source: &Object, identifiers: &BTreeM
     };
     let rename = |value: &Object| match resolved(structure, value)? {
         Object::Dictionary(attrs) if matches!(entry(structure, attrs, O)?, Some(Object::Name(b"Table"))) => {
-            let headers = listed(structure, attrs, HEADERS)?.unwrap_or_default().iter().map(header).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
+            let headers = array(structure, attrs, HEADERS)?.iter().map(header).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
             let mut attrs = attrs.clone();
             place(&mut attrs, HEADERS, (!headers.is_empty()).then_some(Object::Array(headers)));
             Ok(Object::Dictionary(attrs))

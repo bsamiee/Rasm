@@ -37,9 +37,11 @@ enum Failure {
 
 fn named(index: usize) -> PathBuf { format!("{index}.toml").into() }
 
-fn layers<'text>(texts: impl IntoIterator<Item = &'text str>) -> Result<Documents, NEVec<DocumentError>> {
-    Documents::parse(texts.into_iter().enumerate().map(|(index, text)| Ok(Document { path: named(index), text: text.into() })))
+fn layers(texts: impl IntoIterator<Item: AsRef<str>>) -> Result<Documents, NEVec<DocumentError>> {
+    Documents::parse(texts.into_iter().enumerate().map(|(index, text)| Ok(Document { path: named(index), text: text.as_ref().into() })))
 }
+
+fn database_path(field: &str) -> [Segment; 2] { ["db", field].map(|name| Segment::Map { key: name.into() }) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -51,7 +53,7 @@ fn layers<'text>(texts: impl IntoIterator<Item = &'text str>) -> Result<Document
 #[case::replace_table(&["[db]\nport = 5432", "db = 'local'"], "db = 'local'")]
 #[case::replace_scalar(&["db = 'local'", "[db]\nport = 5432"], "[db]\nport = 5432")]
 fn layers_follow_toml_override_contract(#[case] texts: &[&str], #[case] expected: &str) -> Result<(), Failure> {
-    assert_eq!(layers(texts.iter().copied())?.decode::<Value>()?, Value::Table(expected.parse::<toml::Table>()?));
+    assert_eq!(layers(texts)?.decode::<Value>()?, Value::Table(expected.parse::<toml::Table>()?));
     Ok(())
 }
 
@@ -70,7 +72,7 @@ fn independent_leaves_survive_while_last_writer_wins(
             toml::to_string(&toml::Table::from_iter([("db".to_owned(), database)]))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let documents = layers(texts.iter().map(String::as_str)).map_err(Failure::from)?;
+    let documents = layers(texts).map_err(Failure::from)?;
     let surviving = changes.iter().enumerate().rev().map_while(|(index, change)| change.map(|values| (index, values)));
     let mut leaves = names.into_iter().enumerate().filter_map(|(field, name)| surviving.clone().find_map(|(layer, values)| values[field].map(|number| (name, layer, number))));
     let database = match changes.last() {
@@ -79,7 +81,7 @@ fn independent_leaves_survive_while_last_writer_wins(
     };
     prop_assert_eq!(documents.decode::<Value>()?, Value::Table(core::iter::once(("db".to_owned(), database)).collect()));
     leaves.try_for_each(|(name, index, number)| {
-        let origin = documents.origin([Segment::Map { key: "db".into() }, Segment::Map { key: name.into() }]).ok_or(Failure::Missing(Location::caller()))?;
+        let origin = documents.origin(database_path(name)).ok_or(Failure::Missing(Location::caller()))?;
         let number = number.to_string();
         prop_assert_eq!((origin.document.path, origin.span.and_then(|span| origin.document.text.get(span))), (named(index), Some(number.as_str())), "origin of db.{}", name);
         Ok(())
@@ -87,12 +89,12 @@ fn independent_leaves_survive_while_last_writer_wins(
 }
 
 #[rstest]
-#[case::inherited(&["[db]\nport = 5432", "[db]\nhost = 'local'"], vec![Segment::Map { key: "db".into() }, Segment::Map { key: "port".into() }], 0, "5432")]
-#[case::later_leaf(&["[db]\nport = 5432", "[db]\nport = 3306"], vec![Segment::Map { key: "db".into() }, Segment::Map { key: "port".into() }], 1, "3306")]
-#[case::replace_ancestor(&["[db]\nport = 5432", "db = 'bad'"], vec![Segment::Map { key: "db".into() }, Segment::Map { key: "port".into() }], 1, "'bad'")]
-#[case::replace_array(&["items = [1, 2]", "items = [3]"], vec![Segment::Map { key: "items".into() }, Segment::Seq { index: 1 }], 1, "[3]")]
-fn provenance_points_to_effective_source(#[case] texts: &[&str], #[case] segments: Vec<Segment>, #[case] layer: usize, #[case] expected: &str) -> Result<(), Failure> {
-    let origin = layers(texts.iter().copied())?.origin(&segments).ok_or(Location::caller())?;
+#[case::inherited(&["[db]\nport = 5432", "[db]\nhost = 'local'"], database_path("port"), 0, "5432")]
+#[case::later_leaf(&["[db]\nport = 5432", "[db]\nport = 3306"], database_path("port"), 1, "3306")]
+#[case::replace_ancestor(&["[db]\nport = 5432", "db = 'bad'"], database_path("port"), 1, "'bad'")]
+#[case::replace_array(&["items = [1, 2]", "items = [3]"], [Segment::Map { key: "items".into() }, Segment::Seq { index: 1 }], 1, "[3]")]
+fn provenance_points_to_effective_source(#[case] texts: &[&str], #[case] segments: [Segment; 2], #[case] layer: usize, #[case] expected: &str) -> Result<(), Failure> {
+    let origin = layers(texts)?.origin(segments).ok_or(Location::caller())?;
     assert_eq!((origin.document.path, origin.span.and_then(|span| origin.document.text.get(span))), (named(layer), Some(expected)));
     Ok(())
 }
@@ -102,9 +104,8 @@ async fn reading_and_parsing_failures_accumulate_with_source_paths() -> Result<(
     scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder| -> Result<(), Failure> {
         let paths = ["absent.toml", "broken.toml"].map(|name| folder.join(name));
         fs_err::tokio::write(&paths[1], "value = [").await?;
-        let errors = Documents::read_async(paths.clone()).await.err().ok_or(Location::caller())?;
-        let errors = errors.into_iter().collect::<Vec<_>>();
-        assert_matches!(&*errors, [DocumentError::File(source), DocumentError::Parse { origin, .. }] if source.kind() == io::ErrorKind::NotFound && origin.document.path == paths[1]);
+        let errors = Documents::read_async(&paths).await.err().ok_or(Location::caller())?;
+        assert_matches!(&errors[..], [DocumentError::File(source), DocumentError::Parse { origin, .. }] if source.kind() == io::ErrorKind::NotFound && origin.document.path == paths[1]);
         Ok(())
     })
     .await

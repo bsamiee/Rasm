@@ -36,7 +36,7 @@ impl TryFrom<Value<'static>> for Segment {
     }
 }
 
-pub(super) struct Field {
+struct Field {
     text: Cow<'static, str>,
     alignment: CellAlignment,
 }
@@ -49,13 +49,15 @@ impl From<Field> for Cell {
 pub(super) struct Columns {
     names: IndexMap<Box<[Segment]>, Box<str>>,
     path: Vec<Segment>,
-    pub(super) fields: Vec<Option<Field>>,
+    fields: Vec<Option<Field>>,
 }
 
 impl Columns {
     pub(super) fn labels(&self) -> Option<impl Iterator<Item = &str>> { self.names.keys().any(|path| !matches!(path.as_ref(), [] | [Segment::Index(_)])).then(|| self.names.values().map(Box::as_ref)) }
 
     pub(super) fn values(&self) -> impl Iterator<Item = Option<&str>> { self.fields.iter().map(|field| field.as_ref().map(|field| field.text.as_ref())).pad_using(self.names.len(), |_| None) }
+
+    pub(super) fn cells(&mut self) -> impl Iterator<Item = Cell> { self.fields.drain(..).map(|field| field.map_or_else(|| Cell::new("").set_alignment(CellAlignment::Left), Cell::from)) }
 
     pub(super) fn fill(&mut self, value: &impl Serialize, row: usize, fixed: bool) -> Result<(), OutputError> {
         let count = self.names.len();

@@ -3,13 +3,13 @@ use core::iter;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hayro_syntax::object::dict::keys::{
-    A, ACTUAL_TEXT, ALT, C, E, K, LANG, MCID, NUMS, OBJ, OBJR, P, PARENT_TREE, PG, R, REF, ROOT, S, STRUCT_ELEM, STRUCT_PARENT, STRUCT_PARENTS, STRUCT_TREE_ROOT, T, TYPE,
+    A, ACTUAL_TEXT, ALT, C, E, K, LANG, MCID, OBJ, OBJR, P, PARENT_TREE, PG, R, REF, ROOT, S, STRUCT_ELEM, STRUCT_PARENT, STRUCT_PARENTS, STRUCT_TREE_ROOT, T, TYPE,
 };
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, dictionary};
 
-use crate::objects::trees::{Kind, Slot, leaves};
-use crate::objects::{dictionary, entry, listed, place, reference, resolved};
+use crate::objects::trees::{Slot, read_numbers};
+use crate::objects::{array, decoded, dictionary, place, reference, resolved};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -86,7 +86,10 @@ impl<'document> Tree<'document> {
                 .transpose()?;
             Ok::<_, RemediationError>(())
         })?;
-        Ok(self.document.revised(draft.objects)?)
+        Ok(self.document.update(|_, delta| {
+            delta.objects.extend(draft.objects);
+            Ok(())
+        })?)
     }
 
     fn children(&self, id: ObjectId) -> Result<&[Object], RemediationError> {
@@ -230,15 +233,14 @@ impl Draft<'_, '_> {
         let structure = self.tree.structure;
         let missing = || RemediationError::Owner { element: source, key };
         let parents = self.number_slots.get_or_try_init(|| number_slots(structure, self.tree.properties.get(PARENT_TREE)?))?;
-        let Slot { leaf, list, index } = *parents.slots.get(&key).ok_or_else(missing)?;
+        let slot = parents.slots.get(&key).ok_or_else(missing)?;
         let shared = &parents.shared;
         let objects = &mut self.objects;
         let tree = self.tree;
-        let list = match (leaf, list) {
-            (_, Some(id)) => stage(tree, objects, id)?.as_array_mut()?,
-            (Some(id), None) => stage(tree, objects, id)?.as_dict_mut()?.get_mut(NUMS)?.as_array_mut()?,
-            (None, None) => stage(tree, objects, tree.root)?.as_dict_mut()?.get_mut(PARENT_TREE)?.as_dict_mut()?.get_mut(NUMS)?.as_array_mut()?,
-        };
+        let (list, index) = slot.entries(objects, |objects, id| match id {
+            Some(id) => stage(tree, objects, id),
+            None => stage(tree, objects, tree.root)?.as_dict_mut()?.get_mut(PARENT_TREE),
+        })?;
         let value = list.get_mut(index).ok_or_else(missing)?;
         let edit = |owner: Option<&mut Object>| {
             let owner = owner.ok_or_else(missing)?;
@@ -318,7 +320,7 @@ pub(crate) fn child<'held>(structure: &'held lopdf::Document, page: Option<Objec
         _ => {
             let child = value.as_dict()?;
             let on = || reference(child, PG).map(|page_override| page_override.or(page));
-            match entry(structure, child, TYPE)?.map(Object::as_name).transpose()? {
+            match decoded(structure, child, TYPE, Object::as_name)? {
                 Some(b"MCR") =>
                     Ok(Child::Marked { page: on()?, stream: reference(child, b"Stm")?, stream_owner: reference(child, b"StmOwn")?, mcid: u32::try_from(child.get_deref(MCID, structure)?.as_i64()?)? }),
                 Some(OBJR) => Ok(Child::Object { page: on()?, object: child.get(OBJ)?.as_reference()? }),
@@ -353,7 +355,7 @@ fn permitted(tree: &Tree<'_>, key: &[u8], object: &Object, value: &Object) -> Re
         | (R, Object::Integer(0..) | Object::Null) => true,
         (b"NS", Object::Dictionary(_)) => {
             let id = object.as_reference()?;
-            listed(tree.structure, tree.properties, b"Namespaces")?.unwrap_or_default().iter().map(Object::as_reference).process_results(|mut ids| ids.any(|item| item == id))?
+            array(tree.structure, tree.properties, b"Namespaces")?.iter().map(Object::as_reference).process_results(|mut ids| ids.any(|item| item == id))?
         }
         (REF, Object::Array(values)) => values.iter().map(Object::as_reference).process_results(|mut ids| ids.all(|id| tree.get(id).is_some()))?,
         _ => false,
@@ -364,9 +366,9 @@ fn number_slots(structure: &lopdf::Document, root: &Object) -> Result<ParentSlot
     let mut slots = HashMap::new();
     let mut seen = HashSet::new();
     let mut shared = HashSet::new();
-    leaves(structure, Some(root), Kind::Numbers).try_for_each(|entry| {
+    read_numbers(structure, Some(root)).try_for_each(|entry| {
         let entry = entry?;
-        slots.insert(entry.key.as_i64()?, entry.slot);
+        slots.insert(entry.key, entry.slot);
         let (id, value) = structure.dereference(entry.value)?;
         shared.extend(id.filter(|&id| matches!(value, Object::Array(_)) && !seen.insert(id)));
         Ok::<_, lopdf::Error>(())

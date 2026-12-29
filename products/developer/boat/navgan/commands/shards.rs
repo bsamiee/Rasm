@@ -24,9 +24,8 @@ use crate::output::{self, Output};
 use crate::project::{Definition, Workspace};
 use crate::runs::{self, Call, Completion, RecordKind, SHARD_ENV, ShardTimings, Timing};
 use crate::signals::Interrupts;
-use crate::stream::Stream;
 use crate::transport::TransferError;
-use crate::{Context, system, telemetry};
+use crate::{Context, stream, system, telemetry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -117,7 +116,7 @@ pub(super) fn run(ctx: &Context, split: &Split) -> Result<u8, AppError> {
     recorded.unwrap_or_else(|error| output::note(format_args!("warning: could not record the split: {error}")));
     telemetry::emit_completion(&completion);
     match ctx.out {
-        Output::Json | Output::Frames => Stream::new(true).result(Finished { kind: RecordKind::Run, exit_code, shards }),
+        Output::Json | Output::Frames => stream::result(Finished { kind: RecordKind::Run, exit_code, shards }),
         Output::Text => {
             let failed = shards.iter().filter(|ended| ended.exit_code != Some(0));
             let count = failed.clone().count();

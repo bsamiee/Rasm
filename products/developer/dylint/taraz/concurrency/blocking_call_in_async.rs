@@ -1,5 +1,3 @@
-use core::iter;
-
 use clippy_utils::consts::{ConstEvalCtxt, Constant};
 use clippy_utils::paths::{PathNS, find_crates};
 use clippy_utils::res::MaybeDef as _;
@@ -7,7 +5,7 @@ use clippy_utils::{expr_or_init, fn_def_id, peel_hir_expr_while, sym};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::DefId;
-use rustc_hir::{CoroutineDesugaring, CoroutineKind, Expr, ExprKind};
+use rustc_hir::{CoroutineDesugaring, CoroutineKind, Expr};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, Ty};
 use rustc_span::{Span, Symbol};
@@ -15,7 +13,7 @@ use rustc_span::{Span, Symbol};
 use crate::bodies::receiver_and_arguments;
 use crate::definitions::{associated_trait, item_path, path, paths};
 use crate::report::emit;
-use crate::types::result_parts;
+use crate::types::{is_text, result_parts};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -141,58 +139,49 @@ lint!(|tcx, _| Pass {
     reported: FxHashSet<Span>,
 }; BLOCKING_CALL_IN_ASYNC: "blocking `std`, `fs_err`, `futures`, and `tokio` calls inside an async body");
 
+impl Pass {
+    fn blocking_handle<'tcx>(&self, cx: &LateContext<'tcx>, held: Ty<'tcx>) -> bool {
+        match held.peel_refs().kind() {
+            ty::Adt(owner, _) if self.handles.contains(&owner.did()) => true,
+            ty::Adt(owner, arguments) if owner.is_box() || owner.is_diag_item(cx, sym::Arc) => self.blocking_handle(cx, arguments.type_at(0)),
+            ty::Adt(owner, arguments) if self.forwarders.contains(&owner.did()) => arguments.types().any(|inner| self.blocking_handle(cx, inner)),
+            _ => false,
+        }
+    }
+}
+
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let typeck = cx.typeck_results();
-        let blocking_handle = |operand: &Expr<'_>| {
-            let mut types = typeck.expr_ty_adjusted(operand).walk();
-            iter::from_fn(|| {
-                let held = types.next()?.as_type();
-                let adt = held.and_then(Ty::ty_adt_def);
-                if !held.is_some_and(Ty::is_ref) && !adt.is_some_and(|adt| adt.is_box() || adt.is_diag_item(cx, sym::Arc) || self.forwarders.contains(&adt.did())) {
-                    types.skip_current_subtree()
-                } else {
-                    Default::default()
+        let blocking = |operand: &Expr<'_>| self.blocking_handle(cx, typeck.expr_ty_adjusted(operand));
+        if let Some(callee) = fn_def_id(cx, expr)
+            && let Some(body) = cx.enclosing_body
+            && let Some(CoroutineKind::Desugared(CoroutineDesugaring::Async | CoroutineDesugaring::AsyncGen, _)) = cx.tcx.coroutine_kind(cx.tcx.hir_body_owner_def_id(body))
+            && let parent = associated_trait(cx.tcx, callee).unwrap_or_else(|| cx.tcx.parent(callee))
+            && match receiver_and_arguments(expr) {
+                _ if self.calls.contains(&callee) || self.owners.contains(&parent) => true,
+                Some((_, first, rest)) if self.transfers.contains(&callee) => blocking(first) || rest.iter().any(blocking),
+                Some((_, operand, _)) if self.lookup == Some(callee) => {
+                    let address = typeck.expr_ty_adjusted(operand).peel_refs();
+                    is_text(cx, address) || matches!(address.kind(), ty::Tuple(items) if matches!(items.as_slice(), [host, _] if is_text(cx, *host)))
                 }
-                Some(adt.is_some_and(|adt| self.handles.contains(&adt.did())))
-            })
-            .any(core::convert::identity)
-        };
-
-        let callee = fn_def_id(cx, expr).filter(|_| {
-            matches!(
-                cx.enclosing_body.and_then(|body| cx.tcx.coroutine_kind(cx.tcx.hir_body_owner_def_id(body))),
-                Some(CoroutineKind::Desugared(CoroutineDesugaring::Async | CoroutineDesugaring::AsyncGen, _))
-            )
-        });
-        let parent = callee.map(|callee| associated_trait(cx.tcx, callee).unwrap_or_else(|| cx.tcx.parent(callee)));
-        let blocking = match (expr.kind, callee, parent, receiver_and_arguments(expr)) {
-            (_, Some(callee), Some(parent), _) if self.calls.contains(&callee) || self.owners.contains(&parent) => true,
-            (ExprKind::Call(_, operands), Some(callee), ..) if self.transfers.contains(&callee) => operands.iter().any(blocking_handle),
-            (_, Some(callee), _, Some((_, operand, _))) if self.lookup == Some(callee) => {
-                let address = typeck.expr_ty_adjusted(operand).peel_refs();
-                address.is_str()
-                    || address.is_lang_item(cx.tcx, LangItem::String)
-                    || matches!(address.kind(), ty::Tuple(items) if matches!(items.as_slice(), [host, _] if host.peel_refs().is_str() || host.is_lang_item(cx.tcx, LangItem::String)))
+                Some((_, operand, _)) if self.streams.contains(&parent) && result_parts(cx, typeck.expr_ty(expr)).is_some() => blocking(operand),
+                Some((_, operand, _)) if parent.is_lang_item(cx, LangItem::Iterator) && matches!(cx.tcx.item_name(callee), sym::next | sym::count | sym::collect | sym::fold | sym::for_each) =>
+                    blocking(peel_hir_expr_while(operand, |part| {
+                        let taken = expr_or_init(cx, part);
+                        let method = fn_def_id(cx, taken)?;
+                        match receiver_and_arguments(taken)? {
+                            (_, source, [limit])
+                                if cx.tcx.trait_of_assoc(method).is_lang_item(cx, LangItem::Iterator)
+                                    && cx.tcx.item_name(method) == sym::take
+                                    && matches!(ConstEvalCtxt::new(cx).eval(limit), Some(Constant::Int(1..))) =>
+                                Some(source),
+                            _ => None,
+                        }
+                    })),
+                _ => false,
             }
-            (_, _, Some(parent), Some((_, operand, _))) if self.streams.contains(&parent) && result_parts(cx, typeck.expr_ty(expr)).is_some() => blocking_handle(operand),
-            (_, Some(callee), Some(parent), Some((_, operand, _)))
-                if parent.is_lang_item(cx, LangItem::Iterator) && matches!(cx.tcx.item_name(callee), sym::next | sym::count | sym::collect | sym::fold | sym::for_each) =>
-                blocking_handle(peel_hir_expr_while(operand, |part| match expr_or_init(cx, part) {
-                    taken @ &Expr { kind: ExprKind::MethodCall(_, source, [limit], _) | ExprKind::Call(_, [source, limit]), .. }
-                        if let Some(method) = fn_def_id(cx, taken)
-                            && cx.tcx.trait_of_assoc(method).is_lang_item(cx, LangItem::Iterator)
-                            && cx.tcx.item_name(method) == sym::take
-                            && matches!(ConstEvalCtxt::new(cx).eval(limit), Some(Constant::Int(1..))) =>
-                        Some(source),
-                    _ => None,
-                })),
-            _ => false,
-        };
-
-        let span = expr.span.source_callsite();
-        if let Some(callee) = callee
-            && blocking
+            && let span = expr.span.source_callsite()
             && (!expr.span.from_expansion() || self.reported.insert(span))
         {
             emit(cx, BLOCKING_CALL_IN_ASYNC, expr.hir_id, span, format!("blocking call to `{}` in async body", item_path(cx, callee)), |diag| {

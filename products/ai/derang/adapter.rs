@@ -91,35 +91,36 @@ pub(crate) struct Profile {
 pub(crate) struct Environment {
     pub(crate) folder: Utf8PathBuf,
     variables: BTreeMap<OsString, OsString>,
-    pub(crate) root: Utf8PathBuf,
 }
 
 impl Environment {
-    async fn of(folder: Option<Utf8PathBuf>, caller: &Utf8Path) -> Result<Self, DerangError> {
+    async fn of(folder: Option<Utf8PathBuf>, caller: &Utf8Path) -> Result<(Self, [Utf8PathBuf; 2]), DerangError> {
         let folder = folder.map_or_else(|| caller.to_owned(), |folder| caller.join(folder));
-        let root = match find_ancestor(&folder, ".git").await? {
-            Some(root) => root,
+        let marked = find_ancestor(&folder, ".git").await?;
+        let workspace = match &marked {
+            Some(root) => root.clone(),
             None if folder != caller => find_ancestor(caller, ".git").await?.unwrap_or_else(|| folder.clone()),
             None => folder.clone(),
         };
+        let root = marked.unwrap_or_else(|| folder.parent().map_or(&workspace, |_| &folder).clone());
 
-        let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect(), root };
-        let locked = inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file());
-        let entering = match inherited.program("flakenv").await {
-            Ok(program) => Ok(Some((program, false))),
-            Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) if cfg!(unix) && locked => inherited.program("nix").await.map(|program| Some((program, true))),
-            Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) => Ok(None),
-            Err(error) => Err(error),
-        }?;
-        match entering {
+        let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect() };
+        let locked = || inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file());
+        let entering = match inherited.locate("flakenv").await? {
+            Some(program) => Some((program, false)),
+            None if cfg!(unix) && locked() => Some((inherited.program("nix").await?, true)),
+            None => None,
+        };
+        let environment = match entering {
             Some((program, nix)) => {
                 let entered = async |environment: Self, shell: Option<&str>| {
-                    let entry = match (nix, shell) {
-                        (true, _) => vec!["develop".to_owned(), format!(".#{}", shell.unwrap_or("default")), "--command".to_owned()],
-                        (false, Some(shell)) => ["exec", "--dev-shell", shell, "--"].map(str::to_owned).to_vec(),
-                        (false, None) => ["exec", "--"].map(str::to_owned).to_vec(),
+                    let selection = shell.into_iter().flat_map(|name| ["--dev-shell", name]);
+                    let entry = if nix {
+                        Invocation::new(&program, ["develop", &format!(".#{}", shell.unwrap_or("default")), "--command", "env", "-0"])
+                    } else {
+                        Invocation::new(&program, iter::once("exec").chain(selection).chain(["--", "env", "-0"]))
                     };
-                    let exported = Invocation::new(program.clone(), iter::chain(entry, ["env", "-0"].map(str::to_owned))).run(&environment).await?;
+                    let exported = entry.run(&environment).await?;
                     let variables = exported.split('\0').filter_map(|row| row.split_once('=')).map(|(name, value)| (name.into(), value.into())).collect();
                     Ok::<_, DerangError>(Self { variables, ..environment })
                 };
@@ -130,18 +131,22 @@ impl Environment {
                 }
             }
             None => Ok(inherited),
-        }
-    }
-
-    async fn has_program(&self, name: &'static str) -> Result<bool, DerangError> {
-        self.program(name).await.map(|_| true).or_else(|error| matches!(error, DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })).then_some(false).ok_or(error))
+        }?;
+        Ok((environment, [root, workspace]))
     }
 
     async fn program(&self, name: &'static str) -> Result<Utf8PathBuf, DerangError> {
+        self.locate(name).await?.ok_or_else(|| Fault::Missing { name, folder: self.folder.clone(), source: which::Error::CannotFindBinaryPath }.into())
+    }
+
+    async fn locate(&self, name: &'static str) -> Result<Option<Utf8PathBuf>, DerangError> {
         let (search, folder) = (rasm_processes::environment::search_path(&self.variables), self.folder.clone());
-        let found =
-            rasm_processes::blocking(move || which::which_in(name, search, folder)).await.map_err(io::Error::other)?.map_err(|source| Fault::Missing { name, folder: self.folder.clone(), source })?;
-        Ok(Utf8PathBuf::try_from(found).map_err(FromPathBufError::into_io_error)?)
+        let found = rasm_processes::blocking(move || which::which_in_all(name, search, folder).map(|mut paths| paths.next())).await.map_err(io::Error::other)?.map_err(|source| Fault::Missing {
+            name,
+            folder: self.folder.clone(),
+            source,
+        })?;
+        Ok(found.map(Utf8PathBuf::try_from).transpose().map_err(FromPathBufError::into_io_error)?)
     }
 
     async fn debugpy(&self, interpreter: Option<&Utf8Path>) -> Result<Debugpy, DerangError> {
@@ -169,7 +174,7 @@ pub(crate) struct Invocation {
 impl Invocation {
     fn new(program: impl Into<Utf8PathBuf>, arguments: impl IntoIterator<Item: Into<String>>) -> Self { Self { program: program.into(), arguments: arguments.into_iter().map(Into::into).collect() } }
 
-    pub(crate) fn command(&self, Environment { folder, variables, .. }: &Environment) -> Command {
+    pub(crate) fn command(&self, Environment { folder, variables }: &Environment) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.arguments).current_dir(folder).env_clear().envs(variables);
         command
@@ -198,20 +203,15 @@ pub(crate) enum Transport {
     #[display("{invocation}")]
     Process {
         invocation: Invocation,
+        environment: Environment,
         server: Option<(&'static str, TempDir)>,
     },
 }
 
 #[derive(Debug)]
-pub(crate) struct Adapter {
-    pub(crate) environment: Environment,
-    pub(crate) root: Utf8PathBuf,
-    pub(crate) release: Option<&'static str>,
-}
-
-#[derive(Debug)]
 pub(crate) struct Prepared {
-    pub(crate) adapter: Adapter,
+    pub(crate) roots: [Utf8PathBuf; 2],
+    pub(crate) on_detach: Option<&'static str>,
     pub(crate) transport: Transport,
     pub(crate) arguments: StartDebuggingRequestArguments,
     pub(crate) notice: Option<Row>,

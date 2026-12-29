@@ -211,7 +211,7 @@ impl<N, E> Network<N, E> {
             })
             .collect::<(Vec<_>, Vec<_>)>();
         graph.groups = group_specs;
-        let (edge_specs, edge_keys, edges) = self
+        let (edge_specs, edge_keys, edges, markers) = self
             .edges
             .into_iter()
             .map(|(key, mut spec, edge)| {
@@ -225,12 +225,12 @@ impl<N, E> Network<N, E> {
                 let [start, end] = markers.map(|marker| MarkerMetrics { length: marker.trim + marker.depth, width: marker.width });
                 spec.start_marker = edge.markers[0].as_ref().map_or(spec.start_marker, |_| start);
                 spec.end_marker = edge.markers[1].as_ref().map_or(spec.end_marker, |_| end);
-                (spec, key, (edge, markers))
+                (spec, key, edge, markers)
             })
-            .collect::<(Vec<_>, Vec<_>, Vec<_>)>();
+            .collect::<(Vec<_>, Vec<_>, Vec<_>, Vec<_>)>();
         graph.edges = edge_specs;
 
-        let (layout, bounds) = routing::solve(&graph, options, nodes.iter().map(|panel| panel.position), edges.iter().map(|(edge, _)| &edge.route))?;
+        let (layout, bounds) = routing::solve(&graph, options, nodes.iter().map(|panel| panel.position), edges.iter().map(|edge| &edge.route))?;
         let geometry = &layout.geometry;
         let mut canvas = Canvas::new(bounds);
 
@@ -250,15 +250,15 @@ impl<N, E> Network<N, E> {
             })
             .collect::<Vec<_>>();
 
-        let mut painter = Painter::new(geometry, &graph, edges.iter().map(|&(_, markers)| markers)).map_err(DrawingError::Clearance)?;
+        let mut painter = Painter::new(geometry, &graph, markers.into_iter()).map_err(DrawingError::Clearance)?;
         let labels = edges
             .into_iter()
             .zip(&geometry.edges)
             .enumerate()
-            .map(|(index, ((edge, metrics), solved))| {
+            .map(|(index, (edge, solved))| {
                 edge.stroke
                     .map(|stroke| {
-                        let (_, path) = painter.path(index, edge.style, metrics).map_err(|reason| DrawingError::Edge { edge: EdgeId(index.strict_cast()), reason })?;
+                        let (_, path) = painter.path(index, edge.style).map_err(|reason| DrawingError::Edge { edge: EdgeId(index.strict_cast()), reason })?;
                         canvas.shape(Target::Edge(index), Point::zero(), Geometry::Curve(curve(path)).stroked(stroke));
                         Ok::<_, DrawingError>(())
                     })

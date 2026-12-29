@@ -37,7 +37,7 @@ fn warm_sync_appends_objects_and_preserves_untouched_paths_and_the_callers_index
     let repo = &setup.repo;
     let sandbox = setup.sandbox();
     git(repo, &["tag", "initial"])?;
-    let sync = || setup.run(&["--json", "run"])?.succeeded().decode::<Transfer>();
+    let sync = || setup.run(&["--json", "run"])?.exits(0).decode::<Transfer>();
     let cold = sync()?;
     let untouched = sandbox.join(".gitignore");
     File::options().write(true).open(&untouched)?.set_modified(UNIX_EPOCH)?;
@@ -69,7 +69,7 @@ fn hand_back_retains_binary_and_rename_conflicts_and_applies_the_independent_pat
         r#"printf '\000remote' >data.bin && printf 'remote text\n' >a.txt && mv dir/b.txt moved.txt && printf '\000local' >"$CALLER_BINARY" && printf 'local destination\n' >"$CALLER_DESTINATION""#;
     let args = ["--json", "run", "--", "sh", "-c", script];
     let Completion { frame, command_exit_code, copy_back: CopyBack::Conflict { files, applied, patch } } =
-        setup.run_with(&args, |call| call.env("CALLER_BINARY", &binary).env("CALLER_DESTINATION", &destination))?.exits(122).decode()?;
+        setup.run_with(|call| call.args(args).env("CALLER_BINARY", &binary).env("CALLER_DESTINATION", &destination))?.exits(122).decode()?;
     assert_eq!((frame.as_str(), command_exit_code, files.each_ref().map(String::as_str), applied.each_ref().map(String::as_str)), ("result", 0, ["data.bin", "moved.txt"], ["a.txt"]));
     assert_eq!((fs_err::read(binary)?, fs_err::read_to_string(setup.repo.join("a.txt"))?), (b"\0local".to_vec(), "remote text\n".to_owned()));
     assert_eq!(fs_err::read_to_string(destination)?, "local destination\n");

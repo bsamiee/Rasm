@@ -48,9 +48,9 @@ fn referent_hint_and_node_presentation_integrate_with_bcf_components() -> Result
     assert_eq!(hint(plain_node)?, None);
 
     let components = Components {
-        selection: vec![Component { originating_system: None, reference: space_ref }],
+        selection: vec![Component { reference: space_ref, .. }],
         visibility: Some(Visibility { default: true, view_setup_hints: BTreeSet::from([ViewSetupHint::Spaces]), exceptions: Vec::new() }),
-        coloring: Vec::new(),
+        ..
     };
     let present = node_presentation(&components);
     assert_eq!(present(space_node)?, Some(Presentation { selected: true, color: None }));

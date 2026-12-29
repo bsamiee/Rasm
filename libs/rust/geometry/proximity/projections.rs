@@ -51,12 +51,9 @@ pub(super) fn nearest_surface(
         .nearest(
             max_distance.map_or(f64::INFINITY, |bound| bound.get().next_up()),
             |node, _| node.aabb().distance_to_local_point(target, true),
-            |leaf, best| {
-                let element @ (_, pose, shape) = assembly.element(leaf)?;
-                surface(shape, pose, target, best, estimate_normal).map(|(distance, projection, feature)| (distance, (element, projection, feature)))
-            },
+            |(_, pose, shape), best| surface(shape, pose, target, best, estimate_normal),
         )
-        .map(|(distance, ((element, pose, shape), projection, feature))| match shape.as_compound() {
+        .map(|(distance, (element, pose, shape), (projection, feature))| match shape.as_compound() {
             Some(compound) if compound.contains_point(pose, target) => Err(ProximityError::Compound { point: index, element }),
             Some(_) | None => {
                 let normal = estimate_normal.then(|| normal_at(pose, shape, projection, feature)).flatten();
@@ -75,11 +72,9 @@ pub fn containing(assembly: &Assembly, points: &[Point3<f64>], tolerance: Positi
         .map(Vector::from)
         .map(|target| {
             let mut projections = assembly
-                .as_ref()
-                .leaves(|node| node.aabb().distance_to_local_point(target, true) <= tolerance)
-                .filter_map(|leaf| {
-                    let (element, pose, shape) = assembly.element(leaf)?;
-                    let (distance, projection, _) = surface(shape, pose, target, f64::INFINITY, false)?;
+                .candidates(|node| node.aabb().distance_to_local_point(target, true) <= tolerance)
+                .filter_map(|(element, pose, shape)| {
+                    let (distance, (projection, _)) = surface(shape, pose, target, f64::INFINITY, false)?;
                     let inside = match shape.as_composite_shape() {
                         Some(_) => shape.contains_point(pose, target),
                         None => projection.is_inside,
@@ -93,14 +88,14 @@ pub fn containing(assembly: &Assembly, points: &[Point3<f64>], tolerance: Positi
         .collect())
 }
 
-fn surface(shape: &SharedShape, pose: &DPose3, target: Vector, bound: f64, estimate_normal: bool) -> Option<(f64, PointProjection, FeatureId)> {
+fn surface(shape: &SharedShape, pose: &DPose3, target: Vector, bound: f64, estimate_normal: bool) -> Option<(f64, (PointProjection, FeatureId))> {
     let (projection, feature) = match shape.as_ball() {
         Some(ball) if target == pose.translation => (PointProjection::new(true, pose.transform_point(Vector::X * ball.radius)), FeatureId::Face(0)),
         _ if estimate_normal && shape.as_composite_shape().is_none() && shape.as_heightfield().is_none() => shape.project_point_and_get_feature(pose, target),
         _ => (shape.project_point_with_max_dist(pose, target, false, bound)?, FeatureId::Unknown),
     };
     let distance = projection.point.distance(target);
-    (distance <= bound).then_some((distance, projection, feature))
+    (distance <= bound).then_some((distance, (projection, feature)))
 }
 
 fn signed(element: usize, projection: PointProjection, distance: f64, inside: bool) -> Projection {

@@ -124,7 +124,7 @@ pub(crate) fn run(ctx: &Context, project: &str) -> Result<u8, AppError> {
         record(Some(Refresh::Running { pid: process::id(), at: system::now_ms() }))?;
         let built = logged(&pool, recipe);
         let failure = built.as_ref().err().filter(|error| !matches!(error.cause.as_ref(), Failure::Pool(PoolError::StartsSpent { .. })));
-        record(failure.map(|error| Refresh::Failed { code: error.code().to_owned(), message: error.message().to_owned(), at: system::now_ms() }))?;
+        record(failure.map(|error| Refresh::Failed { code: error.code.to_owned(), message: error.message.clone(), at: system::now_ms() }))?;
         built.map(|()| 0)
     })
 }
@@ -135,6 +135,6 @@ fn logged(pool: &Pool<'_>, recipe: Recipe) -> Result<(), AppError> {
     let mut write = |line: String| writeln!(log, "{} {line}", rfc3339(system::now_ms())).map_err(TransferError::io("writing the base refresh log"));
     write(format!("building the base from {}", recipe.head))?;
     let built = build(pool, &crate::signals::install()?, recipe);
-    write(built.as_ref().map_or_else(|error| format!("failed ({})", error.code()), |record| format!("saved {}", record.snapshot)))?;
+    write(built.as_ref().map_or_else(|error| format!("failed ({})", error.code), |record| format!("saved {}", record.snapshot)))?;
     built.map(drop)
 }

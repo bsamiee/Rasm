@@ -8,7 +8,7 @@ use lopdf::{Dictionary, Object, ObjectId, dictionary};
 use nonempty_collections::NEVec;
 use xmlparser::XmlCharExt as _;
 
-use crate::objects::{PDF_2_0, entry, listed, nested, page_id, place, reference, resolved, version};
+use crate::objects::{PDF_2_0, decoded, listed, page_id, place, reference, resolved, version};
 use crate::{Document, PdfError};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -56,18 +56,18 @@ impl Parts {
             Some(iter::chain(metadata, properties))
         })
         .flatten()
-        .flat_map(Dictionary::iter_mut)
-        .map(|(_, value)| value)
+        .flat_map(|fields| fields.as_hashmap_mut().values_mut())
     }
 
     pub(crate) fn selected(&self, selections: &[(usize, ObjectId)], offset: usize) -> Result<Vec<Self>, PdfError> {
         let span = self.root.pages();
         selections.iter().try_for_each(|&(page, _)| span.contains(&page).ok_or(PartError::Selection { page, start: span.start, end: span.end }))?;
         offset.checked_add(selections.len()).ok_or(PartError::Overflow)?;
+        let mut projection = Projection { next: offset, depth: 0 };
         selections
             .chunk_by(|left, right| self.record_level != Some(0) || left.0 < right.0)
             .map(|run| {
-                let mut projection = Projection { selections, offset, depth: 0 };
+                projection.depth = 0;
                 let root = projection.node(&self.root, run, 0)?;
                 let record_level = self.record_level.filter(|&record| record <= projection.depth);
                 let level_names = self.level_names.iter().take(projection.depth + 1).cloned().collect();
@@ -123,20 +123,20 @@ impl Content {
     }
 }
 
-struct Projection<'pages> {
-    selections: &'pages [(usize, ObjectId)],
-    offset: usize,
+struct Projection {
+    next: usize,
     depth: usize,
 }
 
-impl Projection<'_> {
+impl Projection {
     #[stacksafe::stacksafe]
     fn node(&mut self, part: &Part, run: &[(usize, ObjectId)], depth: usize) -> Result<Part, PdfError> {
         self.depth = self.depth.max(depth);
         let content = match &part.content {
             Content::Pages(_) => {
-                let range = self.selections.subslice_range(run).ok_or(PartError::Empty)?;
-                Content::Pages(self.offset + range.start..self.offset + range.end)
+                let start = self.next;
+                self.next += run.len();
+                Content::Pages(start..self.next)
             }
             Content::Children(children) => self.branch(children, run, depth + 1)?,
         };
@@ -250,7 +250,7 @@ impl<'document> Tree<'document> {
             (None, None, Some(children)) => Content::branch(children.map(|child| self.decode(seen, child?, id, depth + 1))),
             _ => Err(PartError::Object { id, violation: Violation::Content }.into()),
         }?;
-        let metadata = nested(self.source, raw, &[DPM])?;
+        let metadata = decoded(self.source, raw, DPM, Object::as_dict)?;
         metadata.into_iter().try_for_each(|fields| dpm(self.source, fields, &mut self.metadata))?;
         let properties = raw.iter().filter(|(key, _)| !managed(key)).map(|(key, value)| (key.clone(), value.clone())).collect::<Dictionary>();
         let properties = (!properties.is_empty()).then_some(properties);
@@ -258,13 +258,23 @@ impl<'document> Tree<'document> {
     }
 
     fn install(mut self, updates: &mut lopdf::Document, parts: Parts, previous: Option<ObjectId>) -> Result<(), PdfError> {
-        let previous_dictionary = previous.map(|id| self.source.get_dictionary(id)).transpose()?;
-        let root = previous.map_or_else(|| updates.try_new_object_id(), Ok)?;
-        let previous_node = previous_dictionary.map(|dictionary| dictionary.get(DPART_ROOT_NODE)?.as_reference()).transpose()?;
+        let (root, mut dictionary, previous_node) = match previous {
+            Some(root) => {
+                let fields = self.source.get_dictionary(root)?;
+                (root, fields.clone(), Some(fields.get(DPART_ROOT_NODE)?.as_reference()?))
+            }
+            None => {
+                let root = updates.try_new_object_id()?;
+                let mut catalog = self.source.catalog()?.clone();
+                catalog.set(DPART_ROOT, root);
+                (version(self.source)? < PDF_2_0).then(|| catalog.set(VERSION, PDF_2_0));
+                updates.set_object(self.source.trailer.get(ROOT)?.as_reference()?, catalog);
+                (root, dictionary! { TYPE => Object::Name(DPART_ROOT.to_vec()) }, None)
+            }
+        };
         let node = self.encode(updates, parts.root, previous_node, root, 0)?;
         let names = (!parts.level_names.is_empty()).then_some(parts.level_names);
         self.complete(parts.record_level, names.as_deref())?;
-        let mut dictionary = previous_dictionary.cloned().unwrap_or_else(|| dictionary! { TYPE => Object::Name(DPART_ROOT.to_vec()) });
         dictionary.set(DPART_ROOT_NODE, node);
         let record = parts.record_level.map(i64::try_from).transpose().map_err(lopdf::Error::from)?;
         (record_level(self.source, &dictionary)? != parts.record_level).then(|| place(&mut dictionary, RECORD_LEVEL, record.map(Object::Integer)));
@@ -273,16 +283,6 @@ impl<'document> Tree<'document> {
             place(&mut dictionary, NODE_NAME_LIST, list);
         });
         updates.set_object(root, dictionary);
-        previous
-            .is_none()
-            .then(|| {
-                let mut catalog = self.source.catalog()?.clone();
-                catalog.set(DPART_ROOT, root);
-                (version(self.source)? < PDF_2_0).then(|| catalog.set(VERSION, PDF_2_0));
-                updates.set_object(self.source.trailer.get(ROOT)?.as_reference()?, catalog);
-                Ok::<_, PdfError>(())
-            })
-            .transpose()?;
         Ok(())
     }
 
@@ -297,7 +297,7 @@ impl<'document> Tree<'document> {
         place(&mut dictionary, TYPE, kind);
         dictionary.set(PARENT, parent);
         let metadata = match (part.metadata, raw) {
-            (Some(fields), Some(prior)) if nested(self.source, prior, &[DPM])? == Some(&fields) => Some(match prior.get(DPM)? {
+            (Some(fields), Some(prior)) if decoded(self.source, prior, DPM, Object::as_dict)? == Some(&fields) => Some(match prior.get(DPM)? {
                 reference @ Object::Reference(_) => reference.clone(),
                 _ => Object::Dictionary(fields),
             }),
@@ -317,15 +317,16 @@ impl<'document> Tree<'document> {
                 pages.iter().try_for_each(|&page| backlink(self.source, updates, page, Some(id)))?;
             }
             Content::Children(parts) => {
-                let prior = raw.map(|fields| children(self.source, fields)).transpose()?.flatten().into_iter().flatten().collect::<Result<Vec<_>, _>>()?;
-                let count = parts.len().get();
-                let mut refs = parts.into_iter().enumerate().map(|(index, child)| self.encode(updates, child, prior.get(index).copied(), id, depth + 1));
-                let value = match raw {
-                    Some(fields) if count == prior.len() => {
+                let prior = raw.and_then(|fields| children(self.source, fields).transpose()).transpose()?.into_iter().flatten().collect::<Result<Vec<_>, _>>()?;
+                let unchanged = raw.filter(|_| parts.len().get() == prior.len());
+                let mut ids = prior.into_iter();
+                let mut refs = parts.into_iter().map(|child| self.encode(updates, child, ids.next(), id, depth + 1));
+                let value = match unchanged {
+                    Some(fields) => {
                         refs.try_for_each(|child| child.and(Ok(())))?;
                         fields.get(DPARTS)?.clone()
                     }
-                    _ => groups(&refs.collect::<Result<Vec<_>, _>>()?),
+                    None => groups(&refs.collect::<Result<Vec<_>, _>>()?),
                 };
                 dictionary.set(DPARTS, value);
             }
@@ -394,9 +395,10 @@ pub(crate) fn write(structure: &mut lopdf::Document, ids: &[ObjectId], plan: Par
 pub(crate) fn contains(source: &lopdf::Document, id: ObjectId) -> Result<bool, PdfError> {
     let mut pending = directory(source)?.into_iter().map(|(_, _, node)| node).collect::<Vec<_>>();
     let mut seen = HashSet::new();
+    let descend = |node, stack: &mut Vec<ObjectId>| children(source, source.get_dictionary(node)?)?.into_iter().flatten().process_results(|ids| stack.extend(ids));
     iter::from_fn(|| {
         let node = pending.pop()?;
-        Some((node != id && seen.insert(node)).then(|| children(source, source.get_dictionary(node)?)?.into_iter().flatten().process_results(|ids| pending.extend(ids))).transpose().map(|_| node))
+        Some((node != id && seen.insert(node)).then(|| descend(node, &mut pending)).transpose().map(|_| node))
     })
     .process_results(|mut ids| ids.any(|node| node == id))
 }
@@ -407,19 +409,17 @@ fn nodes<I>(root: I, target: usize, children: impl Fn(I::Item) -> Option<I>) -> 
 where I: Iterator {
     let mut pending = vec![root];
     iter::from_fn(move || {
-        let depth = pending.len().checked_sub(1)?;
-        Some(match pending.last_mut()?.next() {
-            Some(part) if depth == target => Some(part),
-            Some(part) => {
-                pending.extend(children(part));
-                None
-            }
-            None => {
-                drop(pending.pop());
+        let mut siblings = pending.pop()?;
+        Some(match pending.len() {
+            depth if depth == target => Some(siblings),
+            _ => {
+                let next = siblings.find_map(&children);
+                pending.extend(next.map(|descendants| [siblings, descendants]).into_iter().flatten());
                 None
             }
         })
     })
+    .flatten()
     .flatten()
 }
 
@@ -456,7 +456,7 @@ fn directory(source: &lopdf::Document) -> Result<Option<(ObjectId, &Dictionary, 
 
 fn part_dictionary<'document>(source: &'document lopdf::Document, id: ObjectId, name: &[u8]) -> Result<&'document Dictionary, PdfError> {
     let dictionary = source.get_dictionary(id)?;
-    let actual = entry(source, dictionary, TYPE)?.map(Object::as_name).transpose()?;
+    let actual = decoded(source, dictionary, TYPE, Object::as_name)?;
     actual.is_none_or(|actual| actual == name).ok_or(PartError::Object { id, violation: Violation::Type })?;
     Ok(dictionary)
 }
@@ -479,9 +479,7 @@ fn groups(refs: &[ObjectId]) -> Object {
 
 // --- [LEVELS]
 
-fn record_level(source: &lopdf::Document, dictionary: &Dictionary) -> Result<Option<usize>, lopdf::Error> {
-    entry(source, dictionary, RECORD_LEVEL)?.map(|value| usize::try_from(value.as_i64()?).map_err(lopdf::Error::from)).transpose()
-}
+fn record_level(source: &lopdf::Document, dictionary: &Dictionary) -> Result<Option<usize>, lopdf::Error> { decoded(source, dictionary, RECORD_LEVEL, |value| Ok(usize::try_from(value.as_i64()?)?)) }
 
 fn level_names(source: &lopdf::Document, dictionary: &Dictionary) -> Result<Option<Vec<String>>, PdfError> {
     listed(source, dictionary, NODE_NAME_LIST)?.map(|names| names.iter().map(|name| Ok(str::from_utf8(resolved(source, name)?.as_name()?)?.to_owned())).collect()).transpose()

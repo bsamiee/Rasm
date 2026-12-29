@@ -4,6 +4,7 @@ use core::iter;
 
 use acadrust::entities::{BoundaryEdge, BoundaryPath, EntityType, Face3D, Hatch, HatchStyleType, LwPolyline, LwVertex, PolylineEdge, Spline, SplineEdge, SplineFlags, VertexFlags};
 use acadrust::types::{Matrix3, Matrix4, Transform, Vector2, Vector3};
+use itertools::structs::AllEqualValueError;
 use itertools::{Either, Itertools as _};
 use kurbo::{Affine, Arc, BezPath, Cap, Circle, Join, Line, ParamCurve as _, PathEl, PathSeg, Point, Shape as _, Stroke, StrokeOpts, SvgArc, Vec2, segments, stroke};
 use linesweeper::FillRule;
@@ -40,16 +41,16 @@ pub(crate) fn plane(frame: &Transform, normal: Vector3, origin: Vector3) -> Affi
 
 const fn planar(vector: Vector2) -> Point { Point::new(vector.x, vector.y) }
 
-const fn point(vector: Vector3) -> Point { Point::new(vector.x, vector.y) }
+pub(crate) const fn point(vector: Vector3) -> Point { Point::new(vector.x, vector.y) }
 
 // --- [PROJECTION]
 
-pub(crate) fn path(entity: &EntityType, frame: &Transform, tolerance: StrictlyPositiveFinite) -> Result<Option<BezPath>, Refusal> {
-    fn connected(mut points: impl Iterator<Item = Point>, closed: bool) -> Option<BezPath> {
-        let start = points.next()?;
-        Some(iter::once(PathEl::MoveTo(start)).chain(points.map(PathEl::LineTo)).chain(closed.then_some(PathEl::ClosePath)).collect())
-    }
+pub(crate) fn connected(mut points: impl Iterator<Item = Point>, closed: bool) -> Option<BezPath> {
+    let start = points.next()?;
+    Some(iter::once(PathEl::MoveTo(start)).chain(points.map(PathEl::LineTo)).chain(closed.then_some(PathEl::ClosePath)).collect())
+}
 
+pub(crate) fn path(entity: &EntityType, frame: &Transform, tolerance: StrictlyPositiveFinite) -> Result<Option<BezPath>, Refusal> {
     let projected = |vertex| point(frame.apply(vertex));
     let splined = |spline: &Spline| -> Result<Option<BezPath>, Refusal> {
         let weights = Some(spline.weights.as_slice()).filter(|weights| spline.flags.rational && !weights.is_empty());
@@ -72,17 +73,17 @@ pub(crate) fn path(entity: &EntityType, frame: &Transform, tolerance: StrictlyPo
     let edges = |face: &Face3D| -> BezPath {
         let corners = [face.first_corner, face.second_corner, face.third_corner, face.fourth_corner].map(projected);
         let invisible = [face.invisible_edges.is_first_invisible(), face.invisible_edges.is_second_invisible(), face.invisible_edges.is_third_invisible(), face.invisible_edges.is_fourth_invisible()];
-        let sides = corners.into_iter().circular_array_windows().zip(invisible).filter(|([from, to], _)| from != to).map(|([from, to], hidden)| (from, to, hidden)).collect::<Vec<_>>();
-        match sides.iter().position(|&(_, _, hidden)| hidden) {
-            None => iter::chain(sides.first().map(|&(from, ..)| PathEl::MoveTo(from)), sides.iter().map(|&(_, to, _)| PathEl::LineTo(to))).chain(sides.first().map(|_| PathEl::ClosePath)).collect(),
+        let sides = corners.into_iter().circular_array_windows().zip(invisible).filter(|([from, to], _)| from != to);
+        match sides.clone().position(|(_, hidden)| hidden) {
+            None => connected(iter::chain(sides.clone().next().map(|([from, _], _)| from), sides.map(|([_, to], _)| to)), true).unwrap_or_default(),
             Some(seam) => sides
-                .iter()
+                .clone()
                 .cycle()
-                .skip(seam + 1)
-                .zip(sides.iter().cycle().skip(seam).map(|&(_, _, hidden)| hidden))
-                .take(sides.len())
-                .filter(|((_, _, hidden), _)| !hidden)
-                .flat_map(|(&(from, to, _), resumed)| iter::chain(resumed.then_some(PathEl::MoveTo(from)), iter::once(PathEl::LineTo(to))))
+                .skip(seam)
+                .take(sides.count() + 1)
+                .tuple_windows()
+                .filter(|(_, (_, hidden))| !hidden)
+                .flat_map(|((_, resumed), ([from, to], _))| iter::chain(resumed.then_some(PathEl::MoveTo(from)), iter::once(PathEl::LineTo(to))))
                 .collect(),
         }
     };
@@ -118,10 +119,7 @@ pub(crate) fn path(entity: &EntityType, frame: &Transform, tolerance: StrictlyPo
 }
 
 pub(crate) fn polyline(entity: &EntityType, frame: &Transform, tolerance: StrictlyPositiveFinite) -> Result<Option<Either<BezPath, Region>>, LineworkError> {
-    fn polygon(points: impl IntoIterator<Item = Point>) -> BezPath {
-        let mut points = points.into_iter();
-        positively_wound(iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).chain(iter::once(PathEl::ClosePath)).collect())
-    }
+    fn polygon(points: impl IntoIterator<Item = Point>) -> BezPath { positively_wound(connected(points.into_iter(), true).unwrap_or_default()) }
 
     lightweight(entity, frame)
         .map(|(plane, closed, constant_width, vertices)| {
@@ -130,51 +128,51 @@ pub(crate) fn polyline(entity: &EntityType, frame: &Transform, tolerance: Strict
             let spans = || vertices.clone().chain(first).tuple_windows::<(LwVertex, LwVertex)>();
             let chained = || bulged(vertices.clone().map(|vertex| (planar(vertex.location), vertex.bulge)), closed, local);
             let widths = |vertex: LwVertex| match constant_width {
-                0.0 => (vertex.start_width, vertex.end_width),
-                width => (width, width),
+                0.0 => [vertex.start_width, vertex.end_width],
+                width => [width; 2],
             };
-            let width = spans().next().map_or(0.0, |(from, _)| widths(from).0);
-            let constant = spans().all(|(from, _)| widths(from) == (width, width));
+            let width = spans().flat_map(|(from, _)| widths(from)).all_equal_value();
 
             let sides = |station, offset: Vec2| (station + offset, station - offset);
-            let sampled = |curve: Arc, origin, target, (start, end): (f64, f64)| {
+            let sampled = |curve: Arc, origin, target, [start, end]: [f64; 2]| {
                 let span = curve.sweep_angle.abs();
                 let radius = curve.radii.x + start.abs().max(end.abs()) / 2.0;
                 let curvature = radius.mul_add(span, (end - start).abs()) * span;
                 let steps = (curvature / (8.0 * local)).sqrt().ceil().to_int_saturating::<u32>().max(1);
-                let interior = (1..steps).map(|index| {
+                let interior = (1..steps).map(move |index| {
                     let fraction = f64::from(index) / f64::from(steps);
                     (fraction, curve.eval(fraction))
                 });
-                iter::once((0.0, origin))
-                    .chain(interior)
-                    .chain([(1.0, target)])
-                    .map(|(fraction, station)| {
-                        let outward = Vec2::from_angle(curve.sweep_angle.mul_add(fraction, curve.start_angle));
-                        let span_width = fraction.mul_add(end, (1.0 - fraction) * start);
-                        sides(station, outward * (-curve.sweep_angle.signum() * span_width / 2.0))
-                    })
-                    .collect()
+                iter::once((0.0, origin)).chain(interior).chain([(1.0, target)]).map(move |(fraction, station)| {
+                    let outward = Vec2::from_angle(curve.sweep_angle.mul_add(fraction, curve.start_angle));
+                    let span_width = fraction.mul_add(end, (1.0 - fraction) * start);
+                    sides(station, outward * (-curve.sweep_angle.signum() * span_width / 2.0))
+                })
             };
+            let mut stations = Vec::new();
             let pieces = spans().filter(|(from, to)| from.location != to.location).map(|(from, to)| {
-                let span_widths @ (start, end) = widths(from);
+                let span_widths @ [start, end] = widths(from);
                 let (origin, target) = (planar(from.location), planar(to.location));
-                let edges = match arc(origin, target, from.bulge) {
+                let edges: &[_] = match arc(origin, target, from.bulge) {
                     None => {
                         let delta = target - origin;
                         let length = delta.x.hypot(delta.y);
                         let normal = Vec2::new(-delta.y / length, delta.x / length);
-                        vec![sides(origin, normal * (start / 2.0)), sides(target, normal * (end / 2.0))]
+                        &[sides(origin, normal * (start / 2.0)), sides(target, normal * (end / 2.0))]
                     }
-                    Some(curve) => sampled(curve, origin, target, span_widths),
+                    Some(curve) => {
+                        stations.clear();
+                        stations.extend(sampled(curve, origin, target, span_widths));
+                        &stations
+                    }
                 };
                 (polygon(edges.iter().map(|(left, _)| *left).chain(edges.iter().rev().map(|(_, right)| *right))), (target, edges[0], edges[edges.len() - 1]))
             });
 
-            let outline = match (constant, width) {
-                (true, 0.0) => None,
-                (true, width) => Some(stroke(chained().iter(), &Stroke::new(width).with_caps(Cap::Butt).with_join(Join::Miter), &StrokeOpts::default(), local)),
-                _ => {
+            let outline = match width {
+                Ok(0.0) | Err(AllEqualValueError(None)) => None,
+                Ok(width) => Some(stroke(chained().iter(), &Stroke::new(width).with_caps(Cap::Butt).with_join(Join::Miter), &StrokeOpts::default(), local)),
+                Err(AllEqualValueError(Some(_))) => {
                     let (outlines, seams) = pieces.unzip::<_, _, Vec<_>, Vec<_>>();
                     let joints = seams
                         .iter()
@@ -371,7 +369,7 @@ pub(crate) fn loops(region: &Region) -> Vec<BoundaryPath> {
 pub(crate) fn signed(dashes: &Dashes, offset: f64) -> impl Iterator<Item = f64> + Clone {
     let lengths = dashes.iter().copied();
     let phase = offset.rem_euclid(lengths.clone().sum());
-    let located = lengths.clone().scan(0.0, |position, length| {
+    let located = lengths.scan(0.0, |position, length| {
         let start = *position;
         *position += length;
         Some((start, *position))
@@ -379,8 +377,9 @@ pub(crate) fn signed(dashes: &Dashes, offset: f64) -> impl Iterator<Item = f64> 
     let (index, within) =
         located.enumerate().find_map(|(index, (start, end))| (phase.partial_cmp(&start) == Some(Ordering::Equal) || phase < end).then_some((index, phase - start))).unwrap_or_default();
 
-    let runs = || lengths.clone().zip([1.0, -1.0].into_iter().cycle()).map(|(length, sign)| length * sign);
-    let (before, mut after) = (runs().take(index), runs().skip(index));
+    let (pairs, _) = dashes.as_ref().as_chunks::<2>();
+    let runs = pairs.iter().flat_map(|&[on, off]| [on, -off]);
+    let (before, mut after) = (runs.clone().take(index), runs.skip(index));
     let run = (within > 0.0).then(|| after.next()).flatten();
     iter::chain(run.map(|run| (-run.signum()).mul_add(within, run)), after).chain(before).chain(run.map(|run| run.signum() * within))
 }

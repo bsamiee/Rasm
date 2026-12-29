@@ -1,7 +1,7 @@
 use core::borrow::Borrow;
 use core::iter;
 use core::num::NonZero;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 use petgraph::Direction::{self, Incoming, Outgoing};
@@ -51,19 +51,21 @@ where
     G::NodeId: Send + Sync,
 {
     let members = graph.node_identifiers().enumerate().map(|(slot, node)| (node, (slot, OnceLock::new()))).collect::<HashMap<_, _>>();
-    let origins = origins
+    let mut origins = origins
         .into_iter()
         .map(|node| *node.borrow())
         .map(|node| members.contains_key(&node).then_some(node).ok_or(Refusal::Missing(node)))
-        .collect::<Validated<BTreeSet<_>, _>>()
+        .collect::<Validated<Vec<_>, _>>()
         .ok()
         .map_err(NetworkError::Refused)?;
+    origins.sort_unstable();
+    origins.dedup();
 
     let directed = graph.is_directed();
     let measured = |node| {
         *members[&node].1.get_or_init(|| {
             let held = mass(node).get();
-            let pair = match (directed, origins.contains(&node)) {
+            let pair = match (directed, origins.binary_search(&node).is_ok()) {
                 (false, true) => held * 0.5,
                 (true, _) | (false, false) => held,
             };
@@ -97,9 +99,8 @@ where
         total[members[&origin].0] += own;
         (total, dependency, tree)
     };
-    let ordered = origins.iter().copied().collect::<Vec<_>>();
-    let width = ordered.len().div_ceil(rayon::current_num_threads()).max(1);
-    let total = ordered
+    let width = origins.len().div_ceil(rayon::current_num_threads()).max(1);
+    let total = origins
         .par_chunks(width)
         .map(|batch| batch.iter().fold((blank(), Vec::new(), Search::default()), pass))
         .map(|(total, ..)| total)

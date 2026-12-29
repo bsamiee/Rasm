@@ -11,9 +11,8 @@ use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_drawing::regions;
 use rasm_drawing::views::{Body, Projection};
 use rstest::rstest;
-use typed_floats::as_const;
 
-use super::{TOLERANCE, body_area, box_solid, square_projection, unit_cube, view};
+use super::{TOLERANCE, body_area, box_solid, occlusion_view, square_projection, unit_cube, view};
 use crate::Failure;
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -49,10 +48,7 @@ fn unit_cube_visible_area_depends_on_view_direction(#[case] eye_pos: Point3<f64>
 fn surface_with_near_plane_excluded_triangle_keeps_its_interior_layer() -> Result<(), Failure> {
     let vertices = [[-3.0, -3.0, 3.025], [3.0, -3.0, 3.025], [3.0, 3.0, 3.025], [-3.0, 3.0, 3.025], [-1.0, -1.0, 2.0], [1.0, -1.0, 2.0], [1.0, 1.0, 2.0], [-1.0, 1.0, 2.0]].map(Vector::from);
     let sheet = TriMesh::new(Vec::from(vertices), vec![[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]])?;
-    let cube = box_solid([-0.5, -0.5, 0.0], [1.0, 1.0, 1.0])?;
-    let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 5.0), &Point3::origin(), &Vector3::y());
-    let projection = square_projection(2.0, 2.0, 10.0);
-    let view = view(eye, projection, [Body::Surface(sheet), Body::Solid(cube)], as_const!(StrictlyPositiveFinite, 0.05))?;
+    let view = occlusion_view(sheet)?;
     let got = view.faces()?;
     assert_abs_diff_eq!(body_area(&got, 0), 4.0, epsilon = 0.1);
     assert_abs_diff_eq!(body_area(&got, 1), 0.0, epsilon = 1.0e-3);

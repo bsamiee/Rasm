@@ -91,7 +91,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         match expr.kind {
-            ExprKind::Match(scrutinee, arms, MatchSource::Normal) => self.scrutinee(cx, scrutinee, arms.iter().map(|arm| arm.pat)),
+            ExprKind::Match(scrutinee, arms, MatchSource::Normal | MatchSource::Postfix) => self.scrutinee(cx, scrutinee, arms.iter().map(|arm| arm.pat)),
             ExprKind::Let(binding) => self.scrutinee(cx, binding.init, [binding.pat]),
             _ => {}
         }

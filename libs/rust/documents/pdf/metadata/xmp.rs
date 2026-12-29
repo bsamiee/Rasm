@@ -60,21 +60,16 @@ impl Xmp {
 
     pub fn text(&self, name: (&str, &str)) -> impl Iterator<Item = Option<&str>> + use<'_> { self.values(name).map(Value::literal) }
 
-    fn properties(&self, name: NameId) -> impl Iterator<Item = Node> + '_ { self.property_nodes().filter(move |&node| self.tree.node_name(node) == Some(name)) }
+    fn properties(&self, name: NameId) -> impl Iterator<Item = Node> + '_ { self.property_nodes().filter_map(move |(id, node)| (id == name).then_some(node)) }
 
-    fn property_nodes(&self) -> impl Iterator<Item = Node> + '_ {
-        self.descriptions().flat_map(move |node| {
-            self.tree
-                .attribute_nodes(node)
-                .filter(move |&attribute| {
-                    !self.tree.node_name(attribute).is_some_and(|name| {
-                        let (local, namespace) = self.tree.name_ns_str(name);
-                        namespace == self.tree.namespace_str(self.tree.xml_namespace()) || (namespace == Namespace::Rdf.url() && local != "type")
-                    })
-                })
-                .chain(self.tree.children(node).filter(move |&child| self.tree.is_element(child)))
+    fn property_nodes(&self) -> impl Iterator<Item = (NameId, Node)> + '_ {
+        self.descriptions().flat_map(move |node| self.tree.attribute_nodes(node).chain(self.tree.children(node))).filter_map(move |node| {
+            let name = self.tree.node_name(node)?;
+            (self.tree.is_element(node) || self.tree.is_attribute_node(node) && self.property_name(self.tree.name_ns_str(name))).then_some((name, node))
         })
     }
+
+    fn property_name(&self, (local, namespace): (&str, &str)) -> bool { namespace != self.tree.namespace_str(self.tree.xml_namespace()) && (namespace != Namespace::Rdf.url() || local == "type") }
 
     fn descriptions(&self) -> impl Iterator<Item = Node> + '_ {
         let namespace = self.tree.namespace(Namespace::Rdf.url());
@@ -102,6 +97,7 @@ impl Xmp {
             .map(|value| value.literal_node().ok_or_else(|| Refusal::MetadataProperty.named("expected a literal property")))
             .transpose()?;
         match target {
+            Some((_, current)) if current == text => Ok(()),
             Some((node, _)) => set_literal(Arc::make_mut(&mut self.tree), node, text.to_owned()),
             None => self.edit_property(name, |tree, node| set_literal(tree, node, text.to_owned())),
         }
@@ -111,6 +107,7 @@ impl Xmp {
         (!language.is_empty() && language.chars().all(|character| character.is_xml_char())).ok_or_else(|| Refusal::MetadataProperty.named("alt-text language"))?;
         let item = self.values(name).exactly_one().ok().and_then(|value| value.at(&[Step::Language(language)])).and_then(Value::literal_node);
         match item {
+            Some((_, current)) if current == text => Ok(()),
             Some((target, _)) => set_literal(Arc::make_mut(&mut self.tree), target, text.to_owned()),
             None => self.edit_property(name, |tree, property| localize(tree, property, language, text.to_owned(), None)),
         }
@@ -149,7 +146,7 @@ impl Xmp {
     pub fn remove(&mut self, (namespace, local): (&str, &str)) -> Result<usize, PdfError> { self.remove_properties(|candidate| candidate == (local, namespace)) }
 
     pub(crate) fn remove_properties(&mut self, matches: impl Fn((&str, &str)) -> bool) -> Result<usize, PdfError> {
-        let removed = self.property_nodes().filter(|&node| self.tree.node_name(node).is_some_and(|name| matches(self.tree.name_ns_str(name)))).collect::<Vec<_>>();
+        let removed = self.property_nodes().filter_map(|(name, node)| matches(self.tree.name_ns_str(name)).then_some(node)).collect::<Vec<_>>();
         let count = removed.len();
         removed.into_iter().try_for_each(|node| Arc::make_mut(&mut self.tree).remove(node))?;
         Ok(count)
@@ -176,8 +173,7 @@ impl Xmp {
         (characters.next().is_some_and(|first| first.is_xml_name_start() && first != ':')
             && characters.all(|character| character.is_xml_name() && character != ':')
             && !namespace.is_empty()
-            && namespace != self.tree.namespace_str(self.tree.xml_namespace())
-            && (namespace != Namespace::Rdf.url() || local == "type")
+            && self.property_name((local, namespace))
             && namespace.chars().all(|character| character.is_xml_char()))
         .ok_or_else(|| Refusal::MetadataProperty.named(format!("{{{namespace}}}{local}")))?;
         let mut updated = self.clone();
@@ -323,17 +319,14 @@ fn bind_prefix(tree: &mut Xot, node: Node, namespace: NamespaceId, attribute: bo
     let present = tree.namespaces_in_scope(node).any(|(prefix, bound)| bound == namespace && (!attribute || prefix != tree.empty_prefix()));
     (!present && namespace != tree.no_namespace())
         .then(|| {
-            let known = Namespace::PREDEFINED.iter().find(|known| known.url() == tree.namespace_str(namespace)).map(Namespace::prefix);
-            let available = |prefix: &str| tree.prefix(prefix).is_none_or(|prefix| !tree.is_prefix_defined(node, prefix));
-            let candidate = known.filter(|prefix| available(prefix)).map_or_else(
-                || {
-                    (0..=tree.namespaces_in_scope(node).count())
-                        .map(|index| format!("n{index}"))
-                        .find(|prefix| available(prefix))
-                        .ok_or_else(|| Refusal::MetadataProperty.named("XML namespace prefix"))
-                },
-                |prefix| Ok(prefix.to_owned()),
-            )?;
+            let available = |prefix: &str| tree.prefix(prefix).is_none_or(|id| !tree.is_prefix_defined(node, id));
+            let candidate = Namespace::PREDEFINED
+                .iter()
+                .find(|known| known.url() == tree.namespace_str(namespace))
+                .filter(|known| available(known.prefix()))
+                .map(|known| known.prefix().to_owned())
+                .or_else(|| (0..=tree.namespaces_in_scope(node).count()).map(|index| format!("n{index}")).find(|prefix| available(prefix)))
+                .ok_or_else(|| Refusal::MetadataProperty.named("XML namespace prefix"))?;
             let prefix = tree.add_prefix(&candidate);
             tree.set_namespace(node, prefix, namespace);
             Ok::<_, PdfError>(())

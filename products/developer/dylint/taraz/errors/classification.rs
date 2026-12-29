@@ -1,7 +1,7 @@
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::ty::implements_trait;
 use clippy_utils::visitors::{contains_break_or_continue, is_local_used};
-use clippy_utils::{contains_return, fn_def_id, peel_blocks, sym};
+use clippy_utils::{contains_return, fn_def_id_with_node_args, peel_blocks, sym};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{Expr, ExprKind, PatKind};
@@ -11,6 +11,7 @@ use rustc_middle::ty::layout::LayoutOf as _;
 use rustc_middle::ty::{self, CallerBoundsIterator as _, GenericArg, Ty, TypeVisitableExt as _, TypeckResults};
 use rustc_span::Symbol;
 
+use crate::bodies::receiver_and_arguments;
 use crate::definitions::{associated_trait, impl_owner};
 use crate::origins::{derived_impl, workspace_def};
 use crate::types::{is_error, is_text, pointee, result_parts};
@@ -112,36 +113,36 @@ pub(crate) fn untyped_kind<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> Opt
 pub(crate) fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> Option<Cause> {
     let typeck = cx.typeck_results();
     let expr = (!contains_return(conversion) && !contains_break_or_continue(conversion)).then(|| peel_blocks(conversion))?;
-    let selected = match typeck.expr_ty(expr).kind() {
-        ty::FnDef(callee, arguments) => Some((callee, arguments)),
-        _ => None,
+    let (callee, arguments) = match typeck.expr_ty(expr).kind() {
+        ty::FnDef(callee, arguments) => (callee, arguments.no_bound_vars()?),
+        _ => fn_def_id_with_node_args(cx, expr)?,
     };
-    let callee = selected.map(|(callee, _)| callee).or_else(|| fn_def_id(cx, expr))?;
-    let owner = associated_trait(cx.tcx, callee);
-    let array = owner.is_none() && impl_owner(cx.tcx, callee).is_lang_item(cx, LangItem::AllocLayout) && cx.tcx.item_name(callee) == sym::array;
-    let converted = match (array || matches!(owner.opt_diag_name(cx), Some(sym::TryFrom | sym::TryInto)), selected, expr.kind) {
-        (true, Some((_, arguments)), _) => {
-            let declared = cx.tcx.fn_sig(callee).instantiate(cx.tcx, arguments.no_bound_vars()?).skip_normalization().skip_binder();
-            Some(Some((declared.inputs()[0], result_parts(cx, declared.output())?.0)))
+    let owner = impl_owner(cx.tcx, callee);
+    match associated_trait(cx.tcx, callee) {
+        Some(implemented) if matches!(implemented.opt_diag_name(cx), Some(sym::TryFrom | sym::TryInto)) => {
+            let declared = cx.tcx.fn_sig(callee).instantiate(cx.tcx, arguments).skip_normalization().skip_binder();
+            let source = *declared.inputs().first()?;
+            let (target, _) = result_parts(cx, declared.output())?;
+            match (source.kind(), target.kind()) {
+                (ty::Uint(_), ty::Int(_) | ty::Uint(_)) => Some(Cause::Above),
+                (ty::Int(_), ty::Uint(_)) if source.int_size_and_signedness(cx.tcx).0 <= target.int_size_and_signedness(cx.tcx).0 => Some(Cause::Below),
+                _ => None,
+            }
         }
-        (true, None, ExprKind::Call(_, [source]) | ExprKind::MethodCall(_, source, [], _)) => Some(Some((typeck.expr_ty_adjusted(source), result_parts(cx, typeck.expr_ty(expr))?.0))),
-        (true, None, _) => None,
-        (false, ..) => Some(None),
-    }?;
-    match (converted, impl_owner(cx.tcx, callee).is_diag_item(cx, sym::Result), cx.tcx.item_name(callee), expr.kind) {
-        (Some(_), ..) if array => Some(Cause::Layout),
-        (Some((source, target)), ..) if matches!((source.kind(), target.kind()), (ty::Uint(_), ty::Int(_) | ty::Uint(_))) => Some(Cause::Above),
-        (Some((source, target)), ..) if matches!((source.kind(), target.kind()), (ty::Int(_), ty::Uint(_))) && source.int_size_and_signedness(cx.tcx).0 <= target.int_size_and_signedness(cx.tcx).0 =>
-            Some(Cause::Below),
-        (None, true, sym::map, ExprKind::MethodCall(_, receiver, [_], _) | ExprKind::Call(_, [receiver, _])) => failure_cause(cx, receiver),
-        (None, true, sym::and_then, ExprKind::MethodCall(_, receiver, [handler], _) | ExprKind::Call(_, [receiver, handler])) => {
-            let continued = match handler.kind {
-                ExprKind::Closure(closure) => cx.tcx.hir_body(closure.body).value,
-                _ => handler,
-            };
-            let cause = failure_cause(cx, receiver)?;
-            (failure_cause(cx, continued)? == cause).then_some(cause)
-        }
+        None if owner.is_lang_item(cx, LangItem::AllocLayout) && cx.tcx.item_name(callee) == sym::array => Some(Cause::Layout),
+        None if owner.is_diag_item(cx, sym::Result)
+            && let Some((_, receiver, [handler])) = receiver_and_arguments(expr) =>
+            match cx.tcx.item_name(callee) {
+                sym::map => failure_cause(cx, receiver),
+                sym::and_then => {
+                    let continued = match handler.kind {
+                        ExprKind::Closure(closure) => cx.tcx.hir_body(closure.body).value,
+                        _ => handler,
+                    };
+                    failure_cause(cx, receiver).filter(|&cause| failure_cause(cx, continued) == Some(cause))
+                }
+                _ => None,
+            },
         _ => None,
     }
 }
@@ -153,12 +154,13 @@ pub(crate) fn text_source<'tcx, 'hir>(cx: &LateContext<'tcx>, typeck: &TypeckRes
         _ => None,
     }?;
     let canonical = cx.tcx.opt_associated_item(callee).and_then(|item| item.trait_item_or_self().ok());
-    let owner = associated_trait(cx.tcx, callee);
+    let owner = canonical.and_then(|item| cx.tcx.trait_of_assoc(item));
     let text = is_text(cx, typeck.expr_ty_adjusted(source)) && is_text(cx, typeck.expr_ty(call));
     (matches!(callee.opt_diag_name(cx), Some(sym::string_as_str | sym::str_trim))
-        || text && (matches!(canonical.opt_diag_name(cx), Some(sym::to_owned_method | sym::to_string_method)) || owner.is_diag_item(cx, sym::Clone))
-        || text && matches!(owner.opt_diag_name(cx), Some(sym::From | sym::Into))
-        || text && typeck.expr_ty(call).is_diag_item(cx, sym::Cow) && callee.ctor_parent(cx).is_some())
+        || text
+            && (matches!(canonical.opt_diag_name(cx), Some(sym::to_owned_method | sym::to_string_method))
+                || matches!(owner.opt_diag_name(cx), Some(sym::Clone | sym::From | sym::Into))
+                || typeck.expr_ty(call).is_diag_item(cx, sym::Cow) && callee.ctor_parent(cx).is_some()))
     .then_some(source)
 }
 

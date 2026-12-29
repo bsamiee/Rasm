@@ -8,7 +8,7 @@ use itertools::iproduct;
 use nix::pty::{OpenptyResult, Winsize, openpty};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_bench_terminal::keys::{DIGITS, READY, UNBOUND};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::{Errno, FdFlags, fcntl_getfd, fcntl_setfd, read, retry_on_intr, write};
@@ -151,8 +151,8 @@ async fn ready(terminal: &AsyncFd<OwnedFd>) -> io::Result<()> {
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::stateful(
         iproduct!([(64, "64-bindings"), (512, "512-bindings")], [1_000, 100_000]),
-        |((_, regime), events)| Id::new("tui-keys", regime, Size::new(events, "events")),
-        |((bindings, _), events)| must(Session::open(bindings, must(usize::try_from(events)))),
+        |((_, regime), events)| Id::count("tui-keys", regime, events, "events"),
+        |((bindings, _), events)| must(Session::open(bindings, events)),
         Session::exchange,
         |session, dispatched| {
             let resolved = *dispatched.as_ref().or_refuse("key session reports its dispatched actions")?;

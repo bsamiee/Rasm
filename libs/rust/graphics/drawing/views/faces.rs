@@ -1,7 +1,6 @@
 use core::cell::Cell;
 use core::f64::consts::FRAC_1_SQRT_2;
 use core::iter;
-use core::ops::ControlFlow;
 use std::collections::HashSet;
 
 use itertools::Itertools as _;
@@ -10,7 +9,7 @@ use linesweeper::FillRule;
 use nalgebra::{Point3, Unit, UnitVector3};
 use nonempty_collections::NEVec;
 use rasm_mesh::Source;
-use rasm_proximity::rays::{self, Hit};
+use rasm_proximity::rays::{self, Hit, RayQuery};
 use rayon::iter::{FromParallelIterator, IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use smallvec::SmallVec;
 use spade::handles::DirectedEdgeHandle;
@@ -106,13 +105,6 @@ where
         let prepared = &scene.bodies[hit.element];
         scene.facet(seams, hit.element, hit.subshape).map(|(source, facet)| (prepared.body, source, facet))
     };
-    let identity = || (f64::INFINITY, SmallVec::<Hit, 1>::new());
-    let collect = |(nearest, mut hits): (f64, SmallVec<Hit, 1>), hit: Hit| {
-        let next = nearest.min(hit.time_of_impact);
-        hits.retain(|candidate| candidate.time_of_impact <= next + reach);
-        hits.extend((hit.time_of_impact <= next + reach).then_some(hit));
-        ControlFlow::Continue((next, hits))
-    };
     let cast = |clearance: Option<StrictlyPositiveFinite>| {
         let accepts = |body: &Prepared| body.sources.is_some() == clearance.is_some();
         let offset = clearance.map_or_default(f64::from);
@@ -120,11 +112,15 @@ where
             None => (start, direction, ..=exact),
             Some(_) => (start - direction.scale(offset), direction, ..=extended),
         });
-        let reduce = |state, hit: Hit| match &scene.bodies[hit.element] {
-            body if accepts(body) => collect(state, Hit { time_of_impact: hit.time_of_impact - offset, ..hit }),
-            _ => ControlFlow::Continue(state),
+        let collect = |(nearest, mut hits): (f64, SmallVec<Hit, 1>), hit: Hit| {
+            let time_of_impact = hit.time_of_impact - offset;
+            let next = nearest.min(time_of_impact);
+            hits.retain(|candidate| candidate.time_of_impact <= next + reach);
+            hits.extend((time_of_impact <= next + reach).then_some(Hit { time_of_impact, ..hit }));
+            (next, hits)
         };
-        scene.bodies.iter().any(accepts).then(|| rays::reduce_crossings(&scene.assembly, rays, identity, reduce)).transpose().map_err(ViewError::from)
+        let visible = |ray: RayQuery<'_>| ray.crossings().filter(|hit| accepts(&scene.bodies[hit.element])).fold((f64::INFINITY, SmallVec::new()), collect);
+        scene.bodies.iter().any(accepts).then(|| rays::query(&scene.assembly, rays, visible)).transpose().map_err(ViewError::from)
     };
     let exact = cast(None)?;
     let tolerant = cast(Some(tolerance))?;

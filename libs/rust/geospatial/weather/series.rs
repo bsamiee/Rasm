@@ -26,47 +26,74 @@ pub enum Ceiling {
     Cirroform,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Hour {
-    pub interval: Range<Timestamp>,
-    pub flags: Option<String> = None,
+macro_rules! measurements {
+    (point { $($point:ident: $point_type:ty,)+ } flux { $($flux:ident: $flux_type:ty,)+ }) => {
+        #[derive(Debug, Clone, PartialEq)]
+        pub struct Hour {
+            pub interval: Range<Timestamp>,
+            pub flags: Option<String> = None,
+            $(pub $point: Option<$point_type> = None,)+
+            $(pub $flux: Option<$flux_type> = None,)+
+            pub wind_direction: Option<Angle> = None,
+            pub ceiling: Option<Ceiling> = None,
+            pub present_weather: Option<[u8; 9]> = None,
+            pub precipitation: Option<Length> = None,
+            pub precipitation_period: Option<Time> = None,
+        }
 
-    pub dry_bulb: Option<ThermodynamicTemperature> = None,
-    pub dew_point: Option<ThermodynamicTemperature> = None,
-    pub relative_humidity: Option<Ratio> = None,
-    pub pressure: Option<Pressure> = None,
+        impl Hour {
+            fn finite(&self) -> bool {
+                let height = match self.ceiling {
+                    Some(Ceiling::Height(height)) => Some(height.value),
+                    None | Some(Ceiling::Unlimited | Ceiling::Cirroform) => None,
+                };
+                [$(self.$point.map(|value| value.value),)+ $(self.$flux.map(|value| value.value),)+ self.wind_direction.map(|angle| angle.value),
+                    self.precipitation.map(|depth| depth.value), self.precipitation_period.map(|period| period.value), height]
+                    .into_iter().flatten().all(f64::is_finite)
+            }
 
-    pub extraterrestrial_horizontal: Option<HeatFluxDensity> = None,
-    pub extraterrestrial_normal: Option<HeatFluxDensity> = None,
-    pub infrared: Option<HeatFluxDensity> = None,
-    pub global_irradiance: Option<HeatFluxDensity> = None,
-    pub direct_irradiance: Option<HeatFluxDensity> = None,
-    pub diffuse_irradiance: Option<HeatFluxDensity> = None,
+            fn sampler(run: &[Self], gap: SignedDuration) -> impl FnMut(Range<Timestamp>, &[Self]) -> Self {
+                let ending = |hour: &Self| hour.interval.end.as_nanosecond() * 2;
+                let middle = |interval: Range<Timestamp>| interval.start.as_nanosecond() + interval.end.as_nanosecond();
+                $(let mut $point = instant(run, ending, gap, |hour| hour.$point, blend_quantity);)+
+                $(let mut $flux = instant(run, move |hour| middle(hour.interval), gap, |hour| hour.$flux, blend_quantity);)+
+                let mut direction = instant(run, ending, gap, |hour| hour.wind_direction.map(heading), |first, last, share| first.zip_map(&last, |left, right| blend(left, right, share)));
+                move |interval: Range<Timestamp>, overlap: &[Self]| {
+                    let to = interval.end.as_nanosecond() * 2;
+                    let holding = &overlap[overlap.len() - 1];
+                    let resolution = length(interval).cmp(&length(overlap[0].interval));
+                    let precipitation = precipitation(overlap, interval, gap);
+                    Self {
+                        interval,
+                        flags: holding.flags.clone(),
+                        $($point: $point(to),)+
+                        $($flux: match resolution {
+                            Ordering::Less => $flux(middle(interval)),
+                            Ordering::Equal | Ordering::Greater => averaged(overlap, interval, gap, |hour| hour.$flux.map(|value| value.value)).map(measure),
+                        },)+
+                        wind_direction: direction(to).map(bearing),
+                        ceiling: holding.ceiling,
+                        present_weather: holding.present_weather,
+                        precipitation,
+                        precipitation_period: precipitation.map(|_| Time::new::<second>(length(interval).as_secs_f64())),
+                    }
+                }
+            }
+        }
+    };
+}
 
-    pub global_illuminance: Option<Illuminance> = None,
-    pub direct_illuminance: Option<Illuminance> = None,
-    pub diffuse_illuminance: Option<Illuminance> = None,
-    pub zenith_luminance: Option<Luminance> = None,
-
-    pub wind_direction: Option<Angle> = None,
-    pub wind_speed: Option<Velocity> = None,
-
-    pub total_sky_cover: Option<Ratio> = None,
-    pub opaque_sky_cover: Option<Ratio> = None,
-    pub visibility: Option<Length> = None,
-    pub ceiling: Option<Ceiling> = None,
-
-    pub present_weather: Option<[u8; 9]> = None,
-
-    pub precipitable_water: Option<Length> = None,
-    pub aerosol_optical_depth: Option<Ratio> = None,
-
-    pub snow_depth: Option<Length> = None,
-    pub since_snowfall: Option<Time> = None,
-    pub albedo: Option<Ratio> = None,
-
-    pub precipitation: Option<Length> = None,
-    pub precipitation_period: Option<Time> = None,
+measurements! {
+    point {
+        dry_bulb: ThermodynamicTemperature, dew_point: ThermodynamicTemperature, relative_humidity: Ratio, pressure: Pressure,
+        wind_speed: Velocity, total_sky_cover: Ratio, opaque_sky_cover: Ratio, visibility: Length,
+        precipitable_water: Length, aerosol_optical_depth: Ratio, snow_depth: Length, since_snowfall: Time, albedo: Ratio,
+    }
+    flux {
+        extraterrestrial_horizontal: HeatFluxDensity, extraterrestrial_normal: HeatFluxDensity, infrared: HeatFluxDensity,
+        global_irradiance: HeatFluxDensity, direct_irradiance: HeatFluxDensity, diffuse_irradiance: HeatFluxDensity,
+        global_illuminance: Illuminance, direct_illuminance: Illuminance, diffuse_illuminance: Illuminance, zenith_luminance: Luminance,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, derive_more::AsRef, derive_more::Into)]
@@ -79,30 +106,15 @@ pub struct Hours<S = Place> {
 
 impl<S> Hours<S> {
     pub fn try_new(site: S, hours: Vec<Hour>) -> Result<Self, WeatherError> {
-        macro_rules! values {
-            ($hour:ident: $($field:ident),*) => {{
-                let Hour { interval: _, flags: _, ceiling: _, present_weather: _, $($field),* } = $hour;
-                [$($field.map(|quantity| quantity.value)),*]
-            }};
-        }
         refused(
             hours
                 .iter()
                 .enumerate()
                 .flat_map(|(index, hour)| {
-                    let values = values!(
-                        hour: dry_bulb, dew_point, relative_humidity, pressure, extraterrestrial_horizontal, extraterrestrial_normal, infrared, global_irradiance, direct_irradiance,
-                        diffuse_irradiance, global_illuminance, direct_illuminance, diffuse_illuminance, zenith_luminance, wind_direction, wind_speed, total_sky_cover, opaque_sky_cover,
-                        visibility, precipitable_water, aerosol_optical_depth, snow_depth, since_snowfall, albedo, precipitation, precipitation_period
-                    );
-                    let height = match hour.ceiling {
-                        Some(Ceiling::Height(height)) => Some(height.value),
-                        None | Some(Ceiling::Unlimited | Ceiling::Cirroform) => None,
-                    };
                     [
-                        (hour.interval.is_empty() || index.checked_sub(1).and_then(|before| hours.get(before)).is_some_and(|before| hour.interval.start < before.interval.end))
+                        (hour.interval.is_empty() || hours[..index].last().is_some_and(|before| hour.interval.start < before.interval.end))
                             .then_some(Refusal::Hour { index, defect: HourDefect::Interval }),
-                        iter::chain(values, [height]).flatten().any(|value| !value.is_finite()).then_some(Refusal::Hour { index, defect: HourDefect::NonFinite }),
+                        (!hour.finite()).then_some(Refusal::Hour { index, defect: HourDefect::NonFinite }),
                         hour.present_weather.is_some_and(|digits| digits.iter().any(|&digit| digit > 9)).then_some(Refusal::Hour { index, defect: HourDefect::WeatherCode }),
                     ]
                 })
@@ -118,70 +130,18 @@ impl Hours {
 
 impl<S: Clone> Hours<S> {
     pub fn resampled(&self, step: SignedDuration, gap: SignedDuration) -> Result<Self, WeatherError> {
-        fn received<'run, D>(
-            run: &'run [Hour],
-            gap: SignedDuration,
-            field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>> + Copy,
-        ) -> impl FnMut(&'run [Hour], Range<Timestamp>, Ordering) -> Option<Quantity<D, SI<f64>, f64>>
-        where
-            D: si::Dimension + ?Sized,
-        {
-            let mut midpoint = instant(run, |hour| hour.interval.start.as_nanosecond() + hour.interval.end.as_nanosecond(), gap, field, blend_quantity);
-            let value = move |hour: &Hour| field(hour).map(|quantity| quantity.value);
-            move |overlap, interval, resolution| match resolution {
-                Ordering::Less => midpoint(interval.start.as_nanosecond() + interval.end.as_nanosecond()),
-                Ordering::Equal | Ordering::Greater => averaged(overlap, interval, gap, value).map(measure),
-            }
-        }
-
-        macro_rules! resample {
-        ($run:ident, $intervals:expr; $($point:ident),*; $($flux:ident),*) => {{
-            let ending = |hour: &Hour| hour.interval.end.as_nanosecond() * 2;
-            $(let mut $point = instant($run, ending, gap, |hour| hour.$point, blend_quantity);)*
-            $(let mut $flux = received($run, gap, |hour| hour.$flux);)*
-            let mut direction = instant($run, ending, gap, |hour| hour.wind_direction.map(heading), |first, last, share| first.zip_map(&last, |left, right| blend(left, right, share)));
-            let windows = $intervals.scan([0, 0], move |cursor, [start, end]| {
-                let [first, through] = *cursor;
-                let first = first + $run[first..].iter().take_while(|hour| hour.interval.end <= start).count();
-                let through = through + $run[through..].iter().take_while(|hour| hour.interval.start < end).count();
-                *cursor = [first, through];
-                Some((Range { start, end }, &$run[first..through]))
-            });
-            windows.map(move |(interval, overlap)| {
-                let to = interval.end.as_nanosecond() * 2;
-                let span = Time::new::<second>(length(interval).as_secs_f64());
-                let holding = &overlap[overlap.len() - 1];
-                let resolution = length(interval).cmp(&length(overlap[0].interval));
-                let (depth, wet) = overlap.iter().filter_map(|hour| {
-                    let covered = overlap_length(hour, interval);
-                    hour.precipitation.map(|depth| (depth * (covered.as_secs_f64() / length(hour.interval).as_secs_f64()), covered))
-                }).fold((Length::default(), SignedDuration::ZERO), |(depth, wet), (part, covered)| (depth + part, wet + covered));
-                let precipitation = (wet.is_positive() && length(interval) - wet <= gap).then(|| depth * (span.value / wet.as_secs_f64()));
-                Hour {
-                    interval,
-                    flags: holding.flags.clone(),
-                    $($point: $point(to),)*
-                    $($flux: $flux(overlap, interval, resolution),)*
-                    wind_direction: direction(to).map(bearing),
-                    ceiling: holding.ceiling,
-                    present_weather: holding.present_weather,
-                    precipitation,
-                    precipitation_period: precipitation.map(|_| span),
-                }
-            })
-        }};
-        }
-
         refused(runs(&self.records).filter_map(|(_, interval)| (!(step.is_positive() && aligned(length(interval), step))).then_some(Refusal::Resolution { start: interval.start, step })))?;
         let records = runs(&self.records)
             .flat_map(|(run, interval)| {
+                let mut sample = Hour::sampler(run, gap);
                 let boundaries = iter::successors(Some(interval.start), move |&at| (at < interval.end).then(|| at + step));
-                resample!(run, boundaries.array_windows::<2>();
-                    dry_bulb, dew_point, relative_humidity, pressure, wind_speed, total_sky_cover, opaque_sky_cover, visibility,
-                    precipitable_water, aerosol_optical_depth, snow_depth, since_snowfall, albedo;
-                    extraterrestrial_horizontal, extraterrestrial_normal, infrared, global_irradiance, direct_irradiance, diffuse_irradiance, global_illuminance, direct_illuminance,
-                    diffuse_illuminance, zenith_luminance
-                )
+                boundaries.array_windows().scan([0, 0], move |cursor, [start, end]| {
+                    let [first, through] = *cursor;
+                    let first = first + run[first..].iter().take_while(|hour| hour.interval.end <= start).count();
+                    let through = through + run[through..].iter().take_while(|hour| hour.interval.start < end).count();
+                    *cursor = [first, through];
+                    Some(sample(Range { start, end }, &run[first..through]))
+                })
             })
             .collect();
         Self::try_new(self.site.clone(), records)
@@ -227,16 +187,26 @@ where T: Copy {
 }
 
 fn averaged(items: &[Hour], interval: Range<Timestamp>, gap: SignedDuration, field: impl Fn(&Hour) -> Option<f64>) -> Option<f64> {
-    let mut samples = items.iter().filter_map(|hour| field(hour).map(|value| (value, overlap_length(hour, interval))));
-    let (first, initial) = samples.next()?;
-    let (mean, covered) = samples.fold((first, initial), |(mean, covered), (value, weight)| {
+    let samples = items.iter().filter_map(|hour| field(hour).map(|value| (value, overlap_length(hour, interval))));
+    let (mean, covered) = samples.reduce(|(mean, covered), (value, weight)| {
         let total = covered + weight;
         (blend(mean, value, weight.as_secs_f64() / total.as_secs_f64()), total)
-    });
+    })?;
     (length(interval) - covered <= gap).then_some(mean)
 }
 
 fn overlap_length(hour: &Hour, interval: Range<Timestamp>) -> SignedDuration { hour.interval.end.min(interval.end).duration_since(hour.interval.start.max(interval.start)) }
+
+fn precipitation(items: &[Hour], interval: Range<Timestamp>, gap: SignedDuration) -> Option<Length> {
+    let (depth, wet) = items
+        .iter()
+        .filter_map(|hour| {
+            let covered = overlap_length(hour, interval);
+            hour.precipitation.map(|depth| (depth * (covered.as_secs_f64() / length(hour.interval).as_secs_f64()), covered))
+        })
+        .fold((Length::default(), SignedDuration::ZERO), |(depth, wet), (part, covered)| (depth + part, wet + covered));
+    (wet.is_positive() && length(interval) - wet <= gap).then(|| depth * (length(interval).as_secs_f64() / wet.as_secs_f64()))
+}
 
 fn blend_quantity<D>(first: Quantity<D, SI<f64>, f64>, last: Quantity<D, SI<f64>, f64>, share: f64) -> Quantity<D, SI<f64>, f64>
 where D: si::Dimension + ?Sized {

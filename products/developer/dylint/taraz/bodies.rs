@@ -5,7 +5,7 @@ use clippy_utils::consts::ConstEvalCtxt;
 use clippy_utils::eager_or_lazy::switch_to_eager_eval;
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::visitors::for_each_expr_without_closures;
-use clippy_utils::{fn_def_id, get_async_fn_body, get_parent_expr, sym};
+use clippy_utils::{fn_def_id, get_async_fn_body, get_parent_expr, over, sym};
 use itertools::{Either, Itertools as _};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::smallvec::SmallVec;
@@ -134,86 +134,49 @@ pub(crate) fn parameter_of<'tcx>(cx: &LateContext<'tcx>, call: &Expr<'_>, argume
 }
 
 pub(crate) fn parameters_match(tcx: TyCtxt<'_>, locals: &mut HirIdMap<HirId>, left_id: BodyId, right_id: BodyId) -> bool {
-    let [left_params, right_params] = [left_id, right_id].map(|body| tcx.hir_body(body).params);
-    left_params.len() == right_params.len()
-        && patterns_match(tcx, locals, [left_id, right_id].map(|body| tcx.typeck_body(body)), iter::zip(left_params, right_params).map(|(left, right)| (left.pat, right.pat)))
+    let [left, right] = [left_id, right_id].map(|body| tcx.hir_body(body).params);
+    let [left_eval, right_eval] = [left_id, right_id].map(|body| {
+        let typeck = tcx.typeck_body(body);
+        ConstEvalCtxt::with_env(tcx, TypingEnv::non_body_analysis(tcx, typeck.hir_owner.def_id), typeck)
+    });
+    over(left, right, |left, right| {
+        let mut parts = SmallVec::<[_; 4]>::new();
+        left.pat.walk_always(|part| parts.push(part.hir_id));
+        let mut parts = parts.into_iter();
+        right.pat.walk_short(|part| parts.next().is_some_and(|id| pattern_matches(locals, [&left_eval, &right_eval], tcx.hir_node(id).expect_pat(), part))) && parts.next().is_none()
+    })
 }
 
-pub(crate) fn patterns_match<'tcx, P>(tcx: TyCtxt<'tcx>, locals: &mut HirIdMap<HirId>, [left_typeck, right_typeck]: [&'tcx TypeckResults<'tcx>; 2], pairs: P) -> bool
-where P: IntoIterator<Item = (&'tcx Pat<'tcx>, &'tcx Pat<'tcx>)> {
-    let [left_eval, right_eval] = [left_typeck, right_typeck].map(|typeck| ConstEvalCtxt::with_env(tcx, TypingEnv::non_body_analysis(tcx, typeck.hir_owner.def_id), typeck));
-
-    let equal_constant = |left: Option<&'tcx PatExpr<'tcx>>, right: Option<&'tcx PatExpr<'tcx>>| match (left, right) {
+pub(crate) fn pattern_matches(locals: &mut HirIdMap<HirId>, [left_eval, right_eval]: [&ConstEvalCtxt<'_>; 2], first: &Pat<'_>, second: &Pat<'_>) -> bool {
+    let [left_typeck, right_typeck] = [left_eval, right_eval].map(|eval| eval.typeck);
+    let equal_constant = |left: Option<&PatExpr<'_>>, right: Option<&PatExpr<'_>>| match (left, right) {
         (None, None) => true,
         (Some(left), Some(right)) =>
             pattern_path(left_typeck, left).is_some_and(|path| Some(path) == pattern_path(right_typeck, right))
                 || left_eval.eval_pat_expr(left).zip(right_eval.eval_pat_expr(right)).is_some_and(|(left_value, right_value)| left_value == right_value),
         (Some(_), None) | (None, Some(_)) => false,
     };
-    let variant = |typeck: &TypeckResults<'tcx>, pat: &'tcx Pat<'tcx>| match pat.kind {
-        PatKind::TupleStruct(path, ..) | PatKind::Struct(path, ..) => Some(typeck.qpath_res(&path, pat.hir_id)),
-        _ => None,
-    };
-
-    let mut pending = pairs.into_iter().collect::<SmallVec<[_; 4]>>();
-    iter::from_fn(|| {
-        let (left, right) = pending.pop()?;
-        Some(match (left.kind, right.kind) {
-            (PatKind::Wild, PatKind::Wild) | (PatKind::Never, PatKind::Never) => true,
-            (PatKind::Binding(left_mode, left_binding, _, left_inner), PatKind::Binding(right_mode, right_binding, _, right_inner))
-                if left_mode == right_mode && left_inner.is_some() == right_inner.is_some() && locals.insert(left_binding, right_binding).is_none_or(|mapped| mapped == right_binding) =>
-            {
-                pending.extend(left_inner.zip(right_inner));
-                true
-            }
-            (PatKind::Tuple(left_items, left_rest), PatKind::Tuple(right_items, right_rest)) | (PatKind::TupleStruct(_, left_items, left_rest), PatKind::TupleStruct(_, right_items, right_rest))
-                if left_rest == right_rest && left_items.len() == right_items.len() && variant(left_typeck, left) == variant(right_typeck, right) =>
-            {
-                pending.extend(iter::zip(left_items, right_items));
-                true
-            }
-            (PatKind::Struct(_, left_fields, _), PatKind::Struct(_, right_fields, _))
-                if left_fields.len() == right_fields.len()
-                    && variant(left_typeck, left) == variant(right_typeck, right)
-                    && iter::zip(left_fields, right_fields).all(|(left_field, right_field)| left_typeck.field_index(left_field.hir_id) == right_typeck.field_index(right_field.hir_id)) =>
-            {
-                pending.extend(iter::zip(left_fields, right_fields).map(|(left_field, right_field)| (left_field.pat, right_field.pat)));
-                true
-            }
-            (PatKind::Or(left_items), PatKind::Or(right_items)) if left_items.len() == right_items.len() => {
-                pending.extend(iter::zip(left_items, right_items));
-                true
-            }
-            (PatKind::Deref(left_inner), PatKind::Deref(right_inner)) => {
-                pending.push((left_inner, right_inner));
-                true
-            }
-            (PatKind::Ref(left_inner, left_pinned, left_mutability), PatKind::Ref(right_inner, right_pinned, right_mutability))
-                if left_pinned == right_pinned && left_mutability == right_mutability =>
-            {
-                pending.push((left_inner, right_inner));
-                true
-            }
-            (PatKind::Expr(left_expr), PatKind::Expr(right_expr)) if equal_constant(Some(left_expr), Some(right_expr)) => true,
-            (PatKind::Guard(left_inner, left_guard), PatKind::Guard(right_inner, right_guard))
-                if left_eval.eval(left_guard).zip(right_eval.eval(right_guard)).is_some_and(|(left_value, right_value)| left_value == right_value) =>
-            {
-                pending.push((left_inner, right_inner));
-                true
-            }
-            (PatKind::Range(left_start, left_end, left_inclusive), PatKind::Range(right_start, right_end, right_inclusive))
-                if left_inclusive == right_inclusive && equal_constant(left_start, right_start) && equal_constant(left_end, right_end) =>
-                true,
-            (PatKind::Slice(left_start, left_middle, left_end), PatKind::Slice(right_start, right_middle, right_end))
-                if left_start.len() == right_start.len() && left_end.len() == right_end.len() && left_middle.is_some() == right_middle.is_some() =>
-            {
-                pending.extend(iter::zip(left_start, right_start).chain(left_middle.zip(right_middle)).chain(iter::zip(left_end, right_end)));
-                true
-            }
-            _ => false,
-        })
-    })
-    .all(core::convert::identity)
+    match (first.kind, second.kind) {
+        (PatKind::Wild, PatKind::Wild) | (PatKind::Never, PatKind::Never) | (PatKind::Deref(_), PatKind::Deref(_)) => true,
+        (PatKind::Binding(left_mode, left_binding, _, left_inner), PatKind::Binding(right_mode, right_binding, _, right_inner)) =>
+            left_mode == right_mode && left_inner.is_some() == right_inner.is_some() && locals.insert(left_binding, right_binding).is_none_or(|mapped| mapped == right_binding),
+        (PatKind::Tuple(left_items, left_rest), PatKind::Tuple(right_items, right_rest)) => left_rest == right_rest && left_items.len() == right_items.len(),
+        (PatKind::TupleStruct(left_path, left_items, left_rest), PatKind::TupleStruct(right_path, right_items, right_rest)) =>
+            left_rest == right_rest && left_items.len() == right_items.len() && left_typeck.qpath_res(&left_path, first.hir_id) == right_typeck.qpath_res(&right_path, second.hir_id),
+        (PatKind::Struct(left_path, left_fields, _), PatKind::Struct(right_path, right_fields, _)) =>
+            left_typeck.qpath_res(&left_path, first.hir_id) == right_typeck.qpath_res(&right_path, second.hir_id)
+                && over(left_fields, right_fields, |left, right| left_typeck.field_index(left.hir_id) == right_typeck.field_index(right.hir_id)),
+        (PatKind::Or(left_items), PatKind::Or(right_items)) => left_items.len() == right_items.len(),
+        (PatKind::Ref(_, left_pinned, left_mutability), PatKind::Ref(_, right_pinned, right_mutability)) => left_pinned == right_pinned && left_mutability == right_mutability,
+        (PatKind::Expr(left_expr), PatKind::Expr(right_expr)) => equal_constant(Some(left_expr), Some(right_expr)),
+        (PatKind::Guard(_, left_guard), PatKind::Guard(_, right_guard)) =>
+            left_eval.eval(left_guard).zip(right_eval.eval(right_guard)).is_some_and(|(left_value, right_value)| left_value == right_value),
+        (PatKind::Range(left_start, left_end, left_inclusive), PatKind::Range(right_start, right_end, right_inclusive)) =>
+            left_inclusive == right_inclusive && equal_constant(left_start, right_start) && equal_constant(left_end, right_end),
+        (PatKind::Slice(left_start, left_middle, left_end), PatKind::Slice(right_start, right_middle, right_end)) =>
+            left_start.len() == right_start.len() && left_end.len() == right_end.len() && left_middle.is_some() == right_middle.is_some(),
+        _ => false,
+    }
 }
 
 fn pattern_path<'tcx>(typeck: &TypeckResults<'tcx>, expr: &PatExpr<'_>) -> Option<(Res, ty::GenericArgs<'tcx>)> {

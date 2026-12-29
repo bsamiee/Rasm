@@ -1,4 +1,5 @@
 use core::cell::LazyCell;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -6,7 +7,7 @@ use cargo_metadata::diagnostic::Applicability;
 use rustc_lexer::{FrontmatterAllowed, TokenKind, strip_shebang, tokenize};
 use thiserror::Error;
 
-use super::Failure;
+use super::{Failure, Site};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ pub(super) struct Annotation<'source> {
 }
 
 impl<'source> Annotation<'source> {
-    pub(super) fn read(path: &'source Path, source: &'source str, declared: &'source BTreeSet<&str>) -> impl Iterator<Item = Result<(usize, &'source str, Self), Failure>> {
+    pub(super) fn read(path: &'source Path, source: &'source str, declared: &BTreeSet<&str>) -> impl Iterator<Item = Result<(Site<'source>, Self), Failure>> {
         let input = strip_shebang(source).and_then(|offset| source.get(offset..)).unwrap_or(source);
         let lines = LazyCell::new(|| source.lines().count());
         tokenize(input, FrontmatterAllowed::Yes)
@@ -40,8 +41,8 @@ impl<'source> Annotation<'source> {
                 let annotation: Result<_, Failure> = try {
                     let invalid = |error| Failure::Annotation { path: path.to_path_buf(), line: row, text: written.to_owned(), source: error };
                     let (direction, message) = marked.split_once(char::is_whitespace).ok_or_else(|| invalid(None))?;
-                    let mut fields = message.split_whitespace();
-                    let lint = fields.next().ok_or_else(|| invalid(None))?;
+                    let message = message.trim();
+                    let (lint, wording) = message.split_once(char::is_whitespace).map_or((message, None), |(lint, text)| (lint, Some(text.trim_start())));
                     let aimed = match (direction.as_bytes(), *previous) {
                         ([], _) => Some(row),
                         ([b'|'], Some((prior, aimed))) if prior + 1 == row => Some(aimed),
@@ -51,7 +52,6 @@ impl<'source> Annotation<'source> {
                     };
                     let aimed = aimed.filter(|_| declared.contains(lint) && target != Some("")).ok_or_else(|| invalid(None))?;
 
-                    let wording = message.trim_start().strip_prefix(lint).map(str::trim).filter(|text| !text.is_empty());
                     let edit = match wording.and_then(|text| text.split_once(' ')) {
                         Some(("fix", edit)) if edit.starts_with('[') => Some((Applicability::MachineApplicable, edit)),
                         Some(("suggest", edit)) if edit.starts_with('[') => Some((Applicability::MaybeIncorrect, edit)),
@@ -66,9 +66,9 @@ impl<'source> Annotation<'source> {
                         }
                         None => wording.map(Claim::Wording),
                     };
-                    (aimed, lint, Self { target, claim })
+                    (Site { path: Cow::Borrowed(path), line: aimed, lint }, Self { target, claim })
                 };
-                *previous = annotation.as_ref().ok().map(|&(line, ..)| (row, line));
+                *previous = annotation.as_ref().ok().map(|(site, _)| (row, site.line));
                 Some(annotation)
             })
     }

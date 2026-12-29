@@ -1,12 +1,6 @@
-#![feature(default_field_values, error_reporter, iter_intersperse, nonpoison_mutex, sync_nonpoison)]
-
-// --- [MODULES] -------------------------------------------------------------------------
-
-mod workloads;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rasm_bench::instructions!(workloads::cases());
+rasm_bench::instructions!(rasm_bench_documents::cases());
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -66,7 +66,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             match tested.kind {
                 ExprKind::MethodCall(_, receiver, [], _) => selector(cx, typeck.type_dependent_def_id(tested.hir_id)?).filter(|_| reaches(receiver)),
                 ExprKind::Call(Expr { kind: ExprKind::Path(qpath), hir_id, .. }, [operand]) => selector(cx, typeck.qpath_res(qpath, *hir_id).opt_def_id()?).filter(|_| reaches(operand)),
-                ExprKind::Match(scrutinee, [hit, miss], MatchSource::Normal)
+                ExprKind::Match(scrutinee, [hit, miss], MatchSource::Normal | MatchSource::Postfix)
                     if (matches!(miss.pat.kind, PatKind::Wild) || case(miss.pat).is_some())
                         && let Some((hit_answer, miss_answer)) = answer(hit).zip(answer(miss))
                         && hit_answer != miss_answer

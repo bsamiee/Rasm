@@ -35,7 +35,7 @@ kurbo                      = { workspace = true, public = true }
 linebender_resource_handle = { workspace = true, public = true }
 linesweeper.workspace      = true
 nonempty-collections       = { workspace = true, public = true }
-nutype.workspace           = true
+nutype                     = { workspace = true, features = ["rust_decimal"] }
 parlance                   = { workspace = true, public = true }
 parley.workspace           = true
 rasm-drawing               = { workspace = true, public = true }

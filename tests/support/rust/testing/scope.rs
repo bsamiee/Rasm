@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Termination};
 use std::{io, panic, thread};
 
-use futures::FutureExt as _;
+use futures_util::FutureExt as _;
 use tempfile::TempDir;
 use tokio::runtime::Handle;
 

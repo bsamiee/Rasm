@@ -28,7 +28,7 @@ struct Member {
 #[case::signed_download(None, "signed_url")]
 #[case::refused_download(Some(403), "ssh")]
 fn fetch_preserves_bytes_and_keeps_signed_download_requests_separate_from_api_auth(#[case] refusal: Option<u16>, #[case] route: &str) -> Result<(), Failure> {
-    let setup = Setup::started("")?;
+    let setup = Setup::started()?;
     let signed_download = |request: &Request| request.method.as_str() == "GET" && request.url.path().starts_with("/download/");
     setup.boat.rule(move |request| refusal.filter(|_| signed_download(request)).map(ResponseTemplate::new));
 
@@ -36,7 +36,7 @@ fn fetch_preserves_bytes_and_keeps_signed_download_requests_separate_from_api_au
     let data = b"archive\x00\xff\n";
     let destination = setup.scratch.path("artifact");
     write(&setup.sandbox().join(source), data)?;
-    let ran = setup.run_with(&["--json", "fetch", "--member", ID, source], |call| call.arg(&destination).env("NAVGAN_SIGNED_URL_MIN_BYTES", "1"))?.succeeded();
+    let ran = setup.run_with(|call| call.args(["--json", "fetch", "--member", ID, source]).arg(&destination).env("NAVGAN_SIGNED_URL_MIN_BYTES", "1"))?.exits(0);
     let fetched = ran.decode::<Fetch>()?;
     assert_eq!((fetched.route.as_str(), fetched.files, fetched.bytes, fs_err::read(&destination)?), (route, 1, data.len(), data.to_vec()));
     assert_eq!(fetched.download_fallback.is_some(), refusal.is_some());

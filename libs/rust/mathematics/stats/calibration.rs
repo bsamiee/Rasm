@@ -286,9 +286,7 @@ where K: Ord {
             let neighbors = |lower: u128, upper: u128| Some((sorted[lower.strict_cast::<usize>()].1, sorted[upper.strict_cast::<usize>()].1));
             let [low, median, high] = [0.05, 0.5, 0.95].map(|tail| type8(total.strict_cast::<u128>(), tail, neighbors).unwrap_or(f64::NAN));
             let [below, above] = [low, high].map(|quantile| {
-                let (inside, outside) = sorted.split_at(sorted.partition_point(|&(_, value)| value <= quantile));
-                inside.iter().for_each(|&(index, _)| centered[index] = 1.0);
-                outside.iter().for_each(|&(index, _)| centered[index] = 0.0);
+                sorted.iter().for_each(|&(index, value)| centered[index] = f64::from(value <= quantile));
                 let moments = split(&mut centered);
                 effective(&centered, moments)
             });

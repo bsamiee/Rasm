@@ -15,12 +15,12 @@ use typst::foundations::{Arg, Args, Content, Context, IntoValue as _, NativeElem
 use typst::layout::BoxElem;
 use typst::syntax::{RootedPath, Span, Spanned};
 use typst::text::{RawContent, RawElem};
-use typst::visualize::{ImageElem, ImageFormat, VectorFormat};
+use typst::visualize::ImageElem;
 
 use super::source::Origin;
 use super::{Compiler, Diagram};
 use crate::Project;
-use crate::files::without_bom;
+use crate::files::{slot, without_bom};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,9 +44,7 @@ impl Session {
     fn render(&self, origin: &Origin) -> Result<Diagram, Arc<RenderError>> {
         self.0.requests.lock().insert(origin.clone());
         let source = without_bom(&origin.text);
-        let existing = self.0.outcomes.read().get(source).cloned();
-        let slot = existing.unwrap_or_else(|| self.0.outcomes.write().entry(source.into()).or_default().clone());
-        slot.get_or_init(|| self.0.compiler.render(&origin.text, &self.0.control)).clone()
+        slot(&self.0.outcomes, source, Str::from).get_or_init(|| self.0.compiler.render(&origin.text, &self.0.control)).clone()
     }
 
     pub(super) fn outcome(&self, text: &Str) -> Option<Result<Diagram, Arc<RenderError>>> { self.0.outcomes.read().get(without_bom(text))?.get().cloned() }
@@ -130,22 +128,20 @@ fn paint(engine: &mut Engine<'_>, args: &mut Args, session: &Session, origin: Or
         Ok(diagram) => {
             let mut options = args.take();
             let span = origin.span;
+            let image = match alt {
+                Smart::Auto => diagram.image,
+                Smart::Custom(alt) => diagram.image.with_alt(alt),
+            };
             let image = match options.items.as_slice() {
-                [] => match alt {
-                    Smart::Auto => diagram.image.pack(),
-                    Smart::Custom(alt) => diagram.image.with_alt(alt).pack(),
-                },
+                [] => image.pack(),
                 _ => {
-                    let alt = alt.unwrap_or_else(|| diagram.image.alt.get_cloned(StyleChain::default()));
-                    options.push(span, diagram.image.source.derived.data.into_value());
-                    options.items.extend([Arg { span, name: Some("alt".into()), value: Spanned::new(alt.into_value(), span) }, Arg {
-                        span,
-                        name: Some("format".into()),
-                        value: Spanned::new(ImageFormat::Vector(VectorFormat::Svg).into_value(), span),
-                    }]);
-                    let image = ImageElem::ELEM.construct(engine, &mut options)?;
+                    let styles = StyleChain::default();
+                    let argument = |field, value| Arg { span, name: ImageElem::ELEM.field_name(field).map(Str::from), value: Spanned::new(value, span) };
+                    options.push(span, image.source.derived.data.into_value());
+                    options.items.extend([argument(ImageElem::alt.index(), image.alt.get_cloned(styles).into_value()), argument(ImageElem::format.index(), image.format.get(styles).into_value())]);
+                    let content = ImageElem::ELEM.construct(engine, &mut options)?;
                     options.finish()?;
-                    image
+                    content
                 }
             };
             match (!block).then(BoxElem::new) {

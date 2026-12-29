@@ -41,6 +41,7 @@ ecow                                         = { workspace = true, public = true
 futures-core                                 = { workspace = true, optional = true, public = true }
 futures-util                                 = { workspace = true, optional = true, features = ["alloc"] }
 i_overlay.workspace                          = true
+imbl.workspace                               = true
 indexmap                                     = { workspace = true, features = ["rayon"], public = true }
 itertools.workspace                          = true
 jiff                                         = { workspace = true, public = true }
@@ -84,7 +85,7 @@ typst-syntax                                 = { workspace = true, public = true
 typst-utils                                  = { workspace = true, public = true }
 typstyle-core                                = { workspace = true, optional = true, public = true }
 unicode-bidi                                 = { workspace = true, optional = true }
-validated                                    = { workspace = true, public = true }
+validated                                    = { workspace = true, features = ["rayon"], public = true }
 xxhash-rust                                  = { workspace = true, features = ["std"] }
 zink_d3                                      = { workspace = true, public = true }
 

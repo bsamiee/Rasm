@@ -8,7 +8,7 @@ use jiff::civil::datetime;
 use jiff::tz::TimeZone;
 use rasm_typst::figures::{Axis, Plot, Scale, fit};
 use rasm_typst::layout::{embed, with_context};
-use rayon::iter::{ParallelIterator as _, walk_tree_prefix};
+use rayon::iter::ParallelIterator as _;
 use typst::foundations::{Content, Context, NativeElement as _, Packed, Value};
 use typst::introspection::EmptyIntrospector;
 use typst::layout::{Abs, Axes, FrameItem, Point, Region, Side, Size};
@@ -22,7 +22,7 @@ use typst_pdf::PdfOptions;
 use zink_d3::{scale, shape};
 
 use crate::errors::Failure;
-use crate::fixture::project;
+use crate::fixture::{frames, project};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -89,14 +89,8 @@ fn survey_retains_the_modeled_bed_through_a_sonar_outage_and_picks_the_original_
     assert_eq!((intersection.sources.map(|(row, _)| row.station), zoom.invert(intersection.position)), ([start + 3, start + 7], Some((start + 5, 7))));
     let document = chart.compose::<PagedDocument>(embed(chart_frame, "The sonar missed one station along the modeled bed."))?;
     let page = document.output.pages().first().ok_or(Location::caller())?;
-    let groups = walk_tree_prefix(&page.frame, |frame| {
-        frame.items().filter_map(|(_, item)| match item {
-            FrameItem::Group(group) => Some(&group.frame),
-            _ => None,
-        })
-    });
     let clip = Some(Curve::rect(plot.size));
-    let paths = groups
+    let paths = frames(page)
         .find_map_any(|frame| {
             frame.items().find_map(|(_, item)| match item {
                 FrameItem::Group(group) if group.clip == clip => Some(&group.frame),
@@ -158,7 +152,7 @@ fn survey_publishes_exact_station_numbers_and_the_surviving_bound_of_an_interrup
     let body =
         Content::sequence([embed(frame, "Only the first two stations have a complete interval."), FigureElem::new(table.pack()).with_caption(Some(Packed::new(caption))).with_numbering(None).pack()]);
     let bytes = report.compose::<HtmlDocument>(body.clone())?.html(&HtmlOptions::default())?;
-    let html = String::from_utf8_lossy(&bytes);
+    let html = str::from_utf8(&bytes)?;
     assert!(html.contains("<svg") && html.contains("Only the first two stations have a complete interval."));
     assert!(html.contains("<th>Station</th><th>Shallow (m)</th><th>Deep (m)</th>"));
     assert!(html.contains(&format!("<td>{}</td><td>Unknown</td><td>7</td>", selected.0)));

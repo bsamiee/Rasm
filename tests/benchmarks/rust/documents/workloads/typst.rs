@@ -15,7 +15,7 @@ use image::codecs::png::PngDecoder;
 use itertools::{Either, Itertools as _, iproduct};
 use merman::svg::export::NativeFontLimits;
 use merman::{OperationControl, Renderer, SvgRequest};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, digest, must};
 use rasm_typst::compilation::inputs;
 use rasm_typst::export::publication::Publication;
 use rasm_typst::export::raster::Raster;
@@ -170,7 +170,7 @@ fn inspect_rendition(rendition: &Rendition, files: &[&Bytes]) -> Result<(), Refu
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::per_call(
         iproduct!(Warmth::VARIANTS, PAGES),
-        |(&warmth, count)| Id::new("typst-compile", warmth.into(), Size::new(u64::from(count), "pages")),
+        |(&warmth, count)| Id::count("typst-compile", warmth.into(), count, "pages"),
         |(&warmth, pages)| {
             let revision = match warmth {
                 Warmth::Cold => None,
@@ -198,7 +198,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             };
             (compiled, project)
         },
-        |session, (compiled, _)| {
+        |session, output| {
             fn content(frame: &Frame) -> (usize, usize) {
                 frame
                     .items()
@@ -210,6 +210,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                     })
                     .fold((0, 0), |(text, shapes), (more_text, more_shapes)| (text + more_text, shapes + more_shapes))
             }
+            let (compiled, _) = &output;
             let document = compiled.as_ref().or_refuse("typst compile")?;
             let page_count = session.pages;
             Refused::equal(document.output.pages().len(), usize::try_from(page_count).or_refuse("page count fits")?, "compiled page count")?;
@@ -238,9 +239,9 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .map(Case::pooled)
     .chain(batches())
     .chain(
-        Case::consumed_per_call(
+        Case::per_call(
             iproduct!([(PagedFormat::Pdf, "pdf"), (PagedFormat::Png, "png"), (PagedFormat::Svg, "svg")], PAGES),
-            |((_, format), count)| Id::new("typst-export", format, Size::new(u64::from(count), "pages")),
+            |((_, format), count)| Id::count("typst-export", format, count, "pages"),
             |((format, _), count)| Rendition { document: must(project(report(count)).compile::<PagedDocument>()), format, options: BundleOptions::default(), raster: Raster::default() },
             |_| Publication::new(Mutex::<VirtualFs>::default()),
             |rendition, mut publication| Plan::new([rendition.request()]).map(|plan| (publication.publish(&plan), publication)),
@@ -266,7 +267,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::per_call(
             [2_u32, 200],
-            |count| Id::new("typst-diagrams", "mermaid", Size::new(u64::from(count), "diagrams")),
+            |count| Id::count("typst-diagrams", "mermaid", count, "diagrams"),
             |count| {
                 let blocks = (1..=count)
                     .map(|diagram| {
@@ -369,14 +370,14 @@ fn batches() -> impl Iterator<Item = Case> {
             .process_results(|titles| digest(titles))
     }
 
-    Case::new(COUNTS, |count| Id::new("typst-records", "default", Size::new(u64::from(count), "records")), ledger, render, |ledger, results| inspect(ledger, results))
+    Case::new(COUNTS, |count| Id::count("typst-records", "default", count, "records"), ledger, render, |ledger, results| inspect(ledger, results))
         .chain(Case::per_call(
             COUNTS,
-            |count| Id::new("typst-records", "cold", Size::new(u64::from(count), "records")),
+            |count| Id::count("typst-records", "cold", count, "records"),
             ledger,
             |_| comemo::evict(0),
             |ledger, ()| render(ledger),
-            |ledger, results| inspect(ledger, results),
+            |ledger, results| inspect(ledger, &results),
         ))
         .map(Case::pooled)
 }

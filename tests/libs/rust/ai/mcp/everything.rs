@@ -1,7 +1,5 @@
-use core::cell::Cell;
 use core::future::{pending, ready};
 use core::num::NonZero;
-use core::panic::Location;
 use core::time::Duration;
 use std::sync::Arc;
 
@@ -11,7 +9,7 @@ use rasm_mcp::errors::fail;
 use rasm_mcp::routing::resources::ResourceRouter;
 use rasm_mcp::routing::tools::Elicitation;
 use rasm_mcp::routing::{CompletionRouter, Router, Routers, Server, Settings};
-use rasm_mcp::{Hub, Progress};
+use rasm_mcp::{Hub, McpError, Progress};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 #[expect(deprecated, reason = "Logging under SEP-2577 is deprecated, and revision 2026-07-28 conformance still checks a server logs only at a requested level")]
@@ -30,8 +28,6 @@ use tokio::sync::watch;
 use tokio::time;
 use tokio_stream::wrappers::WatchStream;
 use tokio_util::sync::CancellationToken;
-
-use crate::errors::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -112,7 +108,7 @@ struct Templated {
 
 #[derive(Debug, Clone)]
 pub(super) struct Everything {
-    pub(super) routers: Routers<Self>,
+    routers: Arc<Routers<Self>>,
 
     pub(super) entered: CancellationToken,
     pub(super) cancelled: CancellationToken,
@@ -330,7 +326,7 @@ impl Everything {
     }
 }
 
-pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everything), Failure> {
+pub(super) async fn everything() -> Result<Arc<Hub<Router<Everything>>>, McpError> {
     let settings = Settings {
         instructions: Some("Everything server for the MCP suites".to_owned()),
         page: const { NonZero::new(50).unwrap() },
@@ -361,23 +357,19 @@ pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everyt
     let completions = CompletionRouter::default()
         .prompt("test_prompt_with_arguments".to_owned(), move |_: Everything, argument: ArgumentInfo, _: Option<CompletionContext>| matching(["testing", "tested", "other"], &argument));
 
-    let built = Cell::new(None);
-    let hub = Hub::routed(Implementation::new("everything", "1.0.0"), settings, async |routers: Routers<Everything>| {
+    Hub::routed(Implementation::new("everything", "1.0.0"), settings, async |routers: Arc<Routers<Everything>>| {
         routers.tools(Everything::tool_router())?;
         routers.prompts(Everything::prompt_router());
         routers.resources(resources)?;
         routers.completions(completions)?;
-        let app = Everything {
+        Ok(Everything {
             routers,
             entered: CancellationToken::new(),
             cancelled: CancellationToken::new(),
             left: CancellationToken::new(),
             release: CancellationToken::new(),
             watched: watch::Sender::new(()),
-        };
-        built.set(Some(app.clone()));
-        Ok(app)
+        })
     })
-    .await?;
-    Ok((hub, built.into_inner().ok_or(Location::caller())?))
+    .await
 }

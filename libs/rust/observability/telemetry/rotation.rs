@@ -11,7 +11,7 @@ use std::io::{self, Read as _, Take, Write};
 use std::os::unix::fs::MetadataExt as _;
 #[cfg(windows)]
 use std::os::windows::fs::FileTimesExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::SystemTime;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -21,6 +21,7 @@ use fs_err::{DirEntry, File, OpenOptions};
 use jiff::{SignedDuration, Timestamp};
 use memchr::memmem::FinderRev;
 use memchr::{memchr, memrchr};
+use rasm_files::{create_parent, optional};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,18 +38,22 @@ pub struct Rotation {
 impl Rotation {
     pub fn try_fold_matching_lines<T, E>(&self, path: &Path, needle: &[u8], initial: T, mut reduce: impl FnMut(T, &[u8]) -> Result<T, E>) -> Result<T, E>
     where E: From<io::Error> {
-        let finder = FinderRev::new(needle);
+        let finder = (!needle.contains(&b'\n')).then(|| FinderRev::new(needle));
         let mut buffer = Vec::new();
         snapshot(path, self.files)?.into_iter().try_fold(initial, |state, mut file| {
             buffer.clear();
             buffer.try_reserve_exact(usize::try_from(file.limit()).map_err(io::Error::other)?).map_err(io::Error::other)?;
             file.read_to_end(&mut buffer)?;
-            match (needle, buffer.as_slice()) {
-                ([], []) => Ok(state),
-                ([], bytes) => bytes.strip_suffix(b"\n").unwrap_or(bytes).rsplit(|&byte| byte == b'\n').try_fold(state, &mut reduce),
-                (line, bytes) if !line.contains(&b'\n') => matching_lines(&finder, bytes).try_fold(state, &mut reduce),
-                _ => Ok(state),
-            }
+            let mut remaining = buffer.as_slice();
+            iter::from_fn(|| {
+                remaining.last()?;
+                let bytes = remaining.strip_suffix(b"\n").unwrap_or(remaining);
+                let at = finder.as_ref()?.rfind(bytes)?;
+                let start = memrchr(b'\n', &bytes[..at]).map_or(0, |end| end + 1);
+                let line = remaining.split_off(start..)?;
+                Some(&line[..memchr(b'\n', line).unwrap_or(line.len())])
+            })
+            .try_fold(state, &mut reduce)
         })
     }
 
@@ -70,7 +75,7 @@ pub struct RotatingFile {
 
 impl RotatingFile {
     pub fn open(path: Utf8PathBuf, rotation: Rotation) -> io::Result<Self> {
-        path.parent().map(fs_err::create_dir_all).transpose()?;
+        create_parent(path.as_std_path())?;
         let mut lock = None;
         let active = locked(&path, &mut lock, || {
             let active = opened(&path, None)?;
@@ -108,7 +113,7 @@ impl Write for RotatingFile {
             };
             (len > 0 && (exceeded || rotation.expired(now, created)?))
                 .then(|| {
-                    retained(path, *rotation, 1, now)?.into_iter().rev().try_for_each(|(index, archive)| fs_err::rename(archive, path.with_added_extension((index + 1).to_string())))?;
+                    retained(path, *rotation, 1, now)?.into_iter().rev().try_for_each(|(index, archive)| fs_err::rename(archive.path(), path.with_added_extension((index + 1).to_string())))?;
                     fs_err::rename(&*path, path.with_added_extension("1"))?;
                     *active = opened(path, Some(now))?;
                     Ok::<_, io::Error>(())
@@ -124,22 +129,6 @@ impl Write for RotatingFile {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn matching_lines<'text>(finder: &FinderRev<'_>, bytes: &'text [u8]) -> impl Iterator<Item = &'text [u8]> {
-    finder
-        .rfind_iter(bytes)
-        .scan(bytes.len(), move |before, at| {
-            Some((at < *before).then(|| {
-                let start = memrchr(b'\n', &bytes[..at]).map_or(0, |end| end + 1);
-                let end = memchr(b'\n', &bytes[at..]).map_or(bytes.len(), |length| at + length);
-                *before = start;
-                &bytes[start..end]
-            }))
-        })
-        .flatten()
-}
-
-// --- [ACCESS]
-
 fn snapshot(path: &Path, count: Option<NonZero<usize>>) -> io::Result<Vec<Take<File>>> {
     let _lock = optional(File::open(path.with_added_extension("lock")))?.map(|file| file.lock_shared().map(|()| file)).transpose()?;
     let retained = match count {
@@ -150,13 +139,6 @@ fn snapshot(path: &Path, count: Option<NonZero<usize>>) -> io::Result<Vec<Take<F
         .map(|file| optional(File::open(file))?.map(|file| file.metadata().map(|metadata| file.take(metadata.len()))).transpose())
         .filter_map(Result::transpose)
         .collect()
-}
-
-fn optional<T>(read: io::Result<T>) -> io::Result<Option<T>> {
-    match read {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        read => read.map(Some),
-    }
 }
 
 fn locked<T>(path: &Utf8Path, lock: &mut Option<File>, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
@@ -197,12 +179,12 @@ fn inode(metadata: &Metadata) -> FileId { FileId::new_inode(metadata.dev(), meta
 
 // --- [RETENTION]
 
-fn retained(path: &Utf8Path, rotation: Rotation, shift: usize, now: Timestamp) -> io::Result<Vec<(usize, PathBuf)>> {
+fn retained(path: &Utf8Path, rotation: Rotation, shift: usize, now: Timestamp) -> io::Result<Vec<(usize, DirEntry)>> {
     let last = rotation.files.map_or(usize::MAX, NonZero::get).saturating_sub(shift);
     archives(path.as_std_path())?
         .into_iter()
         .map(|(index, entry)| match index {
-            index if index <= last && !rotation.expired(now, || entry.metadata()?.modified())? => Ok(Some((index, entry.path()))),
+            index if index <= last && !rotation.expired(now, || entry.metadata()?.modified())? => Ok(Some((index, entry))),
             _ => fs_err::remove_file(entry.path()).map(|()| None),
         })
         .filter_map(Result::transpose)

@@ -47,8 +47,7 @@ where D: Dimension {
     let axes = checked(input.ndim(), Some(half), axes)?;
     let len = NonZero::new(len).ok_or(SpectraError::Empty)?.get();
     let plan = RealFftPlanner::new().plan_fft_forward(len);
-    let mut output = Array::zeros(shape);
-    real_lanes(input, &mut output, half, || (plan.make_input_vec(), plan.make_scratch_vec()), |buffer, bins, scratch| plan.process_with_scratch(buffer, bins, scratch))?;
+    let mut output = real_lanes(input, shape, half, plan.get_scratch_len(), |buffer, bins, scratch| plan.process_with_scratch(buffer, bins, scratch))?;
     complex(&mut output, axes, FftDirection::Forward);
     Ok(output)
 }
@@ -61,7 +60,6 @@ where D: Dimension {
     (found == expected).ok_or(SpectraError::Bins { axis: half.index(), expected, found })?;
     let len = NonZero::new(len).ok_or(SpectraError::Empty)?.get();
     let plan = RealFftPlanner::new().plan_fft_inverse(len);
-    let mut output = Array::zeros(shape);
     let transformed = match &axes {
         deref!([]) => CowArray::from(input.view()),
         deref!([_, ..]) => {
@@ -71,17 +69,10 @@ where D: Dimension {
         }
     };
     let scale = (len as f64).recip();
-    real_lanes(
-        &transformed,
-        &mut output,
-        half,
-        || (plan.make_input_vec(), plan.make_scratch_vec()),
-        |buffer, samples, scratch| {
-            normalize_half(buffer, len, scale);
-            plan.process_with_scratch(buffer, samples, scratch)
-        },
-    )?;
-    Ok(output)
+    real_lanes(&transformed, shape, half, plan.get_scratch_len(), |buffer, samples, scratch| {
+        normalize_half(buffer, len, scale);
+        plan.process_with_scratch(buffer, samples, scratch)
+    })
 }
 
 pub fn analytic<D>(input: &ArrayRef<f64, D>, axis: Axis) -> Result<Array<Complex<f64>, D>, SpectraError>
@@ -92,23 +83,15 @@ where D: Dimension {
     let inverse = FftPlanner::new().plan_fft_inverse(len);
     let scratch_len = forward.get_scratch_len().max(inverse.get_inplace_scratch_len());
     let scale = (len as f64).recip();
-    let mut output = Array::zeros(shape);
-    real_lanes(
-        input,
-        &mut output,
-        axis,
-        || (forward.make_input_vec(), vec![Complex::ZERO; scratch_len]),
-        |buffer, values, scratch| {
-            let (bins, negative) = values.split_at_mut(forward.complex_len());
-            forward.process_with_scratch(buffer, bins, scratch)?;
-            bins.iter_mut().for_each(|bin| *bin *= scale);
-            bins[positive_bins(len)].iter_mut().for_each(|bin| *bin *= 2.0);
-            negative.fill(Complex::ZERO);
-            inverse.process_with_scratch(values, scratch);
-            Ok(())
-        },
-    )?;
-    Ok(output)
+    real_lanes(input, shape, axis, scratch_len, |buffer, values, scratch| {
+        let (bins, negative) = values.split_at_mut(forward.complex_len());
+        forward.process_with_scratch(buffer, bins, scratch)?;
+        bins.iter_mut().for_each(|bin| *bin *= scale);
+        bins[positive_bins(len)].iter_mut().for_each(|bin| *bin *= 2.0);
+        negative.fill(Complex::ZERO);
+        inverse.process_with_scratch(values, scratch);
+        Ok(())
+    })
 }
 
 pub fn zoom<T, D>(input: &ArrayRef<T, D>, axis: Axis, rate: Rate, band: Band, bins: NonZero<usize>) -> Result<Array<Complex<f64>, D>, SpectraError>
@@ -353,21 +336,23 @@ where
 
 fn real_lanes<A, B, D>(
     input: &ArrayRef<A, D>,
-    output: &mut ArrayRef<B, D>,
+    shape: D,
     axis: Axis,
-    workspace: impl Fn() -> (Vec<A>, Vec<Complex<f64>>) + Sync + Send,
+    scratch_len: usize,
     process: impl Fn(&mut [A], &mut [B], &mut [Complex<f64>]) -> Result<(), FftError> + Sync + Send,
-) -> Result<(), FftError>
+) -> Result<Array<B, D>, SpectraError>
 where
     A: Copy + Sync,
     B: Copy + Default + Send,
     D: Dimension,
 {
+    let mut output = Array::default(shape);
     let size = output.len_of(axis);
     Zip::from(input.lanes(axis)).and(output.lanes_mut(axis)).into_par_iter().try_for_each_init(
-        || (workspace(), Vec::new()),
-        |((buffer, scratch), staged), (lane, mut out)| {
-            buffer.iter_mut().set_from(lane.iter().copied());
+        || (Vec::new(), vec![Complex::ZERO; scratch_len], Vec::new()),
+        |(buffer, scratch, staged), (lane, mut out)| {
+            buffer.clear();
+            buffer.extend(lane.iter().copied());
             match out.as_slice_mut() {
                 Some(values) => process(buffer, values, scratch),
                 None => {
@@ -378,5 +363,6 @@ where
                 }
             }
         },
-    )
+    )?;
+    Ok(output)
 }

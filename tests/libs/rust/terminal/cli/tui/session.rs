@@ -15,6 +15,7 @@ use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::pty::{Winsize, openpty};
 use nix::sys::termios::{LocalFlags, SetArg, Termios, tcgetattr, tcsetattr};
 use nix::unistd::{read, write};
+use rasm_testing::fixtures::decoded;
 use rasm_testing::process::isolated;
 use rstest::rstest;
 use serde::Deserialize;
@@ -24,8 +25,6 @@ use tokio::io::{AsyncReadExt as _, Interest};
 use tokio::process::{Child, Command};
 use tokio::time::timeout;
 use vt100::{Parser, Screen};
-
-use crate::json;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +45,7 @@ fn records(stderr: &[u8]) -> io::Result<Vec<(Cow<'_, str>, Option<u64>)>> {
         .split(|&byte| byte == b'\n')
         .filter(|line| line.starts_with(b"{"))
         .map(|line| {
-            let Log { body, attributes } = json::read(line).map_err(io::Error::other)?;
+            let Log { body, attributes } = decoded(line).map_err(io::Error::other)?;
             Ok((body, attributes.and_then(|attributes| attributes.history)))
         })
         .collect()
@@ -206,14 +205,15 @@ async fn update_panic_restores_terminal_and_flushes_held_telemetry_once() -> io:
 // --- [BINDINGS]
 
 #[rstest]
-#[case::wide(100, 47, vec!["m mark  p fail  q stop  Control+c quit  Control+z suspend  F1 keys  F2 logs"])]
-#[case::narrow(45, 46, vec!["m mark  p fail  q stop  Control+c quit", "Control+z suspend  F1 keys  F2 logs"])]
+#[case::wide(100, &["m mark  p fail  q stop  Control+c quit  Control+z suspend  F1 keys  F2 logs"])]
+#[case::narrow(45, &["m mark  p fail  q stop  Control+c quit", "Control+z suspend  F1 keys  F2 logs"])]
 #[tokio::test]
-async fn footer_coalesces_hints_without_losing_actions(#[case] columns: u16, #[case] body: u16, #[case] footer: Vec<&str>) -> io::Result<()> {
+async fn footer_coalesces_hints_without_losing_actions(#[case] columns: u16, #[case] footer: &[&str]) -> io::Result<()> {
     let pty = Pty::started(columns, &[]).await?;
     let rows = pty.parser.screen().rows(0, columns).collect::<Vec<_>>();
+    let body = usize::from(ROWS.get()) - footer.len();
     assert_eq!(rows.first().map(String::as_str), Some(format!("fixture:ready | level:info | body:{body}").as_str()));
-    assert_eq!(rows[usize::from(body)..], footer);
+    assert_eq!(&rows[body..], footer);
     let output = pty.finished(b"\x03", 0).await?;
     assert_eq!(records(&output)?, [(Cow::Borrowed("held-session-record"), None)]);
     Ok(())
@@ -263,8 +263,10 @@ async fn program_overrides_shadow_default_quit_and_keys_actions() -> io::Result<
 
 #[tokio::test]
 async fn history_retains_the_most_recent_records_in_order() -> io::Result<()> {
-    let output = Pty::started(100, &["--history-count", "300"]).await?.finished(b"q", 0).await?;
-    let expected = (45..300).map(|index| (Cow::Borrowed("history"), Some(index))).chain(iter::once((Cow::Borrowed("held-session-record"), None))).collect::<Vec<_>>();
+    let count = 300;
+    let capacity = 256;
+    let output = Pty::started(100, &["--history-count", &count.to_string()]).await?.finished(b"q", 0).await?;
+    let expected = (count + 1 - capacity..count).map(|index| (Cow::Borrowed("history"), Some(index))).chain(iter::once((Cow::Borrowed("held-session-record"), None))).collect::<Vec<_>>();
     assert_eq!(records(&output)?, expected);
     Ok(())
 }

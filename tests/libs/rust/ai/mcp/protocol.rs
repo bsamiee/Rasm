@@ -18,7 +18,7 @@ use rmcp::model::{
 };
 use rmcp::service::QuitReason;
 use rmcp::transport::async_rw::JsonRpcMessageCodec;
-use rmcp::{ErrorData, ServerHandler, ServiceExt as _, tool, tool_router};
+use rmcp::{ErrorData, ServiceExt as _, tool, tool_router};
 use rstest::rstest;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -31,6 +31,8 @@ use crate::errors::Failure;
 use crate::everything::{Everything, WATCHED, everything};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn call(tool: Tool) -> CallToolRequest { CallToolRequest::new(CallToolRequestParams::new(tool.name).with_arguments(JsonObject::new())) }
 
 #[track_caller]
 pub(super) fn completed_text(response: impl IntoCallToolResult) -> Result<(Option<bool>, String), Failure> {
@@ -55,13 +57,9 @@ pub(super) struct Client {
 }
 
 impl Client {
-    pub(super) async fn opened<S>(hub: &Arc<Hub<S>>) -> Result<Self, Failure>
-    where S: ServerHandler + Publisher {
-        Self::opened_with(hub, ClientCapabilities::default()).await
-    }
+    pub(super) async fn opened(hub: &Arc<Hub<impl Publisher>>) -> Result<Self, Failure> { Self::opened_with(hub, ClientCapabilities::default()).await }
 
-    pub(super) async fn opened_with<S>(hub: &Arc<Hub<S>>, capabilities: ClientCapabilities) -> Result<Self, Failure>
-    where S: ServerHandler + Publisher {
+    pub(super) async fn opened_with(hub: &Arc<Hub<impl Publisher>>, capabilities: ClientCapabilities) -> Result<Self, Failure> {
         let (near, far) = tokio::io::duplex(64 << 10);
         let connection = hub.connection();
         let serving = AbortOnDropHandle::new(tokio::spawn(async move {
@@ -121,11 +119,11 @@ impl Client {
         assert_matches!(time::timeout(PATIENCE, self.reader.next()).await, Err(_), "nothing is written once every task is idle");
     }
 
-    async fn progress(&mut self, id: i64, tool: &'static str, expected: &[f64]) -> Result<(), Failure> {
-        let token = ProgressToken(RequestId::String(tool.into()));
-        let mut params = CallToolRequestParams::new(tool).with_arguments(JsonObject::new());
-        params.meta = Some(RequestMetaObject::with_progress_token(token.clone()));
-        self.send(id, CallToolRequest::new(params)).await?;
+    async fn progress(&mut self, id: i64, tool: Tool, expected: &[f64]) -> Result<(), Failure> {
+        let token = ProgressToken(RequestId::String(tool.name.as_ref().into()));
+        let mut request = call(tool);
+        request.params.meta = Some(RequestMetaObject::with_progress_token(token.clone()));
+        self.send(id, request).await?;
 
         self.messages()
             .zip(stream::iter(expected.iter().copied()))
@@ -154,12 +152,6 @@ impl Client {
             reason => Err(reason.into()),
         }
     }
-}
-
-#[derive(Debug)]
-enum CallCancellation {
-    Stops,
-    RunsUntilReleased,
 }
 
 #[derive(Debug, Clone)]
@@ -199,28 +191,26 @@ async fn progress_hub(settings: Settings) -> Result<Arc<Hub<Router<ProgressApp>>
 // --- [TOOL_CALLS]
 
 #[rstest]
-#[case::stops_unanswered("test_held", CallCancellation::Stops)]
-#[case::destructive_runs_until_released("test_kept", CallCancellation::RunsUntilReleased)]
+#[case::stops_unanswered(Everything::test_held_tool_attr(), async |_: &Everything, _: &mut Client| Ok(()))]
+#[case::destructive_runs_until_released(Everything::test_kept_tool_attr(), async |app: &Everything, client: &mut Client| {
+    time::timeout(PATIENCE, app.cancelled.cancelled()).await?;
+    client.silent().await;
+    assert!(!app.left.is_cancelled(), "the destructive call remains in flight while its gate is closed");
+    app.release.cancel();
+    Ok(())
+})]
 #[tokio::test(start_paused = true)]
-async fn cancelled_call(#[case] tool: &'static str, #[case] cancellation: CallCancellation) -> Result<(), Failure> {
-    let (hub, app) = everything().await?;
+async fn cancelled_call(#[case] tool: Tool, #[case] after_cancel: impl AsyncFnOnce(&Everything, &mut Client) -> Result<(), Failure>) -> Result<(), Failure> {
+    let hub = everything().await?;
+    let app = &hub.service.app;
     let mut client = Client::opened(&hub).await?;
     let id = 7;
-    client.send(id, CallToolRequest::new(CallToolRequestParams::new(tool).with_arguments(JsonObject::new()))).await?;
+    client.send(id, call(tool)).await?;
     time::timeout(PATIENCE, app.entered.cancelled()).await?;
     let cancelled = CancelledNotification::new(CancelledNotificationParam::new(Some(RequestId::Number(id)), None));
     client.writer.send(ClientJsonRpcMessage::notification(cancelled.into())).await?;
-    let completed = match cancellation {
-        CallCancellation::Stops => app.left.cancelled(),
-        CallCancellation::RunsUntilReleased => {
-            time::timeout(PATIENCE, app.cancelled.cancelled()).await?;
-            client.silent().await;
-            assert!(!app.left.is_cancelled(), "the destructive call remains in flight while its gate is closed");
-            app.release.cancel();
-            app.left.cancelled()
-        }
-    };
-    time::timeout(PATIENCE, completed).await?;
+    after_cancel(app, &mut client).await?;
+    time::timeout(PATIENCE, app.left.cancelled()).await?;
     client.asked::<EmptyResult>(id + 1, PingRequest::default()).await?;
     client.silent().await;
     client.close().await
@@ -228,9 +218,9 @@ async fn cancelled_call(#[case] tool: &'static str, #[case] cancellation: CallCa
 
 #[tokio::test(start_paused = true)]
 async fn progress_reported_as_a_tool_returns_is_written_before_its_result() -> Result<(), Failure> {
-    let (hub, _app) = everything().await?;
+    let hub = everything().await?;
     let mut client = Client::opened(&hub).await?;
-    client.progress(7, "test_tool_with_progress", &[0.0, 50.0, 100.0]).await?;
+    client.progress(7, Everything::test_tool_with_progress_tool_attr(), &[0.0, 50.0, 100.0]).await?;
     client.close().await
 }
 
@@ -238,8 +228,8 @@ async fn progress_reported_as_a_tool_returns_is_written_before_its_result() -> R
 async fn progress_drops_equal_regressive_and_non_finite_updates_and_skips_when_token_absent() -> Result<(), Failure> {
     let hub = progress_hub(Settings { .. }).await?;
     let mut client = Client::opened(&hub).await?;
-    client.progress(1, "noisy_progress", &[10.0, 25.0]).await?;
-    let no_token: CallToolResult = client.asked(2, CallToolRequest::new(CallToolRequestParams::new("noisy_progress").with_arguments(JsonObject::new()))).await?;
+    client.progress(1, ProgressApp::noisy_progress_tool_attr(), &[10.0, 25.0]).await?;
+    let no_token: CallToolResult = client.asked(2, call(ProgressApp::noisy_progress_tool_attr())).await?;
     assert_matches!(no_token.content.first().and_then(ContentBlock::as_text), Some(content) if content.text == "done", "without progressToken the tool returns its result");
     client.silent().await;
     client.close().await
@@ -249,11 +239,12 @@ async fn progress_drops_equal_regressive_and_non_finite_updates_and_skips_when_t
 
 #[tokio::test(start_paused = true)]
 async fn resource_updates_reach_subscribers_of_that_uri_alone() -> Result<(), Failure> {
-    let (hub, app) = everything().await?;
+    let hub = everything().await?;
+    let watched = &hub.service.app.watched;
     let (mut watching, mut elsewhere) = (Client::opened(&hub).await?, Client::opened(&hub).await?);
     watching.asked::<EmptyResult>(1, ClientRequest::SubscribeRequest(Request::new(SubscribeRequestParams::new(WATCHED)))).await?;
     elsewhere.asked::<EmptyResult>(1, ClientRequest::SubscribeRequest(Request::new(SubscribeRequestParams::new("test://static-text")))).await?;
-    app.watched.send_replace(());
+    watched.send_replace(());
     assert_matches!(
         watching.next().await?.into_notification(),
         Some(ServerNotification::ResourceUpdatedNotification(changed)) if changed.params.uri == WATCHED,
@@ -261,7 +252,7 @@ async fn resource_updates_reach_subscribers_of_that_uri_alone() -> Result<(), Fa
     );
     elsewhere.silent().await;
     watching.asked::<EmptyResult>(2, ClientRequest::UnsubscribeRequest(Request::new(UnsubscribeRequestParams::new(WATCHED)))).await?;
-    app.watched.send_replace(());
+    watched.send_replace(());
     watching.silent().await;
     assert_matches!(tokio::join!(watching.close(), elsewhere.close()), (Ok(()), Ok(())), "both peers close cleanly");
     Ok(())
@@ -285,12 +276,13 @@ async fn pagination_cursors_walk_every_tool_in_sorted_order_without_duplicates_o
 
 #[tokio::test(start_paused = true)]
 async fn tool_list_changes_are_told_once_and_identical_lists_never() -> Result<(), Failure> {
-    let (hub, app) = everything().await?;
+    let hub = everything().await?;
+    let routers = &hub.service.routers;
     let mut client = Client::opened(&hub).await?;
     let before = client.tools(1, None).await?;
-    app.routers.tools(Everything::tool_router())?;
+    routers.tools(Everything::tool_router())?;
     assert_eq!(client.tools(2, None).await?, before, "an identical router lists the same tools");
-    app.routers.disable("greet");
+    routers.disable("greet");
     assert_matches!(client.next().await?.into_notification(), Some(ServerNotification::ToolListChangedNotification(_)), "a disabled tool changes the list");
     client.silent().await;
     let (disabled, remaining): (Vec<_>, Vec<_>) = before.tools.into_iter().partition(|tool| tool.name == "greet");

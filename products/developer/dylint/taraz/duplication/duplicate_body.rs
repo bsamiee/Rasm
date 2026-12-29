@@ -12,7 +12,7 @@ use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexSet};
 use rustc_errors::listify;
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::LocalDefId;
-use rustc_hir::{Block, Closure, ClosureKind, CoroutineKind, CoroutineSource, Expr, ExprKind, Node};
+use rustc_hir::{Block, Closure, ClosureKind, Expr, ExprKind, Node};
 use rustc_lint::{LateContext, LateLintPass, Lint};
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind, PointerCoercion};
 use rustc_middle::ty::print::{PrintTraitRefExt as _, with_forced_trimmed_paths};
@@ -44,8 +44,9 @@ fn substantive(tcx: TyCtxt<'_>, function: LocalDefId) -> bool {
 fn value(tcx: TyCtxt<'_>, function: LocalDefId) -> &Expr<'_> {
     let value = peel_blocks(tcx.hir_body_owned_by(function).value);
     match value.kind {
-        ExprKind::Closure(&Closure { kind: ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Fn)), body, .. })
-            if let ExprKind::Block(Block { expr: Some(tail), .. }, _) = tcx.hir_body(body).value.kind =>
+        ExprKind::Closure(&Closure { kind: ClosureKind::Coroutine(kind), body, .. })
+            if kind.is_fn_like()
+                && let ExprKind::Block(Block { expr: Some(tail), .. }, _) = tcx.hir_body(body).value.kind =>
             peel_blocks(tail.peel_drop_temps()),
         _ => value,
     }
@@ -135,24 +136,23 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         fn clustered<T>(
             tcx: TyCtxt<'_>,
-            mut buckets: impl Iterator<Item = Vec<LocalDefId>>,
+            buckets: impl Iterator<Item = Vec<LocalDefId>>,
             mut varied: impl FnMut(LocalDefId, LocalDefId) -> Option<T>,
         ) -> impl Iterator<Item = (Vec<LocalDefId>, Option<T>)>
         where
             T: Clone + PartialEq,
         {
             let expansion = move |function: LocalDefId| tcx.def_span(function).macro_backtrace().last().and_then(|expansion| expansion.macro_def_id);
-            let mut pending = Vec::new();
+            let mut buckets = buckets.filter(|bucket| !bucket.is_empty()).peekable();
             iter::from_fn(move || {
-                let root = pending.first().copied().or_else(|| {
-                    pending.extend(buckets.find(|functions| !functions.is_empty())?);
-                    pending.first().copied()
-                })?;
+                let pending = buckets.peek_mut()?;
+                let root = *pending.first()?;
                 let written = expansion(root);
                 let mut shared = None;
                 let mut joins = |found: T| *shared.get_or_insert_with(|| found.clone()) == found;
                 let functions =
                     pending.extract_if(.., |&mut function| function == root || (written.is_none() || expansion(function) != written) && varied(root, function).is_some_and(&mut joins)).collect();
+                drop(buckets.next_if(Vec::is_empty));
                 Some((functions, shared))
             })
         }
@@ -212,7 +212,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
 
         fn duplicated(cx: &LateContext<'_>, group: &[LocalDefId]) -> Option<()> {
             let tcx = cx.tcx;
-            let (&first, rest) = group.split_first()?;
+            let (&first, rest) = group.split_first().filter(|(_, rest)| !rest.is_empty())?;
+            (!is_const_evaluatable(tcx, tcx.typeck(first), value(tcx, first))).then_some(())?;
             let deletable = |function: LocalDefId| !matches!(tcx.assoc_parent(function.to_def_id()), Some((_, DefKind::Trait | DefKind::Impl { of_trait: true })));
             let pairs = group.iter().enumerate().filter(|&(_, &function)| deletable(function)).filter_map(|(index, &duplicate)| {
                 let (_, &kept) = group.iter().enumerate().find(|&(at, &kept)| (at < index || !deletable(kept)) && owner(tcx, kept) == owner(tcx, duplicate))?;
@@ -274,7 +275,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
         };
 
         let mut compared = FxHashMap::default();
-        let groups = clustered(tcx, ordered_groups(functions.iter().map(|(function, contract)| (contract, *function))).map(|(_, bucket)| bucket), |kept, function| {
+        let distinct = clustered(tcx, ordered_groups(functions.iter().map(|(function, contract)| (contract, *function))).map(|(_, bucket)| bucket), |kept, function| {
             let differences = bodies.equal(cx, kept, function, literal_difference, |first, second| first == second)?;
             match &differences {
                 [] => Some(()),
@@ -284,16 +285,16 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 }
             }
         })
-        .collect::<Vec<_>>();
-        groups.iter().filter(|(group, _)| matches!(group, [first, _, ..] if !is_const_evaluatable(tcx, tcx.typeck(*first), value(tcx, *first)))).for_each(|(group, _)| _ = duplicated(cx, group));
-        let distinct = groups.iter().filter_map(|(group, _)| group.first()).collect::<FxHashSet<_>>();
-        let shaped = functions.iter().filter(|(function, _)| distinct.contains(function)).map(|&(function, contract)| {
+        .inspect(|(group, _)| _ = duplicated(cx, group))
+        .filter_map(|(group, _)| group.first().copied())
+        .collect::<FxHashSet<_>>();
+        let representatives = functions.iter().filter(|(function, _)| distinct.contains(function)).map(|(function, contract)| (contract, *function));
+        let shaped = representatives.clone().map(|(contract, function)| {
             let mut hasher = SpanlessHash::new(cx);
             hasher.hash_body(tcx.hir_body_owned_by(function).id());
             ((hasher.finish(), contract.attributes), function)
         });
         let names = |listed: &[LocalDefId]| listify(listed, |&function| format!("`{}`", item_path(cx, function.to_def_id())));
-        let representatives = groups.iter().filter_map(|(group, _)| group.first()).filter_map(|&root| Some((bodies.callable(tcx, root)?, root)));
 
         let valued = clustered(tcx, ordered_groups(representatives).map(|(_, bucket)| bucket), |earlier, later| {
             let differences = compared.get(&(earlier, later))?;

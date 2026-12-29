@@ -4,10 +4,10 @@ use std::collections::{HashMap, HashSet};
 use calamine::{CellErrorType, CellLimitExceeded, CellType, Data, DataType, Dimensions, MAX_CELLS, Range};
 use chrono::{Datelike as _, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike as _};
 use formualizer_common::{ExcelError, ExcelErrorKind, LiteralValue};
-use itertools::{Either, Itertools as _};
+use itertools::Itertools as _;
 use jiff::civil;
 
-use crate::cells::{Value, excel_error};
+use crate::cells::{Value, excel_error, naive_date, naive_datetime, naive_time};
 use crate::{Content, Field, FieldId, ModelError, RecordId, SheetId, WorkbooksError, Workspace};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -223,9 +223,9 @@ impl Import {
         D: CellType + DataType,
     {
         let extent = coverage.extent();
-        let (mut padding, columns) = match coverage {
-            Coverage::Replace(area) => (Some(area.start.0..=area.end.0), self.in_extent(extent).collect::<Vec<_>>()),
-            Coverage::Overlay(_) => (None, Vec::new()),
+        let mut padding = match coverage {
+            Coverage::Replace(area) => Some((area.start.0..=area.end.0, self.in_extent(extent).collect::<Vec<_>>())),
+            Coverage::Overlay(_) => None,
         };
         let mut cells = cells
             .into_iter()
@@ -236,23 +236,25 @@ impl Import {
             .fuse()
             .peekable();
         let mut previous = None;
-        let mut buffers = (Vec::new(), Vec::new());
+        let mut selected = HashMap::new();
+        let mut positions = Vec::new();
         let in_bounds = move |&next: &u32| extent.is_none_or(|area| next <= area.end.0);
         iter::from_fn(move || {
-            let declared = match &mut padding {
-                Some(rows) => Some(rows.next()?),
-                None => None,
+            let (declared, columns) = match &mut padding {
+                Some((rows, columns)) => (Some(rows.next()?), Some(columns.as_slice())),
+                None => (None, None),
             };
-            match cells.next_if(Result::is_err).and_then(Result::err) {
-                Some(error) => Some(Err(WorkbooksError::from(error).into())),
-                None => {
-                    let found = match cells.peek() {
-                        Some(Ok(cell)) => Some(cell.get_position().0).filter(in_bounds),
-                        None | Some(Err(_)) => None,
-                    };
+            let found = match cells.peek() {
+                Some(Ok(cell)) => Some(cell.get_position().0).filter(in_bounds),
+                None | Some(Err(_)) => None,
+            };
+            match (cells.next_if(Result::is_err).and_then(Result::err), found.zip(previous)) {
+                (Some(error), _) => Some(Err(WorkbooksError::from(error).into())),
+                (None, Some((next, last))) if next <= last => Some(Err(ConversionError::RowOrder { previous: last, row: next })),
+                (None, _) => {
                     let row = declared.or(found)?;
-                    let prior = previous.replace(row);
-                    Some(self.read_row(row, coverage, &columns, &mut cells, &mut buffers, found.zip(prior)))
+                    previous.replace(row);
+                    Some(self.read_row(row, coverage, columns, &mut cells, &mut selected, &mut positions))
                 }
             }
         })
@@ -261,49 +263,43 @@ impl Import {
         .fuse()
     }
 
-    fn read_row<D, I>(
+    fn read_row<D>(
         &self,
         row: u32,
         coverage: Coverage,
-        columns: &[usize],
-        input: &mut iter::Peekable<I>,
-        (selected, projected): &mut (Vec<calamine::Cell<D>>, Vec<(usize, usize)>),
-        order: Option<(u32, u32)>,
+        columns: Option<&[usize]>,
+        cells: &mut iter::Peekable<impl Iterator<Item = Result<calamine::Cell<D>, calamine::Error>>>,
+        selected: &mut HashMap<u32, calamine::Cell<D>>,
+        positions: &mut Vec<usize>,
     ) -> Result<Option<(u32, Vec<(FieldId, LiteralValue)>)>, ConversionError>
     where
         D: CellType + DataType,
-        I: Iterator<Item = Result<calamine::Cell<D>, calamine::Error>>,
     {
-        order.filter(|&(next, last)| next <= last).map_or(Ok(()), |(next, last)| Err(ConversionError::RowOrder { previous: last, row: next }))?;
-        let mut cells = iter::from_fn(|| input.next_if(|cell| !cell.as_ref().is_ok_and(|candidate| candidate.get_position().0 != row)));
         selected.clear();
-        projected.clear();
+        positions.clear();
         let extent = coverage.extent();
-        cells.try_for_each(|cell| {
-            let cell = cell.map_err(WorkbooksError::from)?;
+        let select = |cell: calamine::Cell<D>| {
             let (_, column) = cell.get_position();
-            let positions = self.positions.get(&column).filter(|_| extent.is_none_or(|area| area.contains(row, column)));
-            let index = selected.len();
-            selected.extend(positions.map(|positions| {
-                projected.extend(positions.iter().map(|&position| (position, index)));
-                cell
-            }));
-            Ok::<_, ConversionError>(())
-        })?;
-        projected.sort_unstable_by_key(|&(position, _)| position);
-        projected
-            .array_windows()
-            .find(|[(first, _), (second, _)]| first == second)
-            .map_or(Ok(()), |&[(position, _), _]| Err(ConversionError::RepeatedCell { row, column: self.columns[position].0 }))?;
-        let values = projected.iter().map(|&(position, index)| (position, Some(selected[index].get_value())));
-        let values = match coverage {
-            Coverage::Overlay(_) => Either::Left(values),
-            Coverage::Replace(_) => {
-                let mut values = values.peekable();
-                Either::Right(columns.iter().map(move |&position| (position, values.next_if(|&(observed, _)| observed == position).and_then(|(_, value)| value))))
+            extent.is_none_or(|area| area.contains(row, column)).then_some(())?;
+            let bindings = self.positions.get(&column)?;
+            match selected.insert(column, cell) {
+                Some(_) => bindings.first().copied(),
+                None => {
+                    columns.is_none().then(|| positions.extend_from_slice(bindings));
+                    None
+                }
             }
         };
-        self.projected(row, coverage, values)
+        let duplicate = cells
+            .peeking_take_while(|cell| !cell.as_ref().is_ok_and(|candidate| candidate.get_position().0 != row))
+            .process_results(|input| input.filter_map(select).min())
+            .map_err(WorkbooksError::from)?;
+        duplicate.map_or(Ok(()), |position| Err(ConversionError::RepeatedCell { row, column: self.columns[position].0 }))?;
+        let columns = columns.unwrap_or_else(|| {
+            positions.sort_unstable();
+            positions.as_slice()
+        });
+        self.projected(row, coverage, columns.iter().map(|&position| (position, selected.get(&self.columns[position].0).map(calamine::Cell::get_value))))
     }
 
     fn in_extent(&self, extent: Option<Dimensions>) -> impl Iterator<Item = usize> {
@@ -336,15 +332,9 @@ fn decode((row, column): (u32, u32), cell: &impl DataType) -> Result<LiteralValu
                 let code = excel_error(value);
                 ExcelErrorKind::try_parse(&code).map(|kind| ExcelError::new(kind).into()).ok_or_else(|| Refusal::ErrorCode(code.into_owned()))
             }
-            Value::Date(value) => NaiveDate::from_ymd_opt(i32::from(value.year()), value.month().saturating_cast(), value.day().saturating_cast()).map(LiteralValue::Date).ok_or(Refusal::Moment),
-            Value::Time(value) =>
-                NaiveTime::from_hms_nano_opt(value.hour().saturating_cast(), value.minute().saturating_cast(), value.second().saturating_cast(), value.subsec_nanosecond().cast_unsigned())
-                    .map(LiteralValue::Time)
-                    .ok_or(Refusal::Moment),
-            Value::DateTime(value) => NaiveDate::from_ymd_opt(i32::from(value.year()), value.month().saturating_cast(), value.day().saturating_cast())
-                .and_then(|date| date.and_hms_nano_opt(value.hour().saturating_cast(), value.minute().saturating_cast(), value.second().saturating_cast(), value.subsec_nanosecond().cast_unsigned()))
-                .map(LiteralValue::DateTime)
-                .ok_or(Refusal::Moment),
+            Value::Date(value) => naive_date(value).map(LiteralValue::Date).ok_or(Refusal::Moment),
+            Value::Time(value) => naive_time(value).map(LiteralValue::Time).ok_or(Refusal::Moment),
+            Value::DateTime(value) => naive_datetime(value).map(LiteralValue::DateTime).ok_or(Refusal::Moment),
             Value::Duration(value) => TimeDelta::try_seconds(value.as_secs())
                 .and_then(|seconds| seconds.checked_add(&TimeDelta::nanoseconds(i64::from(value.subsec_nanos()))))
                 .map(LiteralValue::Duration)

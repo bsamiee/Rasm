@@ -33,12 +33,10 @@ pub fn project(
             })
             .collect()
     };
-    let next = (0..iterations.get()).try_fold(inputs, |pending, _| match &pending {
-        [] => ControlFlow::Break(Ok(pending)),
-        _ => match active(&mut gradients, origin, &pending) {
-            Err(error) => ControlFlow::Break(Err(error)),
-            Ok(samples) => ControlFlow::Continue(advance(pending, samples)),
-        },
+    let next = (0..iterations.get()).try_fold(inputs, |pending, _| match active(&mut gradients, origin, &pending) {
+        Ok([]) => ControlFlow::Break(Ok(pending)),
+        Ok(samples) => ControlFlow::Continue(advance(pending, samples)),
+        Err(error) => ControlFlow::Break(Err(error)),
     });
 
     let pending = next.map_continue(Ok).into_value()?;

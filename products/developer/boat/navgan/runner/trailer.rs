@@ -21,7 +21,7 @@ pub(crate) struct Resources {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Finished {
-    pub exit_code: i32,
+    pub exit_code: u8,
     pub tree: String,
     pub patch_bytes: u64,
     pub resources: Resources,
@@ -44,7 +44,7 @@ impl Trailer {
         match fields.next()? {
             b"needfull" => Some(Self::NeedFull),
             code => {
-                let exit_code = u8::from_ascii_bytes(code).inspect_err(|error| tracing::debug!(error = %Report::new(error), "invalid runner exit status")).ok()?.into();
+                let exit_code = u8::from_ascii_bytes(code).inspect_err(|error| tracing::debug!(error = %Report::new(error), "invalid runner exit status")).ok()?;
                 let tree = str::from_utf8(fields.next()?).inspect_err(|error| tracing::debug!(error = %Report::new(error), "invalid runner tree")).ok()?.to_owned();
                 let [patch, steal, peak, total, kills, free, cpu] = core::array::from_fn(|_| measure(fields.next()?));
                 Some(Self::Done(Finished {

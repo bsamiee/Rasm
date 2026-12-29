@@ -19,6 +19,7 @@ use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use typed_floats::as_const;
 
 use crate::Failure;
+use crate::rays::intersections;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -136,15 +137,11 @@ impl StateMachineTest for AssemblyRef {
 
         let ray_inputs = || probes.par_iter().map(|probe| (Point3::new(-10.0, probe.y, probe.z), Vector3::x_axis(), ..));
         let restore = |hit: Hit| Hit { element: slots[hit.element], ..hit };
-        let [live_crossings, fresh_crossings] = assemblies.map(|assembly| rays::crossings(assembly, ray_inputs()).expect("crossings succeeds"));
-        assert!(
-            live_crossings.iter().eq_by(&fresh_crossings, |got, want| got.iter().copied().eq(want.iter().copied().map(restore))),
-            "crossings differ for slots {slots:?}: {live_crossings:?} vs {fresh_crossings:?}"
-        );
-        let [live_hits, fresh_hits] = assemblies.map(|assembly| rays::hits(assembly, ray_inputs()).expect("hits succeeds"));
-        assert!(live_hits.iter().copied().eq(fresh_hits.iter().map(|hit| hit.map(restore))), "hits differ for slots {slots:?}: {live_hits:?} vs {fresh_hits:?}");
-        let [live_occlusion, fresh_occlusion] = assemblies.map(|assembly| rays::occluded(assembly, ray_inputs()).expect("occluded succeeds"));
-        assert_eq!(live_occlusion, fresh_occlusion);
+        let [live, rebuilt] = assemblies.map(|assembly| rays::query(assembly, ray_inputs(), intersections).expect("ray query succeeds"));
+        assert_eq!(live.len(), probes.len());
+        live.into_iter().zip_eq(rebuilt).for_each(|(got, (first, crossings, occluded))| {
+            assert_eq!(got, (first.map(restore), crossings.into_iter().map(restore).collect::<Vec<_>>(), occluded), "ray queries for slots {slots:?}");
+        });
 
         let body = SharedShape::ball(0.15);
         let [live_sweeps, fresh_sweeps] = assemblies.map(|assembly| {

@@ -11,7 +11,7 @@ use rasm_drawing::Visibility;
 use strum::VariantArray as _;
 use validated::Validated;
 
-use crate::objects::{entry, listed, nested, resolved};
+use crate::objects::{array, decoded, entry, listed, nested, resolved};
 use crate::{Document, PdfError, Subject};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -53,6 +53,16 @@ impl Event {
             Self::Export => [EXPORT, EXPORT_STATE],
         }
     }
+
+    fn visibility(self, structure: &lopdf::Document, id: ObjectId, group: &Dictionary, targets: Option<&HashSet<ObjectId>>) -> Result<Option<Visibility>, lopdf::Error> {
+        let [category, state] = self.keys();
+        let usage = targets.is_none_or(|targets| targets.contains(&id)).then(|| nested(structure, group, &[USAGE, category])).transpose()?.flatten();
+        Ok(match usage.map_or(Ok(None), |usage| decoded(structure, usage, state, Object::as_name))? {
+            Some(OFF) => Some(Visibility::Hidden),
+            Some(ON) => Some(Visibility::Visible),
+            _ => None,
+        })
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -62,19 +72,19 @@ impl Event {
 pub fn groups(document: &Document) -> Result<Vec<(ObjectId, Group)>, PdfError> { document.structure().and_then(entries) }
 
 pub(crate) fn identifiers(structure: &lopdf::Document) -> Result<impl Iterator<Item = Result<ObjectId, lopdf::Error>>, lopdf::Error> {
-    let groups = properties(structure)?.map(|properties| listed(structure, properties, OCGS)).transpose()?.flatten();
-    Ok(groups.into_iter().flatten().map(Object::as_reference))
+    let groups = properties(structure)?.map_or(Ok(&[][..]), |properties| array(structure, properties, OCGS))?;
+    Ok(groups.iter().map(Object::as_reference))
 }
 
 pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Group)>, PdfError> {
     let absent = Dictionary::new();
     let configuration = properties(structure)?.map(|properties| configuration(structure, properties, 0)).transpose()?.flatten().unwrap_or(&absent);
-    let indexed = |key| listed(structure, configuration, key)?.into_iter().flatten().map(Object::as_reference).collect::<Result<HashSet<_>, _>>();
+    let indexed = |key| array(structure, configuration, key)?.iter().map(Object::as_reference).collect::<Result<HashSet<_>, _>>();
     let (on, off, governed) = Validated::from(indexed(ON).map_err(PdfError::from))
         .map3(Validated::from(indexed(OFF).map_err(PdfError::from)), Validated::from(usage_groups(structure, configuration)), |on, off, governed| (on, off, governed))
         .map_err(Subject::Configuration.located())
         .ok()?;
-    let base = entry(structure, configuration, BASE_STATE)?.map(Object::as_name).transpose()?.unwrap_or(ON);
+    let base = decoded(structure, configuration, BASE_STATE, Object::as_name)?.unwrap_or(ON);
     let selected = intents(structure, configuration)?;
     identifiers(structure)?
         .map(|id| {
@@ -82,9 +92,9 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
             let ocg = structure.get_dictionary(id).map_err(NEVec::new)?;
             let name = ocg.get_deref(NAME, structure).and_then(decode_text_string).map(Arc::from).map_err(NEVec::new)?;
             let group = intents(structure, ocg).map_err(NEVec::new)?;
+            let usage = |event: Event| Validated::from(governed.get(&event).map_or(Ok(None), |targets| event.visibility(structure, id, ocg, targets.as_ref())));
             let (view, print) = shares_intent(&selected, &group)
                 .then(|| {
-                    let usage = |event| Validated::from(usage_visibility(structure, id, ocg, &governed, event));
                     usage(Event::View)
                         .map2(usage(Event::Print), |view, print| {
                             let view = view.or(initial(&id, base, &on, &off)).unwrap_or(Visibility::Visible);
@@ -110,7 +120,7 @@ fn properties(structure: &lopdf::Document) -> Result<Option<&Dictionary>, lopdf:
 fn configuration<'structure>(structure: &'structure lopdf::Document, properties: &'structure Dictionary, index: usize) -> Result<Option<&'structure Dictionary>, lopdf::Error> {
     match index {
         0 => nested(structure, properties, &[D]),
-        index => listed(structure, properties, CONFIGS)?.and_then(|entries| entries.get(index - 1)).map(|object| resolved(structure, object)?.as_dict()).transpose(),
+        index => array(structure, properties, CONFIGS)?.get(index - 1).map(|object| resolved(structure, object)?.as_dict()).transpose(),
     }
 }
 
@@ -159,20 +169,8 @@ fn usage_groups(structure: &lopdf::Document, configuration: &Dictionary) -> Resu
     rules.filter_map(Result::transpose).process_results(|rules| rules.into_grouping_map().reduce(|prior, _, added| Some(itertools::concat([prior?, added?])))).map_err(PdfError::from)
 }
 
-fn usage_visibility(structure: &lopdf::Document, id: ObjectId, group: &Dictionary, governed: &HashMap<Event, Option<HashSet<ObjectId>>>, event: Event) -> Result<Option<Visibility>, lopdf::Error> {
-    let [category, state] = event.keys();
-    let applies = governed.get(&event).is_some_and(|targets| targets.as_ref().is_none_or(|targets| targets.contains(&id)));
-    let usage = applies.then(|| nested(structure, group, &[USAGE, category])).transpose()?.flatten();
-    let stated = usage.and_then(|usage| entry(structure, usage, state).transpose()).map(|state| state.and_then(Object::as_name)).transpose()?;
-    Ok(match stated {
-        Some(OFF) => Some(Visibility::Hidden),
-        Some(ON) => Some(Visibility::Visible),
-        _ => None,
-    })
-}
-
 fn applications<'structure>(structure: &'structure lopdf::Document, configuration: &'structure Dictionary) -> Result<impl Iterator<Item = Result<&'structure Dictionary, lopdf::Error>>, lopdf::Error> {
-    Ok(listed(structure, configuration, AS)?.into_iter().flatten().map(|item| resolved(structure, item).and_then(Object::as_dict)))
+    Ok(array(structure, configuration, AS)?.iter().map(|item| resolved(structure, item).and_then(Object::as_dict)))
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

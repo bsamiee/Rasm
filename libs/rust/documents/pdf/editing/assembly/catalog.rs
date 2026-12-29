@@ -3,17 +3,18 @@ use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use hayro_syntax::object::dict::keys::{A, AA, AF, ANNOTS, COLLECTION, COUNT, D, DEST, DESTS, EMBEDDED_FILES, EXTENSIONS, FIRST, N, NAMES, NEXT, OPEN_ACTION, OUTLINES, S, SUBTYPE, T, TYPE};
+use hayro_syntax::object::dict::keys::{
+    A, AA, AF, ANNOTS, COLLECTION, COUNT, D, DEST, DESTS, EMBEDDED_FILES, EXTENSIONS, FIRST, LAST, N, NAMES, NEXT, OPEN_ACTION, OUTLINES, PARENT, PREV, S, SUBTYPE, T, TYPE,
+};
 use itertools::Itertools as _;
-use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary, text_string};
+use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary};
 use nonempty_collections::{NEVec, NonEmptyIterator as _};
 
 use super::Assembly;
 use super::placement::Placement;
 use crate::attachments::{child_target, portfolio};
-use crate::navigation::linked;
-use crate::objects::trees::{self, Kind, Leaf, leaves};
-use crate::objects::{entry, explicit, listed, nested, place, reference, resolved};
+use crate::objects::trees::{self, Leaf};
+use crate::objects::{array, decoded, entry, explicit, listed, nested, place, reference, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,18 +46,17 @@ impl Directory {
                 })?;
                 let names = nested(structure, catalog, &[NAMES])?;
                 let trees = names.into_iter().flat_map(Dictionary::iter);
-                let mut entries = trees.flat_map(|(kind, node)| leaves(structure, Some(node), Kind::Names).map(move |leaf| (kind, leaf)));
+                let mut entries = trees.flat_map(|(kind, node)| trees::read_names(structure, Some(node)).map(move |leaf| (kind, leaf)));
                 entries.try_for_each(|(kind, leaf)| {
-                    let Leaf { key, value, .. } = leaf?;
-                    let raw = key.as_str()?;
+                    let Leaf { key, encoded, value, .. } = leaf?;
                     match kind.as_slice() {
-                        EMBEDDED_FILES => files.push((decode_text_string(key)?, index, raw, value)),
+                        EMBEDDED_FILES => files.push((decode_text_string(encoded)?, index, key, value)),
                         DESTS => {
                             let target = local(assembly, value)?;
-                            groups.entry(kind).or_default().extend(target.is_some().then_some((Cow::Borrowed(raw), value)));
-                            directory.named.insert(raw.to_vec(), target);
+                            groups.entry(kind).or_default().extend(target.is_some().then_some((Cow::Borrowed(key), value)));
+                            directory.named.insert(key.to_vec(), target);
                         }
-                        _ => groups.entry(kind).or_default().push((Cow::Borrowed(raw), value)),
+                        _ => groups.entry(kind).or_default().push((Cow::Borrowed(key), value)),
                     }
                     Ok::<_, lopdf::Error>(())
                 })?;
@@ -80,7 +80,7 @@ impl Directory {
                 let key = match alias {
                     Cow::Borrowed(_) => raw.to_vec(),
                     Cow::Owned(text) => {
-                        let key = mem::take(text_string(&text).as_str_mut()?);
+                        let key = trees::text_key(&text)?;
                         directories[index].embedded_names.insert(raw.to_vec(), key.clone());
                         key
                     }
@@ -240,23 +240,32 @@ impl Outlines<'_> {
                     *pending = reference(&item, NEXT)?;
                     let children = self.children(&item)?;
                     let retained = self.directory.retarget(self.assembly, &mut item)? || !children.is_empty();
-                    retained.then(|| self.attach(id, item, &children)).transpose()
+                    retained.then(|| attach(&mut self.assembly.structure, id, item, &children)).transpose()
                 })
             })
             .filter_map(Result::transpose)
             .collect()
     }
+}
 
-    fn attach(&mut self, id: ObjectId, mut item: Dictionary, children: &[(ObjectId, i64)]) -> Result<(ObjectId, i64), lopdf::Error> {
-        let (visible, [first, last, _]) = linked(&mut self.assembly.structure, children, id)?;
-        let count = match entry(&self.assembly.structure, &item, COUNT)? {
-            Some(prior) if prior.as_i64()? < 0 => -visible,
-            _ => visible,
-        };
-        [first, last, (COUNT, (count != 0).then(|| count.into()))].into_iter().for_each(|(key, value)| place(&mut item, key, value));
-        self.assembly.structure.set_object(id, item);
-        Ok((id, count))
-    }
+fn attach(structure: &mut lopdf::Document, id: ObjectId, mut item: Dictionary, children: &[(ObjectId, i64)]) -> Result<(ObjectId, i64), lopdf::Error> {
+    let link = |index: usize| children.get(index).map(|&(child, _)| Object::Reference(child));
+    let visible = children.iter().enumerate().try_fold(0_i64, |count, (index, &(child, descendants))| {
+        let node = structure.get_dictionary_mut(child)?;
+        node.set(PARENT, id);
+        place(node, PREV, index.checked_sub(1).and_then(link));
+        place(node, NEXT, link(index + 1));
+        Ok::<_, lopdf::Error>(count + descendants.max(0) + 1)
+    })?;
+    let count = match decoded(structure, &item, COUNT, Object::as_i64)? {
+        Some(..0) => -visible,
+        _ => visible,
+    };
+    place(&mut item, FIRST, link(0));
+    place(&mut item, LAST, children.last().map(|&(child, _)| child.into()));
+    place(&mut item, COUNT, (count != 0).then(|| count.into()));
+    structure.set_object(id, item);
+    Ok((id, count))
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -302,17 +311,14 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, p
             value @ Object::Dictionary(_) => Some((id, value)),
             _ => None,
         }));
-        files.extend_from_slice(listed(&assembly.structure, catalog, AF)?.unwrap_or_default());
+        files.extend_from_slice(array(&assembly.structure, catalog, AF)?);
         Ok::<_, lopdf::Error>(())
     })?;
 
     let outline = (!outlines.is_empty())
         .then(|| {
             let root = assembly.structure.try_new_object_id()?;
-            let (_, ends) = linked(&mut assembly.structure, &outlines, root)?;
-            let mut node = dictionary! { TYPE => Object::Name(OUTLINES.to_vec()) };
-            ends.into_iter().for_each(|(key, value)| place(&mut node, key, value));
-            assembly.structure.set_object(root, node);
+            attach(&mut assembly.structure, root, dictionary! { TYPE => Object::Name(OUTLINES.to_vec()) }, &outlines)?;
             Ok::<_, lopdf::Error>(Object::Reference(root))
         })
         .transpose()?;

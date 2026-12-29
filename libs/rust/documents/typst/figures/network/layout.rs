@@ -97,7 +97,7 @@ pub(crate) fn shoal(
         .iter()
         .enumerate()
         .map(|(index, edge)| {
-            let path = drawing.as_mut().map(|(style, painter)| painted(painter, index, *style, &graph.edges[index])).transpose()?;
+            let path = drawing.as_mut().map(|(style, painter)| painted(painter, index, *style)).transpose()?;
             Ok(dict! {
                 "points" => edge.points.iter().map(|position| point(position.x, position.y)).collect::<Array>(),
                 "path" => path,
@@ -279,8 +279,8 @@ where T: FromValue {
 
 // --- [ENCODING]
 
-fn painted(painter: &mut Painter<'_>, index: usize, style: RouteStyle, spec: &EdgeSpec) -> HintedStrResult<Dict> {
-    let (bounds, path) = painter.path(index, style, routing::markers(spec)).map_err(|error| eco_format!("edge {index}: {error}"))?;
+fn painted(painter: &mut Painter<'_>, index: usize, style: RouteStyle) -> HintedStrResult<Dict> {
+    let (bounds, path) = painter.path(index, style).map_err(|error| eco_format!("edge {index}: {error}"))?;
     let origin = Point::new(bounds.min_x, bounds.min_y);
     let local = |point: typst::layout::Point| Axes::new(point.x, point.y).map(|length| Rel::from(Length::from(length)));
     let tangent = (1..path.elements().len())
@@ -305,11 +305,8 @@ fn painted(painter: &mut Painter<'_>, index: usize, style: RouteStyle, spec: &Ed
             .into_value()
         })
         .collect::<Array>();
-    Ok(dict! {
-        "x" => Abs::pt(origin.x), "y" => Abs::pt(origin.y),
-        "width" => Abs::pt(bounds.max_x - origin.x), "height" => Abs::pt(bounds.max_y - origin.y),
-        "commands" => commands, "tangent" => tangent,
-    })
+    let bounds = frame(Rect { x: origin.x, y: origin.y, width: bounds.max_x - origin.x, height: bounds.max_y - origin.y });
+    Ok(bounds + dict! { "commands" => commands, "tangent" => tangent })
 }
 
 fn frame(rect: Rect) -> Dict {

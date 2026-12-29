@@ -1,3 +1,4 @@
+use core::alloc::Layout;
 use core::iter;
 use core::num::NonZero;
 use core::range::RangeInclusive;
@@ -43,12 +44,13 @@ where R: Rng + ?Sized {
             });
             samples
         }
-        Design::Sobol { window, seed } =>
-            DMatrix::from_iterator(dimensions.get(), window.iter().count(), window.iter().flat_map(|index| iter::zip(space.values(), sobol_point(index, seed)).map(|(bounds, unit)| bounds.at(unit)))),
+        Design::Sobol { window, seed } => DMatrix::from_iterator(dimensions.get(), window.iter().count(), window.iter().flat_map(|index| sobol_point(space.values(), index, seed))),
         Design::Factorial { levels } => {
             let radix = NonZero::<usize>::from(levels);
-            let points = radix.checked_pow(dimensions.get().saturating_cast::<u32>()).filter(|points| points.checked_mul(dimensions).is_some()).ok_or(StatsError::Factorial { levels, dimensions })?;
-            let coordinate = |digit: usize| NonZero::new(levels.get() - 1).map_or(0.5, |span| digit as f64 / f64::from(span.get()));
+            let points = radix.saturating_pow(dimensions.get().saturating_cast());
+            Layout::array::<f64>(points.saturating_mul(dimensions).get()).map_err(|_| StatsError::Factorial { levels, dimensions })?;
+            let span = NonZero::new(levels.get() - 1).map(|value| f64::from(value.get()));
+            let coordinate = |digit: usize| span.map_or(0.5, |width| digit as f64 / width);
             let strides = iter::successors(Some(points.get() / radix), |&stride| Some(stride / radix));
             let rows = iter::zip(space.values(), strides).flat_map(|(bounds, stride)| (0..points.get()).map(move |point| bounds.at(coordinate(point / stride % radix))));
             DMatrix::from_row_iterator(dimensions.get(), points.get(), rows)
@@ -56,6 +58,7 @@ where R: Rng + ?Sized {
     })
 }
 
-pub(super) fn sobol_point(index: u16, seed: u32) -> impl Iterator<Item = f64> {
-    (0_u32..).cartesian_product(0..NUM_DIMENSION_SETS_4D).flat_map(move |(block, set)| sobol_burley::sample_4d(u32::from(index), set, seed ^ block)).map(f64::from)
+pub(super) fn sobol_point<'space>(bounds: impl IntoIterator<Item = &'space Bounds>, index: u16, seed: u32) -> impl Iterator<Item = f64> {
+    let units = (0_u32..).cartesian_product(0..NUM_DIMENSION_SETS_4D).flat_map(move |(block, set)| sobol_burley::sample_4d(u32::from(index), set, seed ^ block));
+    iter::zip(bounds, units).map(|(bounds, unit)| bounds.at(f64::from(unit)))
 }

@@ -1,12 +1,6 @@
-#![feature(default_field_values, type_changing_struct_update)]
-
-// --- [MODULES] -------------------------------------------------------------------------
-
-mod workloads;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-rasm_bench::instructions!(workloads::cases());
+rasm_bench::instructions!(rasm_bench_interchange::cases());
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
