@@ -506,7 +506,13 @@ auto planned(const imaging_warp& warp, const scheduling_request& request) -> std
             plan.update({.function = function, .grid = {grid[0], grid[1], 1U}, .cut = scheduling_axis_flags_all, .weight = weight},
                 outputs,
                 {.records = {Record{sampling, moments}, std::move(settings)},
-                    .constants = {constant(imaging_warp_constant_contents, contents), constant(imaging_warp_constant_kinds, kinds), constant(imaging_warp_constant_followed, follows)},
+                    .constants =
+                        {constant(imaging_warp_constant_contents, contents),
+                            constant(imaging_warp_constant_kinds, kinds),
+                            constant(imaging_warp_constant_followed, follows),
+                            constant(imaging_warp_constant_filter, std::to_underlying(sampling.sampling)),
+                            constant(imaging_warp_constant_sequence, sampling.frames > 1U),
+                            constant(imaging_warp_constant_softened, sampling.softened.handle != 0U)},
                     .reached = reach},
                 scheduling_access_written);
         };
