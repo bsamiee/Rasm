@@ -193,9 +193,9 @@ auto is_combined(const material_parameter& parameter) -> bool { return (paramete
 
 auto is_case(const material_parameter& parameter, double value) -> bool {
     const auto cases = borrowed(parameter.cases, parameter.case_count);
-    const auto every = std::ranges::fold_left(cases, std::uint64_t{}, [](std::uint64_t held, const material_case& item) static { return held | static_cast<std::uint64_t>(item.value); });
-    const bool sums = is_combined(parameter) && value >= 0.0 && value <= static_cast<double>(every) && std::is_eq(std::trunc(value) <=> value) && (static_cast<std::uint64_t>(value) & ~every) == 0U;
-    return cases.empty() || sums || std::ranges::any_of(cases, [&](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
+    const auto every = std::ranges::fold_left(cases, std::uint32_t{}, [](std::uint32_t held, const material_case& item) static { return held | static_cast<std::uint32_t>(item.value); });
+    const bool sums = value >= 0.0 && value <= static_cast<double>(every) && std::is_eq(std::trunc(value) <=> value) && (static_cast<std::uint32_t>(value) & ~every) == 0U;
+    return is_combined(parameter) ? sums : cases.empty() || std::ranges::any_of(cases, [&](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
 }
 
 auto nearest(const material_parameter& parameter, double value) -> double {
@@ -488,9 +488,10 @@ auto allowed(const material_parameter& parameter, double value, const std::strin
 auto lane_of(const material_parameter& parameter, const glz::generic& value, const std::string& place) -> std::expected<double, Refusal> {
     const auto* const names = is_combined(parameter) ? value.get_if<glz::generic::array_t>() : nullptr;
     const auto sum = [&] {
-        return data::outcomes::fold(std::views::indices(names->size()), std::uint64_t{}, [&](std::uint64_t held, std::size_t index) {
-            return lane_of(parameter, (*names)[index], indexed(place, index)).transform([&](double one) { return held | static_cast<std::uint64_t>(one); });
-        }).transform([](std::uint64_t held) static { return static_cast<double>(held); });
+        return data::outcomes::fold(std::views::indices(names->size()), std::uint32_t{}, [&](std::uint32_t held, std::size_t index) {
+            const auto at = indexed(place, index);
+            return lane_of(parameter, (*names)[index], at).and_then([&](double one) { return allowed(parameter, one, at).transform([&] { return held | static_cast<std::uint32_t>(one); }); });
+        }).transform([](std::uint32_t held) static { return static_cast<double>(held); });
     };
     const auto* const text = value.get_if<std::string>();
     const auto cases = borrowed(parameter.cases, parameter.case_count);
