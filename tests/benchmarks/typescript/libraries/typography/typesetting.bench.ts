@@ -27,9 +27,10 @@ const assertComposed = (paragraphs: readonly (readonly Line[])[], texts: readonl
         Array.zipWith(paragraphs, texts, (lines, text) => lines.flatMap(({ runs }) => runs.map(({ span }) => span.slice(text).replaceAll(WHITE_SPACE, ''))).join('')),
         texts.map((text) => text.replaceAll(WHITE_SPACE, '')),
     );
-    assert.isTrue(paragraphs.flat().every((line) => line.overfull || line.advance() - line.hang.start - line.hang.end <= MEASURE * 1.02));
-    assert.isTrue(paragraphs.flat().some(({ hang }) => hang.start > 0 || hang.end > 0));
-    assert.isTrue(paragraphs.flat().some(({ addedWidths }) => addedWidths.kashida > 0));
+    const lines = paragraphs.flat();
+    assert.isTrue(lines.every((line) => line.overfull || line.advance() - line.hang.start - line.hang.end <= MEASURE * 1.02));
+    assert.isTrue(lines.some(({ hang }) => hang.start > 0 || hang.end > 0));
+    assert.isTrue(lines.some(({ addedWidths }) => addedWidths.kashida > 0));
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------

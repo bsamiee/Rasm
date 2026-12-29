@@ -95,6 +95,7 @@ const Paddle = {
                         ),
                     Order.flip(Order.Number),
                 );
+                const byScript = new Map(presets.toReversed().flatMap((preset) => preset.split('-').map((name) => [name, preset] as const)));
                 const services = yield* RcMap.make({
                     lookup: (scripts: readonly DocumentScript[]) =>
                         Effect.acquireRelease(Effect.try({ try: () => new paddle.PaddleOcrService({ ...settings, document: { ...settings.document, enabled: true, scripts: [...scripts] } }), catch: PdfError.from(FAILED, 'paddle service') }), (service) => Effect.promise(() => service.destroy())).pipe(
@@ -104,7 +105,7 @@ const Paddle = {
                 });
                 yield* RcMap.get(services, []);
                 return {
-                    recognize: Effect.fn('Recognizer.recognize')(function* (raster: Raster, { languages }: { readonly languages: readonly Intl.Locale[] }) {
+                    recognize: Effect.fn('Recognizer.recognize')(function* (raster: Raster, { languages }: Pick<typeof Recognition.Options.Type, 'languages'>) {
                         const service = yield* RcMap.get(
                             services,
                             Array.sort(
@@ -112,7 +113,7 @@ const Paddle = {
                                     languages.flatMap((language) =>
                                         Option.fromUndefinedOr(language.maximize().script).pipe(
                                             Option.flatMapNullishOr((script) => SCRIPTS.of(script)?.toLowerCase()),
-                                            Option.flatMap((name) => Array.findFirst(presets, (preset) => preset.split('-').includes(name))),
+                                            Option.flatMapNullishOr((name) => byScript.get(name)),
                                             Option.toArray,
                                         ),
                                     ),

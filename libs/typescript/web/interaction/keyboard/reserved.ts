@@ -4,15 +4,17 @@ import { Command, Renderer } from 'effect/ui';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const shared: readonly Hotkey[] = ['Mod+N', 'Mod+T', 'Mod+W'];
+
 const reservedHotkeys = {
     chromium: {
-        all: ['Mod+N', 'Mod+T', 'Mod+W', 'Mod+Shift+N', 'Mod+Shift+T', 'Mod+Shift+W', 'Control+Tab', 'Control+Shift+Tab', 'Control+PageDown', 'Control+PageUp'],
+        all: [...shared, 'Mod+Shift+N', 'Mod+Shift+T', 'Mod+Shift+W', 'Control+Tab', 'Control+Shift+Tab', 'Control+PageDown', 'Control+PageUp'],
         mac: ['Meta+Q', 'Shift+Meta+[BracketRight]', 'Shift+Meta+[BracketLeft]', 'Alt+Meta+ArrowRight', 'Alt+Meta+ArrowLeft'],
         windows: ['Control+F4', 'Alt+F4'],
         linux: ['Control+F4'],
     },
-    gecko: { all: ['Mod+N', 'Mod+T', 'Mod+W', 'Mod+Shift+W', 'Mod+Shift+P'], mac: ['Meta+Q', 'Alt+Meta+W'], windows: ['Control+Shift+Q'], linux: ['Control+Q'] },
-    webkit: { all: ['Mod+N', 'Mod+T', 'Mod+W', 'Mod+Q', 'Mod+R', 'Mod+L', 'Control+Tab', 'Control+Shift+Tab'], mac: [], windows: [], linux: [] },
+    gecko: { all: [...shared, 'Mod+Shift+W', 'Mod+Shift+P'], mac: ['Meta+Q', 'Alt+Meta+W'], windows: ['Control+Shift+Q'], linux: ['Control+Q'] },
+    webkit: { all: [...shared, 'Mod+Q', 'Mod+R', 'Mod+L', 'Control+Tab', 'Control+Shift+Tab'], mac: [], windows: [], linux: [] },
 } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<'all' | HotkeyPlatform, readonly Hotkey[]>>;
 
 // --- [TYPES] ---------------------------------------------------------------------------

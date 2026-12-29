@@ -7,14 +7,13 @@ import { text } from 'node:stream/consumers';
 import { convertProcessSignalToExitCode } from 'node:util';
 import { Array, ByteSize, Cause, Clock, DateTime, Deferred, Duration, Effect, Equal, Exit, Function, Layer, Match, Predicate, Record, Result, Schedule, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { ChildProcess } from 'effect/process';
-import { processStat } from '#/process-stat';
+import { ProcessStat } from '#/process-stat';
 import { Supervision } from '#/supervision';
 import { ProcessTable } from '#/table';
 import { ProcessTree } from '#/tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const DEAD = /^[XZx]/v;
 const EXIT = 'exit';
 const FILES = Supervision.files();
 const INTERVALS = 4;
@@ -68,7 +67,7 @@ const linux = function* (target?: number) {
     const scan = (pids: ReadonlySet<string>) =>
         pids
             .values()
-            .map((pid) => UndefinedOr.map(read(`/proc/${pid}/stat`), (stat) => Result.getOrThrow(processStat(stat, boot))))
+            .map((pid) => UndefinedOr.map(read(`/proc/${pid}/stat`), (stat) => Result.getOrThrow(ProcessStat.parse(stat, boot))))
             .filter(Predicate.isNotUndefined);
     const initial = target === undefined ? list() : new Set([String(target)]);
     yield* scan(initial);
@@ -89,7 +88,7 @@ const workers = (pid: number, session: string) =>
     process.platform === 'linux' && attempt(() => process.kill(-pid, 0), 'ESRCH') === undefined
         ? []
         : processes()
-              .filter((row) => row.pid !== pid && row.group === pid && row.session === session && !DEAD.test(row.state) && (process.platform === 'linux' || attempt(() => process.kill(row.pid, 0), 'ESRCH') === true))
+              .filter((row) => row.pid !== pid && row.group === pid && row.session === session && !ProcessStat.isDead(row.state) && (process.platform === 'linux' || attempt(() => process.kill(row.pid, 0), 'ESRCH') === true))
               .map((row) => [row.pid, row.instance] as const)
               .toArray();
 
@@ -193,7 +192,7 @@ const wait = Effect.fnUntraced(function* ({ owner }: Supervision) {
         ));
     const parent = record === '' ? find(owner.pid) : undefined;
     const result = UndefinedOr.map(record === '' ? read('status') : record, decodeStatus);
-    return result === undefined && parent !== undefined && !DEAD.test(parent.state) && same(parent, owner) && read(FILES.receipt) !== undefined ? yield* new Cause.UnknownError({ code: 'exit unavailable' }) : result;
+    return result === undefined && parent !== undefined && !ProcessStat.isDead(parent.state) && same(parent, owner) && read(FILES.receipt) !== undefined ? yield* new Cause.UnknownError({ code: 'exit unavailable' }) : result;
 });
 
 const idle = Effect.fnUntraced(function* ({ pid, instance }: Supervision, quiet: Duration.Duration) {

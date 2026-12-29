@@ -3,9 +3,8 @@ import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { UvWorkspace } from '@rasm/nx-python/uv-workspace';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Number, Option, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Number, Option, Order, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { BlenderManifest } from '#/manifest';
-import { Pyproject } from '#/pyproject';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -44,13 +43,15 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { workspaceRoot, glob, namedInput, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
         const { testsRoot, testSupport, suites } = options;
+        const suitesByManifest = Map.groupBy(Record.toEntries(suites), ([, manifest]) => manifest);
         const suiteDirs = (file: string) => {
             const dir = posix.dirname(file);
             const mirrored = NxWorkspace.isContained(posix.relative(testsRoot, dir)) ? [] : [posix.join(testsRoot, dir)];
-            return testSupport === undefined ? [] : Array.dedupe([...mirrored, ...Record.keys(Record.filter(suites, (manifest) => manifest === file))]).filter((entry) => entry !== dir);
+            return testSupport === undefined ? [] : Array.dedupe([...mirrored, ...(suitesByManifest.get(file) ?? []).map(([entry]) => entry)]).filter((entry) => entry !== dir);
         };
-        const dirs = Array.dedupe([...missed.map((file) => posix.dirname(file)), ...missed.flatMap(suiteDirs)]);
-        const globs = [posix.join('**', BlenderManifest.lockFile), ...dirs.map((dir) => globIn(dir, PATTERNS))] as const;
+        const suitesFor = Record.fromIterableWith(missed, (file) => [file, suiteDirs(file)]);
+        const dirs = Array.dedupe([...missed.map(posix.dirname), ...Record.values(suitesFor).flat()]);
+        const globs = [posix.join('**', UvWorkspace.lockFile), ...dirs.map((dir) => globIn(dir, PATTERNS))] as const;
         const [lockFiles = [], ...matches] = yield* glob(globs);
         const suiteFiles = new Map(Array.zip(dirs, matches));
         const lockRoots = Array.sortWith(
@@ -59,9 +60,13 @@ const plugin = Plugin({
             Order.Number,
         );
         const workspaces = new Map(yield* Effect.forEach(lockRoots, (root) => Effect.map(UvWorkspace.read(context, root), (workspace) => [root, workspace] as const), { concurrency: 'unbounded' }));
-        const lockInputs = (workspace: string) => [BlenderManifest.lockFile, Pyproject.file].map((file) => NxWorkspace.fileset(workspace, file));
+        const lockInputs = (workspace: string) => [UvWorkspace.lockFile, UvWorkspace.manifest].map((file) => NxWorkspace.fileset(workspace, file));
         const owners = new Map([...workspaces].flatMap(([workspace, { members }]) => [{ root: workspace, name: undefined }, ...members].map(({ root, name }) => [root, { workspace, name }] as const)));
-        const ownerOf = (dir: string) => NxWorkspace.ancestorsOrSelf(dir).flatMap((each) => Array.fromNullishOr(owners.get(each)))[0]?.workspace;
+        const ownerOf = (dir: string) =>
+            NxWorkspace.ancestorsOrSelf(dir)
+                .values()
+                .map((each) => owners.get(each)?.workspace)
+                .find(Predicate.isNotUndefined);
         const nameOf = (dir: string, fallback: string) => context.readProjectName(dir, owners.get(dir)?.name ?? fallback);
         const builderIdentity = Option.getOrUndefined(BlenderManifest.extensionCommandDigest());
         const packTarget = targetName('pack');
@@ -72,7 +77,9 @@ const plugin = Plugin({
             const projectName = nameOf(root, declared.id);
             const owner = ownerOf(root);
             const ownerRef = NxWorkspace.projectSelector(root);
-            const closure = owner === undefined ? [] : (workspaces.get(owner)?.localDependencies(root) ?? []);
+            const dependencies = new Map<string, readonly string[]>();
+            const local = (dir: string) => dependencies.getOrInsertComputed(dir, () => Array.fromNullishOr(ownerOf(dir) ?? owner).flatMap((workspace) => workspaces.get(workspace)?.localDependencies(dir) ?? []));
+            const closure = local(root);
             const packs = closure.map((dir) => nameOf(dir, posix.basename(dir)));
             const lock = yield* BlenderManifest.readLock(workspaceRoot, owner);
             const supportedPlatforms = declared.requiredPlatforms(lock).platforms;
@@ -82,46 +89,47 @@ const plugin = Plugin({
                 { onNone: () => supportedPlatforms, onSome: Array.of },
             );
             const splitPack = runningPlatforms.length < supportedPlatforms.length;
-            const extraSuites = suiteDirs(file);
-            const local = (dir: string) => Array.fromNullishOr(ownerOf(dir) ?? owner).flatMap((workspace) => workspaces.get(workspace)?.localDependencies(dir) ?? []);
+            const extraSuites = suitesFor[file] ?? [];
             const used = Array.dedupe([...closure, ...extraSuites.flatMap(local), ...Array.fromNullishOr(testSupport).flatMap(local)]);
             const settings = new Map(
                 yield* UvWorkspace.settings(
                     context,
-                    used.map((dir) => posix.join(dir, Pyproject.file)),
+                    used.map((dir) => posix.join(dir, UvWorkspace.manifest)),
                     file,
                 ),
             );
-            const packageAt = (dir: string) => settings.get(posix.join(dir, Pyproject.file));
+            const packageAt = (dir: string) => settings.get(posix.join(dir, UvWorkspace.manifest));
             const { systems, here } = UvWorkspace.delivery(isProbe ? [] : closure.flatMap((dir) => packageAt(dir)?.platforms ?? []), supportedPlatforms);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
-            const archives = (selected: readonly string[]) => ['', ...Array.match(selected, { onEmpty: () => ['-*'], onNonEmpty: Array.map((each) => `-${each.replaceAll('-', '_')}`) })].map((suffix) => globIn(outputPath, `${escapeGlob(`${declared.id}-${declared.version}`)}${suffix}.zip`));
+            const archiveName = escapeGlob(`${declared.id}-${declared.version}`);
+            const archives = (selected: readonly string[]) => ['', ...Array.match(selected, { onEmpty: () => ['-*'], onNonEmpty: Array.map((each) => `-${each.replaceAll('-', '_')}`) })].map((suffix) => globIn(outputPath, `${archiveName}${suffix}.zip`));
             const wheelStore = UndefinedOr.map(options.wheelStore, (path) => resolveOutput(path, root, projectName));
             const environments = (dir: string, name: string) => resolveOutput(posix.join(context.cacheRoot, 'blender', 'environments', '{projectName}'), dir, name);
-            const suiteTargets = ({ dir, name, workspace, dependsOn }: { readonly dir: string; readonly name: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
+            const suiteTargets = (dir: string, name: string, workspace: string) =>
                 Array.fromNullishOr(testSupport).flatMap((support) => {
                     const suiteDeps = Array.dedupe([...local(dir), ...local(support)]).filter((dependency) => dependency !== dir && dependency !== support && dependency !== root);
                     const native = UvWorkspace.nativeBuilds(
                         Array.dedupe([...closure, ...suiteDeps]).flatMap((dependency) => packageAt(dependency)?.builds ?? []),
                         targetName('build'),
                     );
+                    const suitePackage = owners.get(dir)?.name;
+                    const inputs = ['default', { dependentTasksOutputFiles: native.length > 0 ? '**/*' : ARCHIVE_OUTPUTS }, ...[support, ...suiteDeps].flatMap(NxWorkspace.filesIn), ...lockInputs(workspace)];
+                    const dependsOn = dir === root ? packTarget : { projects: [ownerRef], target: packTarget };
+                    const target = { executor: executor('test-host'), dependsOn: [dependsOn, ...native], inputs };
                     return Struct.keys(SUITES)
                         .map((group) => ({ group, files: (suiteFiles.get(dir) ?? []).filter((each) => posix.basename(each).startsWith(`${group}_`)).length }))
                         .filter(({ files }) => files > 0)
                         .map(({ group, files }) => {
-                            const suitePackage = owners.get(dir)?.name;
-                            const sharedInputs = ['default', { dependentTasksOutputFiles: native.length > 0 ? '**/*' : ARCHIVE_OUTPUTS }, ...[support, ...suiteDeps].flatMap(NxWorkspace.filesIn), ...lockInputs(workspace)];
                             const sharedOptions = { manifest: file, workspace, testSupport: support, environmentPath: posix.join(environments(dir, name), group), ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
                             const description = `Runs Blender host ${SUITES[group]} against ${file} built by ${packTarget}`;
-                            const target = { executor: executor('test-host'), dependsOn: [...dependsOn, ...native], inputs: sharedInputs };
                             const sessions = Number.clamp(Math.trunc(Number.min(context.parallel, THREADS.suite) / THREADS.session), { minimum: 1, maximum: files });
                             return group === 'bench'
                                 ? Plugin.bench(context, { ...target, options: { ...sharedOptions, mode: 'bench' }, configurations: BENCHMARKS, weight: context.cores, description })
                                 : { verb: 'test-host', platforms, channels: ['gpu' as const], randomSeed: { flags: ['--hypothesis-seed', '--randomly-seed'] }, target: { ...target, options: { ...sharedOptions, sessions }, weight: sessions * THREADS.session, metadata: { description } } satisfies TargetConfiguration };
                         });
                 });
-            const hostMetadata = (targets: readonly { readonly verb?: string }[]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });
-            const ownSuites = Array.fromNullishOr(owner).flatMap((workspace) => suiteTargets({ dir: root, name: projectName, workspace, dependsOn: [packTarget] }));
+            const hostMetadata = (targets: readonly Plugin['TargetRow'][]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });
+            const ownSuites = Array.fromNullishOr(owner).flatMap((workspace) => suiteTargets(root, projectName, workspace));
             return {
                 projects: {
                     [root]: {
@@ -139,7 +147,7 @@ const plugin = Plugin({
                                     executor: executor('pack'),
                                     cache: true,
                                     ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectSelector), target: targetName('build') }] }),
-                                    inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, '{projectRoot}/**/*', ...Array.fromNullishOr(owner).flatMap(lockInputs), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE')],
+                                    inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, '{projectRoot}/**/*', ...Array.fromNullishOr(owner).flatMap(lockInputs), UvWorkspace.version, NxWorkspace.fileset('LICENSE')],
                                     options: { outputPath, outputs: archives(runningPlatforms), ...(wheelStore !== undefined && { wheelStore }), ...(owner !== undefined && { workspace: owner }), ...(splitPack && { platforms: runningPlatforms }), ...(builderIdentity !== undefined && { builderIdentity }) },
                                     ...(!isProbe && here.length > 0 && { configurations: { release: { platforms: here, outputs: archives(here) } } }),
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: Plugin.help('blender_ext.py build --help') },
@@ -192,13 +200,13 @@ const plugin = Plugin({
                         extraSuites
                             .flatMap((dir) => {
                                 const suiteName = nameOf(dir, `${declared.id}-tests`);
-                                return Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, suiteName, targets: suiteTargets({ dir, name: suiteName, workspace, dependsOn: [{ projects: [ownerRef], target: packTarget }] }) }));
+                                return Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, suiteName, targets: suiteTargets(dir, suiteName, workspace) }));
                             })
                             .filter(({ targets }) => Array.isReadonlyArrayNonEmpty(targets)),
                         ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hostMetadata(targets), clean: { cachePatterns: [escapeGlob(environments(dir, suiteName))] }, targets }],
                     ),
                 },
-                sources: Array.dedupe([...lockFiles.map((lockFile) => escapeGlob(lockFile)), ...[...owners.keys(), root, ...used, ...extraSuites].map((dir) => globIn(dir, Pyproject.file))]),
+                sources: Array.dedupe([...lockFiles.map((lockFile) => escapeGlob(lockFile)), ...[...owners.keys(), root, ...used, ...extraSuites].map((dir) => globIn(dir, UvWorkspace.manifest))]),
                 listings: Array.dedupe([globs[0], ...[root, ...extraSuites].map((dir) => globIn(dir, PATTERNS))]),
                 environment: ['UV_*'],
                 executables: ['uv', 'blender_ext.py'],

@@ -4,7 +4,7 @@ import { LocaleKey } from '@rasm/intl/locale-key';
 import { MotionPolicy } from '@rasm/web-motion/policy';
 import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Transition } from '@rasm/web-motion/transition';
-import { Schema } from 'effect';
+import { Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html, HtmlSubscription } from 'effect/ui/html';
 import { ChartTheme } from '#/theme';
@@ -26,7 +26,7 @@ const Message = UiSchema.TaggedEnum({ Preferred: { reduced: Schema.Boolean } });
 const ChartProvider = Object.assign(
     Html.component({
         name: 'ChartProvider',
-        props: Schema.Struct({ locale: Schema.optionalKey(Locale), format: Schema.optionalKey(Environment.fields.format), theme: Schema.optionalKey(ChartTheme), markBudget: Schema.optionalKey(Schema.Int), transition: Schema.optionalKey(Transition) }),
+        props: Schema.Struct(Struct.omit(Environment.fields, ['hasMotion', 'direction'])).mapFields(Struct.map(Schema.optionalKey)),
         model: Schema.Struct({ reduced: Schema.Boolean }),
         message: Message,
         reads: { motion: { provider: MotionPolicy, optional: true }, language: { provider: LocaleKey, optional: true } },

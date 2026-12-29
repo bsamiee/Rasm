@@ -1,4 +1,4 @@
-import { Data, type Effect, Iterable } from 'effect';
+import { Data, type Effect } from 'effect';
 import type { Rpc, RpcClient, RpcClientError, RpcGroup } from 'effect/rpc';
 import type { Socket } from 'effect/socket';
 
@@ -12,7 +12,7 @@ class Peer<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcCli
     readonly disconnect: (close?: Socket.CloseEvent) => Effect.Effect<void>;
 }> {
     serves<Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>): boolean {
-        return !Iterable.some(group.requests.keys(), (tag) => !this.requests.has(tag));
+        return group.requests.keys().every((tag) => this.requests.has(tag));
     }
 }
 

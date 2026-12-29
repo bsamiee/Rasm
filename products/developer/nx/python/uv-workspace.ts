@@ -11,8 +11,6 @@ import { Ini, Toml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LOCK = 'uv.lock';
-const MANIFEST = 'pyproject.toml';
 const SEPARATORS = /[\-._]+/gv;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
 const UNSUPPORTED_TAG = /^(?:android|ios|maccatalyst|musllinux|tvos)_/iv;
@@ -65,6 +63,10 @@ const Pyproject = Schema.Struct({ project: Schema.optionalKey(ProjectTable), 'bu
 const decodePyproject = Schema.decodeUnknownOption(Pyproject);
 
 class UvWorkspace {
+    static readonly Project = Schema.Struct({ project: Schema.optionalKey(Schema.Struct({ name: Schema.NonEmptyString, scripts: ProjectTable.fields.scripts })) });
+    static readonly lockFile = 'uv.lock';
+    static readonly manifest = 'pyproject.toml';
+    static readonly version = { runtime: 'uv --color never --project . self version --short' };
     static readonly #graphs = new WeakMap<object, Map<string, ReturnType<typeof readWorkspace>>>();
     static readonly #settingsByGraph = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof readSettings>>>();
     readonly id: string;
@@ -215,7 +217,7 @@ class UvWorkspace {
     static readonly delivery = (wheels: readonly string[], parts: readonly string[]) => {
         const cross = wheels.filter((wheel) => Option.contains(NxWorkspace.platform(wheel), 'win32'));
         const makers = Array.dedupe(Array.getSomes(Array.difference(wheels, cross).map(NxWorkspace.system))).toSorted();
-        const made = parts.map((part) => ({ part, maker: makers.find((system) => Option.contains(NxWorkspace.system(part), system)) ?? makers[0] }));
+        const made = parts.map((part) => ({ part, maker: Option.getOrUndefined(Option.filter(NxWorkspace.system(part), (system) => makers.includes(system))) ?? makers[0] }));
         const running = Option.getOrUndefined(NxWorkspace.system(`${process.platform}-${process.arch}`));
         return { cross, systems: Array.dedupe(made.flatMap(({ maker }) => Array.fromNullishOr(maker))), here: made.filter(({ maker = running }) => maker === running).map(Struct.get('part')) };
     };
@@ -233,7 +235,7 @@ const readSettings = (file: string) =>
     FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
         Effect.flatMap((text) => (posix.extname(file) === '.toml' ? Effect.fromResult(Toml.parse(text)) : Effect.succeed(Ini.parse(text)))),
         Effect.map((table) => {
-            const doc = posix.basename(file) === MANIFEST ? Option.getOrUndefined(decodePyproject(table)) : undefined;
+            const doc = posix.basename(file) === UvWorkspace.manifest ? Option.getOrUndefined(decodePyproject(table)) : undefined;
             const hatch = doc?.tool?.hatch?.build;
             const { sdist, wheel } = hatch?.targets ?? {};
             const hooked = [hatch, sdist, wheel].some((target) => target?.hooks !== undefined);
@@ -250,15 +252,15 @@ const readSettings = (file: string) =>
     );
 
 const readWorkspace = (workspaceRoot: string, root: string) => {
-    const lock = posix.join(root, LOCK);
+    const lock = posix.join(root, UvWorkspace.lockFile);
     const folder = join(workspaceRoot, root);
-    const uv = (...args: readonly string[]) => runProcess(['uv', '--color', 'never', 'workspace', ...args], { cwd: folder, env: { UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } });
+    const uv = (...args: readonly string[]) => runProcess(['uv', '--color', 'never', 'workspace', ...args], { cwd: folder, env: { UV_PROJECT_ENVIRONMENT: posix.join(UvWorkspace.lockFile, 'environment') } });
     const list = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ lines }) => lines.filter(String.isNonEmpty));
     return uv('metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet').pipe(
         Effect.flatMap(({ stdout }) => NxWorkspace.decode(Metadata, lock)(stdout)),
         Effect.tap(({ members }) =>
-            FileSystem.FileSystem.use((fs) => Effect.filter(members, ({ path }) => Effect.map(fs.exists(join(path, MANIFEST)), (exists) => !exists), { concurrency: 'unbounded' })).pipe(
-                Effect.filterOrFail(Array.isReadonlyArrayEmpty, (missingMembers) => NxError.of({ _tag: 'Mismatch', expected: 'the members of the workspace, run uv lock', actual: `${missingMembers.map(Struct.get('name')).join(', ')} without a pyproject.toml` }, lock)),
+            FileSystem.FileSystem.use((fs) => Effect.filter(members, ({ path }) => Effect.map(fs.exists(join(path, UvWorkspace.manifest)), (exists) => !exists), { concurrency: 'unbounded' })).pipe(
+                Effect.filterOrFail(Array.isReadonlyArrayEmpty, (missingMembers) => NxError.of({ _tag: 'Mismatch', expected: 'the members of the workspace, run uv lock', actual: `${missingMembers.map(Struct.get('name')).join(', ')} without a ${UvWorkspace.manifest}` }, lock)),
             ),
         ),
         Effect.map((metadata) => new UvWorkspace(root, metadata)),

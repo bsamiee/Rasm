@@ -33,13 +33,14 @@ const answer = Effect.fnUntraced(function* (event: typeof Interaction.Type, dead
     return yield* isComponent && Option.isNone(DiscordChat.normalizeInteraction(event)) ? Effect.succeed(HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE })) : accepted;
 });
 
-const layer = ({ path, publicKey, deadline = Duration.seconds(2), tolerance, maxBodySize }: InteractionsOptions) => Endpoint.make({ ...endpoint, tolerance, maxBodySize }).layerReceiver({ path, secrets: [publicKey], handle: ({ event }) => answer(event, deadline) });
+const layer = ({ path, publicKey, deadline = Duration.seconds(2), tolerance, maxBodySize }: InteractionsOptions) =>
+    Endpoint.make({ scheme: Discord.scheme, payload: Interaction, tolerance, maxBodySize, handshake: ({ type }) => (type === InteractionTypes.PING ? HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.PONG }) : undefined) }).layerReceiver({
+        path,
+        secrets: [publicKey],
+        handle: ({ event }) => answer(event, deadline),
+    });
 
 const DiscordInteractions = { layer, layerConfig: (options: Config.Config<InteractionsOptions>) => options.pipe(Effect.map(layer), Layer.unwrap) };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const endpoint = Endpoint.make({ scheme: Discord.scheme, payload: Interaction, handshake: ({ type }) => (type === InteractionTypes.PING ? HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.PONG }) : undefined) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

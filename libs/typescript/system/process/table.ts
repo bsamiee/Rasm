@@ -1,7 +1,7 @@
 import { Array, type ByteSize, Context, DateTime, Duration, Effect, Exit, FileSystem, flow, Iterable, Layer, Option, Order, PlatformError, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { type ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { ProcessError } from '#/errors';
-import { processStat } from '#/process-stat';
+import { ProcessStat } from '#/process-stat';
 import type { ProcessResult } from '#/result';
 import { runProcess } from '#/run';
 import { Signal } from '#/signal';
@@ -9,7 +9,6 @@ import { Signal } from '#/signal';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const READS = { concurrency: 'navigator' in globalThis ? navigator.hardwareConcurrency : 1 };
-const DEAD = /^[XZx]/v;
 
 // --- [PROCFS]
 
@@ -185,12 +184,12 @@ const readProc = Effect.fnUntraced(function* (fs: FileSystem.FileSystem) {
     const readStats = Effect.fnUntraced(function* (pids: readonly number[]) {
         const boot = yield* fs.readFileString(BOOT_ID);
         const files = yield* readFiles(pids, 'stat');
-        return yield* Effect.fromResult(Result.all(Array.flatMapNullishOr(pids, (pid) => files.get(pid)).map((text) => processStat(text, boot)))).pipe(Effect.mapError(invalidData('processes')));
+        return yield* Effect.fromResult(Result.all(Array.flatMapNullishOr(pids, (pid) => files.get(pid)).map((text) => ProcessStat.parse(text, boot)))).pipe(Effect.mapError(invalidData('processes')));
     });
     const find = findInstances(readStats);
     return {
         find,
-        instance: (pid: number) => Effect.map(readStats([pid]), (rows) => Array.findFirst(rows, ({ state, instance }) => (DEAD.test(state) ? Option.none() : Option.some(instance)))),
+        instance: (pid: number) => Effect.map(readStats([pid]), (rows) => Array.findFirst(rows, ({ state, instance }) => (ProcessStat.isDead(state) ? Option.none() : Option.some(instance)))),
         processes: Effect.gen(function* () {
             const stats = yield* Effect.flatMap(fs.readDirectory(PROC), (names) => readStats(names.filter((name) => /^\d+$/v.test(name)).map(Number)));
             const system = yield* fs.readFileString(`${PROC}/stat`);
@@ -298,7 +297,7 @@ const fromCommands = () => {
     const instance = Effect.fnUntraced(function* (pid: number) {
         const result = yield* runProcess(['ps', '-p', `${pid}`, '-o', 'stat=,lstart='], OUTPUT);
         const [state = '', ...started] = result.stdout.trim().split(/\s+/v);
-        return yield* (result.hasExitCode(1) && state === '') || DEAD.test(state) ? Effect.succeedNone : Effect.mapBoth(decodeStarted(started.join(' ')), { onFailure: invalidData('instance'), onSuccess: flow(instanceOf, Option.some) });
+        return yield* (result.hasExitCode(1) && state === '') || ProcessStat.isDead(state) ? Effect.succeedNone : Effect.mapBoth(decodeStarted(started.join(' ')), { onFailure: invalidData('instance'), onSuccess: flow(instanceOf, Option.some) });
     });
     const find = findInstances((pids) => listProcesses('-p', pids.join(',')));
     return {

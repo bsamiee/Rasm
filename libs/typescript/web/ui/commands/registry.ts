@@ -2,7 +2,7 @@ import { isForeground } from '@rasm/web-interaction/focus/is-foreground';
 import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { type AppHotkeyBinding, areHotkeysEqual, getHotkeyManager, resolveHotkeys } from '@tanstack/hotkeys';
-import { Array, Effect, Equal, Function, MutableRef, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, MutableRef, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Stream, String, Struct, UndefinedOr } from 'effect';
 import { AsyncResult, type AtomRegistry } from 'effect/reactivity';
 import { type Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -27,25 +27,14 @@ interface CommandForm<out Msg> {
     readonly toMessage: (values: Record.ReadonlyRecord<string, string>) => Option.Option<Msg>;
 }
 
-interface ActionProperties extends Pick<ActionButton<unknown, unknown>, 'id' | 'label' | 'description' | 'group' | 'tone' | 'keywords' | 'shortcut' | 'disabled' | 'checked' | 'effect' | 'hold'> {
+interface CommandMenu<Msg, R> extends Omit<ActionMenu<Msg, R>, 'actions'>, Pick<ActionButton<Msg, R>, 'keywords' | 'shortcut'> {
     readonly result?: AsyncResult.AsyncResult<unknown, unknown> | undefined;
-    readonly repeats?: boolean | undefined;
-    readonly form?: CommandForm<unknown> | undefined;
     readonly defaultAction?: string | undefined;
-    readonly onQuery?: ((query: string) => unknown) | undefined;
-    readonly message?: unknown;
-    readonly href?: string | undefined;
-    readonly actions?: readonly (ActionProperties | null)[] | undefined;
-}
-
-type CommandButton<Msg, R> = ActionButton<Msg, R> & { readonly repeats?: boolean | undefined; readonly form?: CommandForm<Msg> | undefined; readonly actions?: undefined };
-
-interface CommandMenu<Msg, R> extends Omit<ActionMenu<Msg, R>, 'actions'>, Pick<ActionProperties, 'keywords' | 'shortcut' | 'result' | 'defaultAction'> {
     readonly onQuery?: ((query: string) => Msg) | undefined;
     readonly actions: readonly (Command<Msg, R> | null)[];
 }
 
-type Command<Msg, R> = CommandButton<Msg, R> | CommandMenu<Msg, R>;
+type Command<Msg, R> = (ActionButton<Msg, R> & { readonly repeats?: boolean | undefined; readonly form?: CommandForm<Msg> | undefined; readonly actions?: undefined }) | CommandMenu<Msg, R>;
 
 const HotkeySchema = Schema.declare((value): value is NonNullable<AppHotkeyBinding> => Predicate.isString(value) || Predicate.isObject(value) || Array.isArray(value));
 
@@ -73,13 +62,15 @@ const OfferEvent = UiSchema.TaggedEnum({ Ran: Run.fields });
 
 // --- [COMMANDS]
 
-const getActionId = ({ id, label }: Pick<ActionProperties, 'id' | 'label'>): string => id ?? label;
+const getActionId = ({ id, label }: Pick<ActionButton<unknown>, 'id' | 'label'>): string => id ?? label;
 
 const isSameHotkey = (left: AppHotkeyBinding, right: AppHotkeyBinding): boolean => resolveHotkeys(left).some((hotkey) => resolveHotkeys(right).some((other) => areHotkeysEqual(hotkey, other)));
 
-const toCommands = (actions: readonly (ActionProperties | null)[], parent: typeof OfferedCommand.Type | undefined): readonly (typeof OfferedCommand.Type)[] =>
+const collect = <Msg, R>(actions: readonly (Command<Msg, R> | null)[], parent?: typeof OfferedCommand.Type): readonly { readonly action: Command<Msg, R>; readonly command: typeof OfferedCommand.Type }[] =>
     actions.filter(Predicate.isNotNull).flatMap((action) => {
-        const { label, description, group, tone, keywords, shortcut, disabled = false, result, checked, repeats = false, form, defaultAction, onQuery } = action;
+        const { label, description, group, tone, keywords, shortcut, disabled = false, result } = action;
+        const button = action.actions === undefined ? action : undefined;
+        const menu = action.actions === undefined ? undefined : action;
         const id = `${parent === undefined ? '' : `${parent.id}/`}${getActionId(action)}`;
         const command = {
             id,
@@ -97,44 +88,29 @@ const toCommands = (actions: readonly (ActionProperties | null)[], parent: typeo
             parentLabel: parent?.label,
             rowId: parent?.rowId ?? (parent?.isMenu === false ? parent.id : undefined),
             isQueryResult: parent?.handlesQuery === true,
-            handlesQuery: onQuery !== undefined,
-            defaultActionId: UndefinedOr.map(defaultAction, (actionId) => `${id}/${actionId}`),
-            checked,
-            repeats,
-            form,
-            isMenu: action.actions !== undefined && [defaultAction, action.message, action.href].every(Predicate.isUndefined),
+            handlesQuery: menu?.onQuery !== undefined,
+            defaultActionId: UndefinedOr.map(menu?.defaultAction, (actionId) => `${id}/${actionId}`),
+            checked: button?.checked,
+            repeats: button?.repeats ?? false,
+            form: button?.form,
+            isMenu: menu !== undefined && menu.defaultAction === undefined && menu.message === undefined && menu.href === undefined,
         };
-        return [command, ...toCommands(action.actions ?? [], command)];
+        return [{ action, command }, ...collect(action.actions ?? [], command)];
     });
 
-const listCommands = Function.memoize((actions: readonly ActionProperties[]) => toCommands(actions, undefined));
+const indexActions = Function.memoize(<Msg, R>(actions: readonly Command<Msg, R>[]) => {
+    const entries = collect(actions);
+    const byId = new Map(entries.toReversed().map(({ command, action }) => [command.id, action] as const));
+    const effects = new Map(entries.flatMap(({ command, action }) => (action.actions === undefined && action.effect !== undefined && action.hold === undefined ? [[command.id, action.effect] as const] : [])));
+    return { commands: entries.map(Struct.get('command')), byId, effects };
+});
 
 const listShortcuts = Function.memoize((commands: readonly (typeof OfferedCommand.Type)[]) => commands.filter(({ rowId }) => rowId === undefined).flatMap(({ id, defaultActionId = id, shortcut, repeats }) => Array.fromNullishOr(shortcut).map((hotkey) => ({ commandId: defaultActionId, hotkey, repeats }))));
 
-const toEffects = (actions: readonly (ActionProperties | null)[], prefix: string): readonly (readonly [string, NonNullable<ActionProperties['effect']>])[] =>
-    actions.filter(Predicate.isNotNull).flatMap((action) => {
-        const id = `${prefix}${getActionId(action)}`;
-        return [...(action.effect === undefined || action.hold !== undefined ? [] : [[id, action.effect] as const]), ...toEffects(action.actions ?? [], `${id}/`)];
-    });
-
-const listEffects = Function.memoize((actions: readonly ActionProperties[]) => new Map(toEffects(actions, '')));
-
 const isEnabled = ({ disabled, busy, isMenu }: typeof OfferedCommand.Type, row: typeof OfferedCommand.Type | undefined): boolean => !disabled && (isMenu || !busy) && row?.busy !== true;
 
-const isMenuAction = <Msg, R>(action: Command<Msg, R>): action is CommandMenu<Msg, R> => action.actions !== undefined;
-
-const getMessage = <Msg, R>(action: Command<Msg, R>, { values, query }: Pick<typeof Run.Type, 'values' | 'query'>): Msg | undefined => {
-    const getButtonMessage = ({ hold, message, form }: CommandButton<Msg, R>) => hold?.instead ?? message ?? Option.getOrUndefined(Option.flatMap(Option.fromUndefinedOr(form), ({ toMessage }) => toMessage(values)));
-    const getMenuMessage = ({ message, onQuery }: CommandMenu<Msg, R>) => (query === undefined ? message : onQuery?.(query));
-    return isMenuAction(action) ? getMenuMessage(action) : getButtonMessage(action);
-};
-
-const findAction = <Msg, R>(actions: readonly (Command<Msg, R> | null)[], id: string): Command<Msg, R> | undefined =>
-    actions
-        .filter(Predicate.isNotNull)
-        .filter((action) => id === getActionId(action) || id.startsWith(`${getActionId(action)}/`))
-        .map((action) => (id === getActionId(action) ? action : findAction(action.actions ?? [], id.slice(getActionId(action).length + 1))))
-        .find(Predicate.isNotUndefined);
+const getMessage = <Msg, R>(action: Command<Msg, R>, { values, query }: typeof Run.Type): Msg | undefined =>
+    action.actions === undefined ? (action.hold?.instead ?? action.message ?? UndefinedOr.map(action.form, ({ toMessage }) => Option.getOrUndefined(toMessage(values)))) : UndefinedOr.match(query, { onUndefined: () => action.message, onDefined: (text) => action.onQuery?.(text) });
 
 // --- [REACH]
 
@@ -172,7 +148,7 @@ const CommandShortcuts = Mount.makeStream('CommandShortcuts', { args: { bindings
             MutableRef.set(latestBindings, bindings);
             return getKeys();
         }),
-        Stream.changesWith((left, right) => Equal.equals(left, right)),
+        Stream.changes,
     );
     return Shortcuts.stream(getKeys(), { target: node.ownerDocument, accepts: (commandId) => isReachable(node) && !isBoundByEarlierOffer(commandId) }, keyChanges).pipe(Stream.map(({ id }) => ({ offerId: node.id, commandId: id })));
 });
@@ -266,20 +242,22 @@ const CommandRegistry = Object.assign(Registry, {
             toMessage: (values) => Option.map(decodeValues(values), toMessage),
         };
     },
-    offer: <Msg, R = never>(h: Html.H<Msg>, actions: readonly Command<Msg, R>[], { key = 'commands' }: { readonly key?: string } = {}): View.Child<Msg, R | Component.Shared.Of<typeof Registry> | AtomRegistry.AtomRegistry> =>
-        Offer(h, {
+    offer: <Msg, R = never>(h: Html.H<Msg>, actions: readonly Command<Msg, R>[], { key = 'commands' }: { readonly key?: string } = {}): View.Child<Msg, R | Component.Shared.Of<typeof Registry> | AtomRegistry.AtomRegistry> => {
+        const { commands, effects, byId } = indexActions(actions);
+        return Offer(h, {
             key,
-            props: { commands: listCommands(actions), effects: listEffects(actions) },
-            onEmit: { Ran: (run) => UndefinedOr.map(findAction(actions, run.commandId), (action) => getMessage(action, run)) },
+            props: { commands, effects },
+            onEmit: { Ran: (run) => UndefinedOr.map(byId.get(run.commandId), (action) => getMessage(action, run)) },
             view: ({ runs, run: trigger, marker }) =>
                 marker(h.span).children(
                     runs.map((run) => {
-                        const action = findAction(actions, run.commandId);
-                        const part = action === undefined || isMenuAction(action) ? undefined : action.part;
+                        const action = byId.get(run.commandId);
+                        const part = action?.actions === undefined ? action?.part : undefined;
                         return trigger(h.span.key(`${run.runId}`), run, UndefinedOr.map(action, getActionId)).children(action?.href === undefined ? part?.(h.button) : h.a.attr('href', action.href));
                     }),
                 ),
-        }),
+        });
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

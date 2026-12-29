@@ -104,25 +104,15 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
 
         const listEntries = (operation: string, { prefix = '', limit = globalThis.Number.POSITIVE_INFINITY, pageSize = limit, concurrency = 16 }: ListOptions = {}, delimiter = '') => {
             const refuse = toError(operation, prefix);
-            const folderOf = (key: string) => (delimiter === '' ? Option.none<string>() : Option.map(String.indexOf(delimiter, prefix.length)(key), (index) => key.slice(0, index + delimiter.length)));
             const entries: Stream.Stream<typeof Entry.Type, ObjectStorageError> =
                 'entries' in provider.list
                     ? provider.list.entries(Record.filter({ prefix, delimiter }, String.isNonEmpty), Math.min(limit, pageSize, provider.list.limit)).pipe(Stream.mapEffect(toEntry), Stream.mapError(refuse))
                     : provider.list.keys(prefix).pipe(
-                          Effect.mapBoth({
-                              onFailure: refuse,
-                              onSuccess: (keys) =>
-                                  keys
-                                      .filter((key) => key.startsWith(prefix))
-                                      .toSorted(Order.String)
-                                      .map((key) => Option.getOrElse(folderOf(key), () => key)),
-                          }),
-                          Effect.map(Array.dedupeAdjacent),
+                          Effect.mapBoth({ onFailure: refuse, onSuccess: (keys) => keys.filter((key) => key.startsWith(prefix)).toSorted(Order.String) }),
                           Stream.fromIterableEffect,
-                          Stream.mapEffect(
-                              (key): Effect.Effect<Option.Option<typeof Entry.Type>, ObjectStorageError> => (Option.isSome(folderOf(key)) ? Effect.succeedSome(Entry.cases.Folder.make({ prefix: key })) : Effect.map(find(operation, key), (object) => Option.map(object, (info) => Entry.cases.Object.make({ info })))),
-                              { concurrency },
-                          ),
+                          Stream.map((key) => (delimiter === '' ? key : Option.match(String.indexOf(key, delimiter, prefix.length), { onNone: () => key, onSome: (index) => Entry.cases.Folder.make({ prefix: key.slice(0, index + delimiter.length) }) }))),
+                          Stream.changes,
+                          Stream.mapEffect((item): Effect.Effect<Option.Option<typeof Entry.Type>, ObjectStorageError> => (Predicate.isString(item) ? Effect.map(find(operation, item), (object) => Option.map(object, (info) => Entry.cases.Object.make({ info }))) : Effect.succeedSome(item)), { concurrency }),
                           Stream.filterMap(Result.fromOption(Function.constVoid)),
                       );
             return entries.pipe(Stream.take(limit), Stream.withSpan(`ObjectStorage.${operation}`));
@@ -155,12 +145,13 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                 },
                 Effect.mapError(({ reason, cause, key }) => ObjectStorageError.of(reason, 'copy', cause, { key })),
             ),
-            delete: Effect.fn('ObjectStorage.delete')((keys: string | readonly string[], { concurrency = 16 }: { readonly concurrency?: number | undefined } = {}) =>
-                Effect.andThen(
-                    checkKeys('delete', Array.ensure(keys)),
-                    Effect.forEach(Array.chunksOf(Array.ensure(keys), provider.delete.limit), (chunk) => Effect.mapError(provider.delete.run(chunk), toError('delete', chunk.length === 1 ? chunk[0] : undefined)), { concurrency, discard: true }),
-                ),
-            ),
+            delete: Effect.fn('ObjectStorage.delete')((input: string | readonly string[], { concurrency = 16 }: { readonly concurrency?: number | undefined } = {}) => {
+                const keys = Array.ensure(input);
+                return Effect.andThen(
+                    checkKeys('delete', keys),
+                    Effect.forEach(Array.chunksOf(keys, provider.delete.limit), (chunk) => Effect.mapError(provider.delete.run(chunk), toError('delete', chunk.length === 1 ? chunk[0] : undefined)), { concurrency, discard: true }),
+                );
+            }),
             abortUpload: Effect.fn('ObjectStorage.abortUpload')((key: string, uploadId: string) =>
                 checkKeys('abortUpload', [key]).pipe(
                     Effect.andThen(requireSupport(provider.abortUpload, 'abortUpload', key)),

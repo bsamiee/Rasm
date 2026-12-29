@@ -2,6 +2,7 @@ import { hash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { delimiter, join, posix } from 'node:path';
 import process, { arch, platform } from 'node:process';
+import { UvWorkspace } from '@rasm/nx-python/uv-workspace';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -19,7 +20,6 @@ class BlenderManifest extends Schema.Class<BlenderManifest, { readonly brand: un
     document: Schema.Record(Schema.String, Schema.Unknown),
 }) {
     static readonly file = 'blender_manifest.toml';
-    static readonly lockFile = 'uv.lock';
     static readonly extensionsPlatform = Schema.URLFromString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('https://extensions.blender.org')));
     static readonly extensionCommand = ['run', '--no-project', 'python', '-c', "import os, runpy, shutil, sys; sys.argv[0] = shutil.which('blender_ext.py', os.F_OK); runpy.run_path(sys.argv[0], run_name='__main__')"] as const;
     static readonly extensionCommandDigest = (): Option.Option<string> =>
@@ -34,7 +34,7 @@ class BlenderManifest extends Schema.Class<BlenderManifest, { readonly brand: un
         options: Schema.optionalKey(Schema.Struct({ 'minimum-libc-version': Schema.optionalKey(Schema.Struct({ glibc: Schema.optionalKey(Schema.NonEmptyString) })) })),
         manifest: Schema.optionalKey(Schema.Struct({ constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.optionalKey(Schema.String), marker: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) })),
     });
-    static readonly readLock = (root: string, workspace: string | undefined) => UndefinedOr.match(workspace, { onUndefined: () => Effect.undefined, onDefined: (folder) => NxWorkspace.decodeFile(BlenderManifest.Lock, posix.join(folder, BlenderManifest.lockFile), { root, parse: Toml.parse }) });
+    static readonly readLock = (root: string, workspace: string | undefined) => UndefinedOr.match(workspace, { onUndefined: () => Effect.undefined, onDefined: (folder) => NxWorkspace.decodeFile(BlenderManifest.Lock, posix.join(folder, UvWorkspace.lockFile), { root, parse: Toml.parse }) });
     static readonly decoding = { parse: (text: string) => Result.map(Toml.parse(text), (document) => ({ ...document, document })) };
 
     // --- [ARCHIVES]

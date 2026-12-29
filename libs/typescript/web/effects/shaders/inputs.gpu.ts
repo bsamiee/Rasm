@@ -6,7 +6,9 @@ import { d, std, tgpu } from 'typegpu';
 
 const texture = d.texture2d(d.f32);
 
-const layout = tgpu.bindGroupLayout({ frameValues: { uniform: d.struct({ extent: d.vec2f, box: d.vec2f, bleed: d.f32, time: d.f32, delta: d.f32, step: d.f32, count: d.f32, presses: d.f32 }) }, linear: { sampler: 'filtering' }, rampRows: { texture }, recordRows: { texture }, pressRows: { texture } });
+const Frame = d.struct({ extent: d.vec2f, box: d.vec2f, bleed: d.f32, time: d.f32, delta: d.f32, step: d.f32, count: d.f32, presses: d.f32 });
+
+const layout = tgpu.bindGroupLayout({ frameValues: { uniform: Frame }, linear: { sampler: 'filtering' }, rampRows: { texture }, recordRows: { texture }, pressRows: { texture } });
 
 const position = tgpu.privateVar(d.vec2f);
 
@@ -52,15 +54,9 @@ const frameSampler = <const Name extends string>(name: Name) => {
             const far = near.mul(-1).add(1);
             const low = std.floor(seat).sub(0.5).add(near.sub(cubes.xy).div(near)).div(size);
             const high = std.floor(seat).add(1.5).add(cubes.zw.div(far)).div(size);
-            const upper = std
-                .textureSampleLevel(image.$, layout.$.linear, low, d.f32(level))
-                .mul(near.x)
-                .add(std.textureSampleLevel(image.$, layout.$.linear, d.vec2f(high.x, low.y), d.f32(level)).mul(far.x));
-            const lower = std
-                .textureSampleLevel(image.$, layout.$.linear, d.vec2f(low.x, high.y), d.f32(level))
-                .mul(near.x)
-                .add(std.textureSampleLevel(image.$, layout.$.linear, high, d.f32(level)).mul(far.x));
-            return upper.mul(near.y).add(lower.mul(far.y));
+            const upper = std.mix(std.textureSampleLevel(image.$, layout.$.linear, low, d.f32(level)), std.textureSampleLevel(image.$, layout.$.linear, d.vec2f(high.x, low.y), d.f32(level)), far.x);
+            const lower = std.mix(std.textureSampleLevel(image.$, layout.$.linear, d.vec2f(low.x, high.y), d.f32(level)), std.textureSampleLevel(image.$, layout.$.linear, high, d.f32(level)), far.x);
+            return std.mix(upper, lower, far.y);
         },
     };
 };
@@ -85,34 +81,7 @@ const ShaderInputs = {
     position,
     light: tgpu.privateVar(d.f32),
     lift: tgpu.privateVar(d.f32),
-    extent: () => {
-        'use gpu';
-        return d.vec2f(layout.$.frameValues.extent);
-    },
-    cssSize: () => {
-        'use gpu';
-        return d.vec2f(layout.$.frameValues.box);
-    },
-    bleed: () => {
-        'use gpu';
-        return layout.$.frameValues.bleed;
-    },
-    time: () => {
-        'use gpu';
-        return layout.$.frameValues.time;
-    },
-    delta: () => {
-        'use gpu';
-        return layout.$.frameValues.delta;
-    },
-    step: () => {
-        'use gpu';
-        return layout.$.frameValues.step;
-    },
-    recordCount: () => {
-        'use gpu';
-        return layout.$.frameValues.count;
-    },
+    frame: tgpu.accessor(Frame, () => layout.$.frameValues),
     uv: (offset = d.vec2f()) => {
         'use gpu';
         return position.$.add(offset).div(layout.$.frameValues.extent);
@@ -160,10 +129,6 @@ const ShaderInputs = {
     record: (index: number, column: number) => {
         'use gpu';
         return std.textureLoad(layout.$.recordRows, d.vec2i(d.i32(column), d.i32(index)), 0).xy;
-    },
-    presses: () => {
-        'use gpu';
-        return layout.$.frameValues.presses;
     },
     press: (index: number) => {
         'use gpu';

@@ -391,11 +391,8 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                 const referenceMatches = entry.align(entry.foreignKeys, live.references, {
                     fits: (row, link) => {
                         const target = resolved.resolveTarget(row.target);
-                        return (
-                            Equal.equals({ columns: Array.map(row.columns, entry.renamed), target: target.name, onDelete: row.onDelete }, Struct.pick(link, ['columns', 'target', 'onDelete'])) &&
-                            !reads(row.columns, typeChangeNames) &&
-                            !row.to.some((name) => typeChangesByTable.get(target.name)?.has(target.renamed(name)))
-                        );
+                        const to = row.to.map(target.renamed);
+                        return Equal.equals({ columns: Array.map(row.columns, entry.renamed), target: target.name, onDelete: row.onDelete, to }, Struct.pick(link, ['columns', 'target', 'onDelete', 'to'])) && !reads(row.columns, typeChangeNames) && !to.some((name) => typeChangesByTable.get(target.name)?.has(name));
                     },
                     severed,
                 });

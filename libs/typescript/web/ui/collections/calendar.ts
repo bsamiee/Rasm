@@ -11,7 +11,7 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const minutesPerDay = 1440;
+const minutesPerDay = Duration.toMinutes('1 day');
 
 const twoLineMinutes = 45;
 
@@ -25,7 +25,7 @@ const dateFormat: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric'
 
 const timeFormat: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: 'numeric' };
 
-const periodDurations: Readonly<Record<typeof Period.Type, Temporal.DurationLike>> = { day: { days: 1 }, week: { days: 7 }, month: { months: 1 } };
+const periodDurations: Readonly<Record<typeof Period.Type, Temporal.DurationLike>> = { day: { days: 1 }, week: { weeks: 1 }, month: { months: 1 } };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -98,18 +98,18 @@ const formatIsoDate = (date: Temporal.PlainDate) => date.withCalendar('iso8601')
 
 const minuteOfDay = ({ hour, minute }: Temporal.ZonedDateTime) => hour * 60 + minute;
 
-const startOfWeek = (date: Temporal.PlainDate, firstDay: number) => date.subtract({ days: (date.dayOfWeek - firstDay + 7) % 7 });
+const startOfWeek = (date: Temporal.PlainDate, firstDay: number) => date.subtract({ days: (date.dayOfWeek - firstDay + date.daysInWeek) % date.daysInWeek });
 
 const listDays = (start: Temporal.PlainDate, count: number) => Array.makeBy(count, (index) => start.add({ days: index }));
 
 const listWeeks = (date: Temporal.PlainDate, period: typeof Period.Type, firstDay: number): readonly Array.NonEmptyReadonlyArray<Temporal.PlainDate>[] =>
     Match.value(period).pipe(
         Match.when('day', () => [Array.of(date)]),
-        Match.when('week', () => [listDays(startOfWeek(date, firstDay), 7)]),
+        Match.when('week', () => [listDays(startOfWeek(date, firstDay), date.daysInWeek)]),
         Match.when('month', () => {
             const firstOfMonth = date.with({ day: 1 });
             const start = startOfWeek(firstOfMonth, firstDay);
-            return Array.chunksOf(listDays(start, Math.ceil((start.until(firstOfMonth).days + date.daysInMonth) / 7) * 7), 7);
+            return Array.chunksOf(listDays(start, Math.ceil((start.until(firstOfMonth).days + date.daysInMonth) / date.daysInWeek) * date.daysInWeek), date.daysInWeek);
         }),
         Match.exhaustive,
     );
@@ -240,8 +240,10 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
         }),
     );
     const timedEvents = events.filter(Predicate.not(isMultiDay));
-    const firstHour = timedEvents.reduce((hour, { start, end }) => Number.min(hour, start.toPlainDate().equals(end.toPlainDate()) ? start.hour : 0), hours.start);
-    const lastHour = timedEvents.reduce((hour, { start, end }) => Number.max(hour, start.toPlainDate().equals(end.toPlainDate()) ? Math.ceil(minuteOfDay(end) / 60) : 24), hours.end);
+    const { start: firstHour, end: lastHour } = timedEvents.reduce((visible, { start, end }) => {
+        const sameDay = start.toPlainDate().equals(end.toPlainDate());
+        return { start: Number.min(visible.start, sameDay ? start.hour : 0), end: Number.max(visible.end, sameDay ? Math.ceil(minuteOfDay(end) / 60) : 24) };
+    }, hours);
     const visibleMinutes = (lastHour - firstHour) * 60;
     const toFraction = (minute: number) => `${(minute - firstHour * 60) / visibleMinutes}`;
     return CalendarState(h, {

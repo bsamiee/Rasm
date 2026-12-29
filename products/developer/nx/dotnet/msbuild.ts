@@ -7,7 +7,12 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { parseXml, XmlElement, XmlText } from '@rgrove/parse-xml';
 import { Array, Cause, Config, Duration, Effect, Filter, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
-import { MsbuildAnalyzer } from '#/msbuild-analyzer';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const PROJECT_EXTENSIONS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
+const SOLUTION_EXTENSIONS = ['.sln', '.slnx'];
+const globFor = (extensions: readonly string[]) => `**/*{${extensions.join(',')}}`;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,10 +60,14 @@ const decodeVersion = Effect.fnUntraced(function* ({ text, file }: { readonly te
 });
 
 const MSBuild = {
+    projects: globFor(PROJECT_EXTENSIONS),
+    manifests: globFor([...PROJECT_EXTENSIONS, ...SOLUTION_EXTENSIONS]),
+    isProject: (file: string) => PROJECT_EXTENSIONS.includes(posix.extname(file).toLowerCase()),
     evaluate: ({ workspaceRoot, configFiles, glob, answers }: Pick<Plugin['Context'], 'workspaceRoot' | 'configFiles' | 'glob' | 'answers'>) => {
         const evaluated = Effect.gen(function* () {
+            const { MsbuildAnalyzer } = yield* Effect.promise(() => import('#/msbuild-analyzer'));
             const analyzer = yield* MsbuildAnalyzer.locateEvaluator(workspaceRoot);
-            const files = Array.dedupe([...configFiles, ...(yield* glob(['**/*.{sln,slnx}'])).flat()]);
+            const files = Array.dedupe([...configFiles, ...(yield* glob([globFor(SOLUTION_EXTENSIONS)])).flat()]);
             const track = (answer: typeof Answer.Type, file: string) => {
                 const own = 'members' in answer ? { files: [...answer.members, ...answer.inputs, ...answer.upgrade], installed: [] } : { files: [...answer.imports, ...answer.locks], installed: [...answer.externalPaths, ...answer.restored.map((restoredFile) => resolve(workspaceRoot, restoredFile))] };
                 return { sources: [...MsbuildAnalyzer.settingsGlobs(posix.dirname(file)), ...[file, ...own.files, ...answer.lookups.missing].map(escapeGlob), ...analyzer.sources], listings: answer.lookups.present.map(escapeGlob), installed: [...analyzer.installed, ...own.installed], executables: ['dotnet'] };
@@ -88,13 +97,17 @@ const MSBuild = {
             const errors = new Map(evaluationErrors);
             const environment = environmentOf(evaluatedAnswers.flatMap(([, { lookups }]) => lookups.variables));
             return {
+                analyzer: Struct.pick(MsbuildAnalyzer, ['environment', 'maxCpuCount']),
                 program: analyzer.program.map((sources) => posix.join('{workspaceRoot}', sources)),
                 stamp: (answer: typeof Answer.Type, file: string, { files: read = [], listings = [], installed = [] }: Partial<Record.ReadonlyRecord<'files' | 'listings' | 'installed', readonly string[]>> = {}) => {
                     const own = track(answer, file);
                     return { ...own, sources: [...own.sources, ...read.map(escapeGlob)], listings: [...own.listings, ...listings.map(escapeGlob)], installed: [...own.installed, ...installed], environment };
                 },
                 solutions: Record.fromEntries(solutions),
-                nodes: projects.map((node) => ({ ...node, configurationPlatforms: Record.fromEntries(node.declared.filter(({ platforms }) => platforms.length > 0).map(({ configuration, platforms }) => [configuration.toLowerCase(), platforms] as const)) })),
+                nodes: projects.map((node) => {
+                    const configurations = Record.fromIterableWith(node.declared, (entry) => [entry.configuration.toLowerCase(), entry]);
+                    return { ...node, root: posix.dirname(node.file), configurations, configurationPlatforms: Record.filter(Record.map(configurations, Struct.get('platforms')), Array.isReadonlyArrayNonEmpty) };
+                }),
                 refuse: (file: string) => Effect.fail(errors.get(file) ?? NxError.of({ _tag: 'Missing', expected: file }, 'MSBuild')),
             };
         });

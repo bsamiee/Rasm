@@ -1,5 +1,5 @@
 import { detectPlatform, getKeyboardLayoutStore, loadKeyboardLayout, matchesKeyboardEvent, parseKeyboardEvent } from '@tanstack/hotkeys';
-import { Array, MutableRef, Option, Schema, Struct } from 'effect';
+import { Array, Option, Schema, Struct } from 'effect';
 import { Subscription, UiSchema } from 'effect/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,22 +12,27 @@ const Event = UiSchema.TaggedEnum({ Invoked: {}, Revealed: {}, Released: {}, Typ
 
 const { Idle, Arming, Holding, Latched, Committed } = State.cases;
 
-const keycaps = [...Array.makeBy(26, (index) => String.fromCodePoint(65 + index)), ...Array.makeBy(10, (digit) => `${digit}`)];
+const printable = /^(?:[^\p{C}\p{Z}]|\P{ASCII}+)$/v;
 
 const letter = (event: KeyboardEvent): Option.Option<string> => {
     const modifiers = Struct.omit(parseKeyboardEvent(event), ['code', 'key']);
     const keycap = () =>
         Option.fromNullishOr(getKeyboardLayoutStore().state?.get(event.code)).pipe(
-            Option.orElse(() => Array.findFirst(keycaps, (name) => matchesKeyboardEvent(event, { ...modifiers, key: name }))),
+            Option.orElse(() => Array.findFirst('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', (name) => matchesKeyboardEvent(event, { ...modifiers, key: name }))),
             Option.getOrElse(() => event.key),
         );
     return Option.some(modifiers.alt && detectPlatform() === 'mac' ? keycap() : event.key).pipe(
         Option.map((text) => text.toLowerCase()),
-        Option.filter((text) => event.altKey && !(event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey) && /^(?:[^\p{C}\p{Z}]|\P{ASCII}+)$/v.test(text)),
+        Option.filter((text) => event.altKey && !(event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey) && printable.test(text)),
     );
 };
 
-const isRelease = (event: KeyboardEvent | PointerEvent): boolean => !(event.altKey || event.ctrlKey || event.metaKey) && (event.type === 'keyup' || ('movementX' in event && (event.movementX !== 0 || event.movementY !== 0)));
+const onRelease = (target: Document, release: (controller: AbortController) => void) => {
+    const controller = new AbortController();
+    const hear = (event: KeyboardEvent | PointerEvent): void => (!(event.altKey || event.ctrlKey || event.metaKey) && (event.type === 'keyup' || ('movementX' in event && (event.movementX !== 0 || event.movementY !== 0))) ? release(controller) : undefined);
+    (['keyup', 'pointermove'] as const).forEach((type) => target.addEventListener(type, hear, { capture: true, signal: controller.signal }));
+    return controller;
+};
 
 const isHeld = (state: typeof State.Type): boolean => State.matchOrElse(state, { Arming: () => true, Holding: () => true, Latched: ({ isModifierHeld }) => isModifierHeld }, () => false);
 
@@ -47,36 +52,23 @@ const SwitcherSession = {
         }),
     modifierRelease: <Message>(toMessage: () => Message, getDocument = () => document): Subscription.Subscription<Message> =>
         Subscription.direct<() => Message, Message>('SwitcherSession.modifierRelease', [], toMessage, (_context, { emit, enter }) => {
-            const controller = new AbortController();
-            (['keyup', 'pointermove'] as const).forEach((type) => {
-                getDocument().addEventListener(type, (event) => (isRelease(event) ? enter((toLatestMessage) => emit(toLatestMessage())) : undefined), { capture: true, signal: controller.signal });
-            });
+            const controller = onRelease(getDocument(), () => enter((toLatestMessage) => emit(toLatestMessage())));
             return () => controller.abort();
         }),
     letters: <Message>(toMessage: (text: string) => Message, getDocument = () => document): Subscription.Subscription<Message> =>
         Subscription.direct<(text: string) => Message, Message>('SwitcherSession.letters', [], toMessage, (_context, { emit, enter }) => {
-            const controller = new AbortController();
-            const options = { capture: true, signal: controller.signal };
-            const isReleased = MutableRef.make(false);
+            const target = getDocument();
+            const controller = onRelease(target, (active) => active.abort());
             const releaseLayout = loadKeyboardLayout();
-            (['keyup', 'pointermove'] as const).forEach((type) => {
-                getDocument().addEventListener(
-                    type,
-                    (event) => {
-                        MutableRef.update(isReleased, (wasReleased) => wasReleased || isRelease(event));
-                    },
-                    options,
-                );
-            });
-            getDocument().addEventListener(
+            target.addEventListener(
                 'keydown',
                 (event) => {
-                    Option.map(MutableRef.get(isReleased) ? Option.none() : letter(event), (text) => {
+                    Option.map(letter(event), (text) => {
                         event.preventDefault();
                         enter((toLatestMessage) => emit(toLatestMessage(text)));
                     });
                 },
-                options,
+                { capture: true, signal: controller.signal },
             );
             return () => {
                 controller.abort();

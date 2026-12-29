@@ -145,7 +145,7 @@ const platform = defineRules(import.meta.url, {
                     .flatMap(({ local }) => program.reads(local))
                     .flatMap((use) => paths(program, use))
                     .filter((node) => isPathname(program, node))
-                    .map((node) => ({ node, messageId: 'pathname', to: node.type === 'MemberExpression' && Node.key(node) === 'pathname' ? [{ range: node.range, text: program.text(node.object) }] : undefined })),
+                    .map((node) => ({ node, messageId: 'pathname', to: node.type === 'MemberExpression' && Node.key(node) === 'pathname' ? [{ range: node.range, text: program.source.getText(node.object) }] : undefined })),
             MetaProperty: ({ meta, parent }, program) =>
                 meta.name === 'import' &&
                 LOCATIONS.has(Node.key(parent) ?? '') &&

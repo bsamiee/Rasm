@@ -53,11 +53,10 @@ const BitmapCanvas = Html.component({
     onPropsChange: (props, previous) => (Equal.byReferenceUnsafe(props.source) === previous.source && props.subject === previous.subject ? undefined : Message.Reloaded()),
     update: { Loaded: ($) => $.evolve({ status: 'loaded' }), FailedLoad: ($) => $.evolve({ status: 'error' }), Reloaded: ($) => $.evolve({ status: 'loading' }) },
     view: (h, { status }) => {
-        const { source, subject, alt, color, placeholder } = h.props;
-        const loading = status === 'loading';
+        const { source, subject, alt } = h.props;
         return h.canvas
             .attrs({ class: 'part-root part-BitmapCanvas-root', 'data-status': status, ...Alt.match(alt, { Decorative: (): Html.Attributes => ({ 'aria-hidden': 'true' }), Described: ({ text }): Html.Attributes => ({ role: 'img', 'aria-label': text }) }) })
-            .style({ '--media-color': loading ? color : undefined, '--media-placeholder': loading && placeholder !== undefined ? `url("${placeholder.dataUrl()}")` : undefined })
+            .style(MediaAsset.placeholderStyle(status === 'loading' ? h.props : undefined))
             .onMount(BitmapDraw({ source, subject }));
     },
 });

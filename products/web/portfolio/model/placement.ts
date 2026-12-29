@@ -1,4 +1,4 @@
-import { Array, Effect, Match, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 'effect';
+import { Array, Effect, Match, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { optionalText } from '#/model/optional-text';
@@ -21,7 +21,7 @@ const reference = <K extends (typeof Asset.Type)['kind']>(kind: K) =>
             encode: SchemaGetter.transform(({ id }) => id),
         }),
     );
-const text = { caption: optionalText(), alt: optionalText(), description: optionalText() };
+const text = Struct.Record(['caption', 'alt', 'description'], optionalText());
 const placementSchema = <K extends (typeof Asset.Type)['kind'], F extends Schema.Struct.Fields>(kind: K, fields: F) => Schema.Struct({ ...text, kind: Schema.Literal(kind), asset: reference(kind), ...fields }).pipe(Schema.encodeKeys({ asset: 'assetId' }));
 const percentage = Schema.Finite.check(Schema.isBetween(focalPointRange));
 const placements = Schema.revealCodec(

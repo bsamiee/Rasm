@@ -2,7 +2,7 @@ import { translate } from '@rasm/intl/translate';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import { resolveFocusPresentation, resolveMarkStateScene } from '@tanstack/charts/cursor/host';
 import type { ChartDefinition, ChartFocusState, ChartPoint, ChartScene, ChartValue } from '@tanstack/charts/types';
-import { Array, DateTime, Effect, Equal, Function, MutableHashMap, Number, Option, Predicate, Queue, Record, Schema, SchemaGetter, Stream, UndefinedOr } from 'effect';
+import { Array, DateTime, Effect, Equal, Function, Number, Option, Predicate, Queue, Record, Schema, SchemaGetter, Stream, UndefinedOr } from 'effect';
 import { Command, Renderer, Subscription, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
 import { ChartControl } from '#/control';
@@ -12,21 +12,21 @@ import { ChartProvider } from '#/provider';
 import { compileScene } from '#/scene/compile';
 import { Drawing } from '#/scene/drawing';
 import { SceneRaster } from '#/scene/raster';
+import { remember } from '#/scene/remember';
 import { SceneSeries } from '#/scene/series';
 import { ChartWindow } from '#/scene/window';
 import { ChartSound } from '#/sound';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'] as const;
-
-const PANS: Record.ReadonlyRecord<string, { readonly x: number; readonly y: number }> = { ArrowLeft: { x: 1, y: 0 }, ArrowRight: { x: -1, y: 0 }, ArrowUp: { x: 0, y: 1 }, ArrowDown: { x: 0, y: -1 } };
-
 const EMPTY_FRAME: ReturnType<LiveWindow<never>['frame']> = { x: [DateTime.toDateUtc(DateTime.makeUnsafe(0)), DateTime.toDateUtc(DateTime.makeUnsafe(0))], y: [0, 0], rows: [], latest: {}, extensions: new Set() };
 
 const MOVING = 4;
 
-const STEPS = { '+': 1, '=': 1, '-': -1, _: -1 } as const;
+const ZOOM = [
+    { keys: ['+', '='], steps: 1, sign: '+', action: 'closer', part: 'zoomIn' },
+    { keys: ['-', '_'], steps: -1, sign: '−', action: 'farther', part: 'zoomOut' },
+] as const;
 
 const STEP = 1.25;
 
@@ -91,7 +91,7 @@ const messages = {
     ...ChartControl.messages,
     ...SceneRaster.messages,
     Paused: { paused: Schema.Boolean },
-    PressedKey: { key: Schema.Literals(KEYS), shift: Schema.Boolean },
+    PressedKey: { key: ChartInspection.Key, shift: Schema.Boolean },
     Magnified: { steps: Schema.Finite },
     Committed: {},
     Cleared: {},
@@ -172,13 +172,13 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
     const Events = UiSchema.TaggedEnum({
         Inspected: { value: Schema.NullOr(ChartInspection.Value), points: Schema.Array(Point) },
         Picked: { points: Schema.Array(Point) },
-        Toggled: { series: Schema.String },
-        Paused: { paused: Schema.Boolean },
+        Toggled: messages.Toggled,
+        Paused: messages.Paused,
         Brushed: { interval: ChartInspection.Interval, settled: Schema.Boolean },
         Zoomed: { interval: ChartInspection.Interval, settled: Schema.Boolean },
     });
     const Props = Schema.Struct({ data: data.pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'rows come from the page'), encode: SchemaGetter.succeed(null) })), ...Options });
-    const Drawn = Schema.Struct({ rows: data, hidden: Schema.optionalKey(Schema.Array(Schema.String)) });
+    const Drawn = Schema.Struct({ rows: data, hidden: Options.hidden });
     const Model = Schema.Struct({ ...State.fields, leaving: Schema.Option(Drawn), pausedData: Schema.Option(data) });
     const Message = UiSchema.TaggedEnum({ ...messages, Changed: { previous: Drawn }, FadedOut: { change: Schema.Int } });
 
@@ -196,20 +196,11 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                         const compiled = compileScene(definition(rows, environment, { ...frame, window }), layout, environment, { hidden, live: Option.isSome(live), ...(over !== undefined && { over }) });
                         return { ...compiled, latest: Record.filter(frame.latest, (_last, key) => !hidden.includes(key)), inspection: new ChartInspection(compiled.scene, compiled.definition, { extensions: frame.extensions, positions: compiled.positions }) };
                     };
-                    const drawWindows = (hidden: readonly string[]) => {
+                    return remember((hidden: readonly string[] | undefined = []) => {
                         const whole = draw(hidden, WHOLE);
                         const range = new ChartWindow(whole.scene);
                         return { whole, range, drawWindow: Function.memoize((window: typeof WHOLE) => (Equal.equals(window, WHOLE) ? whole : draw(hidden, window, (scales) => range.over(scales, window)))) };
-                    };
-                    const drawings = MutableHashMap.empty<readonly string[], ReturnType<typeof drawWindows>>();
-                    return (hidden: readonly string[] = []) =>
-                        MutableHashMap.get(drawings, hidden).pipe(
-                            Option.getOrElse(() => {
-                                const drawing = drawWindows(hidden);
-                                MutableHashMap.set(drawings, hidden, drawing);
-                                return drawing;
-                            }),
-                        );
+                    });
                 }),
             ),
         ),
@@ -339,9 +330,11 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                 Reset: () => changeWindow(WHOLE),
                 Magnified: ({ steps }) => changeWindow(moveWindow(window, { origin: Option.getOrElse(reading, () => ({ x: plot.x + plot.width / 2, y: plot.y + plot.height / 2 })), factor: step ** steps })),
                 PressedKey: ({ key, shift }) => {
-                    const panDirection = PANS[key];
-                    const panShare = 1 - 1 / step;
-                    return shift && brush === undefined && zoom !== undefined && panDirection !== undefined ? changeWindow(moveWindow(window, { origin: plot, delta: { x: panDirection.x * panShare * plot.width, y: panDirection.y * panShare * plot.height } })) : walk(key, shift && brush !== undefined);
+                    const panDirection = Option.getOrUndefined(ChartInspection.move(key));
+                    const panShare = 1 / step - 1;
+                    return shift && brush === undefined && zoom !== undefined && panDirection !== undefined
+                        ? changeWindow(moveWindow(window, { origin: plot, delta: { x: 0, y: 0, [panDirection[0]]: panDirection[1] * panShare * (panDirection[0] === 'x' ? plot.width : plot.height) } }))
+                        : walk(key, shift && brush !== undefined);
                 },
                 Committed: () => ($.model.drag === null ? show(reading, { source: 'keyboard', pinned: !$.model.pinned }) : applyBrush($.model.drag, true)),
                 Cleared: () => $.emit(Events.Brushed({ interval: WHOLE, settled: true })),
@@ -415,8 +408,8 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
 
             const reads = model.drag !== null || (model.inspected !== null && Option.isSome(reading));
             const shortcuts = [
-                ...KEYS.flatMap((key) => [true, false].map((shift) => ({ key, shift, repeat: true, message: Message.PressedKey({ key, shift }) }))),
-                ...(zoom === undefined ? [] : [...Record.collect(STEPS, (key, steps) => ({ key, repeat: true, message: Message.Magnified({ steps }) })), { key: '0', message: Message.Reset() }]),
+                ...ChartInspection.Key.literals.flatMap((key) => [true, false].map((shift) => ({ key, shift, repeat: true, message: Message.PressedKey({ key, shift }) }))),
+                ...(zoom === undefined ? [] : [...ZOOM.flatMap(({ keys, steps }) => keys.map((key) => ({ key, repeat: true, message: Message.Magnified({ steps }) }))), { key: '0', message: Message.Reset() }]),
                 ...['Enter', ' '].map((key) => ({ key, message: Message.Committed() })),
                 ...(reads || Equal.equals(selection ?? WHOLE, WHOLE) ? [] : [{ key: 'Escape', message: Message.Cleared() }]),
             ];
@@ -468,25 +461,10 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const magnifiers =
                 zoom === undefined
                     ? []
-                    : (
-                          [
-                              [1, words.closer, '+'],
-                              [-1, words.farther, '−'],
-                          ] as const
-                      ).map(([power, action, sign]) => ({
-                          sign,
-                          item: p.part('button', (b) =>
-                              b
-                                  .attrs({
-                                      type: 'button',
-                                      'aria-label': action,
-                                      title: action,
-                                      disabled: Equal.equals(window, power > 0 ? range.move(window, { origin: { x: 0.5, y: 0.5 }, delta: { x: 0, y: 0 }, factor: zoom.step ?? STEP }, zoom.axes) : WHOLE) ? '' : undefined,
-                                      ...asPart(power > 0 ? 'zoomIn' : 'zoomOut'),
-                                  })
-                                  .on('click', Message.Magnified({ steps: power })),
-                          ),
-                      }));
+                    : ZOOM.map(({ sign, action, steps, part }) => {
+                          const limit = steps > 0 ? range.move(window, { origin: { x: 0.5, y: 0.5 }, delta: { x: 0, y: 0 }, factor: zoom.step ?? STEP }, zoom.axes) : WHOLE;
+                          return { sign, item: p.part('button', (b) => b.attrs({ type: 'button', 'aria-label': words[action], title: words[action], disabled: Equal.equals(window, limit) ? '' : undefined, ...asPart(part) }).on('click', Message.Magnified({ steps }))) };
+                      });
             const root = p.part('figure', (b) =>
                 b.attrs({ id: p.id('figure'), lang: locale.toString(), dir: direction, ...asPart('root'), 'aria-busy': pending ? 'true' : undefined, 'data-pending': pending ? '' : undefined, 'data-live': Option.isSome(model.live) ? '' : undefined, 'data-empty': scene.points.length === 0 ? '' : undefined }),
             );

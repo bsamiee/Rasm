@@ -13,20 +13,14 @@ import { SiteRoute } from '#/site/route';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const entrySchema: Schema.Codec<typeof Portfolio.Entry.Type> = Schema.toType(Portfolio.Entry);
-
-const EntrySectionProps = Schema.Struct({ entry: entrySchema, selected: Schema.optional(Portfolio.Composition.fields.id), overview: Schema.Literals(['idle', 'open', 'closed']), slot: Schema.optional(Schema.Int) });
+const EntrySectionProps = Schema.Struct({ entry: Schema.revealCodec(Schema.toType(Portfolio.Entry)), selected: Schema.optional(Portfolio.Composition.fields.id), overview: Schema.Literals(['idle', 'open', 'closed']), slot: Schema.optional(Schema.Int) });
 
 const EntrySectionModel = Schema.Struct({ near: Schema.Boolean, visible: Schema.Boolean, attempt: Schema.Int });
 
 const EntrySectionMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, MovedSlide: { slide: Schema.Int }, PressedOverview: {}, RequestedClose: {}, PickedSlide: { slide: Schema.Int }, PressedPicture: { slot: Schema.Int }, ClickedRetry: {} });
 
-const EntrySectionEvents = UiSchema.TaggedEnum({
-    SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) },
-    OpenedContactSheet: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) },
-    OpenedPicture: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id), slot: Schema.Int },
-    ClosedLayer: {},
-});
+const selection = { project: Portfolio.Entry.fields.id, composition: SiteRoute.routes.Work.search.composition };
+const EntrySectionEvents = UiSchema.TaggedEnum({ SelectedComposition: selection, OpenedContactSheet: selection, OpenedPicture: { ...selection, slot: Schema.Int }, ClosedLayer: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,7 +28,7 @@ const LazyContactSheet = Component.lazy('ContactSheet', () => import('#/site/con
 
 const findSlide = ({ entry, selected }: typeof EntrySectionProps.Type) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
 
-const slideAt = ({ entry }: typeof EntrySectionProps.Type, slide: number) => ({ project: entry.id, composition: entry.compositions[slide]?.id });
+const slideAt = (props: typeof EntrySectionProps.Type, slide = findSlide(props)) => ({ project: props.entry.id, composition: props.entry.compositions[slide]?.id });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -44,8 +38,8 @@ const EntrySection = Html.component({ name: 'EntrySection', props: EntrySectionP
         ChangedNear: ($, { near }) => $.evolve({ near }),
         ChangedVisible: ($, { visible }) => $.evolve({ visible }),
         MovedSlide: ($, { slide }) => $.emit(...(slide === findSlide($.props) ? [] : [EntrySectionEvents.SelectedComposition(slideAt($.props, slide))])),
-        PressedOverview: ($) => $.emit(EntrySectionEvents.OpenedContactSheet(slideAt($.props, findSlide($.props)))),
-        PressedPicture: ($, { slot }) => $.emit(EntrySectionEvents.OpenedPicture({ ...slideAt($.props, findSlide($.props)), slot })),
+        PressedOverview: ($) => $.emit(EntrySectionEvents.OpenedContactSheet(slideAt($.props))),
+        PressedPicture: ($, { slot }) => $.emit(EntrySectionEvents.OpenedPicture({ ...slideAt($.props), slot })),
         RequestedClose: ($) => $.emit(EntrySectionEvents.ClosedLayer()),
         PickedSlide: ($, { slide }) => $.emit(slide === findSlide($.props) ? EntrySectionEvents.ClosedLayer() : EntrySectionEvents.SelectedComposition(slideAt($.props, slide))),
         ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1 }),
@@ -53,14 +47,14 @@ const EntrySection = Html.component({ name: 'EntrySection', props: EntrySectionP
     view: (h, model) => {
         const { entry, overview, slot: viewed } = h.props;
         const selected = findSlide(h.props);
-        const headingId = SiteRoute.heading(entry);
+        const headingId = SiteRoute.heading(entry.id);
         const contactSheetId = `contact-sheet-${entry.id}`;
         const title = Portfolio.Entry.label(entry);
         const details = Record.getSomes({ Role: Option.fromUndefinedOr(entry.role), Credits: Option.fromUndefinedOr(entry.credits) });
         const meta = [entry.year, entry.location].filter(Predicate.isNotUndefined).join(' / ');
         return h.section
             .class('entry-section')
-            .attrs({ id: SiteRoute.anchor(entry), 'aria-labelledby': headingId })
+            .attrs({ id: SiteRoute.anchor(entry.id), 'aria-labelledby': headingId })
             .onMount(HtmlMount.OnScreen({ rootMargin: '100% 0px' }).pipe(Mount.map((near) => EntrySectionMessage.ChangedNear({ near }))))
             .children(
                 h.div.class('entry-heading').children(
@@ -69,7 +63,7 @@ const EntrySection = Html.component({ name: 'EntrySection', props: EntrySectionP
                         .attr('data-stack', '2xs')
                         .children(h.span.class('ordinal').children(String.capitalize(entry.kind)), String.isNonEmpty(meta) ? h.span(meta) : undefined),
                     h.h3.class('entry-title').attrs({ id: headingId, tabindex: '-1' }).children(title),
-                    entry.cover === undefined ? undefined : h.div.class('entry-cover').children(PlacementFigure(h, { key: `cover-${entry.cover.asset.id}`, props: { active: false, placement: entry.cover, presentation: 'thumbnail', priority: false, renderMedia: true } })),
+                    entry.cover === undefined ? undefined : h.div.class('entry-cover').children(PlacementFigure(h, { key: `cover-${entry.cover.asset.id}`, props: { active: false, placement: entry.cover, presentation: 'thumbnail' } })),
                     entry.description === undefined ? undefined : h.p.class('entry-lead', 'lead').children(entry.description),
                 ),
                 Array.match(entry.compositions, {

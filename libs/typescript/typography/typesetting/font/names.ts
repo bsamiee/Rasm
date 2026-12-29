@@ -1,6 +1,6 @@
 import type { Face } from '@rasm/harfbuzz/face';
-import { Locale } from '@rasm/icu/icu4x';
-import { Array, BigDecimal, Data, Effect, Iterable, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Locale } from '@rasm/intl/locale';
+import { Array, BigDecimal, Data, Effect, Function, Option, Order, Predicate, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Tag } from '#/font/tag';
 import { MacEncodings } from '#/generated/mac-encodings';
@@ -12,7 +12,8 @@ const NON_ALPHANUMERIC = /[^0-9A-Za-z]/gv;
 const UTF8_ENCODER = new TextEncoder();
 const FIXED = 2 ** 16;
 const POSTSCRIPT_LIMIT = 127;
-const UNDETERMINED = Locale.unknown().language;
+const UNDETERMINED = 'und';
+const ENGLISH = new Intl.Locale('en').maximize();
 const UNICODE = 0;
 const MACINTOSH = 1;
 const WINDOWS = 3;
@@ -91,23 +92,8 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
                     .map(([id, languageRecords]) => [id, new Map(Array.dedupeWith(languageRecords, (left, right) => left.language === right.language).map(({ language, text }) => [language, text] as const))] as const),
             ),
         });
-    static readonly #subtags = Option.liftThrowable((language: string) => {
-        const { language: primary, script, region } = new Intl.Locale(language).maximize();
-        return [primary, script, region];
-    });
-    static readonly #closest = (languages: Iterable<string>, requestedLanguage: string) =>
-        Option.flatMap(FontNames.#subtags(requestedLanguage), (subtags) =>
-            pipe(
-                Array.fromIterable(languages).flatMap((language) =>
-                    FontNames.#subtags(language).pipe(
-                        Option.map((own) => ({ language, shared: Array.takeWhile(Array.zip(own, subtags), ([left, right]) => left === right).length })),
-                        Option.toArray,
-                    ),
-                ),
-                Array.filter(({ shared }) => shared > 0),
-                (matched) => (Array.isReadonlyArrayNonEmpty(matched) ? Option.some(Array.max(matched, Order.mapInput(Order.Number, Struct.get('shared'))).language) : Option.none()),
-            ),
-        );
+    static readonly #locale = Option.liftThrowable((tag: string) => new Intl.Locale(tag).maximize());
+    static readonly #localized = Function.memoize((names: ReadonlyMap<string, string>) => new Map(Array.fromIterable(names).flatMap(([tag, value]) => Option.toArray(FontNames.#locale(tag)).map((locale) => [locale, value] as const))));
 
     find(kind: keyof typeof FontNames.ids, language?: string) {
         return Array.findFirst(FontNames.ids[kind], (id) => this.findById(id, language));
@@ -115,10 +101,11 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
     findById(id: number | undefined, language?: string) {
         return Option.flatMapNullishOr(Option.fromUndefinedOr(id), (key) => this.strings.get(key)).pipe(
             Option.flatMap((byLanguage) => {
-                const candidates = Iterable.map(Array.append(Array.fromNullishOr(language), 'en'), (requestedLanguage) => FontNames.#closest(byLanguage.keys(), requestedLanguage));
-                return Option.firstSomeOf(candidates).pipe(
-                    Option.orElse(() => Option.fromIterable(byLanguage.keys())),
-                    Option.flatMapNullishOr((closest) => byLanguage.get(closest)),
+                const names = FontNames.#localized(byLanguage);
+                const preferred = Option.toArray(Option.flatMap(Option.fromUndefinedOr(language), FontNames.#locale));
+                return Locale.match([...preferred, ENGLISH], [...names.keys()]).pipe(
+                    Option.flatMapNullishOr((locale) => names.get(locale)),
+                    Option.orElse(() => Option.fromIterable(byLanguage.values())),
                 );
             }),
         );
@@ -156,7 +143,8 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const utf16 = (data: Uint8Array) => new TextDecoder('utf-16be').decode(data);
+const UTF16 = new TextDecoder('utf-16be');
+const utf16 = (data: Uint8Array) => UTF16.decode(data);
 const MAC = Record.map(MacEncodings, ({ characters, leads }, script) => {
     const pairs = Option.fromUndefinedOr(PAIRS.get(script));
     return (data: Uint8Array) =>

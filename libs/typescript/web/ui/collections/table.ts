@@ -2,7 +2,7 @@ import { translate } from '@rasm/intl/translate';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { track } from '@rasm/web-interaction/track';
-import { Array, Number, Option, Record, Result, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, MutableRef, Number, Option, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Mount, type View } from 'effect/ui';
 import type { Collection } from '#/collection';
 import type { CollectionQuery } from '#/collections/query';
@@ -10,12 +10,6 @@ import type { Localized } from '#/localized';
 import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-const widthLimits = { minimum: 48, maximum: 1200 } as const;
-
-const pinnedWidth = 160;
-
-const keyboardStep = 16;
 
 const descendingFirst: ReadonlySet<string> = new Set(['Flag', 'Instant', 'Number']);
 
@@ -80,9 +74,12 @@ const texts = translate(
     },
 );
 
-const ColumnResize = Mount.makeStream('ColumnResize', { args: {} }, (node: HTMLElement): Stream.Stream<number | null> => {
+const Width = Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite, step: Schema.Finite });
+
+const ColumnResize = Mount.makeStream('ColumnResize', { args: Width }, (node: HTMLElement, initial, changes): Stream.Stream<number | null> => {
     const measure = () => node.closest('th')?.getBoundingClientRect().width ?? 0;
-    const limit = (width: number) => Math.round(Number.clamp(width, widthLimits));
+    const widths = MutableRef.make(initial);
+    const limit = (width: number) => Math.round(Number.clamp(width, MutableRef.get(widths)));
     const preview = (offset: number | undefined) => {
         node.style.setProperty('--column-resize-offset', offset === undefined ? null : `${offset}px`);
     };
@@ -92,7 +89,8 @@ const ColumnResize = Mount.makeStream('ColumnResize', { args: {} }, (node: HTMLE
                 event,
                 {
                     Moved: ({ offset }) => {
-                        preview(limit(measure() + offset.inline) - measure());
+                        const width = measure();
+                        preview(limit(width + offset.inline) - width);
                         return Result.failVoid;
                     },
                     Ended: ({ offset }) => {
@@ -116,9 +114,10 @@ const ColumnResize = Mount.makeStream('ColumnResize', { args: {} }, (node: HTMLE
                     node,
                     {
                         keydown: (state, { key }) => {
-                            const direction = node.matches(':dir(rtl)') ? -1 : 1;
-                            const widths: Record.ReadonlyRecord<string, () => number | null> = { ArrowLeft: () => limit(measure() - keyboardStep * direction), ArrowRight: () => limit(measure() + keyboardStep * direction), Home: () => widthLimits.minimum, End: () => widthLimits.maximum, Enter: () => null };
-                            return Option.getOrUndefined(Option.map(Record.get(widths, key), (read) => ({ state, emit: [read()], consume: true })));
+                            const { minimum, maximum, step } = MutableRef.get(widths);
+                            const delta = node.matches(':dir(rtl)') ? -step : step;
+                            const byKey: Record.ReadonlyRecord<string, () => number | null> = { ArrowLeft: () => limit(measure() - delta), ArrowRight: () => limit(measure() + delta), Home: () => minimum, End: () => maximum, Enter: () => null };
+                            return Option.getOrUndefined(Option.map(Record.get(byKey, key), (read) => ({ state, emit: [read()], consume: true })));
                         },
                         dblclick: (state) => ({ state, emit: [null] }),
                     },
@@ -127,35 +126,42 @@ const ColumnResize = Mount.makeStream('ColumnResize', { args: {} }, (node: HTMLE
         },
         null,
     );
-    return SynchronousStream.merge([drags, presses]);
+    return SynchronousStream.merge([drags, presses, Stream.fromEffectDrain(Stream.runForEach(changes, (next) => Effect.sync(() => MutableRef.set(widths, next))))]);
 });
 
 const CollectionTable = <Item, Name extends string = string, Msg = never, R = never>({
     cells,
     totals,
-}: { readonly cells?: Readonly<Partial<Record<NoInfer<Name>, (item: Item, text: View.Input<Msg>) => View.Input<Msg, R>>>>; readonly totals?: Readonly<Partial<Record<NoInfer<Name>, (items: readonly Item[]) => string>>> } = {}) => ({
+    width: { minimum = 48, maximum = 1200, step = 16, pinned = 160 } = {},
+}: { readonly width?: Partial<typeof Width.Type> & { readonly pinned?: number }; readonly cells?: Readonly<Partial<Record<NoInfer<Name>, (item: Item, text: View.Input<Msg>) => View.Input<Msg, R>>>>; readonly totals?: Readonly<Partial<Record<NoInfer<Name>, (items: readonly Item[]) => string>>> } = {}) => ({
     draw: (h: Localized<Msg>, collection: Collection<Item, Msg, R>): View.Input<Msg, R> => {
         const { fields, lists, query, rows, title } = collection;
         const messages = texts(h.reads.locale);
         const ids = Struct.keys(fields).filter((id) => !unprintable.has(fields[id]?.control._tag ?? ''));
         const columns = query.resolveColumns(ids);
-        const pinned = (side: 'start' | 'end') => columns.filter(({ isVisible, pin }) => isVisible && pin === side);
-        const visible = [...pinned('start'), ...columns.filter(({ isVisible, pin }) => isVisible && pin === null), ...pinned('end')];
+        const {
+            start = [],
+            middle = [],
+            end = [],
+        } = Object.groupBy(
+            columns.filter(({ isVisible }) => isVisible),
+            ({ pin }) => pin ?? 'middle',
+        );
+        const visible = [...start, ...middle, ...end];
+        const pinnedWidth = Number.clamp(pinned, { minimum, maximum });
+        const offsets = (line: typeof columns) => Array.mapAccum(line, 0, (offset, { id, width }) => [offset + (width ?? pinnedWidth), [id, offset] as const] as const)[1];
+        const offsetById = new Map([...offsets(start), ...offsets(end.toReversed())]);
         const cellRenderers: Record.ReadonlyRecord<string, ((item: Item, text: View.Input<Msg>) => View.Input<Msg, R>) | undefined> = cells ?? {};
         const totalReaders: Record.ReadonlyRecord<string, ((items: readonly Item[]) => string) | undefined> = totals ?? {};
         const readLabel = (id: string) => fields[id]?.title ?? id;
         const isNumeric = (id: string) => fields[id]?.control._tag === 'Number';
-        const readOffset = (id: string, side: 'start' | 'end') => {
-            const line = side === 'start' ? pinned(side) : pinned(side).toReversed();
-            return Number.sumAll(Array.takeWhile(line, (column) => column.id !== id).map(({ width }) => width ?? pinnedWidth));
-        };
         const columnAttributes = ({ id, pin }: CollectionQuery['columns'][number]) => ({ 'data-pinned': pin ?? undefined, 'data-numeric': isNumeric(id) ? '' : undefined });
         const columnTracks = visible.map(({ id, pin, width }) => {
             const size = width ?? (pin === null ? undefined : pinnedWidth);
-            const { minimum, share } = fields[id]?.control._tag === 'Text' ? { minimum: '10rem', share: 2 } : { minimum: '7rem', share: 1 };
-            return size === undefined ? { minimum, track: `minmax(${minimum}, ${share}fr)` } : { minimum: `${size}px`, track: `${size}px` };
+            const { trackMinimum, share } = fields[id]?.control._tag === 'Text' ? { trackMinimum: '10rem', share: 2 } : { trackMinimum: '7rem', share: 1 };
+            return size === undefined ? { minimum: trackMinimum, track: `minmax(${trackMinimum}, ${share}fr)` } : { minimum: `${size}px`, track: `${size}px` };
         });
-        const columnStyle = ({ id, pin }: CollectionQuery['columns'][number]) => (pin === null ? {} : { '--column-offset': `${readOffset(id, pin)}px` });
+        const columnStyle = ({ id, pin }: CollectionQuery['columns'][number]) => (pin === null ? {} : { '--column-offset': `${offsetById.get(id) ?? 0}px` });
         const menuItem = (label: string, next: CollectionQuery) => collection.queryTrigger(Part(h.button, 'item', { variant: 'ghost' }).key(label).attr('type', 'button'), next).children(label);
         const header = (column: CollectionQuery['columns'][number], index: number) => {
             const { id, pin, width } = column;
@@ -191,9 +197,9 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                     collection
                         .queryMount(
                             h.div.key('resize'),
-                            Mount.map(ColumnResize({}), (size) => query.withColumn(ids, id, { width: size })),
+                            Mount.map(ColumnResize({ minimum, maximum, step }), (size) => query.withColumn(ids, id, { width: size })),
                         )
-                        .attrs({ class: 'part-CollectionTable-resize', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': messages.width({ label }), 'aria-valuemin': `${widthLimits.minimum}`, 'aria-valuemax': `${widthLimits.maximum}`, 'aria-valuenow': `${width ?? pinnedWidth}` }),
+                        .attrs({ class: 'part-CollectionTable-resize', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': messages.width({ label }), 'aria-valuemin': `${minimum}`, 'aria-valuemax': `${maximum}`, 'aria-valuenow': `${width ?? pinnedWidth}` }),
                 );
         };
         const row = ({ id, item, depth }: (typeof rows)[number]) =>
@@ -254,7 +260,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
             Part(h.div, 'scroller')
                 .key('scroller')
                 .children(
-                    collection.root(Part(h.table.attr('role', 'grid'), 'table').style({ '--columns': columnTracks.map(Struct.get('track')).join(' '), '--columns-size': `calc(${columnTracks.map(({ minimum }) => minimum).join(' + ')})` })).children(
+                    collection.root(Part(h.table.attr('role', 'grid'), 'table').style({ '--columns': columnTracks.map(Struct.get('track')).join(' '), '--columns-size': `calc(${columnTracks.map(Struct.get('minimum')).join(' + ')})` })).children(
                         h.thead.attr('role', 'rowgroup').children(h.tr.attr('role', 'row').children(visible.map(header))),
                         lists.filter(({ count }) => count > 0).flatMap(group),
                         hasTotals

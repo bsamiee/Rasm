@@ -75,11 +75,12 @@ class ConformanceReport extends Schema.Class<ConformanceReport, { readonly brand
     static readonly preflight = Effect.fn('ConformanceReport.preflight')(function* (document: PdfDocument, profile: typeof Profile.Type, { pages, ...options }: Pick<Parameters<typeof ConformanceEngine.run>[1], 'variables'> & { readonly pages?: readonly number[] } = {}) {
         const text = yield* encodeProfile(profile).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'preflight profile')));
         const { findings } = yield* ConformanceEngine.run(document, { ...options, level: Option.none(), check: true, profile: text });
-        const pageFindings = findings.filter((finding) => pages === undefined || finding.pages.length === 0 || finding.pages.some((page) => pages.includes(page)));
+        const selected = new Set(pages);
+        const pageFindings = pages === undefined ? findings : findings.filter((finding) => finding.pages.length === 0 || finding.pages.some((page) => selected.has(page)));
         return ConformanceReport.make({ compliant: pageFindings.every(({ severity }) => severity !== 'Error'), findings: pageFindings });
     });
 
-    get counts(): Record<(typeof Finding.Severity.literals)[number], number> {
+    get counts(): Record<Finding['severity'], number> {
         return Record.fromIterableWith(Finding.Severity.literals, (severity) => [severity, Array.countBy(this.findings, (finding) => finding.severity === severity)]);
     }
 }

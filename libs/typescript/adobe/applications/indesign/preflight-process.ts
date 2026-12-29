@@ -19,7 +19,7 @@ const nestIssues = (rows: readonly indesign.PreflightAggregatedError[]): readonl
         label,
         ...Record.getSomes({ page: Option.liftPredicate(page, String.isNonEmpty), info: Option.liftPredicate(info, String.isNonEmpty) }),
         details: Record.fromEntries(details),
-        issues: nestIssues(rows.slice(index + 1, Option.match(Array.get(siblings, position + 1), { onNone: () => rows.length, onSome: Struct.get('index') }))),
+        issues: nestIssues(rows.slice(index + 1, siblings[position + 1]?.index)),
     }));
 };
 

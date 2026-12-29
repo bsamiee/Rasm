@@ -46,22 +46,11 @@ const ERRNO: Record.ReadonlyRecord<string, number> = {
     ...constants.errno,
 };
 const ERROR_TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
-    KERN_NO_ACCESS: 'PermissionDenied',
-    KERN_DENIED: 'PermissionDenied',
-    KERN_PROTECTION_FAILURE: 'PermissionDenied',
-    KERN_NOT_FOUND: 'NotFound',
-    KERN_OPERATION_TIMED_OUT: 'TimedOut',
-    errSecItemNotFound: 'NotFound',
-    errSecCSStaticCodeNotFound: 'NotFound',
-    errSecCSNoSuchCode: 'NotFound',
+    ...Struct.Record(['KERN_NO_ACCESS', 'KERN_DENIED', 'KERN_PROTECTION_FAILURE', 'errSecAuthFailed', 'errSecInteractionNotAllowed', 'errSecMissingEntitlement', 'NOTIFY_STATUS_NOT_AUTHORIZED'], 'PermissionDenied' as const),
+    ...Struct.Record(['KERN_NOT_FOUND', 'errSecItemNotFound', 'errSecCSStaticCodeNotFound', 'errSecCSNoSuchCode'], 'NotFound' as const),
+    ...Struct.Record(['errSecCSUnsigned', 'errSecCSSignatureFailed', 'errSecCSReqFailed'], 'InvalidData' as const),
     errSecDuplicateItem: 'AlreadyExists',
-    errSecAuthFailed: 'PermissionDenied',
-    errSecInteractionNotAllowed: 'PermissionDenied',
-    errSecMissingEntitlement: 'PermissionDenied',
-    errSecCSUnsigned: 'InvalidData',
-    errSecCSSignatureFailed: 'InvalidData',
-    errSecCSReqFailed: 'InvalidData',
-    NOTIFY_STATUS_NOT_AUTHORIZED: 'PermissionDenied',
+    KERN_OPERATION_TIMED_OUT: 'TimedOut',
 } satisfies Partial<Record.ReadonlyRecord<keyof (typeof sdk.enumerations.kern_return_t & typeof sdk.enumerations.OSStatus & typeof sdk.enumerations.notify_status), PlatformError.SystemErrorTag>>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -128,16 +117,9 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                 }),
             );
         };
-        const readElements = <A>(array: bigint, read: (element: bigint) => A) =>
-            Array.allocate(Number(functions.CFArrayGetCount(array)))
-                .keys()
-                .map((index) => read(functions.CFArrayGetValueAtIndex(array, index)))
-                .toArray();
+        const readElements = <A>(array: bigint, read: (element: bigint) => A) => globalThis.Array.from({ length: Number(functions.CFArrayGetCount(array)) }, (_, index) => read(functions.CFArrayGetValueAtIndex(array, index)));
         const reader = <Leaf>(leaves: readonly Reader<Leaf>[]) => {
-            const collect = <A>(values: readonly Option.Option<A>[]) => {
-                const decoded = Array.getSomes(values);
-                return Option.liftPredicate(decoded, (items) => leaves.length > 0 || items.length === values.length);
-            };
+            const collect = <A>(values: readonly Option.Option<A>[]) => (leaves.length > 0 ? Option.some(Array.getSomes(values)) : Option.all(values));
             const readers: readonly Reader<Leaf>[] = [
                 [functions.CFStringGetTypeID, readString],
                 [functions.CFNumberGetTypeID, readNumber],
@@ -341,11 +323,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             );
     static readonly decodeStructs = <Fields extends Record.ReadonlyRecord<string, Field>>({ size, fields }: { readonly size: number; readonly fields: Fields }) => {
         const decode = Ffi.decodeStruct(fields);
-        return (rows: Buffer) =>
-            Array.allocate(rows.length / size)
-                .keys()
-                .map((row) => decode(rows.subarray(row * size)))
-                .toArray();
+        return (rows: Buffer) => globalThis.Array.from({ length: rows.length / size }, (_, row) => decode(rows.subarray(row * size)));
     };
     static readonly readRows = Effect.fnUntraced(
         function* <E, R>(size: number, ask: (area: Buffer | null) => Effect.Effect<number, E, R>, call: Call) {
@@ -369,7 +347,11 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             Option.map(([name]) => name),
             Effect.fromOption(() => Ffi.invalidError(call, `${value} matches none of ${new Format({ locales: 'en' }).list(Record.keys(group), { type: 'disjunction' })}`)),
         );
-    static readonly encodeFlags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly NoInfer<Name>[]) => members.map((member) => group[member]).reduce((bits, flag) => bits | flag, 0) >>> 0;
+    static readonly encodeFlags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly NoInfer<Name>[]) =>
+        members
+            .values()
+            .map((member) => group[member])
+            .reduce((bits, flag) => bits | flag, 0) >>> 0;
     static readonly decodeFlags = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number | bigint): readonly (Name | number)[] => {
         const value = Predicate.isBigInt(bits) ? BigInt.asUintN(64, bits) : BigInt(bits >>> 0);
         const names = Record.keys(group).filter((name) => group[name] !== 0 && (value & BigInt(group[name])) === BigInt(group[name]));

@@ -6,27 +6,15 @@ import { TuiKeymap } from '#/keymap';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface State {
-    readonly title?: string | undefined;
-    readonly enabled?: boolean | undefined;
-    readonly checked?: boolean | undefined;
+type Command = NonNullable<Parameters<TuiKeymap['Service']['register']>[0]['commands']>[number];
+type State = { readonly [K in 'title' | 'enabled' | 'checked']?: Command[K] | undefined };
+
+interface Handler<R> {
+    readonly state?: State | Atom.Atom<State> | undefined;
+    readonly run: Effect.Effect<unknown, never, R>;
 }
 
-class TuiCommands<const Name extends string> extends Data.Class<{
-    readonly prefix: string;
-    readonly table: Record.ReadonlyRecord<
-        Name,
-        {
-            readonly title: string;
-            readonly description?: string | undefined;
-            readonly group?: string | undefined;
-            readonly keywords?: readonly string[] | undefined;
-            readonly shortcuts?: readonly (string | { readonly action: Extract<Parameters<typeof TuiKeymap.keys>[0], string> })[] | undefined;
-            readonly recorded?: boolean | undefined;
-            readonly searchable?: boolean | undefined;
-        }
-    >;
-}> {
+class TuiCommands<const Name extends string> extends Data.Class<{ readonly prefix: string; readonly table: Record.ReadonlyRecord<Name, Pick<Command, 'title' | 'description' | 'group' | 'keywords'> & { readonly [K in 'shortcuts' | 'recorded' | 'searchable']?: Command[K] | undefined }> }> {
     static readonly shared = UiAtom.share(Keyboard.commands, { name: 'Commands', schema: Schema.Array(Keyboard.Command) });
 
     static readonly run = (id: string) => TuiKeymap.useSync((keymap) => keymap.run(id));
@@ -42,8 +30,8 @@ class TuiCommands<const Name extends string> extends Data.Class<{
         return Keyboard.attach(TuiKeymap, `@rasm/tui/Commands/${this.prefix}`, states, (run) => ({ commands: this.#commandsFor(states, run) }));
     }
 
-    layer<R>(handlers: Partial<Record.ReadonlyRecord<Name, { readonly state?: State | Atom.Atom<State> | undefined; readonly run: Effect.Effect<unknown, never, R> }>>): Layer.Layer<never, never, TuiKeymap | AtomRegistry.AtomRegistry | R> {
-        const handlersByName: Record.ReadonlyRecord<string, { readonly state?: State | Atom.Atom<State> | undefined; readonly run: Effect.Effect<unknown, never, R> } | undefined> = handlers;
+    layer<R>(handlers: Partial<Record.ReadonlyRecord<Name, Handler<R>>>): Layer.Layer<never, never, TuiKeymap | AtomRegistry.AtomRegistry | R> {
+        const handlersByName: Record.ReadonlyRecord<string, Handler<R> | undefined> = handlers;
         const effects = Record.filter(handlersByName, Predicate.isNotUndefined);
         const states = Atom.make((get) => Record.map(effects, ({ state = {} }) => (Atom.isAtom(state) ? get(state) : state)));
         return Layer.effectDiscard(

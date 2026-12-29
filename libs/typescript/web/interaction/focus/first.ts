@@ -3,8 +3,6 @@ import { Command, Component, Renderer } from 'effect/ui';
 import { tabbable } from 'tabbable';
 import { ancestors } from '#/ancestors';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const open = (element: Element): void =>

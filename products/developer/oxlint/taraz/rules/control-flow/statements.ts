@@ -213,7 +213,7 @@ const statements = defineRules(import.meta.url, {
             IfStatement: (node, program) => {
                 const { test, consequent, alternate, parent } = node;
                 const owner = program.source.getScope(node).variableScope.block;
-                const isGuard = Node.sole(Node.statements(consequent))?.type === 'ThrowStatement' && !program.runsEffect;
+                const isGuard = Node.sole(Node.statements(consequent))?.type === 'ThrowStatement' && !program.effects.used;
                 const runsEffect = program.has(node, (child) => (child.type === 'YieldExpression' && child.delegate) || (child.type === 'CallExpression' && program.is(child.callee, CARRIERS)), Node.isOwn);
                 const consumer = Node.owner(owner, 'CallExpression', 'arguments')?.callee;
                 const callback = program.is(consumer, { Array: ['forEach'] }) || program.isNative(consumer, ['forEach']) ? 'traversal' : undefined;

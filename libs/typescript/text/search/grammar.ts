@@ -18,14 +18,20 @@ class Grammar<in A = unknown, S extends string = never, F extends string = never
     readonly fields?: Record.ReadonlyRecord<F, { readonly aliases?: readonly string[]; readonly matches?: (item: A, value: string) => boolean }>;
     readonly flags?: Record.ReadonlyRecord<G, { readonly key: string; readonly values?: readonly string[]; readonly matches?: (item: A, value: string) => boolean }>;
 }> {
-    readonly #scopes = rowsOf(this.scopes).flatMap(([scope, { tokens, matches }]) => tokens.map((token) => ({ name: token.toLowerCase(), scope, matches })));
+    readonly #scopes = new Map(
+        rowsOf(this.scopes)
+            .flatMap(([scope, { tokens }]) => tokens.map((token) => [token.toLowerCase(), scope] as const))
+            .toReversed(),
+    );
     readonly #filters = [
         ...rowsOf(this.flags).map(([key, { key: name, values, matches }]) => ({ name: name.toLowerCase(), key, matches, values: UndefinedOr.map(values, (names) => new Set(names.map((value) => value.toLowerCase()))) })),
         ...rowsOf(this.fields).flatMap(([key, { aliases = [], matches }]) => [key, ...aliases].map((name) => ({ name: name.toLowerCase(), key, matches, values: undefined }))),
     ];
 
+    readonly #matches = new Map(this.#filters.toReversed().map(({ key, matches }) => [key, matches] as const));
+
     accepts(item: A, { scopes, filters }: Pick<ReturnType<Grammar<A, S, F, G>['parse']>, 'scopes' | 'filters'>): boolean {
-        return scopes.every((name) => this.#scopes.find(({ scope }) => scope === name)?.matches?.(item) ?? true) && filters.every(({ key: filterKey, value, negated }) => (this.#filters.find(({ key }) => key === filterKey)?.matches?.(item, value) ?? !negated) !== negated);
+        return scopes.every((name) => this.scopes?.[name]?.matches?.(item) ?? true) && filters.every(({ key, value, negated }) => (this.#matches.get(key)?.(item, value) ?? !negated) !== negated);
     }
 
     parse(input: string) {
@@ -34,13 +40,14 @@ class Grammar<in A = unknown, S extends string = never, F extends string = never
             const span = [index, index + token.length] as const;
             const negated = minus !== undefined;
             const value = quoted?.replaceAll(ESCAPED_CHAR, '$<escaped>') ?? bare;
-            const [bodyKey, nameKey, valueKey] = [body, name, value].map((text) => text.toLowerCase());
-            const scope = negated ? undefined : this.#scopes.find(({ name: prefix }) => prefix === bodyKey);
-            const filter = value === '' ? undefined : this.#filters.find(({ name: filterName, values }) => filterName === nameKey && (values?.has(valueKey ?? '') ?? true));
+            const nameKey = name.toLowerCase();
+            const valueKey = value.toLowerCase();
+            const scope = negated ? undefined : this.#scopes.get(body.toLowerCase());
+            const filter = value === '' ? undefined : this.#filters.find(({ name: filterName, values }) => filterName === nameKey && (values?.has(valueKey) ?? true));
             const text = name === '' ? value : body;
             const tag = name === '' && quoted !== undefined ? 'Phrase' : 'Term';
             return Array.fromNullishOr<Token<S, F | G> | undefined>(
-                UndefinedOr.map(scope, ({ scope: matchedScope }) => ({ _tag: 'Scope', scope: matchedScope, span }) as const) ?? UndefinedOr.map(filter, ({ key }) => ({ _tag: 'Filter', key, value, negated, span }) as const) ?? (text === '' ? undefined : { _tag: negated ? 'Negated' : tag, value: text, span }),
+                UndefinedOr.map(scope, (matchedScope) => ({ _tag: 'Scope', scope: matchedScope, span }) as const) ?? UndefinedOr.map(filter, ({ key }) => ({ _tag: 'Filter', key, value, negated, span }) as const) ?? (text === '' ? undefined : { _tag: negated ? 'Negated' : tag, value: text, span }),
             );
         });
         const valuesOf = (...tags: readonly ('Negated' | 'Phrase' | 'Term')[]) => tokens.flatMap((span) => (span._tag !== 'Scope' && tags.some((candidate) => candidate === span._tag) ? [span.value] : []));

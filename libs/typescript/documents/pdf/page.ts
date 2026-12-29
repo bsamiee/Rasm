@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Effect, Iterable, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { DisplayList, PageBox, PDFObject, PDFPage, Rotate } from 'mupdf';
 import type { PdfDocument } from '#/document';
 import { Mupdf } from '#/engines/mupdf';
@@ -34,7 +34,16 @@ class Page {
     use<A>(run: (page: PDFPage, ...access: readonly [...Access, content: PDFPage | DisplayList]) => A, reason?: PdfError['reason']): Effect.Effect<A, PdfError> {
         return Effect.suspend(() => {
             const { index } = this;
-            return index < 0 ? PdfError.of({ _tag: 'Missing' }, 'page taken out of its document') : this.document.use(`page ${index + 1}`, (...access) => run(this.#load(), ...access, this.#recording ?? this.#load()), reason);
+            return index < 0
+                ? PdfError.of({ _tag: 'Missing' }, 'page taken out of its document')
+                : this.document.use(
+                      `page ${index + 1}`,
+                      (...access) => {
+                          const page = this.#load();
+                          return run(page, ...access, this.#recording ?? page);
+                      },
+                      reason,
+                  );
         });
     }
 
@@ -45,11 +54,13 @@ class Page {
     // --- [GEOMETRY]
 
     get boundaries(): Record<PageBox, Box> {
-        return Record.fromIterableWith(Boundary.literals, (boundary) => [boundary, Box.fromTuple(this.#load().getBounds(boundary))]);
+        const page = this.#load();
+        return Record.fromIterableWith(Boundary.literals, (boundary) => [boundary, Box.fromTuple(page.getBounds(boundary))]);
     }
 
     get declaredBoundaries(): ReadonlySet<PageBox> {
-        return new Set(Boundary.literals.filter((boundary) => !this.#load().getObject().getInheritable(boundary).isNull()));
+        const object = this.#load().getObject();
+        return new Set(Boundary.literals.filter((boundary) => !object.getInheritable(boundary).isNull()));
     }
 
     get transform(): Transform {
@@ -76,12 +87,13 @@ class Page {
     }
 
     setBoundaries(boundaries: Partial<Readonly<Record<PageBox, Box>>>): Effect.Effect<void, PdfError> {
-        return this.use((page) =>
+        return this.use((page) => {
+            const transform = this.user;
             PdfObject.put(
                 page.getObject(),
-                Record.map<string, Box, unknown>(boundaries, (box) => box.transform(this.user).toTuple()),
-            ),
-        );
+                Record.map<string, Box, unknown>(boundaries, (box) => box.transform(transform).toTuple()),
+            );
+        });
     }
 
     // --- [CONTENT]
@@ -98,20 +110,17 @@ class Page {
                     const resource = Predicate.isNumber(reference) ? pdf.newIndirect(reference) : reference;
                     const resources = PdfObject.dictionary(PdfObject.dictionary(owner, 'Resources'), category);
                     const entries = PdfObject.entries(resources);
-                    const name = Array.findFirst(entries, ([, value]) => PdfObject.isSame(value, resource)).pipe(
-                        Option.map(([key]) => key),
-                        Option.getOrElse(() =>
-                            Array.getUnsafe(
-                                Array.difference(
-                                    Array.makeBy(entries.length + 1, (suffix) => `${category}${suffix}`),
-                                    entries.map(([key]) => key),
-                                ),
-                                0,
+                    return Option.getOrElse(Iterable.findFirst(entries, ([, value]) => PdfObject.isSame(value, resource)).pipe(Option.map(([key]) => key)), () => {
+                        const used = new Set(entries.map(([key]) => key));
+                        const name = Option.getOrThrow(
+                            Iterable.findFirst(
+                                Iterable.makeBy((suffix) => `${category}${suffix}`),
+                                (key) => !used.has(key),
                             ),
-                        ),
-                    );
-                    resources.put(name, resource);
-                    return name;
+                        );
+                        resources.put(name, resource);
+                        return name;
+                    });
                 },
                 pdf,
                 library,

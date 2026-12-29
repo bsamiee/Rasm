@@ -3,6 +3,7 @@ import { Array, Equal, Option, type Record, Schema, type Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { ClipboardItems } from '#/clipboard-items';
 import { isCompositionKey } from '#/keyboard/composition';
+import { Point } from '#/point';
 import { Editable } from '#/text/editable';
 import { TokenText } from '#/text/token-text';
 import { TextTrigger } from '#/text/trigger';
@@ -19,10 +20,10 @@ const Args = Schema.Struct({
     tokenDeletion: Schema.optional(Schema.Literals(['remove', 'select', 'revert'])),
     triggers: TextTrigger.Rule.pipe(Schema.Array, Schema.optional),
     hasSuggestions: Schema.optional(Schema.Boolean),
-    accept: Schema.String.pipe(Schema.Array, Schema.optional),
+    accept: ClipboardItems.Accept,
 });
 
-const Located = Schema.Struct({ ...TextTrigger.Match.fields, place: Schema.Struct({ x: Schema.Finite, y: Schema.Finite, height: Schema.Finite }) });
+const Located = Schema.Struct({ ...TextTrigger.Match.fields, place: Schema.Struct({ ...Point.fields, height: Schema.Finite }) });
 
 const Event = UiSchema.TaggedEnum({
     Edited: { value: TokenText, selection: TokenText.Span, by: Schema.Literals(['typing', 'deletion', 'transfer', 'history', 'owner']) },
@@ -31,7 +32,7 @@ const Event = UiSchema.TaggedEnum({
     Stepped: { by: Schema.Literals([-1, 1]) },
     Chosen: { match: TextTrigger.Match, keepQuery: Schema.Boolean },
     Submitted: {},
-    Received: { items: Schema.Array(ClipboardItems.Item), files: Schema.Array(Schema.instanceOf(File)), selection: TokenText.Span },
+    Received: { ...ClipboardItems.Paste, selection: TokenText.Span },
 });
 
 type Span = typeof TokenText.Span.Type;
@@ -298,8 +299,7 @@ const reports = (node: HTMLElement, initialArgs: typeof Args.Type, changes?: Str
     const insertData = (state: State, data: DataTransfer, base: TokenText, selection: Span, args: typeof Args.Type): Reply => {
         const { accept = [] } = args;
         const { types } = data;
-        const items = ClipboardItems.read(data);
-        const files = Array.fromIterable(data.files);
+        const { items, files } = ClipboardItems.paste(data);
         const hasImage = files.length > 0 && accept.includes('Files') && !(types.includes('text/html') && types.includes('text/plain'));
         const contents = items.map((item) => Option.match(Editable.fromHtml(item['text/html'] ?? ''), { onNone: () => [item['text/plain'] ?? ''], onSome: ({ parts }) => parts }));
         const inserted = TokenText.of(...Array.intersperse(contents, ['\n']).flat());

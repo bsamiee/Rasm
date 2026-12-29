@@ -21,9 +21,11 @@ class ChartTheme extends Schema.Class<ChartTheme, { readonly brand: unique symbo
     categorical: ramp('categorical', 8),
     sequential: ramp('sequential', 4),
     diverging: ramp('diverging', 9),
-    dashes: Schema.optionalKey(Schema.Array(Schema.String)),
+    dashes: Schema.optionalKey(Paints),
     patterns: Schema.Array(Pattern).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
     fade: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
+    labelAngles: Schema.Array(Schema.Finite).pipe(Schema.withConstructorDefault(Effect.succeed([-45, -90]))),
+    labelLines: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(3))),
     labelShare: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1 / 3))),
     dimmedOpacity: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0.25))),
 }) {

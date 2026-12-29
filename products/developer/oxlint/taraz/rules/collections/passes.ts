@@ -118,9 +118,20 @@ const checkMap = (program: Program, node: ESTree.Node) => {
 
 const isBounded = (program: Program, node: ESTree.Node): boolean =>
     Node.acyclic(false, (items, again) => {
-        const origin = program.origin(items);
-        const tuple = Node.as(Node.withoutReadonly(program.annotation(items)), 'TSTupleType');
-        return Node.as(origin, 'ArrayExpression')?.elements.every((item) => item?.type !== 'SpreadElement' || again(item.argument)) === true || tuple?.elementTypes.every((part) => (part.type === 'TSNamedTupleMember' ? part.elementType : part).type !== 'TSRestType') === true || again(Node.receiver(origin, 'map'));
+        const bounded = Node.match<boolean>(program.origin(items), {
+            ArrayExpression: ({ elements }) => elements.every((item) => item?.type !== 'SpreadElement' || again(item.argument)),
+            CallExpression: (call) => {
+                const factory = program.callable(call.callee);
+                const result = factory?.async === false && !factory.generator ? (factory.returnType?.typeAnnotation ?? Node.returnValue(factory)) : undefined;
+                return again(program.is(call.callee, { Schema: ['Tuple'] }) ? call.arguments[0] : (Node.receiver(call, 'map') ?? result));
+            },
+            TSParenthesizedType: ({ typeAnnotation }) => again(typeAnnotation),
+            TSTypeOperator: (type) => again(Node.withoutReadonly(type)),
+            TSTypeReference: ({ typeName }) => again(Node.as(program.definition(typeName)?.node, 'TSTypeAliasDeclaration')?.typeAnnotation),
+            TSTupleType: ({ elementTypes }) => elementTypes.every((part) => (part.type === 'TSNamedTupleMember' ? part.elementType : part).type !== 'TSRestType'),
+            TSTypeQuery: ({ exprName }) => exprName.type === 'TSQualifiedName' && exprName.right.name === 'Type' && again(exprName.left),
+        });
+        return bounded === true || again(program.annotation(items));
     })(node);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -146,7 +157,7 @@ const passes = defineRules(import.meta.url, {
             sorted: 'A copied sort only reads its {{edge}} element. Select the extreme in one pass, keeping the {{edge}} item on ties and preserving the empty result',
             unboxed: { fix: 'The `Option` turns into a `Result` only to be dropped. Collect the projection with `Array.getSomes`' },
             resultPass: { fix: 'Use `Array.filterMap` to map and collect successful results in one traversal' },
-            extreme: 'Spreading an unbounded iterable into `Math.{{name}}` can exceed the call argument limit. Fold it with the corresponding numeric reducer',
+            extreme: 'Spreading a growing iterable into `Math.{{name}}` can exceed the call argument limit. Fold it with the corresponding numeric reducer',
         },
         templates: [{ messageId: 'unboxed', from: 'Array.filterMap($items, ($item) => Result.fromOption($option, Function.constVoid))', to: 'Array.getSomes(Array.map($items, ($item) => $option))' }],
         uses: { Array: ['map', 'sort', 'sortBy', 'sortWith'] },
@@ -157,11 +168,11 @@ const passes = defineRules(import.meta.url, {
         methods: ['map', 'max', 'min', 'toSorted'],
         call: (node, program) => {
             const { callee, arguments: inputs } = node;
-            const name = Node.key(callee) ?? '';
+            const name = program.key(callee) ?? '';
             const isPlain = !node.optional && !callee.optional;
-            const isExtreme = isPlain && program.isGlobal(callee.object, 'Math') && inputs.some((argument) => argument.type === 'SpreadElement' && !isBounded(program, argument.argument));
             const read = { map: checkMap, toSorted: checkSort }[name];
-            return [isExtreme && { node, messageId: 'extreme', data: { name } }, read !== undefined && isPlain && program.isArray(callee.object) && read(program, node)];
+            const isExtreme = read === undefined && isPlain && program.isGlobal(callee.object, 'Math') && inputs.some((argument) => argument.type === 'SpreadElement' && !isBounded(program, argument.argument));
+            return [isExtreme ? { node, messageId: 'extreme', data: { name } } : undefined, read !== undefined && isPlain && program.isArray(callee.object) ? read(program, node) : undefined];
         },
     },
     'no-rebuilt-record': {
@@ -172,7 +183,7 @@ const passes = defineRules(import.meta.url, {
             messageId: 'rebuilt',
             from: from.replace('$entry', '([$key, $value]) => [$key, $mapped]'),
         })),
-        rewrite: ({ $key, $mapped }, program) => program.runsEffect && $mapped !== undefined && `Record.map($record, (${program.reads($key).some((read) => Node.contains($mapped, read)) ? '$value, $key' : '$value'}) => $mapped)`,
+        rewrite: ({ $key, $mapped }, program) => program.effects.used && $mapped !== undefined && `Record.map($record, (${program.reads($key).some((read) => Node.contains($mapped, read)) ? '$value, $key' : '$value'}) => $mapped)`,
     },
 });
 

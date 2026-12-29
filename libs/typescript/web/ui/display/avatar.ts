@@ -1,6 +1,6 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
-import { Array, Function, Hash, Result } from 'effect';
+import { Array, Function, Hash } from 'effect';
 import type { Localized } from '#/localized';
 import { Part } from '#/part';
 
@@ -10,12 +10,14 @@ const english = new Intl.Locale('en');
 
 const arabicScript = /\p{Script=Arabic}/v;
 
+const remainingCount = (count: number, format: Format) => `+${format.number(count, { notation: 'compact' })}`;
+
 const texts = translate(
     'en',
-    { online: 'Online', away: 'Away', busy: 'Busy', offline: 'Offline', formatRemaining: (count: number, format: Format) => `${format.number(count)} more`, remainingCount: (count: number, format: Format) => `+${format.number(count, { notation: 'compact' })}` },
+    { online: 'Online', away: 'Away', busy: 'Busy', offline: 'Offline', formatRemaining: (count: number, format: Format) => `${format.number(count)} more`, remainingCount },
     {
-        ar: { online: 'متصل', away: 'بعيد', busy: 'مشغول', offline: 'غير متصل', formatRemaining: (count, format) => `${format.number(count)} آخرون`, remainingCount: (count, format) => `+${format.number(count, { notation: 'compact' })}` },
-        fa: { online: 'برخط', away: 'دور از دسترس', busy: 'مشغول', offline: 'برون‌خط', formatRemaining: (count, format) => `${format.number(count)} نفر دیگر`, remainingCount: (count, format) => `+${format.number(count, { notation: 'compact' })}` },
+        ar: { online: 'متصل', away: 'بعيد', busy: 'مشغول', offline: 'غير متصل', formatRemaining: (count, format) => `${format.number(count)} آخرون`, remainingCount },
+        fa: { online: 'برخط', away: 'دور از دسترس', busy: 'مشغول', offline: 'برون‌خط', formatRemaining: (count, format) => `${format.number(count)} نفر دیگر`, remainingCount },
     },
 );
 
@@ -40,16 +42,16 @@ const getSegmenters = Function.memoize((locale: Intl.Locale) => ({ grapheme: new
 
 const getInitials = (name: string, locale = english): string => {
     const { grapheme, word } = getSegmenters(locale);
-    const letters = Array.filterMap(Array.fromIterable(word.segment(name)), ({ isWordLike, segment }) => {
-        const first = isWordLike === true ? grapheme.segment(segment).containing(0)?.segment : undefined;
-        return first === undefined ? Result.failVoid : Result.succeed(first);
-    });
+    const letters = Iterator.from(word.segment(name))
+        .filter(({ isWordLike }) => isWordLike === true)
+        .flatMap(({ segment }) => Array.fromNullishOr(grapheme.segment(segment).containing(0)?.segment))
+        .toArray();
     return [...letters.slice(0, 1), ...letters.slice(1).slice(-1)].join(arabicScript.test(name) ? '\u{200C}' : '').toLocaleUpperCase(locale);
 };
 
-const drawPerson = <Msg>(h: Localized<Msg>, { name, src, seed = name, presence, ...styles }: Person, tag: 'span' | 'li', decorative: boolean) => {
+const drawPerson = <Msg>(h: Localized<Msg>, { name, src, seed = name, presence, decorative = true, ...styles }: Person & { readonly decorative?: boolean | undefined }, tag: 'span' | 'li') => {
     const text = texts(h.reads.locale);
-    const accessibility = decorative ? ({ 'aria-hidden': 'true' } as const) : ({ role: 'img', 'aria-label': name } as const);
+    const accessibility = decorative && tag === 'span' ? ({ 'aria-hidden': 'true' } as const) : ({ role: 'img', 'aria-label': name } as const);
     return Part(h[tag], 'avatar', styles).children(
         h.span
             .attrs({ class: 'part-portrait', ...accessibility })
@@ -65,7 +67,7 @@ const drawPeople = <Msg>(h: Localized<Msg>, { label, people, total = people.leng
     return Part(h.ul, 'avatars', { ...styles, topmost })
         .attrs({ role: 'list', 'aria-label': label })
         .children(
-            people.map((person, index) => drawPerson(h, person, 'li', false).key(`${index}`)),
+            people.map((person, index) => drawPerson(h, person, 'li').key(`${index}`)),
             hiddenCount > 0
                 ? Part(h.li.key('remaining').class('part-remaining'), 'avatar').children(h.span.attrs({ class: 'part-portrait', role: 'img', 'aria-label': text.formatRemaining(hiddenCount) }).children(h.span.attrs({ class: 'part-initials', 'aria-hidden': 'true' }).children(text.remainingCount(hiddenCount))))
                 : undefined,
@@ -75,7 +77,7 @@ const drawPeople = <Msg>(h: Localized<Msg>, { label, people, total = people.leng
 function DisplayAvatar<Msg>(h: Localized<Msg>, person: Person & { readonly decorative?: boolean | undefined }): ReturnType<typeof drawPerson<Msg>>;
 function DisplayAvatar<Msg>(h: Localized<Msg>, people: People): ReturnType<typeof drawPeople<Msg>>;
 function DisplayAvatar<Msg>(h: Localized<Msg>, options: (Person & { readonly decorative?: boolean | undefined }) | People) {
-    return 'people' in options ? drawPeople(h, options) : (({ decorative = true, ...person }) => drawPerson(h, person, 'span', decorative))(options);
+    return 'people' in options ? drawPeople(h, options) : drawPerson(h, options, 'span');
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

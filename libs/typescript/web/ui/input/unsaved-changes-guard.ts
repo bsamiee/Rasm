@@ -10,16 +10,18 @@ import { Localized } from '#/localized';
 
 const Status = Schema.Literals(['saved', 'edited', 'saving', 'failed']);
 
-type Request = 'save' | 'discard';
+const Request = Schema.Literals(['save', 'discard']);
+
+const Answer = Schema.Literals([...Request.literals, 'stay']);
 
 interface Draft {
     readonly id: string;
     readonly title?: string | undefined;
     readonly status: typeof Status.Type;
-    readonly request: (request: Request) => void;
+    readonly request: (request: typeof Request.Type) => void;
 }
 
-const Message = UiSchema.TaggedEnum({ Blocked: { attempt: Router.Attempt }, Answered: { answer: Schema.Literals(['save', 'discard', 'stay']) }, ChangedStatuses: { statuses: Schema.Array(Status) } });
+const Message = UiSchema.TaggedEnum({ Blocked: { attempt: Router.Attempt }, Answered: { answer: Answer }, ChangedStatuses: { statuses: Schema.Array(Status) } });
 
 const Model = Schema.Struct({ language: Schema.String, attempt: Schema.NullOr(Router.Attempt), phase: Schema.Literals(['idle', 'asking', 'waiting', 'saving']), hasUnsavedChanges: Schema.Boolean });
 
@@ -53,7 +55,7 @@ const askToLeave = (locale: Intl.Locale) => {
             .get(drafts)
             .filter(isUnsent)
             .flatMap(({ title }) => Array.fromNullishOr(title));
-        const answer = yield* Question.ask<'save' | 'discard' | 'stay'>({
+        const answer = yield* Question.ask<typeof Answer.Type>({
             title: labels.title,
             description: Array.match(titles, { onEmpty: () => undefined, onNonEmpty: (named) => Format.of(locale).list(named) }),
             answers: [
@@ -64,8 +66,10 @@ const askToLeave = (locale: Intl.Locale) => {
             dismissValue: 'stay',
         });
         yield* Effect.sync(() => {
-            const unsavedDrafts = answer === 'stay' ? [] : registry.get(drafts).filter(({ status }) => status !== 'saved');
-            unsavedDrafts.forEach((draft) => draft.request(answer === 'save' ? 'save' : 'discard'));
+            registry
+                .get(drafts)
+                .filter(({ status }) => status !== 'saved')
+                .forEach((draft) => (answer === 'stay' ? undefined : draft.request(answer)));
         });
         return Message.Answered({ answer });
     }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logError('unsaved changes question failed', cause), Message.Answered({ answer: 'stay' }))));
@@ -97,31 +101,15 @@ const UnsavedChangesGuard = Object.assign(
     }),
     {
         Status,
-        register: ({ id, title, status = 'saved' }: { readonly id: string; readonly title?: string | undefined; readonly status?: typeof Status.Type }): Stream.Stream<Request, never, AtomRegistry.AtomRegistry> =>
-            Stream.unwrap(
-                Effect.gen(function* () {
-                    const registry = yield* AtomRegistry.AtomRegistry;
-                    const requests = yield* Queue.unbounded<Request>();
-                    const draft: Draft = {
-                        id,
-                        title,
-                        status,
-                        request: (request) => {
-                            Queue.offerUnsafe(requests, request);
-                        },
-                    };
-                    yield* Effect.acquireRelease(
-                        Effect.sync(() => registry.set(drafts, Array.append(draft))),
-                        () =>
-                            Effect.sync(() =>
-                                registry.set(
-                                    drafts,
-                                    Array.filter((current) => current.id !== id),
-                                ),
-                            ),
-                    );
-                    return Stream.fromQueue(requests);
-                }),
+        Request,
+        register: ({ status = 'saved', ...draft }: Pick<Draft, 'id' | 'title'> & { readonly status?: typeof Status.Type }) =>
+            Stream.callback<typeof Request.Type, never, AtomRegistry.AtomRegistry>((queue) =>
+                Effect.flatMap(AtomRegistry.AtomRegistry, (registry) =>
+                    Effect.acquireRelease(
+                        Effect.sync(() => registry.set(drafts, Array.append({ ...draft, status, request: (request: typeof Request.Type) => Queue.offerUnsafe(queue, request) }))),
+                        () => Effect.sync(() => registry.set(drafts, (current) => current.filter(({ id }) => id !== draft.id))),
+                    ),
+                ),
             ),
         setStatus: (id: string, status: typeof Status.Type) => Drafts.set((current) => current.map((draft) => (draft.id === id ? { ...draft, status } : draft))),
     },

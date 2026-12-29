@@ -194,7 +194,7 @@ const read = Effect.fnUntraced(function* (invocation: Invocation, context: Analy
         const terminated = !countMet && offset < source.length;
         const consumed = offset + Number.Number(terminated) * end.length;
         const unsplit = exact || (dialect.isBash && !array && operands.length === 0);
-        const split = (length: number) => (record.length === 0 ? Option.some([]) : new FieldSplitting(scope).read(record, array ? undefined : length));
+        const split = (length: number) => (record.length === 0 ? Option.some([]) : FieldSplitting.read(scope, record, array ? undefined : length));
         const fields = (length: number) => (unsplit ? Option.some([record.map(Struct.get('character')).join('')]) : split(length));
         return { consumed, fields, complete: countMet || terminated };
     };
@@ -238,56 +238,57 @@ const read = Effect.fnUntraced(function* (invocation: Invocation, context: Analy
 
 // --- [DECLARATIONS]
 
-const declares =
-    (mode: 'declare' | 'export' | 'readonly' | 'local'): Builtin =>
-    ({ words: [, ...words] }, context, assigned) => {
-        const { scope: from } = context;
-        const { dialect } = from;
-        const [flags, operands] = Array.span(words, ({ text }) => Option.exists(text, (word) => /^[+\-][A-Za-z]+$/v.test(word)));
-        const modes = new Map(flags.flatMap(({ text }) => Option.toArray(text).flatMap(([sign, ...letters]) => letters.map((letter) => [letter, sign === '-'] as const))));
-        const targets = operands[0]?.spells('--') === true ? operands.slice(1) : operands;
-        const exported = mode === 'export' ? modes.get('n') !== true : modes.get('x');
-        const readonly = mode === 'readonly' ? true : modes.get('r');
-        const global = mode === 'declare' && modes.get('g') === true;
-        const local = from.inFunction && (mode === 'local' || (mode === 'declare' && !global));
-        const visibility = global ? 'global' : 'visible';
-        const arrays = modes.get('a') === true || modes.get('A') === true;
-        const typed = [...modes.keys()].some((letter) => !'FGHIafghiprtx'.includes(letter) && (letter !== 'n' || mode !== 'export'));
-        const before = modes.get('T') === true || (mode !== 'export' && modes.get('n') === true) ? from.invalidateVariables() : from;
-        const inherit = modes.get('I') === true || dialect.settings.get('localvar_inherit') === true;
-        const declaration = (scope: Scope, { name, naked, apply }: Assignment) =>
-            scope.declare(name, {
-                visibility: local ? 'local' : visibility,
-                inherit,
-                exported,
-                readonly,
-                integer: modes.get('i'),
-                naked,
-                assign: (current, integer) => {
-                    const value = apply(arrays && Option.contains(current.isEmpty(false, dialect), true) ? Parameter.fromItems([]) : current, integer);
-                    return typed ? value.toUnknown({ list: value.list || arrays }) : value;
-                },
-            });
-        const result = applyAll(before, targets, (scope, word) => {
-            const assignment = Option.orElse(Option.fromUndefinedOr(assigned.get(word)), () => Option.map(word.splitAssignment(), ({ name, value }): Assignment => ({ name, naked: Option.isNone(value), apply: (current) => Option.getOrElse(value, () => current) })));
-            const savesOptions = local && word.spells('-');
-            const invalid = Option.isSome(word.text) ? { scope, allowed: Option.some(false) } : { scope: scope.invalidateVariables(), allowed: Option.none<boolean>() };
-            return Option.match(assignment, { onNone: () => (savesOptions ? { scope: scope.localOptions(), allowed: Option.some(true) } : invalid), onSome: (entry) => declaration(scope, entry) });
+const declares: Builtin = (invocation, context, assigned) => {
+    const [, ...words] = invocation.words;
+    const exporting = invocation.runs('export');
+    const declaring = invocation.runs('declare', 'typeset');
+    const { scope: from } = context;
+    const { dialect } = from;
+    const [flags, operands] = Array.span(words, ({ text }) => Option.exists(text, (word) => /^[+\-][A-Za-z]+$/v.test(word)));
+    const modes = new Map(flags.flatMap(({ text }) => Option.toArray(text).flatMap(([sign, ...letters]) => letters.map((letter) => [letter, sign === '-'] as const))));
+    const targets = operands[0]?.spells('--') === true ? operands.slice(1) : operands;
+    const exported = exporting ? modes.get('n') !== true : modes.get('x');
+    const readonly = invocation.runs('readonly') ? true : modes.get('r');
+    const global = declaring && modes.get('g') === true;
+    const local = from.inFunction && (invocation.runs('local') || (declaring && !global));
+    const visibility = global ? 'global' : 'visible';
+    const arrays = modes.get('a') === true || modes.get('A') === true;
+    const typed = [...modes.keys()].some((letter) => !'FGHIafghiprtx'.includes(letter) && (letter !== 'n' || !exporting));
+    const before = modes.get('T') === true || (!exporting && modes.get('n') === true) ? from.invalidateVariables() : from;
+    const inherit = modes.get('I') === true || dialect.settings.get('localvar_inherit') === true;
+    const declaration = (scope: Scope, { name, naked, apply }: Assignment) =>
+        scope.declare(name, {
+            visibility: local ? 'local' : visibility,
+            inherit,
+            exported,
+            readonly,
+            integer: modes.get('i'),
+            naked,
+            assign: (current, integer) => {
+                const value = apply(arrays && Option.contains(current.isEmpty(false, dialect), true) ? Parameter.fromItems([]) : current, integer);
+                return typed ? value.toUnknown({ list: value.list || arrays }) : value;
+            },
         });
-        const lifted = () =>
-            targets.reduce((scope, word) => {
-                const entry = assigned.get(word);
-                return word.exact || entry === undefined ? scope : scope.set(entry.name, entry.apply(scope.get(entry.name), scope.attributes(entry.name).integer));
-            }, from);
-        const outside = mode === 'local' && !from.inFunction && !dialect.isZsh;
-        const list = modes.get('p') === true || modes.get('f') === true || modes.get('F') === true;
-        return Match.value({ outside, list, typed }).pipe(
-            Match.when({ outside: true }, () => (dialect.isPosix ? ControlFlow.of('exits', context.with({ scope: from.withStatus(Scope.failed) })) : ControlFlow.fail(context.with({ scope: lifted() }), unsuccessful))),
-            Match.when({ list: true }, () => ControlFlow.unknownStatus(context)),
-            Match.when({ typed: true }, () => ControlFlow.unknownStatus(context, result.scope)),
-            Match.orElse(() => ControlFlow.decide(result.allowed, context.with({ scope: result.scope }))),
-        );
-    };
+    const result = applyAll(before, targets, (scope, word) => {
+        const assignment = Option.orElse(Option.fromUndefinedOr(assigned.get(word)), () => Option.map(word.splitAssignment(), ({ name, value }): Assignment => ({ name, naked: Option.isNone(value), apply: (current) => Option.getOrElse(value, () => current) })));
+        const savesOptions = local && word.spells('-');
+        const invalid = Option.isSome(word.text) ? { scope, allowed: Option.some(false) } : { scope: scope.invalidateVariables(), allowed: Option.none<boolean>() };
+        return Option.match(assignment, { onNone: () => (savesOptions ? { scope: scope.localOptions(), allowed: Option.some(true) } : invalid), onSome: (entry) => declaration(scope, entry) });
+    });
+    const lifted = () =>
+        targets.reduce((scope, word) => {
+            const entry = assigned.get(word);
+            return word.exact || entry === undefined ? scope : scope.set(entry.name, entry.apply(scope.get(entry.name), scope.attributes(entry.name).integer));
+        }, from);
+    const outside = invocation.runs('local') && !from.inFunction && !dialect.isZsh;
+    const list = modes.get('p') === true || modes.get('f') === true || modes.get('F') === true;
+    return Match.value({ outside, list, typed }).pipe(
+        Match.when({ outside: true }, () => (dialect.isPosix ? ControlFlow.of('exits', context.with({ scope: from.withStatus(Scope.failed) })) : ControlFlow.fail(context.with({ scope: lifted() }), unsuccessful))),
+        Match.when({ list: true }, () => ControlFlow.unknownStatus(context)),
+        Match.when({ typed: true }, () => ControlFlow.unknownStatus(context, result.scope)),
+        Match.orElse(() => ControlFlow.decide(result.allowed, context.with({ scope: result.scope }))),
+    );
+};
 const unset: Builtin = (invocation, context) => {
     const { scope } = context;
     const onlyFunctions = invocation.hasFlag('-f');
@@ -389,11 +390,9 @@ const test: Builtin = (invocation, context) => {
 
 // --- [DISPATCH]
 
-const changesDirectory: Builtin = (_, context) => ControlFlow.unknownStatus(context, context.scope.set('OLDPWD', context.scope.get('PWD')).set('PWD', Parameter.unknown()));
 const variableNames = (invocation: Invocation) => Option.all(invocation.arguments.collect('variable').flatMap(({ words }) => words.map(Struct.get('text'))));
-const effects: Record.ReadonlyRecord<string, Builtin> = {
-    ':': (_, context) => ControlFlow.succeed(context),
-    true: (_, context) => ControlFlow.succeed(context),
+const silent: Record.ReadonlyRecord<string, Builtin> = {
+    ...Struct.Record([':', 'true'], (_: Invocation, context: AnalysisContext) => ControlFlow.succeed(context)),
     false: (_, context) => ControlFlow.fail(context, unsuccessful),
     test,
     '[': test,
@@ -402,24 +401,20 @@ const effects: Record.ReadonlyRecord<string, Builtin> = {
     return: finish('returns'),
     exit: finish('exits'),
     exec: (invocation, context) => (invocation.arguments.commands.length > 0 ? ControlFlow.of('exits', context) : ControlFlow.succeed(context.with({ persistent: true }))),
-    popd: changesDirectory,
-    pushd: changesDirectory,
-    export: declares('export'),
-    readonly: declares('readonly'),
-    local: declares('local'),
-    declare: declares('declare'),
-    typeset: declares('declare'),
     unset,
+    shift,
+};
+const effects: Record.ReadonlyRecord<string, Builtin> = {
+    ...silent,
+    ...Struct.Record(['popd', 'pushd'], (_: Invocation, context: AnalysisContext) => ControlFlow.unknownStatus(context, context.scope.set('OLDPWD', context.scope.get('PWD')).set('PWD', Parameter.unknown()))),
+    ...Struct.Record(['export', 'readonly', 'local', 'declare', 'typeset'], declares),
+    ...Struct.Record(['shopt', 'setopt', 'unsetopt'], configures),
     set,
-    shopt: configures,
-    setopt: configures,
-    unsetopt: configures,
     getopts: (invocation, context) => {
         const indeterminate = Parameter.unknown([Origin.Input()]);
         const after = store(context.scope.set('OPTARG', indeterminate).set('OPTIND', indeterminate), variableNames(invocation), indeterminate);
         return ControlFlow.unknownStatus(context, after);
     },
-    shift,
 };
 
 const runBuiltin = (name: string, invocation: Invocation, context: AnalysisContext, assigned: Parameters<Builtin>[2] = new Map()): Effect.Effect<Output> =>
@@ -428,7 +423,7 @@ const runBuiltin = (name: string, invocation: Invocation, context: AnalysisConte
         Match.when('echo', () => Effect.succeed(echo(invocation, context))),
         Match.when('printf', () => Effect.succeed(printf(invocation, context))),
         Match.orElse(() => {
-            const printed = invocation.runs(':', 'true', 'false', 'test', '[', 'break', 'continue', 'exit', 'return', 'exec', 'shift', 'unset') ? Option.some('') : Option.none<string>();
+            const printed = Record.has(silent, name) ? Option.some('') : Option.none<string>();
             const flow = Option.match(Record.get(effects, name), { onNone: () => ControlFlow.unknownStatus(context, store(context.scope, variableNames(invocation), Parameter.unknown())), onSome: (effect) => effect(invocation, context, assigned) });
             return Effect.succeed({ printed, flow });
         }),

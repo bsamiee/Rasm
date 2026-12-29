@@ -30,10 +30,10 @@ const runtimes = defineRules(import.meta.url, {
         description: 'Report a ManagedRuntime run or read where it is made, which loses its disposal handle',
         messages: { abandoned: 'This ManagedRuntime loses its disposal handle. Provide the layer to the effect or own the runtime with acquireRelease and disposeEffect' },
         uses: { ManagedRuntime: ['make'] },
-        member: (member, program) => {
+        member: (member) => {
             const node = Node.call(member);
             const { name, call } = Node.access(node);
-            return node !== undefined && program.is(node.callee, { ManagedRuntime: ['make'] }) && (name === 'contextEffect' || (RUNNER.test(name) && call !== undefined)) && { node, messageId: 'abandoned' };
+            return node !== undefined && (name === 'contextEffect' || (RUNNER.test(name) && call !== undefined)) && { node, messageId: 'abandoned' };
         },
     },
     'no-run-outside-program': {
@@ -49,7 +49,7 @@ const runtimes = defineRules(import.meta.url, {
                     const isConfigured = others.length === 0 && (options === undefined || options.type === 'ObjectExpression' || program.isGlobal(options, 'undefined') || Node.call(call) !== undefined);
                     return isConfigured ? invocations(program, call) : [call];
                 })
-                .map((call) => !isEntry(program, call) && { node: call.callee, messageId: 'outside', data: { name: program.text(call.callee) } }),
+                .map((call) => !isEntry(program, call) && { node: call.callee, messageId: 'outside', data: { name: program.source.getText(call.callee) } }),
     },
 });
 

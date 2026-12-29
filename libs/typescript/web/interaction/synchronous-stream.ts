@@ -1,4 +1,4 @@
-import { Array, Channel, Effect, MutableRef, Option, Scope, Stream } from 'effect';
+import { Channel, Effect, Queue, Scope, Stream } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -6,26 +6,12 @@ const unwrap = <Value, E, R, R2>(stream: Effect.Effect<Stream.Stream<Value, E, R
 
 const SynchronousStream = {
     listen: Effect.fnUntraced(function* <Value>(begin: (emit: (value: Value) => void) => Effect.Effect<unknown, never, Scope.Scope>) {
-        const unread = MutableRef.make<readonly Value[]>([]);
-        const reader = MutableRef.make(Option.none<(values: Effect.Effect<Array.NonEmptyReadonlyArray<Value>>) => void>());
-        const deliver = () =>
-            Option.map(Option.all([MutableRef.get(reader), Option.liftPredicate(MutableRef.get(unread), Array.isReadonlyArrayNonEmpty)]), ([resume, values]) => {
-                MutableRef.set(unread, []);
-                MutableRef.set(reader, Option.none());
-                resume(Effect.succeed(values));
-            });
+        const queue = yield* Queue.unbounded<Value>();
         yield* begin((value) => {
-            MutableRef.update(unread, Array.append(value));
-            deliver();
+            Queue.offerUnsafe(queue, value);
+            Queue.flushUnsafe(queue);
         });
-        return Stream.fromPull(
-            Effect.succeed(
-                Effect.callback<Array.NonEmptyReadonlyArray<Value>>((resume) => {
-                    MutableRef.set(reader, Option.some(resume));
-                    deliver();
-                }),
-            ),
-        );
+        return Stream.fromQueue(queue);
     }),
     unwrap,
     merge: <Value, E = never, R = never>(streams: readonly Stream.Stream<Value, E, R>[]): Stream.Stream<Value, E, R> =>

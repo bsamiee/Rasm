@@ -12,7 +12,7 @@ import { Pigment } from '@rasm/color/spectral/pigment';
 import { material } from '@rasm/color/theme/material';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { spaces } from 'colorjs.io/fn';
-import { Array, Number, Record, Result, Schema, Struct } from 'effect';
+import { Array, Number, Record, Result, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -36,11 +36,13 @@ const dot = (left: readonly number[], right: readonly number[]) => Number.sumAll
 
 const toLinear = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
 
-const toDisplayP3 = (rgb: readonly number[]) =>
-    LINEAR_SRGB_TO_P3.map((row) => {
-        const light = dot(row, rgb.map(toLinear));
+const toDisplayP3 = (rgb: readonly number[]) => {
+    const linear = rgb.map(toLinear);
+    return LINEAR_SRGB_TO_P3.map((row) => {
+        const light = dot(row, linear);
         return light <= 0.0031308 ? light * 12.92 : 1.055 * light ** (1 / 2.4) - 0.055;
     });
+};
 
 const grade = (rgb: readonly number[]) => AFFINE_GRADE.map(({ weights, offset }) => dot(weights, rgb) + offset);
 
@@ -128,11 +130,11 @@ describe('@rasm/color', () => {
     });
 
     it('palette extraction from a photograph', { timeout: 900_000 }, async ({ bench, random }) => {
+        const cycle = CLUSTERS.flatMap(({ center, share }) => Array.replicate(center, share));
         await Workload.measure(
             bench,
             [4096, 65_536].map((pixels) => {
                 const draw = random.fork(`palette ${pixels}`);
-                const cycle = CLUSTERS.flatMap(({ center, share }) => Array.replicate(center, share));
                 return [
                     pixels,
                     Bitmap.make({
@@ -173,7 +175,8 @@ describe('@rasm/color', () => {
                         count,
                         Array.makeBy(count, () => {
                             const weights = Array.map(pigments, () => random.float(0.05, 1.05));
-                            return { spectrum: Pigment.mix(Schema.decodeSync(Pigment.Mixture)(Array.zip(pigments, weights))).reflectance(), concentrations: weights.map((weight) => weight / Number.sumAll(weights)) };
+                            const total = Number.sumAll(weights);
+                            return { spectrum: Pigment.mix(Pigment.Mixture.make(Array.zip(pigments, weights))).reflectance(), concentrations: weights.map((weight) => weight / total) };
                         }),
                     ] as const,
             ),

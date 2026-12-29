@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Function, Match, Option, Predicate, Record, Stdio, Stream, Struct, UndefinedOr } from 'effect';
+import { Context, Data, Effect, Match, Option, Predicate, Record, Stdio, Stream, Struct, UndefinedOr } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { traceEnvironment } from '#/trace-environment';
 
@@ -40,7 +40,7 @@ const resolve = (spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], op
 const preparePipeline = Effect.fnUntraced(function* (target: ChildProcess.Command, { base, defaults, stdio, interactive }: ReturnType<typeof resolve>) {
     const context = yield* Effect.context();
     const isTerminal = yield* Effect.cached((stdio ?? Context.getOrUndefined(context, Stdio.Stdio))?.stdinIsTerminal ?? Effect.succeed(true));
-    const environment = Function.memoize((services: Context.Context<never>) => ({ ...traceEnvironment(services), ...defaults.env }));
+    const environment = yield* Effect.cached(Effect.sync(() => ({ ...traceEnvironment(context), ...defaults.env })));
     const inherited: Record.ReadonlyRecord<string, ChildProcess.AdditionalFdConfig> | undefined = defaults.additionalFds;
     const keys = Struct.keys(defaults);
     const stage = (entry: ChildProcess.Command, { from, to }: ChildProcess.PipeOptions = {}): { readonly command: Effect.Effect<ChildProcess.Command>; readonly describe: () => string; readonly cwd?: string; readonly additionalFds: ChildProcess.CommandOptions['additionalFds'] } =>
@@ -77,7 +77,7 @@ const preparePipeline = Effect.fnUntraced(function* (target: ChildProcess.Comman
                 return {
                     command: Effect.gen(function* () {
                         const attached = detached === undefined && !receivesStdin && (source === 'inherit' || source === 0 ? yield* isTerminal : Predicate.isNumber(source));
-                        return ChildProcess.make(part.command, part.args, { ...options, ...input, additionalFds, ...(attached && { detached: false }), ...(extendEnv && { extendEnv, env: { ...environment(context), ...part.options.env } }) });
+                        return ChildProcess.make(part.command, part.args, { ...options, ...input, additionalFds, ...(attached && { detached: false }), ...(extendEnv && { extendEnv, env: { ...(yield* environment), ...part.options.env } }) });
                     }),
                     describe: () => CommandLine.display([part.command, ...part.args]),
                     additionalFds,

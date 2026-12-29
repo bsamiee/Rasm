@@ -3,8 +3,9 @@ import { Data, Effect, FileSystem, Option, Path, Record, Schema, Struct } from '
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Remote = Schema.Struct({ url: Schema.URLFromString, headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)), type: Schema.optionalKey(Schema.String) });
-const Local = Schema.Struct({ command: Schema.String, args: Schema.optionalKey(Schema.Array(Schema.String)), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)), type: Schema.optionalKey(Schema.String) });
+const Properties = Schema.optionalKey(Schema.Record(Schema.String, Schema.String));
+const Remote = Schema.Struct({ url: Schema.URLFromString, headers: Properties, type: Schema.optionalKey(Schema.String) });
+const Local = Schema.Struct({ command: Schema.String, args: Schema.optionalKey(Schema.Array(Schema.String)), env: Properties, type: Schema.optionalKey(Schema.String) });
 const Entry = Schema.Union([Remote, Local]);
 
 class McpConfig extends Data.Class<{ readonly file: string; readonly servers: Record.ReadonlyRecord<string, typeof Entry.Type> }> {
@@ -14,7 +15,7 @@ class McpConfig extends Data.Class<{ readonly file: string; readonly servers: Re
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const file = yield* Effect.orElseSucceed(path.fromFileUrl(url), () => url.href);
         const { mcpServers } = yield* Effect.flatMap(fs.readFileString(file), decodeFile);
-        return new McpConfig({ file, servers: Record.getSomes(Record.map(mcpServers, (entry) => decodeEntry(entry))) });
+        return new McpConfig({ file, servers: Record.filterMap(mcpServers, (entry) => decodeEntry(entry)) });
     });
 
     static readonly serverUrl = (file: URL, name: string) => Effect.flatMap(McpConfig.read(file), (config) => config.url(name));
@@ -31,8 +32,8 @@ class McpConfig extends Data.Class<{ readonly file: string; readonly servers: Re
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeFile = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ mcpServers: Schema.Record(Schema.String, Schema.Json) })));
-const decodeEntry = Schema.decodeUnknownOption(Entry);
+const decodeFile = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ mcpServers: Schema.JsonObject })));
+const decodeEntry = Schema.decodeUnknownResult(Entry);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

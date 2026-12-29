@@ -29,7 +29,7 @@ const Run = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeRun = Schema.encodeEffect(Schema.fromJsonString(Run));
-const decodeInput = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)));
+const decodeInput = Schema.decodeEffect(Schema.fromJsonString(Schema.JsonObject));
 
 const isRunner = (agentId: string | undefined) => (agentId === undefined ? Effect.succeed(false) : Engine.use(({ agent, plugin }) => Effect.map(agent.list(), (agents) => agents.some(({ id, type }) => id === agentId && type === plugin.agents['run']))));
 
@@ -38,7 +38,7 @@ const launch = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     const [{ label }, prompt] = yield* Effect.all([ExternalCommand.read(input.command, agentId), encodeRun(input)]);
     const launched = yield* Effect.result(engine.agent.launch({ subagent_type: 'run', prompt, description: input.description, agentId }));
     const [limits, agents] = yield* Effect.all([engine.agent.limits(), engine.agent.list()]);
-    const running = agents.filter(({ status }) => status === 'running').length;
+    const running = Array.countBy(agents, ({ status }) => status === 'running');
     const load = `${FORMAT.number(running)} of ${FORMAT.count(limits.concurrent, { one: 'agent', other: 'agents' })} running`;
     return yield* Effect.fromResult(Result.mapBoth(launched, { onFailure: ({ message }) => `started no agent for ${label}: ${message}, ${load}`, onSuccess: (id) => `started ${label} as agent ${id}, ${load}` }));
 });
@@ -105,11 +105,7 @@ const answerStep = Effect.fnUntraced(function* (agentId: string, index: number) 
         Effect.tap(Option.match(child, { onNone: () => Effect.void, onSome: detached.claim })),
         Effect.match({ onSuccess: (input) => ({ toolUses: [{ name: tool, input }] }), onFailure: ({ message }) => ({ answer: `run was not started: ${message}` }) }),
     );
-    const verdict = Option.getOrElse(
-        Option.flatMapNullishOr(last, ({ text }) => text),
-        () => 'run gave no verdict',
-    );
-    return yield* isDue ? ask : Effect.succeed({ answer: verdict });
+    return yield* isDue ? ask : Effect.succeed({ answer: Option.getOrUndefined(last)?.text ?? 'run gave no verdict' });
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

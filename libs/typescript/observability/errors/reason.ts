@@ -37,18 +37,13 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
     // --- [FORMATTING]
 
     static format({ _tag, ...reasonFields }: ReasonError['reason'], subject: string, fields: object = {}): string {
-        const texts = Record.toEntries(plainFields({ ...reasonFields, ...fields }, this.describe))
-            .map(
-                ([field, value]) =>
-                    [
-                        String.noCase(field),
-                        Array.ensure(value)
-                            .filter((part) => part !== '')
-                            .join(', '),
-                    ] as const,
-            )
-            .filter(([, text]) => String.isNonEmpty(text));
-        const details = texts.map((entry) => (texts.length > 1 ? entry.join(' ') : entry[1])).join(', ');
+        const texts = Record.collect(plainFields({ ...reasonFields, ...fields }, this.describe), (field, value) => ({
+            field,
+            text: Array.ensure(value)
+                .filter((part) => part !== '')
+                .join(', '),
+        })).filter(({ text }) => String.isNonEmpty(text));
+        const details = texts.map(({ field, text }) => (texts.length > 1 ? `${String.noCase(field)} ${text}` : text)).join(', ');
         return `${subject}: ${String.noCase(_tag)}${String.isNonEmpty(details) ? ` (${details})` : ''}`;
     }
 
@@ -73,23 +68,19 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const plain = (value: unknown, describe: typeof ReasonError.describe): Option.Option<Attribute | readonly Attribute[]> =>
-    Match.value(describe(value) ?? value).pipe(
-        Match.when(Predicate.isNullish, Option.none<Attribute>),
-        Match.when(
-            Option.isOption,
-            Option.flatMap((present) => plain(present, describe)),
-        ),
-        Match.when(
-            (candidate: unknown) => Array.isArray(candidate),
-            (items) => Option.some(items.flatMap((item) => Option.toArray(plain(item, describe)).flat())),
-        ),
-        Match.when(Duration.isDuration, (span) => Option.some(Duration.format(span))),
-        Match.when(ByteSize.isByteSize, (size) => Option.some(ByteSize.format(size))),
-        Match.when(Predicate.isBigInt, (count) => Option.some(`${count}`)),
-        Match.whenOr(Predicate.isString, Predicate.isNumber, Predicate.isBoolean, (scalar) => Option.some(scalar)),
-        Match.orElse((other) => Option.some(Formatter.format(other))),
-    );
+const plain: (value: unknown, describe: typeof ReasonError.describe) => Option.Option<Attribute | readonly Attribute[]> = Match.fn((value: unknown, describe: typeof ReasonError.describe) => describe(value) ?? value).pipe(
+    Match.when(Predicate.isNullish, Option.none<Attribute>),
+    Match.when(Option.isOption, (option, _, describe) => Option.flatMap(option, (present) => plain(present, describe))),
+    Match.when(
+        (candidate: unknown) => Array.isArray(candidate),
+        (items, _, describe) => Option.some(Array.getSomes(items.map((item) => plain(item, describe))).flat()),
+    ),
+    Match.when(Duration.isDuration, (span) => Option.some(Duration.format(span))),
+    Match.when(ByteSize.isByteSize, (size) => Option.some(ByteSize.format(size))),
+    Match.when(Predicate.isBigInt, (count) => Option.some(`${count}`)),
+    Match.whenOr(Predicate.isString, Predicate.isNumber, Predicate.isBoolean, (scalar) => Option.some(scalar)),
+    Match.orElse((other) => Option.some(Formatter.format(other))),
+);
 const plainFields = (fields: object, describe: typeof ReasonError.describe) => Record.getSomes(Record.map<string, unknown, ReturnType<typeof plain>>({ ...fields }, (value) => plain(value, describe)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

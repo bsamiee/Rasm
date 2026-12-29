@@ -58,7 +58,7 @@ const Gcs = ObjectStorage.driver(({ storage: client, options, digestMetadataKey,
         return {
             isKey: (key) => key !== '.' && key !== '..',
             head: (key) => Effect.map(stat(key), (metadata) => toObjectInfo(key, metadata)),
-            get: (key, conditions) => read(key, conditions),
+            get: read,
             list: {
                 limit: 1000,
                 entries: (scope, pageSize) =>

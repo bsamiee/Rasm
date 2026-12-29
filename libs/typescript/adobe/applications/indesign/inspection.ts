@@ -257,7 +257,12 @@ const compute = ({ offset = 0, limit = globalThis.Number.POSITIVE_INFINITY }: Sl
     return Match.type<indesign.InDesignDOMObject<unknown>>().pipe(
         Match.withReturnType<ReturnType<NonNullable<Parameters<InDesignObject['read']>[1]>>>(),
         Match.when(InDesign.is.Application, (app) => ({
-            panels: attempt(app, 'panels', () => Array.getSomes(Array.makeBy(app.panels.length, (index) => Option.fromUndefinedOr(app.panels.item(index)).pipe(Option.filter(Struct.get('visible')), Option.map(Struct.get('name')))))),
+            panels: attempt(app, 'panels', () =>
+                Array.flatMapNullishOr(
+                    globalThis.Array.from({ length: app.panels.length }, (_, index) => app.panels.item(index)),
+                    (panel) => (panel.visible ? panel.name : undefined),
+                ),
+            ),
             currentDocument: readCurrentDocument(app),
         })),
         Match.when({ constructorName: 'ToolBox' }, () => ({ tools: Effect.map(InDesign.enumerators('UITools'), Array.map(String)) })),

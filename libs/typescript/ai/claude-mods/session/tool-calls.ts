@@ -37,21 +37,28 @@ class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/
             records,
             track: Effect.fnUntraced(function* <E, R>(e: Frozen<ToolCallInput>, run: Effect.Effect<ToolCallResult, E, R>) {
                 const start = yield* DateTime.now;
-                const { tool, tool_use_id: call, agentId } = e;
+                const { tool, agentId } = e;
                 const command = e.tool === 'Bash' ? Option.some(e.command) : Option.none<string>();
-                const record: ToolCallRecord = { call, agent: Option.fromUndefinedOr(agentId), tool, command, outcome: 'running', start, end: Option.none(), commit: Option.none(), background: Option.none(), programs: [], changes: [], opaque: true };
-                const isFirst = yield* SubscriptionRef.modify(records, (current) => (HashMap.has(current, call) ? [false, current] : [true, HashMap.set(current, call, record)]));
+                const record: ToolCallRecord = { call: e.tool_use_id, agent: Option.fromUndefinedOr(agentId), tool, command, outcome: 'running', start, end: Option.none(), commit: Option.none(), background: Option.none(), programs: [], changes: [], opaque: true };
+                const isFirst = yield* SubscriptionRef.modify(records, (current) => (HashMap.has(current, record.call) ? [false, current] : [true, HashMap.set(current, record.call, record)]));
                 const recordEnd = Effect.fnUntraced(function* (exit: Exit.Exit<ToolCallResult, E>) {
                     const answer = Exit.getSuccess(exit);
                     const result = Option.filter(answer, ({ deny }) => deny === undefined);
                     const [end, analyzeCommand] = yield* Effect.all([DateTime.now, AnalyzeCommand]);
-                    const analysis = yield* Option.map(Option.all({ command, result }), ({ command: source }) => analyzeCommand(source, agentId)).pipe(Effect.transposeOption);
-                    const { background = Option.none(), opaque = true, ...facts } = { ...Option.getOrUndefined(analysis), ...Option.getOrUndefined(Option.flatMap(result, reportOf(tool))) };
+                    const analysis = yield* Option.zipLeft(command, result).pipe(
+                        Option.map((source) => analyzeCommand(source, agentId)),
+                        Effect.transposeOption,
+                    );
+                    const facts = Option.filter(result, (reply) => reply.isError !== true).pipe(
+                        Option.flatMap((reply) => decodeToolAnswer({ ...reply, tool })),
+                        Option.map(toFacts),
+                    );
+                    const { background, opaque, ...changes } = { background: record.background, opaque: record.opaque, ...Option.getOrUndefined(analysis), ...Option.getOrUndefined(facts) };
                     const isHarmless = Option.exists(answer, ({ deny, isReadOnly }) => deny !== undefined || isReadOnly === true);
                     const ending = Option.isSome(background) ? {} : { end: Option.some(end), outcome: Option.match(answer, { onNone: (): ToolCallRecord['outcome'] => 'failed', onSome: outcomeOf }) };
                     yield* SubscriptionRef.update(
                         records,
-                        HashMap.modify(call, (current) => ({ ...current, ...facts, ...ending, background, opaque: opaque && !isHarmless })),
+                        HashMap.modify(record.call, (current) => ({ ...current, ...changes, ...ending, background, opaque: opaque && !isHarmless })),
                     );
                 });
                 return yield* isFirst ? Effect.onExit(run, recordEnd) : run;
@@ -87,16 +94,11 @@ const outcomeOf = Match.type<ToolCallResult>().pipe(
 const toFacts = Match.type<typeof ToolAnswer.Type>().pipe(
     Match.withReturnType<Partial<ToolCallRecord>>(),
     Match.discriminators('tool')({
-        NotebookEdit: ({ result: { notebook_path: path, error } }) => ({ opaque: false, changes: error === undefined ? [{ path, removed: false }] : [] }),
+        NotebookEdit: ({ result }) => ({ opaque: false, changes: result.error === undefined ? [{ path: result.notebook_path, removed: false }] : [] }),
         Bash: ({ result: { gitOperation, backgroundTaskId, backgroundedByUser } }) => ({ commit: Option.fromUndefinedOr(gitOperation?.commit?.sha), background: Option.map(Option.fromUndefinedOr(backgroundTaskId), (task) => ({ task, byUser: backgroundedByUser === true })) }),
     }),
     Match.orElse(({ result: { filePath, staged } }) => ({ opaque: false, changes: staged === true ? [] : [{ path: filePath, removed: false }] })),
 );
-
-const reportOf =
-    (tool: string) =>
-    (answer: ToolCallResult): Option.Option<Partial<ToolCallRecord>> =>
-        answer.isError === true ? Option.none() : Option.map(decodeToolAnswer({ ...answer, tool }), toFacts);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

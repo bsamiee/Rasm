@@ -1,27 +1,20 @@
 import { Digits } from '@rasm/intl/digits';
 import { type Array, Effect, Function, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { Tag } from '#/font/tag';
+import { VARIANTS } from '#/style/variants';
+import { withoutDefaults } from '#/style/without-defaults';
 import { TextDirection } from '#/text/direction';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SLANTS = { clockwise: 1, counterclockwise: -1 } as const;
 const OBLIQUE = 14;
-const KEYWORDS = { caps: { normal: {}, 'small-caps': { smcp: 1 }, 'all-small-caps': { c2sc: 1, smcp: 1 }, 'petite-caps': { pcap: 1 }, 'all-petite-caps': { c2pc: 1, pcap: 1 }, unicase: { unic: 1 }, 'titling-caps': { titl: 1 } }, position: { normal: {}, sub: { subs: 1 }, super: { sups: 1 } } } as const;
 const LIGATURES = {
     common: { normal: {}, 'common-ligatures': { liga: 1, clig: 1 }, 'no-common-ligatures': { liga: 0, clig: 0 } },
     discretionary: { normal: {}, 'discretionary-ligatures': { dlig: 1 }, 'no-discretionary-ligatures': { dlig: 0 } },
     historical: { normal: {}, 'historical-ligatures': { hlig: 1 }, 'no-historical-ligatures': { hlig: 0 } },
     contextual: { normal: {}, contextual: { calt: 1 }, 'no-contextual': { calt: 0 } },
 } as const;
-const NUMERIC = {
-    figures: { normal: {}, 'lining-nums': { lnum: 1 }, 'oldstyle-nums': { onum: 1 } },
-    spacing: { normal: {}, 'proportional-nums': { pnum: 1 }, 'tabular-nums': { tnum: 1 } },
-    fractions: { normal: {}, 'diagonal-fractions': { frac: 1 }, 'stacked-fractions': { afrc: 1 } },
-    ordinal: { normal: {}, ordinal: { ordn: 1 } },
-    zero: { normal: {}, 'slashed-zero': { zero: 1 } },
-} as const;
-const EAST_ASIAN = { variant: { normal: {}, jis78: { jp78: 1 }, jis83: { jp83: 1 }, jis90: { jp90: 1 }, jis04: { jp04: 1 }, simplified: { smpl: 1 }, traditional: { trad: 1 } }, width: { normal: {}, 'full-width': { fwid: 1 }, 'proportional-width': { pwid: 1 } }, ruby: { normal: {}, ruby: { ruby: 1 } } } as const;
 const ALTERNATES = { keywords: { historical: { normal: {}, 'historical-forms': { hist: 1 } } }, indexed: { stylistic: ['salt'], swash: ['swsh', 'cswh'], ornaments: ['ornm'], annotation: ['nalt'] } } as const;
 const OPTIONAL = Record.fromIterableWith(
     Record.values(LIGATURES).flatMap((group: Record.ReadonlyRecord<string, Features>) => Record.values(group).flatMap(Struct.keys)),
@@ -69,29 +62,24 @@ const Joins = Schema.Struct({ rows: Schema.Array(Schema.Struct({ side: Schema.Li
     description: 'Gaps between cursive joins in em. A row applies to joins facing a letter of its ICU joining groups',
 });
 const Kerning = Schema.TaggedUnion({ Metrics: {}, Optical: { joins: Joins.pipe(withDefault(Joins.make({}))), prior: Schema.OptionFromOptionalKey(Schema.Struct({ depth: Unit, scale: Unit, residual: NonNegative })).pipe(Schema.withConstructorDefault(Effect.succeedNone)) }, None: {} });
-const Weight = Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 }));
 const Slope = Schema.TaggedUnion({ Normal: {}, Italic: { slant: Schema.OptionFromOptionalKey(Schema.Literals(Struct.keys(SLANTS))).pipe(Schema.withConstructorDefault(Effect.succeedNone)) }, Oblique: { angle: Schema.Finite.check(Schema.isBetween({ minimum: -90, maximum: 90 })).pipe(withDefault(OBLIQUE)) } });
 const Allowance = Schema.Literals(['auto', 'none']);
 const Synthesis = Schema.Struct({ ...Struct.Record(['weight', 'smallCaps', 'position'], Allowance.pipe(Schema.withConstructorDefault(Effect.succeed('auto')))), style: Schema.Literals([...Allowance.literals, 'oblique-only']).pipe(Schema.withConstructorDefault(Effect.succeed('auto'))) });
 const SizeAdjust = Schema.Struct({ metric: Schema.Literals(['ex-height', 'cap-height', 'ch-width', 'ic-width', 'ic-height']).pipe(withDefault('ex-height')), value: Schema.TaggedUnion({ FromFont: {}, Number: { ratio: NonNegative } }) });
 const keywords = Struct.lambda<Keywords>((table) => Schema.Literals(Struct.keys(table)).pipe(Schema.withConstructorDefault(Effect.succeed('normal' as const))));
 const Index = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 99 }));
-const Caps = keywords(KEYWORDS.caps);
-const Position = keywords(KEYWORDS.position);
 const Ligatures = Schema.Struct(Struct.map(LIGATURES, keywords));
-const Numeric = Schema.Struct(Struct.map(NUMERIC, keywords));
-const EastAsian = Schema.Struct(Struct.map(EAST_ASIAN, keywords));
+const Numeric = Schema.Struct(Struct.map(VARIANTS.numeric, keywords));
+const EastAsian = Schema.Struct(Struct.map(VARIANTS.eastAsian, keywords));
 const Alternates = Schema.Struct({
     ...Struct.map(ALTERNATES.keywords, keywords),
     ...Struct.Record(Struct.keys(ALTERNATES.indexed), Schema.OptionFromOptionalKey(Schema.Natural).pipe(Schema.withConstructorDefault(Effect.succeedNone))),
     styleset: Schema.Array(Index).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
     characterVariant: Schema.Array(Schema.Struct({ variant: Index, value: Schema.Natural.pipe(withDefault(1)) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
 });
-const Emoji = Schema.Literals(['normal', 'text', 'emoji', 'unicode']);
 const Transform = Schema.Struct({ case: Schema.Literals(['none', 'uppercase', 'lowercase', 'capitalize', 'math-auto']).pipe(Schema.withConstructorDefault(Effect.succeed('none'))), ...Struct.Record(['fullWidth', 'fullSizeKana'], Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)))) }).check(
     Schema.makeFilter(({ case: form, fullWidth, fullSizeKana }) => form !== 'math-auto' || (!fullWidth && !fullSizeKana), { expected: 'math-auto apart from full-width and full-size-kana' }),
 );
-const Orientation = Schema.Literals(['mixed', 'upright', 'sideways']);
 const Combine = Schema.TaggedUnion({ None: {}, All: {}, Digits: { count: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 4 })).pipe(withDefault(2)) } });
 const SpacingTrim = Schema.TaggedUnion({
     Positions: { start: Schema.Literals(['trim-start', 'space-start', 'space-first']).pipe(withDefault('trim-start')), adjacent: Schema.Literals(['trim-adjacent', 'space-adjacent']).pipe(withDefault('trim-adjacent')), end: Schema.Literals(['trim-end', 'space-end', 'allow-end']).pipe(withDefault('allow-end')) },
@@ -112,15 +100,15 @@ const Autospace = Schema.Struct({ spacing: Autospacing.pipe(Schema.withConstruct
 
 class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: unique symbol }>('CharacterStyle')({
     size: Positive.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
-    weight: Weight.pipe(Schema.withConstructorDefault(Effect.succeed(400))),
+    weight: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 })).pipe(Schema.withConstructorDefault(Effect.succeed(400))),
     width: NonNegative.pipe(Schema.withConstructorDefault(Effect.succeed(100))),
     slope: Slope.pipe(Schema.withConstructorDefault(Effect.succeed(Slope.cases.Normal.make({})))),
     synthesis: Synthesis.pipe(Schema.withConstructorDefault(Effect.succeed(Synthesis.make({})))),
     smallCapScale: Positive.pipe(Schema.withConstructorDefault(Effect.succeed(0.7))),
     sizeAdjust: Schema.OptionFromOptionalKey(SizeAdjust).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    emoji: Emoji.pipe(Schema.withConstructorDefault(Effect.succeed('normal'))),
-    caps: Caps,
-    position: Position,
+    emoji: Schema.Literals(['normal', 'text', 'emoji', 'unicode']).pipe(Schema.withConstructorDefault(Effect.succeed('normal'))),
+    caps: keywords(VARIANTS.keywords.caps),
+    position: keywords(VARIANTS.keywords.position),
     ligatures: Ligatures.pipe(Schema.withConstructorDefault(Effect.succeed(Ligatures.make({})))),
     numeric: Numeric.pipe(Schema.withConstructorDefault(Effect.succeed(Numeric.make({})))),
     alternates: Alternates.pipe(Schema.withConstructorDefault(Effect.succeed(Alternates.make({})))),
@@ -137,7 +125,7 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
     direction: Schema.OptionFromOptionalKey(TextDirection).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     kerning: Kerning.pipe(Schema.withConstructorDefault(Effect.succeed(Kerning.cases.Metrics.make({})))),
     transform: Transform.pipe(Schema.withConstructorDefault(Effect.succeed(Transform.make({})))),
-    orientation: Orientation.pipe(Schema.withConstructorDefault(Effect.succeed('mixed'))),
+    orientation: Schema.Literals(['mixed', 'upright', 'sideways']).pipe(Schema.withConstructorDefault(Effect.succeed('mixed'))),
     combine: Combine.pipe(Schema.withConstructorDefault(Effect.succeed(Combine.cases.None.make({})))),
     spacingTrim: SpacingTrim.pipe(Schema.withConstructorDefault(Effect.succeed(SpacingTrim.cases.Positions.make({ start: 'space-start' })))),
     autospace: Autospace.pipe(Schema.withConstructorDefault(Effect.succeed(Autospace.make({})))),
@@ -149,45 +137,27 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
     static readonly Slope = Slope;
     static readonly SpacingTrim = SpacingTrim;
     static readonly Partial = Schema.Struct({
-        size: Positive,
-        weight: Weight,
-        width: NonNegative,
-        slope: Slope,
+        ...withoutDefaults(CharacterStyle.fields),
         synthesis: Synthesis.mapFields(Struct.map(Schema.optionalKey)),
-        smallCapScale: Positive,
         sizeAdjust: Schema.OptionFromNullOr(SizeAdjust),
-        emoji: Emoji,
-        caps: Caps,
-        position: Position,
         ligatures: Ligatures.mapFields(Struct.map(Schema.optionalKey)),
         numeric: Numeric.mapFields(Struct.map(Schema.optionalKey)),
         alternates: Alternates.mapFields((fields) => Struct.map({ ...fields, ...Struct.Record(Struct.keys(ALTERNATES.indexed), Schema.OptionFromNullOr(Schema.Natural)) }, Schema.optionalKey)),
         eastAsian: EastAsian.mapFields(Struct.map(Schema.optionalKey)),
         variations: Schema.Record(Tag, Schema.NullOr(Schema.Finite)),
-        opticalSizing: Allowance,
-        leading: Leading,
         features: Schema.Record(Tag, Schema.NullOr(Schema.Natural)),
         numberingSystem: Schema.OptionFromNullOr(Digits.System),
         marks: Marks.mapFields(Struct.map(Schema.optionalKey)),
-        tracking: Schema.Finite,
-        wordSpacing: Schema.Finite,
         language: Schema.OptionFromNullOr(Language),
         direction: Schema.OptionFromNullOr(TextDirection),
-        kerning: Kerning,
         transform: Transform.mapFields(Struct.map(Schema.optionalKey)),
-        orientation: Orientation,
-        combine: Combine,
-        spacingTrim: SpacingTrim,
         autospace: Autospace.mapFields(Struct.map(Schema.optionalKey)),
     }).mapFields(Struct.map(Schema.optionalKey));
     static readonly withDefault = withDefault;
     static readonly separators: ReadonlySet<number> = new Set([0x20, 0xa0, 0x13_61, 0x1_01_00, 0x1_01_01, 0x1_03_9f, 0x1_09_1f]);
-    static readonly of = (settings?: CharacterStyle | (typeof CharacterStyle.Partial)['Encoded']): CharacterStyle => {
-        const style = settings === undefined || isStyle(settings) ? settings : CharacterStyle.make(UNSTYLED().#overlay(decodePartial(settings)));
-        return style ?? UNSTYLED();
-    };
+    static readonly of = (settings?: CharacterStyle | (typeof CharacterStyle.Partial)['Encoded']): CharacterStyle => (settings === undefined || isStyle(settings) ? (settings ?? UNSTYLED) : CharacterStyle.make(UNSTYLED.#overlay(decodePartial(settings))));
 
-    static readonly decode = (settings?: Parameters<typeof CharacterStyle.of>[0], base: CharacterStyle = CharacterStyle.of()): Effect.Effect<CharacterStyle, Schema.SchemaError> =>
+    static readonly decode = (settings?: Parameters<typeof CharacterStyle.of>[0], base: CharacterStyle = UNSTYLED): Effect.Effect<CharacterStyle, Schema.SchemaError> =>
         settings === undefined || isStyle(settings) ? Effect.succeed(settings ?? base) : Effect.flatMap(Schema.decodeEffect(CharacterStyle.Partial)(settings), (change) => base.merge(change));
 
     merge(change: (typeof CharacterStyle.Partial)['Type']) {
@@ -213,10 +183,10 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
     resolveFeatures(isLetterSpaced = this.tracking !== 0): Features {
         return Record.fromEntries([
             ...(Kerning.guards.None(this.kerning) ? [['kern', 0] as const, ['vkrn', 0] as const] : []),
-            ...choose(KEYWORDS, this),
+            ...choose(VARIANTS.keywords, this),
             ...choose(LIGATURES, this.ligatures),
-            ...choose(NUMERIC, this.numeric),
-            ...choose(EAST_ASIAN, this.eastAsian),
+            ...choose(VARIANTS.numeric, this.numeric),
+            ...choose(VARIANTS.eastAsian, this.eastAsian),
             ...choose(ALTERNATES.keywords, this.alternates),
             ...Record.toEntries(ALTERNATES.indexed).flatMap(([field, tags]) => Option.toArray(this.alternates[field]).flatMap((index) => tags.map((tag) => [tag, index] as const))),
             ...this.alternates.styleset.map((set) => [`ss${String(set).padStart(2, '0')}`, 1] as const),
@@ -237,7 +207,7 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
 
 const isStyle = Schema.is(CharacterStyle);
 const decodePartial = Schema.decodeSync(CharacterStyle.Partial);
-const UNSTYLED = Function.constant(CharacterStyle.make({}));
+const UNSTYLED = CharacterStyle.make({});
 const canonical = (tag: string) => Result.try(() => new Intl.Locale(tag).toString());
 const choose = <T extends { readonly [K in keyof T]: { readonly [W in keyof T[K]]: Features } }>(tables: T, selection: { readonly [K in keyof T]: keyof T[K] }) => Struct.keys(tables).flatMap(<K extends keyof T & string>(key: K) => Record.toEntries<string, number>(tables[key][selection[key]]));
 

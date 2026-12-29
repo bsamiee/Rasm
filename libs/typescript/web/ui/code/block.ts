@@ -1,7 +1,7 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { FollowEnd } from '@rasm/web-interaction/scroll/follow-end';
-import { Array, Effect, Function, Match, Option, Record, Schema } from 'effect';
+import { Array, Effect, Match, Option, Record, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, Mount, Query, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
@@ -47,7 +47,7 @@ class HighlightCode extends Query.Service<HighlightCode>()('code/HighlightCode',
         Effect.map(
             CodeHighlighter,
             ({ highlight }) =>
-                ({ language, code }: { readonly language: string; readonly code: string }) =>
+                ({ language, code }: Query.Args<typeof HighlightCode>) =>
                     Effect.tapError(highlight(language, code), Effect.logWarning),
         ),
     );
@@ -100,10 +100,13 @@ const createLineMarks = (code: string, name: string, from: number, to: number): 
 
 const parseCommentNotation = (source: string): { readonly code: string; readonly marks: Marks } => {
     const lines = CodeLine.splitLines(source).map(parseNotes);
-    const isOnOwnLine = ({ code, notes }: (typeof lines)[number]) => notes.length > 0 && code.trim() === '';
-    const codeLines = lines.filter((line) => !isOnOwnLine(line));
+    const isCode = ({ code, notes }: (typeof lines)[number]) => notes.length === 0 || code.trim() !== '';
+    const codeLines = lines.filter(isCode);
     const code = codeLines.map((line) => line.code.replaceAll(String.raw`[\!code`, '[!code')).join('\n');
-    const [, notes] = Array.mapAccum(lines, 1, (number, line) => [number + (isOnOwnLine(line) ? 0 : 1), line.notes.map(({ groups = {} }) => ({ name: groups['name']?.toLowerCase() ?? '', value: groups['value'] ?? '1', number, last: number - (isOnOwnLine(line) ? 1 : 0) }))]);
+    const [, notes] = Array.mapAccum(lines, 1, (number, line) => {
+        const next = number + (isCode(line) ? 1 : 0);
+        return [next, line.notes.map(({ groups = {} }) => ({ name: groups['name']?.toLowerCase() ?? '', value: groups['value'] ?? '1', number, last: next - 1 }))];
+    });
     const { open, marks } = notes.flat().reduce<{ readonly open: readonly { readonly name: string; readonly line: number }[]; readonly marks: Marks }>(
         (state, { name, value, number, last }) => {
             const openNote = state.open.findLast((note) => note.name === name);
@@ -141,8 +144,6 @@ const CodeRef = Html.ref('CodeBlockCode', 'pre');
 
 const focusCode = Command.asNoop(HtmlCommand.Focus.make({ ref: CodeRef, options: { preventScroll: true } }));
 
-const getText = Function.memoize((line: Line): string => line.map(([text]) => text).join(''));
-
 const parseSource = ({ code, language = '', meta }: Pick<typeof Props.Type, 'code' | 'language' | 'meta'>) => (meta === undefined ? { language, code, marks: [] } : { language, ...parseCommentNotation(code) });
 
 const getHighlightArgs = ({ streaming = false, ...props }: typeof Props.Type) => {
@@ -154,8 +155,8 @@ const reconcileLines = (previousLines: readonly Line[], { language, code }: Retu
     CodeLine.splitLines(code).map((source, index) => {
         const text = language === 'ansi' ? Ansi.toPlainText(source) : source;
         const line = previousLines[index] ?? CodeLine.fromText('');
-        const unchangedLine = text.startsWith(getText(line)) ? line : CodeLine.fromText('');
-        const addedLine = CodeLine.fromText(text.slice(getText(unchangedLine).length));
+        const unchangedLine = text.startsWith(CodeLine.toText(line)) ? line : CodeLine.fromText('');
+        const addedLine = CodeLine.fromText(text.slice(CodeLine.toText(unchangedLine).length));
         return addedLine.length === 0 ? unchangedLine : [...unchangedLine, ...addedLine];
     });
 
@@ -181,11 +182,11 @@ const Block = Html.component({
             const { language, code } = parseSource($.props);
             return $.run(Command.map(CopyText.make({ text: language === 'ansi' ? CodeLine.splitLines(code).map(Ansi.toPlainText).join('\n') : code }), (copyState) => Message.CopySettled({ copyState })));
         },
-        CopySettled: ($, { copyState }) => $.evolve({ copyState: () => copyState }),
-        CopyBlurred: ($) => $.evolve({ copyState: () => 'idle' as const }),
-        Expanded: ($) => $.evolve({ isExpanded: () => true }).run(focusCode),
-        EndPressed: ($) => $.evolve({ followsEnd: () => true }).run(focusCode),
-        FollowChanged: ($, { followsEnd }) => $.evolve({ followsEnd: () => followsEnd }),
+        CopySettled: ($, { copyState }) => $.evolve({ copyState }),
+        CopyBlurred: ($) => $.evolve({ copyState: 'idle' }),
+        Expanded: ($) => $.evolve({ isExpanded: true }).run(focusCode),
+        EndPressed: ($) => $.evolve({ followsEnd: true }).run(focusCode),
+        FollowChanged: ($, { followsEnd }) => $.evolve({ followsEnd }),
     },
     view: (h, { copyState, isExpanded, followsEnd }) => {
         const { meta = '', label, marks = [], lineNumbers = false, lineWrapping = false, collapsed, streaming = false } = h.props;

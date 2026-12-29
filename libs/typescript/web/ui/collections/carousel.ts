@@ -46,17 +46,11 @@ const measureOffset = (node: HTMLElement, slide: Element): number => {
     return Math.abs(offset) < 1 ? 0 : offset * direction;
 };
 
-const findNearestId = (node: HTMLElement): Option.Option<string> =>
-    Array.match(Array.fromIterable(node.querySelectorAll(`[${slideId}]`)), {
-        onEmpty: Option.none,
-        onNonEmpty: (slides) =>
-            Option.fromNullOr(
-                Array.min(
-                    slides,
-                    Order.mapInput(Order.Number, (slide: Element) => Math.abs(measureOffset(node, slide))),
-                ).getAttribute(slideId),
-            ),
-    });
+const findNearestId = (node: HTMLElement): Option.Option<string> => {
+    const slides = Array.Array.from(node.querySelectorAll(`[${slideId}]`), (slide) => ({ slide, distance: Math.abs(measureOffset(node, slide)) }));
+    const nearest = Order.mapInput(Order.Number, (candidate: (typeof slides)[number]) => candidate.distance);
+    return Array.match(slides, { onEmpty: Option.none<string>, onNonEmpty: (items) => Option.fromNullOr(Array.min(items, nearest).slide.getAttribute(slideId)) });
+};
 
 const Track = Mount.makeStream('CarouselTrack', { args: { current: Schema.String, ids: Schema.Array(Schema.String) } }, (node: HTMLElement, initial, changes) =>
     Stream.callback<typeof Message.Type>(
@@ -70,23 +64,17 @@ const Track = Mount.makeStream('CarouselTrack', { args: { current: Schema.String
                 return offset !== 0;
             };
             scrollToSlide(initial.current, 'instant');
-            (['pointerdown', 'wheel', 'keydown'] as const).forEach((type) => {
-                node.addEventListener(
-                    type,
-                    () => {
-                        MutableRef.set(requestedId, Option.none());
-                    },
-                    { passive: true, signal },
-                );
+            const interrupt = () => {
+                MutableRef.set(requestedId, Option.none());
+            };
+            ['pointerdown', 'wheel', 'keydown'].forEach((type) => {
+                node.addEventListener(type, interrupt, { passive: true, signal });
             });
-            node.addEventListener(
-                'scrollend',
-                () => {
-                    const isInterrupted = Option.exists(MutableRef.getAndSet(requestedId, Option.none()), (id) => scrollToSlide(id, 'instant'));
-                    Option.map(isInterrupted ? Option.none() : findNearestId(node), (id) => Queue.offerUnsafe(queue, Message.Scrolled({ id })));
-                },
-                { signal },
-            );
+            const settle = () => {
+                const isInterrupted = Option.exists(MutableRef.getAndSet(requestedId, Option.none()), (id) => scrollToSlide(id, 'instant'));
+                Option.map(isInterrupted ? Option.none() : findNearestId(node), (id) => Queue.offerUnsafe(queue, Message.Scrolled({ id })));
+            };
+            node.addEventListener('scrollend', settle, { signal });
             yield* changes.pipe(
                 Stream.drop(1),
                 Stream.runForEach(({ current, ids }) =>
@@ -116,12 +104,14 @@ const CarouselState = Html.component({
         const { carousel, slide, slides, previous, next } = texts(p.reads.locale);
         const { position } = Localized.text(p.reads.locale);
         const pageSize = Math.floor(slidesPerView);
-        const pages = Array.dedupe(Array.makeBy(Math.ceil(ids.length / pageSize), (page) => Number.clamp(page * pageSize, { minimum: 0, maximum: Math.max(0, ids.length - pageSize) })));
-        const findPage = (id: string) =>
-            Math.max(
+        const pages = Array.makeBy(Math.ceil(ids.length / pageSize), (page) => Number.clamp(page * pageSize, { minimum: 0, maximum: Math.max(0, ids.length - pageSize) }));
+        const findPage = (id: string) => {
+            const index = ids.indexOf(id);
+            return Math.max(
                 0,
-                pages.findIndex((firstIndex) => firstIndex >= ids.indexOf(id)),
+                pages.findIndex((start) => start >= index),
             );
+        };
         const currentPage = findPage(current);
         const firstVisibleIndex = Math.max(0, ids.indexOf(visibleId));
         const requestPage = (page: number) => {

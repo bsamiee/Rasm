@@ -397,7 +397,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
                   return [[file, doc] as const, ...nested.flat()];
               });
     const user = posix.join(tree, 'CMakeUserPresets.json');
-    const read = Record.fromEntries([...(yield* follow(posix.join(tree, 'CMakePresets.json'))), ...(yield* follow(user).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([]))))]);
+    const read = Record.fromEntries([...(yield* follow(posix.join(tree, CMakeLists.presetsFile))), ...(yield* follow(user).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([]))))]);
     const presetFiles = Array.dedupe([user, ...Record.keys(read)]);
     const indexKind = (kind: Step) => {
         const entries = new Map(Record.toEntries(read).flatMap(([file, doc]) => (doc[`${kind}Presets`] ?? []).map((preset) => [preset.name, { preset, fileDir: join(workspaceRoot, posix.dirname(file)) }] as const)));

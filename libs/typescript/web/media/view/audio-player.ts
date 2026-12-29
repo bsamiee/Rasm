@@ -12,8 +12,6 @@ import { Playback } from '#/view/playback';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const maximumLevel = 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1;
-
 const Track = Html.ref('AudioTrack', 'audio');
 
 const formatDuration = (seconds: number, format: Format) => format.duration(Duration.seconds(Math.trunc(seconds)), { style: 'long', fractionalDigits: 0 });
@@ -26,12 +24,15 @@ const localization = translate(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Revealed: {}, Heard: { event: Playback }, Progressed: { time: Schema.Finite }, Dragged: { time: Schema.Finite }, Released: { time: Schema.Finite }, EndedDrag: {}, Arrived: { time: Schema.Finite } });
+const position = { time: Schema.Finite };
+const stepSize = Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0)));
+const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Revealed: {}, Heard: { event: Playback }, Progressed: position, Dragged: position, Released: position, EndedDrag: {}, Arrived: position });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const outline = Function.memoize((peaks: Uint8Array) => {
-    const edge = (sign: 1 | -1) => Array.fromIterable(peaks).map((level, index) => `${index + 0.5} ${(maximumLevel - sign * level) / 2}`);
+    const levels = Array.fromIterable(peaks);
+    const edge = (sign: 1 | -1) => levels.map((level, index) => `${index + 0.5} ${(MediaAsset.maximumPeak - sign * level) / 2}`);
     return `M${[...edge(1), ...edge(-1).toReversed()].join('L')}Z`;
 });
 
@@ -40,7 +41,7 @@ const awaitSeeked = (track: HTMLAudioElement) =>
         track.addEventListener('seeked', () => (track.seeking ? undefined : resume(Effect.void)), { signal });
     });
 
-const Seek = Command.make('AudioSeek', { args: { time: Schema.Finite }, mode: 'switch' }, ({ time }) =>
+const Seek = Command.make('AudioSeek', { args: position, mode: 'switch' }, ({ time }) =>
     Renderer.Refs.use((refs) => refs.lookup(Track)).pipe(
         Effect.flatMap(Effect.fromOption),
         Effect.flatMap((track) => Playback.seek(track, track.currentSrc, time).pipe(Effect.andThen(awaitSeeked(track)))),
@@ -72,8 +73,8 @@ const AudioPlayback = Mount.makeStream('AudioPlayback', { args: { active: Schema
 
 const AudioPlayer = Html.component({
     name: 'AudioPlayer',
-    props: Schema.Struct({ id: Schema.optionalKey(Schema.NonEmptyString), audio: Schema.Struct(Struct.pick(MediaAsset.cases.audio.fields, ['duration', 'peaks'])), src: Schema.String, label: Schema.NonEmptyString, active: Schema.optionalKey(Schema.Boolean) }),
-    model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Boolean, time: Schema.Finite, requested: Schema.Option(Schema.Struct({ time: Schema.Finite, isReleased: Schema.Boolean })) }),
+    props: Schema.Struct({ id: Schema.optionalKey(Schema.NonEmptyString), audio: Schema.Struct(Struct.pick(MediaAsset.cases.audio.fields, ['duration', 'peaks'])), src: Schema.String, label: Schema.NonEmptyString, active: Schema.optionalKey(Schema.Boolean), step: stepSize, largeStep: stepSize }),
+    model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Boolean, time: Schema.Finite, requested: Schema.Option(Schema.Struct({ ...position, isReleased: Schema.Boolean })) }),
     message: Message,
     events: Playback,
     reads: Localized.reads,
@@ -99,11 +100,12 @@ const AudioPlayer = Html.component({
         const text = localization(h.reads.locale);
         const total = Duration.toSeconds(audio.duration);
         const time = Number.clamp(Option.match(model.requested, { onNone: () => model.time, onSome: Struct.get('time') }), { minimum: 0, maximum: total });
-        const step = Number.min(1, total / 100);
-        const waveform = () =>
-            Slider(h, {
+        const { step = Number.min(1, total / 100), largeStep = step * 10 } = h.props;
+        const waveform = () => {
+            const d = outline(audio.peaks);
+            return Slider(h, {
                 key: 'position',
-                props: { value: time, max: total, step, largeStep: step * 10 },
+                props: { value: time, max: total, step, largeStep },
                 onEmit: { Moved: ({ value }) => (typeof value === 'number' ? Message.Dragged({ time: value }) : undefined), Committed: ({ value }) => (typeof value === 'number' ? Message.Released({ time: value }) : undefined) },
                 view: (slider) =>
                     slider
@@ -113,13 +115,14 @@ const AudioPlayer = Html.component({
                             slider
                                 .control(slider.track(h.div))
                                 .children(
-                                    h.svg.attrs({ viewBox: `0 0 ${audio.peaks.length} ${maximumLevel}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' }).children(h.path.attrs({ d: outline(audio.peaks), 'data-audio-peaks': '' }), slider.indicator(h.path.attrs({ d: outline(audio.peaks), 'data-audio-played': '' }))),
+                                    h.svg.attrs({ viewBox: `0 0 ${audio.peaks.length} ${MediaAsset.maximumPeak}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' }).children(h.path.attrs({ d, 'data-audio-peaks': '' }), slider.indicator(h.path.attrs({ d, 'data-audio-played': '' }))),
                                     slider.thumb({ element: h.div.class('part-playhead', 'part-AudioPlayer-playhead'), input: h.input.attrs({ 'aria-label': text.position, 'aria-valuetext': text.progress({ time, total }) }) }),
                                 ),
                         ),
             });
+        };
         return model.status === 'error'
-            ? LoadState.failure(h, { kind: 'audio', name: label, href: src, extent: undefined, locale: h.reads.locale })
+            ? LoadState.failure(h, { kind: 'audio', name: label, href: src, locale: h.reads.locale })
             : h.div.class('part-root', 'part-AudioPlayer-root').children(
                   audio.peaks.length > 0 ? DirectionProvider(h, { key: 'timeline', props: { direction: 'ltr' }, view: waveform }) : undefined,
                   h.audio

@@ -1,23 +1,16 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { Array, DateTime, Duration, Effect, type LogLevel, Option, Record, Schema } from 'effect';
-import { HttpServerRespondable, type HttpStatus } from 'effect/http';
+import { Array, DateTime, Duration, Effect, Option, Record, Schema, Struct } from 'effect';
+import { HttpServerRespondable } from 'effect/http';
 import { problemResponse } from '#/message/problem-response';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const responses = {
-    DisallowedProtocol: { status: 'UnprocessableEntity', severity: 'Warn' },
-    DisallowedCredentials: { status: 'UnprocessableEntity', severity: 'Warn' },
-    DisallowedPort: { status: 'UnprocessableEntity', severity: 'Warn' },
-    DisallowedHost: { status: 'UnprocessableEntity', severity: 'Warn' },
-    DisallowedAddress: { status: 'UnprocessableEntity', severity: 'Warn' },
+    ...Struct.Record(['DisallowedProtocol', 'DisallowedCredentials', 'DisallowedPort', 'DisallowedHost', 'DisallowedAddress'], { status: 'UnprocessableEntity', severity: 'Warn' } as const),
     DisallowedRedirect: { status: 'BadGateway', severity: 'Warn' },
-    Unsigned: { status: 'Unauthorized', severity: 'Info' },
-    Mismatch: { status: 'Unauthorized', severity: 'Info' },
-    Stale: { status: 'Unauthorized', severity: 'Info' },
-    DisallowedOrigin: { status: 'Forbidden', severity: 'Warn' },
-    DisallowedAuthority: { status: 'Forbidden', severity: 'Warn' },
-} as const satisfies Record.ReadonlyRecord<string, { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>;
+    ...Struct.Record(['Unsigned', 'Mismatch', 'Stale'], { status: 'Unauthorized', severity: 'Info' } as const),
+    ...Struct.Record(['DisallowedOrigin', 'DisallowedAuthority'], { status: 'Forbidden', severity: 'Warn' } as const),
+} as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

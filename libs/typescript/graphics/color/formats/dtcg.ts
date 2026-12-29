@@ -53,7 +53,7 @@ const step = ({ document, definitions, inValue: isInside }: Node, key: string): 
     const inValue = isInside || key === '$value';
     const isGroup = ({ content }: Definition) => !inValue && Predicate.isReadonlyObject(content) && !has(content, '$value');
     const candidates = definitions.flatMap(({ content, type, references }) => (has(content, key) ? [{ content: content[key], type, references }] : []));
-    return Array.match(candidates.slice(0, 1).some(isGroup) ? Array.takeWhile(candidates, isGroup) : candidates.slice(0, 1), {
+    return Array.match(candidates[0] !== undefined && isGroup(candidates[0]) ? Array.takeWhile(candidates, isGroup) : candidates.slice(0, 1), {
         onEmpty: () => Result.fail(refuse(`${key}, which a reference names`)),
         onNonEmpty: (merged) => Result.map(Result.all(Array.map(merged, (definition) => open(document, definition, inValue))), (nodes) => ({ document, definitions: Array.flatten(nodes), inValue })),
     });
@@ -84,8 +84,8 @@ const open = (document: unknown, { content, type: inherited, references }: Defin
 
 // --- [TOKENS]
 
-const tokenOf = (extension: string | undefined) =>
-    Schema.Struct({
+const tokenOf = (extension: string | undefined) => {
+    const token = Schema.Struct({
         $type: Schema.Literal('color'),
         $value: Value,
         $extensions: Schema.optionalKey(Schema.Struct(Record.fromIterableWith(Array.fromNullishOr(extension), (vendor) => [vendor, Schema.optionalKey(Schema.Struct({ kind: Schema.optionalKey(Kind.schema), device: Schema.optionalKey(Schema.Union([Ink.cases.Cmyk, Ink.cases.Gray])) }))]))),
@@ -105,17 +105,18 @@ const tokenOf = (extension: string | undefined) =>
             }),
         ),
     );
+    return { decode: Schema.decodeUnknownResult(token), encode: Schema.encodeSync(token) };
+};
 
 const members = ({ definitions }: Node) => Array.dedupe(definitions.flatMap(({ content }) => (Predicate.isReadonlyObject(content) ? Record.keys(content) : [])));
-
-const isToken = ({ definitions }: Node) => definitions.some(({ content }) => has(content, '$value'));
-
-const isList = Schema.is(Schema.Array(Schema.Unknown));
 
 const resolveValue = (node: Node): Resolution<unknown> => {
     const member = (key: string) => Result.flatMap(step(node, key), resolveValue);
     return Match.value(node.definitions[0].content).pipe(
-        Match.when(isList, (items) => Result.all(items.map((_, index) => member(`${index}`)))),
+        Match.when(
+            (value: unknown) => Array.isArray(value),
+            (items) => Result.all(items.map((_, index) => member(`${index}`))),
+        ),
         Match.when(Predicate.isReadonlyObject, () => Result.all(Record.fromIterableWith(members(node), (key) => [key, member(key)]))),
         Match.orElse(Result.succeed),
     );
@@ -126,22 +127,22 @@ const colorsOf = (node: Node, token: ReturnType<typeof tokenOf>) =>
         const [{ content }] = node.definitions;
         const value = yield* step(node, '$value');
         const type = yield* Result.liftPredicate(has(content, '$type') ? content['$type'] : value.definitions[0].type, Predicate.isString, () => refuse('type, of its own, its reference or its group'));
-        const $value = type === 'color' ? [yield* resolveValue(value)] : [];
-        return yield* Result.all($value.map((rawValue) => Result.mapError(Schema.decodeUnknownResult(token)({ $type: type, $value: rawValue, ...(has(content, '$extensions') && { $extensions: content['$extensions'] }) }), ({ issue }) => issue)));
+        return type === 'color' ? [yield* Result.mapError(token.decode({ $type: type, $value: yield* resolveValue(value), ...(has(content, '$extensions') && { $extensions: content['$extensions'] }) }), ({ issue }) => issue)] : [];
     });
 
-const read = (parent: Node, key: string, path: readonly string[], token: ReturnType<typeof tokenOf>): Resolution<{ readonly key: string; readonly node: Node; readonly isEmpty: boolean; readonly swatches: Palette['swatches'] }> =>
+const read = (parent: Node, key: string, path: readonly string[], token: ReturnType<typeof tokenOf>): Resolution<{ readonly key: string; readonly type: string | undefined; readonly isToken: boolean; readonly isEmpty: boolean; readonly swatches: Palette['swatches'] }> =>
     Result.gen(function* () {
         const node = yield* step(parent, key);
+        const isToken = node.definitions.some(({ content }) => has(content, '$value'));
         const children = members(node).filter((member) => member === '$root' || !member.startsWith('$'));
         yield* Result.liftPredicate(
             node,
-            ({ definitions }) => definitions.every(({ content }) => Predicate.isReadonlyObject(content)) && !(isToken(node) && Array.isArrayNonEmpty(children)),
+            ({ definitions }) => definitions.every(({ content }) => Predicate.isReadonlyObject(content)) && !(isToken && Array.isArrayNonEmpty(children)),
             () => refuse('token or a group, not both'),
         );
-        const ownColors = isToken(node) ? yield* colorsOf(node, token) : [];
+        const ownColors = isToken ? yield* colorsOf(node, token) : [];
         const nested = yield* Result.all(children.map((child) => read(node, child, [...path, child], token)));
-        return { key, node, isEmpty: Array.isArrayEmpty(children), swatches: [...ownColors.map((swatch) => ({ ...swatch, name: (key === '$root' ? path.slice(0, -1) : path).join('.') })), ...nested.flatMap(({ swatches }) => swatches)] };
+        return { key, type: node.definitions[0].type, isToken, isEmpty: Array.isArrayEmpty(children), swatches: [...ownColors.map((swatch) => ({ ...swatch, name: (key === '$root' ? path.slice(0, -1) : path).join('.') })), ...nested.flatMap(({ swatches }) => swatches)] };
     }).pipe(Result.mapError((issue) => new SchemaIssue.Pointer([key], issue)));
 
 const nest = (entries: readonly (readonly [path: readonly string[], token: unknown])[]): Record.ReadonlyRecord<string, unknown> =>
@@ -166,11 +167,11 @@ const Dtcg = ({ extension, indent }: { readonly extension?: string | undefined; 
                             ),
                         ),
                         Result.map((entries) => {
-                            const [tokens, groups] = Array.partition(entries, (entry) => (isToken(entry.node) ? Result.succeed(entry) : Result.fail(entry)));
+                            const [tokens, groups] = Array.partition(entries, (entry) => (entry.isToken ? Result.succeed(entry) : Result.fail(entry)));
                             return Palette.make({
                                 ...(Predicate.isString(document['$description']) && { name: document['$description'] }),
                                 swatches: tokens.flatMap(({ key, swatches }) => swatches.map((swatch) => ({ ...swatch, name: key }))),
-                                groups: groups.filter(({ node, isEmpty, swatches }) => node.definitions[0].type === 'color' || (isEmpty && node.definitions[0].type === undefined) || Array.isReadonlyArrayNonEmpty(swatches)).map(({ key, swatches }) => ({ name: key, swatches })),
+                                groups: groups.filter(({ type, isEmpty, swatches }) => type === 'color' || (isEmpty && type === undefined) || Array.isReadonlyArrayNonEmpty(swatches)).map(({ key, swatches }) => ({ name: key, swatches })),
                             });
                         }),
                         Effect.fromResult,
@@ -178,7 +179,7 @@ const Dtcg = ({ extension, indent }: { readonly extension?: string | undefined; 
                 encode: ({ name, swatches, groups }) => {
                     const outer = [...swatches, ...groups].map((entry) => [entry.name]);
                     const inner = groups.map((group) => group.swatches.map((swatch) => (String.isEmpty(swatch.name) ? [] : swatch.name.split('.'))));
-                    const tokens = (paths: readonly (readonly string[])[], colors: Palette['swatches']) => nest(Array.zipWith(paths, colors, (path, swatch) => [path, Schema.encodeSync(token)(swatch)] as const));
+                    const tokens = (paths: readonly (readonly string[])[], colors: Palette['swatches']) => nest(Array.zipWith(paths, colors, (path, swatch) => [path, token.encode(swatch)] as const));
                     const refusedNames = [outer, ...inner].flatMap((paths) => [
                         ...paths.flat().filter((segment) => !/^(?!\$)[^.\{\}]+$/v.test(segment)),
                         ...Map.groupBy(paths, (path) => path.join('.'))

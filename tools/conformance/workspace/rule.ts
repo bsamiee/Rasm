@@ -15,13 +15,13 @@ import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config
 
 const ALIGNED_PACKAGES = new Set([nxManifest.name, ...(readNxMigrateConfig(Struct.pick(nxManifest, ['name', 'version', 'nx-migrations'])).packageGroup ?? []).filter(({ version }) => version === '*').map(({ package: name }) => name)]);
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Metadata = Schema.Struct({ platforms: Schema.NonEmptyArray(NxWorkspace.Platform).check(Schema.isUnique()).pipe(Schema.optionalKey), technologies: Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique()).pipe(Schema.optionalKey), host: Schema.optionalKey(Schema.NonEmptyString) });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeMetadata = Schema.decodeUnknownResult(Metadata, { errors: 'all' });
+const decodeMetadata = Schema.decodeUnknownResult(
+    Schema.Struct({ platforms: Schema.NonEmptyArray(NxWorkspace.Platform).check(Schema.isUnique()).pipe(Schema.optionalKey), technologies: Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique()).pipe(Schema.optionalKey), host: Schema.optionalKey(Schema.NonEmptyString) }),
+    { errors: 'all' },
+);
+
 const refuseBySchema = (schema: SchemaObject, subject: string) => {
     const validate = new Ajv({ strict: false, allErrors: true, verbose: true }).compile(schema);
     return (value: unknown): Option.Option<string> => (validate(value) ? Option.none() : Option.some((validate.errors ?? []).map(({ instancePath, message, data }) => `${subject}${instancePath} ${message}${Predicate.isObjectOrArray(data) ? '' : `, found ${Formatter.formatJson(data)}`}`).join(', ')));
@@ -71,7 +71,7 @@ const rule = createConformanceRule({
                 ...(versions.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${versions.join('; ')}, move each to one version` }] : []),
                 ...nodes.flatMap(({ name, data: { root, tags = [] } }) => {
                     const file = joinPathFragments(root, 'package.json');
-                    const { keywords = [], nx } = tree.isFile(file) ? readJson<PackageJson & { readonly keywords?: readonly string[] }>(tree, file) : {};
+                    const { keywords = [], nx } = tree.isFile(file) ? readJson<PackageJson>(tree, file) : {};
                     const inferred = new Set(['public', 'private', ...keywords].map((keyword) => `npm:${keyword}`));
                     return tags.filter((tag) => !selectors.has(`tag:${tag}`) && (nx?.tags?.includes(tag) === true || !inferred.has(tag))).map((tag) => ({ sourceProject: name, message: `carries unapproved tag ${tag}, state it as project metadata instead` }));
                 }),

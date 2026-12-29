@@ -17,18 +17,7 @@ const ANSWER = { version: 2, status: 101, handle: 102, data: 103, name: 104, att
 const STATUS = { ok: 0, eof: 1, unsupported: 8 } as const;
 const ATTRIBUTE = { size: 0x01, owner: 0x02, permissions: 0x04, times: 0x08, extended: 0x80_00_00_00 } as const;
 const PFLAG = { read: 0x01, write: 0x02, append: 0x04, create: 0x08, truncate: 0x10, exclusive: 0x20 } as const;
-const openFlags = {
-    r: PFLAG.read,
-    'r+': PFLAG.read | PFLAG.write,
-    w: PFLAG.write | PFLAG.create | PFLAG.truncate,
-    wx: PFLAG.write | PFLAG.create | PFLAG.truncate | PFLAG.exclusive,
-    'w+': PFLAG.read | PFLAG.write | PFLAG.create | PFLAG.truncate,
-    'wx+': PFLAG.read | PFLAG.write | PFLAG.create | PFLAG.truncate | PFLAG.exclusive,
-    a: PFLAG.write | PFLAG.create | PFLAG.append,
-    ax: PFLAG.write | PFLAG.create | PFLAG.append | PFLAG.exclusive,
-    'a+': PFLAG.read | PFLAG.write | PFLAG.create | PFLAG.append,
-    'ax+': PFLAG.read | PFLAG.write | PFLAG.create | PFLAG.append | PFLAG.exclusive,
-} satisfies Record.ReadonlyRecord<FileSystem.OpenFlag, number>;
+const openFlags = (flag: FileSystem.OpenFlag) => (flag.startsWith('r') ? PFLAG.read : PFLAG.write | PFLAG.create | (flag.startsWith('a') ? PFLAG.append : PFLAG.truncate)) | (flag.includes('x') ? PFLAG.exclusive : 0) | (flag.endsWith('+') ? PFLAG.read | PFLAG.write : 0);
 const fileTypes = new Map<number, FileSystem.File.Type>([
     [constants.S_IFREG, 'File'],
     [constants.S_IFDIR, 'Directory'],
@@ -153,7 +142,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 ({ close }) => Effect.ignore(close),
             );
         };
-        const open = (method: string, path: string, flag: FileSystem.OpenFlag, mode?: number) => Effect.andThen(Semaphore.takeScoped(handlePermits, 1), acquire(method, path, openFlags[flag], mode));
+        const open = (method: string, path: string, flags?: number, mode?: number) => Effect.andThen(Semaphore.takeScoped(handlePermits, 1), acquire(method, path, flags, mode));
         const readAt = (path: string, handle: Uint8Array, position: bigint, length: number) => {
             const { askUntilEof, failed } = bindOperation('read', path);
             const size = Math.min(length, limits.maxReadLength);
@@ -170,7 +159,6 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 return bytes.length > 0 && bytes.length < length ? readFully(path, handle, position + BigInt(bytes.length), length - bytes.length, Chunk.append(parts, bytes)) : Effect.succeed(Chunk.isEmpty(parts) ? bytes : Bytes.concat([...parts, bytes]));
             });
         const inFlight = (size: number) => Math.min(requests, Math.ceil(channel.window.size / size));
-        const isAppend = (flag: FileSystem.OpenFlag) => (openFlags[flag] & PFLAG.append) !== 0;
         const truncate = (path: string, handle: Uint8Array, size: bigint) => bindOperation('truncate', path).ask(PACKET.fsetstat, [handle, ...attributes({ size })], answers.status);
         const write = (path: string, handle: Uint8Array, start = 0n, append = false) => {
             const { ask } = bindOperation('write', path);
@@ -205,20 +193,22 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                     const start = options?.offset === undefined ? 0n : ByteSize.fromInputUnsafe(options.offset);
                     const total = options?.bytesToRead === undefined ? undefined : ByteSize.fromInputUnsafe(options.bytesToRead);
                     yield* Number.isInteger(size) && size > 0 ? Effect.void : bindOperation('stream', path).refuse(`invalid chunk size: ${size}`);
-                    const { handle } = yield* open('stream', path, 'r');
+                    const { handle } = yield* open('stream', path, PFLAG.read);
                     return readChunks(path, handle, start, size, total);
                 }),
             );
 
         const sink: FileSystem.FileSystem['sink'] = Effect.fnUntraced(function* (path, { flag = 'w', mode } = {}) {
-            const { handle, close } = yield* open('sink', path, flag, mode);
-            return Sink.mapEffect(write(path, handle, 0n, isAppend(flag)), () => close);
+            const flags = openFlags(flag);
+            const { handle, close } = yield* open('sink', path, flags, mode);
+            return Sink.mapEffect(write(path, handle, 0n, (flags & PFLAG.append) !== 0), () => close);
         }, Sink.unwrap);
 
         const openFile = Effect.fnUntraced(function* (path: string, { flag = 'r', mode, noFollow = false }: NonNullable<Parameters<FileSystem.FileSystem['open']>[1]> = {}): Effect.fn.Return<FileSystem.File, PlatformError.PlatformError, Scope.Scope> {
             yield* noFollow ? bindOperation('open', path).refuse('SFTP does not support noFollow') : Effect.void;
-            const { handle } = yield* open('open', path, flag, mode);
-            const append = isAppend(flag);
+            const flags = openFlags(flag);
+            const { handle } = yield* open('open', path, flags, mode);
+            const append = (flags & PFLAG.append) !== 0;
             const cursor = SynchronizedRef.makeUnsafe(0n);
             const readAlloc: FileSystem.File['readAlloc'] = (size, { position } = {}) => {
                 const from = (start: bigint) => (size === 0 ? Effect.succeedNone : readAt(path, handle, start, size));
@@ -267,8 +257,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
 
         const readEntries = Effect.fnUntraced(function* (method: string, path: string) {
             const { askUntilEof } = bindOperation(method, path);
-            yield* Semaphore.takeScoped(handlePermits, 1);
-            const { handle } = yield* acquire(method, path);
+            const { handle } = yield* open(method, path);
             const next = askUntilEof(PACKET.readdir, [handle], answers.entries);
             return yield* Stream.paginate(handle, () => Effect.map(next, (batch) => [Option.getOrElse(batch, () => []), Option.as(batch, handle)] as const)).pipe(
                 Stream.filter(({ name: entry }) => entry !== '.' && entry !== '..'),
@@ -311,7 +300,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             const info = yield* stat(path);
             const isReadOnly = writable && info.mode !== 0 && (info.mode & 0o222) === 0;
             const folder = Effect.andThen(readable ? readEntries('access', path) : Effect.void, isReadOnly ? bindOperation('access', path).failed('PermissionDenied') : Effect.void);
-            const file = Effect.andThen(Semaphore.takeScoped(handlePermits, 1), acquire('access', path, (readable ? PFLAG.read : 0) | (writable ? PFLAG.write : 0)));
+            const file = open('access', path, (readable ? PFLAG.read : 0) | (writable ? PFLAG.write : 0));
             yield* readable || writable ? (isDirectory(info) ? folder : file).pipe(Effect.asVoid, Effect.scoped) : Effect.void;
         });
         const copyFile = Effect.fnUntraced(function* (from: string, to: string) {
@@ -340,7 +329,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 Effect.map((unique) => childPath(directory, `${prefix}${unique}${suffix}`)),
             );
         const makeTempDirectory: FileSystem.FileSystem['makeTempDirectory'] = (options) => Effect.tap(temporaryPath(options), (path) => makeDirectory(path, { mode: 0o700 }));
-        const makeTempFile: FileSystem.FileSystem['makeTempFile'] = (options) => Effect.tap(temporaryPath(options), (path) => Effect.scoped(open('makeTempFile', path, 'wx', 0o600)));
+        const makeTempFile: FileSystem.FileSystem['makeTempFile'] = (options) => Effect.tap(temporaryPath(options), (path) => Effect.scoped(open('makeTempFile', path, openFlags('wx'), 0o600)));
         const removeOnClose = (makeTemporary: Effect.Effect<string, PlatformError.PlatformError>) => Effect.acquireRelease(makeTemporary, (path) => Effect.ignore(remove(path, { recursive: true, force: true })));
 
         const files: FileSystem.FileSystem = {
@@ -436,12 +425,7 @@ const readAttributes = (reader: SshReader) => {
         atime: Option.map(stamps, Struct.get(0)),
         mtime: Option.map(stamps, Struct.get(1)),
         dev: 0n,
-        ino: Option.none(),
-        nlink: Option.none(),
-        rdev: Option.none(),
-        blksize: Option.none(),
-        blocks: Option.none(),
-        birthtime: Option.none(),
+        ...Struct.Record(['ino', 'nlink', 'rdev', 'blksize', 'blocks', 'birthtime'], Option.none()),
     };
     return { info, size };
 };

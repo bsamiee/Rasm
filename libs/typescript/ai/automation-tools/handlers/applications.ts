@@ -10,7 +10,7 @@ import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Ref, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Ref, Result, type Schema, Stream, Struct } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import type { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
@@ -27,7 +27,6 @@ const CONJUNCTION = new Intl.ListFormat('en');
 type ApplicationsParameters = Tool.Parameters<(typeof AutomationTools)['tools']['applications']>;
 type ApplicationsResult = Tool.Success<(typeof AutomationTools)['tools']['applications']>;
 
-const decodeInstance = Schema.decodeOption(Instance.fields.instance);
 const noInstances = new Instances({ entries: [] });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -45,10 +44,7 @@ const targetOf = ({ selected }: TargetState, instances: Instances) =>
 
 const openersFor = Effect.fnUntraced(function* (documents: readonly URL[]) {
     const client = yield* AutomationClient;
-    const unique = Array.dedupeWith(
-        documents,
-        Equivalence.mapInput(Equivalence.String, (document: URL) => document.href),
-    );
+    const unique = Array.dedupeWith(documents, Equivalence.mapInput(Equivalence.String, Struct.get('href')));
     return yield* Effect.forEach(unique, (document) => Effect.map(client.installationsOpening({ document }), Struct.assign({ document })), { concurrency: 'unbounded' });
 });
 const defaultFor = Effect.fnUntraced(function* (documents: readonly URL[]) {
@@ -57,9 +53,10 @@ const defaultFor = Effect.fnUntraced(function* (documents: readonly URL[]) {
     return yield* Effect.fromOption(common, () => {
         const listings = openers.map(Struct.get('installations'));
         const sameBundle = Equivalence.mapInput(Equivalence.String, ({ url }: Installation) => url.href);
-        const every = Array.reduce(Array.drop(listings, 1), Array.flatten(Array.take(listings, 1)), Array.intersectionWith(sameBundle));
+        const [first = [], ...rest] = listings;
+        const every = Array.reduce(rest, first, Array.intersectionWith(sameBundle));
         const listed = Record.fromIterableBy(listings.flat(), ({ url }) => url.href);
-        const defaults = Array.dedupe(openers.flatMap(({ default: url }) => Array.fromNullishOr(url?.href)));
+        const defaults = Array.dedupe(Array.flatMapNullishOr(openers, (listing) => listing.default?.href));
         const names = defaults.map((href) => listed[href]?.name ?? href);
         const missing = openers.filter((listing) => listing.default === undefined).map(({ document }) => document.href);
         const reason = Array.isReadonlyArrayNonEmpty(missing) ? `no default application was reported for ${CONJUNCTION.format(missing)}` : `documents open by default in ${CONJUNCTION.format(names)}`;
@@ -77,7 +74,7 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
     );
     const setTarget = (instance: Instance['instance']) => target.set(row, instance, revision);
     const starting = Struct.pick(options, ['arguments', 'environment', 'new', 'openParameters', 'within']);
-    const selected = starting.new === true ? Option.none<Instance['instance']>() : Option.flatMap(Option.fromUndefinedOr(application), decodeInstance);
+    const selected = starting.new === true ? Option.none<Instance['instance']>() : TargetState.decodeInstance(application);
     yield* Option.match(selected, {
         onNone: () => Effect.void,
         onSome: (instance) =>
@@ -130,7 +127,7 @@ const close = Effect.fnUntraced(function* ({ application, ...options }: Applicat
     const row = yield* Option.fromUndefinedOr(application).pipe(Option.map(target.findUnclaimed), Effect.transposeOption);
     const [instances, state] = yield* Effect.all([client.instances.get, handle.get(TargetState.Current)]);
     const { matched, foreign } = Option.match(row, { onNone: () => ({ matched: instances.running.filter(({ instance }) => HashSet.has(state.opened, instance)), foreign: [] }), onSome: (each) => state.matching(instances, each) });
-    const selected = Option.flatMap(Option.fromUndefinedOr(application), decodeInstance);
+    const selected = TargetState.decodeInstance(application);
     const leaving = yield* Effect.fromOption(
         Option.liftPredicate(
             matched.filter(({ instance }) => Option.match(selected, { onNone: () => true, onSome: (exact) => exact === instance })),
@@ -161,7 +158,7 @@ const close = Effect.fnUntraced(function* ({ application, ...options }: Applicat
 
 const describe = Effect.fnUntraced(function* (application: string) {
     const [client, maps, handle, { row, listed }] = yield* Effect.all([AutomationClient, InterfaceMaps, Handle, Target.use(({ find }) => find(application))]);
-    const instance = decodeInstance(application).pipe(Option.bindTo('instance'), Option.getOrUndefined);
+    const instance = TargetState.decodeInstance(application).pipe(Option.bindTo('instance'), Option.getOrUndefined);
     const [detail, dictionary, mapped, target] = yield* Effect.all(
         [
             Option.isSome(row.appIntents) ? Effect.succeed(Result.succeed(row)) : client.installation({ url: row.url }).pipe(AutomationError.toResult),
@@ -191,7 +188,7 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     const instances = Result.getOrElse(listedInstances, () => noInstances);
     const discovered = Record.values(
         Record.fromIterableBy(
-            listings.flatMap(({ installations }) => installations.filter(({ url }) => !Record.has(bundles, url.href))),
+            listings.flatMap(Struct.get('installations')).filter(({ url }) => !Record.has(bundles, url.href)),
             ({ url }) => url.href,
         ),
     );

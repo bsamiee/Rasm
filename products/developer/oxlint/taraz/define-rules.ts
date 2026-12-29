@@ -1,4 +1,3 @@
-import { posix } from 'node:path';
 import type { Context, CreateOnceRule, DiagnosticData, ESTree, Fix, RuleMeta } from '@oxlint/plugins';
 import { Edits } from '#/ast/edits';
 import { Node } from '#/ast/node';
@@ -6,10 +5,6 @@ import { Program } from '#/ast/program';
 import type { Selector } from '#/ast/selector';
 import { Template } from '#/ast/template';
 import { manifest } from '#/manifest';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const ROOT = new URL('.', import.meta.url).pathname;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +28,10 @@ type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const flatten = (findings: Findings<string>): readonly Finding<string>[] => (Array.isArray(findings) ? findings.flatMap(flatten) : [findings].flatMap((finding) => (typeof finding === 'object' && 'node' in finding ? [finding] : [])));
+const flatten = (findings: Findings<string>): readonly Finding<string>[] => {
+    const present = findings === false || findings === undefined ? [] : findings;
+    return 'node' in present ? [present] : present.flatMap(flatten);
+};
 
 const isInjected = (program: Program, node: ESTree.Node): boolean => {
     const callable = Node.closest(node, Node.isCallable);
@@ -42,36 +40,33 @@ const isInjected = (program: Program, node: ESTree.Node): boolean => {
     return callable !== undefined && ([callable, ...program.reads(variable)].some(isScript) || isInjected(program, callable));
 };
 
-const isTranslated = ({ options: [option], sourceCode }: Context, site: ESTree.Node): boolean => {
-    const directives = typeof option === 'object' && option !== null && !Array.isArray(option) ? option['directives'] : undefined;
-    return Array.isArray(directives) && (Node.isUnder(site, directives) || isInjected(Program.of(sourceCode), site));
-};
-
 const defineRules = <const M extends Readonly<Record<string, string>>>(url: string, rules: { readonly [K in keyof M]: Definition<M[K]> }): Readonly<Record<string, CreateOnceRule>> =>
     Object.fromEntries(
         Object.entries<Definition<string>>(rules).map(([id, { type, description, messages, directives, check = {}, member, methods = [], call, templates = [], rewrite, uses = {}, ...options }]) => {
-            const edits = new Map(Object.entries(messages).flatMap(([key, message]) => (typeof message === 'string' ? [] : [[key, 'fix' in message ? 'fix' : 'suggest'] as const])));
-            const kinds = new Set(edits.values());
-            const docs = { description, url: manifest.page(posix.join(posix.dirname(posix.relative(ROOT, new URL(url).pathname)), id)) };
-            const texts = Object.fromEntries(Object.entries(messages).map(([key, message]) => [key, typeof message === 'string' ? message : Object.values(message).join('')]));
+            const entries = Object.entries(messages);
+            const docs = { description, url: manifest.page(url, id) };
+            const texts = Object.fromEntries(entries.map(([key, message]) => [key, typeof message === 'string' ? message : Object.values(message).join('')]));
+            const supports = (kind: 'fix' | 'suggest') => entries.some(([, message]) => typeof message === 'object' && kind in message);
             const directiveOptions = directives !== undefined && { schema: [{ type: 'object', properties: { directives: { type: 'array', items: { type: 'string' } } }, additionalProperties: false }], defaultOptions: [{ directives: [...directives] }] };
             return [
                 id,
                 {
-                    meta: { type, docs, messages: texts, hasSuggestions: kinds.has('suggest'), ...(kinds.has('fix') && { fixable: 'code' }), ...options, ...directiveOptions },
+                    meta: { type, docs, messages: texts, hasSuggestions: supports('suggest'), ...(supports('fix') && { fixable: 'code' }), ...options, ...directiveOptions },
                     createOnce: (context) => {
                         const run =
                             <N extends ESTree.Node>(handler: Handler<N, string>) =>
                             (node: N): void => {
                                 const program = Program.of(context.sourceCode);
+                                const [option] = context.options;
+                                const translated = typeof option === 'object' && option !== null && !Array.isArray(option) ? option['directives'] : undefined;
                                 flatten(handler(node, program, context))
-                                    .filter((finding) => !isTranslated(context, finding.node))
+                                    .filter((finding) => !Array.isArray(translated) || !(Node.isUnder(finding.node, translated) || isInjected(program, finding.node)))
                                     .forEach(({ node: site, messageId, data: details, captures = {}, to }) => {
-                                        const kind = edits.get(messageId);
+                                        const message = messages[messageId];
                                         const replacement = typeof to === 'string' ? Template.of(to).write(program, site, captures) : to;
                                         const fix = replacement !== undefined && Edits.keepsComments(program, replacement) ? () => [...replacement] : undefined;
-                                        const data = { ...Object.fromEntries(Object.entries(captures).map(([label, piece]) => [label.slice(1), 'text' in piece ? piece.text : program.text(piece)])), ...details };
-                                        context.report({ node: site, messageId, data, ...(fix !== undefined && kind === 'fix' && { fix }), ...(fix !== undefined && kind === 'suggest' && { suggest: [{ messageId, data, fix }] }) });
+                                        const data = { ...Object.fromEntries(Object.entries(captures).map(([label, piece]) => [label.slice(1), 'text' in piece ? piece.text : program.source.getText(piece)])), ...details };
+                                        context.report({ node: site, messageId, data, ...(fix !== undefined && typeof message === 'object' && 'fix' in message && { fix }), ...(fix !== undefined && typeof message === 'object' && 'suggest' in message && { suggest: [{ messageId, data, fix }] }) });
                                     });
                             };
                         const rewritten: Handler<ESTree.Node, string> = (node, program) =>

@@ -1,5 +1,6 @@
 import { resolveRectCornerRadii } from '@tanstack/charts/renderer/rect';
 import type { ChartBounds, ChartScene, SceneGroup, SceneNode, SceneRect, SceneStyle } from '@tanstack/charts/types';
+import { pairs } from 'd3-array';
 import { Array, Match, Number, Record } from 'effect';
 import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -68,7 +69,7 @@ const barPath = ({ low, high, from, to }: Pick<Span, 'low' | 'high' | 'from' | '
 const stacksOf = (spans: readonly Span[]): readonly Array.NonEmptyReadonlyArray<Span>[] => {
     const isLong = ({ low, high }: Span) => high > low;
     const sorted = Array.sortWith(spans.filter(isLong), ({ low }) => low, Number.Order);
-    const isJoined = Array.zip(sorted, sorted.slice(1)).every(([before, after]) => Math.abs(before.high - after.low) < TOUCHING && before.radii[2] + before.radii[3] + after.radii[0] + after.radii[1] === 0);
+    const isJoined = pairs(sorted).every(([before, after]) => Math.abs(before.high - after.low) < TOUCHING && before.radii[2] + before.radii[3] + after.radii[0] + after.radii[1] === 0);
     return Array.isReadonlyArrayNonEmpty(sorted) && isJoined ? [sorted, ...spans.filter((span) => !isLong(span)).map(Array.of)] : spans.map(Array.of);
 };
 

@@ -1,11 +1,11 @@
-import { Array, Predicate, Schema } from 'effect';
+import { Array, Predicate, Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Quantity } from '#/quantity';
 import { Stop } from '#/stop';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LEVELS = 255;
+const LEVELS = 2 ** 8 - 1;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const Stops = {
 };
 
 const Kinds = UiSchema.TaggedEnum({
-    Solid: { color: Stop.fields.color, alpha: Stop.fields.alpha },
+    Solid: Struct.pick(Stop.fields, ['color', 'alpha']),
     Linear: { angle: Quantity, ...Stops },
     Radial: { center: Point, radius: Schema.Union([Point, Schema.Struct({ pixels: Quantity })]), ...Stops },
     Conic: { center: Point, angle: Quantity, ...Stops },
@@ -35,7 +35,8 @@ const place = ({ x, y }: typeof Point.Type): string => `${Quantity.toPercentage(
 
 const easeStops = (from: Stop, to: Stop, interpolation: string): readonly string[] => {
     const steps = Math.ceil((Math.PI * Math.sqrt(LEVELS)) / 4);
-    return Array.makeBy(steps - 1, (step) => `color-mix(in ${interpolation}, ${Stop.toCss(from)}, ${Stop.toCss(to)} ${100 * Quantity.curves.smooth.evaluate((step + 1) / steps)}%)`);
+    const blend = `color-mix(in ${interpolation}, ${Stop.toCss(from)}, ${Stop.toCss(to)}`;
+    return Array.makeBy(steps - 1, (step) => `${blend} ${100 * Quantity.curves.smooth.evaluate((step + 1) / steps)}%)`);
 };
 
 const gradient = (kind: 'linear' | 'radial' | 'conic', geometry: string, { stops, tile, repeat = false, eased = false, interpolation = 'oklab' }: Schema.Struct.Type<typeof Stops>): string => {
@@ -50,6 +51,7 @@ const gradient = (kind: 'linear' | 'radial' | 'conic', geometry: string, { stops
 
 const Paint = Object.assign(Kinds, {
     Stop,
+    levels: LEVELS,
     blurExtent: (deviation: number): number => deviation * Math.sqrt(2 * Math.log(LEVELS / 2)),
     fadeEdges: ({ x = 0, y = 0 }: { readonly x?: number; readonly y?: number }) => {
         const color = { toCss: () => '#000' };

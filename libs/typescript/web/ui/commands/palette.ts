@@ -5,7 +5,7 @@ import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { Hover } from '@rasm/web-interaction/pointer/hover';
 import { type AppHotkeyBinding, formatForAria, getHotkeyManager, isHotkeySequence, parseHotkey, resolveHotkeys } from '@tanstack/hotkeys';
-import { Array, Effect, Equal, Function, Match, MutableRef, Number, Option, Predicate, Queue, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, Match, MutableRef, Number, Option, Predicate, Queue, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Dialog, ListNavigation } from 'effect/ui/kit';
@@ -72,9 +72,7 @@ const getTexts = translate(
 
 const KeyAction = Schema.Literals([...Record.keys(DEFAULT_KEYS), 'actions']);
 
-const Hotkeys = Schema.Array(CommandRegistry.HotkeySchema);
-
-const KeyBinding = Schema.Struct({ hotkey: CommandRegistry.HotkeySchema, action: KeyAction });
+const KeyBinding = Schema.Struct({ hotkey: CommandRegistry.HotkeySchema, action: Schema.optionalKey(KeyAction) });
 
 const FormValues = Schema.Record(Schema.String, Schema.String);
 
@@ -119,7 +117,7 @@ const OptionRef = Html.ref('CommandOption', 'div');
 
 // --- [LISTING]
 
-const parseChords = (hotkey: AppHotkeyBinding) => resolveHotkeys(hotkey).flatMap((resolved) => (isHotkeySequence(resolved) ? [] : [parseHotkey(resolved)].flat()));
+const parseChords = (hotkey: AppHotkeyBinding) => resolveHotkeys(hotkey).flatMap((resolved) => (isHotkeySequence(resolved) ? [] : parseHotkey(resolved)));
 
 const isTypedText = (hotkey: AppHotkeyBinding): boolean => !parseChords(hotkey).some(({ ctrl, meta, alt, key = '' }) => ctrl || meta || alt || key.length > 1);
 
@@ -137,19 +135,15 @@ const buildIndex = Function.memoize(({ offers, recentIds }: RegistryValue) =>
     Function.memoize((reachableOffers: typeof ReachableOffers.Type) => {
         const offersById = new Map(offers.map((offer) => [offer.id, offer] as const));
         const lists = reachableOffers.flatMap(({ offerId, isScoped }) => Array.fromNullishOr(offersById.get(offerId)).map(({ commands }) => ({ commands, isScoped })));
-        const commandsById = new Map(
-            lists
-                .flatMap(({ commands }) => commands)
-                .toReversed()
-                .map((command) => [command.id, command] as const),
-        );
-        const commands = lists.flatMap((list) => list.commands).filter((command) => commandsById.get(command.id) === command);
+        const offered = lists.flatMap(({ commands }) => commands);
+        const commandsById = new Map(offered.toReversed().map((command) => [command.id, command] as const));
+        const commands = offered.filter((command) => commandsById.get(command.id) === command);
         const recentCommands = recentIds.flatMap((id) => Array.fromNullishOr(commandsById.get(id)));
         const searchableCommands = [...new Set([...recentCommands, ...commands])].filter(({ isQueryResult }) => !isQueryResult);
         const sources = commands.filter(({ handlesQuery }) => handlesQuery);
         const isRow = ({ rowId }: OfferedCommand) => rowId === undefined;
         const groupByPage = (members: readonly OfferedCommand[]) => Map.groupBy(members, ({ parentId }) => parentId).set('', members.filter(isRow));
-        const collectIds = (members: readonly OfferedCommand[]) => new Set([...members.map(({ id }) => id), ...members.filter(isRow).map(() => '')]);
+        const collectIds = (members: readonly OfferedCommand[]) => new Set([...members.map(({ id }) => id), ...(members.some(isRow) ? [''] : [])]);
         const isEnabled = (command: OfferedCommand) => CommandRegistry.isEnabled(command, commandsById.get(command.rowId ?? ''));
         const findRunnable = (command: OfferedCommand): OfferedCommand | undefined => (command.defaultActionId === undefined ? [command].find(isEnabled) : UndefinedOr.map(commandsById.get(command.defaultActionId), findRunnable));
         return {
@@ -182,13 +176,16 @@ const buildListing = (registry: RegistryValue, reachableOffers: typeof Reachable
     const results = [...visibleMatches.map(({ item }) => item), ...(isSearching ? (index.queryResultsById.get(id) ?? []) : [])];
     const acceptsText = ({ form }: OfferedCommand) => form?.fields.slice(0, 1).every(({ name }) => Option.isNone(form.validate(name, text))) === true;
     const fallbackCommands = isSearching && kind === 'list' ? index.formCommands.filter((command) => !results.includes(command) && acceptsText(command)) : [];
-    const pageCommands = kind === 'form' ? [] : (index.childrenById.get(id) ?? []);
-    const recentCommands = id === '' ? index.recentCommands.filter((command) => !index.scopedCommands.has(command)).slice(0, recentLimit) : [];
-    const defaultSections = [...groupCommands(pageCommands.filter((command) => index.scopedCommands.has(command))), { title: texts.recent, commands: recentCommands }, ...groupCommands(pageCommands.filter((command) => !index.scopedCommands.has(command) && !recentCommands.includes(command)))];
-    const sections = isSearching ? [...groupCommands(results.slice(0, limit)), { title: texts.useQueryWith(text), commands: fallbackCommands }] : defaultSections;
+    const defaultSections = () => {
+        const pageCommands = kind === 'form' ? [] : (index.childrenById.get(id) ?? []);
+        const recent = new Set(id === '' ? index.recentCommands.filter((command) => !index.scopedCommands.has(command)).slice(0, recentLimit) : []);
+        const groups = Map.groupBy(pageCommands, (command) => index.scopedCommands.has(command));
+        return [...groupCommands(groups.get(true) ?? []), { title: texts.recent, commands: [...recent] }, ...groupCommands((groups.get(false) ?? []).filter((command) => !recent.has(command)))];
+    };
+    const sections = isSearching ? [...groupCommands(results.slice(0, limit)), { title: texts.useQueryWith(text), commands: fallbackCommands }] : defaultSections();
     const visibleSections = Array.mapAccum(sections, limit, (remaining, { title, commands: members }): readonly [number, Section] => [Math.max(0, remaining - members.length), { title, commands: members.slice(0, remaining) }])[1].filter((section) => section.commands.length > 0);
     const commands = visibleSections.flatMap((section) => section.commands);
-    const resultCount = isSearching ? matches.length + results.length - visibleMatches.length : Number.sumAll(defaultSections.map((section) => section.commands.length));
+    const resultCount = isSearching ? matches.length + results.length - visibleMatches.length : Number.sumAll(sections.map((section) => section.commands.length));
     const hasNoMatch = isSearching && resultCount === 0;
     const candidates = hasNoMatch ? commands : commands.filter((command) => !fallbackCommands.includes(command));
     const asksSources = id !== '' || isSearching;
@@ -217,41 +214,33 @@ const buildListing = (registry: RegistryValue, reachableOffers: typeof Reachable
 
 // --- [KEYS]
 
-const REPEATING_ACTIONS: ReadonlySet<string> = new Set(['next', 'previous', 'nextGroup', 'previousGroup']);
+const REPEATING_ACTIONS: ReadonlySet<typeof KeyAction.Type> = new Set(['next', 'previous', 'nextGroup', 'previousGroup']);
 
-const canHandleKey = (action: typeof KeyAction.Type, hotkey: AppHotkeyBinding, { isEmpty, isNested, isOpen }: { readonly isEmpty: boolean; readonly isNested: boolean; readonly isOpen: boolean }): boolean => {
-    const leavesCaret = isEmpty || parseChords(hotkey).some(({ ctrl, meta }) => ctrl || meta);
-    const conditions: Partial<Record.ReadonlyRecord<typeof KeyAction.Type, boolean>> = { first: leavesCaret, last: leavesCaret, back: isEmpty && isNested, escape: !isEmpty || isNested };
-    return isOpen && (conditions[action] ?? true);
-};
-
-const FieldArgs = Schema.Struct({ bindings: Schema.Array(KeyBinding), hotkeys: Hotkeys, enabledHotkeys: Hotkeys, ...Struct.Record(['isNested', 'isOpen'], Schema.Boolean), scope: Schema.String });
-
-const listenToListKeys = (node: HTMLInputElement, args: typeof FieldArgs.Type, changes: Stream.Stream<typeof FieldArgs.Type>) => {
-    const latestArgs = MutableRef.make(args);
-    const getBinding = (id: string) => Array.get(MutableRef.get(latestArgs).bindings, globalThis.Number(id));
-    const getKeys = ({ bindings, scope }: typeof args) => Record.fromEntries(bindings.map(({ hotkey, action }, index) => [`${index}`, { hotkey, scope, options: { conflictBehavior: 'allow' as const, requireReset: !REPEATING_ACTIONS.has(action) } }]));
+const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: { bindings: Schema.Array(KeyBinding), enabledHotkeys: Schema.Array(CommandRegistry.HotkeySchema), ...Struct.Record(['isNested', 'isOpen'], Schema.Boolean), scope: Schema.String } }, (node: HTMLInputElement, args, changes) => {
+    const latest = MutableRef.make(args);
+    const getBinding = (id: string) => MutableRef.get(latest).bindings[globalThis.Number(id)];
+    const getKeys = ({ bindings, scope }: typeof args) => Record.fromEntries(bindings.map(({ hotkey, action }, index) => [`${index}`, { hotkey, scope, options: { conflictBehavior: 'allow' as const, ...(action !== undefined && { requireReset: !REPEATING_ACTIONS.has(action) }) } }]));
+    const accepts = (id: string) => {
+        const { isNested, isOpen, enabledHotkeys } = MutableRef.get(latest);
+        const isEmpty = node.value === '';
+        return UndefinedOr.match(getBinding(id), {
+            onUndefined: Function.constFalse,
+            onDefined: ({ action, hotkey }) => {
+                const leavesCaret = isEmpty || parseChords(hotkey).some(({ ctrl, meta }) => ctrl || meta);
+                const conditions: Partial<Record.ReadonlyRecord<typeof KeyAction.Type, boolean>> = { first: leavesCaret, last: leavesCaret, back: isEmpty && isNested, escape: !isEmpty || isNested };
+                return action === undefined ? (isEmpty || !Shortcuts.editsText(hotkey)) && enabledHotkeys.some((enabled) => CommandRegistry.isSameHotkey(enabled, hotkey)) : isOpen && (conditions[action] ?? true);
+            },
+        });
+    };
     const keyChanges = changes.pipe(
-        Stream.map((nextArgs) => getKeys(MutableRef.setAndGet(latestArgs, nextArgs))),
-        Stream.changesWith((left, right) => Equal.equals(left, right)),
+        Stream.map((next) => getKeys(MutableRef.setAndGet(latest, next))),
+        Stream.changes,
     );
-    const accepts = (id: string) => Option.exists(getBinding(id), ({ action, hotkey }) => canHandleKey(action, hotkey, { ...MutableRef.get(latestArgs), isEmpty: node.value === '' }));
-    return Shortcuts.listen(getKeys(args), { target: node, accepts }, keyChanges).pipe(Effect.map(Stream.flatMap(({ id, repeat }) => Stream.fromIterable(Option.toArray(getBinding(id)).map(({ action }) => Message.PressedKey({ action, isRepeat: repeat }))))));
-};
-
-const listenToCommandKeys = (node: HTMLInputElement, args: typeof FieldArgs.Type, changes: Stream.Stream<typeof FieldArgs.Type>) => {
-    const latestArgs = MutableRef.make(args);
-    const getHotkey = (id: string) => Array.get(MutableRef.get(latestArgs).hotkeys, globalThis.Number(id));
-    const getKeys = ({ hotkeys, scope }: typeof args) => Record.fromEntries(hotkeys.map((hotkey, index) => [`${index}`, { hotkey, scope, options: { conflictBehavior: 'allow' as const } }]));
-    const keyChanges = changes.pipe(
-        Stream.map((nextArgs) => getKeys(MutableRef.setAndGet(latestArgs, nextArgs))),
-        Stream.changesWith((left, right) => Equal.equals(left, right)),
+    return Shortcuts.stream(getKeys(args), { target: node, accepts }, keyChanges).pipe(
+        Stream.map(({ id, repeat }) => UndefinedOr.map(getBinding(id), ({ action, hotkey }) => (action === undefined ? Message.PressedShortcut({ hotkey }) : Message.PressedKey({ action, isRepeat: repeat })))),
+        Stream.filter(Predicate.isNotUndefined),
     );
-    const canRunHotkey = (hotkey: AppHotkeyBinding) => (node.value === '' || !Shortcuts.editsText(hotkey)) && MutableRef.get(latestArgs).enabledHotkeys.some((enabledHotkey) => CommandRegistry.isSameHotkey(enabledHotkey, hotkey));
-    return Shortcuts.listen(getKeys(args), { target: node, accepts: (id) => Option.exists(getHotkey(id), canRunHotkey) }, keyChanges).pipe(Effect.map(Stream.flatMap(({ id }) => Stream.fromIterable(Option.toArray(getHotkey(id)).map((hotkey) => Message.PressedShortcut({ hotkey }))))));
-};
-
-const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: FieldArgs }, (node: HTMLInputElement, args, changes) => Stream.unwrap(Effect.map(Effect.all([listenToListKeys(node, args, changes), listenToCommandKeys(node, args, changes)]), ([listKeys, commandKeys]) => Stream.merge(listKeys, commandKeys))));
+});
 
 const exclusiveScopes = Stream.callback<string | undefined>((queue) => {
     const { scopes } = getHotkeyManager();
@@ -269,11 +258,7 @@ const requestOpen = (node: HTMLElement, commandId: string | null) => Message.Req
 
 const listenToPaletteKey = (node: HTMLElement, shortcut: AppHotkeyBinding | undefined, shortcuts: Stream.Stream<AppHotkeyBinding | undefined>) => {
     const getKeys = (hotkey: AppHotkeyBinding | undefined, scope: string | undefined) => (hotkey === undefined ? {} : { open: { hotkey }, ...(scope !== undefined && { openInScope: { hotkey, scope } }) });
-    const keyChanges = Stream.zipLatestWith(
-        Stream.changesWith(shortcuts, (left, right) => Equal.equals(left, right)),
-        exclusiveScopes,
-        getKeys,
-    );
+    const keyChanges = Stream.zipLatestWith(Stream.changes(shortcuts), exclusiveScopes, getKeys);
     return Effect.map(
         Shortcuts.listen(getKeys(shortcut, getHotkeyManager().scopes.state.exclusive ?? undefined), { whileModal: true }, keyChanges),
         Stream.map(() => requestOpen(node, null)),
@@ -283,7 +268,7 @@ const listenToPaletteKey = (node: HTMLElement, shortcut: AppHotkeyBinding | unde
 const PaletteTrigger = Mount.makeStream('CommandPaletteTrigger', { args: { shortcut: Schema.optional(CommandRegistry.HotkeySchema), isInline: Schema.Boolean, isOpen: Schema.Boolean, offerIds: Schema.Array(Schema.String), incompleteCommandId: Schema.NullOr(Schema.String) } }, (node: HTMLElement, args, changes) => {
     const offerChanges = changes.pipe(
         Stream.map(({ isInline, isOpen, offerIds }) => ({ isInline, isOpen, offerIds: isInline ? offerIds : [] })),
-        Stream.changesWith((left, right) => Equal.equals(left, right)),
+        Stream.changes,
         Stream.filter(({ isInline, isOpen }) => isInline || isOpen),
         Stream.mapEffect(() => Effect.yieldNow),
         Stream.map(() => Message.ChangedOffers({ offers: CommandRegistry.findReachableOffers(node) })),
@@ -450,6 +435,7 @@ const Palette = Part(
                 commands.flatMap((command) => Array.fromNullishOr(command.shortcut).map((hotkey) => ({ id: command.id, hotkey }))),
                 (left, right) => CommandRegistry.isSameHotkey(left.hotkey, right.hotkey),
             );
+            const commandBindings = list.hotkeys.filter((commandHotkey) => !keyBindings.some(({ hotkey }) => CommandRegistry.isSameHotkey(hotkey, commandHotkey))).map((hotkey) => ({ hotkey }));
             const scope = p.id('scope');
             const statusId = p.id('status');
             const getPartId = ({ key }: { readonly key: string }, part: string, id = '') => p.id(part, `${key}/${id}`);
@@ -503,7 +489,7 @@ const Palette = Part(
                             )
                             .value(page.query)
                             .on('input', ({ value }) => Message.ChangedQuery({ query: value }))
-                            .onMount(FieldShortcuts({ bindings: keyBindings, hotkeys: list.hotkeys.filter((commandHotkey) => !keyBindings.some(({ hotkey }) => CommandRegistry.isSameHotkey(hotkey, commandHotkey))), enabledHotkeys, isNested: pages.length > 1, isOpen, scope })),
+                            .onMount(FieldShortcuts({ bindings: [...keyBindings, ...commandBindings], enabledHotkeys, isNested: pages.length > 1, isOpen, scope })),
                     ),
                     breadcrumb: p.part('button', (b, depth: number) => b.attrs({ type: 'button' }).on('click', Message.ClickedBreadcrumb({ depth }))),
                     list: p.part('div', (b, commandList: (typeof lists)[number]) =>
@@ -570,10 +556,10 @@ const CommandPalette = <Msg, R = never>(
 ): View.Child<Msg, Component.Shared.Of<typeof CommandRegistry> | R> => {
     const keyBindings = Record.toEntries({ ...DEFAULT_KEYS, actions: [shortcut ?? ('Mod+K' as const)] }).flatMap(([action, hotkeys]) => hotkeys.map((hotkey) => ({ action, hotkey })));
     const drawShortcut = (action: typeof KeyAction.Type) =>
-        keyBindings
-            .filter((binding) => binding.action === action)
-            .slice(0, 1)
-            .map(({ hotkey }) => h.span.attr('aria-hidden', 'true').children(DisplayShortcut(h, { keys: hotkey })));
+        UndefinedOr.map(
+            keyBindings.find((binding) => binding.action === action),
+            ({ hotkey }) => h.span.attr('aria-hidden', 'true').children(DisplayShortcut(h, { keys: hotkey })),
+        );
     return Palette(h, {
         key,
         props: { placement, open, shortcut, keyBindings, recentLimit, limit },
@@ -633,8 +619,8 @@ const CommandPalette = <Msg, R = never>(
                     .class('part-CommandPalette-footer')
                     .on('mousedown', () => undefined, { preventDefault: 'always' })
                     .children(
-                        palette.selectButton(Part(h.button, 'button', { size: 's', variant: 'ghost' })).children(defaultCommand?.label ?? highlightedCommand?.disabledReason ?? texts.noResults, ...drawShortcut('select')),
-                        palette.hasActions ? palette.actionsButton(Part(h.button, 'button', { size: 's', variant: 'ghost' })).children(texts.actions, ...drawShortcut('actions')) : undefined,
+                        palette.selectButton(Part(h.button, 'button', { size: 's', variant: 'ghost' })).children(defaultCommand?.label ?? highlightedCommand?.disabledReason ?? texts.noResults, drawShortcut('select')),
+                        palette.hasActions ? palette.actionsButton(Part(h.button, 'button', { size: 's', variant: 'ghost' })).children(texts.actions, drawShortcut('actions')) : undefined,
                     ),
             );
             return h.div.children(

@@ -16,7 +16,7 @@ const Threads = program({
         const line = ShaderInputs.hairline(params.width, ShaderInputs.footprint(p));
         for (let strand = 0; strand < d.i32(params.count); strand += 1) {
             const share = (d.f32(strand) + 0.5) / params.count;
-            const height = (share - 0.5) * params.spread * pinch + params.amplitude * Random.gradientNoise(d.vec3f(p.x * params.frequency, share * params.phase, ShaderInputs.time() * params.speed));
+            const height = (share - 0.5) * params.spread * pinch + params.amplitude * Random.gradientNoise(d.vec3f(p.x * params.frequency, share * params.phase, ShaderInputs.frame.$.time * params.speed));
             const above = p.y - height;
             const slope = d.vec2f(std.dpdx(above), std.dpdy(above));
             const distance = (std.abs(above) * ShaderInputs.footprint(p)) / (std.max(std.length(slope), 1e-6) * line.x);

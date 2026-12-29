@@ -24,25 +24,24 @@ const publishExecutor = executor(
         yield* tagAtHead(context, { dryRun });
         const { config } = StoreCredentials.make({ credential, publisher });
         const credentials = yield* dryRun ? Config.option(config) : Effect.asSome(config);
-        const packed = yield* Effect.flatMap(
-            Effect.map(files, Array.head),
-            Effect.fromOption(() => new Cause.NoSuchElementError(`${project.name}: its pack wrote no archive`)),
-        );
+        const packed = yield* Effect.fromOption(Array.head(yield* files), () => new Cause.NoSuchElementError(`${project.name}: its pack wrote no archive`));
         const archive = join(root, packed);
+        const skipped = `skipped ${archive} for ${WebStoreClient.dashboardUrl}`;
+        const preview = `would publish ${archive} to ${WebStoreClient.dashboardUrl}`;
         const storeFile = join(root, project.data.root, WebStoreItem.file);
         const { itemId } = yield* Effect.flatMap(
             NxWorkspace.decodeOptionalFile(WebStoreItem.Json, storeFile, WebStoreItem.decodeOptions),
-            Effect.fromOption(() => Cause.Done(`skipped ${archive} for ${WebStoreClient.dashboardUrl}: ${storeFile} does not exist`)),
+            Effect.fromOption(() => Cause.Done(`${skipped}: ${storeFile} does not exist`)),
         );
-        const id = yield* Effect.fromOption(Option.fromNullishOr(itemId), () => Cause.Done(`skipped ${archive} for ${WebStoreClient.dashboardUrl}: ${storeFile} states no itemId, which its first deploy creates`));
+        const id = yield* Effect.fromOption(Option.fromNullishOr(itemId), () => Cause.Done(`${skipped}: ${storeFile} states no itemId, which its first deploy creates`));
         const { version } = yield* ZipArchive.decode(ExtensionManifest.Json, archive, ExtensionManifest.file);
         const store = yield* Effect.flatMap(
-            Effect.fromOption(credentials, () => Cause.Done(`would publish ${archive} to ${WebStoreClient.dashboardUrl}`)),
+            Effect.fromOption(credentials, () => Cause.Done(preview)),
             WebStoreClient.make,
         );
         const status = yield* store.status(id);
-        yield* status.versions.includes(version) ? Cause.done(`skipped ${archive} for ${WebStoreClient.dashboardUrl}: ${status.summary}`) : Effect.void;
-        yield* dryRun ? Cause.done(`would publish ${archive} to ${WebStoreClient.dashboardUrl}: ${status.summary}`) : Effect.void;
+        yield* status.versions.includes(version) ? Cause.done(`${skipped}: ${status.summary}`) : Effect.void;
+        yield* dryRun ? Cause.done(`${preview}: ${status.summary}`) : Effect.void;
         yield* store.upload(id, archive);
         const { state, warnings } = yield* store.publish(id, { publishType: staged ? 'STAGED_PUBLISH' : 'DEFAULT_PUBLISH', blockOnWarnings, ...(deployPercentage !== undefined && { deployInfos: [{ deployPercentage }] }) });
         yield* Console.log(`${archive} to ${WebStoreClient.dashboardUrl}: ${[state, ...warnings].join(', ')}`);

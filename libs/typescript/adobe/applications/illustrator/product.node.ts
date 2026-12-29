@@ -49,7 +49,7 @@ const decodeShortcuts = Schema.decodeEffect(Dictionary.pipe(Schema.decodeTo(Sche
 
 const IllustratorProduct = {
     code: UxpManifest.hosts.AI.product,
-    declarations: () => AdobeInstallation.use(({ dictionary }) => Effect.flatMap(dictionary('Illustrator'), (omv) => extendScriptDeclarations(omv))),
+    declarations: AdobeInstallation.use(({ dictionary }) => Effect.flatMap(dictionary('Illustrator'), (omv) => extendScriptDeclarations(omv))),
     tools: Effect.fnUntraced(function* (application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'urlSchemes' | 'version' | 'build' | 'channel'>) {
         const [path, files, { tools }, choices] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation, readIllustratorPreferences(application, ShortcutChoice)]);
         const presets = path.join(path.dirname(yield* path.fromFileUrl(application.url)), 'Presets.localized');

@@ -79,7 +79,7 @@ function simulate(deficiency: Deficiency, input: Color | Bitmap): Color | Bitmap
         const [first = 0, second = 0, third = 0] = map(Color.convert(plain.coords, plain.space, space));
         return { space: plain.space, coords: space.to(plain.space, [first, second, third]), alpha: plain.alpha };
     };
-    return isBitmap(input) ? input.map(input.space, transform) : Color.fromPlain(transform(input.toPlain()));
+    return Bitmap.is(input) ? input.map(input.space, transform) : Color.fromPlain(transform(input.toPlain()));
 }
 
 const removeCone =
@@ -111,8 +111,6 @@ const operator = Condition.match({
         }),
     Monochromacy: () => ({ space: spaces.XYZ_D65, map: ([, luminance = 0]: number[]) => spaces.XYZ_D65.white.map((channel) => channel * luminance) }),
 });
-
-const isBitmap = Schema.is(Bitmap);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -26,6 +26,7 @@ class TableDefinition extends Data.Class<{
     readonly retired: { readonly columns: readonly string[]; readonly indexes: readonly (readonly string[])[] };
 }> {
     static readonly ReferentialAction = ReferentialAction;
+    static readonly comparisons = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const;
 
     readonly #columnsByName = new Map(this.columns.map((column) => [column.name, column]));
     column(name: string) {

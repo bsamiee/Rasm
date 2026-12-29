@@ -10,9 +10,10 @@ import { recordTasks } from '#/record-tasks';
 
 const UPGRADE_INPUTS = ['flake.nix', '.github/workflows/actions.lock', '.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
 const FOLLOW_LOCK = fileURLToPath(import.meta.resolve('#/follow-lock'));
-const RELOCK = { apply: ['gh-actions-lock', '--no-narrow', '--no-interactive'], preview: ['gh-actions-lock', '--no-fix', '--no-narrow', '--no-interactive'] } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const relock = (...flags: readonly string[]) => ['gh-actions-lock', ...flags, '--no-narrow', '--no-interactive'] as const;
 
 const sweepBuildCache = Effect.fnUntraced(function* (workspaceRoot: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -29,20 +30,18 @@ const sweepBuildCache = Effect.fnUntraced(function* (workspaceRoot: string) {
         entries,
         (name) => {
             const target = join(base, name);
-            const sweep =
-                name === 'pulumi'
-                    ? Effect.flatMap(children(target), (paths) =>
-                          Effect.forEach(
-                              paths.filter((child) => child !== 'stacks'),
-                              (child) => remove(join(target, child)),
-                              { discard: true },
-                          ),
-                      )
-                    : remove(target);
-            return fs.lstat(target).pipe(
-                Effect.flatMap(({ type }) => (type === 'SymbolicLink' ? Effect.void : sweep)),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.void),
-            );
+            return name === 'pulumi'
+                ? Effect.flatMap(children(target), (paths) =>
+                      Effect.forEach(
+                          paths.filter((child) => child !== 'stacks'),
+                          (child) => remove(join(target, child)),
+                          { discard: true },
+                      ),
+                  )
+                : fs.lstat(target).pipe(
+                      Effect.flatMap(({ type }) => (type === 'SymbolicLink' ? Effect.void : remove(target))),
+                      Effect.catchReason('PlatformError', 'NotFound', () => Effect.void),
+                  );
         },
         { discard: true },
     );
@@ -63,12 +62,13 @@ const plugin = Plugin({
                       const actions = actionGlobs.flat();
                       const apply = ['nx', 'run-many', '-t', targetName('upgrade'), '--exclude', readProjectName('.')] as const;
                       const hasFlake = flakes.length > 0;
+                      const update = ['nix', 'flake', 'update'] as const;
                       const moves = [
-                          ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--output-lock-file', '/dev/null'], environment: ['nix', 'develop', '--command', 'env', '-0'] }) as const),
+                          ...Array.map(flakes, () => ({ apply: update, preview: [...update, '--output-lock-file', '/dev/null'], environment: ['nix', 'develop', '--command', 'env', '-0'] }) as const),
                           ...Array.map(locks, (lock) => ({ apply: ['rm', lock] }) as const),
                           ...(actions.length > 0 ? [{ apply: ['arbitre', 'update', '--apply'], preview: ['arbitre', 'update', '--diff'] } as const] : []),
                           ...Array.map(actions.length > 0 ? flakes : [], () => ({ apply: ['node', NxWorkspace.relativize(workspaceRoot, FOLLOW_LOCK), ...actions] }) as const),
-                          ...Array.map(locks, () => RELOCK),
+                          ...Array.map(locks, () => ({ apply: relock(), preview: relock('--no-fix') }) as const),
                           ...(hasFlake ? [{ apply, preview: [...apply, '--dryRun'] } as const] : []),
                       ];
                       return {

@@ -5,7 +5,7 @@ import { type Input, jsonStringify, type Output } from '@pulumi/pulumi';
 import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Config, Effect, Option, Record, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
-import { Inventory } from '#/inventory';
+import type { Inventory } from '#/inventory';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -25,8 +25,7 @@ const decodeIntegrations = HttpClientResponse.schemaBodyJson(Schema.Struct({ int
 
 const decodeItems = Schema.decodeEffect(Schema.fromJsonString(Schema.NonEmptyArray(Schema.Struct({ id: Schema.NonEmptyString, title: Schema.String, version: Schema.Int, vault: Schema.Struct({ id: Schema.NonEmptyString }) }))));
 
-const listItems = Effect.gen(function* () {
-    const { onePasswordVault } = yield* Inventory.read;
+const listItems = Effect.fnUntraced(function* (onePasswordVault: string) {
     const OP_SERVICE_ACCOUNT_TOKEN = yield* Config.NonEmptyString('OP_SERVICE_ACCOUNT_TOKEN');
     const { stdout } = yield* runProcess(['op', 'item', 'list', '--vault', onePasswordVault, '--format', 'json'], { env: { OP_SERVICE_ACCOUNT_TOKEN } });
     return yield* decodeItems(stdout);
@@ -49,17 +48,14 @@ const findIntegration = Effect.fnUntraced(function* (owner: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, description }: Readonly<Record<'owner' | 'name' | 'project' | 'description', string>>) {
-    const inventory = yield* Inventory.read;
+const createRepositories = Effect.fnUntraced(function* (inventory: Inventory, { owner, name, project, description }: Readonly<Record<'owner' | 'name' | 'project' | 'description', string>>) {
     const { slug: integration } = yield* findIntegration(owner);
-    const items = yield* listItems;
+    const items = yield* listItems(inventory.onePasswordVault);
+    const itemsByTitle = Map.groupBy(items, ({ title }) => title);
     const values = new Map<string, Output<string>>();
     const secretValue = (title: string) =>
         values.getOrInsertComputed(title, () => {
-            const { id, version, vault } = Option.getOrThrowWith(
-                Array.findFirst(items, (item) => item.title === title),
-                () => new Cause.NoSuchElementError(`1Password item ${title} is missing`),
-            );
+            const { id, version, vault } = Option.getOrThrowWith(Option.fromUndefinedOr(itemsByTitle.get(title)?.[0]), () => new Cause.NoSuchElementError(`1Password item ${title} is missing`));
             return new local.Command(title, { create: `op read --no-newline op://${vault.id}/${id}/token`, logging: local.Logging.None, triggers: [version] }, { additionalSecretOutputs: ['stdout'] }).stdout;
         });
     const resourceOptions = { provider: new github.Provider(owner, { owner }) };
@@ -127,19 +123,23 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
 
     const variables = { CI_RUNNERS: jsonStringify(inventory.ciRunners) };
     const unrestricted = { environments: {}, variables: {} };
-    const repositories = {
-        [inventory.flakeRepository]: createRepository(inventory.flakeRepository, { environments: { cache: { policy: main, secrets: [] }, pins }, variables }),
-        [`${name}-Assets`]: createRepository(`${name}-Assets`, { ...unrestricted, visibility: 'private', hasIssues: false, description: `Binary assets ${name} reads from its ignored assets folder` }),
-        zirbana: createRepository('zirbana', { environments: { pins, registry: { policy: main, secrets: [] }, release: { policy: { tagPattern: 'v*' }, secrets: [] } }, variables }),
-        'mazan-group': createRepository('mazan-group', { ...unrestricted, visibility: 'private' }),
-    };
+    const mainOnly = { policy: main, secrets: [] };
+    const repositories = Record.map(
+        {
+            [inventory.flakeRepository]: { environments: { cache: mainOnly, pins }, variables },
+            [`${name}-Assets`]: { ...unrestricted, visibility: 'private', hasIssues: false, description: `Binary assets ${name} reads from its ignored assets folder` },
+            zirbana: { environments: { pins, registry: mainOnly, release: { policy: { tagPattern: 'v*' }, secrets: [] } }, variables },
+            'mazan-group': { ...unrestricted, visibility: 'private' },
+        } satisfies Record.ReadonlyRecord<string, Parameters<typeof createRepository>[1]>,
+        (settings, key) => createRepository<string>(key, settings),
+    );
     const projects = Record.collect(inventory.repositories, (key, { doppler: dopplerConfig }) =>
         Array.fromNullishOr(key === name ? null : dopplerConfig).map(({ project: slug, config }) => {
             const { dopplerProject, configs } = createProject(slug, { dev: [] });
             return config in configs ? configs : new doppler.Config(`${slug}-${config}`, { project: dopplerProject, environment: configs.dev.config, name: config }, { protect: true });
         }),
     );
-    const repository = createRepository(name, { environments: { release: { policy: main, secrets: [] }, deploy }, variables: { ...variables, NX_SELF_HOSTED_REMOTE_CACHE_SERVER: inventory.nxCacheUrl }, description });
+    const repository = createRepository(name, { environments: { release: mainOnly, deploy }, variables: { ...variables, NX_SELF_HOSTED_REMOTE_CACHE_SERVER: inventory.nxCacheUrl }, description });
     const secretsProject = createProject(project, secretsByConfig, { description });
     return {
         vault: Array.headNonEmpty(items).vault.id,

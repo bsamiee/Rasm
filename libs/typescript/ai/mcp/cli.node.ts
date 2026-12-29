@@ -2,13 +2,9 @@ import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { createServer } from 'node:http';
 import { uptime } from 'node:os';
 import process from 'node:process';
-import { layer } from '@effect/platform-node/NodeAddressResolver';
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
-import { layer as dnsLayer } from '@effect/platform-node/NodeDns';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
-import { layer as httpPlatformLayer } from '@effect/platform-node/NodeHttpPlatform';
-import { make } from '@effect/platform-node/NodeHttpServer';
-import { layer as sqliteLayer } from '@effect/sql-sqlite-node/SqliteClient';
+import { SqliteClient } from '@effect/sql-sqlite-node';
 import { nodeConfigProvider } from '@rasm/process/config-provider.node';
 import { lookup } from '@rasm/search/lookup';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
@@ -67,10 +63,9 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
         const name = Array.lastNonEmpty(String.split(identifier, '.'));
         const managed = Option.fromUndefinedOr(address);
         const statedAddress = Flag.String('listen').pipe(Flag.withSchema(Schema.HostPortFromString), Flag.withFallbackConfig(Config.schema(Schema.HostPortFromString, 'listen')), Flag.optional);
-        const listenFlag = statedAddress.pipe(
-            Flag.withDescription('host:port or [IPv6]:port, every address a host name resolves to. When absent the sockets a service manager hands over, else stdio, which serves no routes of the application'),
-        );
-        const serverFlag = statedAddress.pipe(Flag.map(Option.orElse(() => managed)), Flag.withDescription('host:port or [IPv6]:port of the running server, service manager address when absent'));
+        const listenFlag = statedAddress.pipe(Flag.withDescription('host:port or [IPv6]:port, every address a host name resolves to. When absent the sockets a service manager hands over, else stdio, which serves no routes of the application'));
+        const callArguments = { ...CallArguments, address: statedAddress.pipe(Flag.map(Option.orElse(() => managed)), Flag.withDescription('host:port or [IPv6]:port of the running server, service manager address when absent')) };
+        const absent = 'No server address, set --listen';
         const folders = Effect.flatMap(Effect.all([Settings.output, Settings.state, Path.Path]), ([output, state, path]) => {
             const dirs = UserDirectories.make();
             return Effect.all({
@@ -86,13 +81,13 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
         }).pipe(Effect.orDie);
         const call = Command.make(
             'call',
-            { ...CallArguments, address: serverFlag },
+            callArguments,
             Effect.fnUntraced(
-                function* (args: { readonly tool: string; readonly parameters: Record.ReadonlyRecord<string, Schema.Json>; readonly handle: Option.Option<string>; readonly address: Option.Option<Host.HostPort> }) {
-                    const { tool: target, parameters, handle } = args;
-                    const hostPort = yield* Effect.fromOption(args.address, () => CliError.UserError.make({ cause: 'no server address', userMessage: 'No server address, set --listen' }));
+                function* (args: Command.Command.Config.Infer<typeof callArguments>) {
+                    const { parameters, handle } = args;
+                    const hostPort = yield* Effect.fromOption(args.address, () => CliError.UserError.make({ cause: 'no server address', userMessage: absent }));
                     const [client, { cache }, files] = yield* Effect.all([connectClient(name, served.version)(hostPort), folders, FileSystem.FileSystem]);
-                    const tool = yield* lookup(yield* client.listTools(), { subject: 'tool', name: target, names: (each) => [each.name] });
+                    const tool = yield* lookup(yield* client.listTools(), { subject: 'tool', name: args.tool, names: (each) => [each.name] });
                     const result = yield* client.callTool({ tool, arguments: { ...parameters, ...Record.getSomes({ handle }) } });
                     const results = cache(name, 'results');
                     const save = (data: Uint8Array, mimeType: string | undefined) =>
@@ -139,7 +134,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                     ...answers,
                     name,
                     endedBefore: DateTime.subtractDuration(yield* DateTime.now, Duration.seconds(uptime())),
-                    store: KeyValueStore.layerSql({ table: 'stored_values' }).pipe(Layer.provide(sqliteLayer({ filename: path.join(paths.state, 'handles.sqlite') }))),
+                    store: KeyValueStore.layerSql({ table: 'stored_values' }).pipe(Layer.provide(SqliteClient.layer({ filename: path.join(paths.state, 'handles.sqlite') }))),
                     registrations: registrations.pipe(Layer.provide(Layer.succeed(Cli)({ identifier, ...paths })), Layer.updateService(ChildProcessSpawner.ChildProcessSpawner, extendEnvironment(environment))),
                 };
                 const descriptors = yield* Option.isNone(listen) && Option.isSome(managed) ? activate : Effect.succeedNone;
@@ -162,7 +157,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                     present: (event) =>
                         event._tag !== 'Version' && Option.contains(Array.last(event.commandPath), call.name)
                             ? Effect.gen(function* () {
-                                  const [, listenAddress] = yield* serverFlag.parse({ flags: {}, arguments: [] });
+                                  const [, listenAddress] = yield* callArguments.address.parse({ flags: {}, arguments: [] });
                                   const listing = yield* listenAddress.pipe(
                                       Effect.fromOption,
                                       Effect.flatMap(connectClient(name, served.version)),
@@ -172,7 +167,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                                       Effect.option,
                                   );
                                   return Option.match(listing, {
-                                      onNone: () => ({ ...event.helpDoc, description: [event.helpDoc.description, Option.match(listenAddress, { onNone: () => 'No server address, set --listen', onSome: (hostPort) => `No server at ${Host.formatHostPort(hostPort)}, start one with ${name}` })].join('\n  ') }),
+                                      onNone: () => ({ ...event.helpDoc, description: [event.helpDoc.description, Option.match(listenAddress, { onNone: () => absent, onSome: (hostPort) => `No server at ${Host.formatHostPort(hostPort)}, start one with ${name}` })].join('\n  ') }),
                                       onSome: (tools) =>
                                           Array.match(tools, {
                                               onEmpty: () => event.helpDoc,
@@ -225,7 +220,8 @@ const serveHttp = Effect.fnUntraced(function* <A, E, R, E2, R2>(
     application: Layer.Layer<A, E, R>,
     { address, descriptors = [], gracefulShutdownTimeout, ending = Effect.never }: { readonly address: Host.HostPort; readonly descriptors?: readonly Listener[] | undefined; readonly gracefulShutdownTimeout?: Duration.Input | undefined; readonly ending?: Effect.Effect<void, E2, R2> | undefined },
 ) {
-    const [httpServices, ended] = yield* Effect.all([httpPlatformLayer.pipe(Layer.merge(Etag.layerWeak), Layer.build), Deferred.make<void, E2>()]);
+    const [NodeAddressResolver, NodeDns, NodeHttpPlatform, NodeHttpServer] = yield* Effect.promise(() => Promise.all([import('@effect/platform-node/NodeAddressResolver'), import('@effect/platform-node/NodeDns'), import('@effect/platform-node/NodeHttpPlatform'), import('@effect/platform-node/NodeHttpServer')]));
+    const [httpServices, ended] = yield* Effect.all([NodeHttpPlatform.layer.pipe(Layer.merge(Etag.layerWeak), Layer.build), Deferred.make<void, E2>()]);
     const building = Layer.effectDiscard(ending.pipe(Deferred.into(ended), Effect.forkScoped)).pipe(
         Layer.provideMerge(application),
         Layer.catchCause((cause) => Server.layerUnavailable(cause, { path: '/' })),
@@ -235,7 +231,7 @@ const serveHttp = Effect.fnUntraced(function* <A, E, R, E2, R2>(
     const handler = yield* Deferred.make<Effect.Success<typeof building>>();
     const bindings = yield* Array.match(descriptors, {
         onNonEmpty: (fds) => Effect.succeed(fds),
-        onEmpty: () => AddressResolver.AddressResolver.use((resolver) => resolver.resolve(address)).pipe(Effect.map(Array.map((resolved) => ({ host: NetAddress.formatHost(resolved), port: resolved.port }))), Effect.provide(layer.pipe(Layer.provide(dnsLayer)))),
+        onEmpty: () => AddressResolver.AddressResolver.use((resolver) => resolver.resolve(address)).pipe(Effect.map(Array.map((resolved) => ({ host: NetAddress.formatHost(resolved), port: resolved.port }))), Effect.provide(NodeAddressResolver.layer.pipe(Layer.provide(NodeDns.layer)))),
     });
     const servers = Array.map(bindings, (binding) => {
         const server = createServer();
@@ -249,7 +245,7 @@ const serveHttp = Effect.fnUntraced(function* <A, E, R, E2, R2>(
     yield* Effect.forEach(
         servers,
         Effect.fnUntraced(function* ({ listen, server }: (typeof servers)[number]) {
-            const http = yield* make(Function.constant(server), { ...listen, ...(gracefulShutdownTimeout !== undefined && { gracefulShutdownTimeout }) }).pipe(Effect.provideContext(httpServices));
+            const http = yield* NodeHttpServer.make(Function.constant(server), { ...listen, ...(gracefulShutdownTimeout !== undefined && { gracefulShutdownTimeout }) }).pipe(Effect.provideContext(httpServices));
             yield* http.serve(Effect.flatten(Deferred.await(handler)));
             yield* Effect.provideService(HttpServer.logAddress, HttpServer.HttpServer, http);
         }),

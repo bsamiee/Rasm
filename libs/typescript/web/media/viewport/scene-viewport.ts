@@ -28,8 +28,12 @@ const DEPTH_BITS = 24;
 
 const createViewDescription =
     (sides: readonly string[], heights: readonly (string | undefined)[]) =>
-    ({ side, height, scale }: { readonly side: number; readonly height: number; readonly scale: number }, format: Format) =>
-        format.list([sides[side], heights[height], format.number(scale, { style: 'percent' })].filter(Predicate.isString), { type: 'unit' });
+    ({ azimuth, polar, scale }: typeof Aim.Type, format: Format) => {
+        const side = Math.round((sides.length * azimuth) / TURN) % sides.length;
+        const middle = (heights.length - 1) / 2;
+        const height = middle + Math.round((middle * (Math.PI / 2 - polar)) / (Math.PI / 2));
+        return format.list([sides.at(side), heights[height], format.number(scale, { style: 'percent' })].filter(Predicate.isString), { type: 'unit' });
+    };
 
 const localization = translate(
     'en',
@@ -113,7 +117,7 @@ const retargetPath = (path: ReturnType<typeof createRestingPath>, target: number
     return path.target === target ? path : { target, sample: (time) => sampleTransition(time - now) };
 };
 
-const createMomentumPath = (path: ReturnType<typeof createRestingPath>, velocity: number, now: number, { turnPerPixel, limits }: { readonly turnPerPixel: number; readonly limits: { readonly minimum: number; readonly maximum: number } }): typeof path => {
+const createMomentumPath = (path: ReturnType<typeof createRestingPath>, velocity: number, now: number, { turnPerPixel, limits }: { readonly turnPerPixel: number; readonly limits: typeof Range.Type }): typeof path => {
     const start = path.sample(now).value;
     const target = Number.clamp(start + Momentum.make({ velocity }).distance * turnPerPixel, limits);
     const momentum = Momentum.make({ velocity, targetDistance: (target - start) / turnPerPixel });
@@ -208,17 +212,16 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                 ScopedRef.getUnsafe(pipelineRef).render();
                 return ![azimuth, polar, scale].every(({ settled }) => settled);
             };
-            const signal = yield* Effect.abortSignal;
             globalThis.addEventListener(
                 'beforeprint',
                 () => {
                     draw();
                 },
-                { signal },
+                { signal: yield* Effect.abortSignal },
             );
 
             const { serious } = yield* Pacing.Tiers;
-            const play = (_scene: unknown, { width, height, ratio }: { readonly width: number; readonly height: number; readonly ratio: number }, { rate, scale, slow }: { readonly rate: number; readonly scale: number; readonly slow: Effect.Effect<void> }) => {
+            const playback = Pacing.playWhileVisible(canvas, Stream.succeed({ margin: '0px' }), (_scene, { width, height, ratio }, { rate, scale, slow }) => {
                 const resize = Effect.sync(() => {
                     camera.aspect = width / height;
                     renderer.setPixelRatio(ratio * scale);
@@ -232,9 +235,9 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                     ),
                 );
                 return Stream.fromEffect(Effect.andThen(resize, frames));
-            };
+            });
 
-            const move = (updatePaths: (paths: Readonly<Record<keyof typeof Aim.Type, ReturnType<typeof createRestingPath>>>) => typeof paths) =>
+            const move = (updatePaths: (paths: typeof orbit.current) => typeof paths) =>
                 Effect.andThen(
                     Effect.sync(() => MutableRef.update(orbit, updatePaths)),
                     wake,
@@ -303,7 +306,7 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                 }),
             );
             const styleUpdates = Stream.mapEffect(Pacing.styleChanges(canvas), () => wake);
-            yield* Stream.runDrain(SynchronousStream.merge<unknown, WebMediaError, never>([pointerPresses, turnGestures, zoomGestures, argumentUpdates, styleUpdates, Pacing.playWhileVisible(canvas, Stream.succeed({ margin: '0px' }), play)]));
+            yield* Stream.runDrain(SynchronousStream.merge<unknown, WebMediaError, never>([pointerPresses, turnGestures, zoomGestures, argumentUpdates, styleUpdates, playback]));
         }),
     ).pipe(Stream.catch((error) => Stream.fromEffect(error.pipe(Cause.fail, Effect.logWarning, Effect.as(Message.FailedLoad()))))),
 );
@@ -355,13 +358,12 @@ const SceneViewport = Object.assign(
                 { key: 'ArrowDown', message: createTurn({ polar: -turn * share }) },
             ];
             const keys = [...arrows(3).map((row) => ({ ...row, shift: true })), ...arrows(1), { key: '+', message: zoomIn }, { key: '=', message: zoomIn }, { key: '-', message: zoomOut }, { key: 'Home', message: Message.Returned() }];
-            const eighths = (angle: number) => Math.round((8 * angle) / TURN);
             const isLoaded = status === 'loaded';
             const button = (label: string, icon: typeof Plus, message: typeof Message.Type) => h.button.attrs({ type: 'button', 'aria-label': label }).on('click', message).children(Icon(h, icon));
             return status === 'error'
                 ? LoadState.failure(h, { kind: 'model', name: alt, href: Source.match(source, { Model: ({ src }) => src, Scene: () => undefined }), extent: poster?.image, locale: h.reads.locale })
                 : h.div.attrs({ class: 'part-root part-SceneViewport-root', 'data-status': status, dir: 'ltr' }).children(
-                      h.output.attrs({ 'data-visually-hidden': '' }).children(commanded ? text.viewDescription({ side: ((eighths(aim.azimuth) % 8) + 8) % 8, height: eighths(Math.PI / 2 - aim.polar) + 2, scale: aim.scale }) : ''),
+                      h.output.attrs({ 'data-visually-hidden': '' }).children(commanded ? text.viewDescription(aim) : ''),
                       poster === undefined ? undefined : h.div.attrs({ class: 'part-poster part-SceneViewport-poster', 'aria-hidden': 'true' }).children(Picture(h, { key: 'poster', props: { ...poster, sizes: '100vw', priority: 'deferred' } })),
                       h.canvas
                           .key(`${attempt}`)

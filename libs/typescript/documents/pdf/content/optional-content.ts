@@ -1,4 +1,4 @@
-import { Array, type Data, Effect, HashSet, Number, Option, Order, Record, Schema } from 'effect';
+import { Array, type Data, Effect, HashSet, Number, Option, Order, Record, Schema, Struct } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import type { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
@@ -21,15 +21,15 @@ class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: un
     static readonly read = Effect.fn('OptionalContent.read')((document: PdfDocument) =>
         document.use('optional content', (pdf) => {
             const groups = PdfObject.elements(properties(pdf, 'OCGs'));
-            const [defaults, ...alternates] = configurations(pdf);
+            const settings = configurations(pdf);
+            const loaded = layers(pdf, groups);
+            const current = groups.map(describeGroup(pdf, loaded, settings[0]));
             return OptionalContent.make({
-                groups: groups.map(describeGroup(pdf, groups, defaults)),
-                configurations: Array.fromNullishOr(defaults)
-                    .concat(alternates)
-                    .map((configuration) => {
-                        const configurationGroups = groups.map(describeGroup(pdf, groups, configuration));
-                        return { name: PdfObject.text(configuration.get('Name')), creator: PdfObject.text(configuration.get('Creator')), order: entries(new Map(configurationGroups.map((group) => [group.object, group])), readSetting(pdf, configuration, 'Order'), HashSet.empty()) };
-                    }),
+                groups: current,
+                configurations: settings.map((configuration, index) => {
+                    const configurationGroups = index === 0 ? current : groups.map(describeGroup(pdf, loaded, configuration));
+                    return { name: PdfObject.text(configuration.get('Name')), creator: PdfObject.text(configuration.get('Creator')), order: entries(new Map(configurationGroups.map((group) => [group.object, group])), readSetting(pdf, configuration, 'Order'), HashSet.empty()) };
+                }),
             });
         }),
     );
@@ -57,8 +57,9 @@ class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: un
                 (group) => {
                     const defaults = PdfObject.dictionary(properties(pdf), 'D');
                     place(defaults, group, visible);
-                    Array.fromNullishOr(layers(pdf, groups).get(object)).forEach((loaded) => pdf.setLayerVisible(loaded, visible));
-                    return describeGroup(pdf, groups, defaults)(group);
+                    const loaded = layers(pdf, groups);
+                    Array.fromNullishOr(loaded.get(object)).forEach((layer) => pdf.setLayerVisible(layer, visible));
+                    return describeGroup(pdf, loaded, defaults)(group);
                 },
             );
         });
@@ -96,16 +97,16 @@ const readSetting = (pdf: PDFDocument, configuration: PDFObject | undefined, key
 
 const layers = (pdf: PDFDocument, groups: readonly PDFObject[]): ReadonlyMap<number, number> => {
     const absent = groups.length - pdf.countLayers();
-    const newest = Array.sort(
+    const newest = Array.sortWith(
         groups.map((group) => ({ object: group.asIndirect(), name: group.get('Name').asString() })),
-        Order.mapInput(Order.flip(Order.Number), ({ object }: { readonly object: number }) => object),
+        Struct.get('object'),
+        Order.flip(Order.Number),
     );
     return new Map(newest.flatMap(({ object, name }, rank) => (rank >= absent && pdf.getLayerName(rank - absent) === name ? [[object, rank - absent] as const] : [])));
 };
 
-const describeGroup = (pdf: PDFDocument, groups: readonly PDFObject[], configuration: PDFObject | undefined): ((group: PDFObject) => typeof Group.Type) => {
+const describeGroup = (pdf: PDFDocument, loaded: ReadonlyMap<number, number>, configuration: PDFObject | undefined): ((group: PDFObject) => typeof Group.Type) => {
     const members = (list: PDFObject) => new Set(PdfObject.elements(list).map((object) => object.asIndirect()));
-    const loaded = layers(pdf, groups);
     const locked = configuration === undefined ? new Set<number>() : members(configuration.get('Locked'));
     const radios = PdfObject.elements(readSetting(pdf, configuration, 'RBGroups')).map(members);
     return (group) => {

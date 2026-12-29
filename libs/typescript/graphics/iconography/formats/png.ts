@@ -1,6 +1,6 @@
 import { Length } from '@rasm/vector/primitives/length';
-import { addDecoderSizePrefix, Endian, getArrayDecoder, getBytesDecoder, getConstantDecoder, getHiddenPrefixDecoder, getTupleDecoder, getU8Decoder, getU32Codec, transformDecoder } from '@solana/codecs';
-import { Bytes, Result, Schema } from 'effect';
+import { addCodecSizePrefix, Endian, getArrayCodec, getBytesCodec, getConstantCodec, getHiddenPrefixCodec, getHiddenPrefixDecoder, getTupleCodec, getTupleDecoder, getU8Decoder, getU32Codec, transformCodec } from '@solana/codecs';
+import { Array, Bytes, Result, Schema } from 'effect';
 import { Crc32 } from 'effect/encoding';
 import { IconographyError } from '#/errors';
 
@@ -12,35 +12,42 @@ const INDEXED = 3;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Dword = getU32Codec({ endian: Endian.Big });
-const Header = getHiddenPrefixDecoder(getTupleDecoder([Dword, Dword, getU8Decoder(), getU8Decoder()]), [getConstantDecoder(Uint8Array.fromHex('89504e470d0a1a0a0000000d49484452'))]);
-const HEADER_END = Header.fixedSize + 3 + Dword.fixedSize;
-const ChunkData = addDecoderSizePrefix(
-    getBytesDecoder(),
-    transformDecoder(Dword, (payload) => Dword.fixedSize + payload),
+const Byte = getU8Decoder();
+const Header = getHiddenPrefixDecoder(getTupleDecoder([Dword, Dword, Byte, Byte, Byte, Byte, Byte]), [getConstantCodec(new TextEncoder().encode('IHDR'))]);
+const ChunkData = addCodecSizePrefix(
+    getBytesCodec(),
+    transformCodec(
+        Dword,
+        (length: number) => length - Dword.fixedSize,
+        (payload) => Dword.fixedSize + payload,
+    ),
 );
-const Chunks = getHiddenPrefixDecoder(getArrayDecoder(getTupleDecoder([ChunkData, Dword]), { size: 'remainder' }), [getConstantDecoder(Uint8Array.fromHex('89504e470d0a1a0a'))]);
+const Chunks = getHiddenPrefixCodec(getArrayCodec(getTupleCodec([ChunkData, Dword]), { size: 'remainder' }), [getConstantCodec(Uint8Array.fromHex('89504e470d0a1a0a'))]);
+const tag = ([data]: ReturnType<typeof Chunks.decode>[number]): string => String.fromCharCode(...data.subarray(0, Dword.fixedSize));
 
 class Png extends Schema.Class<Png, { readonly brand: unique symbol }>('Png')({ bytes: Schema.Uint8Array, width: Schema.Natural, height: Schema.Natural, bitCount: Schema.Natural, colorCount: Schema.Natural }) {
     static readonly atDensity = (png: Uint8Array, dpi: number): Uint8Array => {
         const perMeter = Dword.encode(Math.round((1000 * dpi) / Length.of(1, 'in').to('mm')));
         const density = Bytes.concat([new TextEncoder().encode('pHYs'), new Uint8Array(perMeter), new Uint8Array(perMeter), Uint8Array.of(1)]);
-        const chunk = [Dword.encode(density.length - Dword.fixedSize), density, Dword.encode(Crc32.compute(density))].map((part) => new Uint8Array(part));
-        return Bytes.concat([png.subarray(0, HEADER_END), ...chunk, png.subarray(HEADER_END)]);
+        const chunks = Chunks.decode(png).filter((chunk) => tag(chunk) !== 'pHYs');
+        return new Uint8Array(Chunks.encode(chunks.toSpliced(1, 0, [density, Crc32.compute(density)])));
     };
 
     static readonly decode = (bytes: Uint8Array, subject: string = 'png'): Result.Result<Png, IconographyError> => {
         const malformedError = IconographyError.from({ _tag: 'Malformed', format: 'png' }, subject);
-        const chunks = Result.try({ try: () => Chunks.decode(bytes).map(([data, checksum]) => ({ data: new Uint8Array(data), checksum })), catch: malformedError }).pipe(
-            Result.filterOrFail(
-                (entries) => entries.every(({ data, checksum }) => Crc32.compute(data) === checksum) && /IDAT .*IEND$/v.test(entries.map(({ data }) => String.fromCharCode(...data.subarray(0, Dword.fixedSize))).join(' ')),
-                () => malformedError(),
-            ),
-        );
-        const image = () => {
-            const [width, height, depth, colorType] = Header.decode(bytes);
-            return Png.make({ bytes, width, height, bitCount: depth * (CHANNELS[colorType] ?? Number.NaN), colorCount: colorType === INDEXED ? 2 ** depth : 0 });
-        };
-        return Result.flatMap(chunks, () => Result.try({ try: image, catch: malformedError }));
+        return Result.gen(function* () {
+            const chunks = yield* Result.try({ try: () => Chunks.decode(bytes), catch: malformedError });
+            const entries = yield* Array.isArrayNonEmpty(chunks) ? Result.succeed(chunks) : Result.fail(malformedError());
+            const [header] = Array.headNonEmpty(entries);
+            yield* header.length === Header.fixedSize && tag(Array.lastNonEmpty(entries)) === 'IEND' && entries.some((chunk) => tag(chunk) === 'IDAT') && entries.every(([data, checksum]) => Crc32.compute(new Uint8Array(data)) === checksum) ? Result.void : Result.fail(malformedError());
+            return yield* Result.try({
+                try: () => {
+                    const [width, height, depth, colorType] = Header.decode(header);
+                    return Png.make({ bytes, width, height, bitCount: depth * (CHANNELS[colorType] ?? Number.NaN), colorCount: colorType === INDEXED ? 2 ** depth : 0 });
+                },
+                catch: malformedError,
+            });
+        });
     };
 }
 

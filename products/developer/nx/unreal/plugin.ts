@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency, type TargetConfiguration, type TargetDependencyConfig } from '@nx/devkit';
+import { CMakeLists } from '@rasm/nx-cpp/cmake-lists';
 import { Plugin } from '@rasm/nx/plugin';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -61,12 +62,14 @@ const plugin = Plugin({
             contained: user.probe !== undefined && folders(user.manifest).some((folder) => NxWorkspace.isContained(posix.relative(posix.join(user.root, folder), used.root))) && !user.manifest.Plugins.some(({ name, enabled }) => !enabled && name === used.name),
             referenced: used !== user && user.manifest.Plugins.some(({ name, enabled }) => enabled && name === used.name),
         })).filter(({ contained, referenced }) => contained || referenced);
-        const containedIn = (loadedPlugin: Descriptor, user: Descriptor) => uses.some((edge) => edge.contained && edge.used === loadedPlugin && edge.user === user);
+        const usesByProject = Map.groupBy(uses, Struct.get('user'));
+        const containedIn = (loadedPlugin: Descriptor, user: Descriptor) => usesByProject.get(user)?.some((edge) => edge.contained && edge.used === loadedPlugin) === true;
         const graph = Traversal(
             descriptors,
             uses.map(({ used, user }) => [used, user] as const),
         );
-        const loadersOf = (descriptor: Descriptor) => Array.intersection(projects, graph.reachable([descriptor]));
+        const loadersByDescriptor = new Map<Descriptor, readonly Descriptor[]>();
+        const loadersOf = (descriptor: Descriptor) => loadersByDescriptor.getOrInsertComputed(descriptor, (entry) => Array.intersection(projects, graph.reachable([entry])));
         const outputOf = (root: string, name: string) => {
             const resolvedOutput = resolveOutput(options.outputPath, root, name);
             return resolvedOutput === '.' ? posix.join(root, 'Saved') : resolvedOutput;
@@ -79,20 +82,14 @@ const plugin = Plugin({
         const preparedPackages = yield* nativePackages.length === 0
             ? Effect.succeed([])
             : Effect.gen(function* () {
-                  const [{ CMakeTree }, { CMakeLists }] = yield* Effect.all([Effect.promise(() => import('@rasm/nx-cpp/cmake-tree')), Effect.promise(() => import('@rasm/nx-cpp/cmake-lists'))], { concurrency: 'unbounded' });
+                  const { CMakeTree } = yield* Effect.promise(() => import('@rasm/nx-cpp/cmake-tree'));
                   return yield* Effect.forEach(
                       Record.toEntries(Array.groupBy(nativePackages, Struct.get('root'))),
                       Effect.fnUntraced(function* ([root, packages]) {
-                          const tree = NxWorkspace.ancestorsOrSelf(root).find((folder) => existsSync(join(workspaceRoot, folder, 'CMakePresets.json'))) ?? root;
+                          const tree = NxWorkspace.ancestorsOrSelf(root).find((folder) => existsSync(join(workspaceRoot, folder, CMakeLists.presetsFile))) ?? root;
                           const lists = yield* NxWorkspace.readOptional(join(workspaceRoot, root, CMakeLists.filename));
-                          const projectWord = Option.map(lists, (text) => new CMakeLists({ text, file: posix.join(root, CMakeLists.filename) }).commands.find((command) => command.name === 'project')?.words[0]?.value);
-                          const name = readProjectName(
-                              root,
-                              projectWord.pipe(
-                                  Option.filter((word) => word?.includes('$') === false),
-                                  Option.getOrUndefined,
-                              ),
-                          );
+                          const projectWord = Option.getOrUndefined(lists.pipe(Option.map((text) => CMakeLists.projectName(new CMakeLists({ text, file: posix.join(root, CMakeLists.filename) }).commands))));
+                          const name = readProjectName(root, projectWord?.includes('$') === true ? undefined : projectWord);
                           const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
                           return yield* Effect.forEach(
                               packages,
@@ -123,7 +120,7 @@ const plugin = Plugin({
                       { concurrency: 'unbounded' },
                   );
               });
-        const prefixes = preparedPackages.flat().flat();
+        const prefixes = preparedPackages.flatMap((packages) => packages.flat());
         const installs = Record.map(Array.groupBy(prefixes, Struct.get('root')), (rows) => ({
             sources: rows.flatMap(Struct.get('sources')),
             installed: rows.flatMap(Struct.get('installed')),
@@ -153,7 +150,7 @@ const plugin = Plugin({
             const isProjectFile = probe !== undefined;
             const pattern = posix.join(escapeGlob(root), '**/{project,package}.json');
             const nestedManifests = (isProjectFile ? [] : (yield* glob([pattern])).flat()).filter((path) => posix.dirname(path) !== root && isProject(posix.dirname(path))).toSorted();
-            const dependencies = uses.filter(({ user }) => user === descriptor);
+            const dependencies = usesByProject.get(descriptor) ?? [];
             const containedPlugins = new Set(dependencies.filter(Struct.get('contained')).map(Struct.get('used')));
             const transitive = Array.intersection(plugins, graph.reachable([descriptor], 'incoming', true));
             const loaders = loadersOf(descriptor);
@@ -237,7 +234,7 @@ const plugin = Plugin({
                     },
                 },
                 folders: [...roots, ...stagedPrefixes.map(Struct.get('root'))],
-                sources: [DESCRIPTOR_GLOB, ...(isProjectFile ? [] : [pattern]), ...[...roots.flatMap(NxWorkspace.ancestorsOrSelf).map((folder) => posix.join(folder, 'CMakePresets.json')), ...stagedPrefixes.flatMap(Struct.get('sources')), ...Record.values(native).flatMap(Struct.get('sources'))].map(escapeGlob)],
+                sources: [DESCRIPTOR_GLOB, ...(isProjectFile ? [] : [pattern]), ...[...roots.flatMap(NxWorkspace.ancestorsOrSelf).map((folder) => posix.join(folder, CMakeLists.presetsFile)), ...stagedPrefixes.flatMap(Struct.get('sources')), ...Record.values(native).flatMap(Struct.get('sources'))].map(escapeGlob)],
                 installed: [...[...loaders, ...prefixes.filter((prefix) => roots.includes(prefix.root)).map(Struct.get('loader'))].flatMap(({ probe: engineProbe }) => engineProbe?.externalFiles ?? []), ...Record.values(native).flatMap(Struct.get('installed'))],
                 environment: Array.dedupe([...UnrealEngine.environment, ...Record.values(native).flatMap(Struct.get('environment'))]),
                 edges: roots.map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),

@@ -30,12 +30,11 @@ const singleExecutable = ({
     readonly execArgvExtension?: 'none' | 'env' | 'cli' | undefined;
     readonly finish?: readonly Array.NonEmptyReadonlyArray<string>[] | undefined;
 }): Plugin => {
-    const binary = (Predicate.isObject(node) ? process.env[node.env] : node) ?? execPath;
-    const nodeCommand = Predicate.isObject(node) ? `"\${${node.env}:-false}"` : Result.getOrThrow(CommandLine.join([node ?? 'false']));
-    const identity = `${nodeCommand} -p process.version+process.platform+process.arch || echo ${version}${platform}${arch}`;
+    const { binary = execPath, command, inputs } = Predicate.isObject(node) ? { binary: process.env[node.env], command: `"\${${node.env}:-false}"`, inputs: [node] } : { binary: node, command: Result.getOrThrow(CommandLine.join([node ?? 'false'])), inputs: [] };
+    const identity = `${command} -p process.version+process.platform+process.arch || echo ${version}${platform}${arch}`;
     const files = { bundle: `${name}.mjs`, main: `${name}.main.mjs`, archive: `${name}.zip`, config: 'sea.json', executable: `${name}${extname(binary)}` };
     return {
-        ...nxTask({ inputs: [{ runtime: identity }, ...(Predicate.isObject(node) ? [node] : [])] }),
+        ...nxTask({ inputs: [{ runtime: identity }, ...inputs] }),
         name: 'vite/single-executable',
         apply: 'build',
         config(userConfig) {
@@ -63,13 +62,10 @@ const singleExecutable = ({
                     packed.forEach(({ fileName }) => {
                         Reflect.deleteProperty(bundle, fileName);
                     });
-                    [
-                        { fileName: files.archive, source: archive },
-                        { fileName: files.main, source: `import { enableCompileCache, flushCompileCache } from 'node:module';\nenableCompileCache();\nawait import(${Formatter.formatJson(`./${files.bundle}`)});\nflushCompileCache();\n` },
-                        { fileName: files.config, source: Formatter.formatJson({ main: files.main, mainFormat: 'module', output: files.executable, useVfs: true, vfsArchive: files.archive, execArgv, execArgvExtension }) },
-                    ].forEach((file) => {
-                        this.emitFile({ type: 'asset', ...file });
-                    });
+                    const emit = (fileName: string, source: string | Uint8Array) => this.emitFile({ type: 'asset', fileName, source });
+                    emit(files.archive, archive);
+                    emit(files.main, `import { enableCompileCache, flushCompileCache } from 'node:module';\nenableCompileCache();\nawait import(${Formatter.formatJson(`./${files.bundle}`)});\nflushCompileCache();\n`);
+                    emit(files.config, Formatter.formatJson({ main: files.main, mainFormat: 'module', output: files.executable, useVfs: true, vfsArchive: files.archive, execArgv, execArgvExtension }));
                 }).pipe(Effect.runPromise);
             },
         },
@@ -79,7 +75,7 @@ const singleExecutable = ({
                 const cwd = yield* Effect.fromNullishOr(dir);
                 yield* runProcess([binary, '--build-sea', files.config], { cwd });
                 yield* fs.chmod(join(cwd, files.executable), 0o755);
-                yield* Effect.forEach(finish, (command) => runProcess([...command, files.executable], { cwd }), { discard: true });
+                yield* Effect.forEach(finish, (step) => runProcess([...step, files.executable], { cwd }), { discard: true });
                 yield* Effect.forEach([files.main, files.archive, files.config], (file) => fs.remove(join(cwd, file)), { concurrency: 'unbounded', discard: true });
             }).pipe(Effect.provide(layer), Effect.runPromise);
         },

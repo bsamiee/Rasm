@@ -3,6 +3,7 @@ import { Renderer } from 'effect/ui';
 import { HtmlSubscription } from 'effect/ui/html';
 import { CoordinateSpace } from '#/coordinate-space';
 import { readFinalLayout } from '#/final-layout';
+import type { Point } from '#/point';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,11 +16,6 @@ const preview = `${prefix}preview`;
 const popoverStyle = { position: 'fixed', inset: '0 auto auto 0', margin: '0', border: '0', padding: '0', width: 'max-content', height: 'max-content', overflow: 'visible', background: 'none', color: 'inherit', pointerEvents: 'none', transformOrigin: '0 0' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-interface Point {
-    readonly x: number;
-    readonly y: number;
-}
 
 interface Picture {
     readonly host: HTMLElement;

@@ -16,9 +16,9 @@ const Blobs = program({
         for (let blob = 0; blob < d.i32(params.count); blob += 1) {
             const index = d.f32(blob);
             const chance = Random.hash(d.vec3f(index, 3, 7));
-            const turn = index * 2.4 + ShaderInputs.time() * params.speed * std.mix(0.5, 1.2, chance.x);
+            const turn = index * 2.4 + ShaderInputs.frame.$.time * params.speed * std.mix(0.5, 1.2, chance.x);
             const center = d.vec2f(std.cos(turn), std.sin(turn * 1.3)).mul(params.orbit * std.mix(0.5, 1, chance.y));
-            const off = std.length(p.sub(center)) - params.radius * (1 - params.variation * chance.z) + params.wobble * Random.gradientNoise(d.vec3f(p.mul(2.4), index + ShaderInputs.time() * params.speed));
+            const off = std.length(p.sub(center)) - params.radius * (1 - params.variation * chance.z) + params.wobble * Random.gradientNoise(d.vec3f(p.mul(2.4), index + ShaderInputs.frame.$.time * params.speed));
             far = opSmoothUnion(far, off, std.max(params.blend, 1e-4));
         }
         const depth = std.saturate(-far / params.radius);

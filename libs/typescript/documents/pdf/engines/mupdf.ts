@@ -1,6 +1,6 @@
 import { Effect, Predicate, type Record, type Scope } from 'effect';
 import type mupdf from 'mupdf';
-import type { Device, DisplayList, Buffer as Output, PDFPage, Rect } from 'mupdf';
+import type { Buffer, Device, DisplayList, PDFPage, Rect } from 'mupdf';
 import { PdfError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -16,15 +16,9 @@ interface Handle {
 type Own = <H extends Handle>(handle: H) => H;
 
 class Mupdf {
-    static readonly compose = (format: string, pages: readonly { readonly bounds: Rect; readonly draw: (device: Device) => void }[], options: Record.ReadonlyRecord<string, string | boolean>, { Buffer, DocumentWriter }: Mupdf['library'], own: Own): Output => {
-        const buffer = own(new Buffer());
-        const writer = new DocumentWriter(buffer, format, options);
-        own({
-            destroy: () => {
-                writer.close();
-                writer.destroy();
-            },
-        });
+    static readonly compose = (format: string, pages: readonly { readonly bounds: Rect; readonly draw: (device: Device) => void }[], options: Record.ReadonlyRecord<string, string | boolean>, library: Mupdf['library'], own: Own): Buffer => {
+        const buffer = own(new library.Buffer());
+        const writer = own(new library.DocumentWriter(buffer, format, options));
         pages.forEach(({ bounds, draw }) => {
             draw(own(writer.beginPage(bounds)));
             writer.endPage();

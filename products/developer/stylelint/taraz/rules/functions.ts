@@ -12,14 +12,16 @@ const createRow = (find: string, replace: string) => ({ message: 'rejected', fin
 
 // --- [NO_INVALID_MATH]
 
+const isParseError = Schema.is(Schema.instanceOf(ParseError));
 const throwError = (error: ParseError): never => {
     throw error;
 };
 
 // --- [NO_NESTED_CALC]
 
-const operandTemplates = Template.table([createRow('calc(@declaration-value)', '(@declaration-value)')]);
-const argumentTemplates = Template.table([createRow('calc(@calc-sum)', '@calc-sum'), createRow('calc(@declaration-value)', '(@declaration-value)')]);
+const grouped = createRow('calc(@declaration-value)', '(@declaration-value)');
+const operandTemplates = Template.table([grouped]);
+const argumentTemplates = Template.table([createRow('calc(@calc-sum)', '@calc-sum'), grouped]);
 const groupTemplates = Template.table([createRow('calc(@declaration-value)', '@declaration-value')]);
 
 const collectOperands = (nodes: readonly ComponentValue[], sole = argumentTemplates): readonly { readonly part: ComponentValue; readonly rewrite: typeof operandTemplates }[] => {
@@ -57,7 +59,7 @@ const functions = [
                     .flatMap((call) => {
                         const text = Value.text([call]);
                         const { start } = Value.span(call);
-                        const fault = Result.try(() => calc(text, { onParseError: throwError })).pipe(Result.getFailure, Option.filter(Schema.is(Schema.instanceOf(ParseError))));
+                        const fault = Result.try(() => calc(text, { onParseError: throwError })).pipe(Result.getFailure, Option.filter(isParseError));
                         return Option.toArray(fault).map(({ sourceStart, sourceEnd }) => report('rejected', value.at({ start: start + sourceStart, end: start + sourceEnd + 1 }), text.slice(sourceStart, sourceEnd + 1)));
                     }),
             ),
@@ -68,10 +70,7 @@ const functions = [
         messages: { rejected: (outer: string) => `Unexpected calc() inside ${outer}(); math functions take calc sums directly` },
         options: {},
         check: ({ sheet, lexer, report }) =>
-            sheet
-                .calls(...mathFunctionNames, 'calc-size')
-                .flatMap(({ value, call }) => Value.args(call).flatMap((nodes) => collectOperands(nodes).map((entry) => ({ ...entry, value, call }))))
-                .flatMap(({ value, call, part, rewrite }) => Option.toArray(rewrite(value, part, lexer)).map(({ message, edits }) => report(message, value.on(part, edits), call.getName()))),
+            sheet.calls(...mathFunctionNames, 'calc-size').flatMap(({ value, call }) => Value.args(call).flatMap((nodes) => collectOperands(nodes).flatMap(({ part, rewrite }) => Option.toArray(rewrite(value, part, lexer)).map(({ message, edits }) => report(message, value.on(part, edits), call.getName()))))),
     }),
 
     defineRule('prefer-short-functions', {

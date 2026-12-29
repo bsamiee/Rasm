@@ -1,7 +1,7 @@
 import type { Suite } from '@rasm/benchmark/suite';
-import { Chunk, Function, Number, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { type Array, Chunk, Function, Number, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Bench, type BenchOptions, classifyTimerSaturation } from 'tinybench';
-import { assert, type BenchmarkProvider, type BenchResult } from 'vitest';
+import { assert, type BenchmarkGroup, type BenchResult } from 'vitest';
 import { Workload } from '#/workload';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -9,22 +9,6 @@ import { Workload } from '#/workload';
 const ONCE = { time: 0, iterations: 1, warmup: false } as const;
 const TIMED = { time: 250, iterations: 3, warmupTime: 100, warmupIterations: 1 } as const;
 const COUNTED = { time: 0, iterations: 9, warmupTime: 0, warmupIterations: 3 } as const;
-
-const REPEAT = {
-    sync: (run: () => unknown, ops: number, sink: { readonly output: unknown }): unknown => {
-        for (let done = 1; done < ops; done += 1) {
-            run();
-        }
-        return sink.output;
-    },
-    async: async (run: () => unknown, ops: number, sink: { readonly output: unknown }): Promise<unknown> => {
-        await sink.output;
-        for (let done = 1; done < ops; done += 1) {
-            await run();
-        }
-        return sink.output;
-    },
-};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,21 +23,23 @@ declare module 'vitest' {
 
 const isColdStart = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)) }));
 
-const repeat = async (work: () => unknown, ops: number) => {
-    const sink: { output: unknown } = { output: undefined };
-    const run = () => {
-        sink.output = work();
-        return sink.output;
-    };
-    const started = performance.now();
-    const mode = Predicate.isPromiseLike(run()) ? 'async' : 'sync';
-    const last = REPEAT[mode](run, ops, sink);
-    const output = mode === 'async' ? await last : last;
-    return { output, elapsed: performance.now() - started };
+const repeatSync = (run: () => unknown, ops: number, sink: { readonly output: unknown }) => {
+    for (let done = 1; done < ops; done += 1) {
+        run();
+    }
+    return sink.output;
+};
+
+const repeatAsync = async (run: () => unknown, ops: number, sink: { readonly output: unknown }) => {
+    await sink.output;
+    for (let done = 1; done < ops; done += 1) {
+        await run();
+    }
+    return sink.output;
 };
 
 const sample = async <Cost extends string>(
-    { test, registrations, options }: Omit<Parameters<BenchmarkProvider['run']>[0], 'config'>,
+    { test, registrations, options }: Omit<BenchmarkGroup, 'config'>,
     {
         batchMs,
         batches,
@@ -72,16 +58,25 @@ const sample = async <Cost extends string>(
         readonly probe: (workload: {
             readonly cold: boolean;
             readonly isolated: boolean;
-            readonly measure: () => Promise<{ readonly result: BenchResult; readonly costs: readonly [Readonly<Record<Cost, number>>, ...Readonly<Record<Cost, number>>[]]; readonly allocation: number }>;
+            readonly measure: () => Promise<{ readonly result: BenchResult; readonly costs: Array.NonEmptyReadonlyArray<Readonly<Record<Cost, number>>>; readonly allocation: number }>;
         }) => Promise<{ readonly result: BenchResult; readonly metrics: (typeof Suite.Case)['Encoded']['metrics'] }>;
     },
 ) => {
-    const measured = await Array.fromAsync(registrations, async ({ name, fn, fnOpts }) => {
+    const measured = await globalThis.Array.fromAsync(registrations, async ({ name, fn, fnOpts }) => {
         const key = `${test.fullName} > ${name}`;
         const isolated = fnOpts?.beforeEach !== undefined || fnOpts?.afterEach !== undefined;
         const observe = async (limits: BenchOptions, ops: number, work = fn) => {
             const stop = new AbortController();
             const pass: { output: unknown; held: number; allocatedBytes: number; costs: Chunk.Chunk<Readonly<Record<Cost, number>>> } = { output: undefined, held: 0, allocatedBytes: 0, costs: Chunk.empty() };
+            const run = () => {
+                pass.output = work();
+                return pass.output;
+            };
+            const repeat = async () => {
+                const started = performance.now();
+                pass.output = Predicate.isPromiseLike(run()) ? await repeatAsync(run, ops, pass) : repeatSync(run, ops, pass);
+                return performance.now() - started;
+            };
             const bench = new Bench({
                 ...limits,
                 name,
@@ -103,14 +98,13 @@ const sample = async <Cost extends string>(
                         name,
                         async () => {
                             const before = await counters();
-                            const { output, elapsed } = await repeat(work, ops);
+                            const elapsed = await repeat();
                             const after = await counters();
-                            pass.output = output;
                             pass.costs = Chunk.append(
                                 pass.costs,
                                 Record.map(after, (count, cost) => (count - before[cost]) / ops),
                             );
-                            return isColdStart(output) ? output : { overriddenDuration: elapsed / ops, overriddenIterationCost: elapsed };
+                            return isColdStart(pass.output) ? pass.output : { overriddenDuration: elapsed / ops, overriddenIterationCost: elapsed };
                         },
                         { ...fnOpts, async: true },
                     )

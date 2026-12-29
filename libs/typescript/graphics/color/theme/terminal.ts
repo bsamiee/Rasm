@@ -32,10 +32,10 @@ class ColorTerminal extends Schema.Class<ColorTerminal, { readonly brand: unique
         Array.cartesianWith(Array.cartesian(LEVELS, LEVELS), LEVELS, ([red, green], blue) => [red, green, blue] as const),
         Array.prependAll(SYSTEM),
         Array.appendAll(
-            Array.map(
-                Array.makeBy(24, (step) => 8 + 10 * step),
-                (level) => [level, level, level] as const,
-            ),
+            Array.makeBy(256 - SYSTEM.length - LEVELS.length ** 3, (step) => {
+                const level = 8 + 10 * step;
+                return [level, level, level] as const;
+            }),
         ),
         Array.map(([red, green, blue]) => Color.of(spaces.sRGB, [red / 255, green / 255, blue / 255])),
     );

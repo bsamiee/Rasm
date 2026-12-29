@@ -91,11 +91,11 @@ const Standard = Object.assign(Literals, {
     designation,
     of: (claim: { readonly namespace: string; readonly properties: Record.ReadonlyRecord<string, string> }) =>
         Array.findFirst(levels, (standard) => {
-            const { namespace, properties } = identification(standard);
+            const { namespace, properties } = identifications[standard];
             return namespace === claim.namespace && Record.every(properties, (value, key) => Equal.equals(value, Record.get(claim.properties, key)));
         }),
     claim: (standard: typeof Literals.Type, time: DateTime.Utc) => {
-        const { properties, ...binding } = identification(standard);
+        const { properties, ...binding } = identifications[standard];
         const modificationProperty = FAMILIES[attributes[standard].family].modificationKey.pipe(
             Option.toArray,
             Record.fromIterableWith((key) => [key, encodeTimestamp(time)]),
@@ -130,12 +130,11 @@ const Standard = Object.assign(Literals, {
 
 const encodeTimestamp = Schema.encodeSync(Timestamp);
 
-const identification = (standard: typeof Literals.Type) => {
-    const { family, part, conformance } = attributes[standard];
+const identifications = Record.map(attributes, ({ family, part, conformance }, standard) => {
     const { namespace, prefix, properties, editions } = FAMILIES[family];
     const identified = { part, conformance, designation: designation(standard), edition: Option.fromUndefinedOr(editions.get(part)) };
     return { namespace, prefix, properties: Record.map<string, keyof typeof ROLES, Option.Option<string>>(properties, (role) => ROLES[role].value(identified)) };
-};
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,12 +1,13 @@
 import { Effect, MutableRef, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+import { Point } from '#/point';
 import { SynchronousStream } from '#/synchronous-stream';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Args = Schema.Struct({ locked: Schema.Boolean, accelerated: Schema.optional(Schema.Boolean) });
 
-const Event = UiSchema.TaggedEnum({ Locked: {}, Moved: { x: Schema.Finite, y: Schema.Finite, time: Schema.Finite }, Released: { reason: Schema.Literals(['requested', 'browser', 'hidden']) }, Refused: { name: Schema.String } });
+const Event = UiSchema.TaggedEnum({ Locked: {}, Moved: { ...Point.fields, time: Schema.Finite }, Released: { reason: Schema.Literals(['requested', 'browser', 'hidden']) }, Refused: { name: Schema.String } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

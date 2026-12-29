@@ -67,21 +67,22 @@ const texts = translate(
 
 const numericDate = { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' } as const;
 
-const dateUnits = ['year', 'month', 'day'] as const;
+const DateUnits = Schema.Literals(['year', 'month', 'day']);
+
+const isDateUnit = Schema.is(DateUnits);
 
 const epoch = DateTime.makeUnsafe(0);
-
-const averageDays = { year: 365.2425, month: 30.436875, day: 1 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Availability = (day: DateTime.Utc) => boolean | string;
 
-type Period = { readonly start: DateTime.DateTime; readonly end: DateTime.DateTime };
+interface Period<Day = DateTime.DateTime> {
+    readonly start: Day;
+    readonly end: Day;
+}
 
-const fromView = <A>(is: (value: unknown) => value is A) => Schema.declare(is).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'the days a person may pick come from the view'), encode: SchemaGetter.succeed(null) }));
-
-const isAvailability = (value: unknown): value is Availability => Predicate.isFunction(value);
+const Availability = Schema.declare((value): value is Availability => Predicate.isFunction(value)).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'the days a person may pick come from the view'), encode: SchemaGetter.succeed(null) }));
 
 const Messages = UiSchema.TaggedEnum({
     Typed: { index: Schema.Int, text: Schema.String },
@@ -96,7 +97,9 @@ const Messages = UiSchema.TaggedEnum({
 
 const Events = UiSchema.TaggedEnum({ Picked: { days: Schema.Array(Schema.DateTimeUtc) } });
 
-interface Common<Msg, R> extends Omit<InputField<never, Msg, R>, 'value' | 'onUpdate' | 'onCommit'> {
+interface Common<Msg, R, Value, Selection> extends Omit<InputField<Selection, Msg, R>, 'value'> {
+    readonly value: Value | null;
+    readonly presets?: Presets<Value> | undefined;
     readonly precision?: 'day' | 'minute' | 'second' | undefined;
     readonly minimum?: DateTime.DateTime | undefined;
     readonly maximum?: DateTime.DateTime | undefined;
@@ -107,57 +110,26 @@ interface Common<Msg, R> extends Omit<InputField<never, Msg, R>, 'value' | 'onUp
 
 type Presets<Value> = Record.ReadonlyRecord<string, (today: DateTime.Utc) => Value>;
 
-type Options<Msg, R> = Common<Msg, R> &
-    (
-        | { readonly range?: false | undefined; readonly nights?: undefined; readonly value: DateTime.DateTime | null; readonly presets?: Presets<DateTime.DateTime> | undefined; readonly onUpdate?: ((value: DateTime.Utc) => Msg) | undefined; readonly onCommit?: ((value: DateTime.Utc) => Msg) | undefined }
-        | {
-              readonly range: true;
-              readonly nights?: boolean | undefined;
-              readonly value: Period | null;
-              readonly presets?: Presets<Period> | undefined;
-              readonly onUpdate?: ((value: { readonly start: DateTime.Utc; readonly end: DateTime.Utc }) => Msg) | undefined;
-              readonly onCommit?: ((value: { readonly start: DateTime.Utc; readonly end: DateTime.Utc }) => Msg) | undefined;
-          }
-    );
+type Options<Msg, R> = (Common<Msg, R, DateTime.DateTime, DateTime.Utc> & { readonly range?: false | undefined; readonly nights?: undefined }) | (Common<Msg, R, Period, Period<DateTime.Utc>> & { readonly range: true; readonly nights?: boolean | undefined });
 
 // --- [READING] -------------------------------------------------------------------------
 
-const englishFormat = Format.of(new Intl.Locale('en'));
-
 const resolveCalendar = (locale: Intl.Locale) => (Format.of(locale).dateOptions().calendar === 'persian' ? 'persian' : 'gregory');
 
-const isDateUnit = (type: string): type is (typeof dateUnits)[number] => dateUnits.some((unit) => unit === type);
-
-const readDateParts = (day: DateTime.Utc, calendar: string) => {
-    const numbers = Record.fromEntries(englishFormat.dateParts(day, { ...numericDate, calendar }).map(({ type, value }) => [type, Number(value)]));
-    return Record.fromIterableWith(dateUnits, (unit) => [unit, numbers[unit] ?? 0]);
-};
+const datePattern = (locale: Intl.Locale) => Format.of(locale).dateParts(epoch, { ...numericDate, calendar: resolveCalendar(locale) });
 
 const describePattern = (locale: Intl.Locale): string =>
-    Format.of(locale)
-        .dateParts(epoch, { ...numericDate, calendar: resolveCalendar(locale) })
+    datePattern(locale)
         .map(({ type, value }) => (isDateUnit(type) ? Option.getOrElse(Format.of(locale).displayName(type, 'dateTimeField'), () => type) : value))
         .join('');
 
+const readDay = Option.liftThrowable((calendar: string, year: number, month: number, day: number) => DateTime.makeUnsafe(Temporal.PlainDate.from({ calendar, year, month, day }, { overflow: 'reject' }).toZonedDateTime('UTC').epochMilliseconds));
+
 const parseDate = (text: string, locale: Intl.Locale): Option.Option<DateTime.Utc> => {
-    const calendar = resolveCalendar(locale);
     const numbers = Digits.fold(text).match(/\d+/gv) ?? [];
-    const order =
-        numbers[0]?.length === 4
-            ? dateUnits
-            : Format.of(locale)
-                  .dateParts(epoch, { ...numericDate, calendar })
-                  .flatMap(({ type }) => (isDateUnit(type) ? [type] : []));
-    const partsByUnit = Record.fromEntries(Array.zip(order, numbers));
-    const expected = Record.fromIterableWith(dateUnits, (unit) => [unit, Number(partsByUnit[unit])]);
-    const epochParts = readDateParts(epoch, calendar);
-    const estimatedDays = dateUnits.reduce((days, unit) => days + ((expected[unit] ?? 0) - (epochParts[unit] ?? 0)) * averageDays[unit], 0);
-    return numbers.length === dateUnits.length && partsByUnit['year']?.length === 4
-        ? Array.findFirst(
-              Array.makeBy(15, (index) => DateTime.add(epoch, { days: Math.round(estimatedDays) + index - 7 })),
-              (candidate) => Record.every(readDateParts(candidate, calendar), (number, unit) => number === expected[unit]),
-          )
-        : Option.none();
+    const order = numbers[0]?.length === 4 ? DateUnits.literals : datePattern(locale).map(Struct.get('type')).filter(isDateUnit);
+    const parts = Record.fromEntries(Array.zip(order, numbers));
+    return numbers.length === DateUnits.literals.length && parts['year']?.length === 4 ? readDay(resolveCalendar(locale), Number(parts['year']), Number(parts['month']), Number(parts['day'])) : Option.none();
 };
 
 // --- [INSTANTS] ------------------------------------------------------------------------
@@ -167,8 +139,8 @@ const toZoned = (instant: DateTime.DateTime, timeZone: DateTime.TimeZone | undef
 const replaceParts = (instant: DateTime.Zoned, parts: Partial<DateTime.DateTime.Parts>): DateTime.Utc => DateTime.toUtc(DateTime.makeZonedUnsafe({ ...Struct.omit(DateTime.toParts(instant), ['weekDay']), ...parts }, { timeZone: instant.zone, adjustForTimeZone: true }));
 
 const toTimeOfDay = (instant: DateTime.Zoned): TimeOfDay => {
-    const [hour, minute, second] = (['hour', 'minute', 'second'] as const).map((unit) => `${DateTime.toParts(instant)[unit]}`.padStart(2, '0'));
-    return TimeOfDay.make([hour, minute, ...(second === '00' ? [] : [second])].join(':'));
+    const time = Temporal.PlainTime.from(DateTime.toParts(instant));
+    return TimeOfDay.make(time.toString({ smallestUnit: time.second === 0 ? 'minute' : 'second' }));
 };
 
 // --- [ENTRY] ---------------------------------------------------------------------------
@@ -194,8 +166,6 @@ const FocusSelectedDay = Mount.make('InputDateFocusSelectedDay', {}, (popup: HTM
     ),
 );
 
-const replaceAt = <A>(values: readonly A[], position: number, value: A): readonly A[] => values.map((current, index) => (index === position ? value : current));
-
 const DatePickerProps = Schema.Struct({
     days: Schema.Array(Schema.DateTimeUtc),
     range: Schema.Boolean,
@@ -203,7 +173,7 @@ const DatePickerProps = Schema.Struct({
     minimum: Schema.optional(Schema.DateTimeUtc),
     maximum: Schema.optional(Schema.DateTimeUtc),
     timeZone: Schema.optional(Schema.TimeZone),
-    unavailable: Schema.optional(fromView(isAvailability)),
+    unavailable: Schema.optional(Availability),
     disabled: Schema.Boolean,
     readOnly: Schema.Boolean,
 });
@@ -224,10 +194,10 @@ const findRejection = ({ nights, minimum, maximum, unavailable = Function.constF
     const labels = texts(locale);
     const describeDay = (day: DateTime.Utc) => Format.of(locale).date(day, { ...numericDate, calendar: resolveCalendar(locale) });
     const [start, end] = selectedDays;
-    const stayNights = start === undefined || end === undefined ? [] : listDays(start, end);
+    const stay = () => (start === undefined || end === undefined ? [] : listDays(start, end));
     return [
         ...selectedDays.flatMap((day) => [minimum !== undefined && DateTime.isLessThan(day, minimum) && labels.earliest(describeDay(minimum)), maximum !== undefined && DateTime.isGreaterThan(day, maximum) && labels.latest(describeDay(maximum))]),
-        ...(nights ? stayNights : selectedDays).map((day) => unavailable(day)).map((reason) => (reason === true ? labels.unavailable : reason)),
+        ...(nights ? stay() : selectedDays).map(unavailable).map((reason) => (reason === true ? labels.unavailable : reason)),
     ].find(Predicate.isString);
 };
 
@@ -235,10 +205,10 @@ const readDraft = (props: typeof DatePickerProps.Type, { drafts, partialDates }:
     const text = drafts[index]?.trim() ?? '';
     const dates = partialDates ?? Array.makeBy(props.range ? 2 : 1, (position) => props.days[position] ?? null);
     return text === ''
-        ? Result.succeed(replaceAt(dates, index, null))
+        ? Result.succeed(dates.with(index, null))
         : Result.fromOption(parseDate(text, locale), () => texts(locale).unreadable(describePattern(locale))).pipe(
               Result.flatMap((day) => {
-                  const nextDates = replaceAt(dates, index, day);
+                  const nextDates = dates.with(index, day);
                   const rejection = findRejection(props, Array.sort(nextDates.filter(Predicate.isNotNull), DateTime.Order), locale);
                   return rejection === undefined ? Result.succeed(nextDates) : Result.fail(rejection);
               }),
@@ -248,7 +218,7 @@ const readDraft = (props: typeof DatePickerProps.Type, { drafts, partialDates }:
 const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, model: DatePickerModel, message: Messages, events: Events, reads: Localized.reads, restore: false }).make({
     init: () => ({ open: false, month: epoch, today: epoch, drafts: [null, null], invalidInputs: [], partialDates: null, firstNight: null }),
     update: {
-        Typed: ($, { index, text }) => $.evolve({ drafts: replaceAt($.model.drafts, index, text), invalidInputs: $.model.invalidInputs.filter((invalidIndex) => invalidIndex !== index) }),
+        Typed: ($, { index, text }) => $.evolve({ drafts: $.model.drafts.with(index, text), invalidInputs: $.model.invalidInputs.filter((invalidIndex) => invalidIndex !== index) }),
         CommittedText: ($, { index }) =>
             Predicate.isString($.model.drafts[index])
                 ? Result.match(readDraft($.props, $.model, index, $.reads.locale ?? texts($.reads.locale).locale), {
@@ -256,7 +226,7 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
                       onSuccess: (dates) => {
                           const selectedDays = Array.sort(dates.filter(Predicate.isNotNull), DateTime.Order);
                           const isComplete = selectedDays.length === 0 || selectedDays.length === dates.length;
-                          const nextModel = $.evolve({ drafts: replaceAt($.model.drafts, index, null), partialDates: isComplete ? null : dates, month: selectedDays[0] ?? $.model.month });
+                          const nextModel = $.evolve({ drafts: $.model.drafts.with(index, null), partialDates: isComplete ? null : dates, month: selectedDays[0] ?? $.model.month });
                           return isComplete && !Array.makeEquivalence(DateTime.Equivalence)(selectedDays, $.props.days) ? nextModel.emit(Events.Picked({ days: selectedDays })) : nextModel;
                       },
                   })
@@ -328,14 +298,10 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
                 range
                     ? p.child(RangeCalendar, {
                           props: { ...calendarProps, value: Option.getOrNull(Option.all({ start: Option.fromNullishOr(dates[0]), end: Option.fromNullishOr(dates[1]) })) },
-                          onEmit: { Picked: ({ start, end }) => Messages.Picked({ days: [start, end] }), RequestedMonth: ({ month: requestedMonth }) => Messages.RequestedMonth({ month: requestedMonth }) },
+                          onEmit: { Picked: ({ start, end }) => Messages.Picked({ days: [start, end] }), RequestedMonth: Messages.RequestedMonth },
                           parts: (calendars) => buildParts(popover, calendars, calendars.anchor),
                       })
-                    : p.child(Calendar, {
-                          props: { ...calendarProps, value: dates[0] ?? null },
-                          onEmit: { Picked: ({ date }) => Messages.Picked({ days: [date] }), RequestedMonth: ({ month: requestedMonth }) => Messages.RequestedMonth({ month: requestedMonth }) },
-                          parts: (calendars) => buildParts(popover, calendars, null),
-                      }),
+                    : p.child(Calendar, { props: { ...calendarProps, value: dates[0] ?? null }, onEmit: { Picked: ({ date }) => Messages.Picked({ days: [date] }), RequestedMonth: Messages.RequestedMonth }, parts: (calendars) => buildParts(popover, calendars, null) }),
         });
     },
 });
@@ -345,7 +311,7 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
 const listInstants = (value: DateTime.DateTime | Period): readonly DateTime.DateTime[] => (DateTime.isDateTime(value) ? [value] : [value.start, value.end]);
 
 const notify = <Msg, R>(options: Options<Msg, R>, [start, end]: readonly DateTime.Utc[]): Msg | undefined => {
-    const toMessage = (period: { readonly start: DateTime.Utc; readonly end: DateTime.Utc }) => (options.range === true ? (options.onCommit ?? options.onUpdate)?.(period) : (options.onCommit ?? options.onUpdate)?.(period.start));
+    const toMessage = (period: Period<DateTime.Utc>) => (options.range === true ? (options.onCommit ?? options.onUpdate)?.(period) : (options.onCommit ?? options.onUpdate)?.(period.start));
     return start === undefined ? options.onClear : toMessage({ start, end: end ?? start });
 };
 
@@ -362,7 +328,7 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
             Picked: ({ days }) =>
                 notify(
                     options,
-                    days.map((day, index) => replaceParts(instants[index] ?? toZoned(epoch, timeZone), { ...Struct.pick(DateTime.toPartsUtc(day), ['year', 'month', 'day']), ...(instants[index] === undefined && { hour: 0, minute: 0, second: 0, millisecond: 0 }) })),
+                    days.map((day, index) => replaceParts(instants[index] ?? toZoned(epoch, timeZone), { ...Struct.pick(DateTime.toPartsUtc(day), DateUnits.literals), ...(instants[index] === undefined && { hour: 0, minute: 0, second: 0, millisecond: 0 }) })),
                 ),
         },
         view: ({ labels, today, input, selectDays, errors, popover, calendar, selectNight, triggerId, describeUnavailable }) =>
@@ -370,11 +336,11 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                 const hasSeveralInputs = range || hasTime;
                 const labelInput = (label: string) => (hasSeveralInputs ? field.member(h.input).attr('aria-label', label) : field.control(h.input));
                 const inputLabels = range
-                    ? ([
+                    ? [
                           { day: labels.start, time: labels.startTime },
                           { day: labels.end, time: labels.endTime },
-                      ] as const)
-                    : ([{ day: frame.label, time: labels.time }] as const);
+                      ]
+                    : [{ day: frame.label, time: labels.time }];
                 const iconButton = { variant: 'ghost', size: 'xs', shape: 'square' } as const;
                 const inputs = inputLabels.flatMap((label, inputIndex) => [
                     inputIndex === 0 ? undefined : h.span.key(`separator-${inputIndex}`).attr('aria-hidden', 'true').children('–'),

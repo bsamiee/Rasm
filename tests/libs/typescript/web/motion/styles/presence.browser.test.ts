@@ -3,9 +3,8 @@ import { assert, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MotionScheme } from '@rasm/web-motion/scheme';
-import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
-import { Effect, Record } from 'effect';
+import { Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -16,7 +15,7 @@ import { PresenceStyleCases } from '#/styles/presence.cases';
 const place = (node: Element) => getComputedStyle(node).translate;
 
 const thrown = Effect.fnUntraced(function* (policy: string) {
-    yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('10 minutes', [0.4, 0, 0.6, 1])) }).toCss() });
+    yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
     const node = yield* attachElement('div', { textContent: 'Saved' });
     node.dataset['motion'] = policy;
     node.dataset['presence'] = '';
@@ -32,7 +31,7 @@ it.effect.each([
 ])(
     'fades a $element of the browser in as it opens, from beside its place',
     Effect.fnUntraced(function* ({ state }) {
-        yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('10 minutes', [0.4, 0, 0.6, 1])) }).toCss() });
+        yield* attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]) }).toCss() });
         const container = yield* attachElement('main');
         yield* BrowserCase.mount(state, container);
         const box = page.getByText('Glued laminated timber on concrete plinths').element().parentElement ?? container;

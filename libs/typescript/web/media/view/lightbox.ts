@@ -17,8 +17,6 @@ import { Picture } from '#/view/picture';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const strip = { width: 72, neighborScale: 0.85, gap: { hero: 8, neighbors: 6 }, align: 'center' } as const;
-
 const localization = translate(
     'en',
     { zoom: 'Zoom', previous: 'Previous image', next: 'Next image', original: 'Open original', filmstrip: 'Filmstrip' },
@@ -41,7 +39,15 @@ const Step = Html.ref('LightboxStep', 'button');
 
 const Lightbox = Html.component({
     name: 'Lightbox',
-    props: Schema.Struct({ items: Schema.NonEmptyArray(Picture.Still), index: Schema.Int, open: Schema.Boolean, label: Schema.NonEmptyString, popupId: Schema.optional(Schema.NonEmptyString) }),
+    props: Schema.Struct({
+        items: Schema.NonEmptyArray(Picture.Still),
+        index: Schema.Int,
+        open: Schema.Boolean,
+        label: Schema.NonEmptyString,
+        popupId: Schema.optional(Schema.NonEmptyString),
+        doubleClick: PanZoomArea.Options.fields.doubleClick,
+        thumbnailWidth: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+    }),
     model: Schema.Struct({ pattern: TransitionPattern, retries: Schema.Record(Schema.String, Schema.Int) }),
     message: Message,
     events: Events,
@@ -57,13 +63,13 @@ const Lightbox = Html.component({
         Retried: ($) => $.evolve({ retries: { ...$.model.retries, [$.props.index]: ($.model.retries[$.props.index] ?? 0) + 1 } }),
     },
     view: (h, { pattern, retries }) => {
-        const { items, index, open, label, popupId = h.id('popup') } = h.props;
+        const { items, index, open, label, popupId = h.id('popup'), doubleClick = { scale: 2.5, tolerance: 1.05 }, thumbnailWidth = 72 } = h.props;
         const text = localization(h.reads.locale);
         const builtin = Localized.text(h.reads.locale);
-        const getTargetIndex = (delta: number) => Number.clamp(index + delta, { minimum: 0, maximum: items.length - 1 });
+        const ends = { Home: 0, End: items.length - 1 };
+        const getTargetIndex = (delta: number) => Number.clamp(index + delta, { minimum: ends.Home, maximum: ends.End });
         const current = Array.getUnsafe(items, getTargetIndex(0));
         const forward = h.reads.direction?.direction === 'rtl' ? -1 : 1;
-        const ends = { Home: 0, End: items.length - 1 };
         const swipes = { up: undefined, down: undefined, left: getTargetIndex(forward), right: getTargetIndex(-forward) };
         const createPageShortcuts = (keys: Record.ReadonlyRecord<string, number>) =>
             HtmlKeyboard.shortcuts(
@@ -94,7 +100,7 @@ const Lightbox = Html.component({
             children: () =>
                 PanZoomArea(h, {
                     key: `area-${index}`,
-                    props: PanZoomArea.Options.make({ label, bounds, natural: Box.Size.make({ width, height }), wheel: 'zoom', doubleClick: { scale: 2.5, tolerance: 1.05 } }),
+                    props: PanZoomArea.Options.make({ label, bounds, natural: Box.Size.make({ width, height }), wheel: 'zoom', doubleClick }),
                     onEmit: { Changed: () => undefined },
                     view: ({ transform, frame, plane, content, actions }) => {
                         const keys = transform.isFitted ? arrowKeys : createPageShortcuts(ends);
@@ -129,8 +135,8 @@ const Lightbox = Html.component({
                                                   item: ({ id, still, title }) =>
                                                       h.div
                                                           .class('part-thumbnail', 'part-Lightbox-thumbnail')
-                                                          .children(Picture(h, { key: `thumbnail-${id}-${retries[id] ?? 0}`, props: { ...still, alt: Alt.cases.Decorative.make({}), sizes: `${strip.width}px`, priority: 'deferred', failure: 'icon' } }), h.span.attr('data-visually-hidden', '').children(title)),
-                                                  layout: CollectionHero(strip),
+                                                          .children(Picture(h, { key: `thumbnail-${id}-${retries[id] ?? 0}`, props: { ...still, alt: Alt.cases.Decorative.make({}), sizes: `${thumbnailWidth}px`, priority: 'deferred', failure: 'icon' } }), h.span.attr('data-visually-hidden', '').children(title)),
+                                                  layout: CollectionHero({ width: thumbnailWidth, neighborScale: 0.85, gap: { hero: 8, neighbors: 6 }, align: 'center' }),
                                               }),
                                           )
                                     : undefined,

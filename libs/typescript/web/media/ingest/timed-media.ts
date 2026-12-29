@@ -1,12 +1,9 @@
 import { Array, Duration, Effect, HashMap, Number, Option, Predicate, Record, Stream, String } from 'effect';
 import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input, type InputTrack } from 'mediabunny';
+import { MediaAsset } from '#/asset';
 import { WebMediaError } from '#/errors';
 import { DecodedImage } from '#/ingest/decoded-image';
 import { WebMediaMetadata } from '#/metadata';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const LOUDEST = 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,26 +68,18 @@ const timedMedia = {
             Stream.map((decoded) => {
                 using sample = decoded;
                 const channels = sample.numberOfChannels;
-                const data = new Float32Array(sample.allocationSize({ planeIndex: 0, format: 'f32' }) / Float32Array.BYTES_PER_ELEMENT);
-                sample.copyTo(data, { planeIndex: 0, format: 'f32' });
+                const plane = { planeIndex: 0, format: 'f32' } as const;
+                const data = new Float32Array(sample.allocationSize(plane) / Float32Array.BYTES_PER_ELEMENT);
+                sample.copyTo(data, plane);
                 const peakAt = (frame: number) => Number.clamp(Math.floor(((sample.timestamp - start + frame / sample.sampleRate) / seconds) * peakCount), { minimum: 0, maximum: peakCount - 1 });
                 const frameAt = (peak: number) => Math.ceil(((peak * seconds) / peakCount + start - sample.timestamp) * sample.sampleRate);
                 return Array.range(peakAt(0), peakAt(sample.numberOfFrames - 1)).map((peak) => [peak, data.subarray(Number.max(0, frameAt(peak)) * channels, Number.min(sample.numberOfFrames, frameAt(peak + 1)) * channels).reduce((level, value) => Number.max(level, Math.abs(value)), 0)] as const);
             }),
             Stream.flattenIterable,
-            Stream.runFold(HashMap.empty<number, number>, (levels, [peak, level]) =>
-                HashMap.modifyAt(levels, peak, (loudestYet) =>
-                    Option.some(
-                        Number.max(
-                            level,
-                            Option.getOrElse(loudestYet, () => 0),
-                        ),
-                    ),
-                ),
-            ),
+            Stream.runFold(HashMap.empty<number, number>, (levels, [peak, level]) => HashMap.modifyAt(levels, peak, (last) => Option.some(Number.max(level, Option.getOrUndefined(last) ?? 0)))),
             Effect.map((levels) => {
                 const loudest = Number.ReducerMax.combineAll(HashMap.values(levels));
-                return Uint8Array.from({ length: peakCount }, (_, peak) => Math.round(Option.getOrElse(Option.flatMap(HashMap.get(levels, peak), Number.divide(loudest)), () => 0) * LOUDEST));
+                return Uint8Array.from({ length: peakCount }, (_, peak) => Math.round(Option.getOrElse(Option.flatMap(HashMap.get(levels, peak), Number.divide(loudest)), () => 0) * MediaAsset.maximumPeak));
             }),
             Effect.when(read(() => track.canDecode())),
         );

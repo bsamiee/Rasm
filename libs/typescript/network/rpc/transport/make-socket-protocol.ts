@@ -1,4 +1,4 @@
-import { type Array, Clock, Deferred, Duration, Effect, Option, Ref, Schedule } from 'effect';
+import { Clock, Deferred, Duration, Effect, Option, Ref, Schedule, flow } from 'effect';
 import { RpcClient } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 
@@ -26,7 +26,7 @@ const reconnectSchedule = <Output>(retryPolicy: Schedule.Schedule<Output, Socket
 const makeSocketProtocol = Effect.fnUntraced(function* ({ reader, writer: acquire }: Socket.Socket, { pingInterval = Duration.infinity, retryPolicy = Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')]), ...options }: NonNullable<Parameters<typeof RpcClient.makeProtocolSocket>[0]>) {
     const [{ write, writeAll }, closeError, openedAt] = yield* Effect.all([acquire, Deferred.make<never, Socket.SocketError>(), Ref.make(Option.none<number>())]);
     const failOnClose = (writeFrames: Effect.Effect<void, Socket.SocketError>) => Effect.raceFirst(Deferred.await(closeError), writeFrames);
-    const writer = { write: (frame: Uint8Array | string | Socket.CloseEvent) => failOnClose(write(frame)), writeAll: (frames: Array.NonEmptyReadonlyArray<Uint8Array | string>) => failOnClose(writeAll(frames)) };
+    const writer = { write: flow(write, failOnClose), writeAll: flow(writeAll, failOnClose) };
     const observedReader = Effect.tap(
         reader,
         Effect.flatMap(Clock.currentTimeMillis, (now) => Ref.set(openedAt, Option.some(now))),

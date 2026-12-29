@@ -11,33 +11,38 @@ const Limit = Schema.Struct({ minimum: Schema.optionalKey(Schema.Finite), maximu
 
 const Change = Schema.Struct({ divider: Schema.String, ratio: Schema.optionalKey(Schema.Finite), extent: Schema.optionalKey(Schema.Finite), collapsed: Schema.optionalKey(Branch) });
 
-type Node = Data.TaggedEnum<{ Pane: { readonly pane: string }; Split: { readonly axis: 'inline' | 'block'; readonly ratio: number; readonly extent?: number; readonly collapsed?: typeof Branch.Type; readonly first: Node; readonly second: Node } }>;
-
-type Split = Data.TaggedEnum.Value<Node, 'Split'>;
-
 const PaneNode = Schema.TaggedStruct('Pane', { pane: Schema.String });
 
-const SplitNode: Schema.Codec<Split> = Schema.TaggedStruct('Split', {
-    axis: Schema.Literals(['inline', 'block']),
-    ratio: Schema.Finite,
-    extent: Schema.optionalKey(Schema.Finite),
-    collapsed: Schema.optionalKey(Branch),
-    first: Schema.suspend((): Schema.Codec<Node> => Node),
-    second: Schema.suspend((): Schema.Codec<Node> => Node),
-});
+const Axis = Schema.Literals(['inline', 'block']);
 
-const Node: Schema.Codec<Node> = Schema.Union([PaneNode, SplitNode]);
+const SplitFields = Schema.Struct({ axis: Axis, ratio: Schema.Finite, ...Struct.pick(Change.fields, ['extent', 'collapsed']) });
+
+interface Split extends Schema.Struct.Type<typeof SplitFields.fields> {
+    readonly _tag: 'Split';
+    readonly first: Node;
+    readonly second: Node;
+}
+
+type Node = typeof PaneNode.Type | Split;
+
+const Node: Schema.Codec<Node> = Schema.Union([
+    PaneNode,
+    Schema.TaggedStruct('Split', {
+        ...SplitFields.fields,
+        ...Struct.Record(
+            Branch.literals,
+            Schema.suspend((): Schema.Codec<Node> => Node),
+        ),
+    }),
+]);
 
 type Frame = Readonly<Record<'x' | 'y' | 'width' | 'height', number>>;
 
-interface Range {
-    readonly minimum: number;
-    readonly maximum: number;
-}
+type Range = ReturnType<Panes['limits']>;
 
 interface Row {
     readonly axis: Split['axis'];
-    readonly members: readonly { readonly panes: readonly string[]; readonly size: number; readonly limits: Range & { readonly collapsedSize?: number } }[];
+    readonly members: readonly { readonly panes: readonly string[]; readonly size: number; readonly limits: Panes['panes'][number] }[];
     readonly splits: readonly { readonly divider: string; readonly first: number; readonly index: number; readonly last: number; readonly frame: Frame; readonly collapsed: typeof Branch.Type | undefined }[];
 }
 
@@ -88,7 +93,9 @@ const listPanes = (node: Node): readonly string[] =>
         (_, first, second) => [...first, ...second],
     );
 
-const getDivider = ({ second }: Split): string => listPanes(second)[0] ?? '';
+const firstPane = (node: Node): string => (node._tag === 'Pane' ? node.pane : firstPane(node.first));
+
+const getDivider = ({ second }: Split): string => firstPane(second);
 
 const rebuildSplit =
     (change: (split: Split) => { readonly ratio?: number; readonly extent?: number | undefined; readonly collapsed?: typeof Branch.Type | undefined } = () => ({})) =>
@@ -166,7 +173,12 @@ class Arrangement extends Data.Class<{ readonly frames: ReadonlyMap<string, Fram
     }
 
     #find(divider: string) {
-        return Array.findFirst(this.rows, ({ splits }) => splits.some((split) => split.divider === divider)).pipe(Option.map((row) => ({ ...row, index: row.splits.findIndex((split) => split.divider === divider) })));
+        return Array.findFirst(this.rows, (row) =>
+            Option.map(
+                Array.findFirstIndex(row.splits, (split) => split.divider === divider),
+                (index) => ({ ...row, index }),
+            ),
+        );
     }
 
     // --- [RESIZING]
@@ -247,14 +259,16 @@ class Arrangement extends Data.Class<{ readonly frames: ReadonlyMap<string, Fram
 class SplitTree extends Schema.Class<SplitTree, { readonly SplitTree: unique symbol }>('SplitTree')(
     Schema.Struct({ root: Schema.NullOr(Node), zoomedPane: Schema.NullOr(Schema.String) }).check(Schema.makeFilter(({ root }) => root === null || new Set(listPanes(root)).size === listPanes(root).length || 'each pane once')),
 ) {
+    static readonly Axis = Axis;
     static readonly Side = Side;
     static readonly Limit = Limit;
     static readonly Change = Change;
 
     static readonly fromSizes = (sizes: readonly (readonly [pane: string, size: number])[], axis: Split['axis'] = 'inline'): SplitTree => {
-        const root = Array.reduceRight(sizes, { node: null, total: 0 }, (rest: { readonly node: Node | null; readonly total: number }, [pane, size]) => {
+        const root = Array.reduceRight(sizes, { node: null, total: 0 }, (rest: { readonly node: Node | null; readonly total: number }, [pane, size]): typeof rest => {
             const total = rest.total + size;
-            return { total, node: rest.node === null ? createPane(pane) : rebuildSplit()({ _tag: 'Split', axis, ratio: size / total, first: createPane(pane), second: rest.node }, createPane(pane), rest.node) };
+            const first = createPane(pane);
+            return { total, node: rest.node === null ? first : { _tag: 'Split', axis, ratio: clampRatio(size / total), first, second: rest.node } };
         });
         return SplitTree.make({ root: root.node, zoomedPane: null });
     };
@@ -264,8 +278,7 @@ class SplitTree extends Schema.Class<SplitTree, { readonly SplitTree: unique sym
     }
 
     get visible(): readonly string[] {
-        const isOpen = (collapsed: Split['collapsed'], branch: typeof Branch.Type) => collapsed !== branch;
-        const expanded = this.root === null ? [] : fold<readonly string[]>(this.root, Array.of, ({ collapsed }, first, second) => [...(isOpen(collapsed, 'first') ? first : []), ...(isOpen(collapsed, 'second') ? second : [])]);
+        const expanded = this.root === null ? [] : fold<readonly string[]>(this.root, Array.of, ({ collapsed }, first, second) => [...(collapsed === 'first' ? [] : first), ...(collapsed === 'second' ? [] : second)]);
         return this.zoomedPane === null ? expanded : [this.zoomedPane];
     }
 
@@ -355,7 +368,11 @@ class SplitTree extends Schema.Class<SplitTree, { readonly SplitTree: unique sym
     }
 
     collapse(pane: string): Option.Option<SplitTree> {
-        const findBranch = (split: Split) => Array.findFirst(['first', 'second'] as const, (branch) => split[branch]._tag === 'Pane' && listPanes(split[branch]).includes(pane));
+        const findBranch = (split: Split) =>
+            Array.findFirst(Branch.literals, (branch) => {
+                const node = split[branch];
+                return node._tag === 'Pane' && node.pane === pane;
+            });
         const tree = this.#rebuild(
             createPane,
             rebuildSplit((split) => Record.getSomes({ collapsed: findBranch(split) })),

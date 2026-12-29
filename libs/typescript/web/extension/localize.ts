@@ -11,9 +11,11 @@ const localize = (root: HTMLElement): void => {
     elements(root).forEach((element) => {
         element
             .getAttributeNames()
-            .filter((name) => MESSAGE.test(name))
-            .map((name) => [name.replace(MESSAGE, '$<attribute>'), browser.i18n.getMessage(element.getAttribute(name) ?? '')] as const)
-            .forEach(([attribute, text]) => (attribute === '' ? element.replaceChildren(text) : element.setAttribute(attribute, text)));
+            .flatMap((name) => {
+                const match = MESSAGE.exec(name);
+                return match === null ? [] : [{ attribute: match.groups?.['attribute'], text: browser.i18n.getMessage(element.getAttribute(name) ?? '') }];
+            })
+            .forEach(({ attribute, text }) => (attribute === undefined ? element.replaceChildren(text) : element.setAttribute(attribute, text)));
     });
 };
 

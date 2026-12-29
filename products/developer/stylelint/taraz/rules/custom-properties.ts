@@ -34,7 +34,11 @@ const collectReachable = (next: (name: string) => readonly string[], names: Iter
 const readRegistrations = Function.memoize((sheet: Stylesheet) =>
     sheet.at('property').flatMap((node) => {
         const prelude = Value.of(node);
-        const [syntax, initial] = ['syntax', 'initial-value'].map((name) => Nodes.winner(Nodes.declarations(node), name)).map((decl) => decl && Value.of(decl));
+        const declarations = Nodes.declarations(node);
+        const [syntax, initial] = ['syntax', 'initial-value'].map((name) => {
+            const winner = Nodes.winner(declarations, name);
+            return winner && Value.of(winner);
+        });
         const text = syntax?.nodes.flatMap((part) => Value.token(part, isTokenString)?.[4].value.trim() ?? [])[0];
         const parsed = node.nodes === undefined ? parseFunctionParameters([...prelude.nodes]) : false;
         const [parameter, ...others] = parsed === false ? [] : parsed;
@@ -69,14 +73,20 @@ const findForwardTarget = ({ parts: [only, ...others] }: Value) => {
 const findForwards = ({ body, parameters }: Definition) => {
     const values = body.map(Value.of);
     const isDynamic = values.some(({ calls }) => calls.some((call) => Value.isCustomCall(call) || Value.isCall('style')(call) || (Value.isCall('var')(call) && Value.variable(call).target === undefined)));
-    const uses = values.flatMap((value) => Value.reads(value.nodes).map((read) => ({ ...read, value })));
-    const assigned = (name: string) => body.filter((decl) => Nodes.property(decl) === name);
-    const isSource = (name: string): boolean => (assigned(name).length === 0 ? parameters.has(name) : assigned(name).length === 1 && !assigned(name).some((decl) => Value.of(decl).calls.some(Value.isCall('var'))));
+    const uses = Map.groupBy(
+        values.flatMap((value) => Value.reads(value.nodes).map((read) => ({ ...read, value }))),
+        Struct.get('name'),
+    );
+    const assigned = Map.groupBy(body, Nodes.property);
+    const isSource = (name: string): boolean => {
+        const assignment = assigned.get(name);
+        return assignment === undefined ? parameters.has(name) : assignment.length === 1 && !assignment.some((decl) => Value.of(decl).calls.some(Value.isCall('var')));
+    };
     return (isDynamic ? [] : body.filter(Nodes.isCustom)).flatMap((decl) => {
         const name = Nodes.property(decl);
         const target = findForwardTarget(Value.of(decl));
-        const reads = uses.filter((read) => read.name === name);
-        return target !== undefined && isSource(target.name) && assigned(name).length === 1 && reads.length > 0 && !parameters.has(name) ? [{ name, decl, target, reads }] : [];
+        const reads = uses.get(name) ?? [];
+        return target !== undefined && isSource(target.name) && assigned.get(name)?.length === 1 && reads.length > 0 && !parameters.has(name) ? [{ name, decl, target, reads }] : [];
     });
 };
 

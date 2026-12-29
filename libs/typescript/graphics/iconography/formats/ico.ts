@@ -1,5 +1,5 @@
 import { getArrayCodec, getConstantCodec, getHiddenPrefixCodec, getI32Codec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
-import { Array, Bytes, Effect, Number, Option, Order, Result, Schema, Struct } from 'effect';
+import { Array, Bytes, Effect, Option, Order, Result, Schema, Struct } from 'effect';
 import { encode, hasPngSignature } from 'fast-png';
 import { IconographyError } from '#/errors';
 import type { IconFamily } from '#/family';
@@ -94,7 +94,7 @@ const validateSides = (sides: readonly number[], subject: string): Result.Result
     return invalidSide === undefined ? Result.void : Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: 'width', received: invalidSide, minimum: 1, maximum: MAX_DIMENSION }, subject));
 };
 
-const directoryEnd = (images: number): number => Directory.encode([]).byteLength + Entry.fixedSize * images;
+const directoryEnd = (images: number): number => Directory.getSizeFromValue([]) + Entry.fixedSize * images;
 
 const bitmap = (data: Uint8Array, subject: string): Result.Result<Uint8Array, IconographyError> =>
     Result.gen(function* () {
@@ -104,20 +104,23 @@ const bitmap = (data: Uint8Array, subject: string): Result.Result<Uint8Array, Ic
         const height = Math.abs(rawHeight) / 2;
         const isIndexed = bitCount <= 8;
         const colors = colorsUsed > 0 || !isIndexed ? colorsUsed : 2 ** bitCount;
-        const stride = (bitsPerPixel: number) => Math.ceil((width * bitsPerPixel) / 32) * 4;
+        const stride = (bitsPerPixel: number) => Math.ceil((width * bitsPerPixel) / (8 * Dword.fixedSize)) * Dword.fixedSize;
+        const pixelStride = stride(bitCount);
+        const maskStride = stride(1);
         const pixelOffset = headerSize + colors * Dword.fixedSize;
-        const maskOffset = pixelOffset + stride(bitCount) * height;
+        const maskOffset = pixelOffset + pixelStride * height;
         yield* headerSize < DibHeader.fixedSize || !isSide(width) || !isSide(height) || maskOffset > data.byteLength ? Result.fail(malformedError()) : Result.void;
         const readBits = (start: number, count: number) => ((data[start >>> 3] ?? 0) >>> (8 - count - (start & 7))) & (2 ** count - 1);
-        const readLittleEndian = (start: number, count: number) => Number.sumAll(Array.makeBy(count, (index) => (data[start + index] ?? 0) * 256 ** index));
-        const paletteColor = (index: number) => (index < colors ? Option.some(readLittleEndian(headerSize + index * Dword.fixedSize, Dword.fixedSize)) : Option.none());
+        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        const paletteColor = (index: number) => (index < colors ? Option.some(view.getUint32(headerSize + index * Dword.fixedSize, true)) : Option.none());
+        const directColor = (start: number) => (bitCount === 32 ? view.getUint32(start, true) : view.getUint16(start, true) | (bitCount === 24 ? view.getUint8(start + Word.fixedSize) << 16 : 0));
         const channel = (color: number, place: number) => Math.round((((color >>> (place * bits)) & (2 ** bits - 1)) * 255) / (2 ** bits - 1));
         const pixels = yield* Result.fromOption(
             Option.all(
                 Array.makeBy(height, (y) => (rawHeight < 0 ? y : height - 1 - y)).flatMap((row) =>
                     Array.makeBy(width, (x) => {
-                        const start = (pixelOffset + row * stride(bitCount)) * 8 + x * bitCount;
-                        return Option.map(isIndexed ? paletteColor(readBits(start, bitCount)) : Option.some(readLittleEndian(start / 8, bitCount / 8)), (color) => ({ color, isMasked: readBits((maskOffset + row * stride(1)) * 8 + x, 1) === 1 }));
+                        const start = (pixelOffset + row * pixelStride) * 8 + x * bitCount;
+                        return Option.map(isIndexed ? paletteColor(readBits(start, bitCount)) : Option.some(directColor(start / 8)), (color) => ({ color, isMasked: readBits((maskOffset + row * maskStride) * 8 + x, 1) === 1 }));
                     }),
                 ),
             ),

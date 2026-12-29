@@ -162,7 +162,7 @@ const updateBreakpoints = StateEffect.define<(lines: readonly number[]) => reado
 
 const setTabReleased = StateEffect.define<boolean>();
 
-const highlightedLines = StateField.define<{ readonly doc: Text; readonly lines: readonly Line[] } | undefined>({ create: () => undefined, update: (current, { effects }) => effects.reduce((last, effect) => (effect.is(setHighlightedLines) ? effect.value : last), current) });
+const highlightedLines = StateField.define<Parameters<typeof setHighlightedLines.of>[0] | undefined>({ create: () => undefined, update: (current, { effects }) => effects.reduce((last, effect) => (effect.is(setHighlightedLines) ? effect.value : last), current) });
 
 const markField = StateField.define<RangeSet<MarkRange>>({
     create: () => RangeSet.empty,
@@ -183,16 +183,16 @@ const getBreakpointLines = (state: EditorState): readonly number[] => Array.dedu
 const breakpointField: StateField<RangeSet<LineMarker>> = StateField.define<RangeSet<LineMarker>>({
     create: () => RangeSet.empty,
     update: (current, { changes, effects, newDoc }) =>
-        effects.reduce((last, effect) => {
-            const lines = CodeDocument.toRanges(last).map(({ from }) => newDoc.lineAt(from).number);
-            const lineNumbersToMark = effect.is(updateBreakpoints) ? effect.value(lines).filter(Number.between({ minimum: 1, maximum: newDoc.lines })) : lines;
-            return effect.is(updateBreakpoints)
-                ? RangeSet.of(
-                      lineNumbersToMark.map((line) => breakpointMarker.range(newDoc.line(line).from)),
-                      true,
-                  )
-                : last;
-        }, current.map(changes)),
+        effects
+            .flatMap((effect) => (effect.is(updateBreakpoints) ? [effect.value] : []))
+            .reduce((last, update) => {
+                const lines = CodeDocument.toRanges(last).map(({ from }) => newDoc.lineAt(from).number);
+                const next = update(lines).filter(Number.between({ minimum: 1, maximum: newDoc.lines }));
+                return RangeSet.of(
+                    next.map((line) => breakpointMarker.range(newDoc.line(line).from)),
+                    true,
+                );
+            }, current.map(changes)),
 });
 
 const tabReleased = StateField.define<boolean>({ create: () => false, update: (current, { effects, docChanged, selection }) => effects.reduce((last, effect) => (effect.is(setTabReleased) ? effect.value : last), current && !docChanged && selection === undefined) });
@@ -480,15 +480,20 @@ const createEvents = ({ state, startState, selectionSet, focusChanged, view: { h
 };
 
 const createEffects = (state: EditorState, props: Props, last: Props | undefined, reconfigure: (props: Props) => StateEffect<unknown>): readonly StateEffect<unknown>[] => {
-    const rows = CodeLine.groupMarks(props.value, props.marks ?? []);
-    const activeIndex = rows.findIndex((lineMarks) => lineMarks.some(({ kind }) => kind === 'activeMatch'));
-    const activeMark = rows[activeIndex]?.find(({ kind }) => kind === 'activeMatch');
-    const hasSameMarks = last !== undefined && Equal.equals(props.marks, last.marks);
+    const rows = last !== undefined && Equal.equals(props.marks, last.marks) ? undefined : CodeLine.groupMarks(props.value, props.marks ?? []);
+    const active = Array.findFirst(rows ?? [], (marks, index) =>
+        Option.map(
+            Array.findFirst(marks, ({ kind }) => kind === 'activeMatch'),
+            ({ start }) => ({ line: index + 1, start }),
+        ),
+    );
     return [
         ...(last === undefined || Equal.equals(omitContent(props), omitContent(last)) ? [] : [reconfigure(props)]),
-        ...(hasSameMarks ? [] : [setMarks.of(rows)]),
+        ...(rows === undefined ? [] : [setMarks.of(rows)]),
         ...(Equal.equals(props.breakpoints ?? [], getBreakpointLines(state)) ? [] : [updateBreakpoints.of(() => props.breakpoints ?? [])]),
-        ...(hasSameMarks || activeMark === undefined || activeIndex >= state.doc.lines ? [] : [EditorView.scrollIntoView(state.doc.line(activeIndex + 1).from + activeMark.start, { y: 'center' })]),
+        ...Option.toArray(active)
+            .filter(({ line }) => line <= state.doc.lines)
+            .map(({ line, start }) => EditorView.scrollIntoView(state.doc.line(line).from + start, { y: 'center' })),
     ];
 };
 
@@ -514,11 +519,8 @@ const CodePane = (
             const documentTexts = yield* Queue.sliding<Text>(1);
             const emit = (event: Event) => Queue.offerUnsafe(events, event);
             const { value, documentId, paneId = '', language: initialLanguage } = initial;
-            const document = Option.fromUndefinedOr(documentId).pipe(
-                Option.flatMap((id) => Option.fromUndefinedOr(documents.get(id))),
-                Option.getOrElse(() => new CodeDocument(value, history)),
-            );
-            Option.map(Option.fromUndefinedOr(documentId), (id) => documents.set(id, document));
+            const createDocument = () => new CodeDocument(value, history);
+            const document = documentId === undefined ? createDocument() : documents.getOrInsertComputed(documentId, createDocument);
             const field = node.querySelector<HTMLTextAreaElement>('textarea:focus');
             const settings = new Compartment();
             const languageSupport = new Compartment();

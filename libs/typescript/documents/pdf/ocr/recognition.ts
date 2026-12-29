@@ -1,6 +1,6 @@
+import { Locale } from '@rasm/intl/locale';
 import { BidiLevels } from '@rasm/typesetting/text/bidi-levels';
 import { Span } from '@rasm/typesetting/text/span';
-import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
@@ -31,38 +31,34 @@ const CMAP = {
 
 type Glyphs = { readonly font: PDFObject; readonly glyphs: readonly string[] };
 
-type Options = Omit<typeof Raster.Options.Type, 'transparent'> & Parameters<Recognizer['Service']['recognize']>[1];
+const Options = Schema.Struct({ ...Struct.omit(Raster.Options.fields, ['transparent']), languages: Schema.Array(Locale), pages: TextLayout.SearchOptions.fields.pages });
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
-const Extent = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
 const Word = Schema.Struct({ text: Schema.NonEmptyString, quad: Quad, confidence: Unit, isJoined: Schema.optionalKey(Schema.Boolean) });
 
 const Line = Schema.Struct({ words: Schema.NonEmptyArray(Word), confidence: Unit });
 
-const Cell = Schema.Struct({ row: Schema.Natural, column: Schema.Natural, rowSpan: Extent, columnSpan: Extent, header: Schema.Boolean, bounds: Box, lines: Schema.Array(Line) });
+const Cell = Schema.Struct({ ...TextLayout.Block.cases.Table.fields.cells.value.fields, lines: Schema.Array(Line) });
 
 const Block = Schema.TaggedUnion({
     Heading: { level: Schema.Literals([1, 2, 3, 4, 5, 6]), lines: Schema.Array(Line) },
-    Paragraph: { lines: Schema.Array(Line) },
-    Code: { lines: Schema.Array(Line) },
-    Figure: { lines: Schema.Array(Line) },
-    Artifact: { lines: Schema.Array(Line) },
+    ...Struct.Record(['Paragraph', 'Code', 'Figure', 'Artifact'], { lines: Schema.Array(Line) }),
     List: { items: Line.pipe(Schema.Array, Schema.Array) },
     Table: { cells: Schema.Array(Cell) },
     Formula: { latex: Schema.Option(Schema.String), lines: Schema.Array(Line) },
 });
 
 class Recognition extends Schema.Class<Recognition, { readonly brand: unique symbol }>('Recognition')({ ...Struct.omit(Raster.fields, ['data']), rotation: Page.Rotation, blocks: Schema.Array(Block) }) {
+    static readonly Options = Options;
     static readonly Word = Word;
     static readonly Line = Line;
     static readonly Cell = Cell;
     static readonly Block = Block;
 
-    static readonly of = Effect.fn('Recognition.of')((page: Page, { languages, ...options }: Options) => Effect.flatMap(Raster.render(page, options), (raster) => Recognizer.use((recognizer) => recognizer.recognize(raster, { languages }))));
+    static readonly of = Effect.fn('Recognition.of')((page: Page, { languages, ...options }: Omit<typeof Options.Type, 'pages'>) => Effect.flatMap(Raster.render(page, options), (raster) => Recognizer.use((recognizer) => recognizer.recognize(raster, { languages }))));
 
-    static readonly makeSearchable = (document: PdfDocument, { pages, ...options }: Options & { readonly pages?: readonly number[] }): Stream.Stream<{ readonly page: number; readonly wordCount: number }, PdfError, Recognizer> =>
+    static readonly makeSearchable = (document: PdfDocument, { pages, ...options }: typeof Options.Type): Stream.Stream<{ readonly page: number; readonly wordCount: number }, PdfError, Recognizer> =>
         document
             .pages(
                 Effect.fnUntraced(function* (page) {
@@ -135,7 +131,7 @@ const glyphText = (name: string): Option.Option<string> =>
 
 const findFonts = (pdf: PDFDocument, pages: readonly number[]): readonly Glyphs[] =>
     Array.dedupeWith(
-        pages.flatMap((index) => PdfObject.entries(pdf.findPage(index).getInheritable('Resources')).flatMap(([category, resources]) => (category === 'Font' ? PdfObject.entries(resources).map(([, font]) => font) : []))),
+        pages.flatMap((index) => PdfObject.entries(pdf.findPage(index).getInheritable('Resources').get('Font')).map(([, font]) => font)),
         PdfObject.isSame,
     ).flatMap((font) => {
         const [start, ...names] = PdfObject.items(font.get('Encoding', 'Differences'));
@@ -186,15 +182,15 @@ const writeTextLayer = Effect.fn('Recognition.write')(function* (page: Page, rec
             const corners = Record.map(Struct.pick(quad, Struct.keys(Quad.fields)), (corner) => pageTransform.apply(corner));
             const { bounds } = Quad.make(corners);
             const covered = bounds.isEmpty || existing.collides(bounds, (other) => Option.exists(bounds.intersect(other), ({ area }) => area > 0));
-            const glyphs = Array.sortWith(Recognition.graphemes(text), Struct.get('slot'), Order.Number).map(Struct.get('text'));
-            return covered || glyphs.length === 0 ? [] : [{ glyphs, isJoined, corners: Record.map(corners, (corner) => user.apply(corner)) }];
+            const glyphs = covered ? [] : Array.sortWith(Recognition.graphemes(text), Struct.get('slot'), Order.Number).map(Struct.get('text'));
+            return glyphs.length === 0 ? [] : [{ glyphs, isJoined, corners: Record.map(corners, (corner) => user.apply(corner)) }];
         }),
     );
-    const count = lines.flat().length;
-    yield* count === 0
+    const uncovered = lines.flat();
+    yield* uncovered.length === 0
         ? Effect.void
         : page.paint((register, pdf) => {
-              const requiredGlyphs = new Set([...lines.flat().flatMap(Struct.get('glyphs')), ...(lines.some((line) => line.length > 1) ? [' '] : [])]);
+              const requiredGlyphs = new Set([...uncovered.flatMap(Struct.get('glyphs')), ...(lines.some((line) => line.length > 1) ? [' '] : [])]);
               const fonts = allocateFonts(pdf, findFonts(pdf, page.document.indices), requiredGlyphs).filter(({ glyphs }) => glyphs.some((glyph) => requiredGlyphs.has(glyph)));
               const codes = new Map(
                   fonts.flatMap(({ font, glyphs }) => {
@@ -218,7 +214,7 @@ const writeTextLayer = Effect.fn('Recognition.write')(function* (page: Page, rec
               );
               return ['3 Tr', 'BT', ...operators, 'ET'].join('\n');
           });
-    return count;
+    return uncovered.length;
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

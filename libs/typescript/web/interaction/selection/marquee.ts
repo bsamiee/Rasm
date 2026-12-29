@@ -2,6 +2,7 @@ import { Array, Duration, Effect, MutableHashMap, Number, Schema, Stream, Undefi
 import { Mount } from 'effect/ui';
 import { Box } from '#/box';
 import { CoordinateSpace } from '#/coordinate-space';
+import type { Point } from '#/point';
 import { Move } from '#/pointer/move';
 import { EdgeScroll } from '#/scroll/edge';
 import { ListSelection } from '#/selection/list';
@@ -10,11 +11,6 @@ import { withLatest } from '#/with-latest';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Args = Schema.Struct({ item: Schema.String, ignore: Schema.optional(Schema.String), threshold: Schema.optional(Schema.Finite), hold: Schema.optional(Schema.Duration), disabled: Schema.optional(Schema.Boolean) });
-
-interface Point {
-    readonly x: number;
-    readonly y: number;
-}
 
 interface Drawing {
     readonly space: CoordinateSpace;

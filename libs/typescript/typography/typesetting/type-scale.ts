@@ -1,3 +1,4 @@
+import { bisector } from 'd3-array';
 import { Array, Number, Option, Record, Schema, Struct } from 'effect';
 import { calculateClamp, calculateTypeScale, type UtopiaTypeConfig } from 'utopia-core';
 
@@ -6,6 +7,7 @@ import { calculateClamp, calculateTypeScale, type UtopiaTypeConfig } from 'utopi
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));
 const Range = Schema.Struct(Struct.Record(['min', 'max'], Positive));
+const sizesByPoint = bisector((point: { readonly size: number }) => point.size);
 const ascending = Schema.makeFilter((points: readonly { readonly size: number }[]) => Array.window(points, 2).every(([below, above]) => below.size < above.size), { expected: 'point sizes in ascending order' });
 
 class TypeScale extends Schema.Class<TypeScale, { readonly brand: unique symbol }>('TypeScale')({
@@ -45,8 +47,10 @@ class TypeScale extends Schema.Class<TypeScale, { readonly brand: unique symbol 
             const sizes = { min: minFontSize, max: maxFontSize };
             const measure = <P extends { readonly size: number }>(points: Array.NonEmptyReadonlyArray<P>, value: (point: P) => number) => {
                 const ends = Record.map(sizes, (size) => {
-                    const clampedSize = Number.min(size, Array.lastNonEmpty(points).size);
-                    return Array.window(points, 2).reduce((reached, [below, above]) => (clampedSize < below.size ? reached : value(below) + ((value(above) - value(below)) * (clampedSize - below.size)) / (above.size - below.size)), value(Array.headNonEmpty(points)));
+                    const next = sizesByPoint.right(points, size);
+                    const below = points[next - 1] ?? Array.headNonEmpty(points);
+                    const above = points[next] ?? below;
+                    return below === above ? value(below) : value(below) + ((value(above) - value(below)) * (size - below.size)) / (above.size - below.size);
                 });
                 return { ...ends, clamp: format({ min: ends.min * sizes.min, max: ends.max * sizes.max }) };
             };

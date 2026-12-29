@@ -47,7 +47,6 @@ const Sample = Schema.Array(Schema.Finite)
 const Key = Schema.Union([Schema.String, Shortcut.KeyCode])
     .annotate({ description: 'Character, key name (return, tab, escape, left, f1-f20, ...), or virtual key code' })
     .pipe(Schema.decodeTo(Shortcut.fields.key, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
-const HoldModifiers = Schema.Array(Shortcut.Modifier).check(Schema.isMinLength(1)).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty));
 const Position = Schema.Union([ActionTarget, Sample]);
 const FileLocation = ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' }));
 const Wait = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
@@ -102,10 +101,10 @@ const Step = Schema.Union([
         }),
         { unsafePreserveChecks: true },
     ),
-    Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: HoldModifiers, hold: timing.hold.schema })),
+    Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: Schema.NonEmptyArray(Shortcut.Modifier), hold: timing.hold.schema })),
 ]);
 const ViewSubject = Schema.Literals(['front', 'all', 'document', 'object']);
-const Rectangle = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(({ 2: wide, 3: high }: readonly [number, number, number, number]) => wide > 0 && high > 0, { expected: 'rectangle [x, y, width, height] with positive size' }));
+const Rectangle = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter((rectangle) => rectangle[2] > 0 && rectangle[3] > 0, { expected: 'rectangle [x, y, width, height] with positive size' }));
 
 // --- [RESULTS]
 
@@ -170,17 +169,17 @@ const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.liter
         keyFrameLimit: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' })),
         movie: Schema.optionalKey(FileLocation.pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
-        Schema.makeFilter(({ of, id, in: container, space, annotations = false, text = false, duration, keyFrameLimit, movie }) =>
-            refusals({
+        Schema.makeFilter((input) => {
+            const { of, id, annotations = false, text = false, duration, keyFrameLimit, movie } = input;
+            return refusals({
                 annotations: annotations && isIdentified(of) && `not taken with ${choices}`,
                 text: text && isObject(of) && 'not taken with of:"object"',
                 duration: duration !== undefined && (annotations || text || isObject(of)) && `not taken with ${DISJUNCTION.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}`,
                 ...(duration === undefined && { keyFrameLimit: keyFrameLimit !== undefined && 'takes duration', movie: movie !== undefined && 'takes duration' }),
                 id: isIdentified(of) === (id === undefined) && `${id === undefined ? 'required with' : 'takes'} ${choices}`,
-                in: container !== undefined && !isRectangle(of) && 'takes a rectangle in of',
-                space: space !== undefined && !isRectangle(of) && 'takes a rectangle in of',
-            }),
-        ),
+                ...Record.map({ in: input.in, space: input.space }, (value) => value !== undefined && !isRectangle(of) && 'takes a rectangle in of'),
+            });
+        }),
     );
 };
 const applications = Tool.make('applications', {
@@ -275,16 +274,16 @@ const inspect = Tool.make('inspect', {
     description: 'Read the target interface, search native controls, inspect a point or request process diagnostics.',
     parameters: InspectParameters.check(
         Schema.makeFilter((input) => {
-            const { at, in: container, space, find, kind, unopened, from, wait, inspection, query, parameterized } = input;
+            const { at, space, find, kind, unopened, from, wait, inspection, query, parameterized } = input;
             const native = input.diagnostics === undefined && !isSemanticRead(input);
             return refusals({
                 diagnostics: input.diagnostics !== undefined && Struct.keys(input).length > 1 && 'use diagnostics alone',
                 ...Record.map({ find, kind, unopened, wait }, (value) => native && value !== undefined && value !== false && 'requires a semantic read'),
-                in: at !== undefined && Predicate.isObjectKeyword(container) && !InterfaceQuery.fields.root.schema.guards.window(container) && 'use a window number, path or window root with at',
+                in: at !== undefined && Predicate.isObjectKeyword(input.in) && !InterfaceQuery.fields.root.schema.guards.window(input.in) && 'use a window number, path or window root with at',
                 query: query !== undefined && (inspection !== undefined || parameterized !== undefined) && 'choose query, inspection or parameterized',
                 parameterized: parameterized !== undefined && inspection !== undefined && 'choose parameterized or inspection',
                 space: space !== undefined && at === undefined && !Predicate.hasProperty(parameterized, 'at') && 'takes a hit point or a screen point parameter',
-                from: from !== undefined && (native || container === undefined) && 'requires a collection reference or path',
+                from: from !== undefined && (native || input.in === undefined) && 'requires a collection reference or path',
             });
         }),
     ),
@@ -379,10 +378,16 @@ const executeScript = Tool.make('execute_script', {
     success: Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json), written: omitDefault(Action.WrittenFiles, [], { decode: 'absent' }), released: Schema.optionalKey(AutomationError.Thrown) }),
     ...toolOptions,
 }).annotate(Tool.OpenWorld, false);
+
 const toolkit: Toolkit.Toolkit<Toolkit.ToolsByName<[typeof applications, typeof view, typeof inspect, typeof clipboard, typeof act, typeof executeScript]>> = Toolkit.make(applications, view, inspect, clipboard, act, executeScript);
 
 class AutomationTools extends toolkit {
-    static readonly Limits = Context.Reference<{ readonly longestSide: number; readonly keyFrames: number; readonly rows: number; readonly logEntries: number }>('@rasm/automation-tools/tools/Limits', { defaultValue: () => ({ longestSide: 1568, keyFrames: 6, rows: 20, logEntries: 50 }) });
+    static readonly Limits = Context.Reference('@rasm/automation-tools/tools/Limits', {
+        defaultValue: () => {
+            const limits = { longestSide: 1568, keyFrames: 6, rows: 20, logEntries: 50 };
+            return Object.freeze(limits);
+        },
+    });
     static readonly recoveries = recoveries;
     static readonly isRectangle = isRectangle;
     static readonly isSemanticRead = isSemanticRead;

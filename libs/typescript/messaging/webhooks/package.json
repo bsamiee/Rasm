@@ -32,9 +32,9 @@
         "./providers/vercel": "./providers/vercel.ts",
         "./receiver": "./receiver.ts",
         "./sender": "./sender.ts",
+        "./signing/header-scheme": "./signing/header-scheme.ts",
         "./signing/jwt-scheme": "./signing/jwt-scheme.ts",
         "./signing/key": "./signing/key.ts",
-        "./signing/header-scheme": "./signing/header-scheme.ts",
         "./signing/signature-scheme": "./signing/signature-scheme.ts",
         "./signing/twilio-scheme": "./signing/twilio-scheme.ts",
         "./package.json": "./package.json"

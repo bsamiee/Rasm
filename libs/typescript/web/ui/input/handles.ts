@@ -20,15 +20,15 @@ const Axis = Schema.Literals(['inline', 'block']);
 
 const Track = Schema.Struct({ scale: NumericScale, values: Schema.Array(Schema.Finite), minimumDistance: Schema.optionalKey(Schema.Finite), reversed: Schema.optionalKey(Schema.Boolean) });
 
-const Tracks = Schema.Struct({ inline: Schema.optionalKey(Track), block: Schema.optionalKey(Track) });
+const Tracks = Schema.Struct(Struct.Record(Axis.literals, Schema.optionalKey(Track)));
 
-const Values = Schema.Struct({ inline: Schema.Array(Schema.Finite), block: Schema.Array(Schema.Finite) });
+const Values = Schema.Struct(Struct.Record(Axis.literals, Track.fields.values));
 
-const Fractions = Schema.Struct({ inline: Schema.Finite, block: Schema.Finite });
+const Fractions = Schema.Struct(Struct.Record(Axis.literals, Schema.Finite));
 
 const Grip = Schema.Struct({ indexes: Schema.Array(Schema.Int), offset: Schema.Finite });
 
-const Edit = Schema.Struct({ source: Schema.Literals(['pointer', 'keyboard']), initialValues: Values, values: Values, grips: Schema.Struct({ inline: Grip, block: Grip }) });
+const Edit = Schema.Struct({ source: Schema.Literals(['pointer', 'keyboard']), initialValues: Values, values: Values, grips: Schema.Struct(Struct.Record(Axis.literals, Grip)) });
 
 const Message = UiSchema.TaggedEnum({
     Pressed: { pointer: Fractions, handleRadius: Fractions },

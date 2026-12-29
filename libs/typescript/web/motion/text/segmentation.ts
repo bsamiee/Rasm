@@ -1,5 +1,5 @@
 import { Digits } from '@rasm/intl/digits';
-import { Array, Data, MutableHashMap, Number, Option, pipe, TextDiff } from 'effect';
+import { Array, Data, Number, Option, Schema, TextDiff } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ const DIGIT = /\p{Nd}/gv;
 
 const DECIMAL_FACES = 10;
 
-const SEXAGESIMAL_TENS = 6;
+const SEXAGESIMAL_TENS = 60 / DECIMAL_FACES;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,30 +28,28 @@ type Word = Span & { readonly kind: 'mark' | 'numeral' | 'space' | 'word' };
 
 type Unit = Span & { readonly steps: number; readonly faces: number };
 
-type Trend = 'down' | 'nearest' | 'up' | 'value';
+const Matching = Schema.Struct({
+    unit: Schema.optionalKey(Schema.Literals(['grapheme', 'word'])),
+    numerals: Schema.optionalKey(Schema.Literals(['roll', 'text'])),
+    trend: Schema.optionalKey(Schema.Literals(['value', 'up', 'down', 'nearest'])),
+    turns: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+});
 
 class TextSegmentation extends Data.Class<{ readonly text: string; readonly locale: string; readonly words: readonly Word[] }> {
+    static readonly Matching = Matching;
+
     static readonly of = (text: string, locale = ''): TextSegmentation => {
         const numerals = [...text.matchAll(NUMERAL)].map(({ 0: numeral, index }) => ({ start: index, text: numeral, kind: 'numeral' }) as const);
         const ends = [0, ...numerals.map(({ start, text: numeral }) => start + numeral.length)];
         const between = Array.zip(ends, [...numerals.map(({ start }) => start), text.length]).map(([start, end]) => wordsIn(text.slice(start, end), start, locale));
-        return new TextSegmentation({ text, locale, words: between.flatMap((words, index) => [...words, ...numerals.slice(index, index + 1)]) });
+        return new TextSegmentation({ text, locale, words: between.flatMap((words, index) => Array.appendAll(words, Array.fromNullishOr(numerals[index]))) });
     };
 
     letters({ start, text, kind }: Word): readonly Span[] {
         return JOINED.test(text) && kind !== 'numeral' ? [{ start, text }] : cut(segmentersOf(this.locale).grapheme, text, start);
     }
 
-    match(
-        next: TextSegmentation,
-        {
-            unit = 'grapheme',
-            numerals = 'roll',
-            trend = 'value',
-            turns = 0,
-            maximumLetters = Infinity,
-        }: { readonly unit?: 'grapheme' | 'word' | undefined; readonly numerals?: 'roll' | 'text' | undefined; readonly trend?: Trend | undefined; readonly turns?: number | undefined; readonly maximumLetters?: number | undefined } = {},
-    ): { readonly after: readonly (Unit & { readonly from: Option.Option<Span> })[]; readonly left: readonly Unit[] } {
+    match(next: TextSegmentation, { unit = 'grapheme', numerals = 'roll', trend = 'value', turns = 0, maximumLetters = Infinity }: typeof Matching.Type & { readonly maximumLetters?: number } = {}): { readonly after: readonly (Unit & { readonly from: Option.Option<Span> })[]; readonly left: readonly Unit[] } {
         const isRolled = (left: Word, right: Word) => numerals === 'roll' && left.kind === 'numeral' && right.kind === 'numeral';
         const { matches, gaps } = align(this.words.filter(isInked), next.words.filter(isInked), (left, right) => left.text === right.text || isRolled(left, right));
         const travelled = travel(
@@ -61,12 +59,13 @@ class TextSegmentation extends Data.Class<{ readonly text: string; readonly loca
         const moved = new Set(travelled.flat());
         const rest = gaps.map(({ removed, added }) => ({ removed: removed.filter((word) => !moved.has(word)), added: added.filter((word) => !moved.has(word)) }));
         const isShort = (words: readonly Word[]) => unit === 'grapheme' && Number.sumAll(words.map(({ text }) => text.length)) <= maximumLetters;
-        const matchedLetters = rest.filter(({ removed, added }) => isShort(removed) && isShort(added)).flatMap(({ removed, added }) => likeness(lettersOf(this, removed), lettersOf(next, added)));
+        const short = rest.filter(({ removed, added }) => isShort(removed) && isShort(added));
+        const matchedLetters = short.flatMap(({ removed, added }) => likeness(lettersOf(this, removed), lettersOf(next, added)));
         const matchedWords = Array.appendAll(matches, travelled);
         const isEqual = ([from, to]: readonly [Span, Span]) => from.text === to.text;
         const changed = matchedWords.filter((pair) => !isEqual(pair));
         const wheels = roll(this, next, changed, { trend, turns });
-        const splitWords = new Set([...changed.flat(), ...rest.filter(({ removed, added }) => isShort(removed) && isShort(added)).flatMap(({ removed, added }) => [...removed, ...added])]);
+        const splitWords = new Set([...changed.flat(), ...short.flatMap(({ removed, added }) => [...removed, ...added])]);
         const sources = new Map([...matchedWords.filter(isEqual), ...matchedLetters, ...wheels.flatMap(({ from, to }) => (from === undefined || to === undefined ? [] : [[from, to] as const]))].map(([from, to]) => [to.start, from]));
         const matchedStarts = new Set([...sources.values()].map(({ start }) => start));
         const unitsOf = (side: TextSegmentation, end: 'from' | 'to') => {
@@ -84,22 +83,16 @@ class TextSegmentation extends Data.Class<{ readonly text: string; readonly loca
 
 // --- [CUTTING]
 
-const segmenters = MutableHashMap.empty<string, { readonly word: Intl.Segmenter; readonly grapheme: Intl.Segmenter; readonly decimals: ReadonlySet<string> }>();
+const segmenters = new Map<string, { readonly word: Intl.Segmenter; readonly grapheme: Intl.Segmenter; readonly decimals: ReadonlySet<string> }>();
+
+const canonical = Option.liftThrowable(Intl.getCanonicalLocales);
 
 const segmentersOf = (locale: string) =>
-    MutableHashMap.get(segmenters, locale).pipe(
-        Option.getOrElse(() => {
-            const locales = pipe(
-                locale,
-                Option.liftThrowable((requested: string) => (requested === '' ? [] : Intl.getCanonicalLocales(requested))),
-                Option.getOrElse(() => []),
-            );
-            const decimals = [{}, { numberingSystem: 'latn' }].flatMap((options) => new Intl.NumberFormat(locales, options).formatToParts(0.1).filter(({ type }) => type === 'decimal'));
-            const localeSegmenters = { word: new Intl.Segmenter(locales, { granularity: 'word' }), grapheme: new Intl.Segmenter(locales, { granularity: 'grapheme' }), decimals: new Set(decimals.map(({ value }) => value)) };
-            MutableHashMap.set(segmenters, locale, localeSegmenters);
-            return localeSegmenters;
-        }),
-    );
+    segmenters.getOrInsertComputed(locale, (requested) => {
+        const locales = requested === '' ? undefined : Option.getOrUndefined(canonical(requested));
+        const decimals = [{}, { numberingSystem: 'latn' }].flatMap((options) => new Intl.NumberFormat(locales, options).formatToParts(0.1).filter(({ type }) => type === 'decimal'));
+        return { word: new Intl.Segmenter(locales, { granularity: 'word' }), grapheme: new Intl.Segmenter(locales, { granularity: 'grapheme' }), decimals: new Set(decimals.map(({ value }) => value)) };
+    });
 
 const cut = (segmenter: Intl.Segmenter, text: string, start: number): readonly Span[] => Array.fromIterable(segmenter.segment(text)).map(({ segment, index }) => ({ start: start + index, text: segment }));
 
@@ -145,11 +138,10 @@ const likeness = (removed: ReturnType<typeof lettersOf>, added: ReturnType<typeo
     const shared = Map.groupBy(matches, ([from, to]) => `${from.word.start}:${to.word.start}`);
     const matchedLetters = isMajority(matches.length, removed.length, added.length) ? matches : [...shared.values()].filter(([first, ...others]) => first !== undefined && isMajority(others.length + 1, sizeOf(first[0].word), sizeOf(first[1].word))).flat();
     const goals = new Map(matchedLetters);
-    const joinedTo = (letters: typeof removed, { index, word }: (typeof removed)[number], step: number) =>
-        Option.fromUndefinedOr(letters[index + step]).pipe(
-            Option.filter((letter) => letter.word === word && JOINED.test(letter.text)),
-            Option.getOrUndefined,
-        );
+    const joinedTo = (letters: typeof removed, { index, word }: (typeof removed)[number], step: number) => {
+        const neighbor = letters[index + step];
+        return neighbor?.word === word && JOINED.test(neighbor.text) ? neighbor : undefined;
+    };
     const isShaped = ([from, to]: (typeof matchedLetters)[number]) =>
         !JOINED.test(from.text) ||
         [-1, 1].every((step) => {
@@ -171,21 +163,19 @@ const pointOf = (numeral: string, decimals: ReadonlySet<string>) => {
 };
 
 const placesOf = (side: TextSegmentation, numeral: Word) => {
-    const { text, start } = numeral;
+    const { text } = numeral;
     const point = pointOf(text, segmentersOf(side.locale).decimals);
-    const digits = graphemesOf(side, numeral).map((letter) => {
-        const offset = letter.start - start;
-        const place = offset < point ? digitsIn(text.slice(offset + letter.text.length, point)) : -digitsIn(text.slice(point, offset + letter.text.length));
-        return { ...letter, place: digitsIn(letter.text) > 0 ? place : place - 0.5, face: globalThis.Number(Digits.fold(letter.text)) };
+    const whole = digitsIn(text.slice(0, point));
+    const [, digits] = Array.mapAccum(graphemesOf(side, numeral), whole, (before, letter) => {
+        const count = digitsIn(letter.text);
+        const place = before - count;
+        return [place, { ...letter, place: count > 0 ? place : place - 0.5, face: globalThis.Number(Digits.fold(letter.text)) }];
     });
-    return {
-        letters: new Map(digits.map((letter) => [letter.place, letter])),
-        upTo: (place: number) => globalThis.Number(Digits.fold(digits.flatMap((letter) => (globalThis.Number.isInteger(letter.place) && letter.place >= place ? [letter.text] : [])).join('')) || '0'),
-        value: globalThis.Number(`${Digits.fold(text.slice(0, point).replaceAll(/\P{Nd}/gv, ''))}.${Digits.fold(text.slice(point + 1))}`),
-    };
+    const decimal = Digits.fold(text.replaceAll(/\P{Nd}/gv, ''));
+    return { letters: new Map(digits.map((letter) => [letter.place, letter])), upTo: (place: number) => globalThis.Number(decimal.slice(0, Math.max(0, whole - Math.ceil(place)))), value: globalThis.Number(`${decimal.slice(0, whole)}.${decimal.slice(whole)}`) };
 };
 
-const roll = (before: TextSegmentation, after: TextSegmentation, numerals: readonly (readonly [Word, Word])[], { trend, turns }: { readonly trend: Trend; readonly turns: number }) => {
+const roll = (before: TextSegmentation, after: TextSegmentation, numerals: readonly (readonly [Word, Word])[], { trend, turns }: Required<Pick<typeof Matching.Type, 'trend' | 'turns'>>) => {
     const pairs = numerals.toSorted(([, left], [, right]) => left.start - right.start).map(([from, to]) => ({ from, to, previousPlaces: placesOf(before, from), nextPlaces: placesOf(after, to), isSexagesimal: after.text.at(to.start - 1) === ':' }));
     const [, directedPairs] = Array.mapAccum(pairs, { end: 0, direction: 0 }, (previous, numeral) => {
         const direction = /\s/v.test(after.text.slice(previous.end, numeral.to.start)) || previous.direction === 0 ? Math.sign(numeral.nextPlaces.value - numeral.previousPlaces.value) : previous.direction;

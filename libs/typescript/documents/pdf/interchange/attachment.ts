@@ -1,5 +1,5 @@
 import { Array, ByteSize, DateTime, Effect, Option, Record, Schema, Struct } from 'effect';
-import type { PDFDocument, PDFObject } from 'mupdf';
+import type { PDFDocument } from 'mupdf';
 import { MIMEType } from 'whatwg-mimetype';
 import type { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
@@ -26,23 +26,19 @@ class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbo
     static readonly list = Effect.fn('Attachment.list')((document: PdfDocument) =>
         document.use('attachments', (pdf, _, own) =>
             Record.toEntries(pdf.getEmbeddedFiles()).flatMap(([name, specification]) =>
-                ['UF', 'F']
-                    .map((key) => specification.get('EF', key))
-                    .filter((stream) => stream.isStream())
-                    .slice(0, 1)
-                    .map((stream) => {
-                        const { mimetype, creationDate, modificationDate } = pdf.getFilespecParams(specification);
-                        const size = stream.get('Params', 'Size');
-                        return Attachment.make({
-                            name,
-                            mime: Option.fromNullOr(MIMEType.parse(mimetype)),
-                            size: ByteSize.bytes(size.isNumber() ? size.asNumber() : own(stream.readStream()).getLength()),
-                            ...(!stream.get('Params', 'CreationDate').isNull() && { created: DateTime.fromDateUnsafe(creationDate) }),
-                            ...(!stream.get('Params', 'ModDate').isNull() && { modified: DateTime.fromDateUnsafe(modificationDate) }),
-                            ...Record.getSomes({ description: PdfObject.text(specification.get('Desc')) }),
-                            ...Record.getSomes({ relationship: decodeRelationship(specification.get('AFRelationship').asName()) }),
-                        });
-                    }),
+                Option.toArray(Array.findFirst(['UF', 'F'], (key) => Option.liftPredicate(specification.get('EF', key), (stream) => stream.isStream()))).map((stream) => {
+                    const { mimetype, creationDate, modificationDate } = pdf.getFilespecParams(specification);
+                    const parameters = stream.get('Params');
+                    const size = parameters.get('Size');
+                    return Attachment.make({
+                        name,
+                        mime: Option.fromNullOr(MIMEType.parse(mimetype)),
+                        size: ByteSize.bytes(size.isNumber() ? size.asNumber() : own(stream.readStream()).getLength()),
+                        ...(!parameters.get('CreationDate').isNull() && { created: DateTime.fromDateUnsafe(creationDate) }),
+                        ...(!parameters.get('ModDate').isNull() && { modified: DateTime.fromDateUnsafe(modificationDate) }),
+                        ...Record.getSomes({ description: PdfObject.text(specification.get('Desc')), relationship: decodeRelationship(specification.get('AFRelationship').asName()) }),
+                    });
+                }),
             ),
         ),
     );
@@ -68,15 +64,7 @@ class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbo
         }),
     );
 
-    static readonly remove = Effect.fn('Attachment.remove')((document: PdfDocument, name: string) =>
-        document
-            .use(`attachment ${name}`, (pdf) => {
-                const [removed] = withdraw(pdf, name);
-                Array.fromNullishOr(removed).forEach(() => pdf.deleteEmbeddedFile(name));
-                return Option.fromUndefinedOr(removed);
-            })
-            .pipe(Effect.flatMap(Effect.fromOption(() => PdfError.of({ _tag: 'Missing' }, `attachment ${name}`))), Effect.asVoid),
-    );
+    static readonly remove = Effect.fn('Attachment.remove')((document: PdfDocument, name: string) => document.use(`attachment ${name}`, (pdf) => Option.map(withdraw(pdf, name), () => pdf.deleteEmbeddedFile(name))).pipe(Effect.flatMap(Effect.fromOption(() => PdfError.of({ _tag: 'Missing' }, `attachment ${name}`)))));
 
     static readonly portfolio = Effect.fn('Attachment.portfolio')((document: PdfDocument) =>
         document.use('portfolio', (pdf) =>
@@ -113,10 +101,9 @@ const UNDATED = DateTime.subtract(DateTime.makeUnsafe(0), { seconds: 1 });
 
 const decodeRelationship = Schema.decodeUnknownOption(Relationship);
 
-const withdraw = (pdf: PDFDocument, name: string): readonly PDFObject[] => {
+const withdraw = (pdf: PDFDocument, name: string): Option.Option<void> => {
     const catalog = pdf.getTrailer().get('Root');
-    const specifications = Option.toArray(Record.get(pdf.getEmbeddedFiles(), name));
-    specifications.forEach((specification) => {
+    return Option.map(Record.get(pdf.getEmbeddedFiles(), name), (specification) => {
         const associated = PdfObject.elements(catalog.get('AF')).filter((file) => !PdfObject.isSame(file, specification));
         catalog.delete('AF');
         PdfObject.put(catalog, associated.length > 0 ? { AF: associated } : {});
@@ -126,7 +113,6 @@ const withdraw = (pdf: PDFDocument, name: string): readonly PDFObject[] => {
                 collection.delete('D');
             });
     });
-    return specifications;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

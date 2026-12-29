@@ -1,9 +1,9 @@
 import { translate } from '@rasm/intl/translate';
 import { NumericScale } from '@rasm/web-interaction/scrubbing/numeric-scale';
-import { Option, Schema } from 'effect';
+import { Option, Schema, Struct } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
-import { NumberField, NumberFieldFormat } from 'effect/ui/kit';
+import { type ButtonElement, NumberField, NumberFieldProps } from 'effect/ui/kit';
 import { Minus, Plus, X } from 'lucide';
 import { Icon } from '#/display/icon';
 import { InputField } from '#/input/field';
@@ -28,38 +28,38 @@ const Events = UiSchema.TaggedEnum({ Updated: { value: Schema.Finite }, Committe
 
 const Message = UiSchema.TaggedEnum({ Typed: { value: Value }, Ended: { value: Value }, Rejected: { text: Schema.String }, Cleared: {} });
 
-interface InputNumber<Msg, R = never> extends InputField<number, Msg, R> {
+interface InputNumber<Msg, R = never> extends InputField<number, Msg, R>, Pick<NumberFieldProps, 'format' | 'name'> {
     readonly scale?: NumericScale | undefined;
-    readonly format?: NumberFieldFormat | undefined;
     readonly unit?: string | undefined;
     readonly placeholder?: string | undefined;
-    readonly name?: string | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const initial = { draft: Option.none(), edited: false, rejectedText: Option.none() };
+
 const Draft = Html.component({
     name: 'InputNumberDraft',
-    props: Schema.Struct({ value: Value, uncontrolled: Schema.Boolean, scale: Schema.optional(NumericScale), format: Schema.optional(NumberFieldFormat), locale: Schema.optional(Schema.String), name: Schema.optional(Schema.String), disabled: Schema.Boolean, readOnly: Schema.Boolean, required: Schema.Boolean }),
+    props: Schema.Struct({ value: Value, uncontrolled: Schema.Boolean, scale: Schema.optional(NumericScale), ...Struct.pick(NumberFieldProps.fields, ['format', 'locale', 'name', 'disabled', 'readOnly', 'required']) }),
     model: Schema.Struct({ draft: Schema.Option(Value), edited: Schema.Boolean, rejectedText: Schema.Option(Schema.String) }),
     message: Message,
     events: Events,
 }).make({
-    init: () => ({ draft: Option.none(), edited: false, rejectedText: Option.none() }),
+    init: () => initial,
     update: {
         Typed: ($, { value }) => $.set({ draft: $.props.uncontrolled ? Option.some(value) : Option.none(), edited: true, rejectedText: Option.none() }).emit(value === null ? Events.Cleared() : Events.Updated({ value })),
         Rejected: ($, { text }) => $.evolve({ rejectedText: Option.some(text) }),
         Ended: ($, { value }) => $.evolve({ draft: Option.none(), edited: false }).emit(...(value === null || !$.model.edited ? [] : [Events.Committed({ value })])),
         Cleared: ($) =>
-            $.set({ draft: Option.none(), edited: false, rejectedText: Option.none() })
+            $.set(initial)
                 .emit(Events.Cleared())
                 .run(Command.asNoop(HtmlCommand.Focus.make({ ref: InputRef }))),
     },
     parts: (p, { draft, rejectedText }) => {
-        const { value, scale, format, locale, name, disabled, readOnly, required } = p.props;
+        const { value, scale } = p.props;
         const currentValue = Option.getOrElse(draft, () => value);
         return p.child(NumberField, {
-            props: { value: currentValue, min: scale?.minimum, max: scale?.maximum, step: scale?.increment ?? 1, snapOnStep: scale?.step !== undefined, format, locale, name, disabled, readOnly, required },
+            props: { value: currentValue, min: scale?.minimum, max: scale?.maximum, step: scale?.increment, snapOnStep: scale?.step !== undefined, ...Struct.omit(p.props, ['value', 'scale', 'uncontrolled']) },
             onEmit: { Updated: (event) => Message.Typed({ value: event.value }), Committed: (event) => Message.Ended({ value: event.value }), Rejected: ({ text }) => Message.Rejected({ text }) },
             parts: (number) => ({
                 ...number,
@@ -96,21 +96,15 @@ const InputNumber = <Msg, R = never>(h: Localized<Msg>, { key, value, onUpdate, 
                     filled: number.inputValue !== '',
                 },
                 (control) => {
-                    const buttonStyle = { size: 'xs', variant: 'ghost' } as const;
-                    return number.root(h.span.key('controls').class('part-controls')).children(
-                        number.input(control.control(h.input)).attrs({ placeholder, dir: 'ltr' }),
-                        onClear === undefined || number.value === null || isReadOnly
-                            ? undefined
-                            : Part(number.clear(h.button.key('clear')), 'button', buttonStyle)
-                                  .attrs({ 'aria-label': labels.clear, 'data-shape': 'square' })
-                                  .children(Icon(h, X)),
-                        Part(number.decrement({ element: h.button.key('decrease') }), 'button', buttonStyle)
-                            .attrs({ 'aria-label': labels.decrease, 'data-shape': 'square' })
-                            .children(Icon(h, Minus)),
-                        Part(number.increment({ element: h.button.key('increase') }), 'button', buttonStyle)
-                            .attrs({ 'aria-label': labels.increase, 'data-shape': 'square' })
-                            .children(Icon(h, Plus)),
-                    );
+                    const button = (element: ButtonElement<Msg>, label: string, icon: Parameters<typeof Icon>[1]) => Part(element, 'button', { size: 'xs', variant: 'ghost', shape: 'square' }).attr('aria-label', label).children(Icon(h, icon));
+                    return number
+                        .root(h.span.key('controls').class('part-controls'))
+                        .children(
+                            number.input(control.control(h.input)).attrs({ placeholder, dir: 'ltr' }),
+                            onClear === undefined || number.value === null || isReadOnly ? undefined : button(number.clear(h.button.key('clear')), labels.clear, X),
+                            button(number.decrement({ element: h.button.key('decrease') }), labels.decrease, Minus),
+                            button(number.increment({ element: h.button.key('increase') }), labels.increase, Plus),
+                        );
                 },
             ),
     });

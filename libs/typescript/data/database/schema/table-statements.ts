@@ -1,19 +1,18 @@
-import { Array, Effect, Formatter, Option, Predicate, type Record, Result, Stream, String, Struct } from 'effect';
+import { Array, Effect, Formatter, Option, Predicate, type Record, Stream, String, Struct } from 'effect';
 import { type SqlClient, type SqlConnection, Statement } from 'effect/sql';
 import { Database } from '#/database';
 import type { Column } from '#/schema/column';
-import type { TableDefinition } from '#/schema/table-definition';
+import { TableDefinition } from '#/schema/table-definition';
 import { SqlDialect } from '#/sql-dialect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const aliases = { inserted: Statement.identifier('#inserted'), rank: Statement.identifier('#rank'), highlight: Statement.identifier('#highlight') } as const;
-const comparisons = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Scalar = string | number;
-type Comparison = Partial<Record.ReadonlyRecord<keyof typeof comparisons, Scalar>> & { readonly not?: string; readonly between?: readonly [Scalar, Scalar] };
+type Comparison = Partial<Record.ReadonlyRecord<keyof typeof TableDefinition.comparisons, Scalar>> & { readonly not?: string; readonly between?: readonly [Scalar, Scalar] };
 type Conditions = Record.ReadonlyRecord<string, string | Comparison | undefined>;
 interface Selection {
     readonly where: Conditions;
@@ -26,7 +25,7 @@ interface Selection {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const WritableDialect = SqlDialect.withCapabilities<'writes'>();
-const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, rows: SqlDialect['Service']['rows']) => {
+const tableStatements = (definition: TableDefinition, writable: readonly Column[], sql: SqlClient.SqlClient, rows: SqlDialect['Service']['rows']) => {
     const { name, key, columns } = definition;
     const table = sql`${sql(name)}`;
     const prefix = sql`${table}.`;
@@ -36,7 +35,6 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
     const projection = (scope = unscoped) => sql.csv(columns.map((column) => rows.read(column, scope)));
     const keyColumns = Array.getSomes(key.map((part) => definition.column(part)));
     const proposedKey = sql.csv(keyColumns.map(rows.extractField));
-    const [writable, computed] = Array.partition(columns, (column) => (Option.isNone(column.generated) ? Result.succeed(column) : Result.fail(column)));
     const into = sql`INSERT INTO ${table} (${inList(writable.map(Struct.get('name')))}) SELECT ${sql.csv(writable.map(rows.extractField))} FROM`;
     const insertInto = (body: string, ...clauses: readonly Statement.Fragment[]) => sql`${sql.join(' ', false)([into, rows.rowSource(body), sql`ORDER BY ${proposedKey}`, ...clauses])}`;
     const among = (body: string) => sql`(${keys()}) IN (SELECT ${proposedKey} FROM ${rows.rowSource(body)})`;
@@ -55,7 +53,7 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
                 const compared = ({ not, between, ...range }: Comparison) => [
                     ...Array.fromNullishOr(not).map((body) => sql`NOT coalesce(${member(body)}, false)`),
                     ...Array.fromNullishOr(between).map(([low, high]) => sql`${ranked(column, subject)} BETWEEN ${castScalar(low)} AND ${castScalar(high)}`),
-                    ...Struct.keys(comparisons).flatMap((comparison) => Array.fromNullishOr(range[comparison]).map((scalar) => sql`${ranked(column, subject)} ${sql.literal(comparisons[comparison])} ${castScalar(scalar)}`)),
+                    ...Struct.keys(TableDefinition.comparisons).flatMap((comparison) => Array.fromNullishOr(range[comparison]).map((scalar) => sql`${ranked(column, subject)} ${sql.literal(TableDefinition.comparisons[comparison])} ${castScalar(scalar)}`)),
                 ];
                 return Array.fromNullishOr(rules[column.name]).flatMap((rule) => (Predicate.isString(rule) ? [member(rule)] : compared(rule)));
             }),
@@ -92,7 +90,7 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
                 ? insertion(proposedRows)
                 : rows.append(insertion(proposedRows), proposedRows, writable).pipe(
                       Effect.filterOrElse(
-                          () => Array.isReadonlyArrayEmpty(computed),
+                          () => writable.length === columns.length,
                           () => find(Formatter.formatJson(proposedRows)),
                       ),
                   ),

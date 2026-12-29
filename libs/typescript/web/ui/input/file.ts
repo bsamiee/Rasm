@@ -1,7 +1,7 @@
 import { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { ExternalDrop } from '@rasm/web-interaction/drag/external';
-import { Array, ByteSize, Effect, Predicate, Schema, Stream } from 'effect';
+import { Array, ByteSize, Effect, Predicate, Result, Schema, Stream, Struct } from 'effect';
 import { Command, type Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlFiles } from 'effect/ui/html';
 import { FileText, RotateCw, X } from 'lucide';
@@ -111,10 +111,10 @@ const addItems = ($: Component.Update<typeof Model.Type, typeof Messages.Type, t
     const { value, multiple, maximumSize, maximumCount = added.length + value.length } = $.props;
     const currentItems = multiple ? value : [];
     const isTooLarge = ({ size = 0 }: Item) => maximumSize !== undefined && ByteSize.isGreaterThan(ByteSize.fromInputUnsafe(size), maximumSize);
-    const newItems = Array.dedupeWith(added, (first, second) => first.id === second.id).filter((item) => !isTooLarge(item) && !currentItems.some(({ id }) => id === item.id));
+    const ids = new Set(currentItems.map(Struct.get('id')));
+    const newItems = [...Map.groupBy(added, Struct.get('id')).values()].flatMap(([item]) => (item === undefined || ids.has(item.id) || isTooLarge(item) ? [] : [item]));
     const [accepted, surplus] = Array.splitAt(newItems, multiple ? Math.max(0, maximumCount - currentItems.length) : 1);
-    const listNames = (items: readonly Item[]) => items.map(({ name }) => name);
-    const nextModel = $.set({ isDraggedOver: false, rejections: [...rejections, ...toRejections(listNames(added.filter(isTooLarge)), 'large'), ...toRejections(listNames(surplus), 'surplus')] });
+    const nextModel = $.set({ isDraggedOver: false, rejections: [...rejections, ...toRejections(added.filter(isTooLarge).map(Struct.get('name')), 'large'), ...toRejections(surplus.map(Struct.get('name')), 'surplus')] });
     return accepted.length === 0 ? nextModel : nextModel.emit(Events.Updated({ value: [...currentItems, ...accepted] }));
 };
 
@@ -134,15 +134,8 @@ const FilePicker = Html.component({ name: 'InputFile', props: Props, model: Mode
             }),
         RequestedPicker: ($) => ($.props.locked ? $.model : $.run(HtmlFiles.pick(({ files }) => Messages.Selected({ files }), { accept: $.props.accept, multiple: $.props.multiple }))),
         Selected: ($, { files }) => {
-            const isAccepted = (file: File) => ExternalDrop.matches($.props.accept, file);
-            return addItems(
-                $,
-                files.filter(isAccepted).map((file) => toItem(file, file.name)),
-                toRejections(
-                    files.filter((file) => !isAccepted(file)).map(({ name }) => name),
-                    'type',
-                ),
-            );
+            const [items, rejected] = Array.partition(files, (file) => (ExternalDrop.matches($.props.accept, file) ? Result.succeed(toItem(file, file.name)) : Result.fail(file.name)));
+            return addItems($, items, toRejections(rejected, 'type'));
         },
         Removed: ($, { id }) =>
             $.set({ isDraggedOver: false, rejections: [] })
@@ -153,7 +146,7 @@ const FilePicker = Html.component({ name: 'InputFile', props: Props, model: Mode
         const { accept, directories, multiple, maximumSize, maximumCount, locked } = p.props;
         const { locale } = p.reads;
         const labels = texts(locale);
-        const format = Format.of(locale ?? new Intl.Locale('en'));
+        const format = Format.of(locale ?? labels.locale);
         return {
             labels,
             format,

@@ -14,11 +14,9 @@ const VISIBILITY = { uxpshowpanel: true, uxphidepanel: false };
 
 type Host = Layer.Success<typeof UxpHost.layer> | UxpPlugin;
 
-interface MenuEntry<E, R> {
-    readonly id: string;
-    readonly label: string;
-    readonly enabled?: boolean | undefined;
-    readonly checked?: boolean | undefined;
+interface MenuEntry<E, R> extends Readonly<Required<Pick<MenuItem, 'id' | 'label'>>> {
+    readonly enabled?: MenuItem['enabled'];
+    readonly checked?: MenuItem['checked'];
     readonly run?: Effect.Effect<void, E, R> | undefined;
     readonly submenu?: readonly MenuEntry<E, R>[] | undefined;
 }
@@ -133,7 +131,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
 
 const listWork = <E, R>({ id, run, submenu = [] }: MenuEntry<E, R>): readonly (readonly [string, Effect.Effect<void, E, R>])[] => [...Array.map(Array.fromNullishOr(run), (work) => [id, work] as const), ...submenu.flatMap((item) => listWork(item))];
 const describeItem = <E, R>({ run: _, submenu, enabled = true, checked = false, ...item }: MenuEntry<E, R>): MenuItem => ({ ...item, enabled, checked, ...(submenu !== undefined && { submenu: submenu.map((nested) => describeItem(nested)) }) });
-const decodeThemeDocument = Schema.decodeUnknownEffect(Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: Schema.Struct({ addListener: HostObject.Callable, removeListener: HostObject.Callable }) }) }));
+const decodeThemeDocument = Schema.decodeUnknownEffect(Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: HostObject(Struct.Record(['addListener', 'removeListener'], HostObject.Callable)) }) }));
 const decodePluginManager = Schema.decodeUnknownEffect(HostObject({ pluginManager: HostObject({ plugins: Schema.declare((value): value is Iterable<unknown> => Predicate.isIterable(value)) }) }));
 const decodeInstalled = Schema.decodeUnknownEffect(HostObject({ id: Schema.String, name: Schema.String, version: Schema.String, enabled: Schema.Boolean, manifest: Schema.Unknown, showPanel: HostObject.Callable, invokeCommand: HostObject.Callable }));
 const decodeElement = Schema.decodeUnknownEffect(Schema.declare((value): value is HTMLElement => value instanceof HTMLElement));

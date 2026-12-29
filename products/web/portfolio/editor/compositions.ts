@@ -40,8 +40,8 @@ const Compositions = <Msg>(
     },
 ) => {
     const { assets, entry, selectedId, sequenceOpen, editorRef, onToggleSequence, onSelect, onUpload, onAddFromLibrary, onUnpair, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
-    const item = Array.findFirst(entry.compositions, (candidate) => selectedId !== null && candidate.id === selectedId).pipe(Option.orElse(() => Array.head(entry.compositions)));
-    const replaceItem = (targetId: (typeof Portfolio.Composition)['Type']['id'], value: (typeof Portfolio.Composition)['Type']) => onUpdateCompositions(entry.compositions.map((candidate) => (candidate.id === targetId ? value : candidate)));
+    const item = Array.findFirst(entry.compositions, (candidate) => candidate.id === selectedId).pipe(Option.orElse(() => Array.head(entry.compositions)));
+    const replaceItem = (value: typeof Portfolio.Composition.Type) => onUpdateCompositions(entry.compositions.map((candidate) => (candidate.id === value.id ? value : candidate)));
     const remaining = (removed: ReadonlySet<string>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
     return [
         h.div.attr('data-row', '').children(
@@ -81,12 +81,12 @@ const Compositions = <Msg>(
                 onNone: () => undefined,
                 onSome: (current) => {
                     const [first, second] = current.items;
-                    const fields = (slot: string, placement: (typeof Portfolio.Composition)['Type']['items'][number], nextItems: (next: (typeof Portfolio.Composition)['Type']['items'][number]) => (typeof Portfolio.Composition)['Type']['items']) =>
+                    const fields = (slot: string, placement: typeof Placement.Type, nextItems: (next: typeof Placement.Type) => (typeof Portfolio.Composition)['Type']['items']) =>
                         PlacementFields(h, {
                             prefix: `comp-${current.id}-${slot}`,
                             assets,
                             value: placement,
-                            onChange: (next) => replaceItem(current.id, { ...current, items: nextItems(next) }),
+                            onChange: (next) => replaceItem({ ...current, items: nextItems(next) }),
                             children: h.div.attr('data-row', '').children(
                                 Button(h, { onPress: onUseHero(placement) })
                                     .class('button', 'button-outline')
@@ -107,8 +107,8 @@ const Compositions = <Msg>(
                             h.div
                                 .class('field-pair')
                                 .children(
-                                    InputChoice(h, { key: `scale-${current.id}`, label: 'Scale', value: current.scale, options: Labels.literalOptions(Portfolio.Composition.Scale.literals), onCommit: (scale) => replaceItem(current.id, { ...current, scale }) }),
-                                    InputChoice(h, { key: `align-${current.id}`, label: 'Alignment', value: current.align, options: Labels.literalOptions(Portfolio.Composition.Alignment.literals), onCommit: (align) => replaceItem(current.id, { ...current, align }) }),
+                                    InputChoice(h, { key: `scale-${current.id}`, label: 'Scale', value: current.scale, options: Labels.literalOptions(Portfolio.Composition.Scale.literals), onCommit: (scale) => replaceItem({ ...current, scale }) }),
+                                    InputChoice(h, { key: `align-${current.id}`, label: 'Alignment', value: current.align, options: Labels.literalOptions(Portfolio.Composition.Alignment.literals), onCommit: (align) => replaceItem({ ...current, align }) }),
                                 ),
                             fields('first', first, (next) => (second === undefined ? [next] : [next, second])),
                             second === undefined ? undefined : fields('second', second, (next) => [first, next]),
@@ -129,7 +129,7 @@ const Compositions = <Msg>(
                                               }),
                                       })
                                     : [
-                                          Button(h, { onPress: replaceItem(current.id, { ...current, items: [second, first] }) })
+                                          Button(h, { onPress: replaceItem({ ...current, items: [second, first] }) })
                                               .class('button', 'button-outline')
                                               .children('Swap order'),
                                           Button(h, { onPress: onUnpair(current.id) })

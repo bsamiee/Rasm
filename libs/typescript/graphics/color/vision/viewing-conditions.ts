@@ -1,14 +1,14 @@
-import { degToRad, radToDeg } from '@texel/color';
+import { degToRad, deltaEOK, radToDeg } from '@texel/color';
 import { type ColorSpace, type Methods, type RGBColorSpace, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
-import { type Cam16Environment, type Cam16Input, type Cam16Object, M as MATRICES, adapt, environment, fromCam16, hueQuadrature, invHueQuadrature, toCam16, unadapt } from 'colorjs.io/src/spaces/cam16.js';
+import { type Cam16Environment, type Cam16Input, type Cam16Object, adapt, environment, fromCam16, hueQuadrature, invHueQuadrature, toCam16, unadapt } from 'colorjs.io/src/spaces/cam16.js';
 import { multiplyMatrices, spow, zdiv } from 'colorjs.io/src/util.js';
 import { Array, Effect, Function, Match, Number, Option, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const { cat16, cat16Inv, m1 } = Schema.decodeUnknownSync(Schema.Struct(Struct.Record(['cat16', 'cat16Inv', 'm1'], Schema.Finite.pipe(Schema.Array, Schema.mutable, Schema.Array, Schema.mutable))))(MATRICES);
+const { cat16, cat16Inv, m1 } = Schema.decodeUnknownSync(Schema.Struct(Struct.Record(['cat16', 'cat16Inv', 'm1'], Schema.Finite.pipe(Schema.Array, Schema.mutable, Schema.Array, Schema.mutable))))(spaces.CAM16_JMh.M);
 
 const ECCENTRICITY = [
     [-0.0582, -0.1475],
@@ -132,9 +132,9 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
         const top = ink.components(space);
         const shifts = backgrounds.map((background) => {
             const base = background.components(space);
-            const toVeiledLab = (alpha: number) => spaces.XYZ_D65.to(spaces.OKLab, addVeil(space.to(spaces.XYZ_D65, triple(Array.zipWith(base, top, (from, into) => quantize(from + (into - from) * alpha))))));
+            const toVeiledLab = (alpha: number) => Color.convert(addVeil(space.to(spaces.XYZ_D65, triple(Array.zipWith(base, top, (from, into) => quantize(from + (into - from) * alpha))))), spaces.XYZ_D65, spaces.OKLab);
             const start = toVeiledLab(0);
-            return (alpha: number) => Math.hypot(...Array.zipWith(start, toVeiledLab(alpha), (from, into) => (from ?? 0) - (into ?? 0)));
+            return (alpha: number) => deltaEOK(start, toVeiledLab(alpha));
         });
         return ink.withAlpha(
             Option.getOrElse(

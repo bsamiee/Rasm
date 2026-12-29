@@ -1,10 +1,8 @@
-import type { LanguageSupport } from '@codemirror/language';
 import type { Command } from '@codemirror/view';
 import { Locale } from '@rasm/intl/locale';
-import { Context, Effect, Layer, type Record, Schema, Stream } from 'effect';
+import { Context, Effect, Layer, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import type { CodeDocument } from '#/code/document';
 import { EditorProps } from '#/code/editor-props';
 import type { CodePane } from '#/code/pane';
 import { UiError } from '#/errors';
@@ -12,9 +10,7 @@ import { Localized } from '#/localized';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Options = Pick<Parameters<typeof CodePane>[3], 'extensions' | 'history'> & { readonly languages?: Record.ReadonlyRecord<string, () => Promise<LanguageSupport>> | undefined };
-
-const EditorSetup = Context.Reference<Options & { readonly documents: Map<string, CodeDocument> }>('@rasm/web-ui/code/editor/EditorSetup', { defaultValue: () => ({ documents: new Map() }) });
+const EditorSetup = Context.Reference<Parameters<typeof CodePane>[3]>('@rasm/web-ui/code/editor/EditorSetup', { defaultValue: () => ({ documents: new Map() }) });
 
 const Message = UiSchema.TaggedEnum({ Reported: { event: EditorProps.Event } });
 
@@ -26,7 +22,7 @@ const Pane = Mount.makeStream('CodeEditorPane', { args: Schema.Struct({ ...Edito
     const value = withLineBreaks(initial.value, node.querySelector('textarea')?.value ?? initial.value.replaceAll('\r\n', '\n'));
     const input = value === initial.value ? Stream.empty : Stream.succeed(EditorProps.Event.Updated({ value }));
     const paneModule = Effect.tryPromise({ try: () => import('#/code/pane'), catch: UiError.from({ _tag: 'Missing' }, 'editor') });
-    const mounted = Effect.zipWith(paneModule, EditorSetup, ({ CodePane: mountPane }, setup) => mountPane(node, { ...initial, value }, changes, setup));
+    const mounted = Effect.zipWith(paneModule, EditorSetup, (module, setup) => module.CodePane(node, { ...initial, value }, changes, setup));
     return Stream.concat(input, Stream.unwrap(mounted)).pipe(
         Stream.map((event) => Message.Reported({ event })),
         Stream.tapError(Effect.logWarning),
@@ -91,7 +87,7 @@ const CodeEditor = Object.assign(
             },
         }),
     {
-        layer: (options: Options): Layer.Layer<never> => Layer.sync(EditorSetup, () => ({ ...options, documents: new Map() })),
+        layer: (options: Omit<Parameters<typeof CodePane>[3], 'documents'>): Layer.Layer<never> => Layer.sync(EditorSetup, () => ({ ...options, documents: new Map() })),
         run: (document: string, command: Command, pane?: string): Effect.Effect<boolean> => Effect.map(EditorSetup, ({ documents }) => documents.get(document)?.run(command, pane) ?? false),
         close: (document: string): Effect.Effect<boolean> => Effect.map(EditorSetup, ({ documents }) => documents.delete(document)),
     },

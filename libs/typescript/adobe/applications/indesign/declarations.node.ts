@@ -1,9 +1,7 @@
-import { uxpDeclarations } from '@rasm/uxp/declarations.node';
+// --- [VALUES] --------------------------------------------------------------------------
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const inDesignDeclarations = uxpDeclarations({ module: 'indesign', root: 'indesign-uxp-types/flat', types: ['indesign-uxp-types'], enumeration: 'Enumeration', linked: false });
+const INDESIGN_DECLARATIONS = { module: 'indesign', root: 'indesign-uxp-types/flat', types: ['indesign-uxp-types'], enumeration: 'Enumeration', linked: false } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { inDesignDeclarations };
+export { INDESIGN_DECLARATIONS };

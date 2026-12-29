@@ -15,10 +15,10 @@ const Aurora = program({
         let rise = d.f32(0);
         for (let layer = 0; layer < d.i32(params.layers); layer += 1) {
             const index = d.f32(layer);
-            const fold = Random.gradientNoise(d.vec3f(p.x * params.folds, index * 5.3, ShaderInputs.time() * params.speed));
+            const fold = Random.gradientNoise(d.vec3f(p.x * params.folds, index * 5.3, ShaderInputs.frame.$.time * params.speed));
             const above = p.y - (params.altitude + index * params.spacing + params.sway * fold);
             const body = std.exp(std.select(above / params.hem, -above / params.height, above > 0));
-            const ray = std.saturate(0.5 + 0.9 * Random.gradientNoise(d.vec3f((p.x + fold * params.sway) * params.rays, p.y * 0.8 + index * 2.1, ShaderInputs.time() * params.speed * 2)));
+            const ray = std.saturate(0.5 + 0.9 * Random.gradientNoise(d.vec3f((p.x + fold * params.sway) * params.rays, p.y * 0.8 + index * 2.1, ShaderInputs.frame.$.time * params.speed * 2)));
             const share = std.pow(params.attenuation, index) * body * std.mix(1, ray, params.streak);
             light += share;
             rise += share * std.saturate(above / (params.height * 2));

@@ -12,7 +12,7 @@ import { createR2BucketRules } from '@rasm/web-hosting/deploy/create-r2-bucket-r
 import { createR2Credentials } from '@rasm/web-hosting/deploy/create-r2-credentials.node';
 import { Cause, Duration, Effect, Option, Record } from 'effect';
 import { HostedApp } from '#/hosted-app';
-import { Inventory } from '#/inventory';
+import type { Inventory } from '#/inventory';
 import { createRepositories } from '#/repositories';
 import { configureTailnet } from '#/tailnet';
 import { createWorkloadIdentityFederation } from '#/workload-identity-federation';
@@ -38,8 +38,8 @@ const configureZone = ({ domain, hosts, publicServices, cloudflare: { accountId 
     };
 };
 
-const createCloudResources = Effect.fnUntraced(function* ({ description, owner, name, project, googleProject, hosted, localDomain }: Readonly<Record<'description' | 'owner' | 'name' | 'project' | 'googleProject' | 'localDomain', string>> & { readonly hosted: readonly string[] }) {
-    const inventory = yield* Inventory.read;
+const createCloudResources = Effect.fnUntraced(function* (inventory: Inventory, { googleProject, hosted, localDomain, ...source }: Parameters<typeof createRepositories>[1] & { readonly googleProject: string; readonly localDomain: string; readonly hosted: readonly string[] }) {
+    const { name, owner, project } = source;
     const {
         cloudflare: { accountId, buckets },
         nixCacheUrl: { hostname },
@@ -91,17 +91,12 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [REPOSITORIES]
 
-    const { vault, repository, fullName, provider, dopplerProject, configs, environments, sandbox, ...origin } = yield* createRepositories({ owner, name, project, description });
+    const resources = yield* createRepositories(inventory, source);
+    const { vault, repository, fullName, provider, dopplerProject, configs, environments, sandbox } = resources;
 
     // --- [IDENTITIES]
 
-    const workloadIdentityFederation = createWorkloadIdentityFederation({
-        ...origin,
-        project: googleProject,
-        provider,
-        repository,
-        environments: { release: { ...environments.release, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId } }, deploy: { ...environments.deploy, variables: {} } },
-    });
+    const serviceAccountTokenCreators = createWorkloadIdentityFederation(resources, googleProject, inventory.chromeWebStore);
     const organization = getZeroTrustOrganizationOutput({ accountId });
 
     // --- [SANDBOXES]
@@ -152,7 +147,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         items: Record.collect(items, (secretName, args) => new Item(secretReferences[secretName].item, { vault, title: secretReferences[secretName].item, ...args }).title),
         accessTeamDomain: new ZeroTrustOrganization('access', { accountId, name: organization.name, authDomain: organization.authDomain, strictServiceTokenAuth: true }, { protect: true }).authDomain,
         identityProvider: new ZeroTrustAccessIdentityProvider('onetimepin', { accountId, name: 'One-time PIN', type: 'onetimepin', config: {} }, { protect: true }).id,
-        serviceAccountTokenCreators: workloadIdentityFederation.impersonation.members,
+        serviceAccountTokenCreators,
         sandboxes: {
             builder: createCommand('boat-bp-builder', { create: 'boat env info bp-builder >/dev/null 2>&1 || boat env new bp-builder --safe-for-third-parties true >/dev/null', delete: 'boat env rm bp-builder' }),
             environments: sandboxEnvironments,

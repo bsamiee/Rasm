@@ -1,8 +1,9 @@
-import { Effect, Match, Option, Predicate, Schema, Struct, type Types } from 'effect';
+import { Effect, Match, Option, Predicate, Schema, Struct } from 'effect';
+import type { Rpc, RpcGroup } from 'effect/rpc';
 import { MediaAsset } from '#/asset';
 import { WebMediaError } from '#/errors';
 import { DecodedImage } from '#/ingest/decoded-image';
-import type { Ladder } from '#/ladder';
+import type { IngestRpcs } from '#/ingest/rpcs';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,7 +26,7 @@ const decodeColorSpace = Effect.fnUntraced(function* (file: File, type: string) 
     return colorSpace;
 }, Effect.scoped);
 
-const ingestFile = Effect.fn('ingestFile')(function* (source: File, { ladder, concurrency = 1, peakCount = 1000, poster = 0.5 }: { readonly ladder: Ladder; readonly concurrency?: Types.Concurrency | undefined; readonly peakCount?: number | undefined; readonly poster?: Blob | number | undefined }) {
+const ingestFile = Effect.fn('ingestFile')(function* (source: File, { ladder, concurrency = 1, peakCount = 1000, poster = 0.5 }: Omit<Rpc.Payload<Rpc.ExtractTag<RpcGroup.Rpcs<typeof IngestRpcs>, 'ingest'>>, 'file' | 'metadata'>) {
     const file =
         source.type === ''
             ? yield* Effect.tryPromise({ try: () => import('effect/http'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'effect/http') }).pipe(
@@ -39,8 +40,8 @@ const ingestFile = Effect.fn('ingestFile')(function* (source: File, { ladder, co
     const encodePoster = Effect.fnUntraced(function* (still: Option.Option<DecodedImage>) {
         const posterImage = Predicate.isNumber(poster) ? still : Option.some(yield* DecodedImage.decode(poster, file.name));
         const posterFiles = yield* Effect.transposeOption(Option.map(posterImage, (image) => encodeRenditions(image)));
-        const encoded = Option.match(posterFiles, { onNone: () => [], onSome: Struct.get('encoded') });
-        return { encoded, pictures: { ...Option.match(posterFiles, { onNone: () => ({}), onSome: Struct.pick(['placeholder']) }), poster: encoded.map(Struct.get('rendition')) } };
+        const { encoded, ...pictures } = Option.getOrElse(posterFiles, () => ({ encoded: [] }));
+        return { encoded, pictures: { ...pictures, poster: encoded.map(Struct.get('rendition')) } };
     });
     const ingestion = yield* Match.value(file.type).pipe(
         Match.when(

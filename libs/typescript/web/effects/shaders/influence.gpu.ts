@@ -29,15 +29,15 @@ const Influence = program({
                 const off = sdLine(p, start, to.add(1e-5)) / params.radius;
                 const uv = ShaderInputs.uv();
                 const beside = ShaderInputs.previous.sumNeighbors(uv).div(4);
-                const springState = std.mix(ShaderInputs.previous.sampleLevel(uv), beside, 1 - std.exp(-params.spread * ShaderInputs.delta()));
+                const springState = std.mix(ShaderInputs.previous.sampleLevel(uv), beside, 1 - std.exp(-params.spread * ShaderInputs.frame.$.delta));
                 const goal = from.mul(params.push * near).add(around(from, params.turn * near).mul(-1));
                 const ratio = 1 - std.clamp(params.bounce, 0, 0.99);
                 const pace = (2 * Math.PI) / std.max(params.duration, 1e-4);
                 const swing = pace * std.sqrt(std.max(1 - ratio * ratio, 1e-4));
                 const cosineAmplitude = springState.xy.add(stroke.mul(params.drag * std.exp(-off * off))).sub(goal);
                 const sineAmplitude = springState.zw.add(cosineAmplitude.mul(ratio * pace)).div(swing);
-                const angle = swing * ShaderInputs.delta();
-                const left = std.exp(-ratio * pace * ShaderInputs.delta());
+                const angle = swing * ShaderInputs.frame.$.delta;
+                const left = std.exp(-ratio * pace * ShaderInputs.frame.$.delta);
                 const oscillation = cosineAmplitude.mul(std.cos(angle)).add(sineAmplitude.mul(std.sin(angle)));
                 const oscillationRate = sineAmplitude
                     .mul(std.cos(angle))
@@ -51,7 +51,7 @@ const Influence = program({
                 'use gpu';
                 const p = ShaderInputs.position.$.div(Domain.shorter());
                 const off = sdLine(p, Domain.seat(before.position).div(Domain.shorter()), Domain.seat(params.position).div(Domain.shorter()).add(1e-5)) / params.radius;
-                const fadedGlow = ShaderInputs.previous.sampleLevel(ShaderInputs.uv()).x * std.exp(-ShaderInputs.delta() / std.max(params.life, 1e-4));
+                const fadedGlow = ShaderInputs.previous.sampleLevel(ShaderInputs.uv()).x * std.exp(-ShaderInputs.frame.$.delta / std.max(params.life, 1e-4));
                 return d.vec4f(std.max(fadedGlow, params.presence * std.exp(-off * off)), 0, 0, 1);
             },
         },
@@ -64,7 +64,7 @@ const Influence = program({
                 let moved = ShaderInputs.passes[0].sampleLevel(uv).xy;
                 let light = glow * params.light;
                 let lift = glow * params.lift;
-                for (let index = 0; index < d.i32(ShaderInputs.presses()); index += 1) {
+                for (let index = 0; index < d.i32(ShaderInputs.frame.$.presses); index += 1) {
                     const press = ShaderInputs.press(index);
                     const from = p.sub(Domain.seat(press.xy).div(Domain.shorter()));
                     const far = std.length(from);

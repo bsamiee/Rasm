@@ -50,13 +50,13 @@ const ModelViewer = Html.component({
     view: (h, state) => {
         const { model, src, poster, alt, ar } = h.props;
         return state.status === 'error'
-            ? LoadState.failure(h, { kind: 'model', name: alt, href: src, extent: undefined, locale: h.reads.locale })
+            ? LoadState.failure(h, { kind: 'model', name: alt, href: src, locale: h.reads.locale })
             : ModelViewerElement(h)
                   .key(`${state.attempt}`)
                   .attrs({ src, alt, 'camera-controls': '', 'touch-action': 'pan-y', ar: ar ? '' : undefined, 'auto-rotate': state.reduced || (h.reads.motion ?? 'system') !== 'system' ? undefined : '', class: 'part-root part-ModelViewer-root' })
                   .on('error', Message.FailedLoad())
                   .onMount(ModelReveal())
-                  .style({ '--media-color': model.color, '--media-placeholder': model.placeholder === undefined ? undefined : `url("${model.placeholder.dataUrl()}")` })
+                  .style(MediaAsset.placeholderStyle(model))
                   .children(
                       ...Option.all({ width: state.revealed, still: Option.fromUndefinedOr(poster) }).pipe(
                           Option.map(({ width, still }) => h.div.attr('slot', 'poster').children(Picture(h, { key: 'poster', props: { ...still, sizes: `${Math.ceil(width)}px`, priority: 'visible' } }))),

@@ -62,7 +62,8 @@ const Nodes = {
     },
     isCustom: (decl: Declaration): boolean => Nodes.property(decl).startsWith('--'),
     winner: (declarations: readonly Declaration[], ...properties: readonly string[]): Declaration | undefined => {
-        const matching = declarations.filter((decl) => properties.includes(Nodes.property(decl)) || (Nodes.property(decl) === 'all' && !properties.some((property) => property.startsWith('--'))));
+        const candidates = properties.some((property) => property.startsWith('--')) ? properties : [...properties, 'all'];
+        const matching = declarations.filter((decl) => candidates.includes(Nodes.property(decl)));
         return matching.findLast(({ important }) => important) ?? matching.at(-1);
     },
 };

@@ -96,24 +96,27 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
     static readonly #custom = Function.memoize(({ nodes }: Value) => parseCustomMediaFromTokens(Value.tokens(nodes)));
 
     static readonly #features = Function.memoize((value: Value) => {
-        const imported = Array.dropWhile(value.parts.slice(1), (part) => Value.isCall('layer', 'supports')(part) || Value.isIdent('layer')(part));
-        const custom = Nodes.isAt('custom-media')(value.node) ? Stylesheet.#custom(value) : false;
-        const queries = custom === false ? [] : (custom.mediaQueryList ?? []);
-        return Nodes.isAt('custom-media')(value.node) ? Value.features(queries) : Value.features(Value.media(Nodes.isAt('import')(value.node) ? imported : value.nodes));
+        const custom = Nodes.isAt('custom-media')(value.node) ? Stylesheet.#custom(value) : undefined;
+        const queries = custom === false ? [] : custom?.mediaQueryList;
+        const prelude = Nodes.isAt('import')(value.node) ? Array.dropWhile(value.parts.slice(1), (part) => Value.isCall('layer', 'supports')(part) || Value.isIdent('layer')(part)) : value.nodes;
+        return Value.features(custom === undefined ? Value.media(prelude) : (queries ?? []));
     });
 
     get mediaFeatures() {
-        const preludes = this.at('import', 'custom-media', 'media').map((node) => ({ value: Value.of(node), features: Stylesheet.#features(Value.of(node)) }));
+        const preludes = this.at('import', 'custom-media', 'media')
+            .map(Value.of)
+            .map((value) => ({ value, features: Stylesheet.#features(value) }));
         const calls = this.calls('media').flatMap(({ value, call }) => (Nodes.isDeclaration(value.node) ? [{ value, features: Value.features(Value.media(call)) }] : []));
         return [...preludes, ...calls].flatMap(({ value, features }) => features.map((feature) => ({ value, feature })));
     }
 
     // --- [TRANSITIONS]
 
-    static #slots(value: Value, nodes: readonly ComponentValue[]): readonly { readonly value: Value; readonly tokens: readonly ComponentValue[]; readonly slot: number }[] {
+    static #slots(nodes: readonly ComponentValue[]): readonly { readonly tokens: readonly ComponentValue[]; readonly slot: number }[] {
         return Value.split(nodes, isTokenComma).flatMap((item, slot) => {
-            const [first, ...rest] = Value.significant(item);
-            return rest.length === 0 && Value.isCall('if')(first) ? Value.alternatives(first).flatMap((branch) => Stylesheet.#slots(value, branch).map((entry) => ({ ...entry, slot }))) : [{ value, tokens: Value.significant(item), slot }];
+            const tokens = Value.significant(item);
+            const [first] = tokens;
+            return tokens.length === 1 && Value.isCall('if')(first) ? Value.alternatives(first).flatMap((branch) => Stylesheet.#slots(branch).map((entry) => ({ ...entry, slot }))) : [{ tokens, slot }];
         });
     }
 
@@ -121,7 +124,7 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
         const readValues = (property: string): readonly Value[] => Array.fromNullishOr(Nodes.winner(declarations, 'transition', property)).map(Value.of);
         const behaviors = readValues('transition-behavior').flatMap(({ nodes }) => Value.split(nodes, isTokenComma));
         return readValues('transition-property').flatMap((value) =>
-            Stylesheet.#slots(value, value.nodes).map(({ tokens, slot }) => {
+            Stylesheet.#slots(value.nodes).map(({ tokens, slot }) => {
                 const behavior = behaviors[slot % behaviors.length] ?? [];
                 return { value, tokens, isDiscrete: behavior.some((token) => Value.isIdent('allow-discrete', 'inherit', 'revert', 'revert-layer')(token) || Value.isSubstitution(token)) };
             }),

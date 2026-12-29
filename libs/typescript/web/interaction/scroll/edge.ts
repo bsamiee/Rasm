@@ -1,6 +1,7 @@
-import { Array, Effect, FiberHandle, Function, MutableRef, Number, Option, Queue, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Duration, Effect, FiberHandle, Function, MutableRef, Number, Option, Queue, Schema, Stream, UndefinedOr } from 'effect';
 import { HtmlSubscription } from 'effect/ui/html';
 import { ancestors } from '#/ancestors';
+import type { Point } from '#/point';
 import { scrollContainers } from '#/scroll/containers';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -12,11 +13,6 @@ const still = { x: Option.none<Pull>(), y: Option.none<Pull>() };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({ edge: Schema.optionalKey(Schema.Finite), speed: Schema.optionalKey(Schema.Finite) });
-
-interface Point {
-    readonly x: number;
-    readonly y: number;
-}
 
 interface DragState<A> {
     readonly event: A;
@@ -54,7 +50,7 @@ const pace = (axis: keyof typeof axes, { free, visible }: ReturnType<typeof scro
     return free[axis] ? extent * (depth(box[end] - point[axis], box[end] - low[axis]) - depth(point[axis] - box[start], high[axis] - box[start])) : 0;
 };
 
-const pull = <A>(axis: keyof typeof axes, hand: DragState<A>, last: Option.Option<Pull>, { edge, share, unsnap }: { readonly edge: number; readonly share: number; readonly unsnap: (element: Element) => void }): Option.Option<Pull> =>
+const pull = <A>(axis: keyof typeof axes, hand: DragState<A>, last: Option.Option<Pull>, { edge, share, unsnap }: { readonly edge: number; readonly share: number; readonly unsnap: (element: Element) => Animation }): Option.Option<Pull> =>
     Array.findFirst(hand.around, (container) => {
         const { element } = container;
         const { start, offset } = axes[axis];
@@ -84,17 +80,14 @@ const EdgeScroll = {
                 const pulling = Effect.callback<never>((_, signal) => {
                     const clock = MutableRef.make(now());
                     const unsnapped = MutableRef.make<readonly Animation[]>([]);
-                    const animateUnsnapped = Function.memoize((element: Element): Animation => {
+                    const unsnap = Function.memoize((element: Element): Animation => {
                         const animation = element.animate({ scrollSnapType: 'none' }, { fill: 'forwards' });
                         MutableRef.update(unsnapped, Array.append(animation));
                         return animation;
                     });
-                    const unsnap = (element: Element): void => {
-                        animateUnsnapped(element);
-                    };
                     const turn = (time: number): void => {
                         const { edge = 0.2, speed = 2 } = options();
-                        const share = Number.min((speed * Number.max(time - MutableRef.getAndSet(clock, time), 0)) / 1000, 1);
+                        const share = Number.min(speed * Duration.toSeconds(Number.max(time - MutableRef.getAndSet(clock, time), 0)), 1);
                         UndefinedOr.map(MutableRef.get(dragState), (hand) => MutableRef.update(pulls, ({ x, y }) => ({ x: pull('x', hand, x, { edge, share, unsnap }), y: pull('y', hand, y, { edge, share, unsnap }) })));
                     };
                     const repeat = (): void => {

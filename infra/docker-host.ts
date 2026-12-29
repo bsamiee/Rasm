@@ -1,11 +1,12 @@
 import { hash } from 'node:crypto';
+import { hostname } from 'node:os';
 import { Container, type ContainerArgs, Network, Provider, RemoteImage, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
 import { getOrganization, getProject, type Input, interpolate, jsonStringify, secret, StackReference } from '@pulumi/pulumi';
 import { runProcess } from '@rasm/process/run';
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Config, Data, Effect, Option, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
-import { Inventory } from '#/inventory';
+import type { Inventory } from '#/inventory';
 import manifest from '#/package.json' with { type: 'json' };
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -22,8 +23,13 @@ const autheliaSecrets = Schema.Struct(Struct.Record(['AUTHELIA_OWNER_PASSWORD_HA
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class DockerHost extends Data.Class<{ readonly engine: Effect.Success<ReturnType<typeof DockerHost.readEngine>>; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
-    static readonly readEngine = Effect.fnUntraced(function* (domain: string) {
-        const { engines, preview, endpoint } = yield* Inventory.docker;
+    static readonly readEngine = Effect.fnUntraced(function* (domain: string, { engines, preview, machines }: Inventory['docker']) {
+        const hostName = hostname().toLowerCase();
+        const endpoint = Record.findFirst(machines, ({ fqdn }, name) => [name, `${name}.local`, fqdn].some((candidate) => candidate.toLowerCase() === hostName)).pipe(
+            Option.flatMapNullishOr(([, { dockerHost }]) => dockerHost),
+            Option.flatMap((name) => Record.get(machines, name)),
+            Option.match({ onNone: () => `unix://${preview.socket}`, onSome: ({ fqdn, user }) => `ssh://${user}@${fqdn}` }),
+        );
         const host = yield* Config.NonEmptyString('DOCKER_HOST').pipe(Config.withDefault(endpoint));
         const { ID, Name } = yield* Effect.flatMap(runProcess(['docker', '--host', host, 'info', '--format', '{{json .}}']), ({ stdout }) => decodeEngine(stdout));
         const name = engines.includes(Name) ? Name : null;
@@ -51,9 +57,9 @@ class DockerHost extends Data.Class<{ readonly engine: Effect.Success<ReturnType
     // --- [CONTAINERS]
 
     route(service: string, extraLabels: Readonly<Record<string, string>> | false = {}) {
-        const hostname = `${service}.${this.engine.domain}`;
-        const labels = { 'traefik.enable': 'true', [`traefik.http.routers.${service}.rule`]: `Host(\`${hostname}\`)`, [`traefik.http.routers.${service}.entrypoints`]: 'websecure', ...extraLabels };
-        return { origin: new URL(`https://${hostname}:${this.engine.preview.ports.websecure}`).origin, labels: Record.collect(labels, (label, value) => ({ label, value })) };
+        const serviceHost = `${service}.${this.engine.domain}`;
+        const labels = { 'traefik.enable': 'true', [`traefik.http.routers.${service}.rule`]: `Host(\`${serviceHost}\`)`, [`traefik.http.routers.${service}.entrypoints`]: 'websecure', ...extraLabels };
+        return { origin: new URL(`https://${serviceHost}:${this.engine.preview.ports.websecure}`).origin, labels: Record.collect(labels, (label, value) => ({ label, value })) };
     }
 
     #runContainer(service: string, { image, tests, envs = [], ...args }: Omit<ContainerArgs, 'envs' | 'healthcheck' | 'image' | 'name'> & { readonly image: string; readonly tests?: readonly string[]; readonly envs?: readonly Input<string>[] }) {
@@ -82,7 +88,7 @@ class DockerHost extends Data.Class<{ readonly engine: Effect.Success<ReturnType
                 domain,
                 preview: { address, ports, socket },
             } = engine;
-            const secrets = yield* autheliaSecrets;
+            const { AUTHELIA_OWNER_PASSWORD_HASH, ...environment } = yield* autheliaSecrets;
             const { tlsFile, ...defaultCertificate } = Record.map({ tlsFile: 'tls.yml', certFile: 'preview.crt', keyFile: 'preview.key' }, (file) => `/etc/traefik/${file}`);
             const dockerHost = yield* DockerHost.#connect(engine, (stackName, provider) => new Network(stackName, { name: getProject() }, { provider }).name);
             const { authService } = DockerHost;
@@ -126,10 +132,10 @@ class DockerHost extends Data.Class<{ readonly engine: Effect.Success<ReturnType
             };
             dockerHost.#runContainer(authService, {
                 image: images.authelia,
-                envs: [interpolate`AUTHELIA_SESSION_SECRET=${secret(secrets.AUTHELIA_SESSION_SECRET)}`, interpolate`AUTHELIA_STORAGE_ENCRYPTION_KEY=${secret(secrets.AUTHELIA_STORAGE_ENCRYPTION_KEY)}`],
+                envs: Record.collect(environment, (key, value) => interpolate`${key}=${secret(value)}`),
                 uploads: [
                     { file: '/config/configuration.yml', content: jsonStringify(configuration) },
-                    { file: '/config/users.yml', content: jsonStringify({ users: { owner: { displayname: 'Owner', email, password: secret(secrets.AUTHELIA_OWNER_PASSWORD_HASH) } } }) },
+                    { file: '/config/users.yml', content: jsonStringify({ users: { owner: { displayname: 'Owner', email, password: secret(AUTHELIA_OWNER_PASSWORD_HASH) } } }) },
                 ],
                 mounts: [{ type: 'volume', source: new Volume(authService, { name: authService }, { provider: dockerHost.provider }).name, target: '/var/lib/authelia' }],
                 labels: authRoute.labels,

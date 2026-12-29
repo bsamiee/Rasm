@@ -1,6 +1,6 @@
 import { ScrollReveal } from '@rasm/web-interaction/scroll/reveal';
 import { ScrollSpy } from '@rasm/web-interaction/scroll/spy';
-import { Array, Effect, Option, Order, Schema, Stream, String } from 'effect';
+import { Array, Effect, Option, Schema, Stream, String } from 'effect';
 import { Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { NavigationLinks } from 'effect/ui/kit';
@@ -32,34 +32,24 @@ const parsePath = (address: string): readonly string[] =>
         .flatMap((path) => path.split('/'))
         .filter(String.isNonEmpty);
 
-const isAncestorPath = (path: readonly string[], currentPath: readonly string[]): boolean => (path.length === 0 ? currentPath.length === 0 : path.every((segment, index) => segment === currentPath[index]));
-
 const decodeFragment = Option.liftThrowable(decodeURIComponent);
-
-const parseSection = ({ href = '' }: { readonly href?: string | undefined }, current: string | undefined): string | undefined => {
-    const [address = '', fragment = ''] = href.split('#', 2);
-    const isSamePage = address === '' || (!externalAddress.test(address) && (current === undefined || parsePath(address).join('/') === parsePath(current).join('/')));
-    return isSamePage && fragment !== '' ? Option.getOrElse(decodeFragment(fragment), () => fragment) : undefined;
-};
 
 const flattenLinks = <Msg, R>(links: readonly NavigationList<Msg, R>[]): readonly NavigationList<Msg, R>[] => links.flatMap((link) => [link, ...flattenLinks(link.links ?? [])]);
 
-const findCurrentPage = <Msg, R>(links: readonly NavigationList<Msg, R>[], current: string | undefined) => {
-    const currentPath = current === undefined ? undefined : parsePath(current);
-    const ancestors = links.flatMap((link) => {
-        const path = parsePath(link.href ?? '');
-        return link.href === undefined || currentPath === undefined || externalAddress.test(link.href) || parseSection(link, current) !== undefined || !isAncestorPath(path, currentPath) ? [] : [{ link, depth: path.length }];
+const readAddresses = <Msg, R>(links: readonly NavigationList<Msg, R>[], current: string | undefined) => {
+    const here = current === undefined ? undefined : parsePath(current);
+    const addresses = links.flatMap((link) => {
+        const { href } = link;
+        const [address = '', fragment = ''] = href?.split('#', 2) ?? [];
+        const path = parsePath(address);
+        const same = here === undefined || path.join('/') === here.join('/');
+        const section = fragment !== '' && (address === '' || same) ? Option.getOrElse(decodeFragment(fragment), () => fragment) : undefined;
+        const ancestor = here !== undefined && section === undefined && (path.length === 0 ? same : path.every((segment, index) => segment === here[index]));
+        return href === undefined || externalAddress.test(href) ? [] : [{ href, link, section, ancestor, depth: path.length }];
     });
-    return Array.match(ancestors, {
-        onEmpty: () => undefined,
-        onNonEmpty: (pages) => {
-            const { link, depth } = Array.max(
-                pages,
-                Order.mapInput(Order.Number, (page: (typeof pages)[number]) => page.depth),
-            );
-            return { link, ariaCurrent: depth === currentPath?.length ? 'page' : 'true' } as const;
-        },
-    });
+    const sections = new Map(addresses.flatMap(({ href, section }) => (section === undefined ? [] : [[href, section] as const])));
+    const page = addresses.reduce<(typeof addresses)[number] | undefined>((best, entry) => (entry.ancestor && entry.depth > (best?.depth ?? -1) ? entry : best), undefined);
+    return { sectionOf: ({ href }: NavigationList<Msg, R>) => (href === undefined ? undefined : sections.get(href)), page, pageState: page?.depth === here?.length ? 'page' : 'true' } as const;
 };
 
 // --- [STATE] ---------------------------------------------------------------------------
@@ -131,8 +121,8 @@ const NavigationList = <Msg, R = never>(
     },
 ) => {
     const allLinks = flattenLinks(links);
-    const currentPage = presentation === 'path' ? undefined : findCurrentPage(allLinks, current);
-    const sections = allLinks.flatMap((link) => Array.fromNullishOr(parseSection(link, current)));
+    const { sectionOf, page, pageState } = readAddresses(allLinks, current);
+    const sections = allLinks.flatMap((link) => Array.fromNullishOr(sectionOf(link)));
     return NavigationState(h, {
         ...(key !== undefined && { key }),
         props: { sections, orientation: presentation === 'column' ? 'vertical' : 'horizontal' },
@@ -145,14 +135,15 @@ const NavigationList = <Msg, R = never>(
                       navigation.query,
                   ).map(({ item }) => item)
                 : links;
+            const currentLink = presentation === 'path' ? links.at(-1) : page?.link;
+            const currentState = presentation === 'path' ? 'page' : pageState;
             const readAriaCurrent = (link: NavigationList<Msg, R>) => {
-                const section = parseSection(link, current);
+                const section = sectionOf(link);
                 const location = section !== undefined && section === navigation.currentSection ? 'location' : undefined;
-                const page = currentPage?.link === link ? currentPage.ariaCurrent : undefined;
-                return location ?? (presentation === 'path' && link === links.at(-1) ? 'page' : page);
+                return location ?? (currentLink === link ? currentState : undefined);
             };
             const hasCurrentLink = (link: NavigationList<Msg, R>): boolean => flattenLinks(link.links ?? []).some((descendant) => readAriaCurrent(descendant) !== undefined);
-            const drawItem = (link: NavigationList<Msg, R>, path: string) => h.li.key(parseSection(link, current) ?? link.href ?? link.label).children(drawLink(link, path));
+            const drawItem = (link: NavigationList<Msg, R>, path: string, top = false) => h.li.key(sectionOf(link) ?? link.href ?? link.label).children(drawLink(link, path, top));
             const drawLinks = ({ label: name, links: children = [] }: NavigationList<Msg, R>, path: string): View.Content<Msg, R> =>
                 h.ul
                     .key('links')
@@ -162,7 +153,7 @@ const NavigationList = <Msg, R = never>(
                 const ariaCurrent = readAriaCurrent(link);
                 const isDisabled = link.disabled !== undefined && link.disabled !== false;
                 const element = Part(h.a.key('link'), 'item').attrs({ href: isDisabled ? undefined : link.href, role: isDisabled || link.href === undefined ? 'link' : undefined });
-                return ListItem(h, link, navigation.sectionLink(navigation.link({ element, active: ariaCurrent !== undefined }), isDisabled ? undefined : parseSection(link, current)).attr('aria-current', ariaCurrent));
+                return ListItem(h, link, navigation.sectionLink(navigation.link({ element, active: ariaCurrent !== undefined }), isDisabled ? undefined : sectionOf(link)).attr('aria-current', ariaCurrent));
             };
             const drawPanel = (link: NavigationList<Msg, R>, path: string): View.Input<Msg, R> => {
                 const id = navigation.panelId(path);
@@ -181,8 +172,7 @@ const NavigationList = <Msg, R = never>(
                     .children(link.href === undefined ? ListItem(h, link, Part(h.summary, 'item').attr('data-contains-current', hasCurrentLink(link) ? '' : undefined)) : h.summary.attrs({ class: 'part-trigger', 'aria-label': link.label }), drawLinks(link, path)),
             ];
             const drawGroup = (link: NavigationList<Msg, R>, path: string): View.Input<Msg, R> => [link.href === undefined ? ListItem(h, link, Part(h.div.key('heading'), 'item').attr('data-heading', '')) : drawAnchor(link), drawLinks(link, path)];
-            const drawLink = (link: NavigationList<Msg, R>, path: string): View.Input<Msg, R> => {
-                const isTopLevel = path.lastIndexOf('-') === 0;
+            const drawLink = (link: NavigationList<Msg, R>, path: string, isTopLevel: boolean): View.Input<Msg, R> => {
                 const drawInColumn = link.folds === undefined ? drawGroup : drawDisclosure;
                 const drawNested = presentation !== 'column' && isTopLevel ? drawPanel : drawInColumn;
                 return isSearching || link.links === undefined || link.links.length === 0 ? drawAnchor(link) : drawNested(link, path);
@@ -199,7 +189,7 @@ const NavigationList = <Msg, R = never>(
                         .class('part-navigation-body')
                         .children(
                             rank === undefined ? undefined : Part(h.div.key('search'), 'inputGroup', { size: 's' }).children(navigation.searchInput(h.input)),
-                            isSearching && visibleLinks.length === 0 ? h.p.key('no-results').attr('role', 'status').children(navigation.noResults) : (hasPanels ? list : navigation.list(list)).children(visibleLinks.map((link, index) => drawItem(link, `-${index}`))),
+                            isSearching && visibleLinks.length === 0 ? h.p.key('no-results').attr('role', 'status').children(navigation.noResults) : (hasPanels ? list : navigation.list(list)).children(visibleLinks.map((link, index) => drawItem(link, `-${index}`, true))),
                         ),
                 );
         },

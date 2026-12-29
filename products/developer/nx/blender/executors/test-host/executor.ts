@@ -1,5 +1,6 @@
 import { platform } from 'node:process';
 import { benchmarkExecutor } from '@rasm/benchmark/executor';
+import { UvWorkspace } from '@rasm/nx-python/uv-workspace';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
@@ -7,7 +8,6 @@ import { Array, Config, Effect, FileSystem, Option, Path, Predicate, Record, Sch
 import { Toml, Xml } from 'effect/encoding';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode-benchmark';
 import { BlenderManifest } from '#/manifest';
-import { Pyproject } from '#/pyproject';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -61,11 +61,11 @@ const testHostExecutor = benchmarkExecutor(
             { concurrency: 'unbounded' },
         );
         const archive = yield* declared.findArchive(root, builtFiles, subject);
-        const support = path.join(testSupport, Pyproject.file);
+        const support = path.join(testSupport, UvWorkspace.manifest);
         const requestedArtifacts = artifactsPath ?? Option.getOrUndefined(environment);
         const directory = path.resolve(root, requestedArtifacts ?? path.join(workspaceArtifacts, group, 'blender'), project.name, mode ?? group);
         const launcher = Effect.fnUntraced(function* ({ root: tree, environment: variables }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, extension: string) {
-            const runner = yield* NxWorkspace.decodeFile(Pyproject, support, { root: tree, parse: Toml.parse }).pipe(
+            const runner = yield* NxWorkspace.decodeFile(UvWorkspace.Project, support, { root: tree, parse: Toml.parse }).pipe(
                 Effect.map((table) => table.project),
                 Effect.filterOrFail(Predicate.isNotUndefined, () => NxError.of({ _tag: 'Missing', expected: '[project]' }, support)),
             );
@@ -86,7 +86,10 @@ const testHostExecutor = benchmarkExecutor(
                         ...(testDependencies === true ? ['--test-dependencies'] : []),
                         ...flag('--artifacts', artifacts),
                         ...flag('--mode', mode),
-                        ...flag('--sessions', UndefinedOr.map(sessions, (stated) => Math.max(1, Math.trunc(stated * Math.min(1, context.parallel / (project.data.targets?.[targetName]?.weight ?? 1)))))),
+                        ...flag(
+                            '--sessions',
+                            UndefinedOr.map(sessions, (stated) => Math.max(1, Math.trunc(stated * Math.min(1, context.parallel / (project.data.targets?.[targetName]?.weight ?? 1))))),
+                        ),
                         ...flag('--gpu-backend', resolvedGpu),
                         ...flag('--blender-bin', blenderBin),
                         ...flag('--timeout', timeout),

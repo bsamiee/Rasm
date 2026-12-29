@@ -5,10 +5,10 @@ import type { Program } from '#/ast/program';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Edits = {
-    apply: (program: Program, node: ESTree.Node, edits: readonly Fix[]): { readonly type: ESTree.Node['type']; readonly range: Fix['range']; readonly text: string } => ({
+    apply: (program: Program, node: ESTree.Node, edits: readonly Fix[]): Fix & Pick<ESTree.Node, 'type'> => ({
         type: edits.some(({ range: [start, end] }) => start === node.range[0] && end === node.range[1]) ? 'Identifier' : node.type,
         range: node.range,
-        text: edits.toSorted((left, right) => right.range[0] - left.range[0]).reduce((source, { range: [start, end], text }) => source.slice(0, start - node.range[0]) + text + source.slice(end - node.range[0]), program.text(node)),
+        text: edits.toSorted((left, right) => right.range[0] - left.range[0]).reduce((source, { range: [start, end], text }) => source.slice(0, start - node.range[0]) + text + source.slice(end - node.range[0]), program.source.getText(node)),
     }),
     remove: (program: Program, { range: [start, end] }: ESTree.Node): Fix => ({ range: [start, end + Number(program.source.text[end] === '\n')], text: '' }),
     rename: (program: Program, variable: Variable, text: string): readonly Fix[] =>
@@ -31,7 +31,7 @@ const Edits = {
         const startsTemplate = init?.type === 'TemplateLiteral' && Node.closest(use, Node.is('ExpressionStatement'))?.range[0] === use.range[0];
         const changesClassName = init?.type === 'ClassExpression' && init.id === null && property !== undefined && declarator.id.type === 'Identifier' && Node.key(property) !== declarator.id.name;
         const value = assign?.value === '=' ? program.source.text.slice(assign.range[1], declarator.range[1]).trim() : '';
-        const key = Node.key(property) === '__proto__' ? "['__proto__']" : program.text(use);
+        const key = Node.key(property) === '__proto__' ? "['__proto__']" : program.source.getText(use);
         return value.length === 0 || joinsStatements || startsDirective || startsTemplate || changesClassName
             ? undefined
             : [

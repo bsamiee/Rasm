@@ -13,7 +13,16 @@ class Sample {
         this.sorted = sorted;
     }
 
-    static readonly of = (values: readonly number[]): Sample => new Sample(numericSort(keepFinite(values)));
+    static readonly of = (values: readonly number[]): Sample =>
+        new Sample(
+            numericSort(
+                values
+                    .values()
+                    .filter(globalThis.Number.isFinite)
+                    .map((value) => value + 0)
+                    .toArray(),
+            ),
+        );
     static readonly resolution = (base: number, head?: number): number => Number.min(1, head === undefined ? 2 ** (1 - base) : naturals(Number.min(base, head)).reduce((chance, index) => (chance * index) / (Number.max(base, head) + index), 2));
     get median(): number {
         return this.sorted.length === 0 ? 0 : medianSorted(this.sorted);
@@ -60,7 +69,7 @@ class Sample {
             Option.map(([base, latest]) => {
                 const total = base.length + latest.length;
                 const size = Number.min(base.length, latest.length);
-                const ratios = numericSort(base.flatMap((value) => latest.map((observed) => observed / value)));
+                const ratios = numericSort(Array.cartesianWith(base, latest, (value, observed) => observed / value));
                 const cut = cutoff(ratios.length, Math.sqrt((ratios.length * (total + 1)) / 12), alpha, isExact(total, size) ? rankSums(naturals(total), size).slice((size * (size + 1)) / 2) : undefined);
                 const ratioAt = (index: number) => ratios[index] ?? 0;
                 return { ratio: Math.sqrt(ratioAt(Math.floor((ratios.length - 1) / 2)) * ratioAt(Math.floor(ratios.length / 2))), lower: ratioAt(cut), upper: ratioAt(ratios.length - 1 - cut) };
@@ -97,23 +106,12 @@ const naturals = (count: number): readonly number[] => globalThis.Array.from({ l
 const isExact = (total: number, size: number): boolean => 2 * (total * size) ** 2 <= EXACT_ADDITIONS;
 const normalTail = (z: number): number => Number.clamp(1 - errorFunction(Number.max(0, z) / Math.SQRT2), { minimum: 0, maximum: 1 });
 const isPositive = (values: readonly number[]): values is Array.NonEmptyReadonlyArray<number> => Array.isReadonlyArrayNonEmpty(values) && values[0] > 0;
-const keepFinite = (values: readonly number[]) =>
-    values
-        .values()
-        .filter((value) => globalThis.Number.isFinite(value))
-        .map((value) => value + 0)
-        .toArray();
-
 const doubledRanks = (sorted: readonly number[], key: (value: number) => number = Function.identity): readonly number[] =>
-    Array.match(sorted, {
-        onEmpty: () => [],
-        onNonEmpty: (values) =>
-            Array.mapAccum(
-                Array.groupWith(values, (left, right) => key(left) === key(right)),
-                0,
-                (offset, { length }) => [offset + length, Array.replicate(2 * offset + length + 1, length)],
-            )[1].flat(),
-    });
+    Array.mapAccum(
+        Iterable.groupWith(sorted, (left, right) => key(left) === key(right)),
+        0,
+        (offset, { length }) => [offset + length, Array.replicate(2 * offset + length + 1, length)],
+    )[1].flat();
 
 const signedSums = (ranks: readonly number[], maximum = Infinity): readonly number[] => ranks.reduce<readonly number[]>((chances, rank) => Array.makeBy(Number.min(chances.length + rank, maximum + 1), (sum) => ((chances[sum] ?? 0) + (chances[sum - rank] ?? 0)) / 2), [1]);
 

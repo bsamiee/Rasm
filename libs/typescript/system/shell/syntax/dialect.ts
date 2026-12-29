@@ -1,7 +1,7 @@
 import { runProcess } from '@rasm/process/run';
-import { Array, Data, type Duration, Effect, Function, Match, Option, Predicate, Record, String, Struct } from 'effect';
+import { Array, Data, type Duration, Effect, Function, Option, Predicate, Record, String, Struct } from 'effect';
 import { type ChildProcessSpawner, CommandLine } from 'effect/process';
-import { type CallExpr, type CmdSubst, type DblQuoted, type DeclClause, type File, LangVariant, type ParamExp, type Word, type WordPart } from 'sh-syntax';
+import { type CallExpr, type CmdSubst, type DblQuoted, type DeclClause, type File, LangVariant, type ParamExp, walk, type Word, type WordPart } from 'sh-syntax';
 import { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
 import { Scope } from '#/evaluation/scope';
@@ -278,15 +278,15 @@ class Dialect extends Data.Class<{
 
 // --- [QUOTING]
 
-const quotes: (value: unknown) => readonly DblQuoted[] = Match.type<unknown>().pipe(
-    Match.withReturnType<readonly DblQuoted[]>(),
-    Match.when(
-        (value: unknown): value is DblQuoted => Predicate.hasProperty(value, 'type') && value.type === 'DblQuoted',
-        (quoted) => [quoted],
-    ),
-    Match.when(Predicate.isObjectOrArray, (value) => (Array.isArray(value) ? value : Record.values(value)).flatMap(quotes)),
-    Match.orElse(() => []),
-);
+const quotes = (statements: CmdSubst['stmts']) => {
+    const found = new Set<DblQuoted>();
+    const capture = (quoted: DblQuoted) => {
+        found.add(quoted);
+        return false;
+    };
+    walk(statements, (node) => node.type !== 'DblQuoted' || capture(node));
+    return Array.fromIterable(found);
+};
 const expose = (part: WordPart, dialect: Dialect): ReturnType<Dialect['quotesExpandingBraces']> => {
     const words = part.type === 'ParamExp' && !dialect.supports('parameterQuotes') ? [part.exp?.word, part.repl?.orig, part.repl?.with] : [];
     const commands = part.type === 'CmdSubst' && !dialect.supports('commandQuotes') ? quotes(part.stmts) : [];

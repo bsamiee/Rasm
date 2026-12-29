@@ -8,9 +8,9 @@ import { PulumiProject } from '#/project';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const RUNS = {
-    install: { options: { scope: 'local' }, applies: true, followsProgram: true, describe: (stacks: string) => `Applies ${stacks} on the local machine` },
-    deploy: { options: { scope: 'cloud' }, applies: true, followsProgram: false, parallelism: false, describe: (stacks: string) => `Applies ${stacks} in the cloud` },
-    'dry-run': { options: { scope: 'cloud', dryRun: true }, applies: false, followsProgram: false, describe: (stacks: string) => `Refreshes provider state and previews ${stacks} in the cloud` },
+    install: { options: { scope: 'local' }, describe: (stacks: string) => `Applies ${stacks} on the local machine` },
+    deploy: { options: { scope: 'cloud' }, parallelism: false, describe: (stacks: string) => `Applies ${stacks} in the cloud` },
+    'dry-run': { options: { scope: 'cloud', dryRun: true }, describe: (stacks: string) => `Refreshes provider state and previews ${stacks} in the cloud` },
 };
 const BUILT_INPUT = { dependentTasksOutputFiles: '**/*', transitive: true };
 const PACKAGES_INPUT = { json: posix.join('{projectRoot}', PulumiProject.file), fields: ['packages'] };
@@ -31,13 +31,13 @@ const plugin = Plugin({
         const build = targetName('build');
         const codegen = targetName('codegen');
         const runs = (spec: { readonly options: object; readonly stacks: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly prerequisites: NonNullable<TargetConfiguration['dependsOn']>; readonly program?: string }) =>
-            Record.collect(RUNS, (verb, { options, applies, followsProgram, describe, ...configured }) => ({
+            Record.collect(RUNS, (verb, { options, describe, ...configured }) => ({
                 verb,
                 target: {
                     executor: context.executor('stack'),
                     options: { ...spec.options, ...options },
                     cache: false,
-                    dependsOn: [...spec.prerequisites, ...(applies ? [`^${targetName(verb)}`] : []), ...(followsProgram ? Array.fromNullishOr(spec.program).map((program) => ({ projects: [program], target: targetName(verb) })) : [])],
+                    dependsOn: [...spec.prerequisites, ...('dryRun' in options ? [] : [`^${targetName(verb)}`]), ...(options.scope === 'local' ? Array.fromNullishOr(spec.program).map((program) => ({ projects: [program], target: targetName(verb) })) : [])],
                     inputs: spec.inputs,
                     ...configured,
                     metadata: { description: describe(spec.stacks) },
@@ -65,7 +65,6 @@ const plugin = Plugin({
                                 inputs: [...trackedFiles.map((trackedFile) => NxWorkspace.fileset(trackedFile)), { externalDependencies: [...external] }],
                             };
                         });
-                        const buildsOf = (inspections: readonly { readonly builders: readonly string[] }[]) => Array.match(Array.dedupe(inspections.flatMap(Struct.get('builders'))), { onEmpty: () => [], onNonEmpty: (owners) => [{ projects: owners.map((owner) => readProjectName(owner)), target: build }] });
                         const listings = Array.fromNullishOr(appConfig).map((name) => `**/${escapeGlob(name)}`);
                         const [configs, unowned] = Array.partition(
                             (yield* glob(listings))
@@ -76,6 +75,8 @@ const plugin = Plugin({
                         );
                         const program = yield* inspect(posix.join(root, main));
                         const hostedInspections = yield* Effect.forEach(configs, inspect);
+                        const inspections = [program, ...hostedInspections];
+                        const buildsOf = (members: typeof inspections) => Array.match(Array.dedupe(members.flatMap(Struct.get('builders'))), { onEmpty: () => [], onNonEmpty: (owners) => [{ projects: owners.map((owner) => readProjectName(owner)), target: build }] });
                         const compilers = hasPackages
                             ? Array.take(
                                   ['@typescript/native', 'typescript'].flatMap((name) => Array.fromNullishOr(NxWorkspace.findManifest(name, join(workspaceRoot, manifestFile))).map((installed) => ({ name, installed }))),
@@ -83,7 +84,7 @@ const plugin = Plugin({
                               )
                             : [];
                         const programInputs = [NxWorkspace.fileset(file), ...program.inputs];
-                        const builds = buildsOf([program, ...hostedInspections]);
+                        const builds = buildsOf(inspections);
                         const programProject: Plugin['ProjectDefinition'] = {
                             targets: [
                                 ...(hasPackages
@@ -124,10 +125,10 @@ const plugin = Plugin({
                         ]);
                         return {
                             projects: { [root]: programProject, ...hostedProjects },
-                            folders: unowned.map((configFile) => posix.dirname(configFile)),
-                            sources: [program.entry, ...[program, ...hostedInspections].flatMap(Struct.get('trackedFiles'))].map(escapeGlob),
-                            listings: [...listings, ...[program, ...hostedInspections].flatMap(Struct.get('builders')).map((builderRoot) => posix.join(escapeGlob(builderRoot), '**/*'))],
-                            installed: [...compilers, program, ...hostedInspections].flatMap(({ installed }) => installed),
+                            folders: unowned.map(posix.dirname),
+                            sources: [program.entry, ...inspections.flatMap(Struct.get('trackedFiles'))].map(escapeGlob),
+                            listings: [...listings, ...inspections.flatMap(Struct.get('builders')).map((builderRoot) => posix.join(escapeGlob(builderRoot), '**/*'))],
+                            installed: [...compilers, ...inspections].flatMap(({ installed }) => installed),
                         };
                     }),
                 },

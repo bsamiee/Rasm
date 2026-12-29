@@ -17,7 +17,7 @@ const Column = Schema.Struct({ id: Schema.String, isVisible: Schema.Boolean, wid
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
-interface Rows {
+interface RowSchema {
     readonly fields: Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>;
 }
 
@@ -36,7 +36,7 @@ const combineByField = (conditions: readonly (typeof Condition.Type)[]) =>
         .flatMap(([first, ...others]) => Array.fromNullishOr(first).map((condition) => ({ ...condition, rule: others.reduce((combined, { rule }) => combine(combined, rule), condition.rule) })))
         .toArray();
 
-const readRequest = Function.memoize((rows: Rows) => Schema.decodeUnknownOption(Schema.toCodecJson(RecordQuery(rows))));
+const readRequest = Function.memoize((rows: RowSchema) => Schema.decodeUnknownOption(Schema.toCodecJson(RecordQuery(rows))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -91,19 +91,23 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
     }
 
     resolveColumns(ids: readonly string[]): CollectionQuery['columns'] {
-        const matchingColumns = this.columns.filter(({ id }) => ids.includes(id));
-        return [...matchingColumns, ...ids.filter((id) => !matchingColumns.some((column) => column.id === id)).map((id) => ({ id, isVisible: true, width: null, pin: null }))];
+        const available = new Set(ids);
+        const matching = this.columns.filter(({ id }) => available.has(id));
+        const existing = new Set(matching.map(Struct.get('id')));
+        return [...matching, ...ids.filter((id) => !existing.has(id)).map((id) => ({ id, isVisible: true, width: null, pin: null }))];
     }
 
     withColumn(ids: readonly string[], id: string, { before, ...changes }: Partial<Omit<typeof Column.Type, 'id'>> & { readonly before?: string | null }): CollectionQuery {
         const columns = this.resolveColumns(ids).map((column) => (column.id === id ? { ...column, ...changes } : column));
-        const isMoved = before !== undefined && before !== id;
-        const others = columns.filter((column) => !isMoved || column.id !== id);
-        const index = others.findIndex((column) => column.id === before);
-        return this.with({ columns: others.toSpliced(index === -1 ? others.length : index, 0, ...columns.filter((column) => isMoved && column.id === id)) });
+        const move = () => {
+            const others = columns.filter((column) => column.id !== id);
+            const index = others.findIndex((column) => column.id === before);
+            return others.toSpliced(index === -1 ? others.length : index, 0, ...columns.filter((column) => column.id === id));
+        };
+        return this.with({ columns: before === undefined || before === id ? columns : move() });
     }
 
-    reconcile(rows: Rows): CollectionQuery {
+    reconcile(rows: RowSchema): CollectionQuery {
         const read = readRequest(rows);
         const isField = (name: string) => Record.has(rows.fields, name);
         return this.with({
@@ -118,4 +122,4 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CollectionQuery };
+export { CollectionQuery, type RowSchema };

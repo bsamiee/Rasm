@@ -22,12 +22,13 @@ const COUNTERS = new Map([
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const RunLength = Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3)));
+
 type Point = { readonly index: BigDecimal.BigDecimal; readonly value: BigDecimal.BigDecimal; readonly unit: string };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const groupByKeys = <A>(items: Array.NonEmptyReadonlyArray<A> | readonly A[], ...[key, ...inner]: readonly ((item: A) => unknown)[]): readonly Array.NonEmptyReadonlyArray<A>[] =>
-    key === undefined ? [items].filter((group): group is Array.NonEmptyReadonlyArray<A> => group.length > 0) : [...Map.groupBy(items, key).values()].flatMap((group) => groupByKeys(group, ...inner));
+const groupByKeys = <A>(items: readonly A[], ...[key, ...inner]: readonly ((item: A) => unknown)[]): readonly Array.NonEmptyReadonlyArray<A>[] => (key === undefined ? [items].filter(Array.isReadonlyArrayNonEmpty) : [...Map.groupBy(items, key).values()].flatMap((group) => groupByKeys(group, ...inner)));
 
 // --- [NO_DUPLICATE_RULE_BODIES]
 
@@ -187,7 +188,7 @@ const duplicates = [
 
     defineRule('no-repeated-if-expression', {
         messages: { rejected: (count: number, condition: string) => `Repeated if(${condition}: ...) across ${count} properties in one block. Reuse one custom property for the test and retain branch order and fallbacks` },
-        options: { threshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))) },
+        options: { threshold: RunLength },
         check: ({ sheet, options, report }) => {
             const tests = sheet.calls('if').flatMap(({ value: { node }, call }) => {
                 const conditions = Array.takeWhile(Value.branches(call), ({ condition }) => !Value.isIdent('else')(Value.significant(condition)[0])).map(({ condition }) => condition);
@@ -218,11 +219,7 @@ const duplicates = [
             siblingIndex: (count: number, prop: string, selector: string, counter: string) => `Found ${count} indexed rules assigning "${prop}" on "${selector}". Share the declaration with ${counter} and retain the matching indices`,
             indexedHooks: (count: number, prop: string, selector: string) => `Found ${count} indexed rules assigning "${prop}" on "${selector}". Share the declaration through a custom property and retain the index selectors`,
         },
-        options: {
-            minRun: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
-            includeNthOfType: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-            tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))),
-        },
+        options: { minRun: RunLength, includeNthOfType: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))) },
         check: ({ sheet, options, report }) => {
             const members = sheet.rules.filter((rule) => !Stylesheet.isWithinLayer(rule, options.tokenLayers)).flatMap((rule) => Selector.of(rule).families((node) => readVariant(node, options.includeNthOfType)));
 

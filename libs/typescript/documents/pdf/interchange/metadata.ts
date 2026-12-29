@@ -35,14 +35,25 @@ const FIELDS = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Trapped = Schema.Literals(['True', 'False', 'Unknown']).pipe(Schema.optionalKey);
+const infoFormat = (date: Schema.Codec<DateTime.Utc, string>) =>
+    Schema.Struct({
+        ...Struct.Record(['Title', 'Author', 'Subject', 'Keywords', 'Creator', 'Producer'], Schema.optionalKey(Schema.String)),
+        ...Struct.Record(
+            ['CreationDate', 'ModDate'],
+            date.pipe(
+                Schema.optionalKey,
+                Schema.catchDecoding(() => Effect.succeedNone),
+            ),
+        ),
+        Trapped: Schema.Literals(['True', 'False', 'Unknown']).pipe(
+            Schema.optionalKey,
+            Schema.catchDecoding(() => Effect.succeedNone),
+        ),
+    });
 
-const infoFields = <D extends Schema.Codec<DateTime.Utc, unknown>>(date: D) => ({ ...Struct.Record(['Title', 'Author', 'Subject', 'Keywords', 'Creator', 'Producer'], Schema.optionalKey(Schema.String)), ...Struct.Record(['CreationDate', 'ModDate'], Schema.optionalKey(date)), Trapped });
-
-const Info = Schema.DateTimeUtc.pipe(infoFields, Schema.Struct);
-
-const Entries = PdfObject.Date.pipe(infoFields, Schema.Struct);
-const Statements = Standard.Timestamp.pipe(infoFields, Schema.Struct);
+const Entries = infoFormat(PdfObject.Date);
+const Statements = infoFormat(Standard.Timestamp);
+const Info = Entries.mapFields(Struct.map(Schema.toType));
 
 const OutputIntent = Schema.Struct({ subtype: Schema.String, condition: Schema.Option(Schema.String), identifier: Schema.Option(Schema.String), registry: Schema.Option(Schema.String), info: Schema.Option(Schema.String), profile: Schema.Option(Schema.Struct({ components: Schema.Int })) });
 
@@ -248,12 +259,15 @@ const MALFORMED = PdfError.from({ _tag: 'Malformed' }, 'XMP metadata');
 
 const encodeXmp = (events: readonly Xml.Event[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.mkUint8Array, Effect.mapError(MALFORMED));
 
+const decodeEntries = Schema.decodeEffect(Entries);
+const decodeStatements = Schema.decodeEffect(Statements);
 const encodeEntries = Schema.encodeEffect(Entries);
 const encodeStatements = Schema.encodeEffect(Statements);
 
-const isInInfoDictionary = (standard: Standard) => ({ A: false, X: true, UA: false, E: true, VT: false } as const satisfies Record<(typeof Standard.attributes)[typeof standard]['family'], boolean>)[Standard.attributes[standard].family];
-
-const decodeValid = (codec: typeof Entries, raw: Record.ReadonlyRecord<string, string>) => Schema.decodeEffect(codec)(Record.filter(raw, (value, key) => Option.isSome(Schema.decodeOption(codec)({ [key]: value })))).pipe(Effect.orDie);
+const isInInfoDictionary = (standard: Standard) => {
+    const { family } = Standard.attributes[standard];
+    return family === 'X' || family === 'E';
+};
 
 const rows = (encoded: Partial<Record<keyof typeof FIELDS, string>>) =>
     Struct.keys(FIELDS).flatMap((key) =>
@@ -401,7 +415,7 @@ const readBoth = Effect.fnUntraced(function* (document: PdfDocument) {
             ),
         ),
     );
-    const [dictionary, xmp] = yield* Effect.all([decodeValid(Entries, entries), decodeValid(Statements, Record.getSomes(statements))]);
+    const [dictionary, xmp] = yield* Effect.all([decodeEntries(entries), decodeStatements(Record.getSomes(statements))]).pipe(Effect.mapError(MALFORMED));
     return { packet, size: Option.match(stored, { onNone: () => 0, onSome: ({ length }) => length }), described, info: Info.make({ ...dictionary, ...xmp }) };
 });
 

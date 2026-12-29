@@ -98,7 +98,12 @@ const decodePoint = Schema.decodeUnknownOption(Point);
 
 const tangentAt = (points: number[][], t: number): Option.Option<Point> => {
     const [x, y] = unitTangent(points, t) ?? [];
-    return Option.orElse(decodePoint({ x, y }), () => (t === 1 ? Option.map(startDirection(points.toReversed()), (direction) => Point.scale(direction, -1)) : startDirection(t === 0 ? points : [])));
+    return Option.orElse(decodePoint({ x, y }), () => Option.flatMap(t === 1 ? Option.map(handle(points.toReversed()), (back) => Point.scale(back, -1)) : handle(t === 0 ? points : []), Point.normalize));
+};
+
+const handle = ([end = [], ...controls]: readonly number[][]): Option.Option<Point> => {
+    const origin = Point.fromTuple(end);
+    return Array.findFirst(controls, (control) => Option.liftPredicate(Point.subtract(Point.fromTuple(control), origin), ({ x, y }) => x !== 0 || y !== 0));
 };
 
 const isCorner = (into: Curve, out: Curve): boolean => {
@@ -106,16 +111,9 @@ const isCorner = (into: Curve, out: Curve): boolean => {
     const size = Math.max(width, height);
     const arcCenterDrift = Math.sqrt(globalThis.Number.EPSILON * magnitude * size);
     const drift = Path.Tolerance.binary32(size) + arcCenterDrift;
-    const handle = ([end = [], ...controls]: readonly number[][]) =>
-        Array.findFirst(
-            controls.map((control) => Point.subtract(Point.fromTuple(control), Point.fromTuple(end))),
-            ({ x, y }) => x !== 0 || y !== 0,
-        );
     const reach = ({ x, y }: Point) => Math.hypot(x, y);
     return Option.exists(Option.all([handle(into.points.toReversed()), handle(out.points)]), ([back, ahead]) => Point.angle(back, Point.scale(ahead, -1)) > 2 * drift * (1 / reach(back) + 1 / reach(ahead)));
 };
-
-const startDirection = ([end = [], ...controls]: readonly number[][]): Option.Option<Point> => Array.findFirst(controls, (control) => Point.normalize(Point.subtract(Point.fromTuple(control), Point.fromTuple(end))));
 
 const timeAt = ({ curve, start }: Span, distance: number): number => Number.clamp(getTAtLength(curve.points, distance - start), { minimum: 0, maximum: 1 });
 

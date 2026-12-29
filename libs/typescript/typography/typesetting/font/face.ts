@@ -62,6 +62,7 @@ class FontFace extends Data.Class<
     readonly unitsPerEm = this.handle.upem;
     readonly glyphCount = this.handle.glyphCount();
     readonly scale = this.unitsPerEm * Number.nextPow2(1 / Path.Tolerance.binary32(this.unitsPerEm));
+    readonly #axes = Record.fromIterableBy(this.axes, Struct.get('tag'));
     readonly #opened = this.#instance(CharacterStyle.of(), {}, { bold: false, slant: 0 });
     readonly layout = new FontLayout({ handle: this.handle, names: this.names });
     readonly palettes = FontPalettes.of(this.handle, this.names);
@@ -152,7 +153,7 @@ class FontFace extends Data.Class<
     }
     coordinates(settings?: Parameters<typeof CharacterStyle.of>[0]): Coordinates {
         const character = CharacterStyle.of(settings);
-        const axes = Record.fromIterableWith(this.axes, (axis) => [axis.tag, axis]);
+        const axes = this.#axes;
         const { WEIGHT, WIDTH, ITALIC, SLANT_ANGLE, OPTICAL_SIZE } = StyleTag;
         const slope = CharacterStyle.Slope.match(character.slope, {
             Normal: (): Coordinates => ({ [ITALIC]: 0, [SLANT_ANGLE]: 0 }),
@@ -169,7 +170,8 @@ class FontFace extends Data.Class<
         );
     }
     at(settings?: Parameters<typeof CharacterStyle.of>[0], { bold = false, slant = 0 }: Partial<FontInstance['synthesis']> = {}) {
-        return settings === undefined && !bold && slant === 0 ? this.#opened : this.#instance(CharacterStyle.of(settings), settings === undefined ? {} : this.coordinates(settings), { bold, slant });
+        const character = CharacterStyle.of(settings);
+        return settings === undefined && !bold && slant === 0 ? this.#opened : this.#instance(character, settings === undefined ? {} : this.coordinates(character), { bold, slant });
     }
     instanceName(coordinates: Coordinates) {
         const coordinateOf = (axis: string) => coordinates[axis] ?? this.font.style(axis);
@@ -224,7 +226,7 @@ class FontFace extends Data.Class<
     }
     descriptors() {
         const { WEIGHT, WIDTH, SLANT_ANGLE } = StyleTag;
-        const range = (tag: string, otherwise: number) => this.axes.find((axis) => axis.tag === tag) ?? { min: otherwise, max: otherwise };
+        const range = (tag: string, otherwise: number) => this.#axes[tag] ?? { min: otherwise, max: otherwise };
         const formatRange = ({ min, max }: { readonly min: number; readonly max: number }, unit: string) =>
             Array.dedupe([min, max])
                 .map((value) => `${value}${unit}`)

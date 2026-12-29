@@ -89,7 +89,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     static readonly AttributeName = AttributeName;
     static readonly RecommendedAttributeName = AttributeName.check(Schema.isPattern(/^[a-z]/v), Schema.isMaxLength(20));
     static readonly AttributeValue = AttributeValue;
-    static readonly Boolean = Schema.Union([Schema.Boolean, Schema.Literals(['true', 'false']).pipe(Schema.decodeTo(Schema.Boolean, SchemaTransformation.transform({ decode: (text) => text === 'true', encode: (flag): 'true' | 'false' => `${flag}` })))]);
+    static readonly Boolean = Schema.Union([Schema.Boolean, Schema.Literals(['true', 'false']).transform([true, false])]);
     static readonly Integer = Schema.Union([Int32, Schema.String.check(Schema.isPattern(/^(?:0|-?[1-9]\d*)$/v, { expected: 'canonical integer' })).pipe(Schema.decodeTo(Int32, SchemaTransformation.numberFromString))]);
     static readonly String = Text;
     static readonly NonEmptyString = NonEmptyText;

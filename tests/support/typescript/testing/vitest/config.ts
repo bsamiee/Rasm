@@ -19,6 +19,7 @@ const CONTAINER_TIMEOUT = Duration.toMillis('5 minutes');
 const EXCLUDE = [...defaultExclude, '**/*.spec.ts'];
 const DISCOVERY_EXCLUDE = [...defaultExclude, '**/.*/**', '**/fixtures/**'];
 const ENGINES = ['chromium', 'firefox', 'webkit'] as const;
+const BROWSER_SUFFIX = '.browser.test.ts';
 const RENDERS = /\bTestHost\b[^;]+\bfrom 'effect\/ui\/testing'/v;
 
 const linkedFiles: Plugin = {
@@ -40,7 +41,10 @@ const decodeManifest = Schema.Struct({
 const locate = (root: string, cache: string) => {
     const manifestFile = join(root, 'package.json');
     const { name, os, devDependencies, imports } = decodeManifest(readFileSync(manifestFile, 'utf-8'));
-    const setupModules = (module: string) => (`#/${module}` in imports ? [createRequire(manifestFile).resolve(`#/${module}`)] : [join(root, `${module}.ts`)].filter(existsSync));
+    const setupModules = (module: string) => {
+        const specifier = `#/${module}`;
+        return specifier in imports ? [createRequire(manifestFile).resolve(specifier)] : [join(root, `${module}.ts`)].filter(existsSync);
+    };
     return {
         root,
         name,
@@ -77,13 +81,13 @@ const suiteProjects = ({ root, name, cacheDir, globalSetup, setupFiles, startsCo
     const files = sources.filter((file) => file.endsWith('.test.ts'));
     const hosted: Readonly<Record<string, TestProjectInlineConfiguration>> = {
         ...others,
-        ...(files.some((file) => file.endsWith('.browser.test.ts')) && {
+        ...(files.some((file) => file.endsWith(BROWSER_SUFFIX)) && {
             browser: mergeConfig(
                 {
                     root,
                     cacheDir,
                     optimizeDeps: { force: true, entries: ['**/*.worker.ts'] },
-                    test: { include: ['**/*.browser.test.ts'], browser: { enabled: true, instances: ENGINES.map((browser) => ({ browser, exclude: [...EXCLUDE, ...ENGINES.filter((other) => other !== browser).map((other) => `**/!(*.${browser}).${other}.browser.test.ts`)] })) } },
+                    test: { include: [`**/*${BROWSER_SUFFIX}`], browser: { enabled: true, instances: ENGINES.map((browser) => ({ browser, exclude: [...EXCLUDE, ...ENGINES.filter((other) => other !== browser).map((other) => `**/!(*.${browser}).${other}${BROWSER_SUFFIX}`)] })) } },
                 },
                 page,
             ),
@@ -100,7 +104,7 @@ const suiteProjects = ({ root, name, cacheDir, globalSetup, setupFiles, startsCo
     ];
 };
 
-const vitestConfig = (folder: string, suites: { readonly packages: string; readonly projects?: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] } | { readonly projects: Readonly<Record<string, TestProjectInlineConfiguration>> }): ViteUserConfig => {
+const vitestConfig = (folder: string, suites: { readonly packages: string; readonly projects?: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] } | { readonly projects: NonNullable<Parameters<typeof suiteProjects>[1]> }): ViteUserConfig => {
     const workspace = searchForWorkspaceRoot(folder);
     const cache = resolve(workspace, process.env['CACHE_DIR'] ?? '.cache');
     const artifacts = resolve(workspace, process.env['ARTIFACTS_DIR'] ?? '.artifacts', 'vitest');
@@ -113,7 +117,8 @@ const vitestConfig = (folder: string, suites: { readonly packages: string; reado
                   .map((root) => locate(root, cache))
                   .filter(({ supported }) => supported)
             : [suite];
-    const projects = members.flatMap((member) => ('packages' in suites ? (suites.projects?.(member) ?? suiteProjects(member)) : suiteProjects(member, suites.projects)).map((project) => withBrowserDefaults(join(artifacts, member.name), project)));
+    const configure = 'packages' in suites ? (suites.projects ?? suiteProjects) : (member: ReturnType<typeof locate>) => suiteProjects(member, suites.projects);
+    const projects = members.flatMap((member) => configure(member).map((project) => withBrowserDefaults(join(artifacts, member.name), project)));
     return {
         root: suite.root,
         cacheDir: suite.cacheDir,
