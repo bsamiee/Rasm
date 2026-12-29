@@ -6,5 +6,6 @@ module MaterialsLayout {
     use ShadingLayout
     use VectorLayout
     umbrella "."
+    exclude header "processor/printing.h"
     export *
 }

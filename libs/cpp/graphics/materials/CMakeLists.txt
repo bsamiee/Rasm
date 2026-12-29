@@ -62,7 +62,7 @@ set(lowered
 )
 list(FILTER lowered EXCLUDE REGEX "/materials/scene\\.metal$")
 target_compile_options(${PROJECT_NAME}-processor PRIVATE "$<$<CONFIG:Debug>:-Og>")
-target_sources(${PROJECT_NAME}-processor PRIVATE processor/opening.cpp processor/printing.cpp processor/refusals.cpp)
+target_sources(${PROJECT_NAME}-processor PRIVATE processor/opening.cpp processor/printing.cpp processor/refusals.cpp PUBLIC FILE_SET HEADERS FILES processor/printing.h)
 target_metal_host_sources(${PROJECT_NAME}-processor ${shared_host})
 target_metal_sources(${PROJECT_NAME}-processor SOURCES ${lowered} FUNCTIONS ${PROJECT_NAME}-processor INCLUDES "${native_include_root}")
 target_link_libraries(${PROJECT_NAME}-processor PRIVATE rasm-scheduling-processor)
