@@ -35,6 +35,12 @@
 #define PARAMETER_HALF _Float16
 #endif
 
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+#define STATIC_CAST(type, value) static_cast<type>(value)
+#else
+#define STATIC_CAST(type, value) ((type)(value))
+#endif
+
 #define PRESET(record, look) \
     PARAMETER_CONSTANT MEMBER(record, look) \
     record record##_##look
