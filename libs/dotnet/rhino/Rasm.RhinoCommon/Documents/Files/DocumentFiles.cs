@@ -36,7 +36,7 @@ public sealed record DocumentFile(Option<FilePath> Path = default, WriteFormat F
 
     internal bool Saves => UpdateDocumentPath || Path.IsNone;
 
-    public static implicit operator DocumentFile(FilePath path) => new(path);
+    public static implicit operator DocumentFile(FilePath path) => new(Path: path);
 }
 
 public sealed record FileTypeRow(Option<Guid> PlugIn, string Description, Seq<FileExtension> Extensions) {
