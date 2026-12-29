@@ -252,11 +252,14 @@ public static class Manipulators {
             => Ticks(new Primitive.Ruler(track, [new Graduation(1d, new ReadoutFormat.Named(names))])) + Handles.Along(choice, track);
     }
 
-    public static Widget Radial(Bound choice, ScalarPoint at, Scalar radius, Option<Scalar> shown = default) {
+    public static Widget Radial(Bound choice, ScalarPoint at, Scalar radius, Option<Scalar> shown = default, Option<Scalar> inner = default) {
         Seq<string> labels = Labels(choice);
+        Scalar hole = inner.IfNone(() => radius * 0.37d);
+        Scalar center = (hole + radius) * 0.5d;
+        double turn = double.Tau / int.Max(labels.Count, 1);
         return new(labels.Map((label, index) => new WidgetPart(
-            new Primitive.Sector(Plane.WorldXY, radius * 0.37d, radius, double.Tau * (index - 0.5d) / labels.Count, double.Tau * (index + 0.5d) / labels.Count),
-            new Primitive.Label(label, ScalarPoint.Polar(Plane.WorldXY, (radius * 0.37d + radius) * 0.5d, double.Tau * index / labels.Count))) {
+            new Primitive.Sector(Plane.WorldXY, hole, radius, turn * (index - 0.5d), turn * (index + 0.5d)),
+            new Primitive.Label(label, ScalarPoint.Polar(Plane.WorldXY, center, turn * index))) {
             Role = WidgetRole.Sweep, Style = s_dot, Frame = new PartFrame.Facing(at), Input = new PartInput.Choose(choice, index), Shown = shown,
         }));
     }

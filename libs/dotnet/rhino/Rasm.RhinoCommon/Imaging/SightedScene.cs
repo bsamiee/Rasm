@@ -56,10 +56,10 @@ internal sealed class ModelSights(RhinoDoc document) {
 
     private Seq<(Look Look, bool Own)> Shared(Seq<SceneSight> asked, EnvIO caller) {
         lock (_gate) {
-            Seq<Look> held = _looks.Filter(look => asked.Exists(look.Shows)).Strict();
+            (Seq<Look> held, Seq<Look> earlier) = _looks.Partition(look => asked.Exists(look.Shows));
             Seq<SceneSight> missing = asked.Filter(sight => !held.Exists(look => look.Shows(sight))).Strict();
             Seq<Look> made = missing.IsEmpty ? [] : [Made(missing, caller)];
-            _looks = (made + held + _looks.Filter(look => !asked.Exists(look.Shows)).Take(Earlier)).Strict();
+            _looks = (made + held + earlier.Take(Earlier)).Strict();
             return (made.Map(static look => (Look: look, Own: true)) + held.Map(static look => (Look: look, Own: false))).Strict();
         }
     }
@@ -182,15 +182,7 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
                 new DepthSource.Computed(projection, shapes.Map(static shape => (Id: 1u, Geometry: shape, Mesh: Option<MeshingParameters>.None)).Strict(), view.Pixels) { IncludeIds = false },
                 static reading => IO.pure(reading.Depths))).Bracket();
 
-    private static Picture Metered(PixelExtent extent, float meters, Func<int, int, double> depth) {
-        float[] depths = GC.AllocateUninitializedArray<float>(extent.Width * extent.Height);
-        _ = Parallel.For(0, extent.Height, y => {
-            for (int x = 0; x < extent.Width; x++)
-                depths[y * extent.Width + x] = (float)depth(x, y) * meters;
-        });
-        return Picture.Of(new PixelFrame(System.Drawing.Point.Empty, extent, extent, new PixelContent.Values(), pixels => {
-            for (int index = 0; index < depths.Length; index++)
-                pixels.Slice(4 * index, 4).Fill(depths[index]);
-        }));
-    }
+    private static Picture Metered(PixelExtent extent, float meters, Func<int, int, double> depth)
+        => Picture.Of(new PixelFrame(System.Drawing.Point.Empty, extent, extent, new PixelContent.Values(),
+            index => new System.Numerics.Vector4((float)depth(index % extent.Width, index / extent.Width) * meters)));
 }

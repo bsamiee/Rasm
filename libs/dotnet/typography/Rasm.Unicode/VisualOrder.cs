@@ -11,7 +11,7 @@ namespace Rasm.Unicode;
 public static class VisualOrder {
     private enum LetterForm { Isolated, Final, Initial, Medial }
 
-    private sealed record Character(int Start, int End, string Shown, bool EndsLine);
+    private readonly record struct Character(int Start, int End, string Shown, bool EndsLine);
 
     private static readonly FrozenDictionary<(string Letters, LetterForm Form), string> s_forms =
         Seq(UnicodeBlocks.ArabicPresentationFormsA, UnicodeBlocks.ArabicPresentationFormsB)
@@ -48,14 +48,17 @@ public static class VisualOrder {
     private static Seq<Character> Shaped(string text, Bidi bidi) {
         Seq<Rune> runes = toSeq(text.EnumerateRunes()).Strict();
         Seq<(Rune Rune, int At)> placed = runes.Zip(runes.Scan(0, static (at, rune) => at + rune.Utf16SequenceLength), static (rune, at) => (Rune: rune, At: at)).Strict();
-        Seq<(Rune Rune, int At)> letters = placed.Filter(static row => Joining(row.Rune) is not UnicodeJoiningType.Transparent).Strict();
-        Seq<(Rune First, Rune Next)> pairs = letters.Zip(letters.Tail, static (first, next) => (First: first.Rune, Next: next.Rune)).Strict();
-        Seq<bool> joined = [false, .. pairs.Map(static pair => Joins(pair.First, pair.Next)), false];
-        Seq<bool> ligated = [false, .. pairs.Map(static pair => Ligates(pair.First.Value, pair.Next.Value)), false];
-        HashMap<int, string> shapes = toHashMap(letters.Map((letter, index) => (letter.At, (ligated[index], ligated[index + 1]) switch {
-            (true, _) => "",
-            (_, true) => Shape(string.Create(CultureInfo.InvariantCulture, $"{letter.Rune}{letters[index + 1].Rune}"), joined[index], after: false),
-            (false, false) => Shape(char.ConvertFromUtf32(letter.Rune.Value), joined[index], joined[index + 1]),
+        Seq<(Rune Rune, int At, UnicodeJoiningType Joining)> letters = placed
+            .Map(static row => (row.Rune, row.At, Joining: UnicodeProperties.GetJoiningType(row.Rune.Value)))
+            .Filter(static row => row.Joining is not UnicodeJoiningType.Transparent).Strict();
+        Seq<(bool Joined, bool Ligated)> edges = [default, .. letters.Zip(letters.Tail, static (first, next) =>
+            (first.Joining is UnicodeJoiningType.DualJoining or UnicodeJoiningType.LeftJoining or UnicodeJoiningType.JoinCausing
+             && next.Joining is UnicodeJoiningType.DualJoining or UnicodeJoiningType.RightJoining or UnicodeJoiningType.JoinCausing,
+             Ligates(first.Rune.Value, next.Rune.Value))), default];
+        HashMap<int, string> shapes = toHashMap(letters.Map((letter, index) => (letter.At, (edges[index], edges[index + 1]) switch {
+            ( { Ligated: true }, _) => "",
+            (var before, { Ligated: true }) => Shape(string.Create(CultureInfo.InvariantCulture, $"{letter.Rune}{letters[index + 1].Rune}"), before.Joined, after: false),
+            (var before, var after) => Shape(letter.Rune.ToString(), before.Joined, after.Joined),
         })));
         return placed.Map(row => new Character(
             row.At,
@@ -63,7 +66,7 @@ public static class VisualOrder {
             UnicodeProperties.IsDefaultIgnorable(row.Rune.Value) ? ""
                 : Bidi.Direction(bidi.LevelAt(row.At)) is TextDirection.RightToLeft && UnicodeProperties.TryGetBidiMirroringGlyph(row.Rune.Value, out int mirrored)
                     ? char.ConvertFromUtf32(mirrored)
-                    : shapes.Find(row.At).IfNone(() => char.ConvertFromUtf32(row.Rune.Value)),
+                    : shapes.Find(row.At).IfNone(() => row.Rune.ToString()),
             UnicodeProperties.GetBidiClass(row.Rune.Value) is UnicodeBidirectionalCategory.ParagraphSeparator
                 || UnicodeProperties.GetLineBreakClass(row.Rune.Value) is UnicodeLineBreakClass.MandatoryBreak)).Strict();
     }
@@ -75,12 +78,6 @@ public static class VisualOrder {
             (false, true) => LetterForm.Initial,
             (true, true) => LetterForm.Medial,
         }), letters);
-
-    private static UnicodeJoiningType Joining(Rune rune) => UnicodeProperties.GetJoiningType(rune.Value);
-
-    private static bool Joins(Rune first, Rune next)
-        => Joining(first) is UnicodeJoiningType.DualJoining or UnicodeJoiningType.LeftJoining or UnicodeJoiningType.JoinCausing
-            && Joining(next) is UnicodeJoiningType.DualJoining or UnicodeJoiningType.RightJoining or UnicodeJoiningType.JoinCausing;
 
     private static bool Ligates(int first, int next)
         => UnicodeProperties.GetJoiningGroup(first) is UnicodeJoiningGroup.Lam && UnicodeProperties.GetJoiningGroup(next) is UnicodeJoiningGroup.Alef;

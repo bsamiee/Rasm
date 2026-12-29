@@ -28,7 +28,7 @@ public closed record ObjectPlacement {
 
     public sealed record Tidy : ObjectPlacement;
 
-    public sealed record Layered : ObjectPlacement;
+    public sealed record Layered(int Seed = 0) : ObjectPlacement;
 
     public sealed record Within(RectangleF Bounds) : ObjectPlacement;
 
@@ -156,9 +156,10 @@ public closed record ObjectPlacement {
         }
 
         public Seq<PointF> Solve(Seq<ObjectPlacement> placements) {
-            Lazy<Seq<Seq<int>>> layers = new(() => {
+            Func<int, Seq<Seq<int>>> layers = memoUnsafe((int seed) => {
                 ObjectQuery moved = new(rows.Flatten().Strict());
-                return WireGraph.Of(new Connectivity((moved | (moved.Related(Relationship.Inputs) & moved.Related(Relationship.Outputs))).Find(document))).Layers()
+                Connectivity graph = new((moved | (moved.Related(Relationship.Inputs) & moved.Related(Relationship.Outputs))).Find(document));
+                return new WireGraph(graph, seed).Layers
                     .Map(layer => layer.Choose(_places.Value.Find).Distinct().Strict()).Filter(static layer => !layer.IsEmpty).Strict();
             });
             Func<SnapTo, Seq<PointF>> snapped = memoUnsafe((SnapTo grid) => boxes.Map(box => grid.Snapped(box.Pivot)).Strict());
@@ -169,12 +170,9 @@ public closed record ObjectPlacement {
                 Bounds: box.Bounds + new PointF(x[at] - box.Pivot.X, 0f))).Strict();
             Lazy<(Seq<int> Order, Seq<(int A, int B)> Pairs)> vertical = new(() => Horizon(Orientation.Vertical, placedX, static (_, _) => true));
             Seq<float> rawY = Solved(Orientation.Vertical, placements, placedX, layers, snapped, vertical);
-            bool tidy = placements.Exists(static placement => placement is Tidy);
-            ILookup<int, int> above = tidy
-                ? vertical.Value.Pairs.ToLookup(static pair => pair.B, static pair => pair.A)
-                : Enumerable.Empty<int>().ToLookup(static at => at);
-            HashMap<int, float> nudged = tidy
-                ? vertical.Value.Order.Fold(HashMap<int, float>(), (held, at) => {
+            Seq<float> y = placements.Find(static placement => placement is Tidy).Map(_ => {
+                ILookup<int, int> above = vertical.Value.Pairs.ToLookup(static pair => pair.B, static pair => pair.A);
+                HashMap<int, float> nudged = vertical.Value.Order.Fold(HashMap<int, float>(), (held, at) => {
                     float floor = above[at].Aggregate(float.NegativeInfinity, (highest, prior) =>
                         float.Max(highest, boxes[prior].Bounds.Top + (held.Find(prior).IfNone(rawY[prior]) - boxes[prior].Pivot.Y) + boxes[prior].Bounds.Height));
                     float current = rawY[at];
@@ -185,9 +183,9 @@ public closed record ObjectPlacement {
                         : boxes[at].Bounds.Top + (shifted - boxes[at].Pivot.Y) >= floor ? shifted
                         : shifted + 2f * (float.BitIncrement(scale) - scale);
                     return next == current ? held : held.Add(at, next);
-                })
-                : HashMap<int, float>();
-            Seq<float> y = nudged.IsEmpty ? rawY : rawY.Map((value, at) => nudged.Find(at).IfNone(value)).Strict();
+                });
+                return nudged.IsEmpty ? rawY : rawY.Map((value, at) => nudged.Find(at).IfNone(value)).Strict();
+            }).IfNone(rawY);
             return x.Zip(y, static (left, top) => new PointF(left, top));
         }
 
@@ -200,7 +198,7 @@ public closed record ObjectPlacement {
             Orientation axis,
             Seq<ObjectPlacement> placements,
             Seq<(PointF Pivot, RectangleF Bounds)> placed,
-            Lazy<Seq<Seq<int>>> layers,
+            Func<int, Seq<Seq<int>>> layers,
             Func<SnapTo, Seq<PointF>> snapped,
             Lazy<(Seq<int> Order, Seq<(int A, int B)> Pairs)> vertical) {
             Seq<Variable> pivots = boxes.Map(static _ => new Variable()).Strict();
@@ -258,14 +256,15 @@ public closed record ObjectPlacement {
                 Align align when align.Axis == axis => AlignedTogether(align),
                 Distribute even when even.Axis == axis => Spaced(Ordered(), None),
                 Stack stack when stack.Axis == axis => Spaced(Ordered(), stack.Gap.IfNone(axis.Gap(settings))),
-                Align or Distribute or Stack => [],
-                Level => [],
+                Align or Distribute or Stack or Level => [],
                 Tidy => tidy.Value,
-                Layered when axis is Orientation.Horizontal => layers.Value.Zip(layers.Value.Tail, static (a, b) => (A: a, B: b, Boundary: new Variable()))
-                    .Bind(row => row.A.Map(a => Constraint.LessEqual(Side(a, 1f), row.Boundary, Strength.Strong))
-                        + row.B.Map(b => Constraint.GreaterEqual(Side(b, 0f) - row.Boundary, axis.Gap(settings), Strength.Strong)))
-                    + layers.Value.Bind(layer => layer.Zip(layer.Tail, (a, b) => Constraint.Equal(Side(a, 0f), Side(b, 0f), Strength.Strong))),
-                Layered => layers.Value.Bind(layer => Spaced(layer, Some(axis.Gap(settings)))),
+                Layered layout => layers(layout.Seed) switch {
+                    var columns when axis is Orientation.Horizontal => columns.Zip(columns.Tail, static (a, b) => (A: a, B: b, Boundary: new Variable()))
+                        .Bind(row => row.A.Map(a => Constraint.LessEqual(Side(a, 1f), row.Boundary, Strength.Strong))
+                            + row.B.Map(b => Constraint.GreaterEqual(Side(b, 0f) - row.Boundary, axis.Gap(settings), Strength.Strong)))
+                        + columns.Bind(layer => layer.Zip(layer.Tail, (a, b) => Constraint.Equal(Side(a, 0f), Side(b, 0f), Strength.Strong))),
+                    var columns => columns.Bind(layer => Spaced(layer, Some(axis.Gap(settings)))),
+                },
                 Within frame => _indices.Bind(at => Seq(
                     Constraint.GreaterEqual(Side(at, 0f), axis.Edge(frame.Bounds, 0f), Strength.Strong),
                     Constraint.LessEqual(Side(at, 1f), axis.Edge(frame.Bounds, 1f), Strength.Strong))),

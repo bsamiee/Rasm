@@ -90,13 +90,13 @@ public sealed record CommandMenu<TAction>(
            let refresh = Context.Bind(state => bindings.IterM(binding => binding.Refresh(state.Document, state.Available)))
            let follow = Context.Bind(state =>
                Scopes.Replace(watcher, state.Available && !rules.IsEmpty
-                       ? Monoid.combine(rules.Map(rule => rule.Changed(state.Document))).PerTurn().Within(_ => refresh, Delivery.Posted)
+                       ? Monoid.combine(rules.Map(rule => rule.Changed(state.Document))).Signal(perTurn: true).Within(_ => refresh, Delivery.Posted)
                        : unitIO)
                    .Scoped(Some(scope))
                >> bindings.IterM(binding => binding.Refresh(state.Document, state.Available)))
            from first in follow
            from opened in HostEvent.Of<EventArgs>(h => menu.Opening += h, h => menu.Opening -= h).Within(_ => follow)
-           from changed in documents.PerTurn().Within(_ => follow, Delivery.Posted)
+           from changed in documents.Signal(perTurn: true).Within(_ => follow, Delivery.Posted)
            select unit;
 
     // --- [PROJECTION]
@@ -278,18 +278,16 @@ public static class MenuEntry {
 
     private static Seq<MenuEntry<TAction>> Shown<TAction>(Seq<MenuEntry<TAction>> entries) where TAction : notnull
         => toSeq(entries.Segment(static entry => entry.Item.IsNone))
-            .Map(static run => (Gap: toSeq(run).Filter(static entry => entry.Item.IsNone), Rows: toSeq(run).Choose(Shown).Strict()))
+            .Map(static run => (Gap: run[0], Rows: toSeq(run).Choose(Shown).Strict()))
             .Filter(static run => !run.Rows.IsEmpty)
-            .Map(static (run, index) => index is 0 ? run.Rows : run.Gap + run.Rows)
+            .Map(static (run, index) => index is 0 ? run.Rows : run.Gap.Cons(run.Rows))
             .Flatten()
             .Strict();
 
     private static Option<MenuEntry<TAction>> Shown<TAction>(MenuEntry<TAction> entry) where TAction : notnull
-        => entry.Item.Filter(static item => item.Presentation.Platforms.IsCurrent).Bind(_ => (entry.Children.IsEmpty, Shown(entry.Children)) switch {
-            (true, _) => Some(entry),
-            (false, { IsEmpty: false } children) => Some(entry with { Children = children }),
-            (false, _) => None,
-        });
+        => entry.Item.Filter(static item => item.Presentation.Platforms.IsCurrent).Bind(_ => entry.Children.IsEmpty
+            ? Some(entry)
+            : Shown(entry.Children) is { IsEmpty: false } children ? Some(entry with { Children = children }) : None);
 }
 
 public static class CommandMenu {

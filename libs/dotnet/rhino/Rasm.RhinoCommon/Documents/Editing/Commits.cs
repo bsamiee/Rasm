@@ -106,7 +106,7 @@ public static class Commits {
             let followed = drain.Bind(rows => when(!rows.IsEmpty, Commit(doc, name, change(rows).Ensuring(drain.Map(unit)))).As())
             from gathered in touched.Within(row => when(doc is { UndoActive: false, RedoActive: false }, pending.Exchange(rows => rows.Add(row)).Map(unit)).As())
             from closed in Closing(doc).Within(_ => followed)
-            from later in touched.PerTurn(unit, static (_, _) => unit).Within(_ => when(IO.lift(() => !doc.UndoRecordingIsActive), followed).As())
+            from later in touched.Signal(perTurn: true).Within(_ => when(IO.lift(() => !doc.UndoRecordingIsActive), followed).As())
             select unit);
 
     // --- [REDRAW]

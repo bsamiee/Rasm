@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using LanguageExt.ClassInstances;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -36,14 +37,14 @@ internal sealed class ColorChannels {
     internal (Seq<(string Name, Scale Scale)> Channels, Seq<int> Sliders, Option<(int X, int Y, bool FlipY)> Plane) Layout { get; }
 
     internal ColorChannels(ColourSpace space, Unicolour seed) {
-        ColourTriplet source = seed.GetRepresentation(space).Triplet;
+        ColourTriplet source = seed.GetTriplet(space);
         (Space, Hue, _gamut, _initial, Layout) = (space, source.HueIndex ?? -1, seed.Configuration, source.Tuple, Describe(space, source.Tuple));
     }
 
     internal (double, double, double) Read(Unicolour color) {
         Unicolour converted = ColorPicker.In(color, _gamut);
         (double, double, double) held = Space is ColourSpace.Rgb255 ? (converted.Rgb.R * byte.MaxValue, converted.Rgb.G * byte.MaxValue, converted.Rgb.B * byte.MaxValue)
-            : converted.GetRepresentation(Space).Tuple;
+            : converted.GetTriplet(Space).Tuple;
         return Hue >= 0 ? With(held, Hue, double.DegreesToRadians(double.IsFinite(At(held, Hue)) ? At(held, Hue)
             : double.IsFinite(At(_initial, Hue)) ? At(_initial, Hue) : 0d)) : held;
     }
@@ -72,11 +73,7 @@ internal sealed class ColorChannels {
             ],
             _ => [
                 ColorPicker.Spread(Color(low, middle), Color(high, middle), Space),
-                new Paint.Gradient(new ColorRamp.Smooth([
-                    new RampStop(Color(low, top), Fraction.MinValue),
-                    new RampStop(Color(low, middle, 0d), Fraction.Half),
-                    new RampStop(Color(low, bottom), Fraction.MaxValue),
-                ]), new GradientShape.Linear(90f)),
+                new Paint.Gradient(ColorPicker.Ramp(ColourSpace.Oklab, Color(low, top), Color(low, middle, 0d), Color(low, bottom)), new GradientShape.Linear(90f)),
             ],
         };
     }
@@ -183,7 +180,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
                 : space is ColourSpace.Hsl or ColourSpace.Okhsl && index is 2
                     ? new Paint.Gradient(Ramp(space, At(scale.Limits.Low), At((float)Fraction.Half), At(scale.Limits.High)), new GradientShape.Linear(0f))
                     : Spread(At(scale.Limits.Low), At(scale.Limits.High), space is ColourSpace.Rgb255 ? ColourSpace.Rgb : space);
-            return Channel(name, Readout.Words.Write(culture, $"Color.{name}"), scale,
+            return Channel(name, scale,
                 held => ColorChannels.At(model.Read(held), index),
                 (held, channel) => model.Make(ColorChannels.With(model.Read(held), index, channel), held.Alpha.A), ground);
         });
@@ -192,12 +189,21 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             .. plane.Map<View>(axes => Plane(model, ControlKind.Pad, axes, model.Ground(initial, axes))).ToSeq(),
             .. rows,
             .. color.IsInRgbGamut ? [] : Seq<View>(Mapping(color, culture)),
-            .. Alpha ? Seq<View>(Channel(nameof(Alpha), Readout.Words.Write(culture, "Color.Alpha"), Scale.Percent, static held => held.Alpha.A,
+            .. Alpha ? Seq<View>(Channel(nameof(Alpha), Scale.Percent, static held => held.Alpha.A,
                 (held, alpha) => In(held, color.Configuration).WithAlpha(alpha), Spread(color.WithAlpha(0d), color.WithAlpha(1d)))) : [],
             TextField.Projected(Value with { Key = new Key.Named(nameof(TextField)).Under(Value.Key) },
                 held => ColorText.Written(held, space), (_, typed) => ColorText.Read(typed, color.Configuration, culture)),
             .. offered.IsEmpty ? [] : Seq<View>(Choices(offered)),
         ]) { Gap = Gap.Row, Width = Sizing.Fill };
+
+        Slider<double> Channel(string key, Scale scale, Func<Unicolour, double> read, Func<Unicolour, double, Fin<Unicolour>> write, Paint ground)
+            => new(Value.Focused(held => Some(read(held)), write, new Domain<double>.Measured(scale)) with {
+                Key = new Key.Named(key).Under(Value.Key),
+                Name = Readout.Words.Write(culture, $"Color.{key}"),
+            }) {
+                Behind = [Patched(ground)],
+                Style = ElementStyle.None with { Rules = s_channel },
+            };
     }
 
     private Pad<UnitPoint> Plane(ColorChannels model, ControlKind kind, (int X, int Y, bool FlipY) axes, Seq<Paint> ground) {
@@ -224,7 +230,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
 
     private Pad<UnitPoint> Wheel(Unicolour color) {
         ColourSpace active = ActiveSpace(color);
-        ColorChannels model = new(active is not ColourSpace.Hwb && color.GetRepresentation(active).Triplet.HueIndex is not null ? active : ColourSpace.Hsb, color);
+        ColorChannels model = new(active is not ColourSpace.Hwb && color.GetTriplet(active).HueIndex is not null ? active : ColourSpace.Hsb, color);
         (double, double, double) coord = model.Read(color);
         Unicolour neutral = model.Make(ColorChannels.With(coord, 1, 0d), 1d);
         return Plane(model, ControlKind.Sphere, (model.Hue, 1, false), [
@@ -247,15 +253,6 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
                 Key = new Key.Named(nameof(GamutMapping)).Under(Value.Key),
             }) { Align = UnitPoint.Center, Width = Sizing.Fill };
     }
-
-    private Slider<double> Channel(string key, string name, Scale scale, Func<Unicolour, double> read, Func<Unicolour, double, Unicolour> write, Paint ground)
-        => new(Value.Focused(held => Some(read(held)), (held, channel) => write(held, channel), new Domain<double>.Measured(scale)) with {
-            Key = new Key.Named(key).Under(Value.Key),
-            Name = name,
-        }) {
-            Behind = [Patched(ground)],
-            Style = ElementStyle.None with { Rules = s_channel },
-        };
 
     private ColourSpace ActiveSpace(Unicolour color)
         => (Space, color.IsInRgbGamut) switch {
@@ -281,7 +278,7 @@ internal static class ColorText {
         internal bool Turns { get; init; }
     }
 
-    private sealed record ColorFunction(ColourSpace Space, params Seq<Channel> Channels) {
+    private sealed record ColorFunction(ColourSpace Space, Channel First, Channel Second, Channel Third) {
         internal Configuration Gamut { get; init; } = Configuration.Default;
     }
 
@@ -297,19 +294,21 @@ internal static class ColorText {
     private static readonly ColorFunction s_hsl = new(ColourSpace.Hsl, s_hue, s_unit, s_unit);
     private static readonly ColorFunction s_hsb = new(ColourSpace.Hsb, s_hue, s_unit, s_unit);
 
-    private static readonly HashMap<string, ColorFunction> s_functions = HashMap(
+    private static readonly HashMap<EqStringOrdinalIgnoreCase, string, ColorFunction> s_functions = [
         ("RGB", s_rgb), ("RGBA", s_rgb), ("HSL", s_hsl), ("HSLA", s_hsl), ("HSB", s_hsb), ("HSV", s_hsb),
         ("HWB", new ColorFunction(ColourSpace.Hwb, s_hue, s_unit, s_unit)),
         ("OKLAB", new ColorFunction(ColourSpace.Oklab, s_unit, new Channel(ColorChannels.OklabAxis), new Channel(ColorChannels.OklabAxis))),
         ("OKLCH", new ColorFunction(ColourSpace.Oklch, s_unit, new Channel(ColorChannels.OklabAxis, 0d), s_hue)),
         ("LAB", new ColorFunction(ColourSpace.Lab, s_hundred, new Channel(ColorChannels.LabAxis), new Channel(ColorChannels.LabAxis)) { Gamut = s_d50 }),
-        ("LCH", new ColorFunction(ColourSpace.Lchab, s_hundred, new Channel(ColorChannels.LchChroma, 0d), s_hue) { Gamut = s_d50 }));
+        ("LCH", new ColorFunction(ColourSpace.Lchab, s_hundred, new Channel(ColorChannels.LchChroma, 0d), s_hue) { Gamut = s_d50 }),
+    ];
 
-    private static readonly HashMap<string, ColorFunction> s_profiles = HashMap(
+    private static readonly HashMap<EqStringOrdinalIgnoreCase, string, ColorFunction> s_profiles = [
         ("SRGB", s_srgb), ("SRGB-LINEAR", new ColorFunction(ColourSpace.RgbLinear, s_free, s_free, s_free)),
         ("DISPLAY-P3", s_srgb with { Gamut = new Configuration(RgbConfiguration.DisplayP3) }), ("A98-RGB", s_srgb with { Gamut = new Configuration(RgbConfiguration.A98) }),
         ("PROPHOTO-RGB", s_srgb with { Gamut = new Configuration(RgbConfiguration.ProPhoto) }), ("REC2020", s_srgb with { Gamut = new Configuration(RgbConfiguration.Rec2020) }),
-        ("XYZ", s_xyz), ("XYZ-D65", s_xyz), ("XYZ-D50", s_xyz with { Gamut = s_d50 }));
+        ("XYZ", s_xyz), ("XYZ-D65", s_xyz), ("XYZ-D50", s_xyz with { Gamut = s_d50 }),
+    ];
 
     internal static string Written(Unicolour color, ColourSpace space) {
         (ColourSpace syntax, string name) = space switch {
@@ -325,8 +324,8 @@ internal static class ColorText {
         Unicolour srgb = ColorPicker.In(color, syntax is ColourSpace.Lab or ColourSpace.Lchab ? s_d50 : Configuration.Default);
         Alpha alpha = srgb.Alpha.Clipped;
         return (syntax, srgb.IsInRgbGamut) switch {
-            (ColourSpace.Rgb, true) when srgb.Rgb.Tuple == ((double)srgb.Rgb.Byte255.R / byte.MaxValue, (double)srgb.Rgb.Byte255.G / byte.MaxValue,
-                (double)srgb.Rgb.Byte255.B / byte.MaxValue) && alpha.A == (double)alpha.A255 / byte.MaxValue
+            (ColourSpace.Rgb, true) when srgb.Rgb255 is var bytes && alpha.A == (double)alpha.A255 / byte.MaxValue
+                && srgb.Rgb.Tuple == (bytes.First / byte.MaxValue, bytes.Second / byte.MaxValue, bytes.Third / byte.MaxValue)
                 => alpha.A < 1d ? srgb.Hex + alpha.Hex : srgb.Hex,
             (ColourSpace.Rgb or ColourSpace.Hsl or ColourSpace.Hwb, false) => Format(srgb, ColourSpace.RgbLinear, "color", alpha.A),
             (ColourSpace.Oklch or ColourSpace.Oklab, _) when srgb.Oklab.L is < 0d or > 1d => Format(srgb, ColourSpace.RgbLinear, "color", alpha.A),
@@ -335,7 +334,7 @@ internal static class ColorText {
     }
 
     private static string Format(Unicolour color, ColourSpace space, string name, double alpha) {
-        (double first, double second, double third) = color.GetRepresentation(space).Tuple;
+        (double first, double second, double third) = color.GetTriplet(space);
         static double Shown(double value) => double.IsFinite(value) ? value : 0d;
         string body = space switch {
             ColourSpace.Hsl or ColourSpace.Hwb => string.Create(CultureInfo.InvariantCulture, $"{Shown(first):R} {second * 100d:R}% {third * 100d:R}%"),
@@ -350,7 +349,7 @@ internal static class ColorText {
         string input = typed.Trim();
         int open = input.IndexOf('(', StringComparison.Ordinal);
         return (open > 0 && input.EndsWith(')')
-            ? Function(input[..open].Trim().ToUpperInvariant(), QuantityFormat.DecimalDigits(input[(open + 1)..^1]), culture).ToFin(Fault.Of(SkiaReason.Unreadable, input))
+            ? Function(input[..open].Trim(), QuantityFormat.DecimalDigits(input[(open + 1)..^1]), culture).ToFin(Fault.Of(SkiaReason.Unreadable, input))
             : Optional(Css.FromName(input)).Match(
                 Some: static named => named,
                 None: () => Try.lift(() => new Unicolour(Expanded(input))).Run().MapFail(error => Fault.Of(SkiaReason.Unreadable, input, inner: error))))
@@ -373,16 +372,17 @@ internal static class ColorText {
         };
 
         Option<Unicolour> Made(string[] tokens)
-            => (name, tokens) switch {
-                ("COLOR", [var profile, var x, var y, var z, var opacity]) => s_profiles.Find(profile.ToUpperInvariant()).Bind(function => Colored(function, x, y, z, opacity)),
-                (_, [var x, var y, var z, var opacity]) => s_functions.Find(name).Bind(function => Colored(function, x, y, z, opacity)),
+            => tokens switch {
+                [var profile, var x, var y, var z, var opacity] when string.Equals(name, "color", StringComparison.OrdinalIgnoreCase)
+                    => s_profiles.Find(profile).Bind(function => Colored(function, x, y, z, opacity)),
+                [var x, var y, var z, var opacity] => s_functions.Find(name).Bind(function => Colored(function, x, y, z, opacity)),
                 _ => None,
             };
 
         Option<Unicolour> Colored(ColorFunction function, string x, string y, string z, string alpha)
-            => from first in Read(function.Channels[0], x)
-               from second in Read(function.Channels[1], y)
-               from third in Read(function.Channels[2], z)
+            => from first in Read(function.First, x)
+               from second in Read(function.Second, y)
+               from third in Read(function.Third, z)
                from opacity in Read(s_unit, alpha)
                select new Unicolour(function.Gamut, function.Space, first, second, third, opacity);
 

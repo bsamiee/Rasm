@@ -28,12 +28,10 @@ public sealed record WaveScene(
     public Option<KernelResource> Raised { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
-        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_wave_scene row) => ref row.bodies), Bodies, Forcing, Speeds, Raised).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_wave_scene>(new[] {
-            new simulation_wave_scene {
-                speed = (float)Speed.MetersPerSecond, damping = (float)Damping.PerSecond, absorption = (float)Shore.Meters, passing = sheet.Passing,
-                bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
-                forcing = SimulationLibrary.Pointer(sheet.Textures[0]), speeds = SimulationLibrary.Pointer(sheet.Textures[1]), raised = SimulationLibrary.Pointer(sheet.Textures[2]),
-            },
+        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_wave_scene row) => ref row.bodies), Bodies, Forcing, Speeds, Raised).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_wave_scene>(new simulation_wave_scene {
+            speed = (float)Speed.MetersPerSecond, damping = (float)Damping.PerSecond, absorption = (float)Shore.Meters, passing = sheet.Passing,
+            bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
+            forcing = SimulationLibrary.Pointer(sheet.Textures[0]), speeds = SimulationLibrary.Pointer(sheet.Textures[1]), raised = SimulationLibrary.Pointer(sheet.Textures[2]),
         })));
 }
 
@@ -66,16 +64,14 @@ public sealed record ShallowWater(UnitsNet.Length Depth) {
     public Option<KernelResource> Sea { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
-        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_shallow_scene row) => ref row.bodies), Bodies, Bed, Raised, Inflow, Pressure, Sea).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_shallow_scene>(new[] {
-            new simulation_shallow_scene {
-                water = new() {
-                    depth = (float)Depth.Meters, friction = Friction, tension = Tension, viscosity = Viscosity, dispersion = Dispersion, seepage = (float)Seepage.MetersPerSecond,
-                    evaporation = (float)Evaporation.MetersPerSecond, wind = Wind, cycles = Cycles,
-                },
-                passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
-                bed = SimulationLibrary.Pointer(sheet.Textures[0]), raised = SimulationLibrary.Pointer(sheet.Textures[1]), inflow = SimulationLibrary.Pointer(sheet.Textures[2]),
-                pressure = SimulationLibrary.Pointer(sheet.Textures[3]), sea = SimulationLibrary.Pointer(sheet.Textures[4]),
+        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_shallow_scene row) => ref row.bodies), Bodies, Bed, Raised, Inflow, Pressure, Sea).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_shallow_scene>(new simulation_shallow_scene {
+            water = new() {
+                depth = (float)Depth.Meters, friction = Friction, tension = Tension, viscosity = Viscosity, dispersion = Dispersion, seepage = (float)Seepage.MetersPerSecond,
+                evaporation = (float)Evaporation.MetersPerSecond, wind = Wind, cycles = Cycles,
             },
+            passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
+            bed = SimulationLibrary.Pointer(sheet.Textures[0]), raised = SimulationLibrary.Pointer(sheet.Textures[1]), inflow = SimulationLibrary.Pointer(sheet.Textures[2]),
+            pressure = SimulationLibrary.Pointer(sheet.Textures[3]), sea = SimulationLibrary.Pointer(sheet.Textures[4]),
         })));
 }
 
@@ -137,11 +133,9 @@ public sealed record ReactionScene(Reaction Pattern) {
     public Option<KernelResource> Grain { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
-        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_reaction_scene row) => ref row.bodies), Bodies, Raised, Rates, Pace, Grain).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_reaction_scene>(new[] {
-            new simulation_reaction_scene {
-                parameters = Pattern.Parameters(), passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
-                raised = SimulationLibrary.Pointer(sheet.Textures[0]), rates = SimulationLibrary.Pointer(sheet.Textures[1]), pace = SimulationLibrary.Pointer(sheet.Textures[2]), grain = SimulationLibrary.Pointer(sheet.Textures[3]),
-            },
+        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_reaction_scene row) => ref row.bodies), Bodies, Raised, Rates, Pace, Grain).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_reaction_scene>(new simulation_reaction_scene {
+            parameters = Pattern.Parameters(), passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
+            raised = SimulationLibrary.Pointer(sheet.Textures[0]), rates = SimulationLibrary.Pointer(sheet.Textures[1]), pace = SimulationLibrary.Pointer(sheet.Textures[2]), grain = SimulationLibrary.Pointer(sheet.Textures[3]),
         })));
 }
 
@@ -153,11 +147,9 @@ public sealed record CrystalScene(Crystal Pattern) {
     public Option<KernelResource> Vapor { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
-        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_crystal_scene row) => ref row.bodies), Bodies, Raised, Vapor).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_crystal_scene>(new[] {
-            new simulation_crystal_scene {
-                parameters = Pattern.Parameters(), passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
-                raised = SimulationLibrary.Pointer(sheet.Textures[0]), vapor = SimulationLibrary.Pointer(sheet.Textures[1]),
-            },
+        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_crystal_scene row) => ref row.bodies), Bodies, Raised, Vapor).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_crystal_scene>(new simulation_crystal_scene {
+            parameters = Pattern.Parameters(), passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
+            raised = SimulationLibrary.Pointer(sheet.Textures[0]), vapor = SimulationLibrary.Pointer(sheet.Textures[1]),
         })));
 }
 

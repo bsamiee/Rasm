@@ -90,7 +90,7 @@ public closed record WidgetHost {
                 .Choose(args => Conversions.Present(args.View?.Document is null || Includes(args.View), unit))
                 + Viewports.DetailChanged.Choose(args => Conversions.Present(args.PageView is { } page && Includes(page), unit))
                 + Viewports.PageChanged.Choose(args => Conversions.Present(Document.ForAll(doc => doc.RuntimeSerialNumber == args.DocumentSerialNumber), unit)))
-                .PerTurn().Signal();
+                .Signal(perTurn: true);
     }
 
     public sealed record DocumentObject(RhinoDoc Document, (string Singular, string Plural) Name) : WidgetHost {
@@ -150,7 +150,8 @@ public closed record WidgetHost {
             WidgetNeeds Requested(Widget widget) => requirements | Needs(widget, source.Responses.GripsDeleted.IsSome);
             WidgetNeeds Unserved(Widget widget) => Requested(widget) & ~(WidgetNeeds.OneViewport | WidgetNeeds.Output);
             return Native.Available && this is not (Overlay { UseManaged: true } or Grips { UseManaged: true })
-                ? WidgetPeer<TState>.Mount(source, document, first, define, cameras, retire, store, adopted).Map(WidgetPeer<TState>.Mounted)
+                ? WidgetPeer<TState>.Mount(source, document, first, define, cameras, retire, store, adopted)
+                    .Map(WidgetPeer<TState>.Mounted)
                 : this switch {
                     DocumentObject or Unselectable => IO.fail<(ShownWidget, IO<Unit>)>(Fault.Of(RhinoReason.Unavailable, Requested(first.Widget))),
                     Grips grips => GripHost.Open(source, grips, first, define, cameras, Unserved, retire, store, adopted),
@@ -172,8 +173,7 @@ public closed record WidgetHost {
                         && doc.Objects.FindId(owner.Id)?.RuntimeSerialNumber == owner.RuntimeSerialNumber)
                     .Map(static owner => (owner.Id, owner.RuntimeSerialNumber)))),
             static doc => DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()
-                + DocumentEvents.ObjectAdded.In(doc).Signal() + DocumentEvents.ObjectDeleted.In(doc).Signal() + DocumentEvents.ObjectUndeleted.In(doc).Signal()
-                + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal());
+                + DocumentEvents.ObjectChanges(doc).Signal() + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal());
 
     private sealed record Installation(EnvIO Scope, Option<uint> Serial, ShownWidget Widget);
 
@@ -295,8 +295,8 @@ public closed record WidgetHost {
             Overlay { In: ViewportTarget } overlay when !overlay.In.FollowsActive => WidgetNeeds.OneViewport,
             Overlay or Drawn => WidgetNeeds.None,
         }) | (widget.ParticipatesInOutput ? WidgetNeeds.Output : WidgetNeeds.None), (needs, row) => needs
-            | (row.First is { Input: not PartInput.Passive } or { Click.IsSome: true } or { Secondary.IsSome: true } ? WidgetNeeds.Keys : WidgetNeeds.None)
-            | (row.First is { Step.IsSome: true } or { Scroll.IsSome: true } or { Fields.IsEmpty: false } ? WidgetNeeds.Wheel : WidgetNeeds.None)
+            | (row.First.Interactive ? WidgetNeeds.Keys : WidgetNeeds.None)
+            | (row.First.Scrollable ? WidgetNeeds.Wheel : WidgetNeeds.None)
             | (row.First.Input is PartInput.Carry ? WidgetNeeds.Cursor : WidgetNeeds.None)
             | (this is Grips && row.First.Input is PartInput.Hold { Drag: var drag }
                 && (drag.Guide.Constraint.IsSome || drag.Motions.Exists(static motion => Handles.Ranged(motion.By).IsSome)) ? WidgetNeeds.GripConstraint : WidgetNeeds.None)

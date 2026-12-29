@@ -109,7 +109,7 @@ internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rh
     }
 
     private static IOperation? RecordedDocument(IOperation undo)
-        => undo is IObjectCreationOperation creation ? creation.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value : CallGraph.Instance(undo);
+        => undo is IObjectCreationOperation creation ? Argument(creation, 0) : CallGraph.Instance(undo);
 
     private ImmutableArray<object> Identity(IOperation? value, DataFlow flow)
         => value switch {
@@ -134,7 +134,7 @@ internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rh
 
         bool MayClose(IInvocationOperation closing, IOperation serial)
             => flow.ReachingDefinitions(serial).Any(origin => origin switch {
-                { ConstantValue: { HasValue: true, Value: 0u } } => false,
+                { ConstantValue.Value: 0u } => false,
                 IInvocationOperation acquired when IsOneOf(acquired.TargetMethod, rhino.UndoRecords)
                     => Opens(acquired) && flow.Before(closing, Opens).Nearest.Any(open => open.Syntax == acquired.Syntax),
                 IPropertyReferenceOperation { Property: var current, Instance: var owner } when IsOneOf(current, _recordSerials) => Matches(owner),

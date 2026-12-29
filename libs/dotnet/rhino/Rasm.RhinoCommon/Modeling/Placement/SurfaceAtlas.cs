@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Units;
 using RectangleBinPacking;
 using SuperLinq;
@@ -21,6 +22,10 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
 
     [Range(0, int.MaxValue)] public int Gutter { get; init; } = 4;
 
+    public MeshUnwrapMethod Method { get; init; } = MeshUnwrapMethod.ARAP;
+
+    public FreeRectChoiceHeuristic Packing { get; init; } = FreeRectChoiceHeuristic.RectBottomLeftRule;
+
     public IO<AtlasMesh> Run(Conditions conditions, Mesh mesh)
         => Operations.Detached(Seq(mesh), held =>
             (from sized in IO.lift(Fault.Unless(Texel is > 0d and < double.PositiveInfinity && Gutter >= 0, RhinoReason.OutOfRange, (Texel, Gutter)))
@@ -35,8 +40,8 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
              from corners in Flattened(conditions.Tolerances, part, sheet, pieces)
              let packed = Packed(pieces, corners)
              let places = laid.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index)
-             from atlas in Calls.Of(() => Laid(held[0], points, packed.Texels, triangles.SelectMany((triangle, index) => triangle.Corners.Select((vertex, at) =>
-                 (Vertex: vertex, At: places.TryGetValue(index, out int place) ? packed.Corners[3 * place + at] : new Point2d(-1d, -1d))))))
+             from atlas in Calls.Of(() => Laid(held[0], points, triangles.SelectMany((triangle, index) => triangle.Corners.Select((vertex, at) =>
+                 (Vertex: vertex, At: places.TryGetValue(index, out int place) ? (Point2f)packed.Corners[3 * place + at] : new Point2f(-1f, -1f))))))
              select new AtlasMesh(atlas, toSeq(triangles).Map(static triangle => triangle.Source).Strict(),
                  toSeq(Enumerable.Range(0, triangles.Length).Select(index => places.TryGetValue(index, out int place) ? sheet.Pieces[place] : -1)).Strict(), packed.Texels)).Bracket());
 
@@ -62,7 +67,7 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
 
     private IO<Point2d[]> Flattened(Tolerances tolerances, Mesh part, UnfoldedMesh sheet, ILookup<int, int> pieces)
         => Calls.Each(Curved(tolerances, part, sheet).Map(piece => pieces[piece].ToArray())
-            .Map(faces => Unwrapped(part, faces).Map(found => (Faces: faces, Corners: found))))
+            .Map(faces => Unwrapped(part, faces, tolerances).Map(found => (Faces: faces, Corners: found))))
             .Map(unwrapped => Enumerable.Range(0, sheet.Flat.Vertices.Count)
                 .Select(index => (Index: index, Point: new Point2d(sheet.Flat.Vertices.Point3dAt(index))))
                 .Concat(unwrapped.Choose(static row => row.Corners.Map(found => (row.Faces, Corners: found)))
@@ -71,7 +76,6 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
 
     private Seq<int> Curved(Tolerances tolerances, Mesh part, UnfoldedMesh sheet) {
         Point3d[] points = part.Vertices.ToPoint3dArray();
-        double grain = 8d * (MathF.BitIncrement(1f) - 1f) * points.Max(static point => point.MaximumCoordinate);
         FrozenSet<int> rim = Enumerable.Range(0, part.TopologyEdges.Count)
             .Where(edge => part.TopologyEdges.GetConnectedFaces(edge) is not [var first, var second] || sheet.Pieces[first] != sheet.Pieces[second]
                 || Conversions.Present(Vector3d.VectorAngle(sheet.Frames[first].ZAxis, sheet.Frames[second].ZAxis)).ForAll(angle => angle > Crease))
@@ -84,15 +88,15 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
             }))
             .Where(corner => !rim.Contains(corner.Vertex))
             .GroupBy(static corner => (corner.Vertex, corner.Piece))
-            .Select(around => (around.Key.Piece, Bend: double.Abs(double.Tau - around.Sum(static corner => corner.Angle)), Noise: grain / around.Min(static corner => corner.Shortest)))
+            .Select(around => (around.Key.Piece, Bend: double.Abs(double.Tau - around.Sum(static corner => corner.Angle)), Noise: tolerances.Absolute / around.Min(static corner => corner.Shortest)))
             .Where(static around => around.Bend > around.Noise)
             .GroupBy(static around => around.Piece, static around => around.Bend)
             .Where(piece => piece.Sum() > tolerances.Angle).Select(static piece => piece.Key)).Strict();
     }
 
-    private IO<Option<Point2d[]>> Unwrapped(Mesh part, int[] faces)
+    private IO<Option<Point2d[]>> Unwrapped(Mesh part, int[] faces, Tolerances tolerances)
         => (from piece in Scopes.Acquired(Calls.Of(() => Meshed(faces.Select(face => part.Faces[face]).SelectMany(static face => Seq(face.A, face.B, face.C)), part.Vertices.Point3dAt).Mesh))
-            from accepted in use(() => new MeshUnwrapper([piece])).Bind(unwrapper => IO.lift(() => unwrapper.Unwrap(MeshUnwrapMethod.ARAP)))
+            from accepted in use(() => new MeshUnwrapper(piece)).Bind(unwrapper => IO.lift(() => unwrapper.Unwrap(Method)))
             select Conversions.Present(accepted && piece.Faces.Count == faces.Length && piece.TextureCoordinates.Count == piece.Vertices.Count, piece).Bind(made => {
                 Point3d[] points = made.Vertices.ToPoint3dArray();
                 int[] vertices = [.. made.Faces.SelectMany(static face => Seq(face.A, face.B, face.C))];
@@ -101,21 +105,20 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
                     (Vector2d along, Vector2d across) = (corners[3 * face + 1] - corners[3 * face], corners[3 * face + 2] - corners[3 * face]);
                     return (along.X * across.Y - along.Y * across.X) / 2d;
                 });
-                double scale = double.Sqrt(made.Faces.Sum(face => Vector3d.CrossProduct(points[face.B] - points[face.A], points[face.C] - points[face.A]).Length) / 2d / double.Abs(signed));
-                return Conversions.Present(scale is > 0d and < double.PositiveInfinity, Upright(
+                double area = MeshFacets.AreaVectors(made, points).Sum(static vector => vector.Length);
+                double scale = double.Sqrt(area / double.Abs(signed));
+                return scale is > 0d and < double.PositiveInfinity ? Some(Upright(
                     [.. corners.Select(corner => new Point2d(double.CopySign(scale, signed) * corner.X, scale * corner.Y))],
-                    [.. vertices.Select(vertex => (points[vertex] - points[0]) * Up / Up.Length)], scale * scale * double.Abs(signed)));
+                    [.. vertices.Select(vertex => (points[vertex] - points[0]) * Up / Up.Length)], area * double.Sin(double.Min(tolerances.Angle, double.Pi / 2d)))) : None;
             })).Bracket();
 
-    private static Point2d[] Upright(Point2d[] corners, double[] heights, double area) {
-        const double Level = 1e-3d;
+    private static Point2d[] Upright(Point2d[] corners, double[] heights, double level) {
         Vector2d rise = Enumerable.Range(0, corners.Length).Aggregate(Vector2d.Zero, (held, corner) => {
             int face = corner - corner % 3;
             Vector2d across = corners[face + (corner + 2) % 3] - corners[face + (corner + 1) % 3];
             return held + heights[corner] / 2d * new Vector2d(-across.Y, across.X);
         });
-        Vector2d up = rise / rise.Length;
-        return rise.Length > Level * area ? [.. corners.Select(corner => new Point2d(corner.X * up.Y - corner.Y * up.X, corner.X * up.X + corner.Y * up.Y))] : corners;
+        return rise.Length > level && rise.Unitize() ? [.. corners.Select(corner => new Point2d(corner.X * rise.Y - corner.Y * rise.X, corner.X * rise.X + corner.Y * rise.Y))] : corners;
     }
 
     // --- [PACKING]
@@ -129,9 +132,9 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
             return (indices, new Point2d(box.Min), Texels(box.Max.X - box.Min.X), Texels(box.Max.Y - box.Min.Y));
         }).OrderByDescending(static chart => int.Max(chart.Item3, chart.Item4))];
         int width = int.Max(charts.Max(static chart => chart.Width), checked((int)double.Ceiling(double.Sqrt(charts.Sum(static chart => (double)chart.Width * chart.Height)))));
-        MaxRectsBinPack bin = new(width, int.MaxValue, allowRotations: false);
+        MaxRectsBinPack bin = new(width, int.CreateSaturating(charts.Sum(static chart => (long)chart.Height)), allowRotations: false);
         ((int[] Indices, Point2d Least, int Width, int Height) Chart, Rect Place)[] placed =
-            [.. charts.Select(chart => (chart, bin.Insert(chart.Width, chart.Height, FreeRectChoiceHeuristic.RectBottomLeftRule)))];
+            [.. charts.Select(chart => (chart, bin.Insert(chart.Width, chart.Height, Packing)))];
         int height = placed.Max(static row => row.Place.Bottom);
         Point2d[] laid = placed.SelectMany(row => row.Chart.Indices.Select(corner => {
             Vector2d at = (corners[corner] - row.Chart.Least) / Texel + new Vector2d(Gutter + 0.5d, Gutter + 0.5d);
@@ -140,10 +143,9 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
         return (laid, (width, height));
     }
 
-    private static Mesh Laid(Mesh source, Point3d[] points, (int Width, int Height) texels, IEnumerable<(int Vertex, Point2d At)> corners) {
-        (Mesh atlas, (int Vertex, long X, long Y)[] vertices) = Meshed(corners.Select(corner =>
-            (corner.Vertex, X: (long)double.Round(256d * corner.At.X * texels.Width, MidpointRounding.ToEven), Y: (long)double.Round(256d * corner.At.Y * texels.Height, MidpointRounding.ToEven))), key => points[key.Vertex]);
-        _ = atlas.TextureCoordinates.SetTextureCoordinates([.. vertices.Select(key => new Point2f(key.X / (256d * texels.Width), key.Y / (256d * texels.Height)))]);
+    private static Mesh Laid(Mesh source, Point3d[] points, IEnumerable<(int Vertex, Point2f At)> corners) {
+        (Mesh atlas, (int Vertex, Point2f At)[] vertices) = Meshed(corners, key => points[key.Vertex]);
+        _ = atlas.TextureCoordinates.SetTextureCoordinates([.. vertices.Select(static key => key.At)]);
         _ = source.Normals.Count == source.Vertices.Count
             ? atlas.Normals.SetNormals([.. vertices.Select(key => source.Normals[key.Vertex])])
             : atlas.Normals.ComputeNormals();

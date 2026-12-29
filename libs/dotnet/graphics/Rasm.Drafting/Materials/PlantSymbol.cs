@@ -40,8 +40,7 @@ public sealed partial class PlantStatus {
 }
 
 public sealed record Plant(string Kind, PlantSymbol Symbol, PlantStatus Status, UnitsNet.Length Height, UnitsNet.Length Crown, UnitsNet.Length Stem, UnitsNet.Length ClearStem) {
-    public Fin<DrawingMarks> Plan(StyleMetrics style)
-        => Symbol.Marks(Crown, Status, style, Stem).Map(marks => marks with { Key = [Key(style)] });
+    public Fin<DrawingMarks> Plan(StyleMetrics style) => Symbol.Marks(Crown, Status, style, Stem, Kind);
 
     public Fin<DrawingMarks> Elevation(StyleMetrics style) {
         UnitsNet.Length width = style.Scale.ToPaper(Crown) / 2;
@@ -53,10 +52,8 @@ public sealed record Plant(string Kind, PlantSymbol Symbol, PlantStatus Status, 
                 DraftingReason.Range, this)
             .Map(_ => new DrawingMarks(Symbol.Form(style).Rims.Map(line => (Style: Status.Stroke(style, Status.Crown), Points: line.Map(at =>
                     (X: width * at.X, Y: baseHeight + (top - baseHeight) * ((at.Y + 1d) / 2d))).Strict()))
-                + (baseHeight > UnitsNet.Length.Zero ? Seq((Style: Status.Stroke(style, Status.Stem), Points: stem)) : []), Key: [Key(style)]));
+                + (baseHeight > UnitsNet.Length.Zero ? Seq((Style: Status.Stroke(style, Status.Stem), Points: stem)) : []), Key: [Symbol.Key(Status, style, Kind)]));
     }
-
-    private (string Name, DrawingMarks Sample) Key(StyleMetrics style) => ($"{Kind}, {Status.Name}", Symbol.Key(Status, style).Sample);
 }
 
 public sealed record PlantSymbol {
@@ -77,20 +74,21 @@ public sealed record PlantSymbol {
     public static Seq<(double X, double Y)> Circle { get; } = Rim(48, static _ => 1d);
     public static Seq<Seq<(double X, double Y)>> Cross { get; } = [[(-1d, 0d), (1d, 0d)], [(0d, -1d), (0d, 1d)]];
 
-    public static Seq<(double X, double Y)> Lobed(int lobes, double depth) => Rim(lobes * 8, turn => 1d - depth * (1d - double.Abs(double.SinPi(lobes * turn / 2d))));
+    public static Seq<(double X, double Y)> Lobed(int lobes, double depth, int segmentsPerLobe = 8)
+        => Rim(lobes * segmentsPerLobe, step => 1d - depth * (1d - double.Abs(double.SinPi((double)step / segmentsPerLobe))));
 
-    public static Seq<(double X, double Y)> Spiked(int points, double depth) => Rim(points * 2, turn => double.IsEvenInteger(double.Round(turn * points, MidpointRounding.ToEven)) ? 1d : 1d - depth);
+    public static Seq<(double X, double Y)> Spiked(int points, double depth) => Rim(points * 2, step => int.IsEvenInteger(step) ? 1d : 1d - depth);
 
     public static Seq<Seq<(double X, double Y)>> Spokes(int count, double inner, double outer)
         => toSeq(Range(0, count)).Map(at => Seq(Polar(2d * at / count, inner), Polar(2d * at / count, outer))).Strict();
 
-    public static Seq<Seq<(double X, double Y)>> Forked(int count, double inner, double fork, double outer)
+    public static Seq<Seq<(double X, double Y)>> Forked(int count, double inner, double fork, double outer, double spread = 0.4d)
         => toSeq(Range(0, count)).Map(static at => 2d * at).Bind(turn => Seq(
-            Seq(Polar(turn / count, inner), Polar(turn / count, fork), Polar((turn + 0.4d) / count, outer)),
-            Seq(Polar(turn / count, fork), Polar((turn - 0.4d) / count, outer)))).Strict();
+            Seq(Polar(turn / count, inner), Polar(turn / count, fork), Polar((turn + spread) / count, outer)),
+            Seq(Polar(turn / count, fork), Polar((turn - spread) / count, outer)))).Strict();
 
-    private static Seq<(double X, double Y)> Rim(int sides, Func<double, double> radius)
-        => toSeq(Generate.LinearSpacedMap(sides + 1, 0d, 2d, turn => Polar(turn, radius(turn)))).Strict();
+    private static Seq<(double X, double Y)> Rim(int sides, Func<int, double> radius)
+        => toSeq(Range(0, sides + 1)).Map(step => Polar(2d * step / sides, radius(step))).Strict();
 
     private static (double X, double Y) Polar(double turn, double radius) => (radius * double.CosPi(turn), radius * double.SinPi(turn));
 
@@ -132,12 +130,12 @@ public sealed record PlantSymbol {
 
     // --- [MARKS]
 
-    public Fin<DrawingMarks> Marks(UnitsNet.Length crown, PlantStatus status, StyleMetrics style, Option<UnitsNet.Length> trunk = default)
+    public Fin<DrawingMarks> Marks(UnitsNet.Length crown, PlantStatus status, StyleMetrics style, Option<UnitsNet.Length> trunk = default, Option<string> kind = default)
         => (Fault.Unless(SheetBounds.Positive(crown), DraftingReason.Range, crown), Fault.Unless(trunk.ForAll(SheetBounds.Positive), DraftingReason.Range, trunk))
-            .Apply((_, _) => Drawn(style.Scale.ToPaper(crown), trunk.Map(style.Scale.ToPaper), status, style) with { Key = [Key(status, style)] }).As();
+            .Apply((_, _) => Drawn(style.Scale.ToPaper(crown), trunk.Map(style.Scale.ToPaper), status, style) with { Key = [Key(status, style, kind)] }).As();
 
-    public (string Name, DrawingMarks Sample) Key(PlantStatus status, StyleMetrics style)
-        => ($"{Name}, {status.Name}", Drawn(style.Swatch.Height, None, status, style).Moved(style.Swatch.Center.X, style.Swatch.Center.Y));
+    public (string Name, DrawingMarks Sample) Key(PlantStatus status, StyleMetrics style, Option<string> kind = default)
+        => ($"{kind.IfNone(Name)}, {status.Name}", Drawn(style.Swatch.Height, None, status, style).Moved(style.Swatch.Center.X, style.Swatch.Center.Y));
 
     internal (Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill) Form(StyleMetrics style)
         => Forms.Filter(row => row.Above.ForAll(limit => style.Scale > limit)).Last.IfNone(Forms[0]);

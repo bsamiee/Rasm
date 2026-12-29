@@ -89,32 +89,28 @@ public static class RhinoCommands {
             .Bind(accepted => Fault.Unless(accepted, RhinoReason.Declined, text))).OnMainThread;
 
     internal static IO<Result> Completed(RhinoDoc doc, Macro macro, Option<string> display, bool echo)
-        => IO.lift(() => macro.Text).Bind(text => Serialized(OpenDocument(doc).Bind(open => Completed(open, macro, text, display, echo))));
+        => IO.lift(() => macro.Script).Bind(script => Serialized(OpenDocument(doc).Bind(open => Completed(open, macro, script, display, echo))));
 
-    private static IO<Result> Completed(RhinoDoc open, Macro macro, string text, Option<string> display, bool echo) {
+    private static IO<Result> Completed(RhinoDoc open, Macro macro, (string Text, string Last) script, Option<string> display, bool echo) {
         uint serial = open.RuntimeSerialNumber;
-        Option<Guid> target = Conversions.Present(Command.LookupCommandId(macro.Chain[^1].Command, searchForEnglishName: true));
+        Option<Guid> target = Conversions.Present(Command.LookupCommandId(script.Last, searchForEnglishName: true));
         return (from seen in atomIO(Option<Result>.None)
                 from ended in Ended.In(open).Subscribe(args => ignore(seen.Swap(held => target == Some(args.CommandId) ? Some(args.CommandResult) : held)))
-                from submitted in Submitted(open, macro, text, display, echo)
+                let direct = macro.Steps.IsEmpty && macro.Then.IsNone && macro.Entry != MacroEntry.Nested && display.IsNone && !echo
+                    && target.Exists(id => !Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
+                from submitted in direct
+                    ? IO.lift(() => Guarded(() => RhinoApp.ExecuteCommand(open, script.Text[macro.Entry.Prefix.Length..]), macro.Command)).Map(Some)
+                    : Calls.Script(open, script.Text, echo, display).Map(static _ => Option<Result>.None)
                 from result in IO.lift(() => (submitted || seen.Value).ToFin(Fault.Of(target.IsSome ? RhinoReason.Unfinished : RhinoReason.Unknown, macro.Command)))
                 from alive in IO.lift(() => Fault.Unless(RhinoDoc.Live(serial).IsSome, RhinoReason.Unavailable, serial))
                 select result).Bracket()
             .MapFail(error => RhinoDoc.Live(serial).IsSome ? error : Fault.Of(RhinoReason.Unavailable, serial, inner: error));
     }
 
-    private static IO<Option<Result>> Submitted(RhinoDoc open, Macro macro, string text, Option<string> display, bool echo)
-        => macro.Steps.IsEmpty && macro.Then.IsNone && macro.Entry != MacroEntry.Nested && display.IsNone && !echo
-            && Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true)).Exists(id =>
-                !Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
-            ? IO.lift(() => Guarded(() => RhinoApp.ExecuteCommand(open, (macro.Scripted ? "_-" : "_") + macro.Command), macro.Command)).Map(Some)
-            : Calls.Script(open, text, echo, display).Map(static _ => Option<Result>.None);
-
     internal static IO<RhinoDoc> OpenDocument(RhinoDoc doc, bool includeHeadless = false)
         => IO.lift(() => {
             uint serial = doc.RuntimeSerialNumber;
-            return from open in Conversions.Present(serial).Bind(static id => Optional(RhinoDoc.FromRuntimeSerialNumber(id)))
-                       .ToFin(Fault.Of(RhinoReason.Missing, serial))
+            return from open in Conversions.Document(serial).ToFin(Fault.Of(RhinoReason.Missing, serial))
                    from live in Fault.Unless(!open.IsClosing, RhinoReason.Unavailable, serial)
                    from interactive in Fault.Unless(includeHeadless || !open.IsHeadless, RhinoReason.Unsupported, serial)
                    select open;

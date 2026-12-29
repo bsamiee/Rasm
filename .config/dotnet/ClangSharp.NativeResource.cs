@@ -50,6 +50,8 @@ internal sealed class NativeResource : SafeHandleZeroOrMinusOneIsInvalid {
 internal sealed unsafe class PinnedMemory : IDisposable {
     private readonly List<MemoryHandle> _held = [];
 
+    internal T* Of<T>(T? value) where T : unmanaged => value is { } held ? Of<T>(new[] { held }) : null;
+
     internal T* Of<T>(ReadOnlyMemory<T> values) where T : unmanaged {
         MemoryHandle pin = values.Pin();
         _held.Add(pin);
@@ -76,13 +78,11 @@ internal static unsafe class NativeCall {
     private static readonly TimeSpan s_reports = TimeSpan.FromMilliseconds(100);
 
     internal static T Watched<T>(IProgress<double>? progress, Watching<T> call, CancellationToken cancellation) {
-        uint[] cancelled = GC.AllocateArray<uint>(1, pinned: true);
-        double[] share = GC.AllocateArray<double>(1, pinned: true);
-        using CancellationTokenRegistration registration = cancellation.UnsafeRegister(static state => Volatile.Write(ref ((uint[])state!)[0], 1U), cancelled);
-        using Timer reports = new(_ => progress?.Report(Volatile.Read(ref share[0])), state: null, progress is null ? Timeout.InfiniteTimeSpan : s_reports, s_reports);
-        fixed (uint* stop = cancelled)
-        fixed (double* done = share)
-            return call(stop, done);
+        (uint Cancelled, double Share)[] signal = [default];
+        using CancellationTokenRegistration registration = cancellation.UnsafeRegister(_ => Volatile.Write(ref signal[0].Cancelled, 1U), state: null);
+        using Timer? reports = progress is null ? null : new(_ => progress.Report(Volatile.Read(ref signal[0].Share)), state: null, s_reports, s_reports);
+        fixed ((uint Cancelled, double Share)* state = signal)
+            return call(&state->Cancelled, &state->Share);
     }
 
     internal static UnmanagedMemoryStream Shaders(Assembly assembly, string? resource = null) {

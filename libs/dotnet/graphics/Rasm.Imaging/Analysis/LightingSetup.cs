@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Traversals;
 using UnitsNet;
@@ -19,18 +20,33 @@ namespace Rasm.Imaging.Analysis;
 public sealed partial record LightingSetup {
     public static JsonTypeInfo<LightingSetup> Json => SetupJson.Info;
 
+    public static Fin<LightingSetup> Of(PixelFrame photograph, PictureRegion region, int lamps = 3, int shortSide = 32, double contrast = 16d, float radius = 0.3f, double minimumShare = 0.02d)
+        => from asked in Fault.Unless(lamps >= 0 && shortSide > 0 && contrast is > 1d and < double.PositiveInfinity && radius is > 0f and < float.PositiveInfinity && minimumShare is > 0d and <= 1d,
+               ImagingReason.Range, (lamps, shortSide, contrast, radius, minimumShare))
+           from swatch in region.Swatch(photograph, shortSide)
+           from covered in Fault.Unless(Enumerable.Range(0, swatch.Size.Width * swatch.Size.Height).Any(cell => swatch[cell].W > 0f), ImagingReason.NoSamples, swatch.Size)
+           select Lit(new LightFit(swatch, contrast).Lights(lamps, radius, minimumShare));
+
+    internal static LightingSetup Lit((Vector3 Even, Seq<(Vector2 Center, float Sharpness, Vector3 Light)> Lamps) light)
+        => Unlit with {
+            Sky = LightSky.Even with { Level = Vector3.Dot(Gamut.StandardRgb.Luminance, light.Even), Gel = LightGel.Of(light.Even) },
+            Lamps = toSeq(light.Lamps.Map(static glow => LightRigLamp.Of(ShadingTypes.shading_light_lamp_of(glow.Center, glow.Sharpness, glow.Light)))
+                    .Filter(static lamp => float.IsFinite(lamp.Stops)).OrderByDescending(static lamp => lamp.Stops))
+                .Map(static (lamp, index) => index is 0 ? lamp with { Role = LightRigRole.Key } : lamp).Strict(),
+        };
+
     public static Seq<Preset<LightingSetup>> Named
         => Presets.Bind(static look => {
-            bool right = look.Value.Lamps.Exists(static lamp => lamp.Role is LightRigRole.Key && lamp.Toward.X > 0f) != look.Value.Mirrored;
-            (Seq<string> sided, Seq<string> own) = look.Synonyms.Partition(static name => Tells(name, "left") || Tells(name, "right"));
-            return (look with { Synonyms = own }).Cons(sided.Map(name => look with {
-                Key = name.Replace(' ', '_'),
-                Title = $"{char.ToUpperInvariant(name[0])}{name[1..]}",
-                Value = look.Value with { Mirrored = look.Value.Mirrored != (Tells(name, "right") != right) },
+            bool right = look.Value.Lamps.Exists(static lamp => lamp.Role is LightRigRole.Key && lamp.Toward.X > 0f);
+            (Seq<(string Name, string? Side)> sided, Seq<(string Name, string? Side)> own) = look.Synonyms
+                .Map(static name => (Name: name, Side: name.Split(' ').FirstOrDefault(static word => word is "left" or "right")))
+                .Strict().Partition(static alias => alias.Side is not null);
+            return (look with { Synonyms = own.Map(static alias => alias.Name).Strict() }).Cons(sided.Map(alias => look with {
+                Key = alias.Name.Replace(' ', '_'),
+                Title = $"{char.ToUpperInvariant(alias.Name[0])}{alias.Name[1..]}",
+                Value = look.Value with { Mirrored = (alias.Side is "right") != right },
                 Synonyms = [],
             }));
-
-            static bool Tells(string name, string side) => name.Split(' ').Contains(side, StringComparer.Ordinal);
         }).Strict();
 }
 
@@ -47,7 +63,7 @@ public sealed partial record LightGel {
 public sealed partial record LightRigLamp {
     public Vector3 Light => Lamplight.Of(Temperature, Gel, float.Exp2(Stops));
 
-    public bool Coned => Beam.Radians < 6.2831d;
+    public bool Coned => (float)Beam.Radians < float.Tau;
 
     public Vector3 Toward => Lamplight.Toward(Azimuth, Elevation);
 
@@ -102,20 +118,11 @@ file static class Lamplight {
 
 // --- [JSON]
 
-file sealed class NumberConverter<T>(Func<double, T> read, Func<T, double> write) : JsonConverter<T> {
-    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => read(reader.GetDouble());
+file sealed class MemberConverter<T, TWire>(Func<TWire, T> read, Func<T, TWire> write) : JsonConverter<T> where TWire : notnull {
+    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => read(JsonSerializer.Deserialize<TWire>(ref reader, options) ?? throw new JsonException(typeof(T).Name));
 
-    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WriteNumberValue(write(value));
-}
-
-file sealed class LinearColorConverter : JsonConverter<Unicolour> {
-    public override Unicolour Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => JsonSerializer.Deserialize<double[]>(ref reader, options) is [var red, var green, var blue]
-            ? new Unicolour(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, red, green, blue)
-            : throw new JsonException("A color holds linear red, green and blue");
-
-    public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, value.ConvertToConfiguration(Gamut.StandardRgb.Configuration).RgbLinear.Triplet.ToArray(), options);
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, write(value), options);
 }
 
 file sealed class SwitchConverter : JsonConverter<bool> {
@@ -124,16 +131,13 @@ file sealed class SwitchConverter : JsonConverter<bool> {
     public override void Write(Utf8JsonWriter writer, bool value, JsonSerializerOptions options) => writer.WriteNumberValue(value ? 1 : 0);
 }
 
-file sealed class VectorConverter : JsonConverter<Vector3> {
-    public override Vector3 Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => JsonSerializer.Deserialize<float[]>(ref reader, options) is [var red, var green, var blue] ? new Vector3(red, green, blue) : throw new JsonException("A light holds red, green and blue");
-
-    public override void Write(Utf8JsonWriter writer, Vector3 value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, new[] { value.X, value.Y, value.Z }, options);
-}
-
 file sealed class StockConverter<T>(Seq<Preset<T>> stock, JsonSerializerOptions members) : JsonConverter<T> where T : class {
     public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => Whole(SetupJson.Stated(ref reader)).Deserialize<T>(members) ?? throw new JsonException(typeof(T).Name);
+        => (JsonNode.Parse(ref reader) switch {
+            JsonObject own => Whole(own),
+            null => [],
+            var key => Stock(key.GetValue<string>()),
+        }).Deserialize<T>(members) ?? throw new JsonException(typeof(T).Name);
 
     public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, members);
 
@@ -164,11 +168,17 @@ file static class SetupJson {
         IgnoreReadOnlyProperties = true,
         TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, new DefaultJsonTypeInfoResolver { Modifiers = { Paired, Asked } }),
         Converters = {
-            new LinearColorConverter(), new VectorConverter(), new SwitchConverter(), new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower),
-            new NumberConverter<Angle>(static radians => Angle.FromRadians(radians), static angle => (double)angle.Radians),
-            new NumberConverter<Illuminance>(static lux => Illuminance.FromLux(lux), static light => (double)light.Lux),
-            new NumberConverter<UnitsNet.Length>(static meters => UnitsNet.Length.FromMeters(meters), static length => (double)length.Meters),
-            new NumberConverter<UnitsNet.Temperature>(static kelvins => UnitsNet.Temperature.FromKelvins(kelvins), static body => (double)body.Kelvins),
+            new SwitchConverter(), new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower),
+            new MemberConverter<Unicolour, double[]>(static values => values is [var red, var green, var blue]
+                ? new Unicolour(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, red, green, blue)
+                : throw new JsonException("A color holds linear red, green and blue"),
+                static color => color.ConvertToConfiguration(Gamut.StandardRgb.Configuration).RgbLinear.ToArray()),
+            new MemberConverter<Vector3, float[]>(static values => values.Length is 3 ? new Vector3(values) : throw new JsonException("A light holds red, green and blue"),
+                static light => [light.X, light.Y, light.Z]),
+            new MemberConverter<Angle, double>(static radians => Angle.FromRadians(radians), static angle => (double)angle.Radians),
+            new MemberConverter<Illuminance, double>(static lux => Illuminance.FromLux(lux), static light => (double)light.Lux),
+            new MemberConverter<UnitsNet.Length, double>(static meters => UnitsNet.Length.FromMeters(meters), static length => (double)length.Meters),
+            new MemberConverter<UnitsNet.Temperature, double>(static kelvins => UnitsNet.Temperature.FromKelvins(kelvins), static body => (double)body.Kelvins),
         },
     };
 
@@ -184,8 +194,6 @@ file static class SetupJson {
             return held;
         }
     }
-
-    internal static JsonObject Stated(ref Utf8JsonReader reader) => JsonNode.Parse(ref reader) switch { JsonObject own => own, var key => new JsonObject { ["base"] = key?.DeepClone() } };
 
     private static void Paired(JsonTypeInfo info)
         => toSeq(info.Properties).Filter(static property => property.Name.EndsWith(Across, StringComparison.Ordinal)).Strict().Iter(across => {

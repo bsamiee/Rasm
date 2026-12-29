@@ -171,7 +171,7 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
             Some: watch =>
                 from initial in Located(doc, Target, Basis)
                 from held in atomIO(initial)
-                from watched in watch.PerTurn().Within(_ =>
+                from watched in watch.Signal(perTurn: true).Within(_ =>
                     from located in Located(doc, Target, Basis)
                     from prior in held.ValueIO
                     from committed in unless(prior == located, Commits.Commit(doc, name, Reconciled(doc, located), redraw)

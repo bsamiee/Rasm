@@ -17,7 +17,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
         Registrations registrations = new(host, sdk);
         IFieldSymbol? noBake = host.Members("F:Grasshopper2.Bake.BakeDataState.None").OfType<IFieldSymbol>().SingleOrDefault();
         return [
-            new AnalyzerAction.CompilationEnd(() => registrations),
+            new AnalyzerAction.CompilationEnd(registrations),
             new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, _) => symbol is IMethodSymbol method && registrations.SignatureFault(method) is { } fault
                 ? [Registrations.Rejected(method, fault, "never adds it as a conversion")]
                 : []),
@@ -72,7 +72,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
         INamedTypeSymbol? identity = host.Type(typeof(System.Runtime.InteropServices.GuidAttribute));
         bool hasAssemblyId = host.Compilation.Assembly.GetAttributes().Any(attribute => IsSame(attribute.AttributeClass, identity)
             && attribute.ConstructorArguments is [{ Value: string text }] && Guid.TryParse(text, out Guid id) && id != Guid.Empty);
-        ImmutableArray<(ISymbol First, ISymbol Second, ISymbol Support, bool IsStorage, string Consequence)> pairs = [
+        ImmutableArray<(IMethodSymbol First, IMethodSymbol Second, IPropertySymbol Support, bool IsStorage, string Consequence)> pairs = [
             .. from row in new[] {
                    (First: "Format", Second: "Parse", Support: "ZupportsRoundTripping", IsStorage: false, Consequence: "treats the type as having no text form"),
                    (First: "Write", Second: "Read", Support: "ZupportsReadWrite", IsStorage: true, Consequence: "treats the type as unable to be stored"),
@@ -91,8 +91,8 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
             INamedTypeSymbol type when BaseTypesAndSelf(type).OfType<INamedTypeSymbol>().FirstOrDefault(ancestor => IsSame(ancestor, assistant)) is { TypeArguments: [var assisted] }
                 => from pair in pairs
                    where !(pair.IsStorage && sdk.IsStorable(assisted)) && IsSame(type.FindImplementationForInterfaceMember(pair.Support)?.ContainingType, assistant)
-                   let first = RhinoCommonSymbols.HasOverride(type, [pair.First])
-                   where first != RhinoCommonSymbols.HasOverride(type, [pair.Second])
+                   let first = MemberDispatch.Implementation(type, pair.First) is { IsOverride: true }
+                   where first != (MemberDispatch.Implementation(type, pair.Second) is { IsOverride: true })
                    let half = first ? (Present: pair.First, Missing: pair.Second) : (Present: pair.Second, Missing: pair.First)
                    select Registrations.Rejected(type, $"overrides `{half.Present.Name}` without `{half.Missing.Name}`", pair.Consequence),
             INamedTypeSymbol type when assistant is not null && Registrations.IsDiscovered(type) => [
@@ -105,9 +105,9 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
     private static AnalyzerAction.MemberReference Settings(CompilationStart host, GrasshopperSymbols sdk) {
         ImmutableArray<ISymbol> titles = host.Members("P:Grasshopper2.Settings.Setting.Nomen");
         return Rule([.. sdk.Setting?.InstanceConstructors ?? []], (operation, _) => operation switch {
-            IObjectCreationOperation creation when ArgumentValue(creation, 0) is { ConstantValue: { HasValue: true, Value: var text } } name && string.IsNullOrWhiteSpace(text as string)
+            IObjectCreationOperation creation when Argument(creation, 0) is { ConstantValue: { HasValue: true, Value: var text } } name && string.IsNullOrWhiteSpace(text as string)
                 => (name, "has an empty setting name", "throws `ArgumentNullException` during construction"),
-            IObjectCreationOperation creation when ArgumentValue(creation, 1) is { } file && IsNullConstant(SkipConversions(file))
+            IObjectCreationOperation creation when Argument(creation, 1) is { } file && IsNullConstant(SkipConversions(file))
                 => (file, "has no settings file", "throws `ArgumentNullException` during construction"),
             IObjectCreationOperation { Type: INamedTypeSymbol { TypeArguments: [var type] } }
                 when type.TypeKind is not (TypeKind.Enum or TypeKind.TypeParameter or TypeKind.Error) && !IsOneOf(type, sdk.SettingTypes) && !sdk.IsStorable(type)
@@ -123,8 +123,6 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
                 => (operation, $"is held by `{DisplayName(owner)}`, where the static fields of non-generic types alone are read", "never lists it in Preferences"),
             _ => null,
         });
-
-        static IOperation? ArgumentValue(IObjectCreationOperation creation, int ordinal) => creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
     }
 
     private static AnalyzerAction.MemberReference Addition(CompilationStart host, GrasshopperSymbols sdk) {
@@ -210,8 +208,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
 
             return flow.ReachingDefinitions(requirement) is { IsEmpty: false } origins
                 && origins.All(origin => origin switch {
-                    IArrayElementReferenceOperation { ArrayReference: var items } => FromRestorable(items),
-                    IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var items } } => FromRestorable(items),
+                    _ when RhinoCommonSymbols.SourceCollection(origin) is { } items => FromRestorable(items),
                     IParameterReferenceOperation { Parameter: { Ordinal: 0, ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } } parameter }
                         when FirstAncestor<IAnonymousFunctionOperation>(origin, function => IsSame(function.Symbol, parameter.ContainingSymbol)) is {
                             Symbol.Parameters: [_] or [_, { Type.SpecialType: SpecialType.System_Int32 }],
@@ -250,7 +247,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
                     : null);
 
         bool SkipsValidation(ImmutableArray<IArgumentOperation> arguments)
-            => arguments.Any(argument => IsSame(argument.Parameter?.Type, mode) && argument.Value.ConstantValue is { HasValue: true, Value: { } value } && unvalidatedModes.Contains(value));
+            => arguments.Any(argument => IsSame(argument.Parameter?.Type, mode) && argument.Value.ConstantValue.Value is { } value && unvalidatedModes.Contains(value));
     }
 
     private static AnalyzerAction.MemberReference Metadata(CompilationStart host) {
@@ -277,7 +274,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
             (operation, analysis) => operation is IInvocationOperation { Instance: { } source }
                 && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                 && flow.ReachingDefinitions(source) is [IObjectCreationOperation { Arguments: var arguments }]
-                && arguments.Any(argument => IsSame(argument.Parameter, resolvePlugins) && argument.Value.ConstantValue is { HasValue: true, Value: true })
+                && arguments.Any(argument => IsSame(argument.Parameter, resolvePlugins) && argument.Value.ConstantValue.Value is true)
                 && flow.Guarded(operation, (condition, outcome) => outcome && IsOneOf(TargetSymbol(SkipConversions(condition)), headlessTests))
                     ? (operation, "opens a file with plug-in resolution enabled on a headless path", "can open a missing plug-in dialog")
                     : null);

@@ -67,12 +67,8 @@ public interface ISingleOperation<in TSubject, T> : IOperation<TSubject, Shapes<
     IO<Shapes<T>> IOperation<TSubject, Shapes<T>>.Run(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static piece => new Shapes<T>(piece));
 }
 
-file sealed class ProgressPart(IProgress<double> target, int index, int count) : IProgress<double> {
-    public void Report(double value) => target.Report((index + double.Clamp(value, 0d, 1d)) / count);
-}
-
-file sealed class ProgressUntil(IProgress<double> target, CancellationToken token) : IProgress<double> {
-    public void Report(double value) => Conversions.Present(!token.IsCancellationRequested, target).Iter(live => live.Report(value));
+internal sealed class ProgressReport<T>(Action<T> report) : IProgress<T> {
+    public void Report(T value) => report(value);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -143,10 +139,16 @@ public static class Operations {
 
     extension(Conditions conditions) {
         internal Conditions Part(int index, int count)
-            => conditions with { Progress = conditions.Progress.Map<IProgress<double>>(target => new ProgressPart(target, index, count)) };
+            => conditions with {
+                Progress = conditions.Progress.Map<IProgress<double>>(target =>
+                    new ProgressReport<double>(value => target.Report((index + double.Clamp(value, 0d, 1d)) / count)))
+            };
 
         internal Conditions Until(CancellationToken token)
-            => conditions with { Progress = conditions.Progress.Map<IProgress<double>>(target => new ProgressUntil(target, token)) };
+            => conditions with {
+                Progress = conditions.Progress.Map<IProgress<double>>(target =>
+                    new ProgressReport<double>(value => Conversions.Present(!token.IsCancellationRequested, target).Iter(live => live.Report(value))))
+            };
 
         internal IO<Unit> Report(double fraction, CancellationToken token)
             => IO.lift(() => conditions.Progress.Iter(progress => progress.Report(fraction))) >> token.Active;

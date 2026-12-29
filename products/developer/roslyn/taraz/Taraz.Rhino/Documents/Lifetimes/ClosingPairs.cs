@@ -84,7 +84,7 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
     internal IOperation? OpenedState(IOperation operation, ISymbol container, DataFlow flow)
         => (operation is IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } && write.Target == operation ? write : operation) switch {
             var step when SwitchWrite(step) is (var property, var instance, var value) => flow.ReachingDefinitions(value) is { IsEmpty: false } origins
-                && origins.All(static origin => origin.ConstantValue is { HasValue: true, Value: false })
+                && origins.All(static origin => origin.ConstantValue.Value is false)
                 && !flow.Guarded(step, (test, outcome) => !outcome && ReadsSwitch(flow, property, instance, test)) ? step : null,
             IInvocationOperation call when !IsDrawCall(call, container, flow, BeforeDraw) => call,
             _ => null,
@@ -109,7 +109,7 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
         bool IsClosed(IOperation step)
             => suspended is (var property, var instance, _) ? WrittenValue(step) is { } restored
                 && flow.ReachingDefinitions(restored) is { IsEmpty: false } origins
-                && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: true }
+                && origins.All(origin => origin.ConstantValue.Value is true
                     ? flow.Guarded(open, (condition, outcome) => outcome && ReadsSwitch(flow, property, instance, condition))
                     : ReadsSwitch(flow, property, instance, origin)
                         && flow.Before(open, prior => prior.Syntax == origin.Syntax || WrittenValue(prior) is not null) is ([var captured], false)
@@ -171,7 +171,7 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
         bool Paired(IOperation code)
             => code is IMethodBodyOperation { Parent: null } body
             && host.Flow(body, ControlFlowGraph.Create(body, token), token) is var paths
-            && body.Descendants(static child => child is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).OfType<IInvocationOperation>()
+            && body.Descendants(InSameFunction).OfType<IInvocationOperation>()
                 .Where(step => Calls(paths, step, opening)).ToImmutableArray() is { IsEmpty: false } steps
             && steps.All(call => !(ignoresExceptions ? paths.Exits(call, step => Ends(paths, call, step)) : paths.Escapes(call, step => Ends(paths, call, step))));
 

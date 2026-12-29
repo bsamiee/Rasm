@@ -35,7 +35,7 @@ public sealed class TensorPredicateRule() : CompilationStartAnalyzer(Descriptors
             .ToImmutableDictionary(static row => row.Method, static row => row.Tests, SymbolEqualityComparer.Default);
         if (predicates.IsEmpty) return [];
 
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         INamedTypeSymbol? immutable = host.Type(typeof(ImmutableArray<>));
         ImmutableArray<ISymbol> spanCopies = host.Members("M:System.Span`1.ToArray", "M:System.ReadOnlySpan`1.ToArray");
         ImmutableArray<IMethodSymbol> Queries(string query, string sequence)

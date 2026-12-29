@@ -163,15 +163,15 @@ public sealed class OpenTelemetryTests {
         BaggagePropagator first = new();
         TraceContextPropagator second = new();
         try {
-            using (PropagatorScope scope = ProcessEnvironment.UsePropagator(first)) {
+            using (PropagatorScope scope = PropagatorScope.Install(first)) {
                 Assert.Same(first, scope.Propagator);
                 Assert.Same(first, Propagators.DefaultTextMapPropagator);
             }
 
             Assert.Same(initial, Propagators.DefaultTextMapPropagator);
 
-            PropagatorScope replaced = ProcessEnvironment.UsePropagator(first);
-            using (PropagatorScope newer = ProcessEnvironment.UsePropagator(second)) {
+            PropagatorScope replaced = PropagatorScope.Install(first);
+            using (PropagatorScope newer = PropagatorScope.Install(second)) {
                 replaced.Dispose();
                 Assert.Same(second, Propagators.DefaultTextMapPropagator);
             }

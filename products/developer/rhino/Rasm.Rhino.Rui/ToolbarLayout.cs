@@ -37,8 +37,9 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
     private static Slot Place(Guid owner, int group, CommandItem<Macro> item, int occurrence, HostPlatforms scope) {
         CommandPresentation presentation = item.Presentation;
         string seed = string.Create(CultureInfo.InvariantCulture, $"tool_bar_item/{presentation.Name.Length}/{presentation.Name}/{occurrence}");
-        ToolbarLayout bar = new(Uuid.NewNameBased(Uuid.NewNameBased(owner, seed), "link"), new ToolbarDefinition(presentation with { Display = None }, item.Groups), scope);
-        Option<ToolbarLayout> child = Some(bar).Filter(static held => held.Visible);
+        Option<ToolbarLayout> child = item.Groups.IsEmpty ? None
+            : Some(new ToolbarLayout(Uuid.NewNameBased(Uuid.NewNameBased(owner, seed), "link"), new ToolbarDefinition(presentation with { Display = None }, item.Groups), scope))
+                .Filter(static held => held.Visible);
         Option<Link> target = child.Map(held => new Link(item.Flyout, held.Id)) || item.Link.Map(held => new Link(item.Flyout, held.Toolbar, held.File));
         return new(group, seed, item, child, toSeq(
             from platform in (scope == HostPlatforms.All ? RuiElement.Hosts : Seq(scope)).AsEnumerable()

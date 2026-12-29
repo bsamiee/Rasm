@@ -202,22 +202,20 @@ public sealed record FluidScene {
                 simulation_fluid_source[] given = [.. Sources.Zip(sources, (source, stated) => stated.Record with { shape = source.Shape.Record(fields) })];
                 simulation_body[] standing = [.. Bodies.Map(body => body.Record(fields))];
                 shading_weather_level[] around = [.. Levels.Map(static level => level.Parameters())];
-                return new BoundScene((_, pins) => (nint)pins.Of<simulation_fluid_scene>(new[] {
-                    new simulation_fluid_scene {
-                        fluid = new simulation_fluid_parameters {
-                            gravity = Gravity, buoyancy = Buoyancy, wind = Wind, drag = drag.Value.X, fading = fading, viscosity = (float)Medium.Viscosity.SquareMetersPerSecond,
-                            diffusivity = (float)Diffusivity.SquareMetersPerSecond, confinement = confinement.Value.X, sharpness = Sharpness,
-                        },
-                        fuel = fuel,
-                        air = new simulation_air {
-                            temperature = (float)Medium.Temperature.Kelvins, density = (float)Medium.Density.KilogramsPerCubicMeter, oxygen = Medium.Oxygen, expansion = (float)Medium.Expansion.PerKelvin,
-                        },
-                        tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)), passing = BoundFields.Passing(fields.Shown),
-                        sources = new() { first = pins.Of<simulation_fluid_source>(given), count = (uint)given.Length }, bodies = new() { first = pins.Of<simulation_body>(standing), count = (uint)standing.Length },
-                        follows = fields.Stated(pins), levels = new() { first = pins.Of<shading_weather_level>(around), count = (uint)around.Length }, elevation = (float)Elevation.Meters, renewal = (float)Renewal.TotalSeconds,
-                        mixture = Mixture.Parameters(),
-                        vapor = new() { temperature = (float)Vapor.Temperature.Kelvins, water = Vapor.Water, humidity = Vapor.Humidity, undiluted = Vapor.Undiluted },
+                return new BoundScene((_, pins) => (nint)pins.Of<simulation_fluid_scene>(new simulation_fluid_scene {
+                    fluid = new simulation_fluid_parameters {
+                        gravity = Gravity, buoyancy = Buoyancy, wind = Wind, drag = drag.Value.X, fading = fading, viscosity = (float)Medium.Viscosity.SquareMetersPerSecond,
+                        diffusivity = (float)Diffusivity.SquareMetersPerSecond, confinement = confinement.Value.X, sharpness = Sharpness,
                     },
+                    fuel = fuel,
+                    air = new simulation_air {
+                        temperature = (float)Medium.Temperature.Kelvins, density = (float)Medium.Density.KilogramsPerCubicMeter, oxygen = Medium.Oxygen, expansion = (float)Medium.Expansion.PerKelvin,
+                    },
+                    tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)), passing = BoundFields.Passing(fields.Shown),
+                    sources = new() { first = pins.Of<simulation_fluid_source>(given), count = (uint)given.Length }, bodies = new() { first = pins.Of<simulation_body>(standing), count = (uint)standing.Length },
+                    follows = fields.Stated(pins), levels = new() { first = pins.Of<shading_weather_level>(around), count = (uint)around.Length }, elevation = (float)Elevation.Meters, renewal = (float)Renewal.TotalSeconds,
+                    mixture = Mixture.Parameters(),
+                    vapor = new() { temperature = (float)Vapor.Temperature.Kelvins, water = Vapor.Water, humidity = Vapor.Humidity, undiluted = Vapor.Undiluted },
                 }));
             });
     }

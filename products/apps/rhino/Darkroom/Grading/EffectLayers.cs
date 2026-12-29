@@ -225,8 +225,9 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
             .Map<View>(row => {
                 Option<PicturePreview> proof = Some<PicturePreview>(new PicturePreview.Layer(effect.Id, row.Mode));
                 bool chosen = workspace.View.Preview == proof;
-                View label = new Text(Wording.Write(culture, row.Message));
-                Bound<bool> held = new(new Key.Named(row.Mode.ToString()).Under(Item.KeyOf(effect.Id)), Wording.Write(culture, row.Message), Some(chosen),
+                string message = Wording.Write(culture, row.Message);
+                View label = new Text(message);
+                Bound<bool> held = new(Item.KeyOf(row.Mode).Under(Item.KeyOf(effect.Id)), message, Some(chosen),
                     edit => IO.lift(edit.Change(chosen)).Bind(selected => Workspace.Write(workspace.Document, view => view with {
                         Preview = selected ? proof : view.Preview == proof ? None : view.Preview,
                         Tool = selected ? None : view.Tool,

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S dotnet --
 #:package Grasshopper2@9.3.26356.7001-rc
 #:package LanguageExt.Core@5.0.0-beta-78
-#:package ModelContextProtocol.Core@2.4.1
+#:package ModelContextProtocol.Core@2.5.0
 #:package RhinoCommon@9.3.26356.7001-rc
 #:property ImportDirectoryBuildTargets=false
 #:property LangVersion=preview
@@ -91,9 +91,14 @@ internal static class Program {
             | @catch(Unanswered, error => IO.pure(string.Create(CultureInfo.InvariantCulture, $"Process ID {application.Key} listing failed. {error.Message}")));
 
     private static IO<T> Call<T>(Uri endpoint, string tool, Dictionary<string, object?> arguments, JsonTypeInfo<T> answer)
-        => from result in useAsync(IO.liftAsync(env => McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = endpoint }), cancellationToken: env.Token)))
-               .Bind(client => IO.liftVAsync(env => client.CallToolAsync(tool, arguments, cancellationToken: env.Token)))
-               .Bracket()
+        => from result in IO.liftVAsync(async env => {
+            HttpClientTransport transport = new(new() { Endpoint = endpoint });
+            await using (transport.ConfigureAwait(false)) {
+                McpClient client = await McpClient.CreateAsync(transport, cancellationToken: env.Token).ConfigureAwait(false);
+                await using (client.ConfigureAwait(false))
+                    return await client.CallToolAsync(tool, arguments, cancellationToken: env.Token).ConfigureAwait(false);
+            }
+        })
            let text = string.Join('\n', result.Content.OfType<TextContentBlock>().Select(static block => block.Text))
            from decoded in result.IsError is true ? IO.fail<T>(text) : Read(text, answer)
            select decoded;
@@ -111,7 +116,7 @@ internal static class Program {
                 .Invoke(null, System.Reflection.{{nameof(BindingFlags)}}.{{nameof(BindingFlags.DoNotWrapExceptions)}},
                     null,
                     new object[] { new Dictionary<int, string> {
-                        {{string.Join(", ", slots.Select(static slot => string.Create(CultureInfo.InvariantCulture, $"[{slot.Port}] = \"{slot.SlotId}\"")))}}
+                        {{string.Join(", ", slots.Select(static slot => string.Create(CultureInfo.InvariantCulture, $"[{slot.Port}] = {JsonSerializer.Serialize(slot.SlotId)}")))}}
                     } },
                     null);
         } finally {

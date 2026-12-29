@@ -134,8 +134,8 @@ public record AnalysisMode(Guid Id) {
             let shown = switched.Changed.ToFrozenSet()
             from kept in (DocumentEvents.ObjectReplaced.In(doc).Choose(args => Conversions.Present(shown.Contains(args.Added.Id), unit))
                     + DocumentEvents.ObjectUndeleted.In(doc).Choose(args => Conversions.Present(shown.Contains(args.ObjectId), unit)))
-                .PerTurn().Within(_ => Set(doc, new ObjectTarget.Ids(switched.Changed), static _ => true, redraw).Map(unit))
-            from followed in changed.Traverse(signal => signal.PerTurn().Within(_ => Commits.Drawn(doc, redraw, unitIO))).As()
+                .Signal(perTurn: true).Within(_ => Set(doc, new ObjectTarget.Ids(switched.Changed), static _ => true, redraw).Map(unit))
+            from followed in changed.Traverse(signal => signal.Signal(perTurn: true).Within(_ => Commits.Drawn(doc, redraw, unitIO))).As()
             select switched).OnMainThread.BracketFail();
 
     public IO<Seq<Guid>> Active(RhinoDoc doc)

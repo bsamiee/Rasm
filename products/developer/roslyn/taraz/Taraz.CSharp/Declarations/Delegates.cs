@@ -84,5 +84,5 @@ public sealed class FuncEquivalentDelegateRule() : CompilationStartAnalyzer(Desc
 
     internal override GeneratedCodeAnalysisFlags GeneratedCodeAnalysis => GeneratedCodeAnalysisFlags.Analyze;
 
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new MarshaledTypes(host))];
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(new MarshaledTypes(host))];
 }

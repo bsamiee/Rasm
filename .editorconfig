@@ -124,10 +124,6 @@ MA0053.public_class_should_be_sealed = false
 # Template rows contain source patterns that analyzer rules rewrite
 generated_code = true
 
-[.config/dotnet/ClangSharp.NativeResource.cs]
-# Projects binding a native library compile the file whole and use the types they need
-dotnet_diagnostic.MA0182.severity = none
-
 [NativeMethods.g.cs]
 # Native code writes the fields of the structs ClangSharp generates
 dotnet_diagnostic.CS0649.severity = none

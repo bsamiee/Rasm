@@ -9,6 +9,7 @@ using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
@@ -38,8 +39,8 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
         internal Seq<(int Index, IterationPreview Solve, Func<RhinoDoc, IO<Unit>> Hold)> Holds
             => Rows.Choose(static (index, row) => !row.Marks.Hidden && row.Solve.Preview is Func<RhinoDoc, IO<Unit>> hold ? Some((index, row.Solve, hold)) : None).Strict();
 
-        internal Widget Projected(Widget widget)
-            => Display.Project(widget, WidgetStyleSheet.Empty, part => part.HoverInstance.Bind(RowOf).Bind(index => Rows.At(index)).Map(static row => row.Marks).IfNone(Unmarked));
+        internal Widget Projected(Widget widget, Tolerances tolerances)
+            => Display.Project(widget, tolerances.Absolute, WidgetStyleSheet.Empty, part => part.HoverInstance.Bind(RowOf).Bind(index => Rows.At(index)).Map(static row => row.Marks).IfNone(Unmarked));
 
         private static Option<int> RowOf(Key occurrence)
             => occurrence switch {
@@ -142,7 +143,7 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
             None: () => Scopes.Replace(_mounts, model.RuntimeSerialNumber, s_definition.Show(new WidgetSource<Drawing>.State(
                 StateSource.Of<Drawing>(_drawing.ValueIO.Map(static held => held.ToSeq()), Source.empty<Unit>(), static _ => unitIO),
                 new WidgetHost.Overlay { Document = Some(model), Owner = Some(Owner.InstanceId) }) {
-                Presence = _drawing.ValueIO.Map(static held => WidgetPresence.Shown with { Project = widget => held.Map(drawing => drawing.Projected(widget)).IfNone(widget) }),
+                Presence = _drawing.ValueIO.Map(static held => held.Map(static drawing => WidgetPresence.Shown with { Project = drawing.Projected }).IfNone(WidgetPresence.Shown)),
                 Playback = _drawing.ValueIO.Map(static held => held.Bind(static drawing => drawing.Rows.Choose(static row => row.Solve.Playback).Head)),
                 Follows = true,
             })).Bind(static shown => shown.Presentation));

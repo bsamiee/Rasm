@@ -1,16 +1,15 @@
-using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Numerics;
 using System.Runtime.Intrinsics;
 using MaterialStudio.Library;
 using MaterialStudio.Repairs;
+using MathNet.Numerics.Statistics;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
@@ -48,8 +47,8 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
 
         Option<WallMatch> Courses() {
             Vector3 mortar = Mean(beds.Length, i => rows[(int)beds[i].Middle]);
-            double bed = Median(beds.Select(static joint => (double)joint.Width));
-            double rise = Median(beds.Zip(beds.Skip(1), static (a, b) => b.Middle - a.Middle));
+            double bed = beds.Select(static joint => (double)joint.Width).Median();
+            double rise = beds.Zip(beds.Skip(1), static (a, b) => b.Middle - a.Middle).Median();
             Band[][] courses = [.. beds.Zip(beds.Skip(1), static (a, b) => new Band(a.End, b.Start))
                 .Where(row => row.Width > bed && row.Width <= 1.5d * rise)
                 .Select(row => Joints([.. Enumerable.Range(0, across).Select(x => Mean(row.Width, y => picture[(row.Start + y) * across + x].AsVector3()))], mortar, ground)
@@ -59,11 +58,12 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
             return all.Length is 0 ? None : Matched();
 
             WallMatch Matched() {
-                double beside = Median(courses.SelectMany(static course => course).Select(static joint => (double)joint.Width));
+                double beside = courses.SelectMany(static course => course).Select(static joint => (double)joint.Width).Median();
                 double longSide = all[3 * all.Length / 4];
-                bool mixed = all[all.Length / 4] < 0.7d * longSide;
+                double threshold = 0.7d * longSide;
+                bool mixed = all[all.Length / 4] < threshold;
                 bool headers = longSide < 2d * rise;
-                bool alternating = spans.Where(row => row.Any(span => span < 0.7d * longSide) && row.Any(span => span >= 0.7d * longSide)).Skip(spans.Length / 2).Any();
+                bool alternating = spans.Where(row => row.Any(span => span < threshold) && row.Any(span => span >= threshold)).Skip(spans.Length / 2).Any();
                 bool aligned = courses.Zip(courses.Skip(1), (a, b) => a.Where(joint => b.Any(next => double.Abs(next.Middle - joint.Middle) < longSide / 4d)).Skip(a.Length / 2).Any())
                     .Where(static same => same).Skip((courses.Length - 1) / 2).Any();
                 MaterialPreset pattern = (mixed, alternating, headers, aligned) switch {
@@ -83,11 +83,6 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
 
         static Vector3 Mean(int count, Func<int, Vector3> at)
             => Enumerable.Range(0, count).Aggregate(Vector3.Zero, (sum, index) => sum + at(index)) / count;
-
-        static double Median(IEnumerable<double> samples) {
-            double[] ordered = [.. samples.Order()];
-            return (ordered[(ordered.Length - 1) / 2] + ordered[ordered.Length / 2]) / 2d;
-        }
 
         static Band[] Joints(Vector3[] colors, Vector3 mortar, Vector3 brick) {
             bool Inside(int at) => at >= 0 && at < colors.Length && Vector3.DistanceSquared(colors[at], mortar) < Vector3.DistanceSquared(colors[at], brick);
@@ -116,10 +111,10 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
                    + (design.Controls<material_pointing>().IsEmpty ? MaterialEdit.Add(pointing, MaterialPresets.material_pointing_lime) : MaterialEdit.Empty))
                from mortar in laid.Controls<material_pointing>().Last.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_pointing)))
                from dated in laid.Edit(mortar.Control(static (ref held) => ref held.mortar.matrix.body.color).Set(Gamut.StandardRgb.Linear(Mortar).AsVector3())
-                   + (laid.Step(RepairPlan.Years).IsNone ? MaterialEdit.Field(RepairPlan.Years, new field_value { most = (float)Years, unit = parameter_unit.year }) : MaterialEdit.Empty)
+                   + RepairPlan.Clock(laid, (float)Years)
                    + (laid.Followers(RepairPlan.Years).IsEmpty ? MaterialEdit.Add(deposit, MaterialPresets.material_dust_city_sill, StageList.Weathered)
                        + laid.Control(deposit, static (ref material_dust dust) => ref dust.years).Follow(RepairPlan.Years) : MaterialEdit.Empty))
-               let age = dated.Control(RepairPlan.Years, static (ref field_value value) => ref value.value)
+               let age = RepairPlan.Age(dated)
                from both in dated.Edit(age.Set(Vector4.Zero) + MaterialEdit.Approve(fresh, None) + age.Set(Vector4.Zero).In(fresh) + MaterialEdit.Approve(standing, None)
                    + age.Set(new Vector4((float)Years)).In(standing))
                from shown in both.In(standing)

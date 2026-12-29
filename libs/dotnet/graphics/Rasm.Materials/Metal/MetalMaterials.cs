@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Metal;
 using ObjCRuntime;
@@ -15,17 +14,9 @@ namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed unsafe class MetalMaterials : MaterialLibrary {
-    private static readonly Lazy<nint> s_interface = new(static () => {
-        const string LibraryName = "rasm-materials";
-        nint image = BundledNativeLibrary.Located(typeof(MetalMaterials).Assembly, LibraryName) switch {
-            0 => NativeLibrary.Load(LibraryName, typeof(MetalMaterials).Assembly, searchPath: null),
-            var bundled => bundled,
-        };
-        delegate* unmanaged<ulong, scheduling_status> verify = (delegate* unmanaged<ulong, scheduling_status>)NativeLibrary.GetExport(image, nameof(NativeMethods.material_interface_verify));
-        return Matched(verify(NativeMethods.InterfaceDigest), () => (nint)((delegate* unmanaged<material_interface*>)NativeLibrary.GetExport(image, nameof(NativeMethods.material_interface_read)))());
-    });
+    private static readonly Lazy<nint> s_interface = new(static () => Matched(MetalInterface.material_interface_verify(MetalInterface.InterfaceDigest), static () => (nint)MetalInterface.material_interface_read()));
 
     private static readonly Lazy<Fin<MetalMaterials>> s_default = new(static () => Open(Optional(MTLDevice.SystemDefault)).RunSafe());
 

@@ -214,7 +214,7 @@ Swift, C#, Python and shaders read one C declaration, so each fact stands on it 
 |  [07]   | `typedef struct REFERENCE <object> <object>;`             | Opaque object, closed by the function named here | Class in Swift, pointer to its own type in C#, Python |
 |  [08]   | `SENDABLE` after `REFERENCE`                              | Object any thread may use                        | `Sendable` class                                      |
 |  [09]   | `typedef struct EQUATABLE <record> {`                     | Record callers compare                           | `Equatable` in Swift                                  |
-|  [10]   | `MEANING("...")`, `PARAMETER(...)` and others with words  | What a member is for                             | `[Description]` of a public C# record, the listing    |
+|  [10]   | `MEANING("...")`, `PARAMETER(...)` and others with words  | What a member is for                             | Member metadata in the native listing                |
 
 - Presets open with their record's name, as enumerators open with their enum's, and a look opens with a letter
 - Members carry at most one annotation with words, as C# refuses a second description

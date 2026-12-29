@@ -146,10 +146,10 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         HashMap<Seq<Key>, AccessibilityGrid> cells = layout.View is View.Grid arranged && (gridContainer || row)
             && layout.Members.Exists(static member => member.View.Accessibility.Grid.ForAll(static grid => grid.RowIndex.IsNone || grid.ColumnIndex.IsNone))
             ? toHashMap(from placed in Lattice.Of(layout, arranged).Cells
-                        where placed.Layout.View.Accessibility.Grid.ForAll(static grid => grid.RowIndex.IsNone || grid.ColumnIndex.IsNone)
-                        select (placed.Layout.Path, new AccessibilityGrid {
+                        where placed.Item.View.Accessibility.Grid.ForAll(static grid => grid.RowIndex.IsNone || grid.ColumnIndex.IsNone)
+                        select (placed.Item.Path, new AccessibilityGrid {
                             RowIndex = metadata.Bind(static grid => grid.RowIndex) || (gridContainer ? Some(placed.Line) : None),
-                            ColumnIndex = placed.Track, RowSpan = placed.Down, ColumnSpan = placed.Across,
+                            ColumnIndex = placed.Track, RowSpan = placed.Span.Rows, ColumnSpan = placed.Span.Columns,
                         })) : [];
         Trampoline<Seq<AccessibilityNode>> nested = native.IsSome ? Trampoline.Pure(Seq<AccessibilityNode>())
             : Projected(collapsedFace.Map(static child => child.Children).IfNone(layout.Children),

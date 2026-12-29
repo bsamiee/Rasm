@@ -223,7 +223,7 @@ public sealed record RhinoTheme(string Name) {
            from dark in Appearance.DarkMode.Read
            from colored in Scopes.Replace(latest, ColorsFor(dark))
            from held in Scopes.Acquired(Preference.Swap(swaps), static restore => restore)
-           from followed in Changed.PerTurn().Within(_ =>
+           from followed in Changed.Signal(perTurn: true).Within(_ =>
                from mode in Appearance.DarkMode.Read
                from current in Current.Read
                from switched in when(current.Exists(named => string.Equals(named, Name, StringComparison.Ordinal)) && latest.Value.ForAll(owned => owned.Value != mode),
@@ -308,7 +308,7 @@ public sealed record RhinoTheme(string Name) {
     public static Rhino.Display.Color4f ToColor4f(Unicolour color) => new((float)color.Rgb.R, (float)color.Rgb.G, (float)color.Rgb.B, (float)color.Alpha.A);
 
     public static System.Drawing.Color ToColor(Unicolour color) {
-        Rgb255 rgb = color.MapToRgbGamut().Rgb.Byte255;
+        Rgb255 rgb = color.MapToRgbGamut().Rgb255;
         return System.Drawing.Color.FromArgb(color.Alpha.A255, rgb.R, rgb.G, rgb.B);
     }
 

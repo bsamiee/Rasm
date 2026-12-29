@@ -387,7 +387,7 @@ internal static partial class ProcessLists {
             ColorTransform.Cube { KeptTone: 0f, KeptColor: 0f } cube =>
                 from interpolation in s_interpolations.Of(Interpolation, cube.Interpolation)
                 let edge = cube.Lattice.Size
-                let samples = LutFormat.Transposed(cube.Lattice.Data.ToArray(), edge, 1f)
+                let samples = LutFormat.Transposed(cube.Lattice.Data, edge)
                 select Normalized(cube.Lattice.DomainMinimum, cube.Lattice.DomainMaximum).Add(Node(ClfNode.Lut3D.Key, interpolation,
                     Grid([edge, edge, edge, 3], at => samples[at]))),
             ColorTransform.ChannelCurve curve => (curve.Inversion.IsSome, dialect == Dialect.Ctf) switch {

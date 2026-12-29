@@ -18,7 +18,6 @@ namespace Rasm.RhinoCommon.Render.Queues;
 
 public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Instant> Now) {
     private static readonly JsonSerializerOptions s_options = new(RhinoJson.Options) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
-    private static readonly Storage.ExecutionPolicy s_policy = new(Retry: Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(6));
     private static readonly FileExtension s_model = FileExtension.Create(".3dm");
     private static readonly NamePart s_models = NamePart.Create("models");
     private static readonly NamePart s_tiles = NamePart.Create("tiles");
@@ -26,6 +25,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     internal static StoreCodec<JsonElement> Codec { get; } = StoreCodec.Json<JsonElement>(s_options);
 
     public string Name { get; init; } = "renders";
+
+    public Storage.ExecutionPolicy Policy { get; init; } = new(Retry: Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(6));
 
     public static RenderQueue In(FolderPath folder) {
         FolderAddress address = new(folder);
@@ -79,7 +80,7 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     private IO<Seq<WriteOutcome<Guid>>> Enqueued(Store store, Seq<QueuedJob> jobs)
         => jobs.FoldM(Seq<WriteOutcome<Guid>>(), (held, job) =>
             store.Run(Work.Enqueue(Name, RenderProgram.Partition(job.Program, job.Version), Encoded(job), Codec, int.MaxValue, job.Priority,
-                    Some(job.Delay + NodaTime.Duration.FromTicks(10L * held.Count)), job.Key.Map(static key => new Dedupe(key)))).Map(held.Add)
+                    Some(job.Delay + NodaTime.Duration.FromTicks(TimeSpan.TicksPerMicrosecond * held.Count)), job.Key.Map(static key => new Dedupe(key)))).Map(held.Add)
             | @catch(error => held.Filter(static done => !done.Deduplicated)
                 .IterM(done => store.Run(Work.Release(Name, done.Value, new ReleaseAction.Cancel())).Map(unit)) >> IO.fail<Seq<WriteOutcome<Guid>>>(error))).Uninterrupted;
 
@@ -110,11 +111,11 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     public HostEvent<Unit> Changed(NodaTime.Duration interval)
         => new HostEvent<Unit>(Name, deliver => Scopes.Attached(
-            from watched in Scopes.Forked(Address.Use(Now, store => store.Run(ChangeNotice.Watch(Name)).Bind(notices =>
+            from watched in Scopes.Forked(Use(store => store.Run(ChangeNotice.Watch(Name)).Bind(notices =>
                 notices.ReduceIO(unit, (_, _) => IO.lift(() => deliver(unit)).Map(static _ => Reduced.Continue(unit))))))
             from seen in IO.lift(static () => Atom((Files: Seq<(string Name, DateTime Written, long Length)>(), Open: true)))
             from polled in Scopes.Forked((IO.yieldFor(interval.ToTimeSpan()) >> Moved(seen).Bind(moving => when(moving, IO.lift(() => deliver(unit))).As())).Repeat())
-            select unit)).PerTurn().Signal();
+            select unit)).Signal(perTurn: true);
 
     private IO<bool> Moved(Atom<(Seq<(string Name, DateTime Written, long Length)> Files, bool Open)> seen)
         => (from prior in seen.ValueIO
@@ -151,14 +152,15 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     private IO<bool> Released(Guid id, ReleaseAction action) => Use(store => store.Run(Work.Release(Name, id, action)));
 
     public IO<Unit> Clear(NodaTime.Duration keep = default)
-        => from before in Use(store => store.Run(Work.Inspect(Name, Codec, Codec)))
-           from cleared in Use(store => store.Run(new Maintenance(FinishedWork: keep).Run()))
-           from after in Use(store => store.Run(Work.Inspect(Name, Codec, Codec)))
+        => Use(store =>
+           from before in store.Run(Work.Inspect(Name, Codec, Codec))
+           from cleared in store.Run(new Maintenance(FinishedWork: keep).Run())
+           from after in store.Run(Work.Inspect(Name, Codec, Codec))
            let left = toHashSet(after.Map(static item => item.Id))
            let models = Submissions(after)
            from tiles in before.Filter(item => !left.Contains(item.Id)).IterM(item => IO.lift(JobTiles(Tiles, item.Id)).Bind(Removed))
            from copies in toSeq(Submissions(before).Except(models)).IterM(submission => IO.lift(Model(submission)).Bind(static model => IO.lift(() => File.Delete(model.To()))))
-           select unit;
+           select unit);
 
     private static HashSet<Guid> Submissions(Seq<WorkItem<JsonElement, JsonElement>> items)
         => toHashSet(items.Choose(static item => Decoded(item.Id, item.Data, None).ToOption().Map(static job => job.Submission)));
@@ -167,5 +169,5 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     // --- [STORE]
 
-    internal IO<T> Use<T>(Func<Store, IO<T>> body) => IO.liftAsync(env => Task.Run(() => Address.Use(Now, body, s_policy).RunAsync(env).AsTask(), env.Token));
+    internal IO<T> Use<T>(Func<Store, IO<T>> body) => IO.liftAsync(env => Task.Run(() => Address.Use(Now, body, Policy).RunAsync(env).AsTask(), env.Token));
 }

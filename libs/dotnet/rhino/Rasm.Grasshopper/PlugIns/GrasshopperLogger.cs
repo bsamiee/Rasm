@@ -16,33 +16,25 @@ public sealed class GrasshopperLogger(string categoryName = "") : ILogger {
     public bool IsEnabled(LogLevel logLevel) => (logLevel.HostLevel & (Level)Logger.Density) is not Level.None;
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        => _ = Conversions.Present(IsEnabled(logLevel), logLevel).Iter(severity => {
+        => _ = Conversions.Present(IsEnabled(logLevel), logLevel.HostLevel).Iter(level => {
             string rendered = ErrorDiagnostics.Stated(state, exception).IfNone(() => formatter(state, exception));
             string message = string.IsNullOrWhiteSpace(categoryName) ? rendered : $"[{categoryName}] {rendered}";
-            ImmutableArray<string>.Builder scopes = ImmutableArray.CreateBuilder<string>();
-            _scopes.ForEachScope(static (scope, held) => {
-                if (Convert.ToString(scope, CultureInfo.InvariantCulture) is { Length: > 0 } name)
-                    held.Add(name);
-            }, scopes);
-            ActivityTagsCollection tags = new() { ["gh2.log.category"] = categoryName, ["gh2.log.level"] = severity.HostLevel.ToString() };
-            if (eventId.Id is not 0)
-                tags["gh2.log.event_id"] = eventId.Id;
-            if (eventId.Name is { Length: > 0 } eventName)
-                tags["gh2.log.event_name"] = eventName;
-            if (scopes.Count > 0)
-                tags["gh2.log.scopes"] = scopes.ToArray();
-            _ = Optional(exception).Match(
-                Some: failure => {
-                    Logger.Add(failure, message);
-                    tags["exception.type"] = failure.GetType().FullName;
-                    tags["exception.message"] = failure.Message;
-                    _ = Activity.Current?.AddEvent(new ActivityEvent(message, tags: tags));
-                    _ = Error.New(failure).Report(Activity.Current, logger: null, _ => tags, message);
-                },
-                None: () => {
-                    Logger.Add(severity.HostLevel, message);
-                    GrasshopperLog.Recorded(Activity.Current, severity.HostLevel, message, tags);
-                });
+            _ = Optional(exception).Match(failure => Logger.Add(failure, message), () => Logger.Add(level, message));
+            _ = Optional(Activity.Current).Iter(activity => {
+                ImmutableArray<string>.Builder scopes = ImmutableArray.CreateBuilder<string>();
+                _scopes.ForEachScope(static (scope, held) => _ = Conversions.Present(Convert.ToString(scope, CultureInfo.InvariantCulture)).Iter(held.Add), scopes);
+                ActivityTagsCollection tags = new() {
+                    ["gh2.log.category"] = categoryName,
+                    ["gh2.log.level"] = level.ToString(),
+                    ["gh2.log.event_id"] = eventId.Id is 0 ? null : eventId.Id,
+                    ["gh2.log.event_name"] = eventId.Name is { Length: > 0 } name ? name : null,
+                    ["gh2.log.scopes"] = scopes.Count > 0 ? scopes.ToArray() : null,
+                    ["exception.type"] = exception?.GetType().FullName,
+                    ["exception.message"] = exception?.Message,
+                };
+                _ = exception is null ? GrasshopperLog.Recorded(activity, level, message, tags)
+                    : Error.New(exception).Report(activity.AddEvent(new ActivityEvent(message, tags: tags)), logger: null, _ => tags, message);
+            });
         });
 }
 
@@ -97,8 +89,8 @@ public static class GrasshopperLog {
         }
     }
 
-    internal static Unit Recorded(Activity? activity, Level level, string message, ActivityTagsCollection tags, DateTimeOffset stamp = default) {
-        _ = activity?.AddEvent(new ActivityEvent(message, stamp, tags));
+    internal static Unit Recorded(Activity activity, Level level, string message, ActivityTagsCollection tags, DateTimeOffset stamp = default) {
+        _ = activity.AddEvent(new ActivityEvent(message, stamp, tags));
         _ = (level.Severity is LogLevel.Error or LogLevel.Critical ? activity : null)?.SetStatus(ActivityStatusCode.Error, message);
         return unit;
     }

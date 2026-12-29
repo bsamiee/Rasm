@@ -18,7 +18,7 @@ namespace Darkroom.Queue;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record QueueSettings : IDomains<QueueSettings> {
-    private static readonly NamePart s_queue = NamePart.Create("Queue");
+    private static readonly NamePart s_queue = NamePart.Create(nameof(Queue));
 
     public static Seq<DomainRule<QueueSettings>> Domains { get; } = [
         DomainRule.Of(static (QueueSettings settings) => settings.After,
@@ -43,9 +43,11 @@ internal sealed record QueueSettings : IDomains<QueueSettings> {
 
     internal static IO<QueueSettings> Read => PlugInSettings.Stored.Read.Map(static settings => settings.Queue);
 
-    internal IO<FolderPath> Location => IO.lift(() => Folder.Match(Some: Fin.Succ, None: static () => Session.PlugIn.Bind(static plugin => FolderPath.From(plugin.SettingsDirectory))));
+    internal IO<FolderPath> Location(NamePart child)
+        => IO.lift(() => Folder.Match(Some: Fin.Succ, None: static () => Session.PlugIn.Bind(static plugin => FolderPath.From(plugin.SettingsDirectory)))
+            .Bind(folder => folder.Subfolder([child])));
 
-    internal IO<RenderQueue> Queue => Location.Bind(static folder => IO.lift(() => folder.Subfolder([s_queue]))).Map(RenderQueue.In);
+    internal IO<RenderQueue> Queue => Location(s_queue).Map(RenderQueue.In);
 }
 
 internal closed record QueueNotice {

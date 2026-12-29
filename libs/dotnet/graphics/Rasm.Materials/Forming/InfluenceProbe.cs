@@ -8,11 +8,11 @@ public sealed class InfluenceProbe(MaterialRaster raster, VisibleStep? least = n
     private static readonly NodaTime.Duration s_rest = NodaTime.Duration.FromMilliseconds(200);
 
     private readonly Ref<HashMap<string, MaterialInfluence>> _kept = Ref(HashMap<string, MaterialInfluence>());
-    private CancellationTokenSource _visit = new();
+    private CancellationTokenSource? _visit;
 
     public IO<Option<MaterialInfluence>> Rest(MaterialDesign design, string place, NodaTime.Duration? after = null)
         => from caller in IO.env
-           from visit in IO.lift(Begun)
+           from visit in IO.lift(() => Begun(new CancellationTokenSource()))
            from answer in IO.liftVAsync(async () => {
                using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(caller.Token, visit);
                using EnvIO scope = EnvIO.New(token: either.Token, syncContext: caller.SyncContext);
@@ -20,18 +20,17 @@ public sealed class InfluenceProbe(MaterialRaster raster, VisibleStep? least = n
            }).Catch(_ => visit.IsCancellationRequested && !caller.Token.IsCancellationRequested, static _ => IO.pure(Option<MaterialInfluence>.None))
            select answer;
 
-    public void Leave() => ignore(Begun());
+    public void Leave() => ignore(Begun(next: null));
 
     public void Dispose() {
-        _visit.Cancel();
-        _visit.Dispose();
+        Leave();
         _ = Emptied();
     }
 
-    private CancellationToken Begun() {
-        CancellationTokenSource next = new();
-        CancellationToken token = next.Token;
-        Interlocked.Exchange(ref _visit, next).Cancel();
+    private CancellationToken Begun(CancellationTokenSource? next) {
+        CancellationToken token = next?.Token ?? default;
+        using CancellationTokenSource? previous = Interlocked.Exchange(ref _visit, next);
+        previous?.Cancel();
         return token;
     }
 

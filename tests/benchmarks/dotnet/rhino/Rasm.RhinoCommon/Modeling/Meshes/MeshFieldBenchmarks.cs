@@ -29,7 +29,7 @@ public class MeshFieldBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(use(() => DeterministicFixtures.CreateGridMesh(Divisions, Divisions, extent: Extent)), (site, cancellation) => {
+        => _scope = RhinoBenchHost.OpenSession(use(() => SceneSpec.CreateGridMesh(Divisions, Divisions, extent: Extent)), (site, cancellation) => {
             ScalarField.Function elevations = new(static point => point.X + Slope * double.Abs(point.Y - Extent / 2d), None);
             MeshField field = RhinoBenchHost.Run(MeshField.Of(site, MeshVertexSpace.Vertex, elevations), cancellation);
             _levels = toSeq(Range(0, Contours)).Map(index => Extent * (0.25d + (index + 1d / 3d) / (2 * Contours))).Strict();

@@ -225,7 +225,7 @@ internal static class DeliveryJournals {
     private static readonly FileExtension s_json = FileExtension.Create(".json");
     private static readonly NamePart s_deliveries = NamePart.Create("Deliveries");
 
-    private static IO<FolderPath> Folder => QueueSettings.Read.Bind(static settings => settings.Location).Bind(static folder => IO.lift(() => folder.Subfolder([s_deliveries])));
+    private static IO<FolderPath> Folder => QueueSettings.Read.Bind(static settings => settings.Location(s_deliveries));
 
     private static IO<Seq<FilePath>> Files => Folder.Bind(static folder => folder.Files([s_json]));
 

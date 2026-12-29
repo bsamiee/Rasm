@@ -403,8 +403,10 @@ public abstract class CurrentTable<T> : Table<T> where T : ModelComponent, new()
         return (from row in Find(doc, address)
                 from prior in IO.lift(() => CurrentIndex(doc))
                 let index = row.Index
-                from current in unless(prior == index, Commits.Write(doc, Opened(doc, row) >> EditTransaction.Run(edit => edit.Apply(
-                    Activated(index), _ => when(IO.lift(() => CurrentIndex(doc) == index), Activated(prior)).As())))).As()
+                from current in unless(prior == index, Commits.Write(doc, Opened(doc, row) >> EditTransaction.Run(edit => {
+                    Lazy<bool> ownsCurrent = new(() => CurrentIndex(doc) == index);
+                    return edit.Apply(Activated(index), _ => when(ownsCurrent.Value, Activated(prior)).As());
+                }))).As()
                 select current).OnMainThread;
 
         IO<Unit> Activated(int index) => IO.lift(() => Fault.Unless(Activate(doc, index), RhinoReason.Declined, index));

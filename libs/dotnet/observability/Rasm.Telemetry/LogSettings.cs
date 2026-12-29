@@ -21,7 +21,8 @@ public sealed record LogSettings(LogDestination Destination, Seq<LoggerFilterRul
 
     public LogLevel MinimumLevel { get; init; } = LogLevel.Warning;
 
-    public static LogSettings Read(IConfiguration settings, string name, Seq<string> roots) {
+    public static LogSettings Read(IConfiguration settings, string name, Seq<string> roots, LogLevel applicationLevel = LogLevel.Information,
+        LogDestination.File? file = null) {
         const string Filter = "LOG_FILTER";
         const string File = "file";
         const string StandardError = "stderr";
@@ -32,7 +33,7 @@ public sealed record LogSettings(LogDestination Destination, Seq<LoggerFilterRul
         (Option<FileArchivePeriod> age, Option<SettingRejection> ageError) = SettingRejection.Decode(settings, "LOG_AGE", s_periodNames, static text => Named(s_periods, text));
         (Option<LogLevel> level, Option<SettingRejection> levelError) = SettingRejection.Decode(settings, "LOG_LEVEL", s_levelNames, static text => Named(s_levels, text));
         (Option<LogDestination> destination, Option<SettingRejection> targetError) = SettingRejection.Decode(settings, "LOG_TARGET", $"{File}, {StandardError}", Destination);
-        LogLevel appLevel = level.IfNone(LogLevel.Information);
+        LogLevel appLevel = level.IfNone(applicationLevel);
         Seq<(string Text, Option<LoggerFilterRule> Rule)> filters = toSeq(settings[Filter]?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [])
             .Map(static text => (Text: text, Rule: text.Split('=', StringSplitOptions.TrimEntries) switch {
                 [var scope, var least] when scope.AsSpan().Count('*') <= 1 => Named(s_levels, least).Map(severity => Rule(scope, severity)),
@@ -45,8 +46,15 @@ public sealed record LogSettings(LogDestination Destination, Seq<LoggerFilterRul
             [.. roots.Map(root => Rule(root, appLevel)), .. filters.Choose(static pair => pair.Rule)],
             rejected.Map(rejection => rejection with { Setting = TraceEnvironment.Key(Some(name), rejection.Setting) }).Strict());
 
-        LogDestination OpenFile() => new LogDestination.File(
-            Path.Join(folder(UserFolder.Log), $"{name}.log"), size.IfNone(8L << 20), age.IfNone(FileArchivePeriod.Day), files.IfNone(7)) { MaxArchiveDays = days.IfNone(0) };
+        LogDestination OpenFile() {
+            LogDestination.File defaults = file ?? new(Path.Join(folder(UserFolder.Log), $"{name}.log"));
+            return defaults with {
+                ArchiveAboveSize = size.IfNone(defaults.ArchiveAboveSize),
+                ArchiveEvery = age.IfNone(defaults.ArchiveEvery),
+                MaxArchiveFiles = files.IfNone(defaults.MaxArchiveFiles),
+                MaxArchiveDays = days.IfNone(defaults.MaxArchiveDays),
+            };
+        }
 
         Option<LogDestination> Destination(string text) => text.AsSpan().Trim() switch {
             var value when value.Equals(File, StringComparison.OrdinalIgnoreCase) => OpenFile(),

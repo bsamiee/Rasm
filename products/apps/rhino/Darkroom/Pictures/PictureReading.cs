@@ -214,11 +214,11 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         Atom<long> revisions = Atom(0L);
         Atom<(long Model, long Cameras)> plan = Atom((Model: 0L, Cameras: 0L));
         Atom<HashMap<Guid, long>> ports = Atom(HashMap<Guid, long>());
-        HostEvent<Unit> styles = (Viewports.ModeSwitched.In(doc).Signal() + DisplayModes.Changed.Signal()).PerTurn().Signal();
-        HostEvent<Unit> model = (DocumentEvents.ModelChanged(doc) + DocumentEvents.PropertiesChanged.In(doc).Signal()).PerTurn()
+        HostEvent<Unit> styles = (Viewports.ModeSwitched.In(doc).Signal() + DisplayModes.Changed.Signal()).Signal(perTurn: true);
+        HostEvent<Unit> model = (DocumentEvents.ModelChanged(doc) + DocumentEvents.PropertiesChanged.In(doc).Signal()).Signal(perTurn: true)
             .Choose(_ => Some(plan.Swap(static revision => (revision.Model + 1, revision.Cameras)))).Signal();
         HostEvent<Unit> cameras = NamedTable.Catalog(NamedViewState.Table, SnapshotState.Table).Marks
-            .Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).PerTurn()
+            .Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Signal(perTurn: true)
             .Choose(_ => Some(plan.Swap(static revision => (revision.Model, revision.Cameras + 1)))).Signal();
         HostEvent<Unit> projections = Viewports.ProjectionChanged.In(doc).Choose(static args => Some(args.Viewport.Id)).PerTurn()
             .Choose(ids => Some(ports.Swap(revisions => ids.Distinct().Fold(revisions,

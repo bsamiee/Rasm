@@ -176,7 +176,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
 
     public override View Build(BuildContext context) {
         KeyPlanSnapshot.Request key = KeyPlanSnapshot.RequestOf(Room);
-        (double light, _, _) = context.Theme.Over(Tier.Panel, None).Inked(Ink.Soft).GetRepresentation(ColourSpace.Oklab);
+        double light = context.Theme.Over(Tier.Panel, None).Inked(Ink.Soft).Oklab.L;
         return new LivePicture(new ItemPicture.Live((key, light), size => KeyPlanSnapshot.Read(Room, key)
             .Bind(snapshot => IO.lift(() => Painted(size, snapshot, light))))) {
             Presentation = Some<Func<Content<ImageSource>, View>>(content => content.Drawn(image =>

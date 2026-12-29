@@ -192,7 +192,7 @@ public sealed record TitleBlockForm {
             .Apply((_, _) => new TitleBlockForm(width, height, cells.Strict())).As();
 
     public TitleBlockForm Extended(params Seq<TitleField> fields) {
-        UnitsNet.Length row = Cells.Filter(cell => cell.Area.Top == Height).Map(static cell => cell.Area.Height).Fold(Height, static (least, height) => UnitMath.Min(least, height));
+        UnitsNet.Length row = Cells.Filter(cell => cell.Area.Top == Height).Map(static cell => cell.Area.Height).Min(Height);
         UnitsNet.Length width = Width / int.Max(1, fields.Count);
         return fields.IsEmpty ? this : new(Width, Height + row,
             Cells + fields.Map((field, index) => (Fields: Seq(field), Area: new SheetBounds(width * index, Height, width * (index + 1), Height + row)))) { Captions = Captions, Source = Source };

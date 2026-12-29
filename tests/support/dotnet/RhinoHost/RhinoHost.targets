@@ -11,10 +11,9 @@
         <EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>
     </PropertyGroup>
 
-    <PropertyGroup Label="Target Frameworks">
+    <PropertyGroup Label="Windows Target" Condition="'$(SupportedPlatforms)' == '' or $(SupportedPlatforms.Contains('Windows'))">
         <TargetFramework />
-        <TargetFrameworks>$(RuntimeTargetFramework)</TargetFrameworks>
-        <TargetFrameworks Condition="'$(SupportedPlatforms)' == '' or $(SupportedPlatforms.Contains('Windows'))">$(TargetFrameworks);$(RuntimeTargetFramework)-windows</TargetFrameworks>
+        <TargetFrameworks>$(RuntimeTargetFramework);$(RuntimeTargetFramework)-windows</TargetFrameworks>
         <EnableWindowsTargeting>true</EnableWindowsTargeting>
         <RuntimeIdentifier Condition="'$(TargetFramework)' == ''" />
         <RuntimeIdentifiers Condition="'$(TargetFramework)' == ''" />
@@ -58,10 +57,10 @@
 
     <PropertyGroup Label="Configurations">
         <Configurations>Interface;Headless;Debug;guard-malloc</Configurations>
-        <NxPlatforms Condition="'$(Configuration)' == 'guard-malloc'">macOS</NxPlatforms>
-        <NxPlatforms Condition="'$(Configuration)' == 'Interface'">macOS;Windows</NxPlatforms>
         <Configuration Condition="'$(Configuration)' == 'Release' and '$(IsTestApplication)' == 'true' and !$([MSBuild]::IsOSPlatform(`Linux`))">Interface</Configuration> <!-- Rhino on Linux opens headless documents alone -->
         <Configuration Condition="'$(Configuration)' == 'Release'">Headless</Configuration> <!-- Root props default to Release, and a named dotnet format run states another configuration ahead of them -->
+        <NxPlatforms Condition="'$(Configuration)' == 'guard-malloc'">macOS</NxPlatforms>
+        <NxPlatforms Condition="'$(Configuration)' == 'Interface'">macOS;Windows</NxPlatforms>
         <RhinoMode>Interface</RhinoMode>
         <RhinoMode Condition="'$(Configuration)' == 'Headless' or $([MSBuild]::IsOSPlatform(`Linux`))">Headless</RhinoMode>
         <Optimize Condition="'$(Configuration)' == '$(RhinoMode)'">true</Optimize>
@@ -94,35 +93,40 @@
     </ItemGroup>
 
     <ItemGroup Label="Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" Exclude="@(ProjectReference->'%(FullPath)')" /> <!-- Host sources open sessions and documents through this package and the ones it references -->
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" Exclude="@(ProjectReference->'%(FullPath)')" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Update="$(RepositoryRoot)products/apps/rhino/*/*.csproj" OutputItemType="RhinoPlugIn" ReferenceOutputAssembly="false" Private="false" /> <!-- Suites load the shell Rhino loads and compile against its body -->
         <ProjectReferenceTargets Include="Build" Targets="GetPlugInBody" SkipNonexistentTargets="true" Condition="@(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))" />
     </ItemGroup>
 
     <ItemGroup Label="Host">
         <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute"><_Parameter1>$(RhinoHostId)</_Parameter1></AssemblyAttribute>
-        <Compile Include="$(MSBuildThisFileDirectory)RhinoPlatform.cs;$(MSBuildThisFileDirectory)ModelGrid.cs" Link="Host/%(Filename)%(Extension)" />
-        <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2.cs" Link="Host/Grasshopper2.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoPlatform.cs;$(MSBuildThisFileDirectory)ModelGrid.cs" LinkBase="Host" />
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
-        <Using Include="Rasm.Diagnostics;Rasm.RhinoCommon.Host;Rasm.Testing" />
-        <Using Include="$(RootNamespace)" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
+        <Using Include="Rasm.RhinoCommon.Host;Rasm.Testing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Grasshopper" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
+        <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2.cs" LinkBase="Host" />
+        <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2PlugIn.cs" LinkBase="Host" Condition="'$(IsTestApplication)' == 'true'" />
+        <Using Include="$(RootNamespace)" />
     </ItemGroup>
 
     <ItemGroup Label="Test Host" Condition="'$(IsTestApplication)' == 'true'">
-        <Compile Include="$(MSBuildThisFileDirectory)RhinoTestHost.cs" Link="Host/RhinoTestHost.cs" />
-        <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2PlugIn.cs" Link="Host/Grasshopper2PlugIn.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoTestHost.cs" LinkBase="Host" />
         <RuntimeEnvironmentVariable Include="CsCheck_Threads" Value="1" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))" />
     </ItemGroup>
 
     <ItemGroup Label="Benchmark Host" Condition="'$(IsTestApplication)' != 'true'">
-        <Compile Include="$(MSBuildThisFileDirectory)RhinoBenchHost.cs;$(MSBuildThisFileDirectory)DeterministicFixtures.cs;$(MSBuildThisFileDirectory)../Rasm.Testing/TemporaryFolder.cs"
-            Link="Host/%(Filename)%(Extension)" />
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoBenchHost.cs;$(MSBuildThisFileDirectory)SceneSpec.cs;$(MSBuildThisFileDirectory)../Rasm.Testing/TemporaryFolder.cs" LinkBase="Host" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Unix" Condition="'$(TargetPlatformIdentifier)' == ''">
-        <Compile Include="$(MSBuildThisFileDirectory)Unix.cs" Link="Host/Unix.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)Unix.cs" LinkBase="Host" />
         <NativeLibrary Include="rasm-background" RuntimeIdentifiers="$(MacOSRuntimeIdentifier)" Inserted="true" AddressSanitizerRuntimeSidecar=".asan-runtime" />
         <_RhinoMacAssembly Include="$(RhinoMacAssemblies)/System.Drawing.Common.dll" />
         <Reference Include="@(_RhinoMacAssembly)" ExternallyResolved="true" Private="false" />
@@ -130,23 +134,23 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Linux" Condition="'$(TargetPlatformIdentifier)' == '' and $([MSBuild]::IsOSPlatform(`Linux`))">
-        <Compile Include="$(MSBuildThisFileDirectory)Linux.cs" Link="Host/Linux.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)Linux.cs" LinkBase="Host" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Mac" Condition="'$(TargetPlatformIdentifier)' == '' and !$([MSBuild]::IsOSPlatform(`Linux`))">
-        <Compile Include="$(MSBuildThisFileDirectory)Darwin.cs;$(MSBuildThisFileDirectory)RhinoProfile.cs;$(MSBuildThisFileDirectory)../MacOSHost/MainRunLoop.cs" Link="Host/%(Filename)%(Extension)" />
+        <Compile Include="$(MSBuildThisFileDirectory)Darwin.cs;$(MSBuildThisFileDirectory)RhinoProfile.cs;$(MSBuildThisFileDirectory)../MacOSHost/MainRunLoop.cs" LinkBase="Host" />
         <NxRuntimeInput Include="xcrun clang --version" Condition="'$(_IsHostTargetFramework)' == 'true'" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Windows" Condition="'$(TargetPlatformIdentifier)' == 'windows'">
-        <Compile Include="$(MSBuildThisFileDirectory)Windows.cs" Link="Host/Windows.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)Windows.cs" LinkBase="Host" />
     </ItemGroup>
 
     <ItemGroup Label="Task Inputs" Condition="'$(_RhinoRuntimeFile)' != ''">
         <NxExternalPath Include="$(_RhinoResources);$(_RhinoResources)RhinoCommon.dll;$(_RhinoRuntimeConfiguration);$(_RhinoRuntimesDirectory)" />
     </ItemGroup>
 
-    <ItemGroup Label="Address Sanitizer" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
+    <ItemGroup Label="Address Sanitizer" Condition="'$(TargetPlatformIdentifier)' == '' and '$(NativePreset)' == '$(AddressSanitizerPreset)'">
         <RuntimeEnvironmentVariable Include="ASAN_OPTIONS" Value="strip_env=0:use_sigaltstack=0:detect_stack_use_after_return=1:max_free_fill_size=1048576" />
         <RuntimeEnvironmentVariable Include="UBSAN_OPTIONS" Value="print_stacktrace=1" />
         <RuntimeEnvironmentVariable Include="MTC_RESET_INSERT_LIBRARIES" Value="0" />
@@ -168,9 +172,8 @@
     <Target Name="ResolveRhinoSuppliedFiles" DependsOnTargets="ResolveTargetingPackAssets;ResolvePackageAssets"
             Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
         <ItemGroup>
-            <_RhinoFrameworkFile Include="@(Reference->HasMetadata('FrameworkReferenceName'))" />
             <_RhinoSuppliedFile Include="$(_RhinoResources)*.dll" AssetType="runtime" />
-            <_RhinoSuppliedFile Remove="@(_RhinoFrameworkFile)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
+            <_RhinoSuppliedFile Remove="@(Reference->HasMetadata('FrameworkReferenceName'))" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
             <_RhinoSuppliedFile Remove="@(RuntimeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'Rhino.Inside'))" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" /> <!-- Its resolver loads before any file of Rhino's folder resolves -->
         </ItemGroup>
     </Target>
@@ -253,11 +256,11 @@
         <ApplyRhinoRuntimeOptions RhinoConfiguration="$(_RhinoRuntimeConfiguration)" ProjectConfiguration="$(ProjectRuntimeConfigFilePath)" />
     </Target>
 
-    <Target Name="ResolveRhinoAddressSanitizerRuntime" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
+    <Target Name="ResolveRhinoAddressSanitizerRuntime" Condition="'$(TargetPlatformIdentifier)' == '' and '$(NativePreset)' == '$(AddressSanitizerPreset)'">
         <ItemGroup>
             <_RhinoAddressSanitizerSidecar Include="@(NativeAsset->HasMetadata('AddressSanitizerRuntimeSidecar')->'%(FullPath)%(AddressSanitizerRuntimeSidecar)')" />
         </ItemGroup>
-        <Error Condition="'@(_RhinoAddressSanitizerSidecar->Count())' != '1' or !Exists('@(_RhinoAddressSanitizerSidecar)')" Text="Build the xcode-asan Rhino background library before running $(MSBuildProjectName); its compiler must publish the AddressSanitizer runtime at '@(_RhinoAddressSanitizerSidecar)'." />
+        <Error Condition="'@(_RhinoAddressSanitizerSidecar->Count())' != '1' or !Exists('@(_RhinoAddressSanitizerSidecar)')" Text="Build the $(AddressSanitizerPreset) Rhino background library before running $(MSBuildProjectName). Its compiler must publish the AddressSanitizer runtime at '@(_RhinoAddressSanitizerSidecar)'." />
         <ReadLinesFromFile File="@(_RhinoAddressSanitizerSidecar)">
             <Output TaskParameter="Lines" ItemName="_RhinoAddressSanitizerRuntime" />
         </ReadLinesFromFile>
@@ -265,6 +268,12 @@
             <_RhinoAddressSanitizerPath>@(_RhinoAddressSanitizerRuntime)</_RhinoAddressSanitizerPath>
         </PropertyGroup>
         <Error Condition="'@(_RhinoAddressSanitizerRuntime->Count())' != '1' or !$([System.IO.Path]::IsPathFullyQualified('$(_RhinoAddressSanitizerPath)')) or !Exists('$(_RhinoAddressSanitizerPath)')" Text="The AddressSanitizer runtime selected by '@(_RhinoAddressSanitizerSidecar)' is unavailable: '$(_RhinoAddressSanitizerPath)'." />
+        <Exec Command="xcode-select --print-path" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_XcodeDeveloperDirectory" />
+        </Exec>
+        <ItemGroup Condition="'$(_XcodeDeveloperDirectory)' != ''">
+            <_CheckerLibrary Include="$(_XcodeDeveloperDirectory)/usr/lib/libMainThreadChecker.dylib" />
+        </ItemGroup>
     </Target>
 
     <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="RequireRhinoApplication;ResolveRhinoSuppliedFiles;ResolveRhinoAddressSanitizerRuntime" Condition="'$(_IsHostTargetFramework)' == 'true'">
@@ -279,12 +288,6 @@
             <RunCommand />
             <RunCommand Condition="'$(_DotNetInstall)' != ''">$([MSBuild]::NormalizePath('$(_DotNetInstall)', 'dotnet.exe'))</RunCommand>
         </PropertyGroup>
-        <Exec Command="xcode-select --print-path" ConsoleToMSBuild="true" StandardOutputImportance="low" Condition="'$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_XcodeDeveloperDirectory" />
-        </Exec>
-        <ItemGroup Condition="'$(_XcodeDeveloperDirectory)' != ''">
-            <_CheckerLibrary Include="$(_XcodeDeveloperDirectory)/usr/lib/libMainThreadChecker.dylib" />
-        </ItemGroup>
         <ItemGroup Condition="'$(TargetPlatformIdentifier)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
             <_InsertedLibrary Include="@(_RhinoAddressSanitizerRuntime);@(_CheckerLibrary);@(NativeAsset->WithMetadataValue('Inserted', 'true')->'$(TargetDir)%(Filename)%(Extension)')" />
             <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="@(_InsertedLibrary, ':')" Condition="'@(_InsertedLibrary)' != ''" />

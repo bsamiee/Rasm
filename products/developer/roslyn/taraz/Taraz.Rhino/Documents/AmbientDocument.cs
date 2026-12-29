@@ -150,6 +150,10 @@ public sealed class ActiveDocumentRule() : CompilationStartAnalyzer(Descriptors.
         ImmutableArray<ISymbol> lofts = host.Members(
             "O:Rhino.Geometry.Brep.CreateFromLoft", "O:Rhino.Geometry.Brep.CreateFromLoftRebuild", "O:Rhino.Geometry.Brep.CreateFromLoftRefit");
         IFieldSymbol? straight = host.Members("F:Rhino.Geometry.LoftType.Straight").OfType<IFieldSymbol>().FirstOrDefault();
+        ILookup<ISymbol, ISymbol> sweepTolerances = (
+            from type in sdk.Sweeps.Select(static sweep => sweep.ContainingType).Distinct(SymbolEqualityComparer.Default).OfType<INamedTypeSymbol>()
+            from tolerance in type.GetMembers("SweepTolerance").Concat(type.GetMembers("AngleToleranceRadians"))
+            select (Type: type, Tolerance: tolerance)).ToLookup(static ISymbol (row) => row.Type, static row => row.Tolerance, DeclarationComparer.s_shared);
 
         static string PathText(ImmutableArray<ISymbol> path) => string.Join(".", path.Select(static part => part.Name));
 
@@ -225,10 +229,10 @@ public sealed class ActiveDocumentRule() : CompilationStartAnalyzer(Descriptors.
                     && documents.ParameterPath(call, analysis.ContainingSymbol) is { IsDefault: false } parameterPath
                     && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     && (parameterPath.IsEmpty ? documents.HeadlessLocal(call, flow) : parameterPath) is { IsEmpty: false } path
-                    && flow.ReachingDefinitions(sweeper) is [IObjectCreationOperation { Type: var type } creation]
-                    && sdk.SweepTolerances.Where(tolerance => IsSame(tolerance.ContainingType, type)
-                        && flow.Before(call, step => step is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property } } assignment
-                            && IsSame(property, tolerance) && flow.Sets(assignment, creation)).FromEntry).ToImmutableArray() is { IsEmpty: false } tolerances
+                    && flow.ReachingDefinitions(sweeper) is [IObjectCreationOperation { Type: { } type } creation]
+                    && sweepTolerances[type].Where(tolerance => flow.Before(call, step =>
+                        step is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property } } assignment
+                        && IsSame(property, tolerance) && flow.Sets(assignment, creation)).FromEntry).ToImmutableArray() is { IsEmpty: false } tolerances
                     ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(call.TargetMethod), PathText(path),
                         $"set {string.Join(" and ", tolerances.Select(static tolerance => $"`{tolerance.Name}`"))} from the tolerances of `{PathText(path)}`")]
                     : []),

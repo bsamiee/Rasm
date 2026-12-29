@@ -41,17 +41,17 @@ public sealed record LineFamily(
     }
 
     internal static Fin<Seq<LineFamily>> Measured(
-        (UnitsNet.Length Width, UnitsNet.Length Height) tile, Seq<((UnitsNet.Length X, UnitsNet.Length Y) From, (UnitsNet.Length X, UnitsNet.Length Y) To)> lines, UnitsNet.Length tolerance) {
-        const int Steepest = 4;
+        (UnitsNet.Length Width, UnitsNet.Length Height) tile, Seq<((UnitsNet.Length X, UnitsNet.Length Y) From, (UnitsNet.Length X, UnitsNet.Length Y) To)> lines, UnitsNet.Length tolerance, int maxTiles) {
         double slack = tolerance.Millimeters.ToDouble();
         Seq<Direction> ways = toSeq(
-            from rows in Enumerable.Range(0, Steepest + 1)
-            from columns in Enumerable.Range(-Steepest, 2 * Steepest + 1)
+            from rows in Enumerable.Range(0, maxTiles + 1)
+            from columns in Enumerable.Range(-maxTiles, 2 * maxTiles + 1)
             where BigInteger.GreatestCommonDivisor(columns, rows).IsOne && (rows > 0 || columns > 0)
             let corner = (X: tile.Width * columns, Y: tile.Height * rows)
             let family = Repeated(tile, ((UnitsNet.Length.Zero, UnitsNet.Length.Zero), corner))
             let way = HatchFill.Millimeters(corner)
-            select new Direction(family, way / Complex.Abs(way), Complex.Abs(way), HatchFill.Millimeters(family.Step))).Strict();
+            let period = Complex.Abs(way)
+            select new Direction(family, way / period, period, HatchFill.Millimeters(family.Step))).Strict();
         return lines.Map(static line => (From: HatchFill.Millimeters(line.From), To: HatchFill.Millimeters(line.To))).Filter(line => Complex.Abs(line.To - line.From) > slack)
             .Traverse(Placed).As().Map(placed => toSeq(placed.GroupBy(static line => line.Way)).Bind(alike => toSeq(alike.OrderBy(static line => line.Across))
                 .Fold(Seq<Seq<(Direction Way, double Across, double From, double To)>>(), (held, line) => held.Last.Filter(near => line.Across - near[^1].Across <= slack).Match(
@@ -59,15 +59,14 @@ public sealed record LineFamily(
                 .Map(course => Coursed(alike.Key, course))).Strict());
 
         Fin<(Direction Way, double Across, double From, double To)> Placed((Complex From, Complex To) line) {
-            Direction nearest = ways.Tail.Fold(ways[0], (held, way) => Off(way) < Off(held) ? way : held);
+            Complex delta = line.To - line.From;
+            (Direction nearest, double error) = ways.Map(way => (Way: way, Error: double.Abs((Complex.Conjugate(way.Along) * delta).Imaginary))).MinBy(static row => row.Error);
             (Complex from, Complex to) = (Complex.Conjugate(nearest.Along) * line.From, Complex.Conjugate(nearest.Along) * line.To);
             double across = (from + to).Imaginary / 2d;
             double course = double.Floor((across + slack) / nearest.Step.Imaginary);
             double start = double.Min(from.Real, to.Real) - course * nearest.Step.Real;
             double turned = start - double.Floor((start + slack) / nearest.Period) * nearest.Period;
-            return Fault.Unless(Off(nearest) <= slack, DraftingReason.Range, line).Map(_ => (nearest, across - course * nearest.Step.Imaginary, turned, turned + double.Abs((to - from).Real)));
-
-            double Off(Direction way) => double.Abs((Complex.Conjugate(way.Along) * (line.To - line.From)).Imaginary);
+            return Fault.Unless(error <= slack, DraftingReason.Range, line).Map(_ => (nearest, across - course * nearest.Step.Imaginary, turned, turned + double.Abs((to - from).Real)));
         }
 
         LineFamily Coursed(Direction way, Seq<(Direction Way, double Across, double From, double To)> course) {
@@ -117,13 +116,15 @@ public closed record HatchFill {
 
         public static Fin<Lined> Parallel(Angle angle, UnitsNet.Length spacing, bool trueSize = false, params Seq<UnitsNet.Length> dashes)
             => Fault.Unless(SheetBounds.Positive(spacing), DraftingReason.Range, spacing)
-                .Map(_ => new Lined(Ruled(angle, spacing, [(UnitsNet.Length.Zero, dashes)]).Families, spacing, trueSize));
+                .Map(_ => Ruled(angle, spacing, [(UnitsNet.Length.Zero, dashes)], trueSize: trueSize));
 
         public static Fin<Lined> Repeating(
             (UnitsNet.Length Width, UnitsNet.Length Height) tile, UnitsNet.Length pitch,
-            Seq<((UnitsNet.Length X, UnitsNet.Length Y) From, (UnitsNet.Length X, UnitsNet.Length Y) To)> lines, bool trueSize = false, Option<LineWidth> pen = default, Option<UnitsNet.Length> tolerance = default)
-            => from tiled in Fault.Unless(SheetBounds.Positive(tile.Width) && SheetBounds.Positive(tile.Height) && tolerance.ForAll(SheetBounds.Positive), DraftingReason.Range, (tile, tolerance))
-               from families in tolerance.Match(Some: slack => LineFamily.Measured(tile, lines, slack), None: () => lines.Map(line => LineFamily.Repeated(tile, line)).Strict())
+            Seq<((UnitsNet.Length X, UnitsNet.Length Y) From, (UnitsNet.Length X, UnitsNet.Length Y) To)> lines, bool trueSize = false, Option<LineWidth> pen = default,
+            Option<UnitsNet.Length> tolerance = default, int maxTiles = 4)
+            => from tiled in Fault.Unless(SheetBounds.Positive(tile.Width) && SheetBounds.Positive(tile.Height)
+                   && tolerance.ForAll(slack => SheetBounds.Positive(slack) && maxTiles is > 0 and <= int.MaxValue / 2), DraftingReason.Range, (tile, tolerance, maxTiles))
+               from families in tolerance.Match(Some: slack => LineFamily.Measured(tile, lines, slack, maxTiles), None: () => lines.Map(line => LineFamily.Repeated(tile, line)).Strict())
                from lined in Validated(families, pitch, trueSize, pen)
                select lined;
 
@@ -144,17 +145,16 @@ public closed record HatchFill {
                                     .Cons(course.Units.Scan(course.Offset, (at, unit) => at + unit + joint).Tail
                                         .Map(at => ((at + face, rise * index), (at + face, rise * index + height))))))
                             .Flatten().Map(line => LineFamily.Repeated((runs[0], rise * courses.Count), line)).Strict(),
-                        units.Fold(joint > UnitsNet.Length.Zero ? UnitMath.Min(height, joint) : height, static (least, unit) => UnitMath.Min(least, unit)), trueSize, pen);
+                        units.Min(joint > UnitsNet.Length.Zero ? UnitMath.Min(height, joint) : height), trueSize, pen);
                 }).As();
         }
 
-        internal static Lined Ruled(Angle angle, UnitsNet.Length repeat, Seq<(UnitsNet.Length Offset, Seq<UnitsNet.Length> Dashes)> lines, Option<LineWidth> pen = default) {
+        internal static Lined Ruled(Angle angle, UnitsNet.Length repeat, Seq<(UnitsNet.Length Offset, Seq<UnitsNet.Length> Dashes)> lines, Option<LineWidth> pen = default, bool trueSize = false) {
             (double sine, double cosine) = double.SinCos(angle.Radians.ToDouble());
             Seq<UnitsNet.Length> offsets = lines.Map(static line => line.Offset).Strict();
             return new(
                 lines.Map(line => new LineFamily(angle, (line.Offset * -sine, line.Offset * cosine), (UnitsNet.Length.Zero, repeat), line.Dashes)).Strict(),
-                offsets.Zip(offsets.Tail.Add(offsets[0] + repeat)).Map(static pair => pair.Second - pair.First).Fold(repeat, static (least, gap) => UnitMath.Min(least, gap)),
-                pen: pen);
+                offsets.Zip(offsets.Tail.Add(offsets[0] + repeat), static (left, right) => right - left).Min(repeat), trueSize, pen);
         }
 
         public Lined Combine(Lined other) => new(Families + other.Families, UnitMath.Min(Pitch, other.Pitch), TrueSize, Pen);
@@ -253,7 +253,7 @@ public closed record HatchFill {
             new Complex(double.Max(held.Item2.Real, side.From.Real), double.Max(held.Item2.Imaginary, side.From.Imaginary))));
         return drawn(least, most).Bind(line => line.Zip(line.Tail).Bind(leg => Pieces(leg.First, leg.Second)).Fold(Seq<Seq<Complex>>(), static (runs, piece) =>
                 runs.Last.Filter(run => run[^1] == piece.From).Match(
-                    Some: run => runs.Take(runs.Count - 1).Add(run.Add(piece.To)),
+                    Some: run => runs.Init.Add(run.Add(piece.To)),
                     None: () => runs.Add([piece.From, piece.To]))))
             .Map(line => line.Map(at => at * turn + origin));
 

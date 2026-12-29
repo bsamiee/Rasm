@@ -32,7 +32,7 @@ internal closed record UsdValue {
 
     internal sealed record Unread : UsdValue;
 
-    internal static UsdValue Of(params ReadOnlySpan<float> amounts) => amounts is [var single] ? new Number(single) : new Tuple(toSeq(amounts.ToArray()).Map(static amount => (double)amount).Strict());
+    internal static UsdValue Of(params ReadOnlySpan<float> amounts) => amounts is [var single] ? new Number(single) : new Tuple(Seq(amounts).Map(static amount => (double)amount).Strict());
 
     internal Option<string> Word => this switch {
         Text text => text.Content,
@@ -456,8 +456,8 @@ internal sealed class UsdCrate {
             (11, _, true) => new UsdValue.Text(_tokens[payload]),
             (12, _, true) => new UsdValue.Asset(_tokens[payload]),
             (20 or 24 or 28, _, true) => new UsdValue.Tuple(toSeq(Enumerable.Range(0, Lanes(kind))).Map(lane => (double)unchecked((sbyte)(payload >> (8 * lane)))).Strict()),
-            (20 or 24 or 28, _, false) => new UsdValue.Tuple(toSeq(MemoryMarshal.Cast<byte, float>(at)[..Lanes(kind)].ToArray()).Map(static lane => (double)lane).Strict()),
-            (19 or 23 or 27, _, false) => new UsdValue.Tuple(toSeq(MemoryMarshal.Cast<byte, double>(at)[..Lanes(kind)].ToArray()).Strict()),
+            (20 or 24 or 28, _, false) => UsdValue.Of(MemoryMarshal.Cast<byte, float>(at)[..Lanes(kind)]),
+            (19 or 23 or 27, _, false) => new UsdValue.Tuple(Seq(MemoryMarshal.Cast<byte, double>(at)[..Lanes(kind)])),
             (31, _, false) => new UsdValue.Dictionary(Entries((int)(held & PayloadMask))),
             (32, _, false) => new UsdValue.List(Listed((int)(held & PayloadMask), index => new UsdValue.Text(_tokens[index]))),
             (34, _, false) => new UsdValue.List(Listed((int)(held & PayloadMask), index => new UsdValue.Path(_paths[index]))),

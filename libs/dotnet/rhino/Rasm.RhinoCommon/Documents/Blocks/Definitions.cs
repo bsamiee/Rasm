@@ -156,7 +156,7 @@ public static class Definitions {
                     .Rows(metadata.UrlDescription.ToSeq(), static (row, text) => row.Text(text))
                     .Integer((int)local.UpdateType)
                     .Integer((int)local.LayerStyle)
-                    .Integer(Convert.ToInt32(local.SkipNestedLinkedDefinitions))
+                    .Flag(local.SkipNestedLinkedDefinitions)
                     .Integer((int)local.UnitSystem)
                     .Rows(userStrings, static (row, pair) => row.Text(pair.Key).Text(pair.Value))
                     .Rows(members, static (row, member) => row.Integer(member.Shape).Integer(member.Dress).Rows(member.References, static (held, text) => held.Text(text)))

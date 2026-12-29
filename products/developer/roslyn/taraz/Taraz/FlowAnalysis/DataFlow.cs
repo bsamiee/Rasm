@@ -334,7 +334,7 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
             IBinaryOperation { OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) and var kind, LeftOperand: var left, RightOperand: var right }
                 => (left, right, kind is BinaryOperatorKind.Equals),
             IInvocationOperation call when OverridesOrImplements(call.TargetMethod, member => IsOneOf(member, equalities))
-                && (call.Instance ?? Argument(call, 0)) is { } left && Argument(call, call.Instance is null ? 1 : 0) is { } right
+                && Receiver(call) is { } left && Argument(call, call.Instance is null ? 1 : 0) is { } right
                 => (left, right, true),
             _ => null,
         };

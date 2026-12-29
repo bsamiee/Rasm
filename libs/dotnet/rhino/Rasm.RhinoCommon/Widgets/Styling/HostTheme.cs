@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Events;
+using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia;
@@ -63,10 +64,9 @@ public static class HostTheme {
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.ActiveCaption))),
                 font.Style, fonts) {
                 TextSize = font.Size,
-                ControlHeight = float.Max(20f, MathF.Ceiling(font.Size * 1.9f)),
                 Format = doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)),
                 Choices = DisplayChoice.Current,
-            }).OnMainThread;
+            }).Map(static host => Application.Instance is null ? host : host with { ControlHeight = EtoAppearance.ControlHeight }).OnMainThread;
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
         => Read(platform.Fonts, doc).Map(rhino => platform with {

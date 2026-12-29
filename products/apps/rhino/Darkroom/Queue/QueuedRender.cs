@@ -9,6 +9,7 @@ using NodaTime;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Skies;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -31,7 +32,7 @@ namespace Darkroom.Queue;
 
 internal sealed record Clay([property: Range(0f, 1f)] float Albedo = 0.8f, [property: Range(0f, 1f)] float Roughness = 0.5f);
 
-internal sealed record AnimationSeries(AnimationSequence Sequence, [property: Range(1d, 240d)] double Rate = 24d) {
+internal sealed record AnimationSeries(AnimationSequence Sequence, [property: Range(1d, 240d)] double Rate = Clip.PicturesPerSecond) {
     public Option<CameraView> Opening { get; init; }
 
     internal NodaTime.Duration Duration => NodaTime.Duration.FromSeconds(Count / Rate);

@@ -45,7 +45,7 @@ const formatExecutor = executor.batch(
                     );
                     const scoped = __unparsed__.some((word) => word === '--include' || word.startsWith('--include='));
                     const scope = scoped ? [] : ['--include', ...Array.dedupe(group.flatMap(({ options }) => options.sources)), ...(nested.length > 0 ? ['--exclude', ...nested] : [])];
-                    const execution = yield* runProcess(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...configurationVariables, TMPDIR: directory }, accepts: ({ status }) => status._tag === 'Exited' });
+                    const execution = yield* runProcess([...(yield* MsbuildAnalyzer.sdk(root)).cli, ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...configurationVariables, TMPDIR: directory }, accepts: ({ status }) => status._tag === 'Exited' });
                     const success = execution.hasExitCode(0);
                     const owners = Array.map(group, ({ id, options }) => ({ id, suffix: `[${resolve(root, options.project)}]` }));
                     const findings = Map.groupBy(new Set(String.linesIterator(execution.stderr)).values().filter(String.isNonEmpty), (line) => owners.find(({ suffix }) => line.endsWith(suffix))?.id);

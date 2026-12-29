@@ -40,7 +40,7 @@
         <RuntimeHostConfigurationOption Include="FrameArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', 'frames', '$(MSBuildProjectName)'))" />
         <RuntimeHostConfigurationOption Include="PackagedArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(PackageOutputPath)', '..', '..'))" />
         <RuntimeHostConfigurationOption Include="PlugIns" Value="@(NxTestPackage, ',')" />
-        <RuntimeHostConfigurationOption Include="PublishedArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', '$(ArtifactsBinOutputName)'))" />
+        <RuntimeHostConfigurationOption Include="PublishedArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', '$(ArtifactsPublishOutputName)'))" />
     </ItemGroup>
 
     <ItemGroup Label="Output Files">

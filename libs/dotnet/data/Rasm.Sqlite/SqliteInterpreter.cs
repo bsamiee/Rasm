@@ -50,7 +50,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                 None: static () => new SqliteConnectionStringBuilder { DataSource = $"/{Guid.CreateVersion7():N}", Vfs = "memdb", ForeignKeys = true }))
             let busyMs = address.BusyTimeout.Match(
                 Some: static span => int.CreateSaturating(double.Ceiling(span.TotalMilliseconds)),
-                None: () => baseBuilder.DefaultTimeout * 1000)
+                None: () => int.CreateSaturating(TimeSpan.FromSeconds(baseBuilder.DefaultTimeout).TotalMilliseconds))
             let source = new SqliteConnectionStringBuilder(baseBuilder.ConnectionString) { DefaultTimeout = -1 }.ConnectionString
             let reader = new SqliteConnectionStringBuilder(source) { Mode = SqliteOpenMode.ReadOnly, Pooling = address.PoolReaders }.ConnectionString
             let writerSource = new SqliteConnectionStringBuilder(source) { Pooling = false }.ConnectionString
@@ -104,8 +104,8 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
            from result in base.InSession(db, body)
            select result;
 
-    protected override IO<T> WithSavepoint<T>(DataConnection db, DbTransaction transaction, Func<IO<T>> work)
-        => database.Savepoint(db, transaction, work);
+    protected override IO<T> WithSavepoint<T>(DbTransaction transaction, Func<IO<T>> work)
+        => database.Savepoint(transaction, work);
 
     // --- [MAINTENANCE]
 

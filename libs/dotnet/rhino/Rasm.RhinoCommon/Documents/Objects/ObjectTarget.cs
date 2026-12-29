@@ -67,8 +67,8 @@ public closed record ObjectTarget {
                 _ => [],
             }).OnMainThread;
             return StateSource.Of(read,
-                ((DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectUndeleted.In(doc)).Choose(change => Touched(change.ObjectId))
-                    + DocumentEvents.ObjectReplaced.In(doc).Choose(change => Touched(change.Added.Id))).PerTurn().Signal().Feed,
+                (DocumentEvents.ObjectChanges(doc).Choose(change => Touched(change.ObjectId))
+                    + DocumentEvents.ObjectReplaced.In(doc).Choose(change => Touched(change.Added.Id))).Signal(perTurn: true).Feed,
                 commit => from frames in read
                           from held in IO.lift(frames.Head.ToFin(Fault.Of(RhinoReason.Missing, Values)))
                           from next in IO.lift(commit.Change(held))
@@ -143,7 +143,7 @@ public closed record ObjectTarget {
                 .Map(static found => Conversions.Rows(found.GetObjects()))),
             InstancesOf placed => Definitions.Local(doc, placed.Id).Bind(_ => All.Every(ObjectType.InstanceReference).In(doc))
                 .Map(found => found.Filter(item => item is InstanceObject { InstanceDefinition: { } definition } && definition.Id == placed.Id).Strict()).Bracket(),
-            At => Placed(doc).Map(static found => Unique(found.Map(static placed => placed.Object))),
+            At => Placed(doc).Map(static found => toSeq(found.Map(static placed => placed.Object).DistinctBy(static item => item.RuntimeSerialNumber)).Strict()),
             InGroup group => Groups.Find(doc, group.Address).Map(found => Conversions.Rows(doc.Groups.GroupMembers(found.Index))),
             InMarkup markup => Markups.ObjectIds(doc, markup.Address).Bind(ids => IO.lift(() => Located(ids, doc.Objects.FindId))),
             ClippedBy clipped => IO.lift(() =>
@@ -198,9 +198,6 @@ public closed record ObjectTarget {
             return rows.Filter(row => keys.Contains(key(row)) == shared).Strict();
         }
     }
-
-    private static Seq<RhinoObject> Unique(IEnumerable<RhinoObject> rows)
-        => toSeq(rows.DistinctBy(static found => found.RuntimeSerialNumber)).Strict();
 
     private static Fin<RhinoViewport> InDocument(RhinoDoc doc, RhinoViewport viewport)
         => viewport.ParentView?.Document is { } owner && owner.RuntimeSerialNumber != doc.RuntimeSerialNumber

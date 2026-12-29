@@ -5,7 +5,9 @@ namespace Rasm.RhinoCommon.Compute;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-file sealed record ScriptReply(Dictionary<string, JsonElement>? Outputs = null, string? Stdout = null, string? Stderr = null, double? ElapsedMs = null);
+file sealed record ScriptReply(
+    Dictionary<string, JsonElement>? Outputs = null, string? Stdout = null, string? Stderr = null, double? ElapsedMs = null,
+    string? Error = null, string? Type = null, string? Message = null, string? Traceback = null);
 
 [SmartEnum<string>]
 public sealed partial class ScriptLanguage {
@@ -21,12 +23,11 @@ public sealed partial class ScriptLanguage {
                 Inputs = inputs.Pairs.ToDictionary(StringComparer.Ordinal),
                 Outputs = outputs.ToArray(),
                 DataVersion = version,
-            }, version).Map(json => (json, toSeq(inputs.Values).Fold(0, static (release, value) => int.Max(release, ComputeJson.Release(value)))))) {
-                Explained = reply => reply.Json.Bind(static json => ComputeJson.Read<Dictionary<string, string?>>(json)).ToOption().Bind(said => said.GetValueOrDefault("error") switch {
+            }, version).Map(json => (json, ComputeJson.Release(inputs.Values)))) {
+                Explained = reply => reply.Json.Bind(static json => ComputeJson.Read<ScriptReply>(json)).ToOption().Bind(said => said.Error switch {
                     "ScriptError" => Some<Error>(Fault.Of(RhinoReason.Raised, new ScriptFailure(
-                        Conversions.Present(said.GetValueOrDefault("type")), Conversions.Present(said.GetValueOrDefault("message")), Conversions.Present(said.GetValueOrDefault("traceback")),
-                        Conversions.Present(said.GetValueOrDefault("stdout")), Conversions.Present(said.GetValueOrDefault("stderr"))))),
-                    "ScriptingDisabled" => Some<Error>(Fault.Of(RhinoReason.Unsupported, Key, inner: Conversions.Present(said.GetValueOrDefault("message")).Map(static text => Error.New(text)))),
+                        Conversions.Present(said.Type), Conversions.Present(said.Message), Conversions.Present(said.Traceback), Conversions.Present(said.Stdout), Conversions.Present(said.Stderr)))),
+                    "ScriptingDisabled" => Some<Error>(Fault.Of(RhinoReason.Unsupported, Key, inner: Conversions.Present(said.Message).Map(static text => Error.New(text)))),
                     _ => None,
                 }),
             },

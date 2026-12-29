@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Render.Materials;
 using Rhino;
 using Rhino.Render;
+using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Materials.Metal;
 
@@ -77,7 +78,7 @@ internal sealed unsafe class SurfaceShading {
         });
 
     private static rhino_shading_environment Row((shading_light_environment Environment, shading_light Sun, IMTLTexture Radiance, IMTLTexture Filtered) around) {
-        rhino_shading_environment row = new() { radiance_texture = (void*)(nint)around.Radiance.Handle, filtered_texture = (void*)(nint)around.Filtered.Handle, white_nits = 100f };
+        rhino_shading_environment row = new() { radiance_texture = (void*)(nint)around.Radiance.Handle, filtered_texture = (void*)(nint)around.Filtered.Handle, white_nits = (float)DynamicRange.Standard.WhiteLuminance };
         new Vector4(around.Environment.turn.X, around.Environment.turn.Y, around.Environment.turn.Z, around.Environment.turn.W).CopyTo(row.document_to_map_quaternion);
         around.Environment.gain.CopyTo(row.gain_rgb);
         around.Sun.center.CopyTo(row.direction_to_sun);

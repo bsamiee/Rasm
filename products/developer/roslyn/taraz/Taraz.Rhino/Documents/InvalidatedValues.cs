@@ -82,7 +82,7 @@ public sealed class InvalidatedValueRule() : CompilationStartAnalyzer(Descriptor
         bool ChangesSlot(IInvocationOperation edit, IPropertyReferenceOperation array, int index, DataFlow flow)
             => Argument(edit, 0) is { } argument && flow.ReachingDefinitions(argument) is [var layout]
             && (IsNullConstant(layout) || (layout is ICollectionExpressionOperation or IArrayCreationOperation { Initializer: not null }
-                && RhinoCommonSymbols.InitializedElements(layout) is var rows && rows.All(static row => row is not ISpreadOperation)
+                && InitializedElements(layout) is var rows && rows.All(static row => row is not ISpreadOperation)
                 && (index >= rows.Length || IsNullConstant(rows[index])
                     || (Slot(rows[index], flow) is (var same, _, var oldIndex) && same.Syntax == array.Syntax && oldIndex != index))));
 
@@ -127,13 +127,13 @@ public sealed class InvalidatedValueRule() : CompilationStartAnalyzer(Descriptor
             bool IsIndex(IOperation value) => flow.ReachingDefinitions(value) is [var origin] && origin.Syntax == index.Syntax;
             bool IsRemoved(IOperation value)
                 => Argument(removal, 0) is { } removed
-                && ((SkipConversions(value).ConstantValue is { HasValue: true, Value: int tested }
-                        && SkipConversions(removed).ConstantValue is { HasValue: true, Value: int target } && tested == target)
+                && ((SkipConversions(value).ConstantValue.Value is int tested
+                        && SkipConversions(removed).ConstantValue.Value is int target && tested == target)
                     || flow.SameOrigin(value, removed, static _ => false));
             bool IsOffsetAbove(IOperation position)
                 => flow.ReachingDefinitions(position) is [IBinaryOperation { OperatorMethod: null, OperatorKind: BinaryOperatorKind.Add, LeftOperand: var left, RightOperand: var right }]
-                && ((right.ConstantValue is { HasValue: true, Value: int and > 0 } && IsIndex(left))
-                    || (left.ConstantValue is { HasValue: true, Value: int and > 0 } && IsIndex(right)));
+                && ((right.ConstantValue.Value is int and > 0 && IsIndex(left))
+                    || (left.ConstantValue.Value is int and > 0 && IsIndex(right)));
 
             return IsOneOf(removal.TargetMethod, removals) && IsSame(removal.Instance?.Type, collection.Type) && Argument(removal, 0) is { } position
                 && (IsOffsetAbove(position)
@@ -186,8 +186,8 @@ public sealed class InvalidatedValueRule() : CompilationStartAnalyzer(Descriptor
 
     private static bool SkipsCompaction(IInvocationOperation edit, DataFlow flow)
         => Argument(edit, edit.TargetMethod.Parameters.Length - 1) is { } compact
-        && (compact.ConstantValue is { HasValue: true, Value: false }
-            || (flow.ReachingDefinitions(compact) is { IsEmpty: false } flags && flags.All(static flag => flag.ConstantValue is { HasValue: true, Value: false })));
+        && (compact.ConstantValue.Value is false
+            || (flow.ReachingDefinitions(compact) is { IsEmpty: false } flags && flags.All(static flag => flag.ConstantValue.Value is false)));
 
     private static bool DidNotChange(IInvocationOperation edit, IOperation condition, bool outcome, DataFlow flow)
         => (DataFlow.NonzeroTest(condition, outcome) ?? (condition, outcome)) is (var result, false)

@@ -29,8 +29,11 @@ public sealed record TrackMotion {
     public static TrackMotion Between(Key target, TrackPartition from, TrackPartition to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default)
         => Between(target, from, to, None, now, curve, keys);
 
-    public static TrackMotion Between(Key target, Seq<float> from, Seq<float> to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default)
-        => Between(target, TrackPartition.FromWidths(from), TrackPartition.FromWidths(to), Some((Sum(from), Sum(to))), now, curve, keys);
+    public static TrackMotion Between(Key target, Seq<float> from, Seq<float> to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default) {
+        (TrackPartition start, double before) = TrackPartition.Measured(from);
+        (TrackPartition end, double after) = TrackPartition.Measured(to);
+        return Between(target, start, end, Some((before, after)), now, curve, keys);
+    }
 
     private static TrackMotion Between(Key target, TrackPartition from, TrackPartition to, Option<(double From, double To)> extents,
         NodaTime.Duration now, TimingCurve curve, Seq<Key> keys)
@@ -41,9 +44,9 @@ public sealed record TrackMotion {
 
     public (TrackPartition Value, Option<double> PointExtent, Seq<double> Velocities, bool Settled) Sample(NodaTime.Duration now) {
         (double before, double after) = _extents.IfNone((1d, 1d));
+        NodaTime.Duration elapsed = NodaTime.Duration.Max(NodaTime.Duration.Zero, now - Start);
         Seq<(double Edge, double Velocity, bool Moving)> samples = From.Edges.Zip(Value.Edges, (start, end) => (Start: start * before, End: end * after))
-            .Map((edges, index) => Some(edges).Filter(static held => held.Start.CompareTo(held.End) is not 0)
-                .Bind(_ => _curves.At(index).IfNone(Curve).At(NodaTime.Duration.Max(NodaTime.Duration.Zero, now - Start)))
+            .Map((edges, index) => (edges.Start.CompareTo(edges.End) is 0 ? None : _curves.At(index).IfNone(Curve).At(elapsed))
                 .Map(at => (Edge: double.Lerp(edges.Start, edges.End, at.Progress), Velocity: double.IsFinite(at.Rate) ? at.Rate * (edges.End - edges.Start) : 0d, Moving: true))
                 .IfNone((Edge: edges.End, Velocity: 0d, Moving: false))).Strict();
         double extent = double.Max(0d, samples.Last.Map(static sample => sample.Edge).IfNone(after));
@@ -56,8 +59,10 @@ public sealed record TrackMotion {
     public TrackMotion Retargeted(Key target, TrackPartition to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default)
         => Retargeted(target, to, PointExtent, now, curve, keys);
 
-    public TrackMotion Retargeted(Key target, Seq<float> to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default)
-        => Retargeted(target, TrackPartition.FromWidths(to), Some(Sum(to)), now, curve, keys);
+    public TrackMotion Retargeted(Key target, Seq<float> to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default) {
+        (TrackPartition end, double extent) = TrackPartition.Measured(to);
+        return Retargeted(target, end, Some(extent), now, curve, keys);
+    }
 
     private TrackMotion Retargeted(Key target, TrackPartition to, Option<double> extent, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys) {
         Seq<Key> order = keys.IsEmpty && Keys.Count == to.Count ? Keys : keys;
@@ -78,6 +83,4 @@ public sealed record TrackMotion {
                 : new TrackMotion(target, shown, to, extent.Map(_ => (before, after)), curves, now, curve, order);
         }
     }
-
-    private static double Sum(Seq<float> widths) => widths.Sum(static width => width is > 0f and < float.PositiveInfinity ? (double)width : 0d);
 }

@@ -46,7 +46,7 @@ public class DepthReadingBenchmarks {
     public void Prepare()
         => ((_read, _verify), _scope) = RhinoBenchHost.OpenSession(
             DisplayBenchHarness.InDocument(document => IO.lift(environment =>
-                    DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 512, MeshResolution: 96), environment.Token))
+                    new SceneSpec(CurveCount: 512, MeshResolution: 96).Populate(document, environment.Token))
                 .Bind(scene => DisplayBenchHarness.InViewport(document, nameof(DepthReadingBenchmarks), new Size(1_920, 1_080), view => Prepared(document, view),
                     DisplayModeDescription.ShadedId, Some(scene.Bounds)))),
             cancellationToken: Cancellation);

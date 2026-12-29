@@ -71,11 +71,7 @@ internal sealed class FolderInterpreter : StoreInterpreter {
 
     protected internal override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
         => _address.Documents(collection, key).Map(rows => Execution.Direct(NativeFiles.Answered(key,
-            rows.FoldM(
-                Option<Stored<EncodedBytes>>.None,
-                (found, row) => found.IsSome
-                    ? IO.pure(found)
-                    : _entries.Pinned(row.Path, held => ReadDocument(key, row.Kind, row.Path, held.Stream, held.Entry)))
+            rows.PickM(row => _entries.Pinned(row.Path, held => ReadDocument(key, row.Kind, row.Path, held.Stream, held.Entry)))
             | @catch(NativeFiles.Missing, static _ => IO.pure(Option<Stored<EncodedBytes>>.None)))));
 
     protected internal override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
@@ -171,7 +167,7 @@ internal sealed class FolderInterpreter : StoreInterpreter {
                 from size in IO.lift(Fault.Unless(pinned.Entry.ByteCount == staged.ByteCount, StorageReason.Corrupt, key))
                 from actual in FolderEntries.HashedStream(pinned.Stream, staged.Digest.Kind)
                 from after in FilePublication.Identity(path)
-                from stable in IO.lift(Fault.Unless(pinned.FileId.IsSome && pinned.FileId == after, StorageReason.PreconditionFailed, key))
+                from stable in IO.lift(Fault.Unless(pinned.Entry.FileId.IsSome && pinned.Entry.FileId == after, StorageReason.PreconditionFailed, key))
                 from outcome in IO.lift(Fault.Unless(actual.Digest == staged.Digest && actual.ByteCount == staged.ByteCount, StorageReason.Corrupt, key))
                 select new WriteOutcome<FileReceipt>(pinned.Entry.Receipt(key) with { Digest = actual.Digest }, Deduplicated: true))
             .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.PreconditionFailed, key, inner: error))));
@@ -215,13 +211,13 @@ internal sealed class FolderInterpreter : StoreInterpreter {
     protected internal override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => _address.ResolvedFolder(channel).Map(folder => Execution.Direct(WatchSubscription.FromSource(channel, prefix,
             from _ in NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder)))))
-            from watcher in use(() => new FileWatcher(folder, prefix))
+            from watcher in use(() => new FileWatcher(folder, prefix, _address.WatchCapacity))
             from started in IO.lift(watcher.Started)
             from looking in _address.Looks.Traverse(started.Looking).As()
             select new Source<ChangeNotice>(
                 from notice in started.Notices.runSource
                 from at in Now
-                select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at)))));
+                select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at)), _address.WatchCapacity)));
 }
 
 internal sealed class FolderListing(FolderEntries entries) {
@@ -247,12 +243,8 @@ internal sealed class FolderListing(FolderEntries entries) {
                 .GroupBy(static row => row.Key, StringComparer.Ordinal)
                 .OrderBy(static rows => rows.Key, StringComparer.Ordinal),
             page.Limit,
-            rows => rows.OrderBy(static row => row.Order)
-                .FoldWhileM(Option<TResult>.None, (absent, row) => ReadListed(row.File.Path,
-                        (path, stream, held) => selected(row.Key, row.Kind, path, stream, held))
-                    .Map(found => found.IsSome
-                        ? Next.Done<Option<TResult>, Option<TResult>>(found)
-                        : Next.Loop<Option<TResult>, Option<TResult>>(absent)))));
+            rows => rows.OrderBy(static row => row.Order).PickM(row => ReadListed(row.File.Path,
+                (path, stream, held) => selected(row.Key, row.Kind, path, stream, held)))));
 
     private IO<TResult> InFolder<TResult>(FolderPath folder, TResult empty, Option<int> limit, Func<IO<TResult>> work)
         => limit.Exists(static count => count <= 0)
@@ -326,9 +318,9 @@ internal sealed class FolderListing(FolderEntries entries) {
     }
 }
 
-internal sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDisposable {
+file sealed class FileWatcher(FolderPath folder, Option<string> prefix, int capacity) : IDisposable {
     private readonly NoticeBuffer<(string Key, ChangeKind Kind, Option<string> Data)> _buffer
-        = new(256, static _ => ("", ChangeKind.Invalidated, None));
+        = new(capacity, static _ => ("", ChangeKind.Invalidated, None));
 
     private readonly FileSystemWatcher _watcher = new(folder) {
         IncludeSubdirectories = true,

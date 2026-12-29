@@ -47,14 +47,14 @@ public sealed class QueueTests {
     public void AViewAskedForAgainKeepsItsKeyAndAnyChangeToTheViewOrTheModelTakesAnother() {
         QueuedRender roof = Studio.Shot("Roof");
         DocumentStamp model = new([], [(SceneInvalidation.Light, 1u)]);
-        ViewWork work = new(Guid.CreateVersion7(), roof, ViewWork.Encoded(EffectCatalog.Standard.Initial).ThrowIfFail(), OutputCapture.Default) { Date = Some(new LocalDate(2026, 12, 27)) };
+        ViewWork work = new(Guid.CreateVersion7(), roof, ViewWork.Effects.Encode(EffectCatalog.Standard.Initial).ThrowIfFail(), OutputCapture.Default) { Date = Some(new LocalDate(2026, 12, 27)) };
 
         Assert.Equal(work.Key(model), (work with { Run = Guid.CreateVersion7(), Date = Some(new LocalDate(2026, 12, 28)) }).Key(model));
         Assert.Distinct(Seq(
             work.Key(model),
             work.Key(new DocumentStamp([], [(SceneInvalidation.Light, 2u)])),
             (work with { Entry = roof with { Look = Some(Guid.NewGuid()) } }).Key(model),
-            (work with { Grade = ViewWork.Encoded(EffectChain.Empty).ThrowIfFail() }).Key(model),
+            (work with { Grade = ViewWork.Effects.Encode(EffectChain.Empty).ThrowIfFail() }).Key(model),
             (work with { Output = work.Output with { Delivers = true } }).Key(model)).Map(static key => key.ThrowIfFail()), StringComparer.Ordinal);
     }
 

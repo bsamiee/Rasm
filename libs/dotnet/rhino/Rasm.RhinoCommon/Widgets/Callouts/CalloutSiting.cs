@@ -194,18 +194,9 @@ internal sealed class LensOutline {
         ICache<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>> cache = s_traced.GetOrAdd(clip, static _ =>
             new ConcurrentLruBuilder<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>>().WithCapacity(8).Build());
         return cache.GetOrAdd((clip.DataCRC(0u), clip.DataCRC(1u), double.Ceiling(pixels)),
-            static (key, curve) => Traced(curve, CalloutMark.PixelTolerance / (2d * key.Pixels))
+            static (key, curve) => Primitive.Traced(curve, CalloutMark.PixelTolerance / (2d * key.Pixels), RhinoMath.DefaultAngleTolerance)
                 .Bind(static polyline => Of(toSeq(polyline).Map(static at => new Vector2d(2d * at.X - 1d, 1d - 2d * at.Y)))),
             clip);
-    }
-
-    private static Option<Polyline> Traced(Curve clip, double tolerance) {
-        using PolylineCurve? sampled = clip.TryGetPolyline(out Polyline exact) ? null : clip.ToPolyline(tolerance, RhinoMath.DefaultAngleTolerance, 0d, 0d);
-        return sampled switch {
-            null when exact is not null => Some(exact),
-            not null when sampled.TryGetPolyline(out Polyline traced) => Some(traced),
-            _ => None,
-        };
     }
 
     internal double Support(Vector2d axis) => Vertices.Map(point => point * axis).Max(double.NegativeInfinity);

@@ -352,7 +352,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         => from readable in IO.lift(() => Fault.Unless(texture.Supports(Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported,
                (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage)))
            from held in IO.lift(() => TextureLease.Lent(texture))
-           from digest in Measured(PlannedOperation.Of(nameof(Planners.imaging_measurement_plan), static pins => new imaging_measurement { rows = pins.Of<imaging_measured>(new imaging_measured[1]), row_count = 1 },
+           from digest in Measured(PlannedOperation.Of(nameof(Planners.imaging_measurement_plan), static pins => new imaging_measurement { rows = pins.Of<imaging_measured>(new imaging_measured()), row_count = 1 },
                imaging_measurement_role.digest, [(imaging_measurement_role.picture, new KernelVolume.Held(held))]).Run(held.Shape.Extent, version: None, KernelOutput.Rows.Of<UInt128>(1)).Rows().Read<UInt128>(), WorkPace.Frame)
            select digest.Span[0];
 

@@ -102,7 +102,7 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
 
         private readonly INamedTypeSymbol? _equalityComparer = host.Type(typeof(IEqualityComparer<>));
 
-        private readonly INamedTypeSymbol? _option = host.Table(static start => new LanguageExtSymbols(start)).Option;
+        private readonly INamedTypeSymbol? _option = LanguageExtSymbols.For(host).Option;
 
         private readonly ImmutableArray<ISymbol> _hashedCollections = host.Members("T:LanguageExt.HashMap`2", "T:LanguageExt.AtomHashMap`2", "T:LanguageExt.HashSet`1");
 
@@ -185,7 +185,7 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
                 => method is { IsImplicitlyDeclared: true, Parameters: [{ Type: var other }] } && SymbolEqualityComparer.Default.Equals(other, type));
     }
 
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new ComparedTypes(host))];
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(new ComparedTypes(host))];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -196,7 +196,7 @@ public sealed class DroppedComparerRule() : CompilationStartAnalyzer(Descriptors
         INamedTypeSymbol? symbolType = host.Type("T:Microsoft.CodeAnalysis.ISymbol");
         static IOperation? Source(IOperation operation)
             => operation switch {
-                IObjectCreationOperation creation => creation.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value,
+                IObjectCreationOperation creation => Argument(creation, 0),
                 IInvocationOperation call => Receiver(call),
                 ICollectionExpressionOperation collection when collection.Elements.OfType<ISpreadOperation>().ToImmutableArray() is [var spread] => spread.Operand,
                 _ => null,

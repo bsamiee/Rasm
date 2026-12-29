@@ -18,7 +18,7 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
 
     private bool Docked { get; } = frames.Exists(static frame => frame.Plane == PanePlane.Docked);
 
-    private bool Spans => Docked && Stops.Value.Exists(static stop => stop.Docked) && Stops.Value.Exists(static stop => !stop.Docked);
+    private bool Spans => Stops.Value.Exists(static stop => stop.Docked) && Stops.Value.Exists(static stop => !stop.Docked);
 
     private Lazy<Seq<(SKPoint Origin, bool Docked, Seq<AccessibilityNode> Nodes)>> Stops => field ??= new(() =>
         (from frame in frames
@@ -33,7 +33,7 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
          select (frame.Frame.Location, frame.Plane == PanePlane.Docked, stop.Strict())).Strict());
 
     private Lazy<HashMap<Seq<Key>, (int Stop, int Member)>> Positions => field ??= new(() =>
-        toHashMap(Stops.Value.Map(static (stop, index) => stop.Nodes.Map((node, member) => (node.Path, (index, member)))).Bind(static nodes => nodes)
+        toHashMap(Stops.Value.Map(static (stop, index) => stop.Nodes.Map((node, member) => (node.Path, (index, member)))).Flatten()
             .DistinctBy(static item => item.Path)));
 
     internal Option<Seq<Key>> Entered(OpenedView view)
@@ -41,9 +41,10 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
 
     internal Option<Seq<Key>> Traversed(Stage stage, Option<Seq<Key>> focused, int sign)
         => from stop in focused.Bind(Positions.Value.Find).Map(at => at.Stop + sign).Match(
-               Some: target => (stage.Window || !Docked || (stage.PanelFloats && Spans)) switch {
-                   true => Stops.Value.At(MathNet.Numerics.Euclid.Modulus(target, Stops.Value.Count)),
-                   false => Stops.Value.At(target),
+               Some: target => target switch {
+                   _ when stage.Window || !Docked || (stage.PanelFloats && Spans) => Stops.Value.At(MathNet.Numerics.Euclid.Modulus(target, Stops.Value.Count)),
+                   < 0 => None,
+                   _ => Stops.Value.At(target),
                },
                None: () => sign > 0 ? Stops.Value.Head : Stops.Value.Last)
            from entry in Entry(stop.Nodes, sign)
@@ -69,10 +70,7 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
             .DefaultIfEmpty().MinBy(static held => held.Distance).Item;
 
     private static Option<AccessibilityNode> Entry(Seq<AccessibilityNode> stop, int sign)
-        => stop.Find(static node => node.Selected) || sign switch {
-            > 0 => stop.Head,
-            _ => stop.Last,
-        };
+        => stop.Find(static node => node.Selected) || (sign > 0 ? stop.Head : stop.Last);
 
     private static Option<float> Distance(SKRect origin, SKRect candidate, Bearing toward) {
         SKRect Facing(SKRect rect)

@@ -76,8 +76,7 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
     // --- [NODES]
 
     internal static IEnumerable<INamedTypeSymbol> Types(INamespaceOrTypeSymbol container)
-        => TraverseBreadthFirst([container], static scope => scope is INamespaceSymbol space
-            ? space.GetTypeMembers().CastArray<INamespaceOrTypeSymbol>().Concat(space.GetNamespaceMembers()) : scope.GetTypeMembers()).Skip(1).OfType<INamedTypeSymbol>();
+        => TraverseBreadthFirst([container], static scope => scope is INamespaceSymbol space ? space.GetMembers() : scope.GetTypeMembers()).Skip(1).OfType<INamedTypeSymbol>();
 
     internal static ISymbol Node(ISymbol symbol)
         => OriginalDeclaration(symbol) switch {
@@ -93,7 +92,7 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
             _ => analysis.ContainingSymbol,
         });
 
-    internal static IOperation? EnclosingFunction(IOperation operation) => FirstAncestor<IOperation>(operation, static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation);
+    internal static IOperation? EnclosingFunction(IOperation operation) => FirstAncestor<IOperation>(operation, static ancestor => !InSameFunction(ancestor));
 
     private static ImmutableArray<ISymbol> Bodies(IMethodSymbol method) => !method.IsAbstract && IsInSource(method) ? [Node(method)] : [];
 
@@ -147,6 +146,9 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
             IFunctionPointerInvocationOperation pointer => pointer.Arguments,
             _ => [],
         };
+
+    internal static IEnumerable<IOperation> ExpandedArguments(IOperation operation)
+        => Arguments(operation).SelectMany(static argument => InitializedElements(SkipConversions(argument.Value), includeScalar: true));
 
     internal static ImmutableArray<IOperation> Inputs(IOperation operation)
         => [
@@ -209,11 +211,7 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
         => operation switch {
             IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var raised }, HandlerValue: var handler } => [(handler, raised)],
             IInvocationOperation or IObjectCreationOperation or IPropertyReferenceOperation when TargetSymbol(operation) is { } taker
-                => Arguments(operation).SelectMany(static IEnumerable<IOperation> (argument) => SkipConversions(argument.Value) switch {
-                    IArrayCreationOperation { Initializer.ElementValues: var values } => values,
-                    ICollectionExpressionOperation { Elements: var elements } => elements,
-                    var value => [value],
-                }).Select(value => (value, taker)),
+                => ExpandedArguments(operation).Select(value => (value, taker)),
             _ => [],
         };
 }

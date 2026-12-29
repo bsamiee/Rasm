@@ -40,9 +40,9 @@ public closed record ColorRamp {
 
     private static Seq<RampStop> Sectioned(Mapped mapped) {
         (Fraction from, Fraction to) = mapped.Section;
-        Seq<RampStop> inner = s_sampled.GetValue(mapped.Map, static map => new(() => Sampled(at => Some(map.Map(at)),
+        Seq<RampStop> inner = s_sampled.GetValue(mapped.Map, static map => new(() => Fraction.Sampled(at => Some(map.Map(at)),
                     static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true))
-                .IfNone([]).Map(static stop => new RampStop(stop.Color, stop.At)).Strict())).Value
+                .IfNone([]).Map(static stop => new RampStop(stop.Value, stop.At)).Strict())).Value
             .Map(stop => (stop.Color, Share: Fraction.Progress(stop.At, from, to)))
             .Filter(static stop => stop.Share is > 0d and < 1d)
             .Map(static stop => new RampStop(stop.Color, Fraction.Clamped((float)stop.Share)));
@@ -120,18 +120,19 @@ public closed record ColorRamp {
 
     // --- [DENSITY]
 
-    public Option<Seq<(Fraction At, Unicolour Color)>> Dense(ColourSpace target = TableSpace)
-        => Dense(static color => color, (low, high, actual, at) => PerceptualFit(low, high, actual, at, target, premultiplyAlpha: false), linear: (_, space) => space == target);
+    public Option<Seq<(Fraction At, Unicolour Color)>> Dense(ColourSpace target = TableSpace, int maximumDepth = Fraction.SubdivisionDepth)
+        => Dense(static color => color, (low, high, actual, at) => PerceptualFit(low, high, actual, at, target, premultiplyAlpha: false),
+            linear: (_, space) => space == target, maximumDepth: maximumDepth);
 
-    public Option<Smooth> Flattened()
+    public Option<Smooth> Flattened(int maximumDepth = Fraction.SubdivisionDepth)
         => this is Smooth { Space: TableSpace, Opacity.IsNone: true } smooth
             && smooth.Easing.X1.Equals(smooth.Easing.Y1) && smooth.Easing.X2.Equals(smooth.Easing.Y2)
                 ? Some(smooth)
-                : Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true))
+                : Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true), maximumDepth: maximumDepth)
                     .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = TableSpace, Under = Under, Over = Over });
 
     public Option<Seq<(Fraction At, TColor Color)>> Dense<TColor>(Func<Unicolour, TColor> encode, Func<TColor, TColor, TColor, double, bool> fits,
-        Func<TColor, TColor, Func<Unicolour, TColor>>? between = null, Func<Unicolour, ColourSpace, bool>? linear = null) {
+        Func<TColor, TColor, Func<Unicolour, TColor>>? between = null, Func<Unicolour, ColourSpace, bool>? linear = null, int maximumDepth = Fraction.SubdivisionDepth) {
         return Opacity.Match(Some: Faded, None: Plain);
 
         Option<Seq<(Fraction At, TColor Color)>> Faded(ResponseCurve curve) {
@@ -151,12 +152,12 @@ public closed record ColorRamp {
                    from end in At(to).Map(encode)
                    from left in jumps.Contains(to) ? At(double.BitDecrement((float)to)).Map(encode) : Some(end)
                    let convert = this is Smooth ? between?.Invoke(start, left) ?? encode : encode
-                   from body in Subdivide(at => At(at).Map(convert), fits, (low, start), (to, left))
+                   from body in Fraction.Subdivide(at => At(at).Map(convert), fits, (low, start), (to, left), maximumDepth)
                    select EqDefault<TColor>.Equals(left, end) ? body : body.Add((to, end));
         }
 
         Option<Seq<(Fraction At, TColor Color)>> Plain() {
-            Seq<(Fraction At, Unicolour Source, TColor Color)> stops = Stops.Map(stop => (stop.At, stop.Color, encode(stop.Color))).Strict();
+            Seq<(Fraction At, Unicolour Source, TColor Color)> stops = this is Mapped ? [] : Stops.Map(stop => (stop.At, stop.Color, encode(stop.Color))).Strict();
             return this switch {
                 Smooth smooth => stops.Zip(stops.Tail).Traverse(pair => Span(smooth, pair.First, pair.Second)).As()
                     .Map(spans => (stops.Take(1).Map(static stop => (stop.At, stop.Color)) + spans.Flatten()).Strict()),
@@ -165,7 +166,7 @@ public closed record ColorRamp {
                             ? Seq(high) : Seq(low with { At = high.At }, high)).Flatten()
                         + stops.Last.Filter(static stop => stop.At < Fraction.MaxValue).Map(static stop => stop with { At = Fraction.MaxValue }).ToSeq())
                     .Map(static stop => (stop.At, stop.Color)).Strict()),
-                Mapped => Sampled(at => At(at).Map(encode), fits),
+                Mapped => Fraction.Sampled(at => At(at).Map(encode), fits, maximumDepth),
             };
         }
 
@@ -181,19 +182,14 @@ public closed record ColorRamp {
                 Func<Unicolour, TColor> blended = between?.Invoke(low.Color, high.Color) ?? encode;
                 (Fraction At, TColor Color) first = (low.At, start is 0d ? Mixed(new Fraction(float.Epsilon)) : low.Color);
                 (Fraction At, TColor Color) last = (high.At, end is 0d ? Mixed(new Fraction(float.BitDecrement(1f))) : high.Color);
-                return Subdivide(at => Between(smooth.Easing, at, first, last, Mixed), fits, first, last)
-                    .Map(body => (start is 0d ? first.Cons(body) : body) + (end is 0d ? Seq((high.At, high.Color)) : []));
+                return Fraction.Subdivide(at => Between(smooth.Easing, at, first, last, Mixed), fits, first, last, maximumDepth)
+                    .Map(body => start is 0d ? first.Cons(body) : body)
+                    .Map(body => end is 0d ? body.Add((high.At, high.Color)) : body);
 
                 TColor Mixed(Fraction amount) => blended(low.Source.Mix(target, smooth.Space, amount, smooth.Turn));
             }
         }
     }
-
-    private static Option<Seq<(Fraction At, TColor Color)>> Sampled<TColor>(Func<Fraction, Option<TColor>> sample, Func<TColor, TColor, TColor, double, bool> fits)
-        => from low in sample(Fraction.MinValue)
-           from high in sample(Fraction.MaxValue)
-           from rest in Subdivide(sample, fits, (Fraction.MinValue, low), (Fraction.MaxValue, high))
-           select (At: Fraction.MinValue, Color: low).Cons(rest);
 
     private static bool PerceptualFit(Unicolour low, Unicolour high, Unicolour actual, double amount, ColourSpace target, bool premultiplyAlpha) {
         double expectedAlpha = double.Lerp(low.Alpha.Clipped.A, high.Alpha.Clipped.A, amount);
@@ -201,32 +197,6 @@ public closed record ColorRamp {
         double visible = double.Max(expectedAlpha, actualAlpha);
         return double.Abs(expectedAlpha - actualAlpha) <= 0.01d
             && (visible <= 0d || visible * low.Mix(high, target, amount, premultiplyAlpha: premultiplyAlpha).Difference(actual, DeltaE.Ok) <= 0.02d);
-    }
-
-    private static Option<Seq<(Fraction At, TColor Color)>> Subdivide<TColor>(Func<Fraction, Option<TColor>> sample,
-        Func<TColor, TColor, TColor, double, bool> fits, (Fraction At, TColor Color) low, (Fraction At, TColor Color) high) {
-        return Midpoint(low, high).Bind(middle => Refine(low, middle, high, remaining: 8));
-
-        Option<(Fraction At, TColor Color)> Midpoint((Fraction At, TColor Color) first, (Fraction At, TColor Color) last)
-            => first.At.Midpoint(last.At) switch {
-                var at when at == first.At => Some(first),
-                var at when at == last.At => Some(last),
-                var at => sample(at).Map(color => (at, color)),
-            };
-
-        Option<Seq<(Fraction At, TColor Color)>> Refine((Fraction At, TColor Color) first,
-            (Fraction At, TColor Color) middle, (Fraction At, TColor Color) last, int remaining)
-            => remaining is 0 || middle.At == first.At || middle.At == last.At ? Some(Seq(last))
-                : (from left in Midpoint(first, middle)
-                   from right in Midpoint(middle, last)
-                   select (Left: left, Right: right)).Bind(probes => Fits(first, last, probes.Left) && Fits(first, last, middle) && Fits(first, last, probes.Right)
-                    ? Some(Seq(last))
-                    : from before in Refine(first, probes.Left, middle, remaining - 1)
-                      from after in Refine(middle, probes.Right, last, remaining - 1)
-                      select before + after);
-
-        bool Fits((Fraction At, TColor Color) first, (Fraction At, TColor Color) last, (Fraction At, TColor Color) held)
-            => held.At == first.At || held.At == last.At || fits(first.Color, last.Color, held.Color, Fraction.Progress(held.At, first.At, last.At));
     }
 }
 
@@ -238,8 +208,10 @@ internal sealed class UnicolourJson : JsonConverter<Unicolour> {
             ? new Unicolour(ColourSpace.RgbLinear, red, green, blue, alpha)
             : throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
 
-    public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize<double[]>(writer, [.. value.ConvertToConfiguration(Configuration.Default).RgbLinear.Triplet.ToArray(), value.Alpha.A], options);
+    public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options) {
+        (double red, double green, double blue) = value.ConvertToConfiguration(Configuration.Default).RgbLinear;
+        JsonSerializer.Serialize<double[]>(writer, [red, green, blue, value.Alpha.A], options);
+    }
 }
 
 internal sealed class ColourmapJson : JsonConverter<Colourmap> {

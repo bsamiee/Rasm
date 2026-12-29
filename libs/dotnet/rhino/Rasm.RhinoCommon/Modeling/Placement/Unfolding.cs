@@ -107,33 +107,29 @@ public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
     private (Seq<Plane> Frames, Seq<int> Pieces, Seq<int> Layers, Seq<int> Seams) Unfolded(
         Tolerances tolerances, MeshFacets facets, Point3d origin, Option<(int Face, Point3d Foot)> nearest, Vector3d up, CancellationToken token) {
         int[] faces = [.. Enumerable.Range(0, facets.Normals.Length)];
-        Seq<(EdgePiece Piece, Option<EdgePlace> Place)> shared = new SurfaceEdges { Crease = Crease }.Placed(tolerances, up, faces.Length, facets.Edges)
-            .Filter(static row => row.Piece.Second.IsSome).Strict();
-        ForestDisjointSet<int> patches = TopologyGraph.Partition(faces, shared.Filter(static row => row.Place.IsNone).SelectMany(static row => row.Piece.Faces));
-
-        (int, int) Between(EdgePiece piece) {
-            (int first, int second) = (patches.FindSet(piece.Faces[0].First), patches.FindSet(piece.Faces[0].Second));
-            return (int.Min(first, second), int.Max(first, second));
-        }
-
-        FrozenDictionary<(int, int), double> contacts = shared.GroupBy(row => Between(row.Piece), static row => row.Piece.Chord.Length)
+        (Seq<(EdgePiece Piece, Option<EdgePlace> Place)> edges, ForestDisjointSet<int> patches) = new SurfaceEdges { Crease = Crease }.Placed(tolerances, up, faces.Length, facets.Edges);
+        Seq<(EdgePiece Piece, Option<EdgePlace> Place, (int First, int Second) Faces, (int, int) Between)> shared = edges.Choose(row => row.Piece.Faces.Map(pair => {
+            (int first, int second) = (patches.FindSet(pair.First), patches.FindSet(pair.Second));
+            return (row.Piece, row.Place, pair, (int.Min(first, second), int.Max(first, second)));
+        })).Strict();
+        FrozenDictionary<(int, int), double> contacts = shared.GroupBy(static row => row.Between, static row => row.Piece.Chord.Length)
             .ToFrozenDictionary(static pair => pair.Key, static pair => pair.Sum());
 
-        (int Order, double Share) Preferred(EdgePiece piece, Option<EdgePlace> place)
+        (int Order, double Share) Preferred(EdgePiece piece, Option<EdgePlace> place, (int, int) between)
             => (IsSharp: place.IsSome, IsPlumb: SurfaceEdges.IsPlumb(piece.Chord.UnitTangent, up)) switch {
                 (false, _) => (0, piece.Chord.Length),
                 (true, true) => (place == EdgePlace.Jamb ? 2 : 1, 0d),
-                (true, false) => (3, contacts[Between(piece)]),
+                (true, false) => (3, contacts[between]),
             };
 
         (bool Upright, double Area) Standing(int face) => (!SurfaceEdges.IsPlumb(facets.Normals[face], up), facets.Areas[face]);
 
         Point3d start = Origin.IfNone(() => facets.Centers[faces.MaxBy(Standing)]);
-        STaggedUndirectedEdge<int, (EdgePiece Piece, bool Sharp, int Rank)>[] folds = [.. shared.Map(row => (row.Piece, Sharp: row.Place.IsSome, Preferred: Preferred(row.Piece, row.Place)))
+        STaggedUndirectedEdge<int, (EdgePiece Piece, bool Sharp, int Rank)>[] folds = [.. shared.Map(row => (row.Piece, row.Faces, Sharp: row.Place.IsSome, Preferred: Preferred(row.Piece, row.Place, row.Between)))
             .OrderBy(static row => row.Preferred.Order)
             .ThenByDescending(row => double.Round(row.Preferred.Share / tolerances.Absolute, MidpointRounding.ToEven))
             .ThenBy(row => row.Piece.Chord.PointAt(0.5d).DistanceToSquared(start))
-            .SelectMany(static (row, rank) => row.Piece.Faces.Map(pair => new STaggedUndirectedEdge<int, (EdgePiece Piece, bool Sharp, int Rank)>(pair.First, pair.Second, (row.Piece, row.Sharp, rank))))];
+            .Select(static (row, rank) => new STaggedUndirectedEdge<int, (EdgePiece Piece, bool Sharp, int Rank)>(row.Faces.First, row.Faces.Second, (row.Piece, row.Sharp, rank)))];
 
         bool Folds(STaggedUndirectedEdge<int, (EdgePiece Piece, bool Sharp, int Rank)> fold) => RoundCorners || !fold.Tag.Sharp;
 

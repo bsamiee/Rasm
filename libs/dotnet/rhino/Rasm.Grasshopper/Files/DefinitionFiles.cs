@@ -8,6 +8,7 @@ using Grasshopper2.SpecialObjects;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using GrasshopperIO.DataBase;
+using NodaTime;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.PlugIns;
 using Rasm.RhinoCommon;
@@ -40,6 +41,7 @@ public sealed record Opening {
     public Option<Document> Parent { get; init; }
     public Seq<Document> Blocking { get; init; }
     public MissingPlugins Missing { get; init; }
+    public NodaTime.Duration TimestampTolerance { get; init; } = NodaTime.Duration.FromSeconds(1);
     public Option<IProgress<string>> Log { get; init; }
     public bool TrackFiles { get; init; }
     public bool ReportErrors { get; init; }
@@ -61,11 +63,11 @@ public static class DefinitionFiles {
     extension(Document) {
         public static IO<Document> Open(DefinitionSource source, Opening? opening = null) {
             Opening options = opening ?? new Opening();
-            return (from ready in InstalledPlugins.Reached(LoadState.Plugins)
-                    from stored in IO.lift(() => Stored(source))
-                    from held in IO.lift(() => stored.Bind(file => Held(options, file))).OnMainThread
-                    select (Stored: stored, Held: held))
-                .Bind(found => found.Held.Match(Some: static document => IO.pure(document), None: () => Fresh(source, options, found.Stored)));
+            return from ready in InstalledPlugins.Reached(LoadState.Plugins)
+                   from stored in IO.lift(() => Stored(source, options.TimestampTolerance))
+                   from held in IO.lift(() => stored.Bind(file => Held(options, file))).OnMainThread
+                   from document in held.Match(Some: static document => IO.pure(document), None: () => Fresh(source, options, stored))
+                   select document;
         }
     }
 
@@ -99,18 +101,19 @@ public static class DefinitionFiles {
 
     // --- [SOURCES]
 
-    private static Option<(string Path, Option<SessionEntry> Recovery)> Stored(DefinitionSource source)
+    private static Option<(string Path, Option<SessionEntry> Recovery)> Stored(DefinitionSource source, NodaTime.Duration tolerance)
         => source switch {
             FilePath path => Some((path.To(), Option<SessionEntry>.None)),
-            SessionEntry entry => Conversions.Present(entry.AutoSavePath).Filter(path => entry.Kind is SessionEntryKind.Unnamed || (File.Exists(path) && Recovers(entry)))
-                    .Map(path => (Path: path, Recovery: Some(entry)))
+            SessionEntry entry => Conversions.Present(entry.AutoSavePath).Filter(path => entry switch {
+                { Kind: SessionEntryKind.Unnamed } => true,
+                _ when !File.Exists(path) => false,
+                _ when !File.Exists(entry.OriginalPath) => true,
+                _ => entry.WasModified && (entry.OriginalLastWriteUtc == default
+                    || (File.GetLastWriteTimeUtc(entry.OriginalPath) - entry.OriginalLastWriteUtc).ToDuration() <= tolerance),
+            }).Map(path => (Path: path, Recovery: Some(entry)))
                 || Conversions.Present(entry.OriginalPath).Map(static path => (Path: path, Recovery: Option<SessionEntry>.None)),
             Stream or ClipboardKind or DefinitionFragment or Grasshopper1Content or IO<Document> => None,
         };
-
-    private static bool Recovers(SessionEntry entry)
-        => !File.Exists(entry.OriginalPath) || (entry.WasModified && (entry.OriginalLastWriteUtc == default
-            || File.GetLastWriteTimeUtc(entry.OriginalPath) <= entry.OriginalLastWriteUtc.AddSeconds(1)));
 
     private static Option<Document> Held(Opening opening, (string Path, Option<SessionEntry> Recovery) file)
         => (opening.Blocking + opening.Bag.ToSeq().Bind(static bag => toSeq(bag.All).Map(static stack => stack.Root)))
@@ -174,17 +177,17 @@ public static class DefinitionFiles {
                 _ => error,
             });
 
-        return source switch {
-            FilePath or SessionEntry => IO.lift(() => stored.ToFin(Fault.Of(RhinoReason.Missing, typeof(SessionEntry))).Bind(Open)).OnMainThread,
+        return (source switch {
+            FilePath or SessionEntry => IO.lift(() => stored.ToFin(Fault.Of(RhinoReason.Missing, typeof(SessionEntry))).Bind(Open)),
             ClipboardKind kind => IO.lift(() => Conversions.Known(kind).Bind(known => Fault.Unless(known is not ClipboardKind.Instance, RhinoReason.Unsupported, known)).Bind(_ => {
                 DocumentIO io = Reader(trackFiles: false);
                 return Fault.Unless(io.Paste(kind), RhinoReason.Missing, kind).Bind(_ => Conversions.Required(io.Document, subject: kind));
-            })).OnMainThread,
+            })),
             Stream or DefinitionFragment => IO.lift(() => content.ToFin(Fault.Of(RhinoReason.Missing, typeof(DefinitionFragment))).Bind(static fragment => Try.lift(fragment.Decoded).Run()
-                .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(DefinitionFragment), inner: error)))).OnMainThread,
-            Grasshopper1Content => IO.lift(Document.NewInactiveDocument).OnMainThread,
-            IO<Document> made => made.OnMainThread,
-        };
+                .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(DefinitionFragment), inner: error)))),
+            Grasshopper1Content => IO.lift(Document.NewInactiveDocument),
+            IO<Document> made => made,
+        }).OnMainThread;
     }
 
     private static IO<Unit> Renamed(Document document, SessionEntry entry)
@@ -315,15 +318,19 @@ public static class DefinitionFiles {
 
     // --- [RECENT_FILES]
 
-    public static IO<Seq<(RecentPeriod Period, Seq<RecentFiles.File> Files)>> Recent(TimeProvider time)
+    public static IO<Seq<(RecentPeriod Period, Seq<RecentFiles.File> Files)>> Recent(TimeProvider time,
+        Func<LocalDate, LocalDate>? weekStart = null, Func<LocalDate, LocalDate>? monthStart = null)
         => IO.lift(() => {
-            DateTime today = time.GetLocalNow().Date;
+            LocalDate today = LocalDate.FromDateTime(time.GetLocalNow().Date);
+            LocalDate yesterday = today.PlusDays(-1);
+            LocalDate week = weekStart?.Invoke(today) ?? today.PlusWeeks(-1);
+            LocalDate month = monthStart?.Invoke(today) ?? today.PlusDays(-31);
             return toSeq(RecentFiles.GetFiles().Where(static entry => File.Exists(entry.Path))
-                .GroupBy(entry => (today - TimeZoneInfo.ConvertTimeFromUtc(entry.Time, time.LocalTimeZone).Date).Days switch {
-                    <= 0 => RecentPeriod.Today,
-                    1 => RecentPeriod.Yesterday,
-                    <= 7 => RecentPeriod.ThisWeek,
-                    <= 31 => RecentPeriod.ThisMonth,
+                .GroupBy(entry => LocalDate.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(entry.Time, time.LocalTimeZone)) switch {
+                    var date when date >= today => RecentPeriod.Today,
+                    var date when date == yesterday => RecentPeriod.Yesterday,
+                    var date when date >= week => RecentPeriod.ThisWeek,
+                    var date when date >= month => RecentPeriod.ThisMonth,
                     _ => RecentPeriod.Older,
                 }).OrderBy(static group => group.Key))
                 .Map(static group => (Period: group.Key, Files: toSeq(group).Strict())).Strict();

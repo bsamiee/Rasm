@@ -73,7 +73,7 @@ public closed record Measurement {
 
     public sealed record ScopeCells(VideoScope Kind) : Measurement, IMeasurement<Analysis.ScopeCells>;
 
-    public sealed record Palette(int Size) : Measurement, IMeasurement<Color.Palette>;
+    public sealed record Palette(PaletteClustering Clustering, Option<float> JoinTolerance = default) : Measurement, IMeasurement<Color.Palette>;
 
     public sealed record Lighting : Measurement, IMeasurement<MeasuredLighting> {
         public Option<Picture> Normals { get; init; }
@@ -234,10 +234,11 @@ public sealed record MeasuredLighting {
         => EffectLamp.Facing(new(Vector3.TransformNormal(Direction, camera.ViewToWorld), 0f),
             Vector3.Transform(Lamp, working.IfNone(Gamut.StandardRgb).MatrixTo(Gamut.StandardRgb)) * (float.Pi / albedo), AngularRadius);
 
-    public Seq<PaletteColor> Gels(Palette palette)
-        => toSeq(palette.Colors.Take(2)
-            .Filter(static color => Gamut.StandardRgb.Linear(color.Color) switch { var light => new Unicolour(ColourSpace.Rgb, light.X, light.Y, light.Z).Hsb.S >= 0.18d })
-            .OrderByDescending(color => Vector2.Dot(color.Place.IfNone(Vector2.Zero) * new Vector2(1f, -1f), new Vector2(Direction.X, Direction.Y))));
+    public Seq<PaletteColor> Gels(Palette palette, int candidates = 2, double minimumSaturation = 0.18d)
+        => toSeq(palette.Colors.Take(candidates).Filter(color => {
+            Vector4 light = Gamut.StandardRgb.Linear(color.Color);
+            return new Unicolour(ColourSpace.Rgb, light.X, light.Y, light.Z).Hsb.S >= minimumSaturation;
+        }).OrderByDescending(color => Vector2.Dot(color.Place.IfNone(Vector2.Zero), new Vector2(Direction.X, -Direction.Y))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -29,6 +29,8 @@ public sealed record ProcessContext(
 
 public sealed record TelemetryOptions {
     public Seq<string> Instrumentation { get; init; }
+    public Seq<SignalExporter> SignalExporters { get; init; } = [Exporters.OtlpExporter];
+    public Option<LogLevel> Mirror { get; init; } = LogLevel.Warning;
     public NodaTime.Duration ShutdownTimeout { get; init; } = NodaTime.Duration.FromMilliseconds(500);
     public Action<IOpenTelemetryBuilder>? Configure { get; init; }
 }
@@ -60,14 +62,14 @@ public static partial class ProcessEntry {
     private static async ValueTask<int> RunLifetimeAsync(TimeProvider time, Func<ProcessContext, IO<int>> program, ProcessOptions options, string name) {
         using Interruptions interrupts = new(options);
         using PosixSignalRegistration? interrupt = interrupts.Listen(PosixSignal.SIGINT);
-        using PosixSignalRegistration? quit = interrupts.Listen(PosixSignal.SIGQUIT);
-        using PosixSignalRegistration? terminate = interrupts.Listen(PosixSignal.SIGTERM);
+        using PosixSignalRegistration? quit = interrupts.Listen(PosixSignal.SIGQUIT, 131);
+        using PosixSignalRegistration? terminate = interrupts.Listen(PosixSignal.SIGTERM, 143);
         Assembly? entry = Assembly.GetEntryAssembly();
         using ActivitySource activities = new(name, entry?.GetName().Version?.ToString());
         using ConfigurationRoot settings = new([new EnvironmentVariablesConfigurationProvider(TraceEnvironment.Key(Some(name), ""))]);
         using ConfigurationManager configuration = new();
         configuration.AddEnvironmentVariables().AddConfiguration(settings);
-        ExportPlan exporters = Exporters.Plan(configuration, Exporters.OtlpExporter);
+        ExportPlan exporters = Exporters.Plan(configuration, options.Telemetry.SignalExporters.AsSpan());
         using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(builder => {
             builder.Services.AddSingleton<IConfiguration>(configuration);
             Configure(builder, settings, name, activities.Version, options.Telemetry, exporters);
@@ -118,7 +120,7 @@ public static partial class ProcessEntry {
             builder.Logging.ClearProviders();
             Configure(
                 builder.Services.AddOpenTelemetry().WithTracing(static tracing => tracing.AddSource("System.Net.Http", "Microsoft.AspNetCore")),
-                builder.Configuration, name, Assembly.GetEntryAssembly()?.GetName().Version?.ToString(), selected, Exporters.Plan(builder.Configuration, Exporters.OtlpExporter));
+                builder.Configuration, name, Assembly.GetEntryAssembly()?.GetName().Version?.ToString(), selected, Exporters.Plan(builder.Configuration, selected.SignalExporters.AsSpan()));
             builder.Services
                 .ConfigureOpenTelemetryMeterProvider(static metrics => metrics.AddMeter(
                     "System.Net.Http", "System.Net.NameResolution", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel"))
@@ -152,7 +154,7 @@ public static partial class ProcessEntry {
             .Apply(exporters)
             .Services
             .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(["System.Runtime", .. sources]).AddProcessInstrumentation())
-            .AddLogging(logging => logging.AddJsonLines(settings, name, [name], resource, mirror: LogLevel.Warning));
+            .AddLogging(logging => logging.AddJsonLines(settings, name, [name], resource, options.Mirror));
         options.Configure?.Invoke(builder);
     }
 
@@ -167,27 +169,21 @@ public static partial class ProcessEntry {
 
         internal int ExitCode => Volatile.Read(ref _status) switch { 0 => Interrupted, var status => status };
 
-        internal PosixSignalRegistration? Listen(PosixSignal signal)
-            => _source is { } source ? PosixSignalRegistration.Create(signal, context => Received(source, context)) : null;
-
-        private void Received(CancellationTokenSource source, PosixSignalContext context) {
-            int status = context.Signal switch {
-                PosixSignal.SIGINT => Interrupted,
-                PosixSignal.SIGQUIT => 131,
-                PosixSignal.SIGTERM => 143,
-                _ => Interrupted,
-            };
-            bool first = Interlocked.CompareExchange(ref _status, status, comparand: 0) is 0;
-            context.Cancel |= first;
-            ignore(when(first, IO.lift(() => ignore(Try.lift(source.Cancel).Run()))).As().RunSafe());
-        }
+        internal PosixSignalRegistration? Listen(PosixSignal signal, int status = Interrupted)
+            => _source is { } source ? PosixSignalRegistration.Create(signal, context => {
+                bool first = Interlocked.CompareExchange(ref _status, status, comparand: 0) is 0;
+                context.Cancel |= first;
+                if (first)
+                    ignore(Try.lift(source.Cancel).Run());
+            }) : null;
 
         public void Dispose() => _source?.Dispose();
     }
 
     private sealed class Terminations(ILogger logger, Seq<Func<int, bool>> shutdowns, NodaTime.Duration timeout) : IHostedService, IDisposable {
         private readonly Lock _subscriptions = new();
-        private readonly IO<Unit> _shutdown = awaitAll(shutdowns.Map(shutdown => IO.lift(() => shutdown((int)timeout.TotalMilliseconds)).Fork().Bind(static fork => fork.Await))).Map(static _ => unit);
+        private readonly IO<Unit> _shutdown = awaitAll(shutdowns.Map(shutdown => IO.lift(() => shutdown(int.CreateSaturating(timeout.TotalMilliseconds)))
+            .Fork().Bind(static fork => fork.Await))).Map(static _ => unit);
 
         internal void Start() {
             lock (_subscriptions) {

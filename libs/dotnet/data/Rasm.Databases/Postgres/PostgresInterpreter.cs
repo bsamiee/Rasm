@@ -42,9 +42,7 @@ internal sealed record TextTag(string Value) {
 internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sources, Option<(DataConnection Db, Scope Scope)> ambient)
     : SqlInterpreter(now, sources.Dialect, sources, ambient) {
     private static readonly IComparer<NpgsqlTid> s_tidOrder = Comparer<NpgsqlTid>.Create(static (left, right)
-        => left.BlockNumber != right.BlockNumber
-            ? left.BlockNumber.CompareTo(right.BlockNumber)
-            : left.OffsetNumber.CompareTo(right.OffsetNumber));
+        => (left.BlockNumber, left.OffsetNumber).CompareTo((right.BlockNumber, right.OffsetNumber)));
 
     internal PostgresSources Sources { get; } = sources;
 
@@ -552,8 +550,9 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                         established.ForAll(prior => prior == identity),
                         () => Fault.Of(StorageReason.Unavailable, (Expected: established, Actual: identity)))
                     from token in IO.token
-                    select new PostgresFeed(connection, PostgresSources.Channel(Sources.Address), slot, identity, token)),
+                    select new PostgresFeed(connection, Sources.Address.Channel, identity, token)),
                 channels.Distinct().Strict(),
+                Sources.Address.Connections.Reconnect,
                 Faulted))));
     }
 
@@ -563,7 +562,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             .liftAsync(env => db.ExecuteAsync(
                 "SELECT pg_notify(@channel, @payload), CASE WHEN current_setting('effective_wal_level') = 'logical'"
                 + " THEN pg_logical_emit_message(true, @channel, @payload) END",
-                new { channel = PostgresSources.Channel(Sources.Address), payload }, env.Token))
+                new { channel = Sources.Address.Channel, payload }, env.Token))
             .Map(static _ => Option<long>.None));
     }
 

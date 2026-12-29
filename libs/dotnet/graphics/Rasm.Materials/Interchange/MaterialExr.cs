@@ -161,7 +161,7 @@ public sealed record MaterialExr : MaterialFormat {
     public override IO<Seq<MaterialImport>> Read(string path)
         => PictureFile.Exr.Open(path, file => file.Metadata.Fields.Keys.Any(static key => key is TexelAttribute or PropertiesAttribute or ComponentsAttribute or PitchAttribute)
             ? Read(file, path).Map(maps => Seq(new MaterialImport(Path.GetFileNameWithoutExtension(path), maps, Unread(file))))
-            : IO.pure(Seq<MaterialImport>())).Bind(read => read.IsEmpty ? new TextureSet().Read(path) : IO.pure(read));
+            : IO.pure(Seq<MaterialImport>())).Bind(read => read.IsEmpty ? TextureSet.Separate.Read(path) : IO.pure(read));
 
     private static Seq<string> Unread(ExrSource file)
         => file.Planes.Choose(static plane => plane.Name).Filter(static name => MaterialListing.Channel(name).IsNone).Distinct().Strict();

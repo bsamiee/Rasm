@@ -1,5 +1,4 @@
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
+using Rasm.ClangSharp;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents;
 using Rhino;
@@ -73,7 +72,7 @@ public abstract record RadialRequest<TShape> : Request<(TShape Shape, Option<(in
     private protected abstract RadialRequest<TShape> Basic { get; }
     private protected abstract Answer Managed();
     private protected abstract rhino_shape_getter_kind Kind { get; }
-    private protected abstract rhino_shape_request._data_e__Union Data(ShapeArguments held);
+    private protected abstract rhino_shape_request._data_e__Union Data(PinnedMemory held);
     private protected abstract TShape Shape(rhino_shape_answer answer);
 
     public sealed override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<(TShape Shape, Option<(int Degree, int PointCount)> Deformation), IO<T>> answered)
@@ -102,11 +101,11 @@ public abstract record RadialRequest<TShape> : Request<(TShape Shape, Option<(in
         return new(getter.Get(out TShape shape), shape, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount);
     }
 
-    private protected unsafe rhino_radial_request Radial(ShapeArguments held)
+    private protected unsafe rhino_radial_request Radial(PinnedMemory held)
         => new() {
-            first = held.Of(First), second = held.Of(Second), third = held.Of(Third), default_size = held.Of(DefaultSize),
-            degree = held.Of(Degree), point_count = held.Of(PointCount), allow_deformable = held.Of(AllowDeformable), deformable = held.Of(Deformable),
-            use_active_layer_linetype = held.Of(UseActiveLayerLinetype), radius_prompt = held.Of(RadiusPrompt),
+            first = held.Of(First.ToNullable()), second = held.Of(Second.ToNullable()), third = held.Of(Third.ToNullable()), default_size = held.Of(DefaultSize.ToNullable()),
+            degree = held.Of(Degree.ToNullable()), point_count = held.Of(PointCount.ToNullable()), allow_deformable = held.Of(AllowDeformable.ToNullable()), deformable = held.Of(Deformable.ToNullable()),
+            use_active_layer_linetype = held.Of(UseActiveLayerLinetype.ToNullable()), radius_prompt = held.Prompt(RadiusPrompt),
         };
 }
 
@@ -131,12 +130,12 @@ public sealed record ArcRequest : RadialRequest<Arc> {
     private protected override rhino_shape_getter_kind Kind => rhino_shape_getter_kind.arc;
     private protected override Arc Shape(rhino_shape_answer answer) => answer.data.arc;
 
-    private protected override unsafe rhino_shape_request._data_e__Union Data(ShapeArguments held)
+    private protected override unsafe rhino_shape_request._data_e__Union Data(PinnedMemory held)
         => new() {
             arc = new() {
-                radial = Radial(held), center_prompt = held.Of(CenterPrompt), end_prompt = held.Of(EndPrompt), end_angle_prompt = held.Of(EndAnglePrompt),
-                point_on_arc_prompt = held.Of(PointOnArcPrompt), direction_prompt = held.Of(DirectionPrompt),
-                normal = held.Of(Normal), angle = held.Of(Angle), accept_number = held.Of(AcceptNumber), mode = (rhino_arc_mode)Mode,
+                radial = Radial(held), center_prompt = held.Prompt(CenterPrompt), end_prompt = held.Prompt(EndPrompt), end_angle_prompt = held.Prompt(EndAnglePrompt),
+                point_on_arc_prompt = held.Prompt(PointOnArcPrompt), direction_prompt = held.Prompt(DirectionPrompt),
+                normal = held.Of(Normal.ToNullable()), angle = held.Of(Angle.ToNullable()), accept_number = held.Of(AcceptNumber.ToNullable()), mode = (rhino_arc_mode)Mode,
             },
         };
 }
@@ -165,12 +164,12 @@ public sealed record CircleRequest : RadialRequest<Circle> {
     private protected override rhino_shape_getter_kind Kind => rhino_shape_getter_kind.circle;
     private protected override Circle Shape(rhino_shape_answer answer) => answer.data.circle;
 
-    private protected override unsafe rhino_shape_request._data_e__Union Data(ShapeArguments held)
+    private protected override unsafe rhino_shape_request._data_e__Union Data(PinnedMemory held)
         => new() {
             circle = new() {
-                radial = Radial(held), second_prompt = held.Of(SecondPrompt), third_prompt = held.Of(ThirdPrompt), diameter_prompt = held.Of(DiameterPrompt),
-                plane = held.Of(Plane), use_diameter = held.Of(UseDiameter), use_default_size = held.Of(UseDefaultSize),
-                vertical_circle = held.Of(VerticalCircle), enable_vertical_circle = held.Of(EnableVerticalCircle), mode = (rhino_circle_mode)Mode,
+                radial = Radial(held), second_prompt = held.Prompt(SecondPrompt), third_prompt = held.Prompt(ThirdPrompt), diameter_prompt = held.Prompt(DiameterPrompt),
+                plane = held.Of(Plane.ToNullable()), use_diameter = held.Of(UseDiameter.ToNullable()), use_default_size = held.Of(UseDefaultSize.ToNullable()),
+                vertical_circle = held.Of(VerticalCircle.ToNullable()), enable_vertical_circle = held.Of(EnableVerticalCircle.ToNullable()), mode = (rhino_circle_mode)Mode,
             },
         };
 }
@@ -203,41 +202,30 @@ internal sealed record DirectionRequest(Option<Point3d> Base, Option<Vector3d> D
     public override unsafe IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Vector3d, IO<T>> answered)
         => prompt.Run(doc, text => IO.lift(() => ShapeArguments.Asked(doc, text, rhino_shape_getter_kind.direction, held => new() {
             direction = new() {
-                @base = held.Of(Base), initial = held.Of(Default), second_prompt = held.Of(SecondPrompt),
+                @base = held.Of(Base.ToNullable()), initial = held.Of(Default.ToNullable()), second_prompt = held.Prompt(SecondPrompt),
                 accept_nothing = prompt.Accepts(GetResult.Nothing), transparent_commands = prompt.TransparentCommands,
             },
         })).Map(static answer => ((Result)answer.result, answer.data.direction)), answered);
 }
 
-internal sealed unsafe class ShapeArguments {
-    private readonly List<object> _held = [];
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    private ShapeArguments() { }
-
+file static unsafe class ShapeArguments {
     internal static Fin<rhino_shape_answer> Asked(
-        RhinoDoc doc, string prompt, rhino_shape_getter_kind kind, Func<ShapeArguments, rhino_shape_request._data_e__Union> data, params ReadOnlySpan<object?> owners) {
-        ShapeArguments held = new();
+        RhinoDoc doc, string prompt, rhino_shape_getter_kind kind, Func<PinnedMemory, rhino_shape_request._data_e__Union> data, params ReadOnlySpan<object?> owners) {
+        using PinnedMemory held = new();
         return Native.Value<rhino_shape_answer>(kind, answer => {
-            rhino_shape_request sent = new() { kind = kind, data = data(held), prompt = held.Text(prompt), document = doc.RuntimeSerialNumber };
+            rhino_shape_request sent = new() { kind = kind, data = data(held), prompt = held.Prompt(prompt), document = doc.RuntimeSerialNumber };
             return NativeMethods.rhino_shape_get(&sent, answer);
-        }, [held, .. owners]);
+        }, owners);
     }
 
-    internal T* Of<T>(Option<T> value) where T : unmanaged => value.IsSome ? Pinned([value.IfNone(default(T))]) : null;
+    extension(PinnedMemory held) {
+        internal rhino_text Prompt(Option<string> prompt) => prompt.Map(text => held.Prompt(LocalText.Of(text).Local)).IfNone(default(rhino_text));
 
-    internal rhino_text Of(Option<string> prompt) => prompt.Map(text => Text(LocalText.Of(text).Local)).IfNone(default(rhino_text));
-
-    private rhino_text Text(string text) => new() { units = (ushort*)Pinned<char>(text), count = (nuint)text.Length };
-
-    private T* Pinned<T>(ReadOnlySpan<T> values) where T : unmanaged {
-        T[] copy = GC.AllocateUninitializedArray<T>(values.Length, pinned: true);
-        values.CopyTo(copy);
-        _held.Add(copy);
-        return (T*)Marshal.UnsafeAddrOfPinnedArrayElement(copy, 0);
+        private rhino_text Prompt(string text) => new() { units = (ushort*)held.Of(text.AsMemory()), count = (nuint)text.Length };
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StockRequest {
     private delegate Result MeshGetter<T>(ref int vertical, ref int around, out T shape);
@@ -425,10 +413,7 @@ public static class StockRequest {
     private static (Result Result, Option<TAnswer> Answer) Acquired<T, TAnswer>(Result result, T? output, Func<T, TAnswer> read, IDisposable? reference = null)
         => result is Result.Success && output is { } held
             ? (result, Some(read(held)))
-            : Seq(output as IDisposable, reference)
-                .Choose(static owned => Optional(owned).Filter(static item => item is not CommonObject { IsDocumentControlled: true }))
-                .Iter(static owned => owned.Dispose())
-                .Return((result, Option<TAnswer>.None));
+            : Calls.Disposed(Seq(output as IDisposable, reference)).Return((result, Option<TAnswer>.None));
 
     private static string Worded(Option<string> prompt) => Conversions.Unset(prompt.Map(static text => LocalText.Of(text).Local));
 }

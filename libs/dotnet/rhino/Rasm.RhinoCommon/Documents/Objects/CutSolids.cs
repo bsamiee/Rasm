@@ -26,14 +26,13 @@ internal sealed record CutSolid<T>(SolidCuts<T> Cuts, GeometryBase Whole) where 
             stored => from read in cuts.Decode(stored)
                       from whole in stored.Required<GeometryBase>(nameof(Whole))
                       select new CutSolid<T>(read, whole)) {
-            Transformed = Some<Func<CutSolid<T>, Transform, Fin<CutSolid<T>>>>(static (held, motion) => held.Moved(motion)),
+            Transformed = Some<Func<CutSolid<T>, Transform, Fin<CutSolid<T>>>>(static (held, motion) =>
+                CutSolid.Under(held.Whole, motion).Map(whole => held with { Whole = whole, Motion = motion })),
         };
     }
-
-    private Fin<CutSolid<T>> Moved(Transform motion) => CutSolid.Under(Whole, motion).Map(whole => this with { Whole = whole, Motion = motion });
 }
 
-internal static class CutSolid {
+file static class CutSolid {
     internal static Fin<GeometryBase> Under(GeometryBase shape, Transform motion) {
         return (Moving(shape.Duplicate()) || Moving((shape as Extrusion)?.ToBrep(splitKinkyFaces: true))).ToFin(Fault.Of(RhinoReason.Declined, motion));
 
@@ -54,8 +53,6 @@ public closed record CutNotice {
 }
 
 public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name, int version) where T : notnull {
-    private const ObjectType Cuttable = ObjectType.Brep | ObjectType.Extrusion;
-
     private readonly DictionaryCodec<CutSolid<T>> _codec = CutSolid<T>.Stored(name, version);
     private readonly ConditionalWeakTable<RhinoDoc, Atom<HashMap<Guid, (uint Serial, Lazy<Fin<Option<CutSolid<T>>>> Held)>>> _read = [];
 
@@ -146,10 +143,11 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
 
     public IO<Unit> Update(RhinoDoc doc, Seq<Guid> solids, bool again = false)
         => Commits.Commit(doc, Title,
-            from present in IO.lift(() => solids.Distinct().Choose(id => Live(doc, id)).Strict())
+            from resolved in IO.lift(() => solids.Distinct().Map(id => (Id: id, Solid: Live(doc, id))).Strict())
+            let present = resolved.Choose(static row => row.Solid).Strict()
             from read in IO.lift(() => present.Traverse(Read).As())
             from claimed in present.IterM(solid => Claimed(doc, solid))
-            from lost in solids.Distinct().Filter(id => Live(doc, id).IsNone).Strict().MapM(id => Lost(doc, id))
+            from lost in resolved.Filter(static row => row.Solid.IsNone).MapM(row => Lost(doc, row.Id))
             from left in Followed(doc, present)
             from cut in present.MapM(solid => Recut(doc, solid, again))
             from told in (lost.Flatten() + left + cut.Flatten()).Distinct().IterM(Told)
@@ -191,14 +189,13 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
         Option<CutSolid<T>> own = stored.Filter(held => held.Cuts.Solid == solid.Id);
         bool shaped = stored.ForAll(held => solid.Geometry.KeepsCorners(held.Cuts.Corners, held.Motion, doc.ModelAbsoluteTolerance));
         return from linked in Linked(doc, solid.Id)
-               let kept = linked.Filter(row => shaped && (own.Exists(prior => prior.Cuts.Cutters.Exists(known => known.Id == row.Owner.Id)) || Meets(solid, row.State))).Strict()
-               let freed = linked.Filter(row => !kept.Exists(held => held.Owner.Id == row.Owner.Id)).Strict()
-               let held = kept.Map(row => new SolidCutter<T>(row.Owner.Id, Solids.Set([], row.State))).Strict()
+               let links = linked.Partition(row => shaped && (own.Exists(prior => prior.Cuts.Cutters.Exists(known => known.Id == row.Owner.Id)) || Meets(solid, row.State)))
+               let held = links.First.Map(row => new SolidCutter<T>(row.Owner.Id, Solids.Set([], row.State))).Strict()
                let cutting = (held + own.Filter(_ => shaped).ToSeq().Bind(prior => prior.Cuts.Cutters.Filter(known => Broken(known.Id))
                    .Map(known => known with { State = Carried(prior, known).IfFail(known.State) }))).Strict()
-               let notes = Conversions.Present<CutNotice>(!shaped || (stored.IsNone && !freed.IsEmpty), new CutNotice.SolidReshaped()).ToSeq()
+               let notes = Conversions.Present<CutNotice>(!shaped || (stored.IsNone && !links.Second.IsEmpty), new CutNotice.SolidReshaped()).ToSeq()
                    + Conversions.Present<CutNotice>(held.Exists(cutter => !own.Exists(prior => Holds(prior, cutter)) && !Meets(solid, cutter.State)), new CutNotice.CutterClear()).ToSeq()
-               from loosed in freed.IterM(row => Link(doc, row.Owner, ids => ids.Filter(id => id != solid.Id)))
+               from loosed in links.Second.IterM(row => Link(doc, row.Owner, ids => ids.Filter(id => id != solid.Id)))
                from written in (cutting.IsEmpty, stored.IsSome) switch {
                    (true, true) => Written(doc, solid, live => own.Filter(_ => shaped).Map(static prior => prior.Whole).IfNone(live), None),
                    (true, false) => unitIO,
@@ -245,12 +242,12 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
     // --- [FOLLOWING]
 
     public IO<Unit> Follow(RhinoDoc doc) {
-        HostEvent<(Seq<Guid> Solids, bool Reverted)> touched = (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectUndeleted.In(doc))
+        HostEvent<(Seq<Guid> Solids, bool Reverted)> touched = DocumentEvents.ObjectChanges(doc)
                 .Choose(change => Optional(change.TheObject).Filter(static found => !found.IsInstanceDefinitionGeometry)
                     .Map(found => (Solids: Reached(found), Reverted: doc.UndoActive || doc.RedoActive)))
             + DocumentEvents.AttributesChanged.In(doc).Choose(change => Optional(change.RhinoObject).Filter(static found => !found.IsInstanceDefinitionGeometry)
                 .Map(found => (Solids: Reached(found), Reverted: doc.UndoActive || doc.RedoActive || doc.GetRedoRecords().Length > 0)).Filter(static row => !row.Solids.IsEmpty));
-        return from standing in ObjectTarget.All.InSpace(ActiveSpace.None, Cuttable).In(doc)
+        return from standing in ObjectTarget.All.InSpace(ActiveSpace.None, ObjectType.Brep | ObjectType.Extrusion).In(doc)
                from stale in atomIO(toHashSet(standing.Filter(IsCut).Map(static solid => solid.Id)))
                from reverted in touched.Subscribe(row => ignore(Conversions.Present(row.Reverted, row.Solids).Iter(solids => stale.Swap(held => held.TryAddRange(solids)))))
                from followed in Commits.Follow(doc, Title,

@@ -16,13 +16,12 @@ namespace Taraz.CSharp.ControlFlow;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TrySibling, Descriptors.TrySiblingAcross) {
-    private sealed class ThrowingCalls(CompilationStart host) {
+    private sealed class ThrowingCalls(CompilationStart host, ImmutableArray<INamedTypeSymbol> persistentMaps)
+        : ScopeAnalyzer<(SyntaxReference Site, string Sibling), CompilationAnalysisContext> {
         private readonly INamedTypeSymbol? _binaryPrimitives = host.Type("T:System.Buffers.Binary.BinaryPrimitives");
-        private readonly INamedTypeSymbol? _enum = host.Type(typeof(Enum));
         private readonly INamedTypeSymbol? _parsable = host.Type("T:System.IParsable`1");
-        private readonly NumericTypes _numbers = host.Table(static start => new NumericTypes(start));
-        private readonly Mutations _mutations = host.Table(static start => new Mutations(start));
-        private readonly ImmutableArray<INamedTypeSymbol> _persistentMaps = host.Table(static start => new LanguageExtSymbols(start)).Maps;
+        private readonly NumericTypes _numbers = NumericTypes.For(host);
+        private readonly Mutations _mutations = Mutations.For(host);
         private readonly ImmutableArray<INamedTypeSymbol> _maps = [
             .. new[] {
                 typeof(Dictionary<,>), typeof(IDictionary<,>), typeof(IReadOnlyDictionary<,>), typeof(SortedDictionary<,>), typeof(SortedList<,>),
@@ -30,7 +29,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                 typeof(ImmutableSortedDictionary<,>),
             }.Select(host.Type).OfType<INamedTypeSymbol>(),
             .. host.Members("T:System.Collections.Frozen.FrozenDictionary`2").OfType<INamedTypeSymbol>(),
-            .. host.Table(static start => new LanguageExtSymbols(start)).Maps,
+            .. persistentMaps,
         ];
         private readonly ImmutableArray<ISymbol> _collectionClears = host.Members($"O:{typeof(ICollection<>).FullName}.{nameof(ICollection<>.Clear)}");
         private readonly ImmutableArray<ISymbol> _listings = host.Members([
@@ -53,40 +52,43 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
 
         // --- [FINDINGS]
 
-        internal IEnumerable<Diagnostic> Find(IOperation operation, OperationAnalysisContext analysis)
+        internal override ImmutableArray<OperationKind> Kinds => [OperationKind.Invocation];
+
+        internal IEnumerable<Diagnostic> Local(IOperation operation, OperationAnalysisContext analysis)
             => ThrowingMethod(operation) is { } method
-                && (RefusedSibling(operation, method, analysis) ?? (operation is IInvocationOperation call && IsDeclaredInTree(method, call)
-                    && IsInSource(method) && IsNonVirtual(method)
-                    && ForwardedSibling(method, analysis.CancellationToken) is { } forwarded
-                    && TakesCallerInput(call, method, analysis)
-                    ? forwarded
-                    : null)) is { } sibling
-                && EnclosingMember(analysis.ContainingSymbol) is var caller && !IsSame(caller, sibling) && !(IsParse(method) && caller is IMethodSymbol outer && IsParse(outer))
-                && host.Compilation.IsSymbolAccessibleWithin(sibling, analysis.ContainingSymbol.ContainingType ?? (ISymbol)host.Compilation.Assembly)
+                && (RefusedSibling(operation, method, analysis) ?? (operation is IInvocationOperation call && IsDeclaredInTree(method, call) ? ForwardedSibling(call, method, analysis) : null))
+                    is { } sibling && CanCall(sibling, analysis) && !(IsParse(method) && EnclosingMember(analysis.ContainingSymbol) is IMethodSymbol outer && IsParse(outer))
                     ? [Diagnostic.Create(Descriptors.TrySibling, operation.Syntax.GetLocation(), operation.Syntax, sibling.Name)]
                     : [];
 
-        internal IMethodSymbol? CrossFileMethod(IInvocationOperation call, OperationAnalysisContext analysis)
-            => ThrowingMethod(call) is { } method && !IsDeclaredInTree(method, call)
-                && IsInSource(method) && IsNonVirtual(method)
-                && ForwardedSibling(method, analysis.CancellationToken) is not null
-                && TakesCallerInput(call, method, analysis) && RefusedSibling(call, method, analysis) is null
-                ? method.OriginalDefinition
-                : null;
+        protected override IEnumerable<(SyntaxReference Site, string Sibling)> Facts(IOperation operation, OperationAnalysisContext analysis)
+            => operation is IInvocationOperation call && ThrowingMethod(call) is { } method && !IsDeclaredInTree(method, call)
+                && ForwardedSibling(call, method, analysis) is { } sibling && CanCall(sibling, analysis) && RefusedSibling(call, method, analysis) is null
+                ? [(call.Syntax.GetReference(), sibling.Name)] : [];
 
-        internal IMethodSymbol? ForwardedSibling(IMethodSymbol method, CancellationToken token)
-            => _forwardedSiblings.GetOrAdd(method.OriginalDefinition, declaration =>
-                DeclaredOperations.Block(host.Declaration(declaration, token)) is { } body ? TestedTryMethod(body, declaration) : null);
+        protected override IEnumerable<Diagnostic> Find(ImmutableArray<(SyntaxReference Site, string Sibling)> facts, CompilationAnalysisContext end)
+            => from fact in facts
+               let site = fact.Site.GetSyntax(end.CancellationToken)
+               select Diagnostic.Create(Descriptors.TrySiblingAcross, site.GetLocation(), site, fact.Sibling);
+
+        private bool CanCall(IMethodSymbol sibling, OperationAnalysisContext analysis)
+            => !IsSame(EnclosingMember(analysis.ContainingSymbol), sibling)
+            && host.Compilation.IsSymbolAccessibleWithin(sibling, analysis.ContainingSymbol.ContainingType ?? (ISymbol)host.Compilation.Assembly);
+
+        private IMethodSymbol? ForwardedSibling(IInvocationOperation call, IMethodSymbol method, OperationAnalysisContext analysis)
+            => IsInSource(method) && IsNonVirtual(method)
+                && _forwardedSiblings.GetOrAdd(method.OriginalDefinition, declaration =>
+                    DeclaredOperations.Block(host.Declaration(declaration, analysis.CancellationToken)) is { } body ? TestedTryMethod(body, declaration) : null) is { } sibling
+                && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && call.Arguments.Any(argument => IsCallerInput(argument.Value, flow))
+                ? sibling
+                : null;
 
         private IMethodSymbol? RefusedSibling(IOperation operation, IMethodSymbol method, OperationAnalysisContext analysis)
             => (operation is IPropertyReferenceOperation { Instance: not null, Arguments: [_] }
-                    || (operation is IInvocationOperation && (IsSame(method.ContainingType, _binaryPrimitives) || IsParse(method) || IsOneOf(method.ContainingType, _persistentMaps))))
+                    || (operation is IInvocationOperation && (IsSame(method.ContainingType, _binaryPrimitives) || IsParse(method) || IsOneOf(method.ContainingType, persistentMaps))))
                 && _siblings.GetOrAdd(method, TrySibling) is { } sibling
                 && CanRefuse(operation, method, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) ? sibling : null;
-
-        private bool TakesCallerInput(IInvocationOperation call, IMethodSymbol method, OperationAnalysisContext analysis)
-            => IsInSource(method) && IsNonVirtual(method) && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-            && call.Arguments.Any(argument => IsCallerInput(argument.Value, flow));
 
         private static bool IsDeclaredInTree(IMethodSymbol method, IOperation operation) => method.DeclaringSyntaxReferences.All(reference => reference.SyntaxTree == operation.Syntax.SyntaxTree);
 
@@ -102,7 +104,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
 
         private bool IsParse(IMethodSymbol method)
             => method.Name is nameof(int.Parse) or nameof(DateTime.ParseExact)
-            && (method.ContainingType.SpecialType is SpecialType.System_Char || IsSame(method.ContainingType, _enum)
+            && (method.ContainingType.SpecialType is SpecialType.System_Char or SpecialType.System_Enum
                 || method.ContainingType.AllInterfaces.Any(contract => IsSame(contract, _parsable)));
 
         private bool CanRefuse(IOperation operation, IMethodSymbol method, DataFlow flow)
@@ -113,7 +115,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                 IInvocationOperation parse when IsParse(method)
                     => parse.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type is { SpecialType: SpecialType.System_String } or { IsRefLikeType: true })
                         is { Value: var text } && (IsCallerInput(text, flow) || IsFileName(parse, text, flow)),
-                IInvocationOperation add when IsOneOf(method.ContainingType, _persistentMaps) => IsRepeatedAdd(add, flow),
+                IInvocationOperation add when IsOneOf(method.ContainingType, persistentMaps) => IsRepeatedAdd(add, flow),
                 _ => false,
             };
 
@@ -121,13 +123,11 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
 
         private int SizeOf(ITypeSymbol type)
             => type.SpecialType switch {
-                SpecialType.System_Byte or SpecialType.System_SByte => sizeof(byte),
-                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char => sizeof(short),
-                SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Single => sizeof(int),
-                SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Double => sizeof(long),
+                SpecialType.System_Single => sizeof(float),
+                SpecialType.System_Double => sizeof(double),
+                SpecialType.System_IntPtr or SpecialType.System_UIntPtr => 0,
                 _ when IsSame(type, _numbers.Half) => sizeof(short),
-                _ when _numbers.Integer(type) is { Width: 128 } => 2 * sizeof(long),
-                _ => 0,
+                _ => _numbers.Integer(type)?.Bytes ?? 0,
             };
 
         private bool IsShortSource(IInvocationOperation read, IMethodSymbol method, DataFlow flow)
@@ -203,29 +203,11 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
         }
     }
 
-    private sealed class CrossFileCalls(CompilationStart host, ThrowingCalls calls)
-        : ScopeAnalyzer<(SyntaxReference Site, IMethodSymbol Method, ISymbol Scope, ISymbol Caller), CompilationAnalysisContext> {
-        internal override ImmutableArray<OperationKind> Kinds => [OperationKind.Invocation];
-
-        protected override IEnumerable<(SyntaxReference Site, IMethodSymbol Method, ISymbol Scope, ISymbol Caller)> Facts(IOperation operation, OperationAnalysisContext analysis)
-            => operation is IInvocationOperation call && calls.CrossFileMethod(call, analysis) is { } method
-                ? [(call.Syntax.GetReference(), method, analysis.ContainingSymbol.ContainingType ?? (ISymbol)host.Compilation.Assembly, EnclosingMember(analysis.ContainingSymbol))]
-                : [];
-
-        protected override IEnumerable<Diagnostic> Find(
-            ImmutableArray<(SyntaxReference Site, IMethodSymbol Method, ISymbol Scope, ISymbol Caller)> facts, CompilationAnalysisContext end)
-            => from fact in facts
-               from sibling in new[] { calls.ForwardedSibling(fact.Method, end.CancellationToken) }.OfType<IMethodSymbol>()
-               where !IsSame(fact.Caller, sibling) && end.Compilation.IsSymbolAccessibleWithin(sibling, fact.Scope)
-               let site = fact.Site.GetSyntax(end.CancellationToken)
-               select Diagnostic.Create(Descriptors.TrySiblingAcross, site.GetLocation(), site, sibling.Name);
-    }
-
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ThrowingCalls calls = host.Table(static start => new ThrowingCalls(start));
+        ThrowingCalls calls = new(host, LanguageExtSymbols.For(host).Maps);
         return [
-            new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.PropertyReference], calls.Find),
-            new AnalyzerAction.CompilationEnd(() => new CrossFileCalls(host, calls)),
+            new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.PropertyReference], calls.Local),
+            new AnalyzerAction.CompilationEnd(calls),
         ];
     }
 
@@ -291,7 +273,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
             } condition, var result, var refusal)
         && sibling.IsStatic == method.IsStatic && (sibling.IsStatic || IsSame(sibling.ContainingType, method.ContainingType)) && ReturnsThroughOutput(method, sibling)
         && BranchValue(refusal) is IThrowOperation
-        && condition.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == method.Parameters.Length) is { Value: var output }
+        && Argument(condition, method.Parameters.Length) is { } output
         && IsSame(Variable(BranchValue(result)), Variable(output is IDeclarationExpressionOperation declaration ? declaration.Expression : output))
         && condition.Arguments.All(argument => argument.Parameter?.Ordinal == method.Parameters.Length
             || (SkipConversions(argument.Value) is IParameterReferenceOperation { Parameter: var parameter }

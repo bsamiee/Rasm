@@ -39,7 +39,7 @@ public class ShownWidgetBenchmarks {
     public void Prepare()
         => ((_redraw, _verify), _scope) = RhinoBenchHost.OpenSession(
             DisplayBenchHarness.InDocument(document => IO.lift(environment =>
-                    DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 128, BrepCount: 16, MeshResolution: 32), environment.Token))
+                    new SceneSpec(CurveCount: 128, BrepCount: 16, MeshResolution: 32).Populate(document, environment.Token))
                 .Bind(scene => DisplayBenchHarness.InViewport(document, nameof(ShownWidgetBenchmarks), new Size(1_280, 720),
                     view => Prepared(document, view, scene.Bounds), DisplayModeDescription.ShadedId, Some(scene.Bounds)))),
             cancellationToken: Cancellation);

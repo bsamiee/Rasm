@@ -12,7 +12,7 @@ namespace Taraz.CSharp.LanguageExt;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.EarlyRun, Descriptors.CancelledRun, Descriptors.RecoveredCancellation) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Prelude is null) return [];
 
         // --- [ENVIRONMENTS]
@@ -74,7 +74,7 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
         bool CancelsToken(IOperation value, DataFlow flow)
             => TokenSource(value, flow) is { } first && TraverseBreadthFirst([first], current =>
                     flow.ReachingDefinitions(current) is [IInvocationOperation factory] && IsOneOf(factory.TargetMethod, link)
-                        ? DeclaredOperations.ExpandedArguments(factory).Select(argument => TokenSource(argument, flow)).OfType<IOperation>()
+                        ? CallGraph.ExpandedArguments(factory).Select(argument => TokenSource(SkipConversions(argument), flow)).OfType<IOperation>()
                         : [])
                 .Any(read => Variable(read) is { } variable && References(read, variable).Any(use => Signalled(use) && flow.SameOrigin(read, use, static _ => false)));
         IOperation? Result(IOperation origin) => origin switch {

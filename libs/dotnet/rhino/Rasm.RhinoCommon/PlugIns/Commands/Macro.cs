@@ -52,8 +52,10 @@ internal sealed partial class ScriptWord {
 
     internal static Fin<LocalizeStringPair> OptionName(string english, params Seq<string> said) => Paired(isValue: false, english, [english, .. said]);
 
-    internal static Fin<LocalizeStringPair> OptionName<TState>(Property<TState> property) where TState : notnull
-        => Paired(isValue: false, Named(property), property.Name, Named(property));
+    internal static Fin<LocalizeStringPair> OptionName<TState>(Property<TState> property) where TState : notnull {
+        string name = Named(property);
+        return Paired(isValue: false, name, property.Name, name);
+    }
 
     internal static Fin<LocalizeStringPair> OptionValue(string english, params Seq<string> said) => Paired(isValue: true, english, [english, .. said]);
 
@@ -202,7 +204,14 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps = default) {
 
     public Seq<Macro> Chain => toSeq(SuperEnumerable.TraverseDepthFirst(this, static macro => macro.Then.ToSeq())).Strict();
 
-    public Fin<string> Text => Chain.Traverse(static macro => macro.Phrase).As().Map(static phrases => string.Join(' ', phrases));
+    public Fin<string> Text => Script.Map(static script => script.Text);
+
+    internal Fin<(string Text, string Last)> Script {
+        get {
+            Seq<Macro> chain = Chain;
+            return chain.Traverse(static macro => macro.Phrase).As().Map(phrases => (string.Join(' ', phrases), chain[^1].Command));
+        }
+    }
 
     private Fin<string> Phrase
         => (ScriptWord.Token(Command), Definition.Match(

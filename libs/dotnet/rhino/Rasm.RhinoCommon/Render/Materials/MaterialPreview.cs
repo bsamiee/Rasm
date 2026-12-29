@@ -71,7 +71,7 @@ public sealed class MaterialPreview {
                    + DocumentEvents.MappingChanged.In(document).Signal() + DocumentEvents.ObjectMappingChanged.In(document).Signal()
                    + DocumentEvents.ObjectAdded.In(document).Signal() + DocumentEvents.ObjectUndeleted.In(document).Signal()
                    + DocumentEvents.UnitsChanged.In(document).Signal() + Contents.Changes.In(document).Choose(preview.Shows))
-               .PerTurn().Within(_ => Scopes.Clear(preview._laid) >> preview._requested.ValueIO.Bind(preview.Follow))
+               .Signal(perTurn: true).Within(_ => Scopes.Clear(preview._laid) >> preview._requested.ValueIO.Bind(preview.Follow))
            from left in (DocumentEvents.ObjectReplacing.In(document).Choose(args => preview.Covers(args.ObjectId))
                    + DocumentEvents.ObjectDeleted.In(document).Choose(args => preview.Covers(args.ObjectId)) + DocumentEvents.BlocksChanged.In(document).Signal())
                .Within(_ => preview.Clear)

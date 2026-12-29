@@ -18,7 +18,7 @@ namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGeneration> Frames) {
+internal sealed record ViewJob(QueuedJob Job, ViewWork Work, ViewFrames Kept) {
     internal QueuedRender Entry => Work.Entry;
 
     internal Seq<SequenceNumber> Completed => Job.Rendered.Map(static frame => frame.Number);
@@ -27,10 +27,8 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGe
 
     internal Option<string> LeftOut => Job.State is JobState.Failed failed ? Some(failed.Reason) : None;
 
-    internal HashMap<int, Seq<string>> Omissions { get; init; }
-
     internal Option<string> Omitted
-        => Conversions.Present(string.Join(" · ", toSeq(Omissions.Values).Bind(static reasons => reasons).CountBy(static reason => reason, StringComparer.Ordinal)
+        => Conversions.Present(string.Join(" · ", toSeq(Kept.Omissions.Values).Bind(static reasons => reasons).CountBy(static reason => reason, StringComparer.Ordinal)
             .Select(static row => Wording.Write(LocalText.Culture, "Run.Omitted", ("count", row.Value), ("reason", row.Key)))));
 
     internal bool Active => Job.State is JobState.Rendering { Silent.IsNone: true };
@@ -55,7 +53,7 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGe
     internal Option<Instant> FinishedAt => Job.State is JobState.Finished finished ? Some(finished.At) : None;
 
     internal HashMap<int, KeptGeneration> Committed
-        => toHashMap(Completed.Choose(number => Frames.Find(number.To()).Map(frame => (number.To(), frame))));
+        => toHashMap(Completed.Choose(number => Kept.Frames.Find(number.To()).Map(frame => (number.To(), frame))));
 
     // --- [TIMES]
 
@@ -80,7 +78,10 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
 
     internal Option<ViewJob> Active { get; } = Jobs.Find(static job => job.Active);
 
-    internal Option<Instant> Started => Jobs.Choose(static job => job.Job.Started).Fold(Option<Instant>.None, static (first, at) => Some(first.Map(held => Instant.Min(held, at)).IfNone(at)));
+    internal Option<Instant> Started => Jobs.Choose(static job => job.Job.Started) switch {
+        [] => None,
+        var times => Some(times.Reduce(Instant.Min)),
+    };
 
     internal Option<Instant> EndedAt => Ended ? Latest(Jobs.Choose(static job => job.EndedAt)) : None;
 
@@ -89,11 +90,11 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
 
     internal Option<ViewJob> Find(Guid entry) => _entries.Find(entry);
 
-    internal static Option<Instant> Latest(Seq<Instant> times) => times.Fold(Option<Instant>.None, static (last, at) => Some(last.Map(held => Instant.Max(held, at)).IfNone(at)));
+    internal static Option<Instant> Latest(Seq<Instant> times) => times.IsEmpty ? None : Some(times.Reduce(Instant.Max));
 
     internal static Seq<ViewRun> Of(Seq<QueuedJob> jobs)
         => toSeq(jobs.Choose(static job => ViewRendering.Program.Read(job).ToOption().Map(held => new ViewJob(job,
-                held.Work with { Grade = held.Work.Grade || held.Kept.Bind(static kept => kept.Grade) }, held.Kept.Map(static kept => kept.Frames).IfNone([])) { Omissions = held.Kept.Map(static kept => kept.Omissions).IfNone([]) }))
+                held.Work with { Grade = held.Work.Grade || held.Kept.Bind(static kept => kept.Grade) }, held.Kept.IfNone(ViewFrames.Empty))))
             .OrderBy(static job => job.Job.Id).GroupBy(static job => job.Work.Run).OrderBy(static run => run.Key)
             .Select(static run => new ViewRun(run.Key, toSeq(run.GroupBy(static job => job.Entry.Id).Select(static tries => tries.Last())).Strict()))).Strict();
 }
@@ -173,12 +174,12 @@ internal static partial class ViewRendering {
            from stamp in DocumentStamp.Of(doc)
            let view = turn.Work.Alone with { Saved = HashMap((turn.Work.Entry.Id, toHashSet(turn.Job.Rendered.Map(static frame => frame.Number)))) }
            from draft in QueuePlan.Inspect(doc, view, settings, new QueuePlan.Retention(turn.Job.Id, stamp,
-               frame => when(!turn.Job.Rendered.Exists(saved => saved.Number == frame.Moment), turn.Keep(held => held.IfNone(static () => new ViewFrames([])).With(frame))).As(),
-               (frame, error) => turn.Keep(held => held.IfNone(static () => new ViewFrames([])).Without(frame, error.Message))))
+               frame => when(!turn.Job.Rendered.Exists(saved => saved.Number == frame.Moment), turn.Keep(held => held.IfNone(ViewFrames.Empty).With(frame))).As(),
+               (frame, error) => turn.Keep(held => held.IfNone(ViewFrames.Empty).Without(frame, error.Message))))
            from found in QueueChecks.Find(draft, view, new QueueTarget.Here(), settings)
            from accepted in IO.lift(RenderFinding.Accepted(found))
            from planned in IO.lift(draft.Entries.Head.ToFin(Fault.Of(FinishingReason.Missing, turn.Work.Entry.Id)))
-           from graded in when(turn.Work.Grade.IsNone, turn.Keep(held => held.IfNone(static () => new ViewFrames([])) with { Grade = Some(planned.FrozenGrade) })).As()
+           from graded in when(turn.Work.Grade.IsNone, turn.Keep(held => held.IfNone(ViewFrames.Empty) with { Grade = Some(planned.FrozenGrade) })).As()
            select planned.Job;
 
     private static IO<Unit> Finished(RenderQueue queue, RhinoDoc doc, RenderTurn<ViewWork, ViewFrames> turn)
@@ -199,7 +200,7 @@ internal static partial class ViewRendering {
     private static IO<Unit> Pictured(RhinoDoc doc, QueueSettings settings, Seq<ViewJob> views)
         => views.Filter(_ => settings.Notices.Phone && settings.Notices.Topic.IsSome)
             .Choose(static view => from print in toSeq(view.Committed.Values.OrderBy(static frame => frame.Moment.To())).Head from grade in view.Work.Grade select (Print: print, Grade: grade)).Head
-            .Traverse(row => IO.lift(ViewWork.Decoded(row.Grade)).Bind(grade => KeptFrames.PhonePicture(doc, row.Print, grade))
+            .Traverse(row => IO.lift(ViewWork.Effects.Decode(row.Grade)).Bind(grade => KeptFrames.PhonePicture(doc, row.Print, grade))
                 | @catch(RhinoResults.NotCancelled, static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<PushAttachment>.None))).As()
             .Bind(static found => s_picture.SwapIO(_ => found.Flatten())).Map(unit);
 

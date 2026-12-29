@@ -15,7 +15,7 @@ namespace Taraz.CSharp.ControlFlow;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class BypassedFactoryRule() : CompilationStartAnalyzer(Descriptors.BypassedFactory) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         ImmutableArray<INamedTypeSymbol> outcomes = [.. new[] { package.Fin, package.Validation, package.Either, package.Option }.OfType<INamedTypeSymbol>()];
         if (outcomes.IsEmpty) return [];
 
@@ -63,7 +63,7 @@ public sealed class BypassedFactoryRule() : CompilationStartAnalyzer(Descriptors
                 && !IsOneOf(call.TargetMethod, package.Guards) ? Receiver(call) : package.NarrowedOperand(step);
 
         ImmutableArray<IOperation> results = [
-            .. Root(creation).Descendants(static part => part is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).OfType<IReturnOperation>()
+            .. Root(creation).Descendants(InSameFunction).OfType<IReturnOperation>()
                 .Select(static exit => exit.ReturnedValue).OfType<IOperation>().SelectMany(value => flow.ReachingDefinitions(value)),
         ];
         return results.Any(result => result.Syntax.Span.Contains(creation.Syntax.Span))

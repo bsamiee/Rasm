@@ -16,9 +16,7 @@ public sealed record RayHit(int Target, Option<ComponentIndex> Component, Point3
 }
 
 public sealed record RayCast(IterableNE<Ray3d> Rays) {
-    private const int MaximumReflections = 1000;
-
-    [Range(1, MaximumReflections)]
+    [Range(1, int.MaxValue)]
     public int Reflections { get; init; } = 1;
 
     public bool HonorTrims { get; init; } = true;
@@ -40,7 +38,7 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
 
     public IO<Seq<Seq<RayHit>>> Run(Conditions conditions, Seq<GeometryBase> targets)
         => Calls.OnGeometry(targets,
-            (from reflections in IO.lift(Fault.Unless(Reflections is >= 1 and <= MaximumReflections, RhinoReason.OutOfRange, Reflections))
+            (from reflections in IO.lift(Fault.Unless(Reflections > 0, RhinoReason.OutOfRange, Reflections))
              from rays in IO.lift(() => Validated)
              from lowered in targets.Map(static (target, index) => (Target: target, Index: index)).MapM(row => row.Target switch {
                  Extrusion or SubD => BrepConversion.Scoped(row.Target).Map(static GeometryBase (brep) => brep),
@@ -50,16 +48,17 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
              let indexed = lowered.Map(static (geometry, index) => (Geometry: geometry, Index: index)).Strict()
              let meshes = indexed.Choose(static row => row.Geometry is Mesh mesh ? Some((row.Index, Mesh: mesh)) : None).Strict()
              let surfaces = indexed.Filter(static row => row.Geometry is not Mesh).Strict()
-             from token in cancelToken
-             from paths in toSeq(Range(0, Reflections)).FoldM(rays.Map(static ray => (Ray: Some(ray), Hits: Seq<RayHit>())).Strict(), (prior, _) =>
-                 token.Active >> IO.lift(() => Bounced(conditions.Tolerances.Absolute, meshes, surfaces, prior)))
+             let shootable = surfaces.Map(static row => row.Geometry).Strict()
+             from paths in Enumerable.Range(0, Reflections).FoldWhileM(rays.Map(static ray => (Ray: Some(ray), Hits: Seq<RayHit>())).Strict(), (prior, _) =>
+                 IO.lift(() => Bounced(conditions.Tolerances.Absolute, meshes, surfaces, shootable, prior))
+                     .Map<Next<Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)>, Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)>>>(static next =>
+                         next.Exists(static path => path.Ray.IsSome) ? Loop(next) : Pure(next)))
              select paths.Map(static path => path.Hits).Strict()).Bracket());
 
     private Fin<Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)>> Bounced(
-        double tolerance, Seq<(int Index, Mesh Mesh)> meshes, Seq<(GeometryBase Geometry, int Index)> surfaces, Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)> paths) {
+        double tolerance, Seq<(int Index, Mesh Mesh)> meshes, Seq<(GeometryBase Geometry, int Index)> surfaces, Seq<GeometryBase> shootable, Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)> paths) {
         Seq<Ray3d> live = paths.Choose(static path => path.Ray).Strict();
-        Seq<GeometryBase> shootable = surfaces.Map(static row => row.Geometry).Strict();
-        return live.IsEmpty ? paths : meshes.TraverseM(mesh => Parameters(mesh.Mesh, live, mesh.Index)).As().Bind(parameters => Calls.Each(
+        return meshes.TraverseM(mesh => Parameters(mesh.Mesh, live, mesh.Index)).As().Bind(parameters => Calls.Each(
             paths.Zip(paths.Scan(0, static (at, path) => path.Ray.IsSome ? at + 1 : at)), (row, _) => row.First.Ray.Match(
                 Some: ray => Struck(ray, parameters.Map(values => values[row.Second]), row.First.Hits).Map(hit => (
                     Ray: hit.Bind(found => found.Normal.Map(normal => Transform.Mirror(found.Point, normal) * ray.Direction)

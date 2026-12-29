@@ -65,7 +65,7 @@ public sealed record MaterialSupply(SurfaceTexture Texture,
 
     public MaterialSupplyBasis Basis { get; init; }
 
-    public MaterialSupply(SurfaceTexture texture, MaterialProperty property) : this(texture, MaterialPlane.Every(property)) { }
+    public MaterialSupply(SurfaceTexture texture, MaterialProperty property) : this(texture, TextureLane.Every(property)) { }
 
     public MaterialSupply(SurfaceTexture texture, MeasuredPlane plane) : this(texture, plane.Property)
         => (Radius, Basis) = (Some(UnitsNet.Length.FromMeters(plane.Radius)), MaterialSupplyBasis.Object);
@@ -164,17 +164,13 @@ public closed record GivenOutline {
 
         internal unsafe material_drawing* Parameters(PinnedMemory pins) {
             (vector_path[] paths, VectorVerb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines(Units.Map(static unit => unit.Outline));
-            return pins.Of<material_drawing>(new[] {
-                new material_drawing {
-                    paths = pins.Of<vector_paths>(new[] {
-                        new vector_paths {
-                            paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<VectorVerb>(verbs), verb_count = (nuint)verbs.Length,
-                            points = pins.Of<Vector2>(points), point_count = (nuint)points.Length, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length,
-                        },
-                    }),
-                    units = pins.Of<material_set_unit>(Units.Map(static (unit, index) => unit.Parameters(index)).ToArray()),
-                    rule = Rule, flatness = (float)Flatness.IfNone(UnitsNet.Length.Zero).Meters,
-                },
+            return pins.Of<material_drawing>(new material_drawing {
+                paths = pins.Of<vector_paths>(new vector_paths {
+                    paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<VectorVerb>(verbs), verb_count = (nuint)verbs.Length,
+                    points = pins.Of<Vector2>(points), point_count = (nuint)points.Length, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length,
+                }),
+                units = pins.Of<material_set_unit>(Units.Map(static (unit, index) => unit.Parameters(index)).ToArray()),
+                rule = Rule, flatness = (float)Flatness.IfNone(UnitsNet.Length.Zero).Meters,
             });
         }
     }
@@ -240,26 +236,23 @@ public sealed record MaterialSurroundings {
         => Supplies.Map(static supply => supply.Texture)
             + Outline.Bind(static outline => outline is GivenOutline.Mask mask ? Some(mask.Texture) : None).ToSeq();
 
-    internal unsafe material_environment Parameters(MaterialLibrary library, PinnedMemory pins) {
-        return new() {
+    internal unsafe material_environment Parameters(MaterialLibrary library, PinnedMemory pins)
+        => new() {
             supplies = pins.Of<material_supply>(Supplies.Map(supply => supply.Parameters(library, pins)).ToArray()),
             supply_count = (nuint)Supplies.Count,
             passes = new() {
-                cycles = Pinned(HeightCycles.Map(static count => (uint)count)),
-                exposure = Pinned(SkyView.Map(static sky => sky.Parameters())),
-                weathering = Pinned(Erosion.Map(static storms => storms.Parameters())),
-                wash = Pinned(Wash.Map(static wash => wash.Parameters)),
-                grouping = Pinned(Grouping.Map(static held => new material_grouping {
+                cycles = pins.Of(HeightCycles.Map(static count => (uint)count).ToNullable()),
+                exposure = pins.Of(SkyView.Map(static sky => sky.Parameters()).ToNullable()),
+                weathering = pins.Of(Erosion.Map(static storms => storms.Parameters()).ToNullable()),
+                wash = pins.Of(Wash.Map(static wash => wash.Parameters).ToNullable()),
+                grouping = pins.Of(Grouping.Map(static held => new material_grouping {
                     property = held.Property, lane = (uint)held.Rule.Channel, low = held.Rule.Levels.Low, high = held.Rule.Levels.High, step = float.IsFinite(held.Rule.Step) ? held.Rule.Step : 0f,
                     diagonal = held.Rule.Diagonal ? 1u : 0u, capacity = (uint)held.Rule.Capacity.IfNone(0),
-                })),
-                outline = Pinned(Outline.Map(held => held.Parameters(library, pins))),
+                }).ToNullable()),
+                outline = pins.Of(Outline.Map(held => held.Parameters(library, pins)).ToNullable()),
                 finest = (float)Finest.IfNone(UnitsNet.Length.Zero).Meters,
             },
         };
-
-        T* Pinned<T>(Option<T> stated) where T : unmanaged => (T*)stated.Map(value => (nint)pins.Of<T>(new[] { value })).IfNone(0);
-    }
 }
 
 public closed record MaterialDomain {

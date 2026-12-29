@@ -59,7 +59,7 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
 
     private readonly DocumentEdits _documents = new(host, rhino);
 
-    private readonly SolutionWork _solution = new(host, rhino, grasshopper);
+    private readonly SolutionWork? _solution = grasshopper.Processes.IsEmpty && grasshopper.BatchProcess is null ? null : new(host, rhino, grasshopper);
 
     private readonly ConditionalWeakTable<IOperation, Body> _bodies = new();
 
@@ -100,7 +100,7 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
         return [
             .. edges.IsEmpty ? [] : Calls(operation, edges, Flow, analysis.CancellationToken),
             .. _threads.InvokedParameter(operation, analysis.ContainingSymbol, Flow) is { } invocation ? new[] { invocation } : [],
-            .. grasshopper.Processes.IsEmpty ? [] : _solution.Facts(operation, analysis, Flow),
+            .. _solution?.Facts(operation, analysis, Flow) ?? [],
             .. _resolvers.IsEmpty ? [] : ResolverFacts(operation, analysis, edges, Flow),
         ];
     }
@@ -114,7 +114,7 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
     }
 
     private Body Describe(IOperation body) {
-        ImmutableArray<IOperation> steps = [.. body.DescendantsAndSelf(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation))];
+        ImmutableArray<IOperation> steps = [.. body.DescendantsAndSelf(InSameFunction)];
         return new(steps.Any(step => step is IAwaitOperation || rhino.TestsThread(step)),
             steps.Any(step => IsOneOf(TargetSymbol(step), grasshopper.Iterations)), [.. steps.Where(step => _documents.IsUndoStart(TargetSymbol(step)))]);
     }
@@ -134,7 +134,7 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
             .. Scripts(graph, commands),
             .. _documents.Unrecorded(graph, documents, facts.OfType<Observation.Record>(), headless, end.CancellationToken),
             .. _threads.Find(graph, calls, commands, solves, facts.OfType<Observation.ParameterInvocation>(), headless, end.CancellationToken),
-            .. _solution.Find(graph, facts, solutions, headless, end.CancellationToken),
+            .. _solution is null || solutions.IsEmpty ? [] : _solution.Find(graph, facts, solutions, headless, end.CancellationToken),
             .. _resolvers.IsEmpty ? [] : ResolverOrder(graph, facts),
         ];
     }
@@ -178,10 +178,10 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
     private bool LoadsRhino(ISymbol handler, CancellationToken token)
         => rhino.Document?.ContainingAssembly.Name is { } name && handler.DeclaringSyntaxReferences
             .Select(reference => host.Operation(reference.GetSyntax(token), token)).OfType<IOperation>()
-            .SelectMany(static body => body.Descendants(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation)))
+            .SelectMany(static body => body.Descendants(InSameFunction))
             .OfType<IInvocationOperation>().Any(call => IsOneOf(call.TargetMethod, _assemblyLoaders)
                 && call.Arguments.SelectMany(static argument => argument.Value.DescendantsAndSelf()).Any(value => IsOneOf(TargetSymbol(value), _requestedNames)
-                    || (value.ConstantValue is { HasValue: true, Value: string path }
+                    || (value.ConstantValue.Value is string path
                         && (string.Equals(path, name, StringComparison.OrdinalIgnoreCase) || path.EndsWith($"/{name}.dll", StringComparison.OrdinalIgnoreCase)
                             || path.EndsWith($"\\{name}.dll", StringComparison.OrdinalIgnoreCase) || string.Equals(path, $"{name}.dll", StringComparison.OrdinalIgnoreCase)))));
 
@@ -240,6 +240,6 @@ public sealed class CallReachabilityRule() : CompilationStartAnalyzer(
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
         => host.Table(static start => new RhinoCommonSymbols(start)) is var rhino && host.Table(static start => new GrasshopperSymbols(start)) is var grasshopper
             && (rhino.Document is not null || rhino.Control is not null || grasshopper.Component is not null)
-            ? [new AnalyzerAction.CompilationEnd(() => new Reachability(host, rhino, grasshopper))]
+            ? [new AnalyzerAction.CompilationEnd(new Reachability(host, rhino, grasshopper))]
             : [];
 }

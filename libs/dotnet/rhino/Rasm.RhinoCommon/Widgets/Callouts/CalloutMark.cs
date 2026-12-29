@@ -119,10 +119,8 @@ public closed record CalloutMark {
                 Vector2d transverse = Normal(radial) * sign;
                 Plane plane = new(new Point3d(Center.X, Center.Y, 0d), new Vector3d(radial.X, radial.Y, 0d), new Vector3d(transverse.X, transverse.Y, 0d));
                 using ArcCurve arc = new(new Arc(plane, Radius, angle));
-                using PolylineCurve? sampled = arc.ToPolyline(resolution, RhinoMath.DefaultAngleTolerance, 0d, 0d);
-                Seq<CalloutMark> curve = sampled is not null && sampled.TryGetPolyline(out Polyline polyline)
-                    ? [new Path(toSeq(polyline).Map(static at => new Point2d(at)), Ink, Width) { Dash = Dash, Closed = angle == double.Tau }]
-                    : [];
+                Seq<CalloutMark> curve = Primitive.Traced(arc, resolution, RhinoMath.DefaultAngleTolerance)
+                    .Map<CalloutMark>(polyline => new Path(toSeq(polyline).Map(static at => new Point2d(at)), Ink, Width) { Dash = Dash, Closed = angle == double.Tau }).ToSeq();
                 Point2d At(double radians, double distance) => Center + Direction(radians) * distance;
                 return curve
                     + Witness.Filter(static reach => reach.IsIncreasing && reach.T0 >= 0d && double.IsFinite(reach.T1)).Map(reach =>

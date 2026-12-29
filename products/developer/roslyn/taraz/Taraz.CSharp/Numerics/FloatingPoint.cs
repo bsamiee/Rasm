@@ -15,23 +15,19 @@ public sealed class UnorderedComparisonRule() : CompilationStartAnalyzer(Descrip
         if (contract is null) return [];
 
         INamedTypeSymbol? exception = host.Type(typeof(Exception));
-        ImmutableArray<ISymbol> sources = host.Members(
-            $"O:{typeof(double).FullName}.{nameof(double.Parse)}", $"O:{typeof(double).FullName}.{nameof(double.TryParse)}",
-            $"O:{typeof(float).FullName}.{nameof(float.Parse)}", $"O:{typeof(float).FullName}.{nameof(float.TryParse)}", "O:System.Half.Parse", "O:System.Half.TryParse",
-            $"M:{typeof(Convert).FullName}.{nameof(Convert.ToDouble)}({typeof(string).FullName})",
-            $"M:{typeof(Convert).FullName}.{nameof(Convert.ToDouble)}({typeof(string).FullName},{typeof(IFormatProvider).FullName})",
-            $"M:{typeof(Convert).FullName}.{nameof(Convert.ToSingle)}({typeof(string).FullName})",
-            $"M:{typeof(Convert).FullName}.{nameof(Convert.ToSingle)}({typeof(string).FullName},{typeof(IFormatProvider).FullName})",
-            $"O:{typeof(XmlConvert).FullName}.{nameof(XmlConvert.ToDouble)}", $"O:{typeof(XmlConvert).FullName}.{nameof(XmlConvert.ToSingle)}",
-            $"O:{typeof(BitConverter).FullName}.{nameof(BitConverter.ToDouble)}", $"O:{typeof(BitConverter).FullName}.{nameof(BitConverter.ToSingle)}",
-            $"O:{typeof(BitConverter).FullName}.{nameof(BitConverter.Int64BitsToDouble)}", "O:System.BitConverter.ToHalf", "O:System.BitConverter.UInt64BitsToDouble",
-            "O:System.BitConverter.Int32BitsToSingle", "O:System.BitConverter.UInt32BitsToSingle", "O:System.BitConverter.Int16BitsToHalf", "O:System.BitConverter.UInt16BitsToHalf",
-            $"O:{typeof(BinaryReader).FullName}.{nameof(BinaryReader.ReadDouble)}", $"O:{typeof(BinaryReader).FullName}.{nameof(BinaryReader.ReadSingle)}",
-            "O:System.IO.BinaryReader.ReadHalf",
-            "O:System.Buffers.Binary.BinaryPrimitives.ReadDoubleBigEndian", "O:System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian",
-            "O:System.Buffers.Binary.BinaryPrimitives.ReadSingleBigEndian", "O:System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian",
-            "O:System.Buffers.Binary.BinaryPrimitives.ReadHalfBigEndian", "O:System.Buffers.Binary.BinaryPrimitives.ReadHalfLittleEndian",
-            "P:System.Half.NaN");
+        ImmutableArray<INamedTypeSymbol> numbers = NumericTypes.For(host).FloatingPoint;
+        INamedTypeSymbol? convert = host.Type(typeof(Convert));
+        ImmutableArray<ISymbol> sources = [
+            .. numbers.SelectMany(static number => GetMethods(number, nameof(double.Parse), nameof(double.TryParse))),
+            .. numbers.SelectMany(static number => number.GetMembers(nameof(double.NaN))),
+            .. from owner in new[] {
+                   convert, host.Type(typeof(XmlConvert)), host.Type(typeof(BitConverter)), host.Type(typeof(BinaryReader)), host.Type("T:System.Buffers.Binary.BinaryPrimitives"),
+               }.OfType<INamedTypeSymbol>()
+               from method in owner.GetMembers().OfType<IMethodSymbol>()
+               where method.DeclaredAccessibility is Accessibility.Public && IsOneOf(method.ReturnType, numbers)
+                   && (!IsSame(owner, convert) || method.Parameters is [{ Type.SpecialType: SpecialType.System_String }, ..])
+               select method,
+        ];
 
         bool IsFloatingPoint(ISymbol? variable) => MemberType(variable) is { } type && type.AllInterfaces.Any(implemented => IsSame(implemented, contract));
 
@@ -104,12 +100,14 @@ public sealed class EpsilonDivisorRule() : CompilationStartAnalyzer(Descriptors.
     private const double HalfMaxValue = 65504d;
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        INamedTypeSymbol? half = host.Table(static start => new NumericTypes(start)).Half;
-        ImmutableArray<ISymbol> halfEpsilon = half is null ? [] : host.Members("P:System.Half.Epsilon");
-        ImmutableArray<ISymbol> maximums = host.Members(
-            $"O:{typeof(Math).FullName}.{nameof(Math.Max)}", "O:System.MathF.Max", "O:System.Double.Max", "O:System.Single.Max", "O:System.Half.Max",
-            "O:System.Double.MaxNumber", "O:System.Single.MaxNumber", "O:System.Half.MaxNumber");
-        ImmutableArray<ISymbol> clamps = host.Members("O:System.Math.Clamp", "O:System.Double.Clamp", "O:System.Single.Clamp", "O:System.Half.Clamp");
+        NumericTypes runtime = NumericTypes.For(host);
+        INamedTypeSymbol? half = runtime.Half;
+        ImmutableArray<ISymbol> halfEpsilon = half?.GetMembers(nameof(double.Epsilon)) ?? [];
+        ImmutableArray<IMethodSymbol> maximums = [
+            .. GetMethods(host.Type(typeof(Math)), nameof(Math.Max)), .. GetMethods(host.Type("T:System.MathF"), nameof(Math.Max)),
+            .. runtime.FloatingPoint.SelectMany(static number => GetMethods(number, nameof(Math.Max), "MaxNumber")),
+        ];
+        ImmutableArray<IMethodSymbol> clamps = [.. GetMethods(host.Type(typeof(Math)), "Clamp"), .. runtime.FloatingPoint.SelectMany(static number => GetMethods(number, "Clamp"))];
 
         double? Constant(IOperation operand)
             => SkipConversions(operand) switch {

@@ -307,7 +307,7 @@ internal sealed class WidgetInstances<TState>(
                widget.Host(solve.Item) with { Document = Some(model), Owner = Some(Owner.InstanceId) }) {
                Presence = IO.lift(() => At(solve).Map(row => row.Presence with {
                    Enabled = row.Preview.Wires ? Interactive(row.Solve, serial) : row.Presence.Enabled,
-                   Project = drawing => row.Preview.Project(row.Presence.Project(drawing), row.Presence.StyleSheet, row.MarksFor),
+                   Project = (drawing, tolerances) => row.Preview.Project(row.Presence.Project(drawing, tolerances), tolerances.Absolute, row.Presence.StyleSheet, row.MarksFor),
                }).IfNone(WidgetPresence.Shown with { Visible = false, Enabled = false })),
                Playback = IO.pure(solve.Playback),
                Follows = true,
@@ -399,19 +399,19 @@ internal sealed class WidgetInstances<TState>(
         return IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
             .Bind(document => document.Edit((commit.Name, owner.Nomen.Name), IO.lift(Plan))).Map(unit).OnMainThread;
 
-        Fin<Seq<DocumentEdit>> Plan() {
+        Fin<Seq<DocumentEdit>> Plan(EnvIO environment) {
             Seq<(EditScope Scope, Seq<Instance<TState>> Rows)> current = scopes.Map(scope =>
                 (Scope: scope, Rows: scope.Rows.Filter(row => requested.Contains(row.Selection)).Strict())).Strict();
             Guid gesture = Guid.NewGuid();
             return from selected in Fault.Unless(requested.IsSubsetOf(toHashSet(current.Bind(static held =>
                        held.Rows.Map(static row => row.Selection)))), RhinoReason.Declined, owner.InstanceId)
-                   from edits in current.Traverse(held => held.Scope.Widget.Planned(held.Rows, commit, held.Scope.Owns, gesture)).As()
+                   from edits in current.Traverse(held => held.Scope.Widget.Planned(held.Rows, commit, held.Scope.Owns, gesture, environment.Token)).As()
                    select edits.Flatten().Strict();
         }
     }
 
     private Fin<Seq<DocumentEdit>> Planned(
-        Seq<Instance<TState>> rows, Commit<TState> commit, Func<Instance<TState>, bool> owns, Guid gesture)
+        Seq<Instance<TState>> rows, Commit<TState> commit, Func<Instance<TState>, bool> owns, Guid gesture, CancellationToken cancellationToken)
         => from admitted in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, Owner.InstanceId)
            from states in rows.Traverse(row => commit.Change(row.Selection, row.State).Map(after => (Before: row, After: after))).As()
            let changes = states.Filter(static row => !Equals(row.Before.State, row.After)).Strict()
@@ -427,7 +427,7 @@ internal sealed class WidgetInstances<TState>(
                let first = bindings[0].Binding
                from shared in Fault.Unless(bindings.ForAll(row => first.Parameter == row.Binding.Parameter
                    && ReferenceEquals(first.Persistent, row.Binding.Persistent)), RhinoReason.Mismatched, link.Link.Key)
-               from stored in link.Link.Stored(Owner, link.Port, first, bindings.Map(static row => (row.Site, row.After)).Strict(), gesture)
+               from stored in link.Link.Stored(Owner, link.Port, first, bindings.Map(static row => (row.Site, row.After)).Strict(), gesture, cancellationToken)
                select stored).As()
            from valid in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, Owner.InstanceId)
            select edits.Strict();

@@ -250,7 +250,7 @@ public static class Lights {
     // --- [EMISSION]
 
     public static UInt128 AppearanceKey(Light light)
-        => ContentKeys.Of(nameof(Light), key => key.Integer((int)light.LightStyle).Integer(Convert.ToInt32(light.IsEnabled))
+        => ContentKeys.Of(nameof(Light), key => key.Integer((int)light.LightStyle).Flag(light.IsEnabled)
             .Integer(light.Diffuse.ToArgb()).Integer(light.Ambient.ToArgb()).Integer(light.Specular.ToArgb())
             .Number(light.Intensity).Number(light.PowerWatts).Number(light.ShadowIntensity)
             .Number(light.Radius).Number(light.SpotAngleRadians).Number(light.HotSpot).Number(light.SpotExponent)
@@ -266,7 +266,7 @@ public static class Lights {
         };
 
     internal static Color Rounded(Unicolour light) {
-        Rgb255 bytes = light.Rgb.Byte255.Clipped;
+        Rgb255 bytes = light.Rgb255.Clipped;
         return Color.FromArgb(bytes.R, bytes.G, bytes.B);
     }
 
@@ -306,7 +306,7 @@ public static class Lights {
     public static StateSource<Seq<LightState>> State(RhinoDoc doc)
         => StateSource.Of(Read(doc),
             (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
-                + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit))).PerTurn().Signal().Feed,
+                + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit))).Signal(perTurn: true).Feed,
             commit => from before in Read(doc)
                       from after in IO.lift(() => commit.Change(before))
                       from written in unless(before == after, Commits.Commit(doc, commit.Name, Rewritten(doc, before, after), new Redraw.AllViews()).Map(unit)).As()

@@ -85,7 +85,6 @@ public sealed record StateMember<TOwner, T> : StateMember, IMember<TOwner> where
     internal StateMember(Key key, string name, ITypeShape shape, Seq<IGenericCustomAttributeProvider> attributes,
         Func<Option<T>> fallback) : base(key, StateShape.Titled(attributes, name), shape) {
         _fallback = new(fallback);
-        Help = StateShape.Stated<DescriptionAttribute>(attributes).Map(static held => held.Description);
         Option<RangeAttribute> range = StateShape.Stated<RangeAttribute>(attributes);
         Range = range.Bind(static held => Try.lift(() => (End(held.Minimum), End(held.Maximum))).Run().ToOption());
         Excluded = range.Map(static held => (held.MinimumIsExclusive, held.MaximumIsExclusive)).IfNone((false, false));

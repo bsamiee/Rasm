@@ -77,12 +77,12 @@ internal static class ExrOutput {
         private (int Width, int Height) Size(int level) => ((int)long.Max(1L, Header.DataWindow.Width >> level), (int)long.Max(1L, Header.DataWindow.Height >> level));
     }
 
-    private sealed class Chunks(Stream stream, long origin, bool multipart, Seq<PartPlan> parts) {
-        private readonly long[] _table = new long[parts.Sum(static part => part.Blocks)];
+    private sealed class Chunks(Stream stream, long origin, bool multipart, int[] offsets) {
+        private readonly long[] _table = new long[offsets[^1]];
         private readonly long _end = stream.Position;
 
         internal async ValueTask<Fin<Unit>> StoredAsync(int part, int block, ImmutableArray<int> place, ReadOnlyMemory<byte> chunk, CancellationToken token) {
-            int entry = parts.Take(part).Sum(static held => held.Blocks) + block;
+            int entry = offsets[part] + block;
             if (_table[entry] is not 0L) return Fault.Of(ImagingReason.Repeated, (part, block));
 
             _table[entry] = stream.Position - origin;
@@ -94,7 +94,7 @@ internal static class ExrOutput {
         internal IO<Unit> Ended
             => IO.lift(Fault.Unless(!_table.Contains(0L), ImagingReason.Refused, _table.Count(static offset => offset is 0L))).Bind(_ => IO.liftVAsync(async environment => {
                 long after = stream.Position;
-                byte[] table = MemoryMarshal.AsBytes(_table).ToArray();
+                Memory<byte> table = _table.AsMemory().Cast<long, byte>();
                 stream.Position = _end - table.Length;
                 await stream.WriteAsync(table, environment.Token).ConfigureAwait(false);
                 stream.Position = after;
@@ -241,7 +241,7 @@ internal static class ExrOutput {
                        Lines = (int)(part.Header.Tiles?.TileSizeY ?? writer.GetBlockInfo(part.Index, 0).Region.Height),
                        Blocks = writer.GetNumBlocks(part.Index),
                    }).Strict()))
-           from chunks in IO.lift(() => new Chunks(stream, origin, file.Multipart, begun))
+           from chunks in IO.lift(() => new Chunks(stream, origin, file.Multipart, [.. begun.Scan(0, static (offset, part) => offset + part.Blocks)]))
            from stored in store(chunks, begun)
            from ended in chunks.Ended
            select ended;
@@ -274,6 +274,7 @@ internal static class ExrOutput {
         Rectangle area = rows[0].Area;
         int width = (int)(part.Header.Tiles?.TileSizeX ?? (uint)area.Width);
         int across = 1 + (area.Width - 1) / width;
+        int first = part.First(level) + top / part.Lines * across;
         return Kernels.Ordered(across * (1 + (area.Height - 1) / part.Lines), use(static () => new Lane()),
             (index, lane) => {
                 lane.Channels.Clear();
@@ -285,7 +286,7 @@ internal static class ExrOutput {
             (index, lane, token) => lane.Chunk.Match(
                 Succ: chunk => {
                     (int column, int row) = (index % across, top / part.Lines + index / across);
-                    return chunks.StoredAsync(part.Index, part.First(level) + row * across + column,
+                    return chunks.StoredAsync(part.Index, first + index,
                         part.Header.IsTiled ? [column, row, level, level] : [part.Header.DataWindow.MinY + row * part.Lines], chunk, token);
                 },
                 Fail: static error => new ValueTask<Fin<Unit>>(error)));

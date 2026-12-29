@@ -11,8 +11,7 @@ namespace Rasm.RhinoCommon.Benchmarks.Documents.Tables;
 public class DocumentStatisticsBenchmarks {
     private RhinoBenchHost.Scope? _scope;
     private IO<DocumentStatistics>? _read;
-    private SceneSpec? _scene;
-    private ulong _expected;
+    private IO<Unit>? _verify;
 
     [Params(256, 1_024, 4_096, 16_384)]
     public int Curves { get; init; }
@@ -27,24 +26,22 @@ public class DocumentStatisticsBenchmarks {
     public void Prepare()
         => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
             SceneSpec scene = new(CurveCount: Curves, InstancesPerBlock: InstancesPerBlock);
-            _scene = scene;
             int placements = scene.BlockDefinitionCount * scene.InstancesPerBlock;
             int visible = scene.CurveCount + scene.SurfaceCount + scene.BrepCount + (scene.MeshResolution > 0 ? 1 : 0) + placements;
-            SceneSummary populated = RhinoBenchHost.Run(IO.lift(() => DeterministicFixtures.PopulateScene(document, scene, cancellation)).OnMainThread, cancellation);
-            DigestValidator.Require(nameof(Prepare), populated.ObjectCount == visible && populated.Bounds.IsValid);
+            (int count, BoundingBox bounds) = RhinoBenchHost.Run(IO.lift(() => scene.Populate(document, cancellation)).OnMainThread, cancellation);
+            DigestValidator.Require(nameof(Prepare), count == visible && bounds.IsValid);
             _read = DocumentStatistics.Read(document);
-            _expected = Digest(RhinoBenchHost.Run(_read, cancellation));
+            ulong expected = Digest(scene, RhinoBenchHost.Run(_read, cancellation));
+            _verify = _read.Bind(statistics => IO.lift(() => DigestValidator.RequireEqual(nameof(Read), expected, Digest(scene, statistics))));
         }, Cancellation).Scope;
 
     [Benchmark]
     public DocumentStatistics Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
 
     [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.Required(_read)).Flatten()
-        .Bind(statistics => IO.lift(() => DigestValidator.RequireEqual(nameof(Read), _expected, Digest(statistics)))));
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
-    private ulong Digest(DocumentStatistics statistics) {
-        SceneSpec scene = DigestValidator.Required(_scene);
+    private static ulong Digest(SceneSpec scene, DocumentStatistics statistics) {
         int placements = scene.BlockDefinitionCount * scene.InstancesPerBlock;
         int surfacesAndSolids = scene.SurfaceCount + scene.BrepCount + scene.BlockDefinitionCount * scene.ObjectsPerBlock;
         int meshes = scene.MeshResolution > 0 ? 1 : 0;

@@ -8,38 +8,36 @@ namespace Rasm.RhinoCommon.Benchmarks.Documents.Files;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-internal sealed record Building(File3dm Archive, Seq<int> Layers, Seq<int> Materials, Seq<int> Blocks, Seq<int> Groups) {
+internal sealed class Building(File3dm archive, Seq<int> layers, Seq<int> materials, Seq<int> blocks, Seq<int> groups) {
     internal Seq<Guid> Place(int count, int start) {
         Random random = new(start);
         return toSeq(Enumerable.Range(start, count)).Map(index => {
-            int layer = index % Layers.Count;
+            int layer = index % layers.Count;
             using ObjectAttributes attributes = new() {
-                LayerIndex = Layers[layer],
+                LayerIndex = layers[layer],
                 MaterialSource = ObjectMaterialSource.MaterialFromObject,
-                MaterialIndex = Materials[layer % Materials.Count],
+                MaterialIndex = materials[layer % materials.Count],
             };
-            attributes.AddToGroup(Groups[index % Groups.Count]);
-            Point3d at = new(Drawn(), Drawn(), layer / Materials.Count * 3.6d);
+            attributes.AddToGroup(groups[index % groups.Count]);
+            Point3d at = new(Drawn(), Drawn(), layer / materials.Count * 3.6d);
             Guid id = index % 4 is 0
-                ? Archive.Objects.AddInstanceObject(Blocks[index % Blocks.Count], Transform.Translation(at.X, at.Y, at.Z), attributes)
-                : Archive.Objects.AddPoint(at, attributes);
+                ? archive.Objects.AddInstanceObject(blocks[index % blocks.Count], Transform.Translation(at.X, at.Y, at.Z), attributes)
+                : archive.Objects.AddPoint(at, attributes);
             DigestValidator.Require(nameof(Place), id != Guid.Empty);
             return id;
         }).Strict();
 
         double Drawn() => double.Lerp(-60d, 60d, random.NextDouble());
     }
-}
 
-internal static class ArchiveFixtures {
-    internal static Building Populate(File3dm archive, int objects) {
+    internal static Building Populate(File3dm archive, int objects, int storeys = 8, int groupSize = 32) {
         Seq<string> systems = ["Walls", "Slabs", "Doors", "Windows", "Furniture"];
         systems.Iter(system => {
             using Material material = new() { Name = system };
             archive.AllMaterials.Add(material);
         });
         Seq<int> materials = toSeq(archive.AllMaterials.Select(static material => material.Index)).Strict();
-        toSeq(Range(0, 8)).Iter(storey => {
+        toSeq(Range(0, storeys)).Iter(storey => {
             int index = archive.AllLayers.AddLayer(string.Create(CultureInfo.InvariantCulture, $"Level {storey:D2}"), Color.SlateGray);
             Guid parent = DigestValidator.Required(archive.AllLayers.FindIndex(index)).Id;
             systems.AsIterable().Iter((system, at) => {
@@ -53,8 +51,9 @@ internal static class ArchiveFixtures {
             using ObjectAttributes attributes = new() { LayerIndex = layers[index] };
             return archive.AllInstanceDefinitions.Add(system, system, Point3d.Origin, part, attributes);
         }).Strict();
-        Building building = new(archive, layers, materials, blocks, toSeq(Range(0, objects / 32)).Map(_ => archive.AllGroups.AddGroup()).Strict());
-        _ = building.Place(objects, 0);
+        int groups = (int)double.Ceiling((double)objects / groupSize);
+        Building building = new(archive, layers, materials, blocks, toSeq(Range(0, groups)).Map(_ => archive.AllGroups.AddGroup()).Strict());
+        _ = building.Place(objects, start: 0);
         return building;
     }
 }

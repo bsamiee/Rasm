@@ -212,7 +212,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     private readonly long _taken = worker.Clock.GetTimestamp();
 
     private QueuedJob Job => Shown(None);
-    private int Tries => lease.Attempt >= _job.Value.Attempt ? lease.Attempt - _job.Value.Attempt : lease.Attempt;
+    private int Tries => int.Max(1, lease.Attempt - _job.Value.Attempt);
     private Fin<FolderPath> Tiles => RenderQueue.JobTiles(worker.Scratch, opening.Id);
     private WorkOutcome Returned => WorkOutcome.Retry(place - lease.ExpiresAt - Elapsed(_taken, worker.Clock.GetTimestamp()));
 
@@ -368,8 +368,8 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
 
         IO<Unit> Produced(Option<OutputAddress> destination, JobFrame frame)
             => from stored in +Monad.recur(HashSet<SequenceNumber>(), read => Made(destination, frame).Map(Next.Done<HashSet<SequenceNumber>, (Seq<FilePath> Files, Seq<FileReceipt> Receipts, NodaTime.Duration Save)>)
-                   | @catch(error => Awaited(error, frame, read).IsSome, error => IO.lift(Awaited(error, frame, read).ToFin(error))
-                       .Bind(other => Drawn(other, static _ => unitIO).Bind(_ => Cleared(other)).Map(_ => Next.Loop<HashSet<SequenceNumber>, (Seq<FilePath> Files, Seq<FileReceipt> Receipts, NodaTime.Duration Save)>(read.TryAdd(other.Position))))))
+                   | @catch(Recoverable, error => Awaited(error, frame, read)
+                       .Map(Next.Loop<HashSet<SequenceNumber>, (Seq<FilePath> Files, Seq<FileReceipt> Receipts, NodaTime.Duration Save)>)))
                from saved in Save(scope, Saved(frame.Position, made => made with { Save = made.Save + stored.Save, Files = stored.Receipts }))
                from cleared in Cleared(frame)
                from forecast in Forecast(saved.Rendered.Count)
@@ -381,10 +381,15 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             => (plan.RecoverFiles?.Invoke(frame) ?? IO.pure(Option<Seq<StagedFile>>.None)).Bind(ready => ready.Match(
                 Some: files => Stored(destination, frame, files), None: () => Drawn(frame, files => Stored(destination, frame, files))));
 
-        Option<JobFrame> Awaited(Error error, JobFrame frame, HashSet<SequenceNumber> read)
-            => plan.RecoverFiles is null ? None
+        IO<HashSet<SequenceNumber>> Awaited(Error error, JobFrame frame, HashSet<SequenceNumber> read)
+            => plan.RecoverFiles is null ? IO.fail<HashSet<SequenceNumber>>(error)
                 : error.Faults<RhinoReason>().Filter(static fault => fault.HasReason(RhinoReason.Missing)).Choose(static fault => fault.SubjectAs<(string Sequence, SequenceNumber Number)>())
-                    .Choose(absent => positions.Find(absent.Number)).Map(index => frames[index]).Find(other => other.Position != frame.Position && !read.Contains(other.Position));
+                    .Choose(absent => positions.Find(absent.Number)).Map(index => frames[index]).Find(other => other.Position != frame.Position && !read.Contains(other.Position))
+                    .Match(Some: other => {
+                        HashSet<SequenceNumber> requested = read.TryAdd(other.Position);
+                        return Drawn(other, static _ => unitIO).Bind(_ => Cleared(other)).Map(_ => requested)
+                            | @catch(Recoverable, missing => Awaited(missing, frame, requested));
+                    }, None: () => IO.fail<HashSet<SequenceNumber>>(error));
 
         IO<T> Drawn<T>(JobFrame frame, Func<Seq<StagedFile>, IO<T>> then)
             => from index in IO.lift(positions.Find(frame.Position).ToFin(Fault.Of(RhinoReason.Missing, frame.Position)))

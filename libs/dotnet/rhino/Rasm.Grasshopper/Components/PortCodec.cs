@@ -47,7 +47,7 @@ public abstract record PortCodec {
     // --- [CARRIERS]
 
     internal abstract Fin<object?> Unpacked(object? data);
-    internal abstract Fin<ITree> Packed(Access access, object? value);
+    internal abstract Fin<ITree> Packed(Access access, object? value, CancellationToken cancellationToken);
 
     // --- [ACCESS]
 
@@ -157,7 +157,7 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
     internal override Fin<Option<ITree>> Initial(Port port)
         => port is not Port<T> typed ? Fault.Of(RhinoReason.Mismatched, (port.Key, port.GetType(), typeof(T)))
             : (typed.Initial || typed.Default.Filter(_ => CanInitialize).Map(static item => Garden.TreeFromList([item])))
-                .Traverse(tree => Encoded(tree)).As();
+                .Traverse(tree => Encoded(tree, cancellationToken: CancellationToken.None)).As();
 
     internal override Fin<AbstractParameter> Create(Port port)
         => (Source.Map(source => Try.lift<AbstractParameter>(() => source(port)).Run())
@@ -207,11 +207,11 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
             _ => Fault.Of(RhinoReason.Mismatched, (Item, data.GetType())),
         };
 
-    internal override Fin<ITree> Packed(Access access, object? value)
+    internal override Fin<ITree> Packed(Access access, object? value, CancellationToken cancellationToken)
         => value switch {
             null => Fin.Succ(Garden.ITreeEmpty()),
-            T item when access is Access.Item && value is not (Pear<T> or Option<T>) => Encoded(Garden.TreeFromList([item])),
-            _ => Carried(access, value).ToFin(Fault.Of(RhinoReason.Mismatched, (access, value.GetType(), Item))).Bind(tree => Encoded(tree)),
+            T item when access is Access.Item && value is not (Pear<T> or Option<T>) => Encoded(Garden.TreeFromList([item]), cancellationToken: cancellationToken),
+            _ => Carried(access, value).ToFin(Fault.Of(RhinoReason.Mismatched, (access, value.GetType(), Item))).Bind(tree => Encoded(tree, cancellationToken: cancellationToken)),
         };
 
     // --- [ACCESS]

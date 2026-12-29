@@ -129,7 +129,7 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
         ModelPart part = Fitted(stated);
         return from stands in IO.lift(Fault.Unless(part.Sheet.IsNone || part.Shape is not (BlockPlacement or InstanceReferenceGeometry), RhinoReason.Unsupported,
                    (typeof(InstanceReferenceGeometry), nameof(ModelPart.Placement))))
-               from copy in Scopes.Acquired(Calls.Of(initial.Duplicate))
+               from copy in Scopes.Acquired(IO.lift(() => Conversions.Required(initial.Duplicate())))
                from layered in part.Layer.Bind(Conversions.Present).Traverse(path => Target.LayerNamed(path, Staging)).As().Map(found => found.Iter(index => copy.LayerIndex = index))
                from worn in IO.lift(() => part.Material.Traverse(material => Worn(part, material)).As().Map(found =>
                    found.Iter(held => (copy.MaterialSource, copy.MaterialIndex) = (ObjectMaterialSource.MaterialFromObject, held.Index))))

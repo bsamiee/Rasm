@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.PlugIns;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
+using SuperLinq;
 
 namespace Rasm.Grasshopper.PlugIns;
 
@@ -88,14 +89,11 @@ public static class InstalledPlugins {
     // --- [REQUIREMENTS]
 
     extension(Document document) {
-        public IO<PluginRequirements> Requirements(bool selectedOnly = false) {
-            static IEnumerable<Document> Nested(Document holder, bool selectedOnly)
-                => holder.Objects.Forwards.Where(member => !selectedOnly || member.Selected).OfType<Cluster>()
-                    .Select(static cluster => cluster.InnerDocument).OfType<Document>().SelectMany(static inner => Nested(inner, selectedOnly: false).Prepend(inner));
-
-            return IO.lift(() => Combined(PluginRequirements.FromDocument(document, selectedOnly).All
-                .Concat(Nested(document, selectedOnly).SelectMany(static inner => PluginRequirements.FromDocument(inner, selectedOnly: false).All)))).OnMainThread;
-        }
+        public IO<PluginRequirements> Requirements(bool selectedOnly = false)
+            => IO.lift(() => Combined(SuperEnumerable.TraverseDepthFirst((Document: document, Selected: selectedOnly), static row =>
+                    row.Document.Objects.Forwards.OfType<Cluster>().Where(cluster => !row.Selected || cluster.Selected)
+                        .Select(static cluster => cluster.InnerDocument).OfType<Document>().Select(static inner => (Document: inner, Selected: false)))
+                .SelectMany(static row => PluginRequirements.FromDocument(row.Document, row.Selected).All))).OnMainThread;
 
         public IO<(Seq<Fin<RestoreReport>> Packages, int Objects)> RestorePlugins(bool fleeting = false, Option<IProgress<string>> log = default, ActionList? actions = null)
             => from required in document.Requirements()

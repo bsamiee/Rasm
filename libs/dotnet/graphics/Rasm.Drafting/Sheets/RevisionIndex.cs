@@ -11,8 +11,12 @@ namespace Rasm.Drafting.Sheets;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RevisionScheme {
-    private RevisionScheme(string letters, int minWidth, int maxWidth, int draftDigits, params Seq<string> stages)
-        => (Letters, MinWidth, MaxWidth, DraftDigits, Stages) = (letters, minWidth, maxWidth, draftDigits, stages);
+    private RevisionScheme(string letters, int minWidth, int maxWidth, int draftDigits, params Seq<string> stages) {
+        (Letters, MinWidth, MaxWidth, DraftDigits, Stages) = (letters, minWidth, maxWidth, draftDigits, stages);
+        Skipped = letters.Length is 0 ? 0 : (int)Capacity(letters.Length, minWidth - 1);
+        Count = (int)Capacity(letters.Length, maxWidth) - Skipped;
+        DraftCount = (int)Capacity(0, draftDigits);
+    }
 
     public string Letters { get; }
     public int MinWidth { get; }
@@ -35,15 +39,18 @@ public sealed record RevisionScheme {
                 stage.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && stage.Length - prefix.Length <= maxWidth - minWidth
                     && stage.Skip(prefix.Length).All(letter => letters.Contains(char.ToUpperInvariant(letter), StringComparison.Ordinal))) is 1), DraftingReason.Repeated, (letters, stages)),
             Fault.Unless(!stages.IsEmpty, DraftingReason.Empty, nameof(Stages)),
-            Fault.Unless(minWidth >= 1 && minWidth <= maxWidth && maxWidth <= (letters.Length > 0 ? 5 : 8) && draftDigits is >= 0 and <= 8
-                && Names(letters, maxWidth) <= int.MaxValue, DraftingReason.Range, (minWidth, maxWidth, draftDigits)))
+            Fault.Unless(minWidth >= 1 && minWidth <= maxWidth && draftDigits >= 0
+                && Capacity(letters.Length, maxWidth) <= int.MaxValue && Capacity(0, draftDigits) <= int.MaxValue, DraftingReason.Range, (minWidth, maxWidth, draftDigits)))
             .Apply((_, _, _, _) => new RevisionScheme(letters, minWidth, maxWidth, draftDigits, stages.Strict())).As();
 
     // --- [FORMS]
 
-    private int Skipped => (int)Names(Letters, MinWidth - 1);
-    internal int Count => Letters.Length > 0 ? (int)Names(Letters, MaxWidth) - Skipped : PowerOfTen(MaxWidth) - 1;
-    internal int DraftCount => PowerOfTen(DraftDigits) - 1;
+    private int Skipped { get; }
+    internal int Count { get; }
+    internal int DraftCount { get; }
+
+    private static long Capacity(int letters, int width)
+        => letters is 1 ? width : Range(0, width).FoldWhile(0L, (count, _) => letters is 0 ? count * 10 + 9 : (count + 1) * letters, static step => step.State <= int.MaxValue);
 
     internal string Format(int stage, int ordinal, Option<int> draft)
         => Stages[stage] + (Letters.Length > 0 ? string.Concat(Digits(ordinal + Skipped).Rev()) : Padded(ordinal, MinWidth)) + draft.Map(at => $".{Padded(at, DraftDigits)}").IfNone("");
@@ -69,15 +76,11 @@ public sealed record RevisionScheme {
             : toSeq(text).Map(letter => Some(Letters.IndexOf(char.ToUpperInvariant(letter), StringComparison.Ordinal)).Filter(static at => at >= 0))
                 .Traverse(static digit => digit).As().Map(digits => digits.Fold(0, (total, digit) => total * Letters.Length + digit + 1) - Skipped);
 
-    private static long Names(string letters, int width) => width is 0 ? 0 : (Names(letters, width - 1) + 1) * letters.Length;
-
     private Seq<char> Digits(int remaining) => remaining <= 0 ? [] : Letters[(remaining - 1) % Letters.Length].Cons(Digits((remaining - 1) / Letters.Length));
 
     private static Option<int> Whole(string text) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : None;
 
     private static string Padded(int value, int digits) => value.ToString(CultureInfo.InvariantCulture).PadLeft(digits, '0');
-
-    private static int PowerOfTen(int digits) => Enumerable.Repeat(10, digits).Aggregate(1, static (product, ten) => product * ten);
 }
 
 public sealed record RevisionIndex : IComparable<RevisionIndex> {

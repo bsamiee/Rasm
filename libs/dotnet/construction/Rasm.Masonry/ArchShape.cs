@@ -27,8 +27,8 @@ public sealed record ArchShape {
     private static readonly ICache<(ArchType Type, ArchCrown Crown, int Lobes, double Rise, double Slope), ArchProfile> s_profiles =
         new ConcurrentLruBuilder<(ArchType Type, ArchCrown Crown, int Lobes, double Rise, double Slope), ArchProfile>().WithCapacity(128).WithAtomicGetOrAdd().Build();
 
-    private static readonly ICache<(ArchType Type, ArchCrown Crown, int Lobes, double Low, double High, Seq<double> Proportions), Seq<(double Rise, Complex Center)>> s_loci =
-        new ConcurrentLruBuilder<(ArchType Type, ArchCrown Crown, int Lobes, double Low, double High, Seq<double> Proportions), Seq<(double Rise, Complex Center)>>()
+    private static readonly ICache<(ArchType Type, ArchCrown Crown, int Lobes, RiseRange Range, int Intervals), Seq<(double Rise, Complex Center)>> s_loci =
+        new ConcurrentLruBuilder<(ArchType Type, ArchCrown Crown, int Lobes, RiseRange Range, int Intervals), Seq<(double Rise, Complex Center)>>()
             .WithCapacity(64).WithAtomicGetOrAdd().Build();
 
     public ArchType Type { get; }
@@ -86,30 +86,29 @@ public sealed record ArchShape {
     // --- [NAMES]
 
     public Seq<(ArchName Name, ArchShape Shape, double Apart)> Named(double within = ArchProfile.Tolerance) {
-        Seq<Complex> points = Samples((Slope is 0d ? this : this with { Slope = 0d }).Profile.Line);
+        ProfileLine line = Profile.Line.Level;
         return toSeq(ArchName.All.Filter(row => double.Abs(row.Shape.Rise - double.Abs(Rise)) <= within)
-            .Map(row => (row.Name, row.Shape, Apart: points.Zip(Samples(row.Shape.Profile.Line), static (left, right) => Complex.Abs(left - right)).Max(0d)))
+            .Map(row => (row.Name, row.Shape, Apart: Apart(row.Shape.Profile.Line)))
             .Filter(row => row.Apart <= within).OrderBy(static row => row.Apart))
             .Map(row => (row.Name, Slope is 0d ? row.Shape : row.Shape with { Slope = Slope }, row.Apart)).Strict();
 
-        static Seq<Complex> Samples(ProfileLine line) => toSeq(Range(1, 16)).Map(step => line.At(step / 16d));
+        double Apart(ProfileLine other) => ProfileLine.Sampling(0d, 1d, line, other)
+            .FoldWhile(0d, (apart, at) => double.Max(apart, Complex.Abs(line.At(at) - other.At(at))), pair => pair.State <= within);
     }
 
     // --- [SETTING_OUT]
 
     private static bool OnAxis(Complex center) => double.Abs(center.Real) <= ArchProfile.Tolerance;
 
-    private static Option<Complex> Visible(Option<Complex> center) => center.Filter(static at => at.Magnitude < 1.36);
-
     public Seq<Mark> Marks(Option<RingSection> section = default) {
         ArchProfile profile = Profile;
-        double abutment = section.Map(static held => held.Ring.Slope).IfNone(static () => new ArchRing(0d).Slope);
-        Seq<Complex> beds = section.Map(static held => held.Beds.Map(held.Inner).Strict()).IfNone([profile.Line.At(0d), profile.Line.At(2d)]);
-        return Type.Aim(abutment).Map(aim => beds.Map<Mark>((bed, joint) => new Mark.Trace(bed, aim) { Minor = joint > 0 && joint < beds.Count - 1, Whole = true }) + Seq<Mark>(
-            new Mark.Point(aim) { Subject = MarkSubject.JointAim, Whole = true },
-            new Mark.Trace(beds[0], beds[^1]) { Line = MarkLine.Guide, Whole = true },
-            new Mark.Angle(beds[^1], double.Pi + double.Atan(Slope), double.Pi + (beds[^1] - aim).Phase) { Whole = true }))
-            .IfNone(() => Slope is 0d ? Type.Marking(profile) : SettingOut.Ramp(profile));
+        return Type.Aim(section.Map(static held => held.Ring.Slope).IfNone(ArchRing.DefaultSlope)).Map(aim => {
+            Seq<Complex> beds = section.Map(static held => held.Beds.Map(held.Inner).Strict()).IfNone(() => [profile.Line.At(0d), profile.Line.At(2d)]);
+            return beds.Map<Mark>((bed, joint) => new Mark.Trace(bed, aim) { Minor = joint > 0 && joint < beds.Count - 1, Whole = true }) + Seq<Mark>(
+                new Mark.Point(aim) { Subject = MarkSubject.JointAim, Whole = true },
+                new Mark.Trace(beds[0], beds[^1]) { Line = MarkLine.Guide, Whole = true },
+                new Mark.Angle(beds[^1], double.Pi + double.Atan(Slope), double.Pi + (beds[^1] - aim).Phase) { Whole = true });
+        }).IfNone(() => Slope is 0d ? Type.Marking(profile) : SettingOut.Ramp(profile));
     }
 
     public Seq<CompassStroke> Compass() {
@@ -126,24 +125,24 @@ public sealed record ArchShape {
             })).Strict();
     }
 
-    public Seq<(double Rise, Complex Center)> Centers(RiseRange range) {
+    public Seq<(double Rise, Complex Center)> Centers(RiseRange range, double reach = 1.36, int intervals = 80) {
         double rise = double.Abs(Rise);
         return Slope is 0d && !Profile.Foiled && !Type.HasSkewback && range.Holds(rise)
-            ? Visible(Type.Pin(rise, () => Profile)).Map(live => Locus(range, rise, live)).IfNone([])
+            ? Type.Pin(rise, () => Profile).Filter(at => at.Magnitude < reach).Map(live => Locus(range, rise, live, reach, intervals)).IfNone([])
             : [];
     }
 
-    private Seq<(double Rise, Complex Center)> Locus(RiseRange range, double rise, Complex live) {
-        double reach = double.Min(range.High, double.Max(2d, double.Ceiling(rise) + 1d));
+    private Seq<(double Rise, Complex Center)> Locus(RiseRange range, double rise, Complex live, double reach, int intervals) {
+        double high = double.Min(range.High, double.Max(2d, double.Ceiling(rise) + 1d));
         Seq<(double Rise, Complex Center)> locus = s_loci.GetOrAdd(
-            (Type, Crown, Lobes, range.Low, reach, range.Proportions.Map(static mark => mark.Rise).Strict()),
-            static key => toSeq(Generate.LinearSpaced(81, key.Low, key.High).Concat(key.Proportions)
-                    .Where(at => at >= key.Low && at <= key.High).Distinct().Order())
+            (Type, Crown, Lobes, range with { High = high }, intervals),
+            static key => toSeq(Generate.LinearSpaced(key.Intervals + 1, key.Range.Low, key.Range.High).Concat(key.Range.Proportions.Map(static name => name.Rise))
+                    .Where(key.Range.Holds).Distinct().Order())
                 .Choose(at => {
                     ArchType type = key.Type.At(at);
-                    return Visible(type.Pin(at, () => type.Struck(key.Crown, key.Lobes, at))).Map(center => (at, center));
+                    return type.Pin(at, () => type.Struck(key.Crown, key.Lobes, at)).Map(center => (at, center));
                 }).Strict());
-        Seq<Seq<(double Rise, Complex Center)>> runs = toSeq(locus.Filter(sample => sample.Rise != rise).Add((rise, live))
+        Seq<Seq<(double Rise, Complex Center)>> runs = toSeq(locus.Filter(sample => sample.Rise != rise && sample.Center.Magnitude < reach).Add((rise, live))
             .OrderBy(static sample => sample.Rise).GroupAdjacent(static sample => OnAxis(sample.Center))
             .Select(static run => toSeq(run).Strict())).Strict();
         return runs.Map(static (run, index) => (Run: run, Index: index))

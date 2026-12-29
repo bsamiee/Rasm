@@ -73,7 +73,8 @@ public static class Exporters {
         public IOpenTelemetryBuilder Apply(ExportPlan plan) {
             IServiceCollection services = builder.Services;
             _ = plan.Rejections.Iter(rejection => services.AddSingleton(rejection));
-            _ = plan.Propagator.Iter(propagator => ProcessEnvironment.RegisterPropagator(services, propagator));
+            _ = plan.Propagator.Iter(propagator => services.AddSingleton(propagator)
+                .ConfigureOpenTelemetryTracerProvider((_, tracing) => tracing.AddInstrumentation(() => PropagatorScope.Install(propagator))));
             if (plan.Disabled)
                 return builder.WithTracing(static tracing => tracing.SetSampler(new AlwaysOffSampler()));
 

@@ -200,9 +200,7 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
         ScalarPoint At(Scalar at) => origin.Around(plane, radius, Angle(at));
         Option<Track> analytic = circle.Bind(ring => motion.Calibration(Track.Around(ring), row));
         return new(grip, motion, row, outer,
-            (from, to) => analytic.IfNone(() => new Track(new Primitive.Path(toSeq(Range(0, 129)).Map(i => At(from + (to - from) * (i / 128d)))), from, to) {
-                ByLength = false,
-            }),
+            (from, to) => analytic.IfNone(() => Sampled(from, to)),
             graduations.IsEmpty ? Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees) : graduations, Some(At),
             (from, to) => new Primitive.Sector(plane, radius, Angle(from), Angle(to)) { Origin = Some(origin) },
             (at, half) => new Primitive.Path(origin.Around(plane, radius - half * point, Angle(at)),
@@ -210,6 +208,14 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
             row.Range.IsValid && double.IsFinite(row.Range.Length)
                 ? Some<(Scalar, Scalar)>((row.Scale.Signed ? -row.Range.T1 : row.Range.T0, row.Range.T1))
                 : Some<(Scalar, Scalar)>((-double.Pi, double.Pi)));
+
+        Track Sampled(Scalar from, Scalar to) {
+            Scalar travel = to - from;
+            double radians = motion.Mapped(row, to) - motion.Mapped(row, from) is Scalar.Constant { Amount: var sweep } && double.IsFinite(sweep)
+                ? double.Min(double.Abs(sweep), double.Tau) : double.Tau;
+            int steps = int.Max(1, (int)double.Ceiling(double.RadiansToDegrees(radians)));
+            return new Track(new Primitive.Path(toSeq(Range(0, steps + 1)).Map(i => At(from + travel * ((double)i / steps)))), from, to) { ByLength = false };
+        }
 
         Option<Circle> Ring(Point3d at, double size, double angle) {
             Plane axis = plane with { Origin = at };

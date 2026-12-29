@@ -74,7 +74,7 @@ public sealed unsafe class MaterialSampler : IDisposable {
     private IO<bool> Edited(MaterialDesign design, Option<MaterialSurroundings> surroundings, Option<MaterialInstance> instance)
         => _session.Edited(design, instance, (address, program, owner, error) => {
             using PinnedMemory pins = new();
-            material_environment* around = (material_environment*)surroundings.Map(stated => (nint)pins.Of<material_environment>(new[] { stated.Parameters(_session.Library, pins) })).IfNone(0);
+            material_environment* around = pins.Of(surroundings.Map(stated => stated.Parameters(_session.Library, pins)).ToNullable());
             return _session.Library.Table->sampler_edit((material_sampler*)address, program, owner, around, error);
         }, surroundings);
 
@@ -108,7 +108,7 @@ public sealed unsafe class MaterialSampler : IDisposable {
             material_sampled_stage* first = null;
             nuint count = _session.Library.Table->sampler_stages_read((material_sampler*)address, &first);
             Seq<MaterialStep> steps = Design.Steps;
-            return toSeq(new ReadOnlySpan<material_sampled_stage>(first, checked((int)count)).ToArray()).Map(row => new PreparedStep(
+            return Seq(new ReadOnlySpan<material_sampled_stage>(first, checked((int)count))).Map(row => new PreparedStep(
                 row.node < steps.Count ? Some(steps[(int)row.node]) : None, row.preparation is material_preparation.omitted, row.pitch > 0f ? Some(UnitsNet.Length.FromMeters(row.pitch)) : None)).Strict();
         })));
 }

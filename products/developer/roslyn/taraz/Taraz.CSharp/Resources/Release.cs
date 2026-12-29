@@ -15,7 +15,7 @@ namespace Taraz.CSharp.Resources;
 public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descriptors.TeardownConstruction) {
     private sealed class LazyProperties(CompilationStart host) {
         private readonly Disposal _runtime = host.Table(static start => new Disposal(start));
-        private readonly LanguageExtSymbols _package = host.Table(static start => new LanguageExtSymbols(start));
+        private readonly LanguageExtSymbols _package = LanguageExtSymbols.For(host);
         private readonly ImmutableArray<ISymbol> _values = host.Members(
             $"P:{typeof(Lazy<>).FullName}.{nameof(Lazy<>.Value)}", $"P:{typeof(ThreadLocal<>).FullName}.{nameof(ThreadLocal<>.Value)}");
         private readonly ImmutableArray<ISymbol> _valueTests = host.Members(
@@ -71,7 +71,7 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
                 : [];
 
         private static IEnumerable<IOperation> AssignmentTargets(IOperation? value, ISymbol? variable)
-            => value?.DescendantsAndSelf(static part => part is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).OfType<ISimpleAssignmentOperation>().Select(static assignment => assignment.Target)
+            => value?.DescendantsAndSelf(InSameFunction).OfType<ISimpleAssignmentOperation>().Select(static assignment => assignment.Target)
                 .Where(target => IsSame(ReferencedSymbol(target), variable)) ?? [];
     }
 

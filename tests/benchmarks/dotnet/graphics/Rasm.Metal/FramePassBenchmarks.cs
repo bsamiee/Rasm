@@ -160,8 +160,11 @@ public abstract class FramePassBenchmarks {
     private protected static Vector4[] ReadPixels(FrameTexture source) {
         IMTLTexture texture = source.Texture;
         Vector4[] pixels = GC.AllocateUninitializedArray<Vector4>(checked((int)(texture.Width * texture.Height)));
-        fixed (Vector4* start = pixels)
-            texture.GetBytes((nint)start, texture.Width * (nuint)sizeof(Vector4), MTLRegion.Create2D(0, 0, (int)texture.Width, (int)texture.Height), 0);
+        unsafe {
+            fixed (Vector4* start = pixels)
+                texture.GetBytes((nint)start, texture.Width * (nuint)sizeof(Vector4), MTLRegion.Create2D(0, 0, (int)texture.Width, (int)texture.Height), 0);
+        }
+
         return pixels;
     }
 }

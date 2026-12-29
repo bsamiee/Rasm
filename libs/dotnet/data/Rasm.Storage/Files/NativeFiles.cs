@@ -246,21 +246,10 @@ internal static partial class NativeFiles {
 
     // --- [FOLDERS]
 
-    internal static Option<Fin<FolderPath>> TryCreate(string candidate) {
-        if (OperatingSystem.IsWindows()) {
-            if (CreateDirectory(candidate, 0))
-                return Some(FolderPath.From(candidate));
-
-            int error = Marshal.GetLastPInvokeError();
-            return error is WinAlreadyExists ? None : Some<Fin<FolderPath>>(WindowsRefusal(error, candidate));
-        }
-
-        return Retried(() => Mkdir(candidate, DirectoryMode)) switch {
-            (0, _) => Some(FolderPath.From(candidate)),
-            (_, Exists) => None,
-            (_, var code) => Some<Fin<FolderPath>>(Refusal(code, candidate)),
-        };
-    }
+    internal static Fin<FolderPath> Create(string candidate)
+        => OperatingSystem.IsWindows()
+            ? CreateDirectory(candidate, 0) ? FolderPath.From(candidate) : WindowsRefusal(Marshal.GetLastPInvokeError(), candidate)
+            : Settled(Retried(() => Mkdir(candidate, DirectoryMode)), candidate).Bind(_ => FolderPath.From(candidate));
 
     // --- [MOVES]
 

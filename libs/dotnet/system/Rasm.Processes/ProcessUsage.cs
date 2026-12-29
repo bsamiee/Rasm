@@ -46,7 +46,6 @@ public sealed partial record ProcessUsage(
     private readonly record struct Timebase(uint Numerator, uint Denominator) {
         internal static Fin<Timebase> Clock { get; } = mach_timebase_info(out Timebase scale) switch {
             0 when scale.Denominator > 0 => scale,
-            0 => new ProcessReason.Refused(nameof(mach_timebase_info), 0),
             var status => new ProcessReason.Refused(nameof(mach_timebase_info), status),
         };
 
@@ -79,23 +78,15 @@ public sealed partial record ProcessUsage(
     public long EffectiveBytes => Footprint.Map(static memory => memory.Bytes).IfNone(ResidentBytes);
 
     public Fin<ProcessUsageDelta> Since(ProcessUsage baseline)
-        => baseline.ProcessId != ProcessId
-            ? new ProcessReason.Invalid(
-                nameof(baseline),
-                string.Create(CultureInfo.InvariantCulture, $"process {baseline.ProcessId} does not match {ProcessId}"))
-            : Birth != baseline.Birth
-                ? new ProcessReason.Invalid(
-                    nameof(baseline),
-                    string.Create(CultureInfo.InvariantCulture, $"process {ProcessId} has a different start identity"))
-                : Difference(baseline);
-
-    private ProcessUsageDelta Difference(ProcessUsage baseline) {
-        long resident = ResidentBytes - baseline.ResidentBytes;
-        (long bytes, Option<long> peak) = (Footprint, baseline.Footprint)
-            .Apply(static (current, prior) => (current.Bytes - prior.Bytes, Some(current.PeakBytes - prior.PeakBytes)))
-            .As().IfNone(() => (resident, (PeakResidentBytes, baseline.PeakResidentBytes).Apply(static (current, prior) => current - prior).As()));
-        return new ProcessUsageDelta(User - baseline.User, System - baseline.System, resident, bytes, peak);
-    }
+        => from same in guard<Error>(baseline.ProcessId == ProcessId, () => new ProcessReason.Invalid(nameof(baseline),
+               string.Create(CultureInfo.InvariantCulture, $"process {baseline.ProcessId} does not match {ProcessId}"))).ToFin()
+           from lifetime in guard<Error>(Birth == baseline.Birth, () => new ProcessReason.Invalid(nameof(baseline),
+               string.Create(CultureInfo.InvariantCulture, $"process {ProcessId} has a different start identity"))).ToFin()
+           let resident = ResidentBytes - baseline.ResidentBytes
+           let memory = (Footprint, baseline.Footprint)
+               .Apply(static (current, prior) => (Bytes: current.Bytes - prior.Bytes, Peak: Some(current.PeakBytes - prior.PeakBytes)))
+               .As().IfNone(() => (Bytes: resident, Peak: (PeakResidentBytes, baseline.PeakResidentBytes).Apply(static (current, prior) => current - prior).As()))
+           select new ProcessUsageDelta(User - baseline.User, System - baseline.System, resident, memory.Bytes, memory.Peak);
 
     // --- [READS]
 

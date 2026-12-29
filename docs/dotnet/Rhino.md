@@ -78,7 +78,8 @@ Each host call converts its answer where it is made, so code past the call holds
 ## [04]-[EVENTS]
 
 - Events are values: `DocumentEvents.<Event>.In(doc).Within(react)` subscribes for the current scope and unsubscribes at its end
-- `+` joins events, `Signal()` drops their arguments, and `PerTurn()` runs one reaction for every event of a main-loop turn
+- `+` joins events. `Signal()` drops their arguments and keeps each occurrence. `Signal(perTurn: true)` gives one notification per main-loop turn
+- `PerTurn()` collects the arguments of a turn in order. `PerTurn(seed, add)` folds them into one result as they arrive
 - Handlers read what changed and queue work (`Delivery.Posted`), as an edit inside a table event can re-enter the operation that raised it
 - State read from a document also follows its undo event, as undo changes it with no edit of yours
 - `Within(react, Delivery.Latest)` suits work that takes time. It runs off the main thread, once for the events of a turn, and a newer event ends the older run

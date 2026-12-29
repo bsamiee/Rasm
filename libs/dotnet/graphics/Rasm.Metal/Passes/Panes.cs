@@ -43,10 +43,9 @@ internal static class Panes {
                         source = shaped ? effect_layer_outline_source.regions : effect_layer_outline_source.bounds, bezel = new Vector2(bezel, 0f), rise = bezel > 0f ? thickness : 0f,
                         section = new effect_layer_section { edge = 2f, roundness = 0.5f }, center = new Vector2(0.5f), stretch = Vector2.One,
                     },
-                    front = Side(pane, canvas, pane.Front, pane.Grain, pins), back = Side(pane, canvas, pane.Back, None, pins), regions = shaped ? 1u : 0u,
+                    front = Side(pane, canvas, pane.Front, pane.Grain, pins), back = Side(pane, canvas, pane.Back, None, pins), regions = shaped.Flag,
                 },
-                regions = pins.Of<effect_layer_region>(shaped
-                    ? new[] { new effect_layer_region { rectangle = Vector128.Create(0f, 0f, size.X, size.Y), radii = Vector128.Create(corner), smoothness = 1f } } : []),
+                regions = shaped ? pins.Of<effect_layer_region>(new effect_layer_region { rectangle = Vector128.Create(0f, 0f, size.X, size.Y), radii = Vector128.Create(corner), smoothness = 1f }) : null,
                 lamps = pins.Of<shading_light>(pane.Lamps.Map(lamp => Atmospheres.Upright(lamp.Placed(Matrix4x4.CreateScale(canvas.ShortSide)))).ToArray()),
             },
             margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + extent.Width - size.X, glazed.Origin.Y + extent.Height - size.Y),

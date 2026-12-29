@@ -126,7 +126,7 @@ internal sealed class ModelDrawing {
                    _ => Scopes.Started<Unit>(ready => stages.IterM(stage => Worn(slot, stage) >> ready(unit))),
                }
                from followed in appearance switch {
-                   StoredMaterial { Content.Id: var content } => Contents.Changes.In(document).Choose(change => Conversions.Present(change.Covers(content), unit)).PerTurn()
+                   StoredMaterial { Content.Id: var content } => Contents.Changes.In(document).Choose(change => Conversions.Present(change.Covers(content), unit)).Signal(perTurn: true)
                        .Within(_ => simulated.Bind(edited => edited.IterM(stage => Worn(slot, stage)))),
                    _ => unitIO,
                }

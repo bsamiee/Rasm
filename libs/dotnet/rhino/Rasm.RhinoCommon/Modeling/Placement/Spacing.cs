@@ -155,7 +155,7 @@ public closed record Spacing {
         Option<(Fin<double>, (double At, int Step))> Advance((double At, int Step) held) {
             double chord = chords.Steps[held.Step % chords.Steps.Count];
             Point3d origin = curve.PointAt(held.At);
-            double accuracy = double.Min(tolerances.Absolute, chord * tolerances.Relative);
+            double accuracy = tolerances.AccuracyAt(chord);
             using RevSurface? sphere = new Sphere(origin, chord).ToRevSurface();
             using CurveIntersections? hits = sphere is null ? null
                 : Intersection.CurveSurface(curve, new Interval(held.At, domain.T1), sphere, accuracy, accuracy);

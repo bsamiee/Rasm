@@ -100,9 +100,6 @@ public sealed partial record WholeSheet {
 }
 
 public sealed partial record PrintProof {
-    private const float StepsToARow = 3f;
-    private static readonly Seq<(int Run, int Rise)> s_turns = [(3, 0), (3, 1), (2, 2), (1, 3), (0, 3), (-1, 3), (-2, 2), (-3, 1)];
-
     // --- [PLATES]
 
     public Seq<(string Name, PrintPlate Plate)> Named() {
@@ -196,7 +193,15 @@ public sealed partial record PrintProof {
     internal PrintProof EachScreen(Func<PrintScreen, PrintScreen> change)
         => EachPlate(plate => plate with { Screen = change(plate.Screen) }) with { Screens = Screens.Map(change).Strict() };
 
-    public PrintProof AlongForm(int lead = 0) {
+    public PrintProof AlongForm(int lead = 0, int stepsPerRow = 3) {
+        int steps = int.Clamp(stepsPerRow, 1, 16);
+        Seq<(int Run, int Rise, float Angle)> turns = toSeq(
+            from rise in Enumerable.Range(0, steps + 1)
+            from run in Enumerable.Range(-steps, 2 * steps + 1)
+            where (rise > 0 || run > 0) && float.Round(float.Hypot(run, rise), MidpointRounding.ToEven) == steps
+            let angle = float.Atan2(rise, run)
+            orderby angle
+            select (run, rise, angle)).Strict();
         HashMap<float, int> fields = toHashMap(AllScreens.Filter(Straight).Map(static screen => screen.Ruling).Distinct()
             .Map(static (ruling, index) => (ruling, int.Min(index, (int)imaging_screen_tile.fields - 1))));
         Angle leading = AllScreens.Skip(lead).Find(Straight).Map(static screen => screen.Angle).IfNone(Angle.Zero);
@@ -206,14 +211,14 @@ public sealed partial record PrintProof {
 
         PrintScreen Followed(PrintScreen screen) {
             float turned = (float)(screen.Angle - leading).Radians;
-            (int run, int rise) = s_turns.MinBy(turn => float.Abs(float.Ieee754Remainder(turned - float.Atan2(turn.Rise, turn.Run), float.Pi)));
+            (int run, int rise, _) = turns.MinBy(turn => float.Abs(float.Ieee754Remainder(turned - turn.Angle, float.Pi)));
             return screen with {
                 Layout = ScreenLayout.Form,
                 Field = fields[screen.Ruling],
                 Angle = Angle.Zero,
                 Run = run,
                 Rise = rise,
-                Ruling = screen.Ruling * float.Hypot(run, rise) / StepsToARow,
+                Ruling = screen.Ruling * float.Hypot(run, rise) / steps,
             };
         }
     }

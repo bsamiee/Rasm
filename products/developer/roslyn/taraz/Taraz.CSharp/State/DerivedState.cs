@@ -142,7 +142,7 @@ public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptor
                     : [];
     }
 
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new RecordMembers(host))];
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(new RecordMembers(host))];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -312,7 +312,7 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
                 : isView ? [] : ProjectedSources(collection);
 
         private IEnumerable<Source> ProjectedSources(IOperation value)
-            => value.DescendantsAndSelf(static node => node is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+            => value.DescendantsAndSelf(InSameFunction)
                 .Select(read => read.Type is { IsReferenceType: true, SpecialType: not SpecialType.System_String }
                     && StateOf(read, type) is { } state && Projection(read) is { } projection ? new Source(state, projection, IsView: false) : null).OfType<Source>();
 
@@ -328,7 +328,7 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
     }
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Mutations collections = host.Table(static start => new Mutations(start));
+        Mutations collections = Mutations.For(host);
         Views views = host.Table(static start => new Views(start));
         return [new AnalyzerAction.NamedType(type => type.TypeKind is TypeKind.Class or TypeKind.Struct ? new TypeState(collections, views, type) : null)];
     }

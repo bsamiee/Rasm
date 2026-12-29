@@ -38,7 +38,7 @@ internal sealed record MaterialSlot(TextureType Role, ImmutableArray<float> Leve
 }
 
 internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Relief) {
-    private const int Coarse = 512;
+    internal const int PreviewTexels = 512;
 
     private static readonly IAsyncCache<UInt128, MaterialBake> s_bakes
         = new ConcurrentLruBuilder<UInt128, MaterialBake>().WithCapacity(256).WithAtomicGetOrAdd().AsAsyncCache().Build();
@@ -67,7 +67,7 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
     internal Option<MaterialBake> Answering(FinishMaps maps, PixelExtent extent)
         => Conversions.Present(IsAvailable && maps.Identity.Cons(maps.Earlier).Exists(identity => Identity == Key(identity, extent)), this with { Identity = Key(maps.Identity, extent) });
 
-    internal static Seq<int> Stages(MaterialFinish finish) => Seq(int.Min(Coarse, finish.Texels), finish.Texels).Distinct().Strict();
+    internal static Seq<int> Stages(MaterialFinish finish) => finish.Texels > PreviewTexels ? [PreviewTexels, finish.Texels] : [finish.Texels];
 
     internal static IO<MaterialBake> Of(MaterialFinish finish, Option<RhinoDoc> document)
         => from shown in document.Traverse(static doc => Contents.Rows<DesignMaterial>(doc)).As()

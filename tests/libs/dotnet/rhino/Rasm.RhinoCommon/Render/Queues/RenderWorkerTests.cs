@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Text.Json;
 using NodaTime;
 using Rasm.RhinoCommon.Documents;
@@ -10,6 +11,7 @@ using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Render;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render.Queues;
@@ -77,15 +79,22 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
     }
 
     [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AFrameWhoseFilesReadTheNextOneWaitsForItAndEachIsRenderedOnce() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Atom<Seq<int>> drawn = Atom(Seq<int>());
         JobPlan plan = s_plan with {
+            Job = new RenderJob { Size = new RenderSize(new Size(96, 64)), Closes = true },
             Frames = Numbered(3),
             Files = (frame, _) => drawn.SwapIO(rows => rows.Add(frame.Position.To())) >> Graded(frame),
             RecoverFiles = frame => drawn.ValueIO.Bind(held => held.Exists(number => number == frame.Position.To()) ? Graded(frame).Map(Some) : IO.pure(Option<Seq<StagedFile>>.None)),
         };
 
-        Seq<QueuedJob> jobs = await RhinoHost.RunAsync(RhinoHost.Headless(doc => RenderWorker.Render(doc, TimeProvider.System, [("film", plan)])));
+        Seq<QueuedJob> jobs = await RhinoHost.RunAsync(RhinoHost.Native(
+            from disabled in Scopes.Changed(SupportOptions.AutoSaveRenderings, SupportOptions.SetAutoSaveRenderings, value: false)
+            from sphere in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
+            from rendered in RenderWorker.Render(doc, TimeProvider.System, [("film", plan)])
+            select rendered));
 
         Assert.Equal([0, 1, 2], drawn.Value);
         Assert.Equal([0, 1, 2], Assert.Single(jobs).Rendered.Map(static frame => frame.Number.To()));

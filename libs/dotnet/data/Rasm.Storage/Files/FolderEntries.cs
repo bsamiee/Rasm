@@ -24,24 +24,17 @@ internal sealed record SidecarEntry(Revision Revision, Option<int> SchemaVersion
 internal sealed record Sidecar(SidecarEntry Current, Option<SidecarEntry> Prior) {
     internal static StoreCodec<Sidecar> Codec { get; } = StoreCodec.Json<Sidecar>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
-    internal IO<Option<SidecarEntry>> Match(FileStream stream, long bytes, long written, Option<(ulong VolumeId, ulong FileId)> actualId) {
-        Seq<SidecarEntry> matches = Current.Cons(Prior.ToSeq()).Filter(entry => entry.ByteCount == bytes && entry.Written == written);
-        return matches.IsEmpty
-            ? IO.pure(Option<SidecarEntry>.None)
-            : matches.Find(entry => NativeFiles.Same(entry.FileId, actualId))
-                .Match(
-                    Some: static entry => IO.pure(Some(entry)),
-                    None: () => matches.Map(static entry => entry.Digest.Kind).Distinct().FoldM(
-                        Option<SidecarEntry>.None,
-                        (found, kind) => found.IsSome
-                            ? IO.pure(found)
-                            : FolderEntries.HashedStream(stream, kind)
-                                .Map(hash => matches.Find(entry => entry.ByteCount == hash.ByteCount && entry.Digest == hash.Digest))));
+    internal IO<Option<SidecarEntry>> Match(FileStream stream, FileStamp stamp) {
+        Seq<SidecarEntry> matches = Current.Cons(Prior.ToSeq()).Filter(entry => entry.ByteCount == stamp.Length && entry.Written == stamp.Written.Ticks);
+        return matches.Find(entry => NativeFiles.Same(entry.FileId, stamp.Identity)).Match(
+            Some: static entry => IO.pure(Some(entry)),
+            None: () => matches.Map(static entry => entry.Digest.Kind).Distinct().PickM(kind => FolderEntries.HashedStream(stream, kind)
+                .Map(hash => matches.Find(entry => entry.ByteCount == hash.ByteCount && entry.Digest == hash.Digest))));
     }
 }
 
 internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Option<Atom<(HashSet<FolderPath> Folders, Seq<object> Receipts)>> batch) {
-    internal sealed record PinnedFile(FileStream Stream, SidecarEntry Entry, Option<(ulong VolumeId, ulong FileId)> FileId);
+    internal sealed record PinnedFile(FileStream Stream, SidecarEntry Entry);
 
     internal FolderAddress Address { get; } = address;
 
@@ -60,9 +53,11 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
     internal IO<Option<PinnedFile>> OpenPinned(FilePath path)
         => (from confined in IO.lift(() => Address.Confined(path))
             from opened in NativeFiles.OffUi(IO.lift(path.OpenRead)).Transferring(stream =>
-                from fileId in FilePublication.Identity(stream.SafeFileHandle, path)
-                from entry in Metadata(path, stream, RandomAccess.GetLength(stream.SafeFileHandle), File.GetLastWriteTimeUtc(stream.SafeFileHandle), fileId)
-                select new PinnedFile(stream, entry, fileId))
+                from stamp in IO.lift(() => FileStamp.Of(stream.SafeFileHandle, path))
+                from matched in Metadata(path, stream, stamp)
+                from entry in matched.Map(IO.pure).IfNone(() => HashedStream(stream, DigestKind.Xxh128).Map(hashed =>
+                    new SidecarEntry(Revision.Of(hashed.Digest), None, stamp.Written.ToInstant(), hashed.ByteCount, stamp.Written.Ticks, hashed.Digest, new BlobHeaders())))
+                select new PinnedFile(stream, entry with { FileId = stamp.Identity }))
             select Some(opened))
             | @catch(NativeFiles.Missing, static _ => IO.pure(Option<PinnedFile>.None));
 
@@ -74,19 +69,15 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
 
     internal IO<Option<SidecarEntry>> Entry(FilePath path) => Pinned(path, static held => IO.pure(held.Entry));
 
-    private IO<SidecarEntry> Metadata(FilePath path, FileStream stream, long bytes, DateTime at, Option<(ulong VolumeId, ulong FileId)> fileId)
+    internal IO<Option<SidecarEntry>> Metadata(FilePath path, FileStream stream, FileStamp stamp)
         => from meta in IO.lift(Beside(path, FolderAddress.Meta))
            from confined in IO.lift(() => Address.Confined(meta))
            from found in Recorded(meta)
-           from matched in found.Match(Some: sidecar => sidecar.Match(stream, bytes, at.Ticks, fileId), None: static () => IO.pure(Option<SidecarEntry>.None))
-           from entry in matched.Map(held => IO.pure(held with { FileId = fileId })).IfNone(() => HashedStream(stream, DigestKind.Xxh128).Map(hashed =>
-               new SidecarEntry(Revision.Of(hashed.Digest), None, at.ToInstant(), hashed.ByteCount, at.Ticks, hashed.Digest, new BlobHeaders()) { FileId = fileId }))
-           select entry;
+           from matched in found.Match(Some: sidecar => sidecar.Match(stream, stamp), None: static () => IO.pure(Option<SidecarEntry>.None))
+           select matched;
 
     internal IO<Option<(FilePath Path, SidecarEntry Entry)>> Probed(Seq<FilePath> paths)
-        => paths.FoldWhileM(Option<(FilePath Path, SidecarEntry Entry)>.None, (absent, path) => Entry(path).Map(found => found.Match(
-            Some: entry => Next.Done<Option<(FilePath Path, SidecarEntry Entry)>, Option<(FilePath Path, SidecarEntry Entry)>>(Some((path, entry))),
-            None: () => Next.Loop<Option<(FilePath Path, SidecarEntry Entry)>, Option<(FilePath Path, SidecarEntry Entry)>>(absent))));
+        => paths.PickM(path => Entry(path).Map(found => found.Map(entry => (Path: path, Entry: entry))));
 
     internal IO<T> ReadCopy<T>(FilePath path, string key, Func<Func<Stream, IO<Unit>>, BlobHeaders, IO<T>> consume)
         => Pinned(path, held => consume(CopiedVerified(held.Stream, held.Entry), held.Entry.Headers))
@@ -113,7 +104,7 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
 
     internal static Fin<FilePath> Beside(FilePath path, string suffix) => FilePath.From(path.To() + suffix);
 
-    internal IO<Option<Sidecar>> Recorded(FilePath meta)
+    private IO<Option<Sidecar>> Recorded(FilePath meta)
         => Address.Owner switch {
             FolderOwner.Store => FilePublication.Read(meta, Sidecar.Codec),
             FolderOwner.Caller => IO.pure(Option<Sidecar>.None),

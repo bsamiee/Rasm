@@ -93,7 +93,7 @@ public static class CanvasAppearance {
             Atom<uint> nudges = Atom(0u);
             return new Watched((GrasshopperTheme.AppearanceChanged + HostEvent.Of(nudges).Signal()
                 + HostEvent.Of<CanvasPaintEventArgs>(handler => shown.AfterPaintBackground += handler, handler => shown.AfterPaintBackground -= handler)
-                    .Distinct(static _ => unit, paint => Look(shown, paint.Skin)).Signal()).PerTurn().Signal().Shared(), nudges);
+                    .Distinct(static _ => unit, paint => Look(shown, paint.Skin)).Signal()).Signal(perTurn: true).Shared(), nudges);
         }).Changed;
 
     public static HostEvent<ShadeState> Watch(Canvas canvas, IDocumentObject owner) {
@@ -117,7 +117,7 @@ public static class CanvasAppearance {
             HostEvent<Unit> canvasLeave = HostEvent.Of<MouseEventArgs>(handler => canvas.MouseLeave += handler, handler => canvas.MouseLeave -= handler)
                 .Choose(_ => SetHover(hovered, next: false));
             return (Watch(canvas) + objectEvents + interactionEvents + canvasLeave)
-                .PerTurn()
+                .Signal(perTurn: true)
                 .Choose(_ => Some(ShadeState.Of(owner, canvas, hovered.Value.Value)))
                 .Distinct(static _ => unit, state => (state, Look(canvas, canvas.Skin)))
                 .Subscribe(deliver);

@@ -157,7 +157,7 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
             return [
                 .. fault is null ? Result() : [Failure(value, fault, "never adds it as a conversion")],
                 .. origins.SelectMany(origin => origin is IInvocationOperation { Instance: { } owner } lookup && IsOneOf(lookup.TargetMethod, _lookups)
-                    && Argument(lookup, 0) is { ConstantValue: { HasValue: true, Value: string name } }
+                    && Argument(lookup, 0) is { ConstantValue.Value: string name }
                     ? from definition in flow.ReachingDefinitions(owner).OfType<ITypeOfOperation>()
                       where definition.TypeOperand is INamedTypeSymbol { IsUnboundGenericType: false }
                       from member in definition.TypeOperand.GetMembers(name).OfType<IMethodSymbol>()

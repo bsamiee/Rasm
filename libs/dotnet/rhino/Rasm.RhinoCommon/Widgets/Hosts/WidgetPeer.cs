@@ -167,6 +167,8 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     // --- [LIFECYCLE]
 
+    internal static (ShownWidget Shown, IO<Unit> Refreshed) Mounted(WidgetPeer<TState> peer) => (peer.Widget, peer.Refreshed);
+
     internal static IO<WidgetPeer<TState>> Mount(WidgetSource<TState>.State source, RhinoDoc document, (Widget Widget, WidgetState<TState> State) first,
         IO<(Widget Widget, WidgetState<TState> State)> define, CameraPresentation cameras,
         IO<Unit> retire, Store<TState> store, Action<Widget, WidgetState<TState>> adopted)
@@ -179,8 +181,6 @@ internal sealed unsafe class WidgetPeer<TState>(
             from watched in peer.Watched
             from themed in RhinoTheme.Changed.Within(_ => peer._environment.SwapIO(static _ => None).Map(unit))
             select (peer, peer.Closed));
-
-    internal static (ShownWidget Shown, IO<Unit> Refreshed) Mounted(WidgetPeer<TState> peer) => (peer.Widget, peer.Refreshed);
 
     private IO<Unit> Closed
         => (IO.lift(() => {

@@ -141,15 +141,11 @@ public sealed class ComputeServer(Uri endpoint) {
            select new Post(index, asked, body.Json, body.Rhino, label);
 
     private static Fin<Option<string>> Labelled(Map<string, object> metadata) {
-        const int MostNames = 16;
-        const int LongestName = 40;
-        const int LongestText = 500;
         const int LongestHeader = 4096;
         return metadata.IsEmpty
             ? Option<string>.None
             : from known in Fault.Unless(
-                  metadata.Count <= MostNames
-                      && metadata.Pairs.All(static held => held.Key.Length is > 0 and <= LongestName && held.Value is string { Length: <= LongestText } or bool or int or long or double),
+                  metadata.Count <= 16 && metadata.Pairs.All(static held => held is { Key.Length: > 0 and <= 40, Value: string { Length: <= 500 } or bool or int or long or double }),
                   RhinoReason.Unsupported, metadata)
               from json in ComputeJson.Written(metadata.Pairs.ToDictionary(StringComparer.Ordinal), ComputeJson.ServerVersion)
               from fits in Fault.Unless(json.Length <= LongestHeader, RhinoReason.OutOfRange, (json.Length, LongestHeader))
@@ -267,7 +263,10 @@ public sealed class ComputeServer(Uri endpoint) {
                 _ = ApiKey.Iter(key => request.Headers.Add("RhinoComputeKey", key));
                 _ = label.Iter(value => request.Headers.Add("Rhino-Compute-Metadata", value));
                 using HttpResponseMessage response = await Client.SendAsync(request, token).ConfigureAwait(false);
-                _ = _acceptsGzip.Swap(held => held || Header(response, "Accept-Encoding").Exists(static value => value.Contains(Gzip, StringComparison.OrdinalIgnoreCase)));
+                _ = Header(response, "Accept-Encoding").Map(static text => text.Split(',').Any(static item =>
+                    StringWithQualityHeaderValue.TryParse(item, out StringWithQualityHeaderValue? coding)
+                    && string.Equals(coding.Value, Gzip, StringComparison.OrdinalIgnoreCase) && coding.Quality is null or > 0d))
+                    .Iter(accepted => ignore(_acceptsGzip.Swap(_ => accepted)));
                 return new Reply(Endpoint, path, response.StatusCode, response.IsSuccessStatusCode,
                     await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false), Header(response, "Server-Timing"));
             } catch (HttpRequestException lost) {
@@ -286,15 +285,16 @@ public sealed class ComputeServer(Uri endpoint) {
             => response.Headers.NonValidated.TryGetValues(name, out HeaderStringValues values) ? Some(values.ToString()) : None;
     }
 
-    private HttpContent Content(byte[] json)
-        => _acceptsGzip.Value && CompressAbove.Exists(floor => json.Length >= floor)
-            ? new ByteArrayContent(Packed(json)) { Headers = { ContentType = new MediaTypeHeaderValue(MediaTypeNames.Application.Json), ContentEncoding = { Gzip } } }
-            : new ByteArrayContent(json) { Headers = { ContentType = new MediaTypeHeaderValue(MediaTypeNames.Application.Json) } };
+    private HttpContent Content(byte[] json) {
+        ByteArrayContent content = _acceptsGzip.Value && CompressAbove.Exists(floor => json.Length >= floor) ? Compressed() : new ByteArrayContent(json);
+        content.Headers.ContentType = new MediaTypeHeaderValue(MediaTypeNames.Application.Json);
+        return content;
 
-    private static byte[] Packed(byte[] json) {
-        using MemoryStream sink = new();
-        using (GZipStream gzip = new(sink, CompressionMode.Compress, leaveOpen: true))
-            gzip.Write(json);
-        return sink.ToArray();
+        ByteArrayContent Compressed() {
+            using MemoryStream sink = new();
+            using (GZipStream gzip = new(sink, CompressionMode.Compress, leaveOpen: true))
+                gzip.Write(json);
+            return new ByteArrayContent(sink.GetBuffer(), 0, checked((int)sink.Length)) { Headers = { ContentEncoding = { Gzip } } };
+        }
     }
 }

@@ -247,7 +247,7 @@ internal static class PictureOperations {
                 low = spans.Low, high = spans.High, margin = spans.Margin, descending = spans.Descending.Flag, jitter = spans.Jitter, length = (uint)spans.Length,
                 raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians, share = spans.Share, seed = spans.Seed.Parameters(),
             },
-            motion = pins.Of(spans.Motion.Map(static motion => motion.Field)),
+            motion = pins.Of(spans.Motion.Map(static motion => motion.Field).ToNullable()),
             hold = spans.Hold.Map(static hold => (float)hold.Time.TotalSeconds).IfNone(0f), interval = spans.Hold.Map(static hold => (float)hold.Interval.TotalSeconds).IfNone(0f), origin = spans.Origin.Parameters(),
         }, spans.Moves ? imaging_sort_role.moves : imaging_sort_role.picture, [
             (imaging_sort_role.scene, input), (imaging_sort_role.mask, spans.Within), (imaging_sort_role.share, spans.Weight),

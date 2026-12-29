@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Rasm.Traversals;
 
 namespace Rasm.Editing;
 
@@ -46,14 +47,7 @@ public static class Entries {
 
 internal static class SeqPlaces {
     extension<T>(Seq<T> items) {
-        internal int Reached(double at, Func<T, double> place) {
-            return Within(0, items.Count);
-
-            int Within(int low, int high) {
-                int middle = low + (high - low) / 2;
-                return low == high ? low : place(items[middle]) <= at ? Within(middle + 1, high) : Within(low, middle);
-            }
-        }
+        internal int Reached(double at, Func<T, double> place) => Sequences.LowerBound(0, items.Count, index => !(place(items[index]) <= at));
 
         internal Seq<T> Placed(int index, T item) => (items.Take(index).Add(item) + items.Skip(index)).Strict();
 

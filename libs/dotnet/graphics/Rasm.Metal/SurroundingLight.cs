@@ -38,6 +38,6 @@ public static class SurroundingLight {
 
     private static unsafe effect_froxels Cut(VolumePicture held) {
         using PinnedMemory pins = new();
-        return NativeMethods.effect_volume_froxels(pins.Of<effect_volume_scene>(new[] { LitVolumes.Stated(held, pins) }));
+        return NativeMethods.effect_volume_froxels(pins.Of<effect_volume_scene>(LitVolumes.Stated(held, pins)));
     }
 }

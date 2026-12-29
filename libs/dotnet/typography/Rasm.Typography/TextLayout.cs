@@ -125,6 +125,7 @@ public sealed class TextLayout {
     public SKRect Bounds => SKRect.Union(SKRect.Create(Size), InkBounds);
     public float PathOutset => _pathOutset.Value;
     internal Paragraph Paragraph { get; }
+    private int LongestRun => Glyphs.Map(static held => held.Run.Glyphs.Length).Max(0);
 
     public TextLayout At(float width) => Paragraph.At(width);
 
@@ -139,11 +140,12 @@ public sealed class TextLayout {
 
     public Unit Draw(SKCanvas canvas, SKPoint at, Func<Option<int>, SKPaint?> paint, Func<Option<int>, SKPaint?>? underline = null, SKSurfaceProperties? surface = null)
         => Lettered(surface ?? canvas.Surface?.SurfaceProperties).Iter(letters => {
-            Optional(paint(letters.Run)).Iter(ink => {
+            Option<SKPaint> foreground = Optional(paint(letters.Run));
+            foreground.Iter(ink => {
                 canvas.DrawText(letters.Blob, at.X + letters.Origin.X, at.Y + letters.Origin.Y, ink);
                 Lined(letters.Through, ink);
             });
-            Optional((underline ?? paint)(letters.Run)).Iter(ink => Lined(letters.Under, ink));
+            (underline is null ? foreground : Optional(underline(letters.Run))).Iter(ink => Lined(letters.Under, ink));
 
             void Lined(Seq<SKRect> lines, SKPaint ink) => lines.Iter(line => {
                 line.Offset(at);
@@ -151,23 +153,12 @@ public sealed class TextLayout {
             });
         });
 
-    private Seq<Letters> Lettered(SKSurfaceProperties? surface) {
-        return _letters.GetOrAdd(Optional(surface).Map(static held => (held.PixelGeometry, held.IsUseDeviceIndependentFonts)),
-            static (_, input) => new Lazy<Seq<Letters>>(() => Placed(input.Layout, input.Surface)), (Layout: this, Surface: surface)).Value;
-
-        static Seq<Letters> Placed(TextLayout layout, SKSurfaceProperties? surface)
-            => layout.Glyphs.Choose(held => Optional(held.Run.Blob(surface)).Map(blob => {
-                (Seq<SKRect> through, Seq<SKRect> under) = held.Run.Source.Match(
-                    Some: run => held.Run.Lines(layout.Runs[run].TextStyle.IfNone(layout.TextStyle), blob),
-                    None: static () => (Seq<SKRect>(), Seq<SKRect>()));
-                return new Letters(held.Run.Source, blob, held.Origin, Moved(through), Moved(under));
-
-                Seq<SKRect> Moved(Seq<SKRect> lines) => lines.Map(line => {
-                    line.Offset(held.Origin);
-                    return line;
-                }).Strict();
-            })).Strict();
-    }
+    private Seq<Letters> Lettered(SKSurfaceProperties? surface)
+        => _letters.GetOrAdd(Optional(surface).Map(static held => (held.PixelGeometry, held.IsUseDeviceIndependentFonts)),
+            static (_, input) => new Lazy<Seq<Letters>>(() => input.Layout.Glyphs.Choose(held => Optional(held.Run.Blob(input.Surface)).Map(blob => {
+                (Seq<SKRect> through, Seq<SKRect> under) = held.Run.Lines(blob, held.Origin);
+                return new Letters(held.Run.Source, blob, held.Origin, through, under);
+            })).Strict()), (Layout: this, Surface: surface)).Value;
 
     // --- [OUTLINES]
 
@@ -203,10 +194,10 @@ public sealed class TextLayout {
     public Option<SKTextBlob> Along(SKPath path, float offset) {
         using SKTextBlobBuilder builder = new();
         using SKPathMeasure measure = new(path);
+        using SpanOwner<ushort> glyphs = SpanOwner<ushort>.Allocate(LongestRun);
+        using SpanOwner<SKRotationScaleMatrix> transforms = SpanOwner<SKRotationScaleMatrix>.Allocate(glyphs.Length);
         float length = measure.Length;
         foreach ((GlyphRun run, SKPoint origin) in PathGlyphs) {
-            using MemoryOwner<ushort> glyphs = MemoryOwner<ushort>.Allocate(run.Glyphs.Length);
-            using MemoryOwner<SKRotationScaleMatrix> transforms = MemoryOwner<SKRotationScaleMatrix>.Allocate(run.Glyphs.Length);
             int count = 0;
             for (int index = 0; index < run.Glyphs.Length; index++) {
                 SKPoint at = run.Positions.Span[index] + origin;
@@ -228,8 +219,12 @@ public sealed class TextLayout {
         return Optional(builder.Build());
     }
 
-    private Seq<(GlyphRun Run, SKPoint Origin)> PathGlyphs
-        => Glyphs.Map(held => (held.Run, held.Origin - new SKPoint(0f, Lines.Head.Map(static line => line.Baseline).IfNone(0f))));
+    private Seq<(GlyphRun Run, SKPoint Origin)> PathGlyphs {
+        get {
+            SKPoint baseline = new(0f, Lines.Head.Map(static line => line.Baseline).IfNone(0f));
+            return Glyphs.Map(held => (held.Run, held.Origin - baseline));
+        }
+    }
 
     private float Outset()
         => PathGlyphs.Bind(static held => toSeq(Range(0, held.Run.Glyphs.Length)).Map(index => {
@@ -238,15 +233,13 @@ public sealed class TextLayout {
         })).Max(0f);
 
     private SKRect Inked() {
-        Span<SKRect> scratch = stackalloc SKRect[64];
+        using SpanOwner<SKRect> scratch = SpanOwner<SKRect>.Allocate(LongestRun);
         SKRect ink = SKRect.Empty;
         foreach ((GlyphRun run, SKPoint origin) in Glyphs) {
-            int count = run.Glyphs.Length;
-            using MemoryOwner<SKRect>? rented = count > scratch.Length ? MemoryOwner<SKRect>.Allocate(count) : null;
-            Span<SKRect> bounds = rented is null ? scratch[..count] : rented.Span;
+            Span<SKRect> bounds = scratch.Span[..run.Glyphs.Length];
             using SKFont font = run.Font();
             font.GetGlyphWidths(run.Glyphs.Span, [], bounds);
-            for (int index = 0; index < count; index++)
+            for (int index = 0; index < bounds.Length; index++)
                 if (bounds[index] is { IsEmpty: false } rect) {
                     rect.Offset(run.Positions.Span[index] + origin);
                     ink = ink.IsEmpty ? rect : SKRect.Union(ink, rect);
@@ -271,7 +264,7 @@ public sealed class TextLayout {
         float box = float.IsFinite(Width) ? Width : Size.Width;
         if (Lines.IsEmpty)
             return caret with {
-                Primary = SKRect.Create(Paragraph.Lean * box, 0f, 0f, Paragraph.EmptyLineMetrics.Height),
+                Primary = SKRect.Create(Paragraph.LeanAt(0) * box, 0f, 0f, Paragraph.EmptyLineMetrics.Height),
                 IsRtl = Paragraph.DirectionAt(0) is TextDirection.RightToLeft,
                 Baseline = Paragraph.EmptyLineMetrics.Baseline,
             };

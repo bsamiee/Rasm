@@ -66,7 +66,7 @@ public abstract record WidgetLink<TState> where TState : notnull {
 
     internal abstract bool Same(TState left, TState right);
 
-    internal abstract Fin<DocumentEdit> Stored(Component owner, Port port, ParameterBinding binding, Seq<(Site Site, TState State)> states, Guid gesture);
+    internal abstract Fin<DocumentEdit> Stored(Component owner, Port port, ParameterBinding binding, Seq<(Site Site, TState State)> states, Guid gesture, CancellationToken cancellationToken);
 
     // --- [POSES]
 
@@ -126,7 +126,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 
     internal override bool Same(TState left, TState right) => Property.Read(left) == Property.Read(right);
 
-    internal override Fin<DocumentEdit> Stored(Component owner, Port port, ParameterBinding binding, Seq<(Site Site, TState State)> states, Guid gesture)
+    internal override Fin<DocumentEdit> Stored(Component owner, Port port, ParameterBinding binding, Seq<(Site Site, TState State)> states, Guid gesture, CancellationToken cancellationToken)
         => from admitted in states.Traverse(row => Property.Read(row.State)
                .Traverse(value => Property.Domain(row.State).Admitted(value)).As().Map(value => (row.Site, Value: value))).As()
            from edits in toSeq(admitted.GroupBy(static row => row.Site)).Traverse(sites => toSeq(sites.Select(static row => row.Value).Distinct().Take(2)) switch {
@@ -135,9 +135,9 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
            }).As()
            from stored in binding.Parameter.IsNone
                ? edits.Head.ToFin(Fault.Of(RhinoReason.Missing, Key)).Bind(edit => port.Stored(owner, edit.Held))
-               : edits.Traverse(edit => port.Codec.Packed(binding.Access, edit.Held)
+               : edits.Traverse(edit => port.Codec.Packed(binding.Access, edit.Held, cancellationToken)
                        .Map(data => (edit.Site, Data: data, Leaf: 0, Preserve: edit.Held is not (IPear or ITwig or ITree)))).As()
-                   .Bind(packed => binding.Written(packed, s_compact, gesture))
+                   .Bind(packed => binding.Written(packed, s_compact, gesture, cancellationToken))
            select stored;
 
     private static Fin<object?> Carried(Port port, T value)

@@ -23,8 +23,6 @@ internal sealed class AppKitPaneLayer : IDisposable {
         }
     }
 
-    private const int MaxDamageRects = 16;
-
     private readonly Func<bool> _visible;
     private readonly Action<CAMetalDisplayLinkUpdate> _tick;
     private readonly CALayer _mask = new() { BackgroundColor = new CGColor(0, 1) };
@@ -32,14 +30,12 @@ internal sealed class AppKitPaneLayer : IDisposable {
     private Option<(CAMetalDisplayLink Link, DisplayLinkProxy Proxy)> _link;
     private Option<(Painting Painting, ResourceLease Lease)> _shown;
     private Option<(long Generation, SKImageInfo Format, SKSurface Surface)> _surface;
-    private Seq<SKRect> _damage;
+    private Option<Seq<SKRect>> _damage;
     private CGRect _bounds;
     private float _scale = 1f;
     private bool _extended;
-    private bool _fullDamage = true;
     private bool _wasHidden = true;
     private bool _presenting;
-    private bool _dirty;
     private bool _released;
 
     internal AppKitPaneLayer(Func<bool> visible, Action<CAMetalDisplayLinkUpdate> tick) => (_visible, _tick) = (visible, tick);
@@ -52,7 +48,7 @@ internal sealed class AppKitPaneLayer : IDisposable {
     internal bool HasLink => _link.IsSome && !RasterFallback && _visible();
 
     internal bool Stale
-        => _dirty && !_presenting && _shown.IsSome && _visible() && Layer.DrawableSize is { Width: var width, Height: var height } && width >= 1 && height >= 1;
+        => _damage.IsSome && !_presenting && _shown.IsSome && _visible() && Layer.DrawableSize is { Width: var width, Height: var height } && width >= 1 && height >= 1;
 
     internal SKRect Reach(SKSize size) => _shown.Map(static held => held.Painting.Bounds).IfNone(SKRect.Create(size));
 
@@ -71,10 +67,9 @@ internal sealed class AppKitPaneLayer : IDisposable {
             Invalidate();
         }
 
-        Seq<SKRect> area = damage.Filter(held => prior.Exists(last => ReferenceEquals(last.Painting, held.Since))).Map(static held => held.Area).IfNone([]);
-        _fullDamage |= area.IsEmpty || _damage.Count + area.Count > MaxDamageRects;
-        _damage = _fullDamage ? [] : (_damage + area).Strict();
-        _dirty = true;
+        _damage = Some(damage.Filter(held => !_wasHidden && _damage.ForAll(static pending => !pending.IsEmpty)
+                && prior.Exists(last => ReferenceEquals(last.Painting, held.Since)) && !held.Area.IsEmpty && !held.Area.Exists(rect => rect.Contains(painting.Bounds)))
+            .Map(held => (_damage.IfNone([]) + held.Area).Distinct().Strict()).IfNone([]));
     }
 
     internal void Sized(CGRect bounds, CGSize pixels, CGRect clip, float scale) {
@@ -89,8 +84,7 @@ internal sealed class AppKitPaneLayer : IDisposable {
     }
 
     internal void Invalidate(bool releaseSurface = false) {
-        (_fullDamage, _damage) = (true, []);
-        _dirty |= _shown.IsSome;
+        _damage = Some(Seq<SKRect>());
         if (releaseSurface) Abandon();
     }
 
@@ -145,7 +139,7 @@ internal sealed class AppKitPaneLayer : IDisposable {
         bool visible = _visible();
         if (visible && _wasHidden) Invalidate();
         _wasHidden = !visible;
-        bool runs = visible && !_presenting && !RasterFallback && (animates || (_dirty && _shown.IsSome));
+        bool runs = visible && !_presenting && !RasterFallback && (animates || (_damage.IsSome && _shown.IsSome));
         _link.Iter(held => held.Link.Paused = !runs);
     }
 
@@ -189,9 +183,9 @@ internal sealed class AppKitPaneLayer : IDisposable {
     internal Fin<Unit> PresentRaster(Func<bool, PaneRenderer> renderer, PaneBackdrop backdrop) {
         return _shown.Filter(_ => Stale).Map(static shown => shown.Painting).Map(painting =>
             Painted(painting, AppKitPixels.Format(painting.Extended, Pixels).Image, renderer, backdrop, 0L, static info => SKSurface.Create(info),
-                surface => AppKitPixels.Read(surface, painting.Extended, Published)).Map(lease => {
+                surface => AppKitPixels.Read(surface, Published)).Map(lease => {
                     lease.Dispose();
-                    (_dirty, _fullDamage, _damage) = (false, false, []);
+                    _damage = None;
                     return unit;
                 })).IfNone(unit);
 
@@ -214,7 +208,8 @@ internal sealed class AppKitPaneLayer : IDisposable {
         => Try.lift(Fin<ResourceLease> () => {
             if (!_surface.Exists(held => held.Generation == generation && held.Format.Equals(format))) {
                 Abandon();
-                (_surface, _fullDamage) = (Optional(create(format)).Map(made => (generation, format, made)), true);
+                _surface = Optional(create(format)).Map(made => (generation, format, made));
+                Invalidate();
             }
 
             return _surface.ToFin(Fault.Of(SkiaReason.Refused, format)).Bind(held => {
@@ -222,13 +217,13 @@ internal sealed class AppKitPaneLayer : IDisposable {
                 using SKAutoCanvasRestore restored = new(canvas);
                 canvas.Scale(format.Width / (float)_bounds.Width, format.Height / (float)_bounds.Height);
                 canvas.Translate(-(float)_bounds.Left, -(float)_bounds.Top);
-                return renderer(painting.Extended).Render(canvas, painting, backdrop, Some(_fullDamage ? [] : _damage)).RunSafe()
+                return renderer(painting.Extended).Render(canvas, painting, backdrop, _damage).RunSafe()
                     .Bind(lease => Try.lift(Fin<Unit> () => present(held.Surface)).Run().Map(_ => lease).MapFail(error => fun(lease.Dispose)().Return(error)));
             });
         }).Run().MapFail(error => fun(() => Invalidate())().Return(error));
 
     private void Submitted() {
-        (_dirty, _fullDamage, _damage, _presenting) = (false, false, [], true);
+        (_damage, _presenting) = (None, true);
         _link.Iter(static held => held.Link.Paused = true);
     }
 

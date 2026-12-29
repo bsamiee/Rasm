@@ -22,9 +22,10 @@ public sealed partial record Shutter {
 }
 
 public sealed partial record Iris {
-    public static ImmutableArray<Vector2> Quadrature { get; } = [.. new GaussLegendreRule(-1d, 1d, 16) switch {
-        var rule => rule.Abscissas.Zip(rule.Weights, static (place, weight) => new Vector2((float)place, (float)weight)),
-    }];
+    public static ImmutableArray<Vector2> Quadrature(int order = 16) {
+        GaussLegendreRule rule = new(-1d, 1d, order);
+        return [.. rule.Abscissas.Zip(rule.Weights, static (place, weight) => new Vector2((float)place, (float)weight))];
+    }
 
     public float Circumradius => CameraTypes.imaging_iris_circumradius(Blades, Roundness);
 

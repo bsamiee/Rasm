@@ -62,6 +62,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             .Map(static Row<TState> (field) => field), Handle)).Strict();
         Seq<(Key Key, string Name, View Section)> sections = groups.Choose(held => drawing.Section(held.Group, held.Key)
             .Map(section => (held.Key, Name: held.Group.Name.IfNone(held.Key.Identifier), Section: section))).Strict();
+        Seq<View> faces = sections.Map(static held => held.Section);
         View body = new Flex(PhysicalAxis.Vertical, [
             .. query.Field.ToSeq(),
             .. pinned.IsEmpty ? [] : Seq<View>(new Flex(PhysicalAxis.Vertical,
@@ -71,10 +72,10 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             }),
             .. (sections.IsEmpty, Arrangement) switch {
                 (true, _) => pinned.IsEmpty ? query.Unfound(culture).ToSeq() : [],
-                (false, Arrangement.Line) => Seq<View>(Evenly(sections.Map(static held => held.Section), Gap.Group)),
-                (false, Arrangement.Tabs) => layout.Map<View>(held => Tabbed(held, Key.IfNone(owner), sections)).ToSeq() + (layout.IsSome ? [] : sections.Map(static held => held.Section)),
+                (false, Arrangement.Line) => Seq<View>(Evenly(faces, Gap.Group)),
+                (false, Arrangement.Tabs) => layout.Map(held => Seq<View>(Tabbed(held, Key.IfNone(owner), sections))).IfNone(faces),
                 (false, Arrangement.Form or Arrangement.Icons or Arrangement.List or Arrangement.Table
-                    or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets or Arrangement.Sentence) => sections.Map(static held => held.Section),
+                    or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets or Arrangement.Sentence) => faces,
             },
         ]) {
             Gap = Gap.Group,
@@ -137,9 +138,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
     // --- [SECTIONS]
 
     private static Flex Evenly(Seq<View> views, Gap gap)
-        => new(PhysicalAxis.Horizontal, views.Map(view => view with {
-            BoxSizing = view.BoxSizing with { Width = new Sizing.Share(Fraction.Clamped(1f / views.Count)) },
-        })) { Gap = gap };
+        => new(PhysicalAxis.Horizontal, views.Map(view => view with { Width = new Sizing.Share(Fraction.Clamped(1f / views.Count)) })) { Gap = gap };
 
     private static Tabs Tabbed(Bound<SessionLayout> layout, Key owner, Seq<(Key Key, string Name, View Section)> sections) {
         Key tabset = new Key.Named(nameof(Tabs)).Under(owner);
@@ -201,7 +200,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
         private static Flex Framed(Seq<Line> lines) {
             (Seq<Line> tracks, Seq<Line> strip) = lines.Partition(static line => line.Face is ITimelineView);
             return new Flex(PhysicalAxis.Vertical, Seq<View>(new Flex(PhysicalAxis.Horizontal, strip.Map(static line => line.Face with {
-                BoxSizing = line.Face.BoxSizing with { Width = line.Row.Arrangement.Exists(static layout => layout is Arrangement.Frames) ? Sizing.Fill : Sizing.Content },
+                Width = line.Row.Arrangement.Exists(static layout => layout is Arrangement.Frames) ? Sizing.Fill : Sizing.Content,
             })) { Align = UnitPoint.Center }) + tracks.Map(static line => line.Face));
         }
 
@@ -287,21 +286,20 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             private Option<View> Button(Command<TState> command)
                 => !Drawing.Under(command).Searching || command.Arrangement.IsSome ? Some<View>(Toolbar<TState>.Horizontal([command], Drawing.Owner.State)) : None;
 
-            private CollectionView<(Key Key, T Value)> Offered<T>(Command<TState>.Choose<T> offer, Arrangement layout,
+            private CollectionView<T> Offered<T>(Command<TState>.Choose<T> offer, Arrangement layout,
                 Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)> choices, Search find) where T : notnull {
                 Snapshot<TState> state = Drawing.Owner.State;
                 Key key = offer.Key.IfNone(Handle);
-                StateScope<(Key Key, T Value), T> scope = new(static item => Some(item.Value));
-                HashMap<Key, (Item<T> Face, CommandState<TState>.Executable Action)> byKey = toHashMap(choices.Map(static entry => (entry.Key, (entry.Face, entry.Action))));
-                return new CollectionView<(Key Key, T Value)>(Bound.ReadOnly(key, offer.Name.IfNone(key.Identifier), choices.Map(static entry => (entry.Key, entry.Value))) with { Format = state.Format },
-                    item => byKey[item.Key].Face.Under(scope), static item => item.Key) {
+                HashMap<T, (Key Key, Item<T> Face, CommandState<TState>.Executable Action)> items = toHashMap(choices.Map(static entry => (entry.Value, (entry.Key, entry.Face, entry.Action))));
+                return new CollectionView<T>(Bound.ReadOnly(key, offer.Name.IfNone(key.Identifier), choices.Map(static entry => entry.Value)) with { Format = state.Format },
+                    item => items[item].Face, item => items[item].Key) {
                     Key = key,
                     Arrangement = layout,
                     Find = find,
                     Ordered = false,
                     Removable = false,
-                    Hovered = Some((Option<(Key Key, T Value)> item) => item.Bind(held => byKey[held.Key].Action.Preview).IfNone(() => CommandState.CancelPreview(state))),
-                }.WithSelection(None, item => byKey[item.Key].Action.Run);
+                    Hovered = Some((Option<T> item) => item.Bind(held => items[held].Action.Preview).IfNone(() => CommandState.CancelPreview(state))),
+                }.WithSelection(None, item => items[item].Action.Run);
             }
         }
     }

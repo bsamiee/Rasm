@@ -105,7 +105,8 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
     public void Show(PresentedPane pane) {
         PresentedPane prior = Pane;
         _held = _held.Map(held => (held.Host, pane));
-        if (_pictured != Some(Pictured) || prior.Backdrops != pane.Backdrops) Back();
+        bool pictured = Pictured;
+        if (_pictured != Some(pictured) || prior.Backdrops != pane.Backdrops) Back(pictured);
         else if (Samples && (prior.Frame != pane.Frame || prior.Clip != pane.Clip)) Drawn.Invalidate();
         Drawn.Show(pane.Painting, pane.Damage);
     }
@@ -114,22 +115,23 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
 
     private bool Samples => _glass.IsEmpty && _held.Exists(static held => held.Pane.Samples);
 
-    private void Back() {
+    private void Back(bool pictured) {
         bool drawn = _glass.IsEmpty;
-        _pictured = Pictured;
-        _glass = AppKitBackdrop.Reconciled(_glass, Pane.Backdrops, Pane.Plane == PanePlane.Window, Pictured);
+        _pictured = pictured;
+        _glass = AppKitBackdrop.Reconciled(_glass, Pane.Backdrops, Pane.Plane == PanePlane.Window, pictured);
         if (drawn != _glass.IsEmpty || Samples) Drawn.Invalidate();
     }
 
     internal void Restyle() => _held.Iter(held => {
-        Back();
+        Back(Pictured);
         Drawn.Invalidate(releaseSurface: true);
         _ = held.Host.Laid(this);
     });
 
     public void Underlaid() => _held.Iter(held => {
-        if (_pictured != Some(Pictured)) {
-            Back();
+        bool pictured = Pictured;
+        if (_pictured != Some(pictured)) {
+            Back(pictured);
             _ = held.Host.Laid(this);
             held.Host.Restack();
         } else if (Samples) {

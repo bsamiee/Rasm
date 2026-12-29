@@ -8,6 +8,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
+using Rasm.Imaging.Shading;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Painting;
@@ -106,13 +107,14 @@ public closed record Tiling : PictureGenerator {
 
     // --- [TABLES]
 
-    internal static Fin<(Picture Entries, PixelExtent Extent)> Table(Seq<Vector4> entries, Vector4 fill) {
-        const int Columns = 1 << 12;
-        int rows = (entries.Count + Columns - 1) / Columns;
-        int columns = rows is 1 ? entries.Count : Columns;
-        return from table in Picture.Table([.. entries, .. Enumerable.Repeat(fill, rows * columns - entries.Count)], columns)
-               from extent in PixelExtent.Validated(columns, rows)
-               select (table, extent);
+    internal static Fin<Option<(Picture Entries, PixelExtent Extent)>> Table(Seq<Vector4> entries, Vector4 fill) {
+        Seq<Vector4> values = entries.Strict();
+        int rows = 1 + (values.Count - 1) / ShadingTypes.shading_grid_longest_side;
+        int columns = 1 + (values.Count - 1) / rows;
+        return values.IsEmpty ? Option<(Picture, PixelExtent)>.None
+            : from size in PixelExtent.Validated(columns, rows)
+              let frame = new PixelFrame(default, size, size, new PixelContent.Values(), index => index < values.Count ? values[index] : fill)
+              select Some((Picture.Of(frame), size));
     }
 }
 
@@ -145,7 +147,7 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Drawn(input, context).Map(laid => Some(context.Replacement(laid)));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Drawn(input, context).Map(laid => Some<EffectResult>(context.Generated(laid)));
 
     public Fin<Picture> Read(Picture input, EffectContext context, MosaicPlane plane) => Drawn(input, context).Map(laid => context.Generated(laid with { Plane = plane }));
 
@@ -162,8 +164,7 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
                from lead in Form.Traverse(guides => guides.Led(input, context.Encoding, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
                from glasses in Table(Glasses)
                from borders in Table(Borders)
-               from points in Points.IsEmpty ? Fin.Succ(Option<(Picture Places, PixelExtent Extent)>.None)
-                   : Tiling.Table(Points.Map(point => new Vector4(context.Extent.Point(point), 0f, 0f)), new Vector4(-1f)).Map(Some)
+               from points in Tiling.Table(Points.Map(point => new Vector4(context.Extent.Point(point), 0f, 0f)), new Vector4(-1f))
                let draw = Clock.At(context).Period
                select new Tiling.Laid(input, this, context.Seeded(Cuts.Seed, draw), context.Seeded(Setting.Seed, draw), context.Working) {
                    Lead = lead.IfNone(static () => new FormLead()), Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders, Points = points, Omitted = Omitted,
@@ -217,7 +218,7 @@ public sealed partial record GlyphPage : IEffect<GlyphPage> {
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Drawn(input, context).Map(page => Some(context.Replacement(page)));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Drawn(input, context).Map(page => Some<EffectResult>(context.Generated(page)));
 
     public Fin<(Picture Plane, Tiling.Glyphs Sheet)> Read(Picture input, EffectContext context, PagePlane plane)
         => Drawn(input, context).Map(page => (context.Generated(page with { Plane = plane }), page.Sheet));
@@ -236,10 +237,9 @@ public sealed partial record GlyphPage : IEffect<GlyphPage> {
            from set in Words.Match(
                Some: text => Tiling.Glyphs.Reading(text, cell, faces),
                None: () => Tiling.Glyphs.Validated(Characters, cell, faces).Map(static sheet => (Sheet: sheet, Letters: Seq<int>())))
-           from letters in set.Letters.IsEmpty ? Fin.Succ(Option<(Picture Places, int Count)>.None)
-               : Tiling.Table(set.Letters.Map(static place => new Vector4(place, 0f, 0f, 0f)), Vector4.Zero).Map(table => Some((table.Entries, set.Letters.Count)))
+           from letters in Tiling.Table(set.Letters.Map(static place => new Vector4(place, 0f, 0f, 0f)), Vector4.Zero)
            from lead in Form.Traverse(guides => guides.Led(input, context.Encoding, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
            select new Tiling.Typeset(input, this, set.Sheet, context.Seeded(Seed, Clock.At(context).Period), context.Working) {
-               Lead = lead.IfNone(static () => new FormLead()), Detail = detail, Letters = letters,
+               Lead = lead.IfNone(static () => new FormLead()), Detail = detail, Letters = letters.Map(table => (table.Entries, set.Letters.Count)),
            };
 }

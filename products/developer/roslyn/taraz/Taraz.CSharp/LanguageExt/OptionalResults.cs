@@ -13,7 +13,7 @@ namespace Taraz.CSharp.LanguageExt;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class OptionHandlerRule() : CompilationStartAnalyzer(Descriptors.OptionHandlerPassed, Descriptors.OptionHandlerNullable) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Matches.IsEmpty) return [];
 
         ISymbol? toNullable = host.Members("O:LanguageExt.OptionExtensions.ToNullable").FirstOrDefault();
@@ -222,7 +222,7 @@ public sealed class OptionalFailureFieldRule() : CompilationStartAnalyzer(Descri
     }
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         bool IsOptionalFailure(ITypeSymbol? type)
             => type switch {
                 { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } => package.IsFailure(type),

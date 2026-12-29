@@ -1,4 +1,5 @@
 using System.Numerics;
+using Darkroom.Grading;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color.Grading;
@@ -17,9 +18,10 @@ namespace Darkroom.Looks;
 // --- [VALUES] --------------------------------------------------------------------------
 
 internal static class StandardLooks {
-    private const string Halation = "halation";
+    private static readonly Effect<GlareScene> s_halation = EffectCatalog.Standard.Kinds.OfType<EffectKind<GlareScene>>().Single(static kind => kind.State == GlareScene.Halation).First;
+    private static readonly Effect<GradientMapping> s_toning = EffectCatalog.Standard.Kinds.OfType<EffectKind<GradientMapping>>().Single(static kind => kind.Stage == EffectStage.Display).First;
 
-    private static Seq<Look> Looks { get; } = [
+    private static Seq<Look> Looks => [
         .. Varied(Stack("4631370d-7180-015b-4fb1-831a122a7177", "Dusk",
             Light(0.28f), Warmth(6250d),
             Balance(shadows: new(0.84f, 1f, 1.2f, 0.92f), midtones: new(0.99f, 0.98f, 1.035f, 1.04f),
@@ -44,12 +46,12 @@ internal static class StandardLooks {
                 Midtones = ToneZones.Default.Midtones with { Red = 1.035f, Blue = 0.98f },
                 Highlights = ToneZones.Default.Highlights with { Red = 1.055f, Blue = 0.96f, Master = 0.95f, Start = 1.25f, Width = 5.5f },
             }),
-            Stock(GlareScene.Halation with { Glare = GlareScene.Halation.Glare with { Threshold = 0.94f }, Size = 0.86f }, 0.63f, key: Halation),
+            s_halation with { State = s_halation.State with { Glare = s_halation.State.Glare with { Threshold = 0.94f }, Size = 0.86f }, Mix = 0.63f },
             Bloom(share: 0.09f, threshold: 1.6f, reach: 0.09f),
             Grain(1f, 1f, FilmStock.Vision3_500t), Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Tungsten)))),
             "Soft Print", static effect => effect switch {
                 Effect<FilmGrain> grain => grain with { State = grain.State with { Intensity = grain.State.Intensity * 0.55f } },
-                Effect<GlareScene> { Kind.Key: Halation } halation => halation with { Mix = halation.Mix.Value * 0.55f },
+                Effect<GlareScene> halation when halation.Of == s_halation.Of => halation with { Mix = halation.Mix.Value * 0.55f },
                 _ => effect,
             }),
         .. Varied(Stack("76a155c0-e31f-dc87-1d21-43626873fc49", "Mist",
@@ -66,9 +68,7 @@ internal static class StandardLooks {
         Stack("b2bffa9f-a0b7-5c8c-5bc0-d28fe60eeb54", "Cyanotype",
             Light(0.32f), Primary(contrast: 1.04f),
             Grain(0.4f, 0f), Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast))),
-            Stock(new GradientMapping(PrintRamp(
-                (0f, "#11264A"), (0.055f, "#174572"), (0.22f, "#4282AE"), (0.54f, "#A5C6D4"), (0.87f, "#F3F0E3"), (1f, "#FAF6EB"))),
-                key: "print-toning")),
+            Toning((0f, "#11264A"), (0.055f, "#174572"), (0.22f, "#4282AE"), (0.54f, "#A5C6D4"), (0.87f, "#F3F0E3"), (1f, "#FAF6EB"))),
         Stack("b574fcf9-03c4-0486-9c05-645b347c0bfc", "Newsprint",
             Light(0.66f), Primary(contrast: 1.08f, saturation: 0f),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast))),
@@ -99,8 +99,7 @@ internal static class StandardLooks {
         Stack("784217aa-2281-b391-65ca-505ab5d7c3d2", "Silver Print",
             Stock(new Monochrome(LensFilter.Orange)), Primary(contrast: 1.03f), Grain(1f, 0f, FilmStock.TriX400),
             Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Silver))),
-            Stock(new GradientMapping(PrintRamp(
-                (0f, "#24252A"), (0.16f, "#737374"), (0.58f, "#CCCBBD"), (1f, "#F8F2E3"))), key: "print-toning")),
+            Toning((0f, "#24252A"), (0.16f, "#737374"), (0.58f, "#CCCBBD"), (1f, "#F8F2E3"))),
         Stack("3db15b36-eaae-0e3d-28d2-502a7e51ed8f", "Print",
             Primary(contrast: 1.08f, saturation: 0.95f),
             Stock(Vignette.Default, 0.21f), Stock(new ImageFormation(ToneMapping.FilmPrint.Default))),
@@ -134,7 +133,7 @@ internal static class StandardLooks {
         => Stock(GlareScene.Bloom with {
             Glare = GlareScene.Bloom.Glare with { Threshold = threshold, Tint = tint.IfNone(GlareScene.Bloom.Glare.Tint) },
             Causes = [new GlareCause { Kind = new GlareHalo { Share = new Vector3(share), Reach = new Vector3(reach) } }],
-        }, key: "bloom");
+        });
 
     private static Effect<SceneExposure> Light(float stops) => Stock(new SceneExposure(stops));
 
@@ -143,7 +142,7 @@ internal static class StandardLooks {
     private static Effect<GradingPrimary> Primary(float contrast, float pivot = 0f, float vibrance = 0f, float saturation = 1f)
         => Stock<GradingPrimary>(new GradingPrimary.Linear {
             Contrast = GradingRgbm.Unit with { Master = contrast }, Pivot = pivot, Vibrance = vibrance, Saturation = saturation,
-        }, key: "primary-grade");
+        });
 
     private static Effect<ColorWheels> Balance(GradingRgbm shadows, GradingRgbm midtones, GradingRgbm highlights, float shadowChroma = 1f, float highlightChroma = 1f)
         => Stock(ColorWheels.Default with {
@@ -157,12 +156,8 @@ internal static class StandardLooks {
     private static Effect<FilmGrain> Grain(float amount, float chroma, Option<FilmStock> stock = default)
         => Stock(FilmGrain.Default with { Intensity = amount, Chroma = chroma, Stock = stock.IfNone(FilmGrain.Default.Stock) });
 
-    private static ColorRamp.Smooth PrintRamp(params Seq<(float At, string Ink)> stops)
-        => new(stops.Map(static stop => new RampStop(new Unicolour(stop.Ink), Fraction.Clamped(stop.At))));
+    private static Effect<GradientMapping> Toning(params Seq<(float At, string Ink)> stops)
+        => s_toning with { State = new GradientMapping(new ColorRamp.Smooth(stops.Map(static stop => new RampStop(new Unicolour(stop.Ink), Fraction.Clamped(stop.At))))) };
 
-    private static Effect<T> Stock<T>(T state, float mix = 1f, Option<string> key = default) where T : class, IEffect<T>
-        => EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single(kind => key.ForAll(held => string.Equals(kind.Key, held, StringComparison.Ordinal))).First with {
-            State = state,
-            Mix = mix,
-        };
+    private static Effect<T> Stock<T>(T state, float mix = 1f) where T : class, IEffect<T> => Effect<T>.Basis with { State = state, Mix = mix };
 }

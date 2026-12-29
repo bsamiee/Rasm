@@ -1,4 +1,5 @@
 using System.Globalization;
+using Meziantou.Framework;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -137,11 +138,12 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
     }
 
     private Seq<Span> Isolated(Seq<Span> spans)
-        => view.Direction is not TextDirection.LeftToRight ? spans : spans.Bind(static span => span.Text.AsSpan().IndexOfAnyInRange('\u0590', '\u08ff') switch {
-            >= 0 and var first when new Bidi(span.Text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft => Seq(
-                span with { Text = span.Text[..first] },
-                span with { Text = span.Text[first..], Role = span.Role.Map(s_rightToLeft.Over).IfNone(s_rightToLeft) }),
-            _ => Seq(span),
+        => view.Direction is not TextDirection.LeftToRight ? spans : spans.Bind(static span => {
+            if (UnicodeBidi.GetParagraphLevel(span.Text) is 0) return Seq(span);
+            int first = span.Text.EnumerateRunes().TakeWhile(static rune => UnicodeProperties.GetBidiClass(rune.Value)
+                is not (UnicodeBidirectionalCategory.RightToLeft or UnicodeBidirectionalCategory.RightToLeftArabic)).Sum(static rune => rune.Utf16SequenceLength);
+            Span isolated = span with { Text = span.Text[first..], Role = span.Role.Map(s_rightToLeft.Over).IfNone(s_rightToLeft) };
+            return first is 0 ? Seq(isolated) : Seq(span with { Text = span.Text[..first] }, isolated);
         });
 
     internal View Choosable(View row, int at)

@@ -22,7 +22,7 @@ public class SpatialSearchBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        Seq<BoundingBox> boxes = toSeq(DeterministicFixtures.CreateBoundingBoxes(Elements));
+        Seq<BoundingBox> boxes = SceneSpec.CreateBoundingBoxes(Elements);
         Random random = new(320);
         Seq<BoundingBox> regions = toSeq(Enumerable.Range(0, Queries)).Map(index => {
             Point3d center = boxes[index * Elements / Queries].Center;

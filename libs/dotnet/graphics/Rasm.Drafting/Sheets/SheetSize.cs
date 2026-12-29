@@ -21,22 +21,25 @@ public sealed record SheetSize {
 
     // --- [ISO_A]
 
-    public static readonly SheetSize A0 = Millimeters("A0", 841, 1189);
-    public static readonly SheetSize A1 = Millimeters("A1", 594, 841);
-    public static readonly SheetSize A2 = Millimeters("A2", 420, 594);
-    public static readonly SheetSize A3 = Millimeters("A3", 297, 420);
-    public static readonly SheetSize A4 = Millimeters("A4", 210, 297);
+    public static readonly SheetSize A0 = new(nameof(A0), UnitsNet.Length.FromMillimeters(841), UnitsNet.Length.FromMillimeters(1189), Publication.Iso5457.At("Table 1"));
+    public static readonly SheetSize A1 = A0.Halved(nameof(A1));
+    public static readonly SheetSize A2 = A1.Halved(nameof(A2));
+    public static readonly SheetSize A3 = A2.Halved(nameof(A3));
+    public static readonly SheetSize A4 = A3.Halved(nameof(A4));
 
     public static Seq<SheetSize> Iso { get; } = [A0, A1, A2, A3, A4];
 
+    private SheetSize Halved(string name) => new(name, UnitsNet.Length.FromMillimeters(QuantityValue.Round(Sides.Long.Millimeters / 2, MidpointRounding.ToZero)), Sides.Short, Source);
+
     // --- [ANSI]
 
-    public static readonly SheetSize AnsiA = Inches("ANSI A", 8.5m, 11, AnsiSource("Table 4-1"));
-    public static readonly SheetSize AnsiB = Inches("ANSI B", 11, 17, AnsiSource("Table 4-1"));
-    public static readonly SheetSize AnsiC = Inches("ANSI C", 17, 22, AnsiSource("Table 4-1"));
-    public static readonly SheetSize AnsiD = Inches("ANSI D", 22, 34, AnsiSource("Table 4-1"));
-    public static readonly SheetSize AnsiE = Inches("ANSI E", 34, 44, AnsiSource("Table 4-1"));
-    public static readonly SheetSize AnsiF = Inches("ANSI F", 28, 40, AnsiSource("Table 4-1"));
+    private static readonly Clause s_ansi = Publication.AsmeY14Part1.At("Table 4-1");
+    public static readonly SheetSize AnsiA = Inches("ANSI A", 8.5m, 11, s_ansi);
+    public static readonly SheetSize AnsiB = Inches("ANSI B", 11, 17, s_ansi);
+    public static readonly SheetSize AnsiC = Inches("ANSI C", 17, 22, s_ansi);
+    public static readonly SheetSize AnsiD = Inches("ANSI D", 22, 34, s_ansi);
+    public static readonly SheetSize AnsiE = Inches("ANSI E", 34, 44, s_ansi);
+    public static readonly SheetSize AnsiF = Inches("ANSI F", 28, 40, s_ansi);
 
     public static Seq<SheetSize> Ansi { get; } = [AnsiA, AnsiB, AnsiC, AnsiD, AnsiE, AnsiF];
 
@@ -49,28 +52,22 @@ public sealed record SheetSize {
 
     // --- [ARCHITECTURAL]
 
-    public static readonly SheetSize ArchA = Inches("ARCH A", 9, 12, ArchSource);
-    public static readonly SheetSize ArchB = Inches("ARCH B", 12, 18, ArchSource);
-    public static readonly SheetSize ArchC = Inches("ARCH C", 18, 24, ArchSource);
-    public static readonly SheetSize ArchD = Inches("ARCH D", 24, 36, ArchSource);
-    public static readonly SheetSize ArchE1 = Inches("ARCH E1", 30, 42, ArchSource);
-    public static readonly SheetSize ArchE = Inches("ARCH E", 36, 48, ArchSource);
+    private static readonly Clause s_arch = Publication.Ncs.At("UDS 2.2");
+    public static readonly SheetSize ArchA = Inches("ARCH A", 9, 12, s_arch);
+    public static readonly SheetSize ArchB = Inches("ARCH B", 12, 18, s_arch);
+    public static readonly SheetSize ArchC = Inches("ARCH C", 18, 24, s_arch);
+    public static readonly SheetSize ArchD = Inches("ARCH D", 24, 36, s_arch);
+    public static readonly SheetSize ArchE1 = Inches("ARCH E1", 30, 42, s_arch);
+    public static readonly SheetSize ArchE = Inches("ARCH E", 36, 48, s_arch);
 
     public static Seq<SheetSize> Architectural { get; } = [ArchA, ArchB, ArchC, ArchD, ArchE1, ArchE];
 
-    public static Seq<SheetSize> Published => Iso + Ansi + Architectural;
-
-    private static Clause ArchSource => Publication.Ncs.At("UDS 2.2");
-
-    private static Clause AnsiSource(string table) => Publication.AsmeY14Part1.At(table);
-
-    private static SheetSize Millimeters(string name, int width, int height)
-        => new(name, UnitsNet.Length.FromMillimeters(width), UnitsNet.Length.FromMillimeters(height), Publication.Iso5457.At("Table 1"));
+    public static Seq<SheetSize> Published { get; } = Iso + Ansi + Architectural;
 
     private static SheetSize Inches(string name, decimal width, decimal height, Clause source)
         => new(name, UnitsNet.Length.FromInches(width), UnitsNet.Length.FromInches(height), source);
 
-    private static SheetSize Rolled(string name, decimal width, decimal least, decimal greatest) => Inches(name, width, least, AnsiSource("Table 4-2")) with {
+    private static SheetSize Rolled(string name, decimal width, decimal least, decimal greatest) => Inches(name, width, least, Publication.AsmeY14Part1.At("Table 4-2")) with {
         Roll = (UnitsNet.Length.FromInches(width), UnitsNet.Length.FromInches(least), UnitsNet.Length.FromInches(greatest)),
     };
 

@@ -56,11 +56,12 @@ public closed record TimingCurve {
         => this switch {
             Eased eased when !Settled(elapsed) =>
                 from sampled in eased.Easing.At(elapsed / eased.Length)
+                let progress = elapsed / eased.Length
                 let seconds = eased.Length.TotalSeconds
                 let carried = eased.Initial.Bind(rate => eased.Easing.At(0d).Map(start => rate * seconds - start.Slope)).Filter(double.IsFinite).IfNone(0d)
-                let spent = elapsed / eased.Length * double.Max(1d, double.Abs(carried))
+                let spent = progress * double.Max(1d, double.Abs(carried))
                 let left = double.Max(0d, 1d - spent)
-                select (sampled.Progress + carried * (elapsed / eased.Length) * left * left * left,
+                select (sampled.Progress + carried * progress * left * left * left,
                     (sampled.Slope + carried * left * left * (1d - 4d * spent)) / seconds),
             Spring spring => Moved(spring.Bounce.Damping, double.Tau / spring.Response.TotalSeconds, elapsed, spring.Initial, spring.Rest),
             Decay decay => Moved(1d, decay.Rate, elapsed, decay.Initial, decay.Rest),
@@ -112,8 +113,6 @@ public closed record TimingCurve {
 }
 
 public sealed record Animation<T>(T From, T To, NodaTime.Duration Start, TimingCurve Curve) where T : IInterpolated<T> {
-    private const double Probe = 1d / 256d;
-
     public NodaTime.Duration Elapsed(NodaTime.Duration now) => NodaTime.Duration.Max(NodaTime.Duration.Zero, now - Start);
 
     public double Velocity(NodaTime.Duration now)
@@ -128,11 +127,12 @@ public sealed record Animation<T>(T From, T To, NodaTime.Duration Start, TimingC
         => To.Equals(to) && !retime ? this : Curve.At(Elapsed(now))
             .Filter(_ => !From.Equals(To))
             .Bind(sample => From.Toward(To, (float)sample.Progress).Map(here => {
-                double step = sample.Progress > 0.5d ? -Probe : Probe;
+                float progress = (float)sample.Progress;
+                float probe = progress + float.CopySign(float.Sqrt(float.BitIncrement(1f) - 1f), 0.5f - progress);
                 float remaining = here.Distance(to);
                 double velocity = remaining > 0f && double.IsFinite(sample.Rate)
-                    ? From.Toward(To, (float)(sample.Progress + step))
-                        .Map(ahead => sample.Rate * (remaining - ahead.Distance(to)) / (step * remaining))
+                    ? From.Toward(To, probe)
+                        .Map(ahead => sample.Rate * (remaining - ahead.Distance(to)) / ((probe - (double)progress) * remaining))
                         .Filter(double.IsFinite).IfNone(0d)
                     : 0d;
                 return new Animation<T>(here, to, now, curve.WithVelocity(velocity));

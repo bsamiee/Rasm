@@ -22,7 +22,7 @@ public sealed record MaterialImport(string Name, MaterialMaps Maps, Seq<string> 
 }
 
 public abstract record MaterialFormat {
-    public static Seq<MaterialFormat> Listed => [new MaterialX(), new GltfMaterials(), new UsdMaterials(), new MaterialExr(), new TextureSet()];
+    public static Seq<MaterialFormat> Listed => [new MaterialX(), new GltfMaterials(), new UsdMaterials(), new MaterialExr(), TextureSet.Separate];
 
     public abstract string Name { get; }
 
@@ -33,7 +33,7 @@ public abstract record MaterialFormat {
     public virtual Seq<MaterialProperty> Properties => material_texel.Properties;
 
     public static Option<MaterialFormat> Of(string path)
-        => Listed.Find(format => format.Holds(path)) || Some<MaterialFormat>(new TextureSet()).Filter(_ => Directory.Exists(path) || PictureFile.Extensions.Contains(Path.GetExtension(path)));
+        => Listed.Find(format => format.Holds(path)) || Some<MaterialFormat>(TextureSet.Separate).Filter(_ => Directory.Exists(path) || PictureFile.Extensions.Contains(Path.GetExtension(path)));
 
     public bool Holds(string path) => Extensions.Exists(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
 

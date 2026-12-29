@@ -14,10 +14,11 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnull {
-    private sealed record Figures(Option<Measurement<T>> Measured, QuantityFormat Format, Option<string> Label, Option<ColorValue> Tint) {
+    private sealed record Figures(Option<Measurement<T>> Measured, QuantityFormat Format, Option<string> Label, Option<ColorRamp> Thresholds) {
         internal Scale Scale { get; } = Measured.Map(static held => held.Scale).IfNone(Scale.Free);
         internal Option<double> Number { get; } = Measured.Bind(static held => held.Values).Bind(static numbers => numbers.Head).Filter(double.IsFinite);
         internal Fraction Share => Number.Map(Scale.Share).IfNone(Fraction.MinValue);
+        internal Option<ColorValue> Tint => from ramp in Thresholds from number in Number from color in ramp.At(Scale.Share(number)) select (ColorValue)new ColorValue.Fixed(color);
     }
 
     public Option<ControlKind> Kind { get; init; }
@@ -32,10 +33,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
         QuantityFormat format = Value.Formatted(context.Format);
         Option<Measurement<T>> measured = Value.Measured(context.Format);
         Option<string> label = measured.Bind(static held => held.Text).Filter(static text => text.Length > 0) || Value.Value.Map(value => Value.Domain.Written(format, value));
-        Figures figures = new(measured, format, label, None);
-        Figures shown = figures with {
-            Tint = from ramp in Thresholds from number in figures.Number from color in ramp.At(figures.Scale.Share(number)) select (ColorValue)new ColorValue.Fixed(color),
-        };
+        Figures shown = new(measured, format, label, Thresholds);
         Option<Seq<double>> series = measured.Bind(static held => held.Values).Filter(static _ => StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value });
         View text = label.Map(held => (View)new Text(held) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Readout) { States = Value.States } }).IfNone(Bound.Blank);
         View face = (Kind || series.Map(static _ => ControlKind.Spark)).Match(
@@ -64,13 +62,15 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
 
     private View Metered(Figures figures, ValueTrack standard, Option<View> center) {
         ValueTrack track = Track.IfNone(standard);
-        View drawn = track.Filled(figures.Share, track is ValueTrack.Line && figures.Tint.IsNone ? StyleRole.Span : StyleRole.Series, [], figures.Tint,
+        Option<ColorValue> tint = figures.Tint;
+        View drawn = track.Filled(figures.Share, track is ValueTrack.Line && tint.IsNone ? StyleRole.Span : StyleRole.Series, [], tint,
             Thresholds.ToSeq().Bind(static ramp => ramp.Stops.Zip(ramp.Stops.Tail.Map(static stop => stop.At).Add(Fraction.MaxValue))
                 .Map(static range => (range.First.At, range.Second, (ColorValue)new ColorValue.Fixed(range.First.Color)))), center);
         return track is ValueTrack.Arc ? drawn.Stretched(PhysicalAxis.Horizontal) : drawn;
     }
 
     private View Stat(Figures figures) {
+        Option<ColorValue> tint = figures.Tint;
         Option<(string Figure, Option<string> Unit)> shown = figures.Number.Map(number => figures.Format.Parts(figures.Scale.Notation, number))
             .Filter(parts => parts.Unit.IsSome || figures.Label.ForAll(text => string.Equals(text, parts.Figure, StringComparison.Ordinal)))
             || figures.Label.Map(static text => (Figure: text, Unit: Option<string>.None));
@@ -102,7 +102,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
                 Baseline = Baseline.First,
             },
         ];
-        return Trend.Bind(trend => Spark(trend, figures.Tint)).Match<View>(
+        return Trend.Bind(trend => Spark(trend, tint)).Match<View>(
             Some: spark => new Fitted(Card(head.Add(spark)), Card(head)) { Along = PhysicalAxis.Vertical },
             None: () => Card(head));
 
@@ -110,7 +110,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
             => new(PhysicalAxis.Vertical, content) {
                 Style = new(StyleRole.Card) {
                     Rules = (from role in Colored
-                             from color in figures.Tint
+                             from color in tint
                              select new StyleSheet([(role, role == StyleRole.Card ? ViewStyle.Contrasting(color) : ViewStyle.Empty with { Text = Some(color) })])).IfNone(StyleSheet.Empty),
                 },
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
@@ -120,7 +120,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
 
     private static Option<View> Spark(Seq<double> values, Option<ColorValue> tint)
         => from across in values.Count >= 2 ? AxisRange.Validated(0f, values.Count - 1).ToOption() : None
-           let samples = new Samples(values.Map(static held => (float)held).ToArray())
+           let samples = Samples.Of(values)
            from extent in samples.Extent.Range
            let plane = new PlotPlane.Cartesian(across, extent)
            select (View)new Plotted(plane, new Mark(new Figure.Curve(across, samples) { Fill = Some<Samples>(extent.Low) }) {

@@ -1,6 +1,5 @@
 using Amazon.S3;
 using Amazon.S3.Model;
-using NodaTime;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 
@@ -8,8 +7,8 @@ namespace Rasm.S3;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBackend staging, Option<S3Interpreter.DeleteBatch> batch = default)
-    : StoreInterpreter(now) {
+internal sealed class S3Interpreter(Bucket objects, S3StageBackend staging, Option<S3Interpreter.DeleteBatch> batch = default)
+    : StoreInterpreter(objects.Now) {
     internal sealed class DeleteBatch(Bucket objects) {
         private sealed record Slot(string Key, Option<Precondition> When) {
             internal Atom<Option<Fin<bool>>> Result { get; } = Atom(Option<Fin<bool>>.None);
@@ -40,7 +39,7 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
                    .IterM(row => row.Slot.Result.SwapIO(_ => Some(Fin.Fail<bool>(new StorageFailure(WriteDisposition.NotStarted, row.Slot.Key, row.Cause))))
                        .Map(static _ => unit))
                let ready = round.Filter(slot => !blocked.ContainsKey(slot.Key))
-               from sent in objects.Bounded(toSeq(ready.Chunk(Bucket.DeleteLimit)).Strict(), items =>
+               from sent in ready.Chunk(Bucket.DeleteLimit).MapM(objects.Concurrency, items =>
                    objects.DeleteRound(toSeq(items.Select(static slot => (slot.Key, slot.When))).Strict())
                        .Bind(rows => toSeq(items.Zip(rows)).IterM(static row => row.First.Result.SwapIO(_ => Some(row.Second)).Map(static _ => unit))))
                select blocked.AddOrUpdateRange(ready.Choose(static slot => slot.Result.Value.Bind(result => result.Match(
@@ -71,7 +70,7 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
 
     protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
         => from pending in IO.lift(() => new DeleteBatch(objects))
-           from prepared in IO.lift(() => plan(new S3Interpreter(Now, objects, staging, Some(pending))))
+           from prepared in IO.lift(() => plan(new S3Interpreter(objects, staging, Some(pending))))
            from read in prepared.Submit()
            from flushed in pending.Flush()
            from result in read

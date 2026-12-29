@@ -23,20 +23,6 @@ namespace Rasm.Benchmarking;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record BenchHost {
-    public sealed record Headless : BenchHost;
-    public sealed record Metal(TimeProvider Clock) : BenchHost;
-    public sealed record Rhino : BenchHost;
-}
-
-internal enum BenchProfile {
-    Default = 0,
-    Proxy = 1,
-    Analysis = 2,
-    Simd = 3,
-    Trace = 4,
-}
-
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class PerformanceCoreEngineFactory : IEngineFactory {
     public IEngine Create(EngineParameters engineParameters) => new PerformanceCoreEngine(new EngineFactory().Create(engineParameters));
@@ -63,62 +49,73 @@ file sealed class HostThreadValidator : IValidator {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class BenchmarkEntry {
-    public static int Run(Assembly assembly, string[] args, BenchHost host, IConfig? additions = null) {
-        BenchProfile profile = Enum.Parse<BenchProfile>(Environment.GetEnvironmentVariable("BENCH_PROFILE") is { Length: > 0 } named ? named : nameof(BenchProfile.Default), ignoreCase: true);
+public closed record BenchHost {
+    public sealed record Headless : BenchHost;
+    public sealed record Metal(TimeProvider Clock, TimeSpan CompletionTimeout) : BenchHost;
+    public sealed record Rhino : BenchHost;
+
+    private enum Profile {
+        Default,
+        Proxy,
+        Analysis,
+        Simd,
+        Trace,
+    }
+
+    public int Run(Assembly assembly, string[] args, IConfig? additions = null) {
+        Profile profile = Environment.GetEnvironmentVariable("BENCH_PROFILE") is { Length: > 0 } named ? Enum.Parse<Profile>(named, ignoreCase: true) : Profile.Default;
         ManualConfig config = ManualConfig.CreateEmpty()
             .AddColumnProvider(DefaultColumnProviders.Instance)
             .AddColumn(StatisticColumn.OperationsPerSecond, StatisticColumn.Median, StatisticColumn.P90, StatisticColumn.P95)
             .AddLogger([.. DefaultConfig.Instance.GetLoggers()])
             .AddAnalyser([.. DefaultConfig.Instance.GetAnalysers()])
             .AddValidator([.. DefaultConfig.Instance.GetValidators()])
-            .AddValidator(host is BenchHost.Headless ? [] : [new HostThreadValidator(), InProcessValidator.FailOnError])
-            .AddDiagnoser(Diagnosers(profile, host))
+            .AddValidator(this is Headless ? [] : [new HostThreadValidator(), InProcessValidator.FailOnError])
+            .AddDiagnoser(Diagnosers(profile))
             .AddExporter(JsonExporter.Full)
-            .AddJob(Jobs(profile, host))
+            .AddJob(Jobs(profile))
             .WithBuildTimeout(Timeout.InfiniteTimeSpan)
             .WithArtifactsPath(Path.Join(Environment.GetEnvironmentVariable("ARTIFACTS_DIR") is { Length: > 0 } artifacts ? Path.Join(artifacts, "dotnet") : AppContext.BaseDirectory,
                 "bench", assembly.GetName().Name));
         _ = Optional(additions).Iter(config.Add);
 
         Summary[] Cases() => BenchmarkRunner.Run(assembly, config, args, CancellationToken.None);
-        Summary[] summaries = host is BenchHost.Metal metal ? MetalGpuDiagnoser.Measured(metal.Clock, Cases) : Cases();
+        Summary[] summaries = this is Metal metal ? MetalGpuDiagnoser.Measured(metal, Cases) : Cases();
         bool listed = ConfigParser.Parse(args, NullLogger.Instance).options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled };
         return listed || (summaries.Length > 0 && summaries.All(static summary => !summary.Reports.IsEmpty && summary.Reports.All(static report => report.Success))) ? 0 : 1;
     }
 
-    private static IDiagnoser[] Diagnosers(BenchProfile profile, BenchHost host) {
-        CaseDiagnoser<CpuCounterHandler> counters = new(benchmark => host is BenchHost.Rhino || benchmark.Descriptor.HasCategory(CpuCounterDiagnoser.ProcessCounters)
+    private IDiagnoser[] Diagnosers(Profile profile) {
+        CaseDiagnoser<CpuCounterHandler> counters = new(benchmark => this is Rhino || benchmark.Descriptor.HasCategory(CpuCounterDiagnoser.ProcessCounters)
             || benchmark.Descriptor.WorkloadMethod.ReturnType.GetMethod(nameof(Task.GetAwaiter)) is not null ? CpuCounterDiagnoser.ProcessCounters : null);
-        return (profile, host) switch {
-            (BenchProfile.Default, BenchHost.Metal) => [.. Diagnosers(profile, new BenchHost.Headless()), new CaseDiagnoser<MetalGpuHandler>()],
-            (BenchProfile.Default, _) => [
+        return (profile, this) switch {
+            (Profile.Default, _) => [
                 MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default,
                 new AllocationProfiler(EventPipeProfile.Jit), new CaseDiagnoser<NativeMemoryHandler>(), counters,
+                .. this is Metal ? Seq(new CaseDiagnoser<MetalGpuHandler>()) : [],
             ],
-            (BenchProfile.Trace, _) => [MemoryDiagnoser.Default, new AllocationProfiler(EventPipeProfile.CpuSampling), counters],
-            (BenchProfile.Analysis, BenchHost.Rhino) => throw new NotSupportedException("Disassembly reads the process a suite shares with Rhino, so Rhino suites take no analysis profile."),
-            (BenchProfile.Analysis, _) => [MemoryDiagnoser.Default, new DisassemblyDiagnoser(new DisassemblyDiagnoserConfig(maxDepth: 3, printSource: true))],
-            (BenchProfile.Proxy or BenchProfile.Simd, _) => [MemoryDiagnoser.Default],
+            (Profile.Trace, _) => [MemoryDiagnoser.Default, new AllocationProfiler(EventPipeProfile.CpuSampling), counters],
+            (Profile.Analysis, Rhino) => throw new NotSupportedException("Disassembly reads the process a suite shares with Rhino, so Rhino suites take no analysis profile."),
+            (Profile.Analysis, _) => [MemoryDiagnoser.Default, new DisassemblyDiagnoser(new DisassemblyDiagnoserConfig(maxDepth: 3, printSource: true))],
+            (Profile.Proxy or Profile.Simd, _) => [MemoryDiagnoser.Default],
         };
     }
 
-    private static Job[] Jobs(BenchProfile profile, BenchHost host) {
+    private Job[] Jobs(Profile profile) {
         Job tiered = Job.Default.WithJitTieringMode(JitTieringMode.Force);
         Job placed = OperatingSystem.IsMacOS() ? tiered.WithEngineFactory(new PerformanceCoreEngineFactory()) : tiered;
-        Job hosted = host is BenchHost.Headless ? placed : placed.WithToolchain(HostThreadValidator.HostThread);
+        Job hosted = this is Headless ? placed : placed.WithToolchain(HostThreadValidator.HostThread);
         Job warmed = hosted.WithLaunchCount(1).WithIterationTime(TimeInterval.FromMilliseconds(250)).WithMaxIterationCount(20);
         Job measured = warmed.WithWarmupCount(0);
-        return (profile, host) switch {
-            (BenchProfile.Default, BenchHost.Metal) => [warmed.AsDefault()],
-            (BenchProfile.Default, _) => [measured.AsDefault()],
-            (BenchProfile.Simd, BenchHost.Headless) => [
+        return (profile, this) switch {
+            (Profile.Default, _) => [(this is Metal ? warmed : measured).AsDefault()],
+            (Profile.Simd, Headless) => [
                 measured.WithId("BaselineSimd").AsBaseline(),
                 measured.WithId("Scalar").WithEnvironmentVariable("DOTNET_EnableHWIntrinsic", "0"),
                 .. RuntimeInformation.ProcessArchitecture is Architecture.X64 ? Seq(measured.WithId("NoAVX2").WithEnvironmentVariable("DOTNET_EnableAVX2", "0")) : [],
             ],
-            (BenchProfile.Simd, _) => throw new NotSupportedException("SIMD ablation gives each job a process of its own, and a hosted suite runs inside its host."),
-            (BenchProfile.Proxy or BenchProfile.Analysis or BenchProfile.Trace, _) => [hosted.WithWarmupCount(1).WithIterationCount(5).WithId(profile.ToString()).AsDefault()],
+            (Profile.Simd, _) => throw new NotSupportedException("SIMD ablation gives each job a process of its own, and a hosted suite runs inside its host."),
+            (Profile.Proxy or Profile.Analysis or Profile.Trace, _) => [hosted.WithWarmupCount(1).WithIterationCount(5).WithId(profile.ToString()).AsDefault()],
         };
     }
 }

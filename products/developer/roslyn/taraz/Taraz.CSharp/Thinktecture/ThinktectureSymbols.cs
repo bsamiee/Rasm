@@ -54,9 +54,6 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
     internal AttributeData? ValueObject(ITypeSymbol type)
         => PrimaryAttribute(type) is { } attribute && InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) ? attribute : null;
 
-    internal AttributeData? Closed(ITypeSymbol type)
-        => PrimaryAttribute(type) is { } attribute && !InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) ? attribute : null;
-
     internal bool IsSmartEnum(ITypeSymbol type)
         => PrimaryAttribute(type) is { } attribute && (InheritsFrom(attribute.AttributeClass, _keyedEnum) || InheritsFrom(attribute.AttributeClass, _keylessEnum));
 
@@ -78,11 +75,11 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
             : []);
 
     internal ImmutableArray<IMethodSymbol> Switches(INamedTypeSymbol owner)
-        => Closed(owner) is null ? [] : _switches.GetOrAdd(owner, type => [
+        => PrimaryAttribute(owner) is not { } attribute || InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) ? [] : _switches.GetOrAdd(owner, type => [
             .. GetMethods(type, "Switch", "SwitchPartially").Where(method => !method.IsStatic && IsGenerated(method)),
         ]);
 
-    private AttributeData? PrimaryAttribute(ITypeSymbol type)
+    internal AttributeData? PrimaryAttribute(ITypeSymbol type)
         => _attributes.GetOrAdd(type.OriginalDefinition, definition => definition.GetAttributes().FirstOrDefault(attribute =>
             InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) || InheritsFrom(attribute.AttributeClass, _keyedEnum)
             || InheritsFrom(attribute.AttributeClass, _keylessEnum) || InheritsFrom(attribute.AttributeClass, _regularUnion)

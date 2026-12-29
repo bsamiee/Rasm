@@ -13,12 +13,12 @@ namespace Rasm.Drafting.Annotation;
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LetteringForm {
-    public static readonly LetteringForm TypeA = new(QuantityValue.FromTerms(1, 14), QuantityValue.FromTerms(10, 14), QuantityValue.FromTerms(21, 14));
-    public static readonly LetteringForm TypeB = new(QuantityValue.FromTerms(1, 10), QuantityValue.FromTerms(7, 10), QuantityValue.FromTerms(15, 10));
+    public static readonly LetteringForm TypeA = new(QuantityValue.FromTerms(1, 14), QuantityValue.FromTerms(10, 14));
+    public static readonly LetteringForm TypeB = new(QuantityValue.FromTerms(1, 10), QuantityValue.FromTerms(7, 10));
 
     public QuantityValue StrokeRatio { get; }
     public QuantityValue LowercaseRatio { get; }
-    public QuantityValue LineSpacingRatio { get; }
+    public static QuantityValue LineSpacingRatio { get; } = QuantityValue.FromTerms(3, 2);
 
     public static Clause Source { get; } = Publication.Iso3098.At("Tables 1 and 2");
 }
@@ -41,7 +41,7 @@ public sealed record Lettering {
         LetteringForm.TypeB) { Source = Publication.As1100Part101.At("Table 4.1") };
     public static readonly Lettering AsmeY14 = new(
         UnitsNet.Length.FromInches(0.12m),
-        new(UnitsNet.Length.FromInches(0.12m), (UnitsNet.Length.FromInches(17), UnitsNet.Length.FromInches(0.24m))),
+        new(UnitsNet.Length.FromInches(0.12m), (SheetSize.AnsiC.Sides.Short, UnitsNet.Length.FromInches(0.24m))),
         LetteringForm.TypeB) { Source = Publication.AsmeY14Part2.At("Table I-1") };
     public static readonly Lettering Ncs = new(
         UnitsNet.Length.FromInches(QuantityValue.FromTerms(3, 32)), UnitsNet.Length.FromInches(QuantityValue.FromTerms(7, 32)),
@@ -63,7 +63,7 @@ public sealed record StyleMetrics {
         (Size, Scale, Convention, Lines) = (size, scale, convention, convention.Lines.At(size));
         (Height, Form) = (height.IfNone(convention.Lettering.Height.At(size)), form.IfNone(convention.Lettering.Form));
         LineThickness = Height * Form.StrokeRatio;
-        BaselineSpacing = Height * Form.LineSpacingRatio;
+        BaselineSpacing = Height * LetteringForm.LineSpacingRatio;
         Dimensions = dimensions.IfNone(() => DimensionMetrics.From(convention.Dimensions, Lines.Stroke(LineRole.Dimension).Width, Height, LineThickness, BaselineSpacing));
     }
 
@@ -81,7 +81,7 @@ public sealed record StyleMetrics {
     public UnitsNet.Length CharacterSpacing => LineThickness * 2;
     public UnitsNet.Length WordSpacing => LineThickness * 6;
     public UnitsNet.Length Resolution => Scale.ToModel(LineThickness);
-    public UnitsNet.Length MinimumParallelSpacing => UnitMath.Max(LineThickness * 2, UnitsNet.Length.FromMillimeters(0.7m));
+    public UnitsNet.Length MinimumParallelSpacing => LineWidth.Spacing(LineThickness);
 
     public DimensionMetrics Dimensions { get; }
 
@@ -175,7 +175,7 @@ public sealed record StyleMetrics {
     }
 
     private DrawingMarks Ended(Terminator end, Complex at, Complex inward) {
-        Complex size = inward * end.Length(Height).Millimeters.ToDouble();
+        Complex size = inward * Dimensions.ArrowLength.Millimeters.ToDouble();
         (Seq<Complex> outline, bool filled) = end.Shape switch {
             TerminatorShape.Circle circle => (toSeq(Range(0, 25)).Map(step => at + size * Complex.FromPolarCoordinates(circle.Radius, double.Tau * step / 24d)), circle.Filled),
             TerminatorShape.Path path => (path.Vertices.Map(vertex => at + size * new Complex(vertex.Along, vertex.Across)), path.Filled),
@@ -221,7 +221,7 @@ public sealed record StyleMetrics {
 
     public static Angle ReadableAngle(Angle lineAngle)
         => QuantityValue.IsFinite(lineAngle.Value)
-            ? ((lineAngle.Degrees % 360 + 540) % 360 - 180) switch {
+            ? (lineAngle.Degrees % 180) switch {
                 var degrees when degrees > 90 => Angle.FromDegrees(degrees - 180),
                 var degrees when degrees <= -90 => Angle.FromDegrees(degrees + 180),
                 var degrees => Angle.FromDegrees(degrees),

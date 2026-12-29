@@ -50,13 +50,13 @@ internal sealed record PaneRaster(DisplayBitmap Image, ResourceLease Lease) : ID
 }
 
 internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports, Func<HostSignal, IO<bool>> sent,
-    Func<Key, Option<(Point3d World, SKPoint Screen)>> target) : IDisposable {
+    Func<HashMap<Key, (Point3d World, SKPoint Screen)>> targets) : IDisposable {
     private sealed record Placement(PresentedPane Pane, Point3d World, SKPoint Screen, bool Raised) {
         internal SKPoint Offset => Pane.Frame.Location - Screen;
 
         internal bool SamePicture(Placement next)
             => ReferenceEquals(Pane.Painting, next.Pane.Painting) && Pane.Frame.Size == next.Pane.Frame.Size && Pane.Opacity.Equals(next.Pane.Opacity)
-                && Pane.Clip.Size == next.Pane.Clip.Size && Pane.Local(Pane.Clip.Location) == next.Pane.Local(next.Pane.Clip.Location);
+                && Pane.LocalClip == next.Pane.LocalClip;
     }
 
     private sealed class Tag(Key key, Func<RhinoView, bool> viewports, Func<HostSignal, IO<bool>> sent)
@@ -68,7 +68,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
         internal bool Placed(Option<Placement> next) {
             Option<Placement> prior = _placed;
             _placed = next;
-            bool pictured = prior.Exists(held => next.Exists(held.SamePicture));
+            bool pictured = (prior.IsNone && next.IsNone) || prior.Exists(held => next.Exists(held.SamePicture));
             if (!pictured) Cleared();
             return !pictured || prior.Exists(held => next.Exists(after => (held.World, held.Offset, held.Raised) != (after.World, after.Offset, after.Raised)));
         }
@@ -105,7 +105,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
         private Option<(PresentedPane Pane, SKPoint At)> Aimed(MouseState mouse)
             => from placed in _placed
                from view in Optional(mouse.View)
-               where placed.Pane.Visible && viewports(view)
+               where !placed.Raised && placed.Pane.Visible && viewports(view)
                let origin = view.ActiveViewport.WorldToClient(placed.World)
                let per = Client(mouse.DpiScale)
                select (placed.Pane, placed.Screen + new SKPoint((float)(mouse.Location.X - origin.X) / per, (float)(mouse.Location.Y - origin.Y) / per));
@@ -171,7 +171,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
                         _tags = _tags.Add(pane.Key, tag);
                         return tag;
                     }))))
-            .Map(tag => tag.Placed(pane.Region.Bind(target).Map(point => new Placement(pane, point.World, point.Screen, raised))));
+            .Map(tag => tag.Placed(pane.Region.Bind(targets().Find).Map(point => new Placement(pane, point.World, point.Screen, raised))));
 
     private bool Closed(HashMap<Key, Tag> gone) {
         _tags = _tags.RemoveRange(gone.Keys);

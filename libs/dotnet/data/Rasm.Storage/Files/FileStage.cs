@@ -68,10 +68,8 @@ internal sealed class FileStage {
         => FilePath.From(Path.Join(folder.To(), Path.ChangeExtension(Path.GetRandomFileName(), extension.To())));
 
     internal static IO<FolderPath> Reserved(FolderPath folder)
-        => NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(Fin<FolderPath> () => Enumerable.Range(0, 64)
-            .Select(_ => NativeFiles.TryCreate(Path.Join(folder.To(), Path.ChangeExtension(Path.GetRandomFileName(), Temporary.To()))))
-            .FirstOrDefault(static attempt => attempt.IsSome)
-            .IfNone(() => Fault.Of(StorageReason.Unavailable, folder)))));
+        => NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => NativeFiles.Create(
+            Path.Join(folder.To(), Path.ChangeExtension(Path.GetRandomFileName(), Temporary.To())))).RetryWhile(StorageReason.Taken.IsCauseOf)));
 
     internal static IO<Unit> Removed(FolderPath folder)
         => NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => Directory.Delete(folder, recursive: true)))

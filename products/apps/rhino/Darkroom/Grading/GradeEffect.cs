@@ -86,9 +86,13 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectStack {
+    extension<T>(Effect<T>) where T : class, IEffect<T> {
+        internal static Effect<T> Basis => EffectCatalog.Standard.Find<T>().IfNone(static () => Fault.Of(FinishingReason.Missing, T.Default).Throw<EffectKind<T>>()).First;
+    }
+
     extension(EffectChain stack) {
         public Option<Effect> Base<T>() where T : class, IEffect<T>
-            => EffectCatalog.Standard.Kinds.Find(static kind => kind is EffectKind<T>).Bind(kind => stack.Effects.Find(effect => effect.Plain && effect.Kind == kind));
+            => EffectCatalog.Standard.Find<T>().Bind(kind => stack.Effects.Find(effect => effect.Plain && effect.Kind == kind));
 
         public bool IsBase(Effect effect)
             => (effect switch {

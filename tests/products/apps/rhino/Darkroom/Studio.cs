@@ -51,7 +51,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
 
     internal static ViewRun Run(params Seq<(QueuedRender Entry, JobState State, int Saved)> views) {
         Guid submission = Guid.CreateVersion7();
-        EncodedBytes grade = ViewWork.Encoded(EffectCatalog.Standard.Initial).ThrowIfFail();
+        EncodedBytes grade = ViewWork.Effects.Encode(EffectCatalog.Standard.Initial).ThrowIfFail();
         return new(submission, views.Map(view => {
             ViewWork work = new(submission, view.Entry, grade, OutputCapture.Default);
             Instant opened = Instant.FromUnixTimeSeconds(0);
@@ -61,7 +61,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
                 State = view.State,
                 Started = Conversions.Present(view.Saved > 0, opened),
                 Rendered = toSeq(Range(0, view.Saved)).Map(index => new QueuedFrame(SequenceNumber.From(index).ThrowIfFail(), new WorkerId("studio", 1, opened), opened)).Strict(),
-            }, work, []);
+            }, work, ViewFrames.Empty);
         }).Strict());
     }
 

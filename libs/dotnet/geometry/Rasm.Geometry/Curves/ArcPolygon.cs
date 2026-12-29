@@ -82,10 +82,10 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     public static double Length(Seq<ArcVertex> path) => Sided(path).Init.Sum(static side => side.Arc.Length);
 
     public static Seq<Complex> Flattened(Seq<ArcVertex> path, double tolerance)
-        => (Sided(path).Init.Bind(side => side.Arc.Steps(tolerance)) + path.Last.Map(static end => end.Position).ToSeq()).Strict();
+        => (Sided(path).Init.Bind(side => side.Arc.Flattened(tolerance, includeEnd: false)) + path.Last.Map(static end => end.Position).ToSeq()).Strict();
 
     public Seq<Seq<Complex>> Flattened(double tolerance)
-        => Edges.Map(ring => ring.Bind(side => side.Arc.Steps(tolerance)).Add(ring[0].Arc.Start).Strict()).Strict();
+        => Edges.Map(ring => ring.Bind(side => side.Arc.Flattened(tolerance, includeEnd: false)).Add(ring[0].Arc.Start).Strict()).Strict();
 
     public double Area => Edges.Sum(static ring => Measured(ring));
 

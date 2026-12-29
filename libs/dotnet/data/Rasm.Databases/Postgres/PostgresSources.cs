@@ -33,16 +33,7 @@ internal sealed class ScopedTimeProvider(TimeProvider fallback) : TimeProvider {
 
     public override DateTimeOffset GetUtcNow() => _current.Value ?? fallback.GetUtcNow();
 
-    internal IO<T> Run<T>(Instant at, IO<T> work)
-        => IO.liftVAsync(async env => {
-            DateTimeOffset? prior = _current.Value;
-            _current.Value = at.ToDateTimeOffset();
-            try {
-                return await work.RunAsync(env).ConfigureAwait(false);
-            } finally {
-                _current.Value = prior;
-            }
-        });
+    internal IO<T> Run<T>(Instant at, IO<T> work) => work.Holding(_current, at.ToDateTimeOffset());
 }
 
 internal sealed class PostgresSources(PostgresAddress address, StoreSchema schema, MappingSchema mapping, DataOptions options, SqlDialect dialect, NpgsqlDataSource direct,
@@ -134,7 +125,7 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
                    let options = new StoreOptions()
                    let clock = new ScopedTimeProvider(address.Clock.IfNone(options.Events.TimeProvider))
                    from eventStore in Own(() => new DocumentStore(Configure(options, address, primary, clock)))
-                   from notices in Own(() => new PostgresListener(primary, Channel(address), now))
+                   from notices in Own(() => new PostgresListener(primary, address, now))
                    from daemon in address.Coordinator.Traverse(_ => Started(eventStore)).As()
                    select new PostgresSources(address, schema, mapping, new DataOptions().UseMappingSchema(mapping), dialect, primary,
                        Targeted(writer, TargetSessionAttributes.Primary), Targeted(reader, TargetSessionAttributes.PreferStandby),
@@ -191,8 +182,6 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
     internal static PostgresqlObjectName Named(EntityDescriptor entity) => new(entity.SchemaName ?? "public", entity.TableName, SchemaUtils.IdentifierUsage.General);
 
     internal static string Qualified(EntityDescriptor entity, string index) => $"{Quote(Named(entity).Schema)}.{Quote(index)}";
-
-    internal static string Channel(PostgresAddress address) => Bounded($"{address.DatabaseSchema}.notices");
 
     internal static string Owner(PostgresAddress address)
         => $"left(encode(sha256(convert_to(json_build_array(current_database(), {SqlCheck.Literal(address.DatabaseSchema)})::text, 'UTF8')), 'hex'), {sizeof(ulong) * 2}) || '_'";

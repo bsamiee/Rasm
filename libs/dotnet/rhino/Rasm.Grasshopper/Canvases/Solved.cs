@@ -93,7 +93,7 @@ internal static class ObjectState {
                select edits;
 
         private Fin<Seq<DocumentEdit>> Assigned(object? held, CancellationToken cancellationToken)
-            => from data in Port.Codec.Packed(Port.Access, held)
+            => from data in Port.Codec.Packed(Port.Access, held, cancellationToken)
                let targets = Field.Compact && Port.Placement is Placement.Repeated && Targets.Count != data.LeafCount
                    ? Targets.Filter(static target => target.Data is not null).Strict() : Targets
                from matched in Fault.Unless(Port.Placement is not Placement.Repeated || targets.Count == data.LeafCount,
@@ -216,5 +216,5 @@ internal static class ObjectState {
                 HostEvent.Of<ObjectEventArgs>(handler => owner.Expired += handler, handler => owner.Expired -= handler).Signal()
                     + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal(),
                 static (signals, stopped) => signals + stopped)
-            .PerTurn().Signal().Feed;
+            .Signal(perTurn: true).Feed;
 }

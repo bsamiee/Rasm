@@ -18,8 +18,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Fixtures">
-        <Compile Include="../../../../support/dotnet/Imaging/Plates.cs" Link="Pixels/Plates.cs" />
-        <Compile Include="../../../../support/dotnet/Rasm.Testing/PixelSamples.cs" Link="Pixels/PixelSamples.cs" />
-        <Compile Include="../../../../support/dotnet/Rasm.Testing/TemporaryFolder.cs" Link="Files/TemporaryFolder.cs" />
+        <Compile Include="../../../../support/dotnet/Imaging/Plates.cs" LinkBase="Pixels" />
+        <Compile Include="../../../../support/dotnet/Rasm.Testing/PixelSamples.cs" LinkBase="Pixels" />
+        <Compile Include="../../../../support/dotnet/Rasm.Testing/TemporaryFolder.cs" LinkBase="Files" />
     </ItemGroup>
 </Project>

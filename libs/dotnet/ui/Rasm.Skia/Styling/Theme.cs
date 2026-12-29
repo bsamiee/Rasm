@@ -19,6 +19,8 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
     public HashMap<Tier, TierStyle> Tiers { get; init; } = TierStyle.Standard;
     public StyleSheet Rules { get; init; } = StyleSheet.Empty;
 
+    internal HashMap<Tier, TierStyle> AllTiers => Tiers.Count == TierStyle.Standard.Count ? Tiers : TierStyle.Standard.Union(Tiers, static (_, _, stated) => stated);
+
     public static Theme Of(HostAppearance host)
         => new(host.ColorScheme, new Metrics(host.ControlHeight),
             new TypeScale(host.TextStyle, host.TextSize).Styled(TypeRole.Code, style => style with { TextStyle = host.CodeStyle }),
@@ -37,11 +39,10 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
 
     public static Theme Glass(Theme host)
         => host with {
-            Tiers = TierStyle.Standard.Union(host.Tiers, static (_, _, stated) => stated)
-                .Map(static (tier, style) => tier == Tier.Panel || tier == Tier.Body ? style : style with {
-                    Backdrop = new Backdrop.Glass(GlassStyle.Regular),
-                    Least = style.Least == Fraction.MaxValue ? Fraction.MinValue : style.Least,
-                }),
+            Tiers = host.AllTiers.Map(static (tier, style) => tier.Structural ? style : style with {
+                Backdrop = new Backdrop.Glass(GlassStyle.Regular),
+                Least = style.Least == Fraction.MaxValue ? Fraction.MinValue : style.Least,
+            }),
         };
 
     public static Theme Instrument(Theme host)
@@ -263,26 +264,21 @@ public sealed partial class Tier {
     public static readonly Tier Body = new(StyleRole.Body);
 
     public StyleRole Role { get; }
+    internal bool Structural => this == Panel || this == Body;
 }
 
 public sealed record TierStyle {
     private static readonly Backdrop.Blur s_frost = new(Gap.Margin) { Saturation = 1.8d };
     private static readonly TierStyle s_opaque = new() { Least = Fraction.MaxValue };
 
-    public static HashMap<Tier, TierStyle> Standard { get; } = [
-        (Tier.Panel, s_opaque), (Tier.Card, new TierStyle()), (Tier.Strip, new TierStyle()), (Tier.Tag, new TierStyle()), (Tier.Menu, new TierStyle()),
-        (Tier.Modal, s_opaque), (Tier.Body, s_opaque),
-    ];
+    public static HashMap<Tier, TierStyle> Standard { get; }
+        = toHashMap(toSeq(Tier.Items).Map(static tier => (tier, tier.Structural || tier == Tier.Modal ? s_opaque : new TierStyle())));
 
-    public static HashMap<Tier, TierStyle> Raised { get; } = [
-        (Tier.Panel, s_opaque),
-        (Tier.Card, new TierStyle { Backdrop = s_frost, Elevation = 1f }),
-        (Tier.Strip, new TierStyle { Backdrop = s_frost, Elevation = 1f }),
-        (Tier.Tag, new TierStyle { Backdrop = s_frost with { Radius = Gap.Float }, Elevation = 0.5f }),
-        (Tier.Menu, new TierStyle { Backdrop = s_frost, Elevation = 1f }),
-        (Tier.Modal, s_opaque with { Elevation = 1.5f }),
-        (Tier.Body, s_opaque),
-    ];
+    public static HashMap<Tier, TierStyle> Raised { get; } = Standard.Map(static (tier, style) =>
+        tier.Structural ? style
+        : tier == Tier.Modal ? style with { Elevation = 1.5f }
+        : tier == Tier.Tag ? style with { Backdrop = s_frost with { Radius = Gap.Float }, Elevation = 0.5f }
+        : style with { Backdrop = s_frost, Elevation = 1f });
 
     public Option<Backdrop> Backdrop { get; init; }
 

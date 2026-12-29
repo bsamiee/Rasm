@@ -24,13 +24,7 @@ namespace Rasm.RhinoCommon.PlugIns.Input;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class PromptOptions {
-    private static readonly ConditionalWeakTable<GetBaseClass, Dictionary<string, LocalizeStringPair>> s_shown = [];
-
-    private sealed record Lowering<TState, T>(Property<TState> Property, TState State, Func<Commit<TState>, IO<T>> Changed, Seq<TState> Targets)
-        : IShapeReader<Option<PromptRoute<T>>> where TState : notnull {
-        public Option<PromptRoute<T>> Read<TValue>() where TValue : notnull
-            => Property is Property<TState, TValue> { Write.IsSome: true } typed ? Lowered(typed, State, Changed, Targets) : None;
-    }
+    private static readonly ConditionalWeakTable<GetBaseClass, System.Collections.Generic.HashSet<string>> s_shown = [];
 
     private sealed record Listing<TState, T>(TState State, Func<Commit<TState>, IO<T>> Changed, Option<Func<IO<T>>> AfterOperation, Seq<TState> Targets)
         : CommandReader<TState, Option<PromptRoute<T>>> where TState : notnull {
@@ -50,14 +44,19 @@ internal static class PromptOptions {
                        .Bind(item => activate(Owner.State, item)).Bind(_ => resumed())));
         }
 
-        internal Seq<PromptRoute<T>> Rows(Row<TState> row)
-            => (row switch {
-                Command<TState> command => command.Read(this),
-                Field<TState> field when field.Shown(State) => field.Read(new Fielded(this)),
-                Field<TState> or Group<TState> or Display<TState> => None,
-            }).ToSeq() + (row.Shown(State) ? row.Children.Bind(Rows) : []);
+        internal Seq<PromptRoute<T>> Rows(Seq<Row<TState>> rows) {
+            Fielded reader = new(this);
+            return rows.Bind(Visit).Strict();
 
-        internal Option<PromptRoute<T>> Property(Property<TState> property) => property.Open(new Lowering<TState, T>(property, State, Changed, Targets));
+            Seq<PromptRoute<T>> Visit(Row<TState> row) {
+                bool shown = row.Shown(State);
+                return (row switch {
+                    Command<TState> command => command.Read(this),
+                    Field<TState> field when shown => field.Read(reader),
+                    Field<TState> or Group<TState> or Display<TState> => None,
+                }).ToSeq() + (shown ? row.Children.Bind(Visit) : []);
+            }
+        }
 
         public override Option<PromptRoute<T>> Read(Command<TState>.Change change)
             => Some(Labeled(change, (getter, name) => Plain(getter, name, None, hidden: !change.Shown(State), () => Changed(new Commit<TState>(name.English, change.Apply)))));
@@ -89,10 +88,8 @@ internal static class PromptOptions {
             Plain(getter, name, None, hidden: false, () => choice.Chosen(doc)))).Strict();
 
     internal static Seq<PromptRoute<T>> Of<TState, T>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed,
-        Seq<Row<TState>> rows, Option<Func<IO<T>>> afterOperation, Seq<TState> targets = default) where TState : notnull {
-        Listing<TState, T> listing = new(state, changed, afterOperation, targets);
-        return (properties.Choose(listing.Property) + rows.Bind(listing.Rows)).Strict();
-    }
+        Seq<Row<TState>> rows, Option<Func<IO<T>>> afterOperation, Seq<TState> targets = default) where TState : notnull
+        => new Listing<TState, T>(state, changed, afterOperation, targets).Rows(CommandOptions.Fields(properties, rows));
 
     internal static Seq<PromptRoute<T>> Choices<TValue, T>(string prompt, Seq<TValue> items, Option<TValue> current, Func<TValue, IO<T>> chosen) where TValue : notnull
         => items.Traverse(static item => ScriptWord.OptionName(NameOf(item), Item.Named(unit, item).Name).Map(name => (Item: item, Name: name))).As()
@@ -205,7 +202,7 @@ internal static class PromptOptions {
     private static IO<(int Option, IO<T> Then)> ListedValues<TValue, T>(GetBaseClass getter, LocalizeStringPair name, Seq<TValue> items, Option<TValue> current,
         Func<TValue, IO<T>> chosen, Func<TValue, string>? named = null) where TValue : notnull
         => from words in IO.lift(Valued(Named(items, named)))
-           let at = current.Bind(held => items.Map(static (item, index) => (Item: item, Index: index)).Find(row => row.Item.Equals(held)).Map(static row => row.Index))
+           let at = current.Bind(held => Conversions.Present(items.AsSpan().IndexOf(held, EqualityComparer<TValue>.Default)))
            from option in Listed(getter, name, words, at, index => IO.lift(Conversions.Required(items.At(index))).Bind(chosen))
            select option;
 
@@ -262,7 +259,7 @@ internal static class PromptOptions {
     // --- [WORDS]
 
     private static IO<LocalizeStringPair> Shown(GetBaseClass getter, Fin<LocalizeStringPair> word)
-        => IO.lift(() => word.Map(name => s_shown.GetValue(getter, static _ => [with(StringComparer.CurrentCultureIgnoreCase)]).TryAdd(name.Local, name)
+        => IO.lift(() => word.Map(name => s_shown.GetValue(getter, static _ => [with(StringComparer.CurrentCultureIgnoreCase)]).Add(name.Local)
             ? name : new LocalizeStringPair(name.English, name.English)));
 
     internal static IO<Unit> Cleared(GetBaseClass getter)
@@ -271,10 +268,13 @@ internal static class PromptOptions {
             return ignore(s_shown.Remove(getter));
         });
 
+    private static System.Collections.Generic.HashSet<string> Unique(Seq<Option<string>> words, StringComparer comparer)
+        => words.Somes().CountBy(static word => word, comparer).Where(static pair => pair.Value is 1).Select(static pair => pair.Key).ToHashSet(comparer);
+
     private static Seq<string> Words(Seq<string> names, Func<string, Fin<LocalizeStringPair>> worded) {
         Seq<Option<string>> words = names.Map(name => worded(name).ToOption().Map(static word => word.English)).Strict();
-        return names.Map((name, index) => words[index].Exists(word => words.Count(other => other.Exists(held => string.Equals(held, word, StringComparison.OrdinalIgnoreCase))) is 1)
-            ? name : string.Create(CultureInfo.InvariantCulture, $"Item{index + 1}{name}")).Strict();
+        System.Collections.Generic.HashSet<string> unique = Unique(words, StringComparer.OrdinalIgnoreCase);
+        return names.Map((name, index) => words[index].Exists(unique.Contains) ? name : string.Create(CultureInfo.InvariantCulture, $"Item{index + 1}{name}")).Strict();
     }
 
     private static Fin<Seq<LocalizeStringPair>> Valued(Seq<(string Name, Seq<string> Said)> choices)
@@ -283,15 +283,16 @@ internal static class PromptOptions {
 
     private static Seq<(string Name, Seq<string> Said)> Named<TValue>(Seq<TValue> items, Func<TValue, string>? named) where TValue : notnull {
         Seq<Option<string>> words = items.Map(static item => ScriptValue.Of(item).Word).Strict();
+        System.Collections.Generic.HashSet<string> unique = Unique(words, StringComparer.Ordinal);
         return items.Map((item, index) => {
             string label = named?.Invoke(item) ?? Item.Named(unit, item).Name;
-            return (words[index].Filter(word => words.Count(other => other == Some(word)) is 1).IfNone(label),
+            return (words[index].Filter(unique.Contains).IfNone(label),
                 item is bool ? words[index].Fold(Seq(label), static (said, word) => said.Add($"Value.{word}")) : Seq(label));
         }).Strict();
     }
 
     internal static Option<string> WordOf<TValue>(Seq<TValue> items, TValue value, Option<Func<TValue, string>> named) where TValue : notnull
-        => from place in items.Map(static (item, index) => (Item: item, Index: index)).Find(row => row.Item.Equals(value)).Map(static row => row.Index)
+        => from place in Conversions.Present(items.AsSpan().IndexOf(value, EqualityComparer<TValue>.Default))
            from words in Valued(Named(items, named.ValueUnsafe())).ToOption()
            select words[place].English;
 

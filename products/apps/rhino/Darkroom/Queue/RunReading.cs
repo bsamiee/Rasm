@@ -118,14 +118,14 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
     public Option<KeptGeneration> Generation(Guid entry, int moment) => JobOf(entry).Bind(job => FramesOf(job).Find(moment));
 
     public Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack)
-        => JobOf(entry.Id).Bind(static job => job.Work.Grade).Match(Some: ViewWork.Decoded, None: () => entry.Stack(looks, stack));
+        => JobOf(entry.Id).Bind(static job => job.Work.Grade).Match(Some: ViewWork.Effects.Decode, None: () => entry.Stack(looks, stack));
 
     internal HashMap<FileIdentity, (FolderPath Folder, Option<OutputTarget> Output, FileReceipt Receipt)> Published
         => toHashMap(from run in Work.ToSeq()
                      from job in run.Jobs
                      from destination in job.Job.Destination.ToSeq()
                      from shot in job.Job.Rendered
-                     from kept in job.Frames.Find(shot.Number.To()).ToSeq()
+                     from kept in job.Kept.Frames.Find(shot.Number.To()).ToSeq()
                      let targets = job.Work.Output.Targets
                      from file in targets.Zip(shot.Files).Map(row => (File: (FileIdentity)new FileIdentity.Print(kept, row.First.Recipe), Output: Some(row.First), Receipt: row.Second))
                          + shot.Files.Skip(targets.Count).Choose(receipt => job.Work.Output.Beside

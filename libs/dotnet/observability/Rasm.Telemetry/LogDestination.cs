@@ -10,7 +10,7 @@ namespace Rasm.Telemetry;
 
 [RegularUnion]
 public closed partial record LogDestination {
-    public sealed record File(string Path, long ArchiveAboveSize, FileArchivePeriod ArchiveEvery, int MaxArchiveFiles) : LogDestination {
+    public sealed record File(string Path, long ArchiveAboveSize = 8L << 20, FileArchivePeriod ArchiveEvery = FileArchivePeriod.Day, int MaxArchiveFiles = 7) : LogDestination {
         public int MaxArchiveDays { get; init; }
     }
 

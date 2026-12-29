@@ -1,6 +1,5 @@
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Video;
 
 namespace Rasm.Imaging.Warping;
@@ -23,7 +22,7 @@ public sealed partial record Echo : IEffect<Echo> {
         Picture now = context.Decoded(input);
         NodaTime.Duration time = context.Time.IfNone(NodaTime.Duration.Zero);
         return toSeq(Range(1, Delay > 0 ? 0 : Count - 1)).Traverse(Copy).As().Map(StreamFrame (copies) => new EchoFrame(this, now, context.Working) {
-            Copies = copies.Strict(), Runs = Delay > 0, Time = time, Number = Delay > 0 ? int.Max(0, PictureSequence.At(time, Clip.PicturesPerSecond)) : context.Number,
+            Copies = copies.Strict(), Runs = Delay > 0, Time = time, Number = Delay > 0 ? int.Max(0, PictureSequence.At(time, context.Rate)) : context.Number,
         });
 
         Fin<Picture> Copy(int index)

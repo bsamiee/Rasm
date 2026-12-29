@@ -33,7 +33,7 @@ public sealed record Deband(
 
     public Option<EffectReach> Reach(EffectContext context) => context.Reach(Evened(new Picture.Frame(), context));
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Some(context.Replacement(Evened(input, context)));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Some<EffectResult>(context.Generated(Evened(input, context)));
 
     private Debanding Evened(Picture input, EffectContext context)
         => new(input, (float)double.Min(Radius.Pixels(context.Canvas), int.Max(context.Canvas.Width, context.Canvas.Height)), Threshold, Dither) {
@@ -427,8 +427,7 @@ public closed record Deblurring : IEffect<Deblurring> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from placed in Strength.Plane(input, context)
            from restoring in Restoring(context)
-           from sharp in context.Smaller(input, restoring.Times, smaller => new Picture.Filtered(smaller(input), restoring.Filter with { Strength = placed }))
-           select Some<EffectResult>(sharp);
+           select Some<EffectResult>(context.Smaller(input, restoring.Times, (reduced, _) => new Picture.Filtered(reduced, restoring.Filter with { Strength = placed })));
 
     private Fin<(int Times, DeblurFilter Filter)> Restoring(EffectContext context) {
         double across = this switch {
@@ -444,10 +443,10 @@ public closed record Deblurring : IEffect<Deblurring> {
             Corners corners => Fin.Succ<Blur>(new CornerBlur((float)corners.Deviation.Pixels(context.Canvas) / times)),
             Pictured pictured => pictured.Path.ToFin(Fault.Of(ImagingReason.Missing, nameof(Pictured.Path))).Bind(context.Image).Map(frame => Picture.Of(frame, context.Encoding))
                 .Map(Blur (spreads) => pictured is { Columns: 1, Rows: 1 } ? spreads : new BlurSheet(spreads, pictured.Columns, pictured.Rows)),
-        }).Bind(blur => PixelExtent.Validated((context.Canvas.Width + times - 1) / times, (context.Canvas.Height + times - 1) / times).Map(whole => (times, new DeblurFilter(blur) {
-            Window = context.Window.Map(held => (whole, new Point(held.Origin.X / times, held.Origin.Y / times))),
+        }).Map(blur => (times, new DeblurFilter(blur) {
+            Window = context.Window.Map(held => (held.Extent.Reduced(times), new Point(held.Origin.X / times, held.Origin.Y / times))),
             Noise = Noise, Smoothness = Smoothness, Overshoot = Overshoot, Clipping = Clipping.IfNone(float.PositiveInfinity), Rounds = Rounds,
-        })));
+        }));
     }
 }
 

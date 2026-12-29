@@ -87,7 +87,7 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
 
     public Widget Passive() {
         return ReferenceEquals(this, Empty) ? this : Scoped().Project(static widget => {
-            bool shared = widget.Parts.GroupBy(static part => part.Identity).Any(static group => toSeq(group).Map(Occurrence).Distinct().Count > 1);
+            bool shared = widget.Parts.GroupBy(static part => part.Identity).Any(static group => group.Select(static part => part.Occurrence).Distinct().Skip(1).Any());
             return widget with {
                 Frame = None,
                 Menus = [],
@@ -95,14 +95,13 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
             };
         });
 
-        static Option<Key> Occurrence(WidgetPart part) => part.HoverInstance || part.Group.Bind(Occurrence);
         static WidgetPart Inert(WidgetPart part, bool shared) {
             Option<WidgetPart> group = part.Group.Map(owner => Inert(owner, shared));
             bool enabled = Settable(part) && group.ForAll(static owner => owner.Enabled);
             bool selected = enabled && Selected(part);
             WidgetStyleSheet sheet = WidgetStyleSheet.Base.Combine(part.StyleScope);
             WidgetStyle readout = part.Input is PartInput.Hold ? Handles.Engaged.Combine(part.ReadoutStyle) : part.ReadoutStyle;
-            return part with {
+            return part.Passive with {
                 Primitives = part.Primitives.Map(Drawn).Strict(),
                 Readout = part.Readout.Map(Written),
                 ReadoutStyle = selected && part.Readout.IsSome ? Baked(sheet[WidgetRole.Readout, part.Series].Combine(readout), readout) : readout,
@@ -110,14 +109,6 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
                 HoverInstance = shared ? part.HoverInstance : None,
                 Group = group,
                 Enabled = enabled,
-                Input = new PartInput.Passive(),
-                Secondary = None,
-                Click = None,
-                Step = None,
-                Scroll = None,
-                Tooltip = None,
-                FocusKey = None,
-                IsMenu = false,
             };
         }
 

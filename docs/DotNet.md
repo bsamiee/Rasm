@@ -200,6 +200,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies
+- The catalog includes packages available to new consumers. A lock lists the resolved graph of one project. A package absent from every lock can still have a catalog entry
 - Each package takes its own row, sorted by id, with versions in one column and comments in another, one space past the longest entry
 - `nx upgrade` moves each row on its own and realigns comments
 - `GlobalPackageReference` supplies shared analyzers. Projects outside central management receive the same analyzers as private package references
@@ -209,7 +210,7 @@ Catalog rules (`Directory.Packages.props`):
 - `assets/sdks/rhino/managed/` holds RhinoCommon, Eto and both Grasshopper APIs. The Mac switch writes XML and local DLLs. Git tracks the documentation and licenses
 - Forge fills the NuGet packages with the Windows daily assemblies for each target framework. The separate Mac reference uses the pinned app and takes the missing Eto XML from the Windows SDK
 - The panels in `Rasm.RhinoCommon` host Skia controls with the strong-named Eto assembly supplied by Rhino
-- Below `ToolTargetFramework`, `Runtime Line` uses `DotNetRuntimeLineMinimum` and bounds EF Core integrations and OpenTelemetry
+- Below `ToolTargetFramework`, `Runtime Line` uses `DotNetRuntimeLineMinimum` and bounds OpenTelemetry
 - `Transitive Pinning` rows hold packages no project names, pinned in every project but Roslyn components
 - NuGet matches each package ID to an exact name, then the longest matching prefix, then `*`. The fallback source is nuget.org
 - Source `local` maps RhinoCommon, Grasshopper, Grasshopper2, and LanguageExt.Core to `NUGET_LOCAL_SOURCE`
@@ -274,6 +275,7 @@ Facts the files cannot show:
 - `BC0103` stays a suggestion, as keys hold every environment variable evaluation reads
 - `tests/benchmarks/dotnet` sets `DebugType` `portable` in place of embedded PDBs
 - Nx commands set `DOTNET_CLI_USE_MSBUILD_SERVER=0`, as a server keeps the first copy of each task assembly it loads and a rebuilt one never runs
+- On macOS, Nx runs the selected SDK's managed `dotnet.dll` directly. Loading both the native CLI and the managed runtime registers `NwFramerSessionQueue` twice and sends an Objective-C runtime message to the formatter's diagnostic stream
 - Suites set it too, as MSBuild locks its server per home but opens one pipe per SDK, so a suite's server takes the pipe of the account's
 - Nx builds pass `-check` and `-mt:false`, as BuildCheck keeps unlocked state in each process
 - Nx builds start one compiler server per user and SDK, named in `SharedCompilationId`, as a server MSBuild starts ends with its build
@@ -369,7 +371,7 @@ Commands:
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
 - `hk check` formats changed C# files and builds changed file-based apps, whose warnings fail it
 - `nx check <project>` -> builds the project and its dependencies, then runs `dotnet format style`
-- `dotnet format style` reports `IDE0001` and `IDE0002` (redundant qualifiers, inferred type arguments), which Roslyn never reports in a build
+- `dotnet format style` reports `IDE0005` (unnecessary imports) and checks redundant qualifiers and inferred type arguments with `IDE0001` and `IDE0002`, which Roslyn never reports in a build
 - Both rules take most of that run, as they bind each call chain again without the name they test
 - `nx fix <project> -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
 - `nx fix <project>` prepares references and applies repairs even when the project fails analysis. Only `check` gives full diagnostics
@@ -450,7 +452,7 @@ Rhino host harness:
 - `RhinoInstallation.targets` alone resolves `RhinoApplication`: `Rhino <major>.app` in `~/Applications`, then `/Applications`, or the Windows registry
 - `RhinoApplication` on Linux is a variable of environment `dotnet`: McNeel's `rhino3d` package, unpacked in the store by Forge
 - Hosts require the same major as `RhinoSdkLine` and a build of its lower bound's day or later, as revisions count per platform
-- Hosted projects compile against SDK packages
+- Hosted projects compile against SDK packages. The in-process Rhino harness supplies direct project references to Diagnostics, RhinoCommon, Storage and Traversals. Grasshopper suites add `Grasshopper2` to select its entry point
 - In-process `net10.0` builds take `System.Drawing.Common` from `RhinoMacAssemblies`, as NuGet's assembly supports Windows alone
 - Launchers on macOS pass the account's Application Support folder in `HOST_APPLICATION_SUPPORT` before moving `HOME`
 - Each Rhino worker seeds its own profile from that folder and runs beside an open interactive Rhino

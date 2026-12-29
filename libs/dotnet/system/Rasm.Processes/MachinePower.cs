@@ -64,9 +64,6 @@ public closed partial record MachinePower {
 
     private const uint AssertionLevelOn = 255;
 
-    private const uint PowerRequestContextVersion = 0;
-    private const uint PowerRequestContextSimpleString = 1;
-
     private static readonly NodaTime.Duration s_maxTimer = NodaTime.Duration.FromMilliseconds(uint.MaxValue - 1);
 
     // --- [ACTIONS]
@@ -84,13 +81,10 @@ public closed partial record MachinePower {
         => IO.lift(PowerReason.From(reason)).Bind(valid => Awake(valid, body, scope));
 
     public static IO<T> Awake<T>(PowerReason reason, IO<T> body, AwakeScope scope = AwakeScope.System)
-        => Enum.IsDefined(scope) ? Held(reason.To(), scope, body)
-            : IO.fail<T>(new ProcessReason.Invalid(nameof(scope), "must name a supported power assertion"));
-
-    private static IO<T> Held<T>(string reason, AwakeScope scope, IO<T> body)
-        => OperatingSystem.IsMacOS() ? Asserted(reason, scope, body)
-            : OperatingSystem.IsWindows() ? Requested(reason, scope, body)
-            : OperatingSystem.IsLinux() ? Inhibited(reason, scope, body)
+        => !Enum.IsDefined(scope) ? IO.fail<T>(new ProcessReason.Invalid(nameof(scope), "must name a supported power assertion"))
+            : OperatingSystem.IsMacOS() ? Asserted(reason.To(), scope, body)
+            : OperatingSystem.IsWindows() ? Requested(reason.To(), scope, body)
+            : OperatingSystem.IsLinux() ? Inhibited(reason.To(), scope, body)
             : IO.fail<T>(new ProcessReason.Unsupported(scope switch {
                 AwakeScope.System => "System idle inhibition",
                 AwakeScope.Display => "Display idle inhibition",
@@ -125,13 +119,10 @@ public closed partial record MachinePower {
             AwakeScope.Display => IO.pure(("gnome-session-inhibit", new[] { "--inhibit=idle:suspend", $"--app-id={program}", $"--reason={reason}", "cat" })),
         };
         return inhibitor.Bind(command => WithChild(command.File, command.Arguments,
-            static (process, output) => Exited(process, output).Bind<T>(_ => new ProcessReason.Unstarted(Command(process.StartInfo))),
-            async (process, environment) => await ReadyAsync(process, environment.Token).ConfigureAwait(false)
-                ? await WhileInhibitedAsync(process, body, environment).ConfigureAwait(false)
-                : unit));
+            static (process, output) => Exited(process, output).Bind<T>(_ => new ProcessReason.Unstarted(Command(process.StartInfo))), body));
     }
 
-    private static IO<T> WithChild<T>(string executable, string[] arguments, Func<Process, string, Fin<T>> exited, Func<Process, EnvIO, ValueTask<Either<Unit, T>>>? held = null)
+    private static IO<T> WithChild<T>(string executable, string[] arguments, Func<Process, string, Fin<T>> exited, IO<T>? held = null)
         => IO.liftVAsync(async environment => {
             ProcessStartInfo start = new(executable, arguments) {
                 UseShellExecute = false,
@@ -144,7 +135,9 @@ public closed partial record MachinePower {
             using Process process = Start(start).ThrowIfFail();
             Task<string> completion = CollectAsync();
             try {
-                Either<Unit, T> outcome = held is null ? unit : await held(process, environment).ConfigureAwait(false);
+                Either<Unit, T> outcome = held is not null && await ReadyAsync(process, environment.Token).ConfigureAwait(false)
+                    ? await WhileInhibitedAsync(process, held, environment).ConfigureAwait(false)
+                    : unit;
                 return outcome switch {
                     Either<Unit, T>.Right completed => completed.Value,
                     _ => exited(process, await completion.ConfigureAwait(false)).ThrowIfFail(),
@@ -302,14 +295,13 @@ public closed partial record MachinePower {
 
     [SupportedOSPlatform("windows")]
     private static (SafeFileHandle Request, int Status) OpenRequest(string reason) {
-        nint text = Marshal.StringToCoTaskMemUni(reason);
-        try {
-            ReasonContext context = new(PowerRequestContextVersion, PowerRequestContextSimpleString, text, 0, 0, 0);
-            SafeFileHandle request = PowerCreateRequest(in context);
-            return (request, Marshal.GetLastPInvokeError());
-        } finally {
-            Marshal.FreeCoTaskMem(text);
+        SafeFileHandle request;
+        unsafe {
+            fixed (char* text = reason)
+                request = PowerCreateRequest(new(Version: 0, Flags: 1, (nint)text, 0, 0, 0));
         }
+
+        return (request, Marshal.GetLastPInvokeError());
     }
 
     [SupportedOSPlatform("windows")]

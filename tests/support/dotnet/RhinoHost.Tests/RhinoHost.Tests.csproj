@@ -8,11 +8,4 @@
 
         <TestHost>rhino</TestHost>
     </PropertyGroup>
-
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Projects">
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
-    </ItemGroup>
 </Project>

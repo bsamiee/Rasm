@@ -23,9 +23,10 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 public sealed record ObjectPart(Key Key, Seq<double> Measures, IO<GeometryBase> Geometry) {
     public Option<Func<ObjectAttributes, Fin<Unit>>> Dress { get; init; }
 
-    internal bool Matches(ObjectPart other, double tolerance)
-        => Key == other.Key && Measures.Count == other.Measures.Count
-            && Measures.Zip(other.Measures).ForAll(pair => double.Abs(pair.First - pair.Second) <= tolerance);
+    internal bool Matches(ObjectPart other, Tolerances tolerances)
+        => Measures.Count == other.Measures.Count && Measures.Zip(other.Measures).ForAll(pair =>
+            RhinoMath.EpsilonEquals(pair.First, pair.Second, double.Min(tolerances.Absolute,
+                RhinoMath.ZeroTolerance * double.Max(1d, double.Max(double.Abs(pair.First), double.Abs(pair.Second))))));
 }
 
 public sealed class CustomObjectDefinition<T>(
@@ -43,8 +44,6 @@ public sealed class CustomObjectDefinition<T>(
     }
 
     private sealed record Lineage(Guid Family, Transform Movement, Option<Guid[]> Copies);
-
-    private const double Unmoved = 1e-6;
 
     private const string GeometryStamp = nameof(GeometryStamp);
     private const string PartCount = nameof(PartCount);
@@ -134,10 +133,8 @@ public sealed class CustomObjectDefinition<T>(
         };
 
     private HostEvent<Func<HashMap<Guid, T>, IO<HashMap<Guid, T>>>> IndexUpdates(RhinoDoc doc) {
-        HostEvent<ObjectTableChange> lifecycle = Seq(DocumentEvents.ObjectAdded, DocumentEvents.ObjectDeleted,
-            DocumentEvents.ObjectUndeleted, DocumentEvents.ObjectPurged)
-            .Fold(HostEvent.Empty<ObjectTableChange>(), (events, change) => events + change.In(doc));
-        HostEvent<Seq<Guid>> changed = lifecycle.Choose(args => Some(args.TheObject is null ? Seq(args.ObjectId) : Affected(args.TheObject)))
+        HostEvent<Seq<Guid>> changed = (DocumentEvents.ObjectChanges(doc) + DocumentEvents.ObjectPurged.In(doc))
+                .Choose(args => Some(args.TheObject is null ? Seq(args.ObjectId) : Affected(args.TheObject)))
             + DocumentEvents.ObjectReplacing.In(doc).Choose(args => Some(Affected(args.OldRhinoObject) + Affected(args.NewRhinoObject)))
             + DocumentEvents.ObjectReplaced.In(doc).Choose(args => Some(args.Added.Find().Match(Some: Affected, None: () => Seq(args.Deleted.Id, args.Added.Id))))
             + DocumentEvents.UserDataTransformed.In(doc).Choose(args => Some(args.Revision.Find().Match(Some: Affected, None: () => Seq(args.Revision.Id))))
@@ -214,7 +211,7 @@ public sealed class CustomObjectDefinition<T>(
         return new(
             selected.Map(owners => owners.Map(row => new Entry<TRow>(row.Identity, shown(row.Owner.Id, row.State))).Strict()),
             (DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()
-                + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal() + CopiedGroups(doc).Signal()).PerTurn().Signal().Feed,
+                + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal() + CopiedGroups(doc).Signal()).Signal(perTurn: true).Feed,
             commit => Commits.Commit(doc, commit.Name,
                 (from owners in selected
                  from admitted in IO.lift(Fault.Unless(commit.Selection.ForAll(expected => expected.IsSubsetOf(owners.Map(static row => row.Identity))),
@@ -228,24 +225,22 @@ public sealed class CustomObjectDefinition<T>(
 
     // --- [STORAGE]
 
-    private Option<(ArchivableDictionary UserDict, ArchivableDictionary Stored)> StoredEntry(GeometryBase geometry) {
-        if (!geometry.HasUserData) return None;
-        ArchivableDictionary userDict = geometry.AttachedDictionary;
-        return userDict.TryGetDictionary(Codec.Name, out ArchivableDictionary held) ? Some((userDict, held)) : None;
-    }
+    private Option<(ArchivableDictionary UserDict, ArchivableDictionary Stored)> StoredEntry(GeometryBase geometry)
+        => geometry.SharedDictionary.Map(static shared => shared.Dictionary).Bind(dictionary =>
+            dictionary.TryGetDictionary(Codec.Name, out ArchivableDictionary held) ? Some((dictionary, held)) : None);
 
     private Option<ArchivableDictionary> Stored(GeometryBase geometry) => StoredEntry(geometry).Map(static entry => entry.Stored);
 
     internal void Invalidate(RhinoObject owner) => _ = _cache.Remove(owner);
 
-    private static int Count(ArchivableDictionary stored) => stored.TryGetInteger(PartCount, out int value) ? value : 1;
+    private static int Count(ArchivableDictionary stored) => stored.GetInteger(PartCount, 1);
 
-    private static string KeyOf(ArchivableDictionary stored) => stored.TryGetString(PartKey, out string key) ? key : "";
+    private static string KeyOf(ArchivableDictionary stored) => stored.GetString(PartKey, "");
 
     private static Option<Guid[]> Copies(ArchivableDictionary stored)
         => stored.TryGetValue(Duplication, out object trace) && trace is Guid[] birth ? Some(birth) : None;
 
-    private static Guid FamilyOf(ArchivableDictionary stored) => stored.TryGetGuid(Family, out Guid family) ? family : Guid.Empty;
+    private static Guid FamilyOf(ArchivableDictionary stored) => stored.GetGuid(Family, Guid.Empty);
 
     private static Transform Track(ArchivableDictionary stored)
         => stored.TryGetValue(Movement, out object value) && value is Transform motion ? motion : Transform.Identity;
@@ -256,7 +251,7 @@ public sealed class CustomObjectDefinition<T>(
             : unchecked((int)geometry.DataCRC(0));
 
     private static bool Current(int stamp, ArchivableDictionary stored)
-        => !stored.ContainsKey(TransformRefusal) && (!stored.TryGetInteger(GeometryStamp, out int held) || held == stamp);
+        => !stored.ContainsKey(TransformRefusal) && stored.GetInteger(GeometryStamp, stamp) == stamp;
 
     private static bool Follows(GeometryBase geometry, ArchivableDictionary stored, Transform motion)
         => !stored.ContainsKey(TransformRefusal) && stored.TryGetValue(Corners, out object held) && held is IEnumerable<double> places
@@ -394,9 +389,8 @@ public sealed class CustomObjectDefinition<T>(
                   : Listed(ready.Conditions, prior) | @catch(RhinoResults.Refused, static _ => IO.pure(Seq<ObjectPart>()))
               from after in Listed(ready.Conditions, ready.State)
               let lineage = new Lineage(FamilyOf(stored), Track(stored), Copies(stored))
-              let slack = Unmoved * ready.Conditions.Tolerances.Absolute
               let known = toHashMap(before.Map(static part => (part.Key, part)))
-              let kept = fun((ObjectPart part) => known.Find(part.Key).Exists(old => old.Matches(part, slack)))
+              let kept = fun((ObjectPart part) => known.Find(part.Key).Exists(old => old.Matches(part, ready.Conditions.Tolerances)))
               let others = assembly.ToSeq().Bind(held => held.Members.Filter(member => member.Id != owner.Id))
                   .Choose(member => Stored(member.Geometry).Map(part => (Key: KeyOf(part), Member: member))).Strict()
               let standing = toHashMap(others)
@@ -503,13 +497,11 @@ public sealed class CustomObjectDefinition<T>(
     public IO<Unit> Settled(RhinoDoc doc) => Settled(Pending(doc), doc.RuntimeSerialNumber);
 
     private Option<Copy> Copied(RhinoObject member)
-        => Stored(member.Geometry).Bind<Copy>(stored => stored.TryGetValue(Duplication, out object trace) && trace is Guid[] { Length: 3 or 6 } birth
-            ? birth switch {
-                [var source, var root, var turn, ..] when source != member.Id => new Copy(source, root, turn),
-                [_, _, _, var source, var root, var turn] when source != member.Id => new Copy(source, root, turn),
-                _ => None,
-            }
-            : None);
+        => Stored(member.Geometry).Bind(Copies).Bind<Copy>(birth => birth switch {
+            [var source, var root, var turn, ..] when birth.Length is 3 or 6 && source != member.Id => new Copy(source, root, turn),
+            [_, _, _, var source, var root, var turn] when source != member.Id => new Copy(source, root, turn),
+            _ => None,
+        });
 
     private Option<Guid> SourceRoot(RhinoDoc doc, RhinoObject source, ArchivableDictionary stored)
         => Count(stored) > 0 ? Conversions.Present(source.Id)
@@ -653,10 +645,8 @@ public sealed class CustomObjectDefinition<T>(
     }
 
     internal IEnumerable<ObjRef> Pick(RhinoObject owner, PickContext context, Func<IEnumerable<ObjRef>> picked)
-        => Picked.IsNone
-            ? picked()
-            : Picked.Bind(pick => Session.Run(IO.lift(() => State(owner)).Bind(state => pick(state, context))).ToOption())
-                .Match(Some: static found => found.AsEnumerable(), None: picked);
+        => Picked.Bind(pick => Session.Run(IO.lift(() => State(owner)).Bind(state => pick(state, context))).ToOption())
+            .Match(Some: static found => found.AsEnumerable(), None: picked);
 
     internal void Duplicated(RhinoObject owner, RhinoObject source) {
         Invalidate(owner);

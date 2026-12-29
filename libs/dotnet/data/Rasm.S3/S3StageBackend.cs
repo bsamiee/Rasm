@@ -19,19 +19,18 @@ internal sealed class StageLease : IDisposable {
     private const string Expiration = "lease-expires";
 
     private readonly Bucket _owner;
-    private readonly IO<Instant> _now;
     private readonly CancellationTokenSource _stop = new();
     private readonly CancellationToken _lifetime;
     private Option<ForkIO<Unit>> _renewing;
     private readonly Atom<(Revision Revision, Instant Expires)> _held;
     private int _busy;
 
-    internal StageLease(Bucket owner, IO<Instant> now, string key, Revision revision, Instant expires)
-        => (_owner, _now, Key, _held, _lifetime) = (owner, now, key, Atom((Revision: revision, Expires: expires)), _stop.Token);
+    internal StageLease(Bucket owner, string key, Revision revision, Instant expires)
+        => (_owner, Key, _held, _lifetime) = (owner, key, Atom((Revision: revision, Expires: expires)), _stop.Token);
 
     internal string Key { get; }
 
-    internal IO<bool> IsActive => _lifetime.IsCancellationRequested ? IO.pure(value: false) : _now.Map(at => at < _held.Value.Expires);
+    internal IO<bool> IsActive => _lifetime.IsCancellationRequested ? IO.pure(value: false) : _owner.Now.Map(at => at < _held.Value.Expires);
 
     internal static Fin<(Revision Revision, Instant Expires)> Read(string key, GetObjectMetadataResponse response)
         => (ObjectMetadata.Tag(key, response.ETag),
@@ -71,7 +70,7 @@ internal sealed class StageLease : IDisposable {
     }
 
     private IO<Unit> Renew((Revision Revision, Instant Expires) held)
-        => from at in _now
+        => from at in _owner.Now
            let remaining = (held.Expires - at).ToTimeSpan()
            from active in IO.lift(Fault.Unless(remaining > TimeSpan.Zero, StorageReason.Contended, Key))
            let expires = at + NodaTime.Duration.FromTimeSpan(_owner.LeaseDuration)
@@ -114,7 +113,7 @@ internal sealed class StageLease : IDisposable {
     public void Dispose() => _stop.Dispose();
 }
 
-internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBackend {
+internal sealed class S3StageBackend(Bucket owner) : StageBackend {
     private sealed record Claim(Precondition When, Option<string> SourceVersion = default);
 
     private sealed record StageDecision(Option<StagedSet> Committed, Seq<Claim> Claims = default, Option<Precondition> Pointer = default);
@@ -132,10 +131,7 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
 
     // --- [LEASES]
 
-    internal IO<Unit> Close()
-        => IO.lift(() => toSeq(_leases.Values).Strict())
-            .Bind(leases => leases.Map<K<IO, Unit>>(Released).PartitionFallible().As())
-            .Bind(static outcome => outcome.Fails.IsEmpty ? IO.pure(unit) : IO.fail<Unit>(Error.Many(outcome.Fails)));
+    internal IO<Unit> Close() => IO.lift(() => _leases.Values.Select(Released).RunEvery()).Flatten();
 
     protected override IO<T> Gate<T>(Guid stageId, string prefix, StageGate mode, IO<T> body) {
         string key = Folder(prefix, stageId) + LeaseSuffix;
@@ -170,7 +166,7 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
 
     private IO<StageLease> Acquire(string key)
         => (from held in owner.Head(key, response => StageLease.Read(key, response))
-            from at in now
+            from at in owner.Now
             from condition in IO.lift(held.Match(
                 Some: row => Fault.Unless(row.Expires <= at, StorageReason.Contended, (Key: key, row.Expires))
                     .Map<Precondition>(_ => new Precondition.Matching(row.Revision)),
@@ -179,7 +175,7 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
             from revision in StageLease.Put(owner, key, condition, expires)
                 .MapFail(error => StorageReason.Taken.IsCauseOf(error) || StorageReason.Conflict.IsCauseOf(error)
                     ? Fault.Of(StorageReason.Contended, key, inner: error) : error)
-            from lease in IO.lift(() => new StageLease(owner, now, key, revision, expires))
+            from lease in IO.lift(() => new StageLease(owner, key, revision, expires))
             from started in lease.Start()
             from tracked in IO.lift(() => _leases.TryAdd(key, lease))
             from registered in tracked ? IO.pure(unit) : lease.Release().Bind(_ => IO.fail<Unit>(Fault.Of(StorageReason.Contended, key)))
@@ -251,7 +247,7 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
         };
 
     protected override IO<Seq<FileReceipt>> SealEntries(Guid stageId, string prefix, Seq<StageEntry> entries, DigestKind digest)
-        => owner.Bounded(entries, entry => owner.Head(entry.StagedKey)
+        => entries.MapM(owner.Concurrency, entry => owner.Head(entry.StagedKey)
             .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.NotFound, entry.StagedKey))))
             .Bind(held => owner.Digested(held, digest))
             .Map(held => new FileReceipt(entry.DestinationKey, held.Blob.ByteCount, held.Digests[digest], Revision: held.Blob.Revision) { Headers = Some(held.Blob.Headers) }));
@@ -259,7 +255,7 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
     // --- [PUBLICATION]
 
     private IO<StageDecision> Planned(StagedSet manifest) {
-        return from claims in owner.Bounded(manifest.Entries.Zip(manifest.Receipts).Strict(), ClaimEntry)
+        return from claims in manifest.Entries.Zip(manifest.Receipts).MapM(owner.Concurrency, ClaimEntry)
                from pointer in manifest.Pointer.Traverse(held => Claimed(held.Key, held.Condition)).As()
                select new StageDecision(Some(manifest), claims, pointer);
 
@@ -282,8 +278,8 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
     protected override IO<(Seq<FileReceipt> Receipts, Option<Revision> PointerRevision)> Publish(StagedSet committed)
         => from recorded in ReadJson(Folder(committed.StagePrefix, committed.StageId) + DecisionSuffix, s_decision)
            from accepted in IO.lift(recorded.Filter(held => held.Claims.Count == committed.Entries.Count).ToFin(Fault.Of(StorageReason.Corrupt, committed.StageId)))
-           from outcomes in owner.Bounded(toSeq(committed.Entries.Zip(committed.Receipts).Zip(accepted.Claims).AsEnumerable().Index()).Strict(), row =>
-               Copy(committed.StageId, row.Index, row.Item.First.First, row.Item.First.Second, row.Item.Second).Try().runFin.As())
+           from outcomes in committed.Entries.AsEnumerable().Zip(committed.Receipts, accepted.Claims).Index().MapM(owner.Concurrency, row =>
+               Copy(committed.StageId, row.Index, row.Item.First, row.Item.Second, row.Item.Third).Try().runFin.As())
            from receipts in Settled(outcomes)
            from pointer in committed.Pointer.Traverse(held => Promoted(committed, held, receipts, accepted.Pointer)).As()
            select (receipts, pointer);
@@ -340,8 +336,8 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
                    ? IO.pure(marker.Map(sealedSet => sealedSet.Entries.Zip(sealedSet.Receipts)
                        .Choose(static pair => pair.Second.Revision.Map(revision => (pair.First.StagedKey, revision))).Strict()).IfNone([]))
                    : owner.Listed(new Page(Prefix: folder + '/')).Map(static items => items.Map(static item => (item.Key, item.Revision)))
-               from removed in owner.Bounded(payload, item => Removed(item.Item1, item.Item2))
-               from markers in owner.Bounded(Seq(prepared, sealedKey), key => owner.Head(key).Bind(found => found.Traverse(held => Removed(key, held.Blob.Revision)).As()))
+               from removed in payload.MapM(owner.Concurrency, item => Removed(item.Item1, item.Item2))
+               from markers in Seq(prepared, sealedKey).MapM(owner.Concurrency, key => owner.Head(key).Bind(found => found.Traverse(held => Removed(key, held.Blob.Revision)).As()))
                from decided in owner.Head(decision).Bind(found => found.Traverse(held => Removed(decision, held.Blob.Revision)).As())
                select unit;
     }

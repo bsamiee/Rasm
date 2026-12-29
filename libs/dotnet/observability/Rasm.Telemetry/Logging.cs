@@ -104,9 +104,9 @@ public static class Logging {
 
                 filters.MinLevel = current.MinimumLevel;
                 _ = current.Rules.Iter(filters.Rules.Add);
-                _ = rejected.Distinct().Where(rejection => !reported.Contains(rejection)).Iter(rejection =>
+                foreach (SettingRejection rejection in rejected.AsEnumerable().Except(reported))
                     factory.GetLogger(nameof(LogSettings)).Warn(
-                        "Setting {variable} ignored value {value}. Accepted values are {accepted}.", rejection.Setting, rejection.Value, rejection.Accepted));
+                        "Setting {variable} ignored value {value}. Accepted values are {accepted}.", rejection.Setting, rejection.Value, rejection.Accepted);
                 reported = reported.Union(rejected);
             }
         });

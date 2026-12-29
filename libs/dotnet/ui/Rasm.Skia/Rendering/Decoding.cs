@@ -1,15 +1,14 @@
-using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using BitFaster.Caching;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using Rasm.Typography;
 using SkiaSharp;
 using SkiaSharp.Resources;
 using SkiaSharp.Skottie;
-using SuperLinq;
 using Svg;
 using Svg.Model;
 using Svg.Skia;
@@ -74,8 +73,7 @@ internal abstract class Decoded : IDisposable {
         public override void Dispose() => image.Dispose();
     }
 
-    internal sealed class Played(Reel reel, SKCodec codec, ImageSource.Encoded source, NodaTime.Duration[] ends, SKImage first) : Decoded {
-        private static readonly Comparer<NodaTime.Duration> s_after = Comparer<NodaTime.Duration>.Create(static (end, clock) => end <= clock ? -1 : 1);
+    internal sealed class Played(Reel reel, SKCodec codec, ImageSource.Encoded source, Seq<NodaTime.Duration> ends, SKImage first) : Decoded {
         private readonly Lock _gate = new();
         private (int Index, Scoped<SKImage> Frame) _shown = (0, new Scoped<SKImage>(first));
         private bool _disposed;
@@ -89,7 +87,7 @@ internal abstract class Decoded : IDisposable {
 
                 NodaTime.Duration period = ends[^1];
                 int index = period > NodaTime.Duration.Zero
-                    ? int.Min(ends.Length - 1, ~System.Array.BinarySearch(ends, Elapsed(now, period), s_after))
+                    ? ends.AsSpan().UpperBound(Elapsed(now, period))
                     : 0;
                 if (index != _shown.Index)
                     reel.Frame(index).Iter(next => {
@@ -148,11 +146,11 @@ internal sealed class Reel(SKCodec codec, SKImageInfo raw, Option<(SKImageInfo O
 
     internal long ApproximateBytes => raw.BytesSize64 + remap.Map(static target => target.Output.BytesSize64).IfNone(0L);
 
-    internal Fin<NodaTime.Duration[]> Ends
+    internal Fin<Seq<NodaTime.Duration>> Ends
         => toSeq(Range(0, codec.FrameCount)).TraverseM(index => codec.EncodedFormat is SKEncodedImageFormat.Heif
                 ? Read(index).Bind(_ => Duration(index))
                 : Duration(index)).As()
-            .Map(static durations => durations.Scan(NodaTime.Duration.Zero, static (end, frame) => end + frame).Skip(1).ToArray());
+            .Map(static durations => durations.Scan(NodaTime.Duration.Zero, static (end, frame) => end + frame).Tail.Strict());
 
     internal Fin<Reel> Prepare()
         => Fault.Unless(_pixels.TryAllocPixels(raw), SkiaReason.Refused, raw).Bind(_ => remap.Match(
@@ -233,15 +231,11 @@ internal sealed class Decoding {
         if (requested.IsEmpty || !ImageRules.FinitePositive(content))
             return None;
 
-        SKSamplingOptions minification = rules.Rendering.Minification;
-        bool discrete = minification is { UseCubic: false, IsAniso: false, Filter: SKFilterMode.Nearest, Mipmap: SKMipmapMode.None };
-        SKSizeI pixels = encoded.Animated || rules.Scale.IsSome || discrete
+        SKSamplingOptions sampling = rules.Scale.IsSome ? SKSamplingOptions.Default : rules.Rendering.RasterMinification;
+        SKSizeI pixels = encoded.Animated || sampling == SKSamplingOptions.Default
             ? rules.FootprintPolicy.Rasterized(native.Width, native.Height, 1f, Some(native))
             : requested;
-        SKSamplingOptions sampling = pixels == native || discrete || rules.Scale.IsSome
-            ? SKSamplingOptions.Default
-            : minification.IsAniso ? new(SKFilterMode.Linear, SKMipmapMode.Linear) : minification;
-        return Some(new DecodedKey(encoded, pixels, sampling));
+        return Some(new DecodedKey(encoded, pixels, pixels == native ? SKSamplingOptions.Default : sampling));
     }
 
     internal Fin<LoadedArtwork> Load(ArtKey key)
@@ -270,7 +264,7 @@ internal sealed class Decoding {
 
     private static Fin<Decoded> Animated(ImageSource.Encoded held, SKCodec codec, DecodedKey key)
         => OpenReel(codec, key).Bind(reel => Try.lift(() => reel.Ends.Bind(ends =>
-                ends.Length is 0 ? Fault.Of(SkiaReason.Unreadable, codec.FrameCount)
+                ends.IsEmpty ? Fault.Of(SkiaReason.Unreadable, codec.FrameCount)
                     : reel.Frame(0).Map<Decoded>(first => new Decoded.Played(reel, codec, held, ends, first))))
             .Run().MapFail(error => reel.Using(_ => error)));
 
@@ -304,7 +298,7 @@ internal sealed class Decoding {
         SvgParameters parameters = new(
             Entities: null,
             Css: key.Classes.IsEmpty ? null : string.Concat(key.Classes.AsIterable().Select(static pair => string.Create(CultureInfo.InvariantCulture,
-                $".{pair.Key}{{fill:#{pair.Value.Red:x2}{pair.Value.Green:x2}{pair.Value.Blue:x2};fill-opacity:{pair.Value.Alpha / 255f}}}"))),
+                $".{pair.Key}{{fill:#{pair.Value.Red:x2}{pair.Value.Green:x2}{pair.Value.Blue:x2};fill-opacity:{(float)pair.Value.Alpha / byte.MaxValue}}}"))),
             CurrentColor: key.Current.Map(Drawn).ToNullable());
         return Loaded(static () => new SKSvg(), key.Source.Key, loaded => {
             _settings.CopyTo(loaded.Settings);
@@ -319,11 +313,16 @@ internal sealed class Decoding {
     private static Fin<Decoded> StillPixels(SKCodec codec, DecodedKey key, CancellationToken cancellation) {
         SKEncodedOrigin origin = codec.EncodedOrigin;
         SKImageInfo native = codec.Info is { AlphaType: SKAlphaType.Opaque } opaque ? opaque : codec.Info.WithAlphaType(SKAlphaType.Premul);
-        SKSizeI supported = key.Source.CanonicalSize(codec, key.Pixels);
-        SKImageInfo raw = native.WithSize(ImageSource.Encoded.Oriented(origin, supported).Shown);
+        SKSizeI requested = ImageSource.Encoded.Oriented(origin, key.Pixels).Shown;
+        float scale = (float)double.Max((double)requested.Width / native.Width, (double)requested.Height / native.Height);
+        SKSizeI proposed = codec.GetScaledDimensions(scale);
+        SKImageInfo raw = native.WithSize(Covers(proposed) ? proposed
+            : codec.GetScaledDimensions(Sequences.LowerBound(scale, 1f, ratio => Covers(codec.GetScaledDimensions(ratio)))));
         using SKBitmap pixels = new();
         return ReadAt(raw).BindFail(error => raw.Size == native.Size ? error : ReadAt(native))
             .Bind(_ => Shown()).Map<Decoded>(static image => new Decoded.Still(image));
+
+        bool Covers(SKSizeI size) => size.Width >= requested.Width && size.Height >= requested.Height;
 
         Fin<bool> ReadAt(SKImageInfo info) {
             cancellation.ThrowIfCancellationRequested();

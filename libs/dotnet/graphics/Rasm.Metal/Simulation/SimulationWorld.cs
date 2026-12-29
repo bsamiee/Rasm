@@ -84,7 +84,7 @@ public sealed unsafe class SimulationWorld : IDisposable {
             static growth => SimulationNative.simulation_crystal_destroy((simulation_crystal*)growth));
 
     public IO<Solver<OceanSea>> Ocean(OceanSea sea, uint side = 256u)
-        => Made(sea, static (_, held) => IO.pure(new BoundScene((_, pins) => (nint)pins.Of<simulation_ocean_sea>(new[] { held.Parameters() }))),
+        => Made(sea, static (_, held) => IO.pure(new BoundScene((_, pins) => (nint)pins.Of<simulation_ocean_sea>(held.Parameters()))),
             (world, stated, made, error) => SimulationNative.simulation_ocean_create(world, (simulation_ocean_sea*)stated, side, (simulation_ocean**)made, error),
             static (ocean, stated, error) => SimulationNative.simulation_ocean_edit((simulation_ocean*)ocean, (simulation_ocean_sea*)stated, error),
             static ocean => SimulationNative.simulation_ocean_destroy((simulation_ocean*)ocean));
@@ -99,7 +99,7 @@ public sealed unsafe class SimulationWorld : IDisposable {
         => Foaming(liquid, foam, side, static source => new() { liquid = (simulation_liquid*)source });
 
     private IO<Solver<OceanFoam>> Foaming<T>(Solver<T> water, OceanFoam foam, uint side, Func<nint, simulation_foam_scene> surface)
-        => Made(foam, (_, held) => IO.pure(new BoundScene((source, pins) => (nint)pins.Of<simulation_foam_scene>(new[] { surface(source) with { foam = held.Record } })) { Followed = water.Read }), (world, stated, made, error) => SimulationNative.simulation_foams_create(world, (simulation_foam_scene*)stated, side, (simulation_foams**)made, error),
+        => Made(foam, (_, held) => IO.pure(new BoundScene((source, pins) => (nint)pins.Of<simulation_foam_scene>(surface(source) with { foam = held.Record })) { Followed = water.Read }), (world, stated, made, error) => SimulationNative.simulation_foams_create(world, (simulation_foam_scene*)stated, side, (simulation_foams**)made, error),
             static (foams, stated, error) => SimulationNative.simulation_foams_edit((simulation_foams*)foams, (simulation_foam_scene*)stated, error),
             static foams => SimulationNative.simulation_foams_destroy((simulation_foams*)foams), capacity: side);
 

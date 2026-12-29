@@ -22,10 +22,10 @@ namespace Rasm.Materials.Metal;
 
 // --- [MATERIALS]
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public readonly union MaterialFormation(MaterialDesign, MaterialProgram);
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public closed record SceneMaterial {
     public sealed record Formed(MaterialFormation Formation) : SceneMaterial {
         public Vector2 CornerMeters { get; init; }
@@ -46,7 +46,7 @@ public closed record SceneMaterial {
     public float Depth { get; init; } = 1f;
 
     internal unsafe Fin<material_surface> Parameters(PinnedMemory pins, HashMap<MaterialDesign, MaterialProgram> programs) {
-        material_surface shared = new() { texel = material_texel.Unformed, extent = SceneShape.Meters(Extent), identity = Identity, depth = pins.Of<float>(new[] { Depth }) };
+        material_surface shared = new() { texel = material_texel.Unformed, extent = SceneShape.Meters(Extent), identity = Identity, depth = pins.Of<float>(Depth) };
         return this switch {
             Formed formed => formed.Formation switch {
                 MaterialProgram program => On(formed, program),
@@ -59,7 +59,7 @@ public closed record SceneMaterial {
         material_surface On(Formed formed, MaterialProgram held) => shared with {
             program = (material_program*)held.Native.DangerousGetHandle(),
             instance = (material_instance*)held.Design.Bound.ToOption().Map(design => (nint)formed.Instance.Parameters(design, pins)).IfNone(0),
-            environment = pins.Of<material_environment>(new[] { formed.Surroundings.Parameters(held.Library, pins) }),
+            environment = pins.Of<material_environment>(formed.Surroundings.Parameters(held.Library, pins)),
             corner = formed.CornerMeters,
             texels = formed.Texels.IfNone(0u),
         };
@@ -68,7 +68,7 @@ public closed record SceneMaterial {
 
 // --- [SHAPES]
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed record Fiber(
     float Roughness,
     float Spread,
@@ -82,7 +82,7 @@ public sealed record Fiber(
     internal shading_surface_fiber Parameters => new() { roughness = Roughness, spread = Spread, ior = Ior, tilt = (float)Tilt.Radians };
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public closed record SceneForm {
     public sealed record Plane : SceneForm {
         public UnitsNet.Length Thickness { get; init; }
@@ -131,7 +131,7 @@ public closed record SceneForm {
     }
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materials) {
     internal sealed record Contents(
         Option<MeshBody> Mesh, Option<SceneForm.Positions> Positions, Option<ReadOnlyMemory<material_strand_point>> Strands,
@@ -183,7 +183,7 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
                 SceneForm.Positions positions => sheets.Find(positions).ToFin(Fault.Of(MetalReason.Missing, positions))
                     .Map(sheet => shared with { form = material_form.positions, positions = (void*)(nint)sheet.Texture.Handle }),
                 SceneForm.Mesh { Body: var body } => meshes.Find(Placeless(body)).ToFin(Fault.Of(MetalReason.Missing, body))
-                    .Map(mesh => shared with { form = material_form.mesh, mesh = pins.Of<mesh_body>(new[] { mesh.Body }) }),
+                    .Map(mesh => shared with { form = material_form.mesh, mesh = pins.Of<mesh_body>(mesh.Body) }),
                 SceneForm.Strands strands => shared with {
                     form = material_form.strands,
                     points = pins.Of(strands.Rows),
@@ -198,7 +198,7 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
 
 // --- [CAMERAS]
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed record SceneFraming(Vector3 Toward) {
     public static SceneFraming Face { get; } = Of(NativeMethods.material_view_face);
     public static SceneFraming Grazing { get; } = Of(NativeMethods.material_view_grazing);
@@ -214,12 +214,12 @@ public sealed record SceneFraming(Vector3 Toward) {
     internal material_view Parameters => new() { toward = Toward, up = Up.IfNone(Vector3.Zero), distance = Distance, share = Share };
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public readonly union SceneCamera(SceneFraming, Camera);
 
 // --- [SAMPLING]
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public closed record SceneMethod {
     public sealed record Shaded : SceneMethod {
         public bool Sharp { get; init; }
@@ -235,7 +235,7 @@ public closed record SceneMethod {
     public sealed record Surfaces : SceneMethod;
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed record SceneSampling {
     private readonly material_sampling _held = NativeMethods.material_sampling_quick;
 
@@ -270,7 +270,7 @@ public sealed record SceneSampling {
 
 // --- [SCENES]
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
     public SceneLighting Light { get; init; } = SceneLighting.Photographic;
     public Seq<SceneCamera> Cameras { get; init; } = [SceneFraming.Face];

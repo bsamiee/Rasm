@@ -135,7 +135,7 @@ internal closed record MaterialParameter {
 
         internal bool Whole => Scalar is not (parameter_scalar.float32 or parameter_scalar.float16);
 
-        internal Arr<double> Read(ReadOnlySpan<byte> at, int count) {
+        internal Seq<double> Read(ReadOnlySpan<byte> at, int count) {
             double[] lanes = new double[count];
             ignore(Scalar switch {
                 parameter_scalar.float32 => Converted(MemoryMarshal.Cast<byte, float>(at)[..count], lanes),
@@ -145,7 +145,7 @@ internal closed record MaterialParameter {
                 parameter_scalar.uint8 => Converted(at[..count], lanes),
                 parameter_scalar.float16 => Converted(MemoryMarshal.Cast<byte, Half>(at)[..count], lanes),
             });
-            return toArray(lanes);
+            return toSeq(lanes);
         }
 
         internal Unit Write(ReadOnlySpan<double> lanes, Span<byte> at)
@@ -188,9 +188,9 @@ internal closed record MaterialParameter {
             }
 
             Seq<Seq<double>> Lit(Color color) {
-                Seq<Unicolour> tones = held.Map(static lanes => Color.From(toArray(lanes))).Strict();
+                Seq<Unicolour> tones = held.Map(Color.From).Strict();
                 double step = Enumerable.Average(tones, static tone => tone.Oklab.L) > 0.5d ? -part : part;
-                return tones.Map(tone => toSeq(color.To(new Unicolour(tone.Configuration, ColourSpace.Oklab, tone.Oklab.L + step, tone.Oklab.A, tone.Oklab.B, tone.Alpha.A)))
+                return tones.Map(tone => color.To(new Unicolour(tone.Configuration, ColourSpace.Oklab, tone.Oklab.L + step, tone.Oklab.A, tone.Oklab.B, tone.Alpha.A))
                     .Map(Within).Strict()).Strict();
             }
 
@@ -212,10 +212,10 @@ internal closed record MaterialParameter {
     }
 
     internal sealed record Color : Valued {
-        public static Unicolour From(Arr<double> lanes)
-            => new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2], toSeq(lanes).At(3).IfNone(1d));
+        public static Unicolour From(Seq<double> lanes)
+            => new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2], lanes.At(3).IfNone(1d));
 
-        public Arr<double> To(Unicolour color) => Gamut.StandardRgb.Linear(color) switch {
+        public Seq<double> To(Unicolour color) => Gamut.StandardRgb.Linear(color) switch {
             var rgb when Lanes is 4 => [rgb.X, rgb.Y, rgb.Z, rgb.W],
             var rgb => [rgb.X, rgb.Y, rgb.Z],
         };
@@ -293,8 +293,10 @@ internal sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
 
     public bool IsList => Parameter.Repeats && Entry.IsNone;
 
-    public Option<Arr<double>> Read(ReadOnlySpan<byte> record)
-        => Parameter is MaterialParameter.Valued valued ? Some(valued.Read(record[Offset..], Lane.IsSome ? 1 : valued.Lanes)) : None;
+    internal int Lanes => Lane.IsSome ? 1 : Parameter.Lanes;
+
+    public Option<Seq<double>> Read(ReadOnlySpan<byte> record)
+        => Parameter is MaterialParameter.Valued valued ? Some(valued.Read(record[Offset..], Lanes)) : None;
 
     public Unit Write(ReadOnlySpan<double> lanes, Span<byte> record)
         => Parameter is MaterialParameter.Valued valued ? valued.Write(lanes, record[Offset..]) : unit;
@@ -333,7 +335,7 @@ internal sealed record MaterialLooks {
 
     internal Option<PictureAppearance> Own(Option<MaterialRole> role, PictureAppearance look)
         => (Ground, role.Exists(static held => held is MaterialRole.Finish or MaterialRole.Wear)) switch {
-            ([_, _, _], true) when Palette.Of(MaterialParameter.Color.From(toArray(Ground))).Colors[0].Oklab is var under
+            ([_, _, _], true) when Palette.Of(MaterialParameter.Color.From(toSeq(Ground))).Colors[0].Oklab is var under
                 => Palette.Of(look.Palette.Colors.Filter(color => ShadingTypes.shading_oklab_difference(color.Oklab, under) >= Alike)
                     .Map(static color => (color.Color, (double)color.Share))).ToOption().Map(palette => look with { Palette = palette }),
             _ => look,
@@ -383,12 +385,15 @@ public sealed record MaterialListing {
 
     public static MaterialListing Current { get; } = Read(Source.Span, Beside());
 
+    private static readonly FrozenDictionary<string, TexelChannel> s_exchanged = Current.Channels.DistinctBy(static channel => channel.Exchange, StringComparer.Ordinal)
+        .ToFrozenDictionary(static channel => channel.Exchange, StringComparer.Ordinal);
+
     private static byte[] Beside() {
         string file = Path.Combine(Path.GetDirectoryName(typeof(MaterialListing).Assembly.Location) ?? AppContext.BaseDirectory, "rasm-materials-looks.json");
         return File.Exists(file) ? File.ReadAllBytes(file) : [];
     }
 
-    internal static Option<TexelChannel> Channel(string exchange) => toSeq(Current.Channels).Find(channel => string.Equals(channel.Exchange, exchange, StringComparison.Ordinal));
+    internal static Option<TexelChannel> Channel(string exchange) => s_exchanged.TryGetValue(exchange, out TexelChannel? channel) ? Some(channel) : None;
 
     public static MaterialListing Read(ReadOnlySpan<byte> source, ReadOnlySpan<byte> looks = default)
         => Decoded<MaterialListing>(source) with { Looks = looks.IsEmpty ? new() : Decoded<MaterialLooks>(looks) };
@@ -495,9 +500,11 @@ public sealed record MaterialListing {
         => from around in held.Record
            from named in step.IndexOf('[', StringComparison.Ordinal) switch {
                < 0 => Some((Name: step, At: Option<int>.None)),
-               var bracket => parseInt(step[(bracket + 1)..^1]).Map(at => (Name: step[..bracket], At: Some(at))),
+               var bracket when step.EndsWith(']') => parseInt(step[(bracket + 1)..^1]).Map(at => (Name: step[..bracket], At: Some(at))),
+               _ => None,
            }
            from parameter in around.Parameters.Find(member => string.Equals(member.Name, named.Name, StringComparison.Ordinal))
+           where named.At.ForAll(at => at >= 0 && (parameter is MaterialParameter.Rows || at < parameter.Count.IfNone(parameter is MaterialParameter.Valued ? parameter.Lanes : 0)))
            select (Within: Some(Member(around, held.Within, parameter, named.At)), Record: Inside(parameter));
 
     internal Option<MaterialRecord> Inside(MaterialParameter parameter)

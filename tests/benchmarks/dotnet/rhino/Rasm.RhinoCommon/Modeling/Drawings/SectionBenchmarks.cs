@@ -26,7 +26,7 @@ public class SectionBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(use(() => DeterministicFixtures.CreateClosedMeshBoxes(1, Subdivisions, cellSize: 60d, perturbation: 0d)[0]), (shell, cancellation) => {
+        => _scope = RhinoBenchHost.OpenSession(SceneSpec.CreateClosedMeshBoxes(1, Subdivisions, cellSize: 60d, perturbation: 0d).Map(static boxes => boxes[0]), (shell, cancellation) => {
             _box = shell.GetBoundingBox(accurate: true);
             Vector3d step = Vector3d.ZAxis * (_box.Diagonal.Z / (Planes + 1));
             FrameArray.Grid floors = new(new Plane(_box.Min + step, Vector3d.ZAxis), [(step, Planes)]);

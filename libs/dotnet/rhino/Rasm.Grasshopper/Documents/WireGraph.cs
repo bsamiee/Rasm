@@ -25,14 +25,14 @@ public sealed class WireGraph {
 
     public IReadOnlyDictionary<Guid, int> Ranks { get; }
 
-    private WireGraph(Connectivity connectivity) {
+    public WireGraph(Connectivity connectivity, int seed = 0) {
         _connectivity = connectivity;
         Graph = connectivity.AllNodes.Select(static node => node.Id)
             .ToBidirectionalGraph(id => connectivity.FindImmediateOutputs(id).Select(target => new SEquatableEdge<Guid>(id, target.Id)), allowParallelEdges: false)
             .ToArrayBidirectionalGraph();
         IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> components =
             Graph.CondensateStronglyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>();
-        (Ranks, _layers) = Ranked(components);
+        (Ranks, _layers) = Ranked(components, seed);
         Cycles = toSeq(components.Vertices)
             .Filter(static component => component.VertexCount > 1 || !component.IsEdgesEmpty)
             .Map(static component => toSeq(component.Vertices).Strict())
@@ -44,9 +44,7 @@ public sealed class WireGraph {
         });
     }
 
-    public static WireGraph Of(Connectivity connectivity) => new(connectivity);
-
-    private (FrozenDictionary<Guid, int> Ranks, Lazy<Seq<Seq<Guid>>> Layers) Ranked<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph)
+    private (FrozenDictionary<Guid, int> Ranks, Lazy<Seq<Seq<Guid>>> Layers) Ranked<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph, int seed)
         where TVertex : class, IVertexSet<Guid> where TEdge : IEdge<TVertex> {
         LayeredTopologicalSortAlgorithm<TVertex, TEdge> sort = new(graph);
         sort.Compute();
@@ -56,7 +54,7 @@ public sealed class WireGraph {
                 1 => new(() => Seq(toSeq(Graph.Vertices).Strict())),
                 _ => new(() => {
                     FrozenDictionary<Guid, int> order = Graph.Vertices.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
-                    SugiyamaLayoutAlgorithm<TVertex, TEdge, IVertexAndEdgeListGraph<TVertex, TEdge>> layout = new(graph, new SugiyamaLayoutParameters { MinimizeEdgeLength = false }) { Rand = new Random(0) };
+                    SugiyamaLayoutAlgorithm<TVertex, TEdge, IVertexAndEdgeListGraph<TVertex, TEdge>> layout = new(graph, new SugiyamaLayoutParameters { MinimizeEdgeLength = false }) { Rand = new Random(seed) };
                     layout.Compute();
                     return toSeq(sort.Layers.Select(layer => toSeq(layer
                         .OrderBy(component => layout.VerticesPositions[component].X)
@@ -82,13 +80,13 @@ public sealed class WireGraph {
                 .Map(source => new WireEnds(source, parameter.InstanceId)))
             .Strict();
 
-    public Seq<SEquatableEdge<Guid>> Redundant() => _redundant.Value;
+    public Seq<SEquatableEdge<Guid>> Redundant => _redundant.Value;
 
-    public string Dot()
+    public Seq<Seq<Guid>> Layers => _layers.Value;
+
+    public string Dot(GraphvizRankDirection direction = GraphvizRankDirection.LR)
         => Graph.ToGraphviz(algorithm => {
-            algorithm.GraphFormat.RankDirection = GraphvizRankDirection.LR;
+            algorithm.GraphFormat.RankDirection = direction;
             algorithm.FormatVertex += (_, args) => args.VertexFormat.Label = _connectivity.Find(args.Vertex, out ConnectiveObject node) ? node.Description : null;
         });
-
-    public Seq<Seq<Guid>> Layers() => _layers.Value;
 }

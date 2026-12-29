@@ -4,6 +4,7 @@ using System.IO.Hashing;
 using System.IO.MemoryMappedFiles;
 using System.Numerics;
 using System.Numerics.Tensors;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Text;
@@ -112,7 +113,7 @@ internal sealed record LaneSamples(int Lane, Point Corner, Seq<Rectangle> Seen, 
 }
 
 public sealed class PropertyPlane {
-    private const int BlockPixels = 1 << 12;
+    internal const int BlockBytes = 64 * 1024;
 
     public MaterialProperty Property => Channel.Property;
     internal TexelChannel Channel { get; }
@@ -168,8 +169,8 @@ public sealed class PropertyPlane {
         return channels.Map((channel, index) => new PropertyPlane(channel, extent, window, [.. samples[index]])).Strict();
 
         (float Least, float Most)[] Filled(int row) {
-            using SpanOwner<Vector4> texels = SpanOwner<Vector4>.Allocate(BlockPixels, AllocationMode.Clear);
-            int width = BlockPixels / channels.Count;
+            int width = int.Clamp(BlockBytes / Unsafe.SizeOf<Vector4>() / channels.Count, 1, window.Width);
+            using SpanOwner<Vector4> texels = SpanOwner<Vector4>.Allocate(width * channels.Count, AllocationMode.Clear);
             for (int at = 0; at < lanes.Length; at++)
                 rows[at][row] = GC.AllocateUninitializedArray<float>(window.Width);
             for (int left = 0; left < window.Width; left += width) {
@@ -177,7 +178,7 @@ public sealed class PropertyPlane {
                 Span2D<Vector4> block = texels.Span[..(channels.Count * count)].AsSpan2D(channels.Count, count);
                 fill(window.Y + row, window.X + left, block);
                 for (int at = 0; at < lanes.Length; at++)
-                    MemoryMarshal.Cast<Vector4, float>(block.GetRowSpan(lanes[at].Channel)).AsSpan2D(count, 4).GetColumn(lanes[at].Lane).CopyTo(rows[at][row].AsSpan(left, count));
+                    MemoryMarshal.Cast<Vector4, float>(block.GetRowSpan(lanes[at].Channel)).AsSpan2D(count, Vector128<float>.Count).GetColumn(lanes[at].Lane).CopyTo(rows[at][row].AsSpan(left, count));
             }
 
             return [.. rows.Select(lane => (TensorPrimitives.MinNumber(lane[row]), TensorPrimitives.MaxNumber(lane[row])))];

@@ -61,7 +61,7 @@ public sealed record AppearanceOptions : IDomains<AppearanceOptions> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoAppearance {
-    public static HostEvent<Unit> Changed { get; } = (RhinoTheme.Changed + RhinoTheme.Current.Signal).PerTurn().Signal();
+    public static HostEvent<Unit> Changed { get; } = (RhinoTheme.Changed + RhinoTheme.Current.Signal).Signal(perTurn: true);
 
     // --- [SCALE]
 

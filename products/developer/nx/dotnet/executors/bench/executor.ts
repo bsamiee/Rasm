@@ -7,6 +7,7 @@ import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Function, Record, Result, Schema, String } from 'effect';
 import { decodeBenchmarkDotNet } from '#/executors/bench/decode-benchmark-dotnet';
 import { restoreExecutor } from '#/executors/restore/executor';
+import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -58,7 +59,7 @@ const benchExecutor = Object.assign(
             const collect = Effect.fnUntraced(function* ({ root, environment }: Checkout, folder: string, framework: string) {
                 yield* fs.makeDirectory(folder);
                 const manifest = resolve(root, project);
-                const program = ['dotnet', 'run', '--no-build', '--project', manifest, '--configuration', configuration, '--framework', framework, '--', '--artifacts', folder, '--exporters', 'fulljson', ...benchmarkArguments, ...words] as const;
+                const program = [...(yield* MsbuildAnalyzer.sdk(root)).cli, 'run', '--no-build', '--project', manifest, '--configuration', configuration, '--framework', framework, '--', '--artifacts', folder, '--exporters', 'fulljson', ...benchmarkArguments, ...words] as const;
                 yield* runProcess(platform === 'darwin' ? ['caffeinate', '-dims', ...program] : program, { cwd: dirname(manifest), env: { ...environment, NX_WORKSPACE_ROOT: root, ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
                 const files = (yield* fs.glob(`**/{*${FULL_REPORT},*${SAMPLES}*.json}`, { root: folder })).map((path) => join(folder, path)).toSorted();
                 const [reports, samples] = Array.partition(files, Result.liftPredicate(String.endsWith(FULL_REPORT), Function.identity));

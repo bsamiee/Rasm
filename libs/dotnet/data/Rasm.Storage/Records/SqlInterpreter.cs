@@ -101,9 +101,9 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
             select (held.Db, Transaction: transaction))
             .ToFin(Fault.Of(StorageReason.Unsupported, (Engine: GetType(), Scope: AmbientScope)))
             .Map(held => Execution.Direct(InSession(held.Db,
-                () => WithSavepoint(held.Db, held.Transaction, () => work(this))).MapFail(Faulted)));
+                () => WithSavepoint(held.Transaction, () => work(this))).MapFail(Faulted)));
 
-    protected virtual IO<TResult> WithSavepoint<TResult>(DataConnection db, DbTransaction transaction, Func<IO<TResult>> work)
+    protected virtual IO<TResult> WithSavepoint<TResult>(DbTransaction transaction, Func<IO<TResult>> work)
         => (from name in IO.lift(static () => nameof(Operation.Savepoint) + Guid.NewGuid().ToString("N"))
             from saved in IO.liftAsync(env => transaction.SaveAsync(name, env.Token).ToUnit())
             select name)

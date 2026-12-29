@@ -37,7 +37,7 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
     }
 }
 
-internal sealed class MetalGpuMeter(TimeProvider clock) {
+internal sealed class MetalGpuMeter(BenchHost.Metal host) {
     private const string GpuDuration = "metal.gpu.duration";
     private const string ScheduleDuration = "metal.schedule.duration";
 
@@ -69,13 +69,19 @@ internal sealed class MetalGpuMeter(TimeProvider clock) {
     internal async ValueTask<(ArraySegment<double> Gpu, ArraySegment<double> Schedule)> CompletedAsync(CancellationToken cancellationToken) {
         long expected = Expected;
         int count = (int)(expected - _taken);
-        double[][] seconds = await Task.WhenAll(TakenAsync(_gpu), TakenAsync(_schedule)).WaitAsync(TimeSpan.FromSeconds(8), clock, cancellationToken).ConfigureAwait(false);
-        _taken = expected;
-        return _schedule.Reader.Count is 0
-            ? (seconds[0], seconds[1])
-            : throw new InvalidDataException($"More Metal command buffers completed than the benchmark stated through {nameof(MetalGpuDiagnoser.ExpectCommandBuffers)}.");
+        using CancellationTokenSource deadline = new(host.CompletionTimeout, host.Clock);
+        using CancellationTokenSource pending = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
+        try {
+            double[][] seconds = await Task.WhenAll(TakenAsync(_gpu), TakenAsync(_schedule)).ConfigureAwait(false);
+            _taken = expected;
+            return _schedule.Reader.Count is 0 && _gpu.Reader.Count is 0
+                ? (seconds[0], seconds[1])
+                : throw new InvalidDataException($"More Metal command buffers completed than the benchmark stated through {nameof(MetalGpuDiagnoser.ExpectCommandBuffers)}.");
+        } catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested) {
+            throw new TimeoutException(nameof(CompletedAsync), error);
+        }
 
-        Task<double[]> TakenAsync(Channel<double> completed) => completed.Reader.ReadAllAsync(cancellationToken).Take(count).ToArrayAsync(cancellationToken).AsTask();
+        Task<double[]> TakenAsync(Channel<double> completed) => completed.Reader.ReadAllAsync(pending.Token).Take(count).ToArrayAsync(pending.Token).AsTask();
     }
 }
 
@@ -86,8 +92,8 @@ public static class MetalGpuDiagnoser {
 
     internal static MetalGpuMeter Meter => s_meters.Value.Last.IfNone(static () => throw new InvalidOperationException("No Metal benchmark is running."));
 
-    internal static TResult Measured<TResult>(TimeProvider clock, Func<TResult> run) {
-        MetalGpuMeter meter = new(clock);
+    internal static TResult Measured<TResult>(BenchHost.Metal host, Func<TResult> run) {
+        MetalGpuMeter meter = new(host);
         using MeterListener listener = meter.Listen();
         _ = s_meters.Swap(active => active.Add(meter));
         try {

@@ -208,13 +208,15 @@ public sealed record Series {
 
     // --- [DISTRIBUTIONS]
 
-    public static Series Dodged(string name, Seq<float> values, Factor radius, Option<PhysicalAxis> along = default)
-        => Of(name, (values, radius, along: along.IfNone(PhysicalAxis.Horizontal)),
-            static (held, frame) => (Marks)Distributions.Dodged(frame, held.along, held.values, held.radius), Along(values, along));
+    public static Series Dodged(string name, Seq<float> values, Factor radius, Option<PhysicalAxis> along = default) {
+        PhysicalAxis axis = along.IfNone(PhysicalAxis.Horizontal);
+        return Of(name, (values, radius, axis), static (held, frame) => (Marks)Distributions.Dodged(frame, held.axis, held.values, held.radius), Along(values, axis));
+    }
 
-    public static Series Jittered(string name, Seq<float> values, Factor width, int seed = 0, Option<PhysicalAxis> along = default)
-        => Of(name, (values, width, seed, along: along.IfNone(PhysicalAxis.Horizontal)),
-            static (held, frame) => (Marks)Distributions.Jittered(frame, held.along, held.values, held.width, held.seed), Along(values, along));
+    public static Series Jittered(string name, Seq<float> values, Factor width, int seed = 0, Option<PhysicalAxis> along = default) {
+        PhysicalAxis axis = along.IfNone(PhysicalAxis.Horizontal);
+        return Of(name, (values, width, seed, axis), static (held, frame) => (Marks)Distributions.Jittered(frame, held.axis, held.values, held.width, held.seed), Along(values, axis));
+    }
 
     public static Series Hexbins(string name, Seq<Vector2> points, Factor radius)
         => Of(name, (points, radius), static (held, frame) => (Marks)Distributions.Hexbins(frame, held.points, held.radius), points);
@@ -228,8 +230,7 @@ public sealed record Series {
 
     public static Series Voronoi(string name, Seq<Vector2> sites) => Of(name, sites, static (held, frame) => (Marks)Meshes.Voronoi(frame, held), sites);
 
-    private static Seq<Vector2> Along(Seq<float> values, Option<PhysicalAxis> along)
-        => values.Map(value => along.IfNone(PhysicalAxis.Horizontal).With(new Vector2(float.NaN), value)).Strict();
+    private static Seq<Vector2> Along(Seq<float> values, PhysicalAxis axis) => values.Map(value => axis.With(new Vector2(float.NaN), value)).Strict();
 
     // --- [NETWORKS]
 
@@ -244,6 +245,6 @@ public sealed record Series {
             static (held, frame) => Flows.Sankey(frame, held.flows, (float)held.width, (float)held.gap), measured: false);
 
     public static Series Chord(string name, Seq<Flow> flows, Option<Seq<Key>> groups = default, Option<Fraction> gap = default, Option<Fraction> inner = default)
-        => Of(name, (flows, groups, gap: gap.IfNone(Fraction.Clamped(0.01f)), inner: inner.IfNone(Fraction.Clamped(0.9f))),
-            static (held, frame) => Flows.Chord(frame.Plane, held.flows, held.groups, (float)held.gap, (float)held.inner), measured: false) with { Plane = PlotPlane.Polar.Unit };
+        => Of(name, (flows, groups, gap, inner: inner.IfNone(Fraction.Clamped(0.9f))),
+            static (held, frame) => Flows.Chord(frame, held.flows, held.groups, held.gap, held.inner), measured: false) with { Plane = PlotPlane.Polar.Unit };
 }

@@ -7,30 +7,24 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Host">
-        <_SuiteHost>$(TestHost)$(BenchHost)</_SuiteHost>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Lock File" Condition="'$(_SuiteHost)' != '' and '$(_SuiteHost)' != 'rhino' and '$(NETCoreSdkRuntimeIdentifier)' != '$(MacOSRuntimeIdentifier)'">
-        <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.lock.json</NuGetLockFilePath> <!-- The committed lock holds the graph of the macOS app -->
-        <RestoreLockedMode>false</RestoreLockedMode>
-        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+        <_SuiteHost>$([MSBuild]::ValueOrDefault('$(TestHost)', '$(BenchHost)'))</_SuiteHost>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Testing" Condition="!@(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.CodeAnalysis.CSharp'))"> <!-- Suites of compiler components compile sources against the assemblies they run beside -->
-        <PackageReference Include="LanguageExt.Core" Exclude="@(PackageReference)" Condition="$(MSBuildProjectName.EndsWith('.Tests')) or $(MSBuildProjectName.EndsWith('.Benchmarks'))" />
-        <ProjectReference Include="$(MSBuildThisFileDirectory)Rasm.Testing/Rasm.Testing.csproj" Exclude="@(ProjectReference->'%(FullPath)')" Condition="$(MSBuildProjectName.EndsWith('.Tests'))" />
+    <ItemGroup Label="Testing" Condition="$(MSBuildProjectName.EndsWith('.Tests')) and !@(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.CodeAnalysis.CSharp'))">
+        <PackageReference Include="LanguageExt.Core" />
+        <ProjectReference Include="$(MSBuildThisFileDirectory)Rasm.Testing/Rasm.Testing.csproj" />
         <AssemblyAttribute Include="Xunit.AssemblyFixtureAttribute" Condition="'$(IsTestApplication)' == 'true'">
             <_Parameter1>typeof(Rasm.Testing.Fixtures)</_Parameter1>
             <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
         </AssemblyAttribute>
     </ItemGroup>
 
-    <ItemGroup Label="Benchmarking" Condition="$(MSBuildProjectName.EndsWith('.Benchmarks'))">
-        <PackageReference Include="BenchmarkDotNet;BenchmarkDotNet.Annotations" />
+    <ItemGroup Label="Benchmarking" Condition="'$(_IsBenchmark)' == 'true'">
+        <PackageReference Include="BenchmarkDotNet;BenchmarkDotNet.Annotations;LanguageExt.Core" />
         <ProjectReference Include="$(MSBuildThisFileDirectory)Rasm.Benchmarking/Rasm.Benchmarking.csproj" />
-        <Compile Include="$(MSBuildThisFileDirectory)ConsoleBenchHost.cs" Link="Host/ConsoleBenchHost.cs" Condition="'$(_SuiteHost)' == ''" />
+        <Compile Include="$(MSBuildThisFileDirectory)ConsoleBenchHost.cs" LinkBase="Host" Condition="'$(_SuiteHost)' == ''" />
     </ItemGroup>
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->

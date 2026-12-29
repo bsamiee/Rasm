@@ -13,7 +13,7 @@ namespace Taraz.CSharp.LanguageExt;
 public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
     Descriptors.TriedDispose, Descriptors.DroppedRelease, Descriptors.StagedRelease, Descriptors.SynchronousRelease, Descriptors.LeaseIdentity) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Prelude is null) return [];
 
         ValueSemantics values = host.Table(static start => new ValueSemantics(start));
@@ -130,7 +130,7 @@ public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnjoinedRaceRule() : CompilationStartAnalyzer(Descriptors.UnjoinedRace) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         ValueSemantics values = host.Table(static start => new ValueSemantics(start));
         INamedTypeSymbol? fork = package.Prelude is null ? null : host.Type("T:LanguageExt.ForkIO`1");
         INamedTypeSymbol? tokenSource = host.Type(typeof(CancellationTokenSource));
@@ -162,7 +162,7 @@ public sealed class UnjoinedRaceRule() : CompilationStartAnalyzer(Descriptors.Un
         static bool IsUsingLocal(ILocalSymbol local, IInvocationOperation race)
             => local.IsUsing || FirstAncestor<IUsingOperation>(race, scope => SkipConversions(scope.Resources) is ILocalReferenceOperation resource && IsSame(resource.Local, local)) is not null;
         IOperation? DisposedRead(IInvocationOperation race, CancellationToken cancellation)
-            => DeclaredOperations.ExpandedArguments(race).Select(branch => StartedTask(branch, race, cancellation)).OfType<IOperation>().SelectMany(static task => task.DescendantsAndSelf())
+            => CallGraph.ExpandedArguments(race).Select(branch => StartedTask(SkipConversions(branch), race, cancellation)).OfType<IOperation>().SelectMany(static task => task.DescendantsAndSelf())
                 .FirstOrDefault(read => read is ILocalReferenceOperation { Local: { Type: var type } local } && IsUsingLocal(local, race)
                     && !IsSame(type, tokenSource) && !CopiesValue(read, race)
                     && !(ContainingBody(read) == ContainingBody(race) && IsCallReceiver(read)));

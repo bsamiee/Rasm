@@ -38,8 +38,9 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     public PaintDevice Device { get; init; } = new PaintDevice.Raster();
     public SKImageInfo Format { get; init; } = new(0, 0, SKImageInfo.PlatformColorType, SKAlphaType.Premul);
     public SKSurfaceProperties Properties { get; init; } = new(SKPixelGeometry.Unknown);
+    public RenderCachePolicy Cache { get; init; } = RenderCachePolicy.Default;
 
-    private PaneRenderer Renderer => _renderer ??= new PaneRenderer(Device, Format, Properties);
+    private PaneRenderer Renderer => _renderer ??= new PaneRenderer(Device, Format, Properties, Cache);
 
     // --- [SIGNALS]
 

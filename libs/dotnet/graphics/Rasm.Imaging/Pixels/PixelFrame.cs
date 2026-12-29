@@ -33,6 +33,10 @@ public sealed partial class PixelExtent {
     public int ShortSide => int.Min(Width, Height);
     public PixelExtent Transposed => new(Height, Width);
 
+    public PixelExtent Reduced(int factor) => factor <= 1 ? this : new((Width - 1) / factor + 1, (Height - 1) / factor + 1);
+
+    internal static int Center(int index, int count, int size) => (int)((2L * index + 1L) * size / (2L * count));
+
     public Vector2 Point(Vector2 position) => position * new Vector2(Width, Height);
 
     public Rectangle Pixels(UnitRect area, int least = 0) {
@@ -146,10 +150,6 @@ public sealed class PixelFrame {
         public Vector4 Invoke(uint source) => new(new Vector3(source), 1f);
     }
 
-    private readonly struct Transforming(Func<Vector4, Vector4> convert) : IKernel<Vector4, Vector4> {
-        public Vector4 Invoke(Vector4 color) => convert(color);
-    }
-
     private readonly struct Encoding(ColorEncoding source, ColorEncoding target, bool associated) : IKernel<Vector4, Vector4> {
         private readonly Func<Vector4, Vector4> _convert = source.Transform(target);
 
@@ -182,6 +182,9 @@ public sealed class PixelFrame {
 
     public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Action<Span<float>> fill) : this(origin, size, extent, content)
         => fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
+
+    public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Func<int, Vector4> sample) : this(origin, size, extent, content)
+        => ParallelHelper.For(0, _pixels.Length, new Sampling(_pixels, sample), 1 << 12);
 
     private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content)
         : this(origin, size, extent, content, (long)size.Width * size.Height <= PixelExtent.MaximumPixels
@@ -243,11 +246,7 @@ public sealed class PixelFrame {
 
     // --- [CREATION]
 
-    public PixelFrame Sampled(PixelContent content, Func<int, Vector4> sample) {
-        PixelFrame frame = new(Origin, Size, Extent, content);
-        ParallelHelper.For(0, _pixels.Length, new Sampling(frame._pixels, sample), 1 << 12);
-        return frame;
-    }
+    public PixelFrame Sampled(PixelContent content, Func<int, Vector4> sample) => new(Origin, Size, Extent, content, sample);
 
     public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content, Option<int> width = default) {
         Vector4[] held = texels.ToArray();
@@ -313,14 +312,11 @@ public sealed class PixelFrame {
         (bool transposed, bool mirrored, bool inverted) = (orientation >= 5, orientation is 2 or 3 or 7 or 8, orientation is 3 or 4 or 6 or 7);
         return orientation is < 2 or > 8 ? this : Upright(transposed ? Size.Transposed : Size);
 
-        PixelFrame Upright(PixelExtent size) {
-            PixelFrame frame = new(default, size, size, Content) { Damage = Damage.Map(held => held with { Area = new Rectangle(0, 0, size.Width, size.Height) }).Strict() };
-            ParallelHelper.For(0, frame._pixels.Length, new Sampling(frame._pixels, at => {
+        PixelFrame Upright(PixelExtent size)
+            => new(default, size, size, Content, at => {
                 (int column, int row) = transposed ? (at / size.Width, at % size.Width) : (at % size.Width, at / size.Width);
                 return _pixels[(inverted ? Size.Height - 1 - row : row) * Size.Width + (mirrored ? Size.Width - 1 - column : column)];
-            }), 1 << 12);
-            return frame;
-        }
+            }) { Damage = Damage.Map(held => held with { Area = new Rectangle(0, 0, size.Width, size.Height) }).Strict() };
     }
 
     internal PixelFrame Placed(Point origin, PixelExtent extent) => new(origin, Size, extent, Content, _pixels, UInt32Samples) {
@@ -352,9 +348,7 @@ public sealed class PixelFrame {
                 block => Content.To(AlphaConvention.Straight)(_pixels, MemoryMarshal.Cast<float, Vector4>(block))) { Damage = Damage }
             : this;
 
-    public PixelFrame Map(PixelContent content, Func<Vector4, Vector4> transform)
-        => new(Origin, Size, Extent, content,
-            block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block), new Transforming(transform))) { Damage = Damage };
+    public PixelFrame Map(PixelContent content, Func<Vector4, Vector4> transform) => new(Origin, Size, Extent, content, index => transform(_pixels[index])) { Damage = Damage };
 
     public Fin<PixelFrame> Converted(ColorEncoding target)
         => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => stated == target ? this
@@ -394,15 +388,14 @@ public sealed class PixelFrame {
         => Converting(alpha, encoding).Map(convert => CopyRows(0, canvas[..(Extent.Width * Extent.Height)], alpha, convert.ValueUnsafe()));
 
     private Fin<Option<Action<Span<Vector4>>>> Converting(AlphaConvention alpha, Option<ColorEncoding> encoding)
-        => encoding.Match(
-            Some: target => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => {
+        => encoding.Filter(target => Content.Encoding != Some(target)).Traverse(target =>
+            Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map<Action<Span<Vector4>>>(stated => {
                 Encoding convert = new(stated, target, alpha == AlphaConvention.Associated);
-                return stated == target ? Option<Action<Span<Vector4>>>.None : Some<Action<Span<Vector4>>>(colors => colors.Into(colors, convert));
-            }),
-            None: static () => Option<Action<Span<Vector4>>>.None);
+                return colors => colors.Into(colors, convert);
+            })).As();
 
     private bool Holds(int top, int bottom, AlphaConvention alpha, Option<ColorEncoding> encoding)
-        => Origin.X is 0 && Size.Width == Extent.Width && Origin.Y <= top && bottom <= Origin.Y + Size.Height && Content switch {
+        => Origin.X is 0 && Size.Width == Extent.Width && Origin.Y <= top && bottom <= (long)Origin.Y + Size.Height && Content switch {
             PixelContent.Values => encoding.IsNone,
             PixelContent.Colors colors => colors.Alpha == alpha && encoding.ForAll(stated => colors.Stated == Some(stated)),
         };

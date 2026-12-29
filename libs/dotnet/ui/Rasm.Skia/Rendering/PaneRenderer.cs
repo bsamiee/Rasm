@@ -32,16 +32,15 @@ public sealed record PaneBackdrop {
     public bool Native { get; init; }
 }
 
-public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties) : IDisposable {
+public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties, Option<RenderCachePolicy> cache = default) : IDisposable {
     private sealed record Extent(bool Still, bool Snaps, int Nodes);
 
-    private const int StaticSubtreeThreshold = 8;
     private static readonly SKPaint s_clearPaint = new() { IsAntialias = true, BlendMode = SKBlendMode.Clear };
     private static readonly ColorValue s_ground = new ColorValue.Ground();
     private static readonly Paint s_mark = new ColorValue.Ink(Ink.Mark);
     private static readonly ConditionalWeakTable<LayoutNode, Extent> s_extents = [];
 
-    private readonly PaintCache _cache = new(device, target, properties);
+    private readonly PaintCache _cache = new(device, target, properties, new ResourcePool(cache.IfNone(RenderCachePolicy.Default)));
     private readonly Lock _drawGate = new();
 
     // --- [DRAWING]
@@ -209,8 +208,8 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
             (false, _, _) => unit,
             (true, true, _) when canvas.QuickReject(layout.LocalSubtreeBounds) => unit,
             (true, _, false) when opacity.IsNone && context.Tones.IsEmpty && context.Plot.IsNone
-                && ExtentOf(layout) is { Still: true, Nodes: >= StaticSubtreeThreshold } && !pass.Changes(layout.Path)
-                => Cached(canvas, pass, layout, context, alpha),
+                && ExtentOf(layout) is { Still: true } extent && extent.Nodes >= pass.Cache.Policy.SubtreeNodes && !pass.Changes(layout.Path)
+                => Cached(canvas, pass, layout, context, alpha, extent.Snaps),
             _ => DrawSelf(canvas, pass, layout, PaintedContext(canvas, pass, layout, context), alpha),
         };
     }
@@ -221,11 +220,10 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
             Tones = pass.Painting.Tones.Find(layout.Path).Filter(static own => !own.IsEmpty).IfNone(() => layout.View.Style.Role.IsNone ? context.Tones : []),
         };
 
-    private static Unit Cached(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, float alpha) {
+    private static Unit Cached(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, float alpha, bool snaps) {
         PaintContext positioned = PaintedContext(canvas, pass, layout, context);
-        SKMatrix recording = ExtentOf(layout).Snaps ? positioned.Grid : SKMatrix.Identity;
-        SubtreePictureKey key = new(layout, pass.Cache.Boundary.Headroom, recording);
-        SKPicture picture = pass.Cache.SubtreePictures.GetOrAdd(pass.Resources, key, () => PaintCache.Recorded(
+        SKMatrix recording = snaps ? positioned.Grid : SKMatrix.Identity;
+        SKPicture picture = pass.Cache.SubtreePictures.GetOrAdd(pass.Resources, (layout, pass.Cache.Boundary.Headroom, recording), () => PaintCache.Recorded(
             layout.LocalSubtreeBounds,
             recorded => {
                 using CanvasScope scoped = new(recorded);

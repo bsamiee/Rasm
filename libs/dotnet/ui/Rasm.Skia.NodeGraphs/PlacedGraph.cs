@@ -21,7 +21,6 @@ public sealed record PlacedBox<T>(T Value, SKRect Box, Seq<PlacedPort> Ports) wh
 
 public sealed class PlacedGraph {
     private readonly HashMap<Key, PlacedBox<GraphNode>> _nodes;
-    private readonly HashMap<PortKey, PlacedPort> _ports;
     private readonly HashMap<Key, PlacedBox<NodeFrame>> _frames;
     private readonly SpatialIndex<Key> _nodeIndex;
     private readonly SpatialIndex<PortKey> _portIndex;
@@ -44,7 +43,7 @@ public sealed class PlacedGraph {
 
     internal PlacedGraph(Graph graph, GraphLayout layout, Vector2 facing, CancellationToken token) {
         Graph = graph;
-        HashMap<Key, Vector2> sizes = graph.Nodes.Fold(HashMap<Key, Vector2>(), (map, node) => map.TryAdd(node.Key, node.Measured(layout, graph.Collapsed.Contains(node.Key))));
+        HashMap<Key, Vector2> sizes = toHashMap(graph.Nodes.Map(node => (node.Key, node.Measured(layout, graph.Collapsed.Contains(node.Key)))));
         Positions = new NodePlacement(graph, layout, sizes, token).Positions(facing);
         HashMap<Key, SKRect> boxes = sizes.Map((key, size) => SKRect.Create(Positions.Find(key).IfNone(Vector2.Zero), new SKSize(size)));
         Overlaps = GraphBounds.Overlaps(boxes.Filter((key, _) => graph.Placed.ContainsKey(key)));
@@ -56,8 +55,7 @@ public sealed class PlacedGraph {
                 return (frame, collapsed ? SKRect.Create(facing.X >= 0f ? whole.Left : whole.Right - width, facing.Y >= 0f ? whole.Top : whole.Bottom - layout.Cell.Y, width, layout.Cell.Y)
                     : whole, collapsed);
             })).Strict();
-        HashMap<Key, Key> hiding = frames.Filter(static frame => frame.Collapsed).Bind(static frame => frame.Frame.Nodes.Map(node => (Node: node, Frame: frame.Frame.Key)))
-            .Fold(HashMap<Key, Key>(), static (map, pair) => map.TryAdd(pair.Node, pair.Frame));
+        HashMap<Key, Key> hiding = toHashMap(frames.Filter(static frame => frame.Collapsed).Bind(static frame => frame.Frame.Nodes.Map(node => (node, frame.Frame.Key))));
         bool Within(Wire wire, Key frame) => hiding.Find(wire.From.Node) == Some(frame) && hiding.Find(wire.To.Node) == Some(frame);
 
         Nodes = toSeq(graph.Nodes.Filter(node => !hiding.ContainsKey(node.Key)).AsEnumerable().DistinctBy(static node => node.Key))
@@ -73,8 +71,7 @@ public sealed class PlacedGraph {
         _router = new(ports, obstacles, layout);
         Wires = _router.Route(wires, token: token);
         _nodes = toHashMap(Nodes.Map(static node => (node.Value.Key, node)));
-        _frames = Frames.Fold(HashMap<Key, PlacedBox<NodeFrame>>(), static (map, frame) => map.TryAdd(frame.Value.Key, frame));
-        _ports = ports.Fold(HashMap<PortKey, PlacedPort>(), static (map, port) => map.TryAdd(port.Key, port));
+        _frames = toHashMap(Frames.Map(static frame => (frame.Value.Key, frame)));
         _nodeIndex = SpatialIndex.Of(Nodes.Map(static node => (node.Box, node.Value.Key)));
         _portIndex = SpatialIndex.Of(ports.Map(static port => (SKRect.Create(port.At, SKSize.Empty), port.Key)));
         _wireIndex = SpatialIndex.Of(wires.Map(static wire => wire.Identity).Distinct().Choose(key => Wires.Find(key).Bind(static route => route.ToOption())
@@ -112,7 +109,7 @@ public sealed class PlacedGraph {
 
     public Option<PlacedBox<GraphNode>> FindNode(Key key) => _nodes.Find(key);
 
-    public Option<PlacedPort> FindPort(PortKey key) => _ports.Find(key);
+    public Option<PlacedPort> FindPort(PortKey key) => _router.Ports.Find(key);
 
     public Option<PlacedBox<NodeFrame>> FindFrame(Key key) => _frames.Find(key);
 

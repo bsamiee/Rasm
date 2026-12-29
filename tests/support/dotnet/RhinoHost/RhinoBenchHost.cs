@@ -58,7 +58,7 @@ public static class RhinoBenchHost {
 internal static partial class RhinoProcess {
     private static async partial Task<int> RunAsync(string[] args) {
         try {
-            return BenchmarkEntry.Run(typeof(RhinoBenchHost).Assembly, args, new BenchHost.Rhino(), ManualConfig.CreateEmpty()
+            return new BenchHost.Rhino().Run(typeof(RhinoBenchHost).Assembly, args, ManualConfig.CreateEmpty()
                 .AddValidator(new LicenseValidator())
                 .AddFilter(new SimpleFilter(static benchmark =>
                     (RhinoPlatform.Mode is not RhinoMode.Headless || !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))) &&

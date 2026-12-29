@@ -2,8 +2,6 @@ using System.Buffers.Binary;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Reflection;
-using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Foundation;
 using Metal;
 using Rasm.Imaging.Shading;
@@ -30,22 +28,10 @@ internal readonly union KernelBuffer(BoundRecord, BufferRange) {
 
 internal readonly union KernelArgument(Option<IMTLTexture>, KernelBuffer);
 
-internal sealed record ArgumentSlots(Action<nint, nuint, nuint> Bytes, Action<IMTLBuffer, nuint, nuint> Buffer) {
-    internal static ArgumentSlots Of(IMTLComputeCommandEncoder pass) => new(pass.SetBytes, pass.SetBuffer);
-
-    internal void Inline<T>(ReadOnlySpan<T> values, nuint slot) where T : unmanaged {
-        fixed (T* start = values)
-            Bytes((nint)start, (nuint)values.Length * (nuint)Unsafe.SizeOf<T>(), slot);
-    }
-}
-
 // --- [KERNELS]
 
 internal sealed record KernelRecord(Assembly Library, string Function, BoundRecord Record) {
     private const int InlineBytes = 4096;
-
-    private static readonly FrozenDictionary<ShaderFunction, string> s_names = Enum.GetValues<ShaderFunction>()
-        .ToFrozenDictionary(identity, static function => JsonNamingPolicy.SnakeCaseLower.ConvertName(function.ToString()));
 
     internal static Assembly Shaders { get; } = typeof(KernelRecord).Assembly;
 
@@ -61,8 +47,6 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
         => DistanceProgram.Of(field, frame).Bind(static shape => Fault.Unless(shape.Distances.IsNone, ImagingReason.Unsupported, nameof(DistanceField.Traced)).Map(_ => shape));
 
     internal static Seq<BoundRecord> Walked(DistanceProgram shape) => shape.Steps.Map(static step => BoundRecord.Of(step)).Strict();
-
-    internal static PixelKernel Kernel(ShaderFunction function) => new(Shaders, s_names[function]);
 
     // --- [ENCODING]
 
@@ -119,28 +103,36 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
                 .ToFin(Fault.Of(MetalReason.Refused, (Function, bound.Slot))))).Map(view => (bound.Slot, Held: view))
             : IO.pure(bound);
 
-    private static IO<Action<ArgumentSlots>> Argument(IMTLDevice device, KernelBuffer held, nuint slot)
+    private static IO<Action<IMTLComputeCommandEncoder>> Argument(IMTLDevice device, KernelBuffer held, nuint slot)
         => held switch {
-            BoundRecord { Bytes: { Length: <= InlineBytes } bytes } => IO.pure<Action<ArgumentSlots>>(slots => slots.Inline(bytes.Span, slot)),
-            BoundRecord { Bytes: var bytes } => use(IO.lift(() => Shared(device, bytes.Span))).Map<Action<ArgumentSlots>>(buffer => slots => slots.Buffer(buffer, 0, slot)),
-            BufferRange range => IO.pure<Action<ArgumentSlots>>(slots => slots.Buffer(range.Buffer, range.Offset, slot)),
+            BoundRecord { Bytes: { Length: <= InlineBytes } bytes } => IO.pure<Action<IMTLComputeCommandEncoder>>(pass => Inline(pass, bytes.Span, slot)),
+            BoundRecord { Bytes: var bytes } => use(IO.lift(() => Shared(device, bytes.Span))).Map<Action<IMTLComputeCommandEncoder>>(buffer => pass => pass.SetBuffer(buffer, 0, slot)),
+            BufferRange range => IO.pure<Action<IMTLComputeCommandEncoder>>(pass => pass.SetBuffer(range.Buffer, range.Offset, slot)),
         };
 
+    private static void Inline<T>(IMTLComputeCommandEncoder pass, ReadOnlySpan<T> values, nuint slot) where T : unmanaged {
+        unsafe {
+            fixed (T* start = values)
+                pass.SetBytes((nint)start, (nuint)values.Length * (nuint)sizeof(T), slot);
+        }
+    }
+
     private static Fin<IMTLBuffer> Shared(IMTLDevice device, ReadOnlySpan<byte> bytes) {
-        fixed (byte* start = bytes)
-            return Optional(device.CreateBuffer((nint)start, (nuint)bytes.Length, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, (long)bytes.Length));
+        unsafe {
+            fixed (byte* start = bytes)
+                return Optional(device.CreateBuffer((nint)start, (nuint)bytes.Length, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, (long)bytes.Length));
+        }
     }
 
     private Fin<Unit> Issued(
         CommandStream stream, WorkKey work, IMTLComputePipelineState pipeline, Seq<(shading_kernel_origin Origin, MTLSize Grid, MTLSize Group, bool Grouped)> pieces,
-        Seq<(nuint Slot, IMTLTexture Held)> textures, Seq<IMTLTexture> handles, (IMTLResource Resource, bool Written)[] touched, Seq<Action<ArgumentSlots>> arguments) {
+        Seq<(nuint Slot, IMTLTexture Held)> textures, Seq<IMTLTexture> handles, (IMTLResource Resource, bool Written)[] touched, Seq<Action<IMTLComputeCommandEncoder>> arguments) {
         using NSAutoreleasePool pool = new();
         return pieces.FoldM(unit, (_, piece) => stream.Dispatching(work, Threads(piece.Grid) * (piece.Grouped ? Threads(piece.Group) : 1d), touched).Map(pass => {
             pass.InsertDebugSignpost(Function);
             pass.SetComputePipelineState(pipeline);
-            ArgumentSlots slots = ArgumentSlots.Of(pass);
-            arguments.Iter(argument => argument(slots));
-            slots.Inline([piece.Origin.x, piece.Origin.y, 0u], ShadingTypes.shading_grid_origin_slot);
+            arguments.Iter(argument => argument(pass));
+            Inline(pass, [piece.Origin.x, piece.Origin.y, 0u], ShadingTypes.shading_grid_origin_slot);
             ignore(GroupBytes > 0 ? fun(() => pass.SetThreadgroupMemoryLength(((nuint)GroupBytes + 15) / 16 * 16, 0))() : unit);
             textures.Iter(bound => pass.SetTexture(bound.Held, bound.Slot));
             handles.Iter(resource => pass.UseResource(resource, MTLResourceUsage.Read));

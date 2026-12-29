@@ -138,12 +138,11 @@ public sealed record CircularArc {
 
     public Complex Normal(double t) => Complex.ImaginaryOne * Tangent(t);
 
-    public static Seq<CircularArc> Joined(Seq<CircularArc> lines, double tolerance) {
-        const double Turn = 1e-3d;
+    public static Seq<CircularArc> Joined(Seq<CircularArc> lines, double tolerance, double angularTolerance = 1e-3d) {
         (Seq<CircularArc> straight, Seq<CircularArc> others) = lines.Partition(static line => line is { IsLine: true, Length: > 0d });
-        return (Neighbors(straight.Map(static line => line.Tangent(0d).Phase is >= -Turn and < double.Pi - Turn ? line : line.Reversed()), static line => line.Tangent(0d).Phase, Turn)
+        return (Neighbors(straight.Map(line => line.Tangent(0d).Phase + angularTolerance is >= 0d and < double.Pi ? line : line.Reversed()), static line => line.Tangent(0d).Phase, angularTolerance)
             .Bind(alike => {
-                Complex way = alike.Fold(alike[0], static (longest, line) => line.Length > longest.Length ? line : longest).Tangent(0d);
+                Complex way = alike.Reduce(static (longest, line) => line.Length > longest.Length ? line : longest).Tangent(0d);
                 return Neighbors(alike.Map(line => (Across: way.Cross((line.Start + line.End) / 2d), From: way.Dot(line.Start), To: way.Dot(line.End))), static line => line.Across, tolerance).Bind(row => {
                     double across = row.Sum(static line => line.Across * (line.To - line.From)) / row.Sum(static line => line.To - line.From);
                     return toSeq(row.OrderBy(static line => line.From)).Fold(Seq<(double From, double To)>(), (held, line) => held.Last.Filter(last => line.From <= last.To + tolerance).Match(
@@ -239,9 +238,9 @@ public sealed record CircularArc {
         }
     }
 
-    internal Seq<Complex> Steps(double tolerance) {
-        int count = IsLine ? 1 : int.Max(1, (int)double.Ceiling(double.Abs(Sweep) / (2d * double.Acos(double.Max(0d, 1d - tolerance / Radius)))));
-        return toSeq(Range(0, count)).Map(step => At((double)step / count));
+    public Seq<Complex> Flattened(double tolerance, bool includeEnd = true) {
+        int count = IsLine ? 1 : int.Max(1, (int)double.Ceiling(double.Abs(Sweep) / (4d * double.Asin(double.Sqrt(double.Min(1d, tolerance / Radius) / 2d)))));
+        return toSeq(Range(0, includeEnd ? count + 1 : count)).Map(index => At((double)index / count));
     }
 
     internal CircularArc Spanning(Complex from, Complex to) {

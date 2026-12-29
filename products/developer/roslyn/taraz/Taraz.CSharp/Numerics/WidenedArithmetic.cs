@@ -12,7 +12,7 @@ namespace Taraz.CSharp.Numerics;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class WidenedProductRule() : CompilationStartAnalyzer(Descriptors.WidenedProduct) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        NumericTypes runtime = host.Table(static start => new NumericTypes(start));
+        NumericTypes runtime = NumericTypes.For(host);
         ImmutableArray<ISymbol> sizes = host.Members("O:System.Runtime.CompilerServices.Unsafe.SizeOf");
         bool IsSize(IOperation operand) => operand is ISizeOfOperation || (operand is IInvocationOperation call && IsOneOf(call.TargetMethod, sizes));
         ImmutableArray<BigInteger> Bounds(IOperation value)

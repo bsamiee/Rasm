@@ -47,7 +47,7 @@ public sealed class MetalTextureTests : IDisposable {
         using MaterialProgram program = await _library.Compile(sheet).RunAsync(token);
         using MaterialRaster raster = await program.Raster(s_panel).RunAsync(token);
         using SurfaceTexture target = await _library.Texture(s_extent).RunAsync(token);
-        MaterialWindow window = new() { Planes = [new(target, MaterialPlane.Every(MaterialProperty.Conductor))] };
+        MaterialWindow window = new() { Planes = [new(target, MaterialProperty.Conductor)] };
         await Expect.FailReasonAsync(Encoded(raster, window), MaterialReason.Unsupported);
         await raster.Write(window).RunAsync(token);
         target.Texels<Vector4>().Clear();

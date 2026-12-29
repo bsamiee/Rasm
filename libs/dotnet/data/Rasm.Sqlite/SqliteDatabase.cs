@@ -19,14 +19,14 @@ namespace Rasm.Sqlite;
 
 internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, SqliteSchema schema, SqliteConnection writer, sqlite3 writerHandle,
     string reader, int busyTimeoutMs) : System.IAsyncDisposable {
-    private sealed class SqliteInterrupt(sqlite3 handle) {
+    private sealed class SqliteInterrupt(sqlite3 handle, int interval) {
         private CancellationTokenRegistration _registration;
 
         internal CancellationToken Token { get; private set; }
 
         internal void Arm(CancellationToken token) {
             Token = token;
-            raw.sqlite3_progress_handler(handle, 1_000, static state => state is CancellationToken cancel && cancel.IsCancellationRequested ? 1 : 0, token);
+            raw.sqlite3_progress_handler(handle, interval, static state => state is CancellationToken cancel && cancel.IsCancellationRequested ? 1 : 0, token);
             _registration = token.UnsafeRegister(static state => raw.sqlite3_interrupt((sqlite3)state!), handle);
         }
 
@@ -41,7 +41,7 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
     private readonly AsyncSemaphore _readers = new(address.MaxReaders);
     private readonly Lock _admission = new();
     private readonly AsyncManualResetEvent _drained = new();
-    private readonly SqliteInterrupt _writeInterrupt = new(writerHandle);
+    private readonly SqliteInterrupt _writeInterrupt = new(writerHandle, address.ProgressInterval);
     private Task? _closing;
     private int _active;
     private Error? _savepointFailure;
@@ -106,7 +106,7 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
             bool writing = access is SqlAccess.Write;
             using EnvIO settlement = EnvIO.New(env.Resources, CancellationToken.None, env.Source, env.SyncContext);
             Fin<Option<int>> foreignKeys = Try.lift(() => suspendForeignKeys ? Some(ForeignKeys(handle, -1)) : None).Run();
-            SqliteInterrupt interrupt = access is SqlAccess.Read ? new SqliteInterrupt(handle) : _writeInterrupt;
+            SqliteInterrupt interrupt = access is SqlAccess.Read ? new SqliteInterrupt(handle, address.ProgressInterval) : _writeInterrupt;
             Fin<SqliteTransaction?> opened;
             Fin<T> body;
             try {
@@ -183,17 +183,15 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
         return current;
     }
 
-    internal IO<T> Savepoint<T>(DataConnection db, DbTransaction transaction, Func<IO<T>> work)
+    internal IO<T> Savepoint<T>(DbTransaction transaction, Func<IO<T>> work)
         => IO.lift(() => {
             string name = nameof(Savepoint) + Guid.NewGuid().ToString("N");
             transaction.Save(name);
             return name;
-        }).Using(_ => work(), (name, result) => IO.lift(() => (SqliteConnection)db.OpenDbConnection())
-            .Bind(connection => IO.lift(Handle(connection)))
-            .Bind(handle => IO.lift(() => SettleSavepoint(handle, transaction, name, result.IsFail))));
+        }).Using(_ => work(), (name, result) => IO.lift(() => SettleSavepoint(transaction, name, result.IsFail)));
 
-    private void SettleSavepoint(sqlite3 handle, DbTransaction transaction, string name, bool failed) {
-        if (raw.sqlite3_get_autocommit(handle) is not 0)
+    private void SettleSavepoint(DbTransaction transaction, string name, bool failed) {
+        if (raw.sqlite3_get_autocommit(writerHandle) is not 0)
             return;
 
         CancellationToken token = _writeInterrupt.Token;
@@ -278,7 +276,7 @@ internal static class SqliteNative {
             .Distinct()
             .Bind(root => Seq(runtime, portable).Distinct().Map(rid => Path.Join(root, "runtimes", rid, "native", module)).Add(Path.Join(root, module)))
             .Find(path => File.Exists(path) && Try.lift(() => {
-                connection.LoadExtension(path, VectorEntry);
+                LoadVector(connection, path);
                 return unit;
             }).Run().IsSucc);
     }
@@ -289,21 +287,15 @@ internal static class SqliteNative {
 internal static class SqliteBackup {
     internal static IO<Unit> Copy(SqliteConnection source, FilePath staged, FilePath destination, int pagesPerStep, int busyBudgetMs, TimeProvider clock)
         => from handle in IO.lift(SqliteDatabase.Handle(source))
-           from copied in Destination(staged).Using(connection => CopyTo(connection, handle, source.Database, pagesPerStep, busyBudgetMs, clock))
+           from copied in IO.lift(() => new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = staged.To(), Pooling = false }.ConnectionString))
+               .Using(connection =>
+                   from opened in IO.lift(connection.Open)
+                   from target in IO.lift(SqliteDatabase.Handle(connection))
+                   from backedUp in IO.lift(() => Start(target, connection.Database, handle, source.Database))
+                       .Using(operation => Stepped(operation, target, pagesPerStep, busyBudgetMs, clock), static operation => IO.lift(operation.Dispose))
+                   select backedUp)
            from distinct in Distinct(handle, source.Database, destination)
            select distinct;
-
-    private static IO<SqliteConnection> Destination(FilePath staged)
-        => IO.lift(() => new SqliteConnection(new SqliteConnectionStringBuilder {
-            DataSource = staged.To(), Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false,
-        }.ConnectionString));
-
-    private static IO<Unit> CopyTo(SqliteConnection destination, sqlite3 source, string database, int pagesPerStep, int busyBudgetMs, TimeProvider clock)
-        => from opened in IO.lift(destination.Open)
-           from target in IO.lift(SqliteDatabase.Handle(destination))
-           from backedUp in IO.lift(() => Start(target, destination.Database, source, database))
-               .Using(operation => Stepped(operation, target, pagesPerStep, busyBudgetMs, clock), static operation => IO.lift(operation.Dispose))
-           select backedUp;
 
     private static IO<Unit> Distinct(sqlite3 source, string database, FilePath destination)
         => from filename in IO.lift(() => Optional(raw.sqlite3_db_filename(source, database).utf8_to_string()).Filter(static path => path.Length > 0))

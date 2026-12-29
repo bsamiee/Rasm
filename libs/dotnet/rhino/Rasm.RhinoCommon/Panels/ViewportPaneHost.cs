@@ -60,7 +60,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
                                 MouseEventKind.Leave => mouse.Sample.Exists(sample => _pointedView != Some(sample.View.RuntimeSerialNumber)) ? unitIO : Left(),
                                 MouseEventKind.EndMove or MouseEventKind.Down or MouseEventKind.EndDown or MouseEventKind.Up or MouseEventKind.EndUp or MouseEventKind.DoubleClick => unitIO,
                             })).IfNone(unitIO)
-           from styled in RhinoAppearance.Changed.Within(_ => Appearance.Bind(appeared => Sent(appeared)).Map(static _ => unit))
+           from styled in RhinoAppearance.Changed.Within(_ => Appearance.Bind(appeared => _answer(appeared)).Map(unit))
            from typed in when(OperatingSystem.IsWindows() && _area.IsSome, HeldKeys.Pressed.Within(Pressed)).As()
            select unit;
 
@@ -90,7 +90,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
 
     private IO<Unit> Pressed(ConsoleKey key)
         => _shown.Entering.IsSome || _docked is EtoPaneHost { Docked.HasFocus: true } ? unitIO
-            : HeldKeys.Read.Bind(keys => Sent(new InputEvent.Pressed(key) { Modifiers = keys.Modifiers })).Map(static _ => unit);
+            : HeldKeys.Read.Bind(keys => _answer(new InputEvent.Pressed(key) { Modifiers = keys.Modifiers })).Map(unit);
 
     // --- [STAGE]
 
@@ -104,17 +104,15 @@ internal sealed class ViewportPaneHost : IPaneHost {
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer)
         => IO.lift(() => ignore(_answer = answer))
-            >> _area.Traverse(held => held.Listen(answer)).As().Map(static _ => unit)
+            >> _area.Traverse(held => held.Listen(answer)).As().Map(unit)
             >> _docked.Listen(signal => IO.lift(() => Session.Run(Rewritten(signal))));
 
     private IO<bool> Rewritten(HostSignal signal)
         => signal switch {
-            Stage measured => Staged(measured).Bind(stage => Sent(stage)),
-            HostAppearance platform => HostTheme.Over(platform, _doc).Bind(appeared => Sent(appeared)),
-            InputEvent or NodaTime.Duration or Option<Spot> or null => Sent(signal),
+            Stage measured => Staged(measured).Bind(stage => _answer(stage)),
+            HostAppearance platform => HostTheme.Over(platform, _doc).Bind(appeared => _answer(appeared)),
+            InputEvent or NodaTime.Duration or Option<Spot> or null => _answer(signal),
         };
-
-    private IO<bool> Sent(HostSignal signal) => _answer(signal);
 
     // --- [WORK]
 
@@ -185,7 +183,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
             };
             return raised;
         }).Bind(raised => Seq(
-            _area.Traverse(held => held.Frames.Present(next.Panes.Filter(static pane => pane.Plane == PanePlane.Framed).Strict(), raised)).As().Map(static _ => unit),
+            _area.Traverse(held => held.Frames.Present(next.Panes.Filter(static pane => pane.Plane == PanePlane.Framed).Strict(), raised)).As().Map(unit),
             _docked.Present(_overlaid),
             Presented).RunEvery());
 
@@ -204,7 +202,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
     // --- [POINTER]
 
     private IO<Unit> Left() => _pointedView.IsNone ? unitIO
-        : IO.lift(() => ignore(_pointedView = None)) >> Sent(Option<Spot>.None).Map(static _ => unit);
+        : IO.lift(() => ignore(_pointedView = None)) >> _answer(Option<Spot>.None).Map(unit);
 
     private IO<Unit> Moved(ViewportArea covered, StageRegion region, Rhino.UI.MouseCallbackEventArgs args,
         (Rhino.Display.RhinoView View, Guid Viewport, System.Drawing.Point Client) sample) {
@@ -219,7 +217,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
                from read in _readsDepth && sample.View.ActiveViewportID == sample.Viewport && sample.View.ClientRectangle.Contains(client)
                    ? DepthReading.Under(sample.View.ActiveViewport, client).Map(static hit => hit.Map(static found => found.Depth)).Bracket().Catch(static _ => IO.pure(Option<double>.None))
                    : IO.pure(Option<double>.None)
-               from pointed in Sent(Some(new Spot(new Vector2(at.X, at.Y), relative, region.Key, read)))
+               from pointed in _answer(Some(new Spot(new Vector2(at.X, at.Y), relative, region.Key, read)))
                select unit;
     }
 

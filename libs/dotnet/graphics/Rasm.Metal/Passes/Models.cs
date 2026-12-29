@@ -97,7 +97,7 @@ internal static class Models {
     private static unsafe Fin<PlannedOperation> Laid(CommandScope scope, ViewSurface view, ModelLayers layers) {
         Model model = layers.Model with { Origin = Some(view.Origin) };
         return ModelRows.Of(scope.Renderer, model).Map(scope.Stream.Resources.Hold).Map(rows => PlannedOperation.Of(nameof(Planners.viewport_model_plan), pins => Stated(model, view.Camera, rows, pins) with {
-            layers = pins.Of<viewport_layers>(new[] { Stated(layers, view) }),
+            layers = pins.Of<viewport_layers>(Stated(layers, view)),
             colors = pins.Of<Vector4>(model.Colors.Map(view.Working.Linear).ToArray()),
         }, viewport_model_role.picture, Placed(rows).Add((viewport_model_role.nearest, layers.Nearest))) with { Reached = rows.Reached });
     }

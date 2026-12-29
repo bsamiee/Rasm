@@ -18,6 +18,9 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Unhosted Library" Condition="'$(NETCoreSdkRuntimeIdentifier)' != '$(MacOSRuntimeIdentifier)'">
+        <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.lock.json</NuGetLockFilePath>
+        <RestoreLockedMode>false</RestoreLockedMode>
+        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
         <OutputType>Library</OutputType>
         <EmbedMetalLibrary />
         <RuntimeIdentifier />
@@ -31,15 +34,15 @@
 
     <ItemGroup Label="Workloads" Condition="'$(MacOSHostTargets)' != ''">
         <NxWorkload Include="macos" Sources="https://api.nuget.org/v3/index.json" />
-        <NxWorkload Include="wasm-tools-net11" Sources="https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet$(NETCoreSdkVersion.Split(`.`)[0])/nuget/v3/index.json" />
+        <NxWorkload Include="wasm-tools-net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 1))" Sources="https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet$(NETCoreSdkVersion.Split(`.`)[0])/nuget/v3/index.json" />
     </ItemGroup>
 
     <ItemGroup Label="Test Host" Condition="'$(IsTestApplication)' == 'true'">
-        <Compile Include="$(MSBuildThisFileDirectory)MainRunLoop.cs;$(MSBuildThisFileDirectory)MacOSTestHost.cs" Link="Host/%(Filename)%(Extension)" />
+        <Compile Include="$(MSBuildThisFileDirectory)MainRunLoop.cs;$(MSBuildThisFileDirectory)MacOSTestHost.cs" LinkBase="Host" />
     </ItemGroup>
 
     <ItemGroup Label="Benchmark Host" Condition="'$(MacOSHostTargets)' != '' and '$(BenchHost)' != ''">
-        <Compile Include="$(MSBuildThisFileDirectory)MacOSBenchHost.cs" Link="Host/MacOSBenchHost.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)MacOSBenchHost.cs" LinkBase="Host" />
         <PackageReference Include="Microsoft.Bcl.HashCode;System.Drawing.Common;System.Formats.Nrbf;System.Security.Permissions" IncludeAssets="runtime" /> <!-- The app bundle resolves every assembly BenchmarkDotNet references -->
     </ItemGroup>
 

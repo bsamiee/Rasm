@@ -37,7 +37,6 @@ namespace Rasm.RhinoCommon.Materials;
 public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TState>, IAppearanceContent
     where TSelf : BakedMaterial<TSelf, TState>, IDefined<ContentDefinition<TState>> where TState : notnull {
     private const string Maps = "maps";
-    private const string Strength = "emission-multiplier";
 
     private readonly Atom<Option<(TState State, MaterialBake Bake)>> _opened = Atom(Option<(TState State, MaterialBake Bake)>.None);
     private volatile bool _disposed;
@@ -45,7 +44,7 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
     private protected BakedMaterial() {
         DefaultPreviewGeometryType = PreviewGeometryType.Plane;
         _ = Fields.Add(Maps, "");
-        _ = Fields.Add(Strength, 1d);
+        _ = Fields.Add(PhysicalMaterial.Multiplier, 1d);
     }
 
     private protected bool IsDisposed => _disposed;
@@ -54,7 +53,7 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
 
     public Option<int> MappingChannel => Binding.Read().Bind(Worn).Map(static finish => finish.MappingChannel).ToOption();
 
-    public bool States(string field) => field is not (Maps or Strength);
+    public bool States(string field) => field is not (Maps or PhysicalMaterial.Multiplier);
 
     public IO<MaterialAppearance> Appearance => IO.lift(() => Finish.Map<MaterialAppearance>(static finish => finish)).OnMainThread;
 
@@ -82,7 +81,7 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
         => unless(IO.lift(() => IsDisposed || (!refresh && Shown.Exists(held => (held.Identity, held.Build, held.Gamma) == (bake.Identity, bake.Build, bake.Gamma)))),
             (Scopes.Acquired(IO.lift(() => BeginChange(ChangeContexts.Ignore)), _ => IO.lift(EndChange)) >> IO.lift(() => {
                 Fields.Set(Maps, bake.Write());
-                Fields.Set(Strength, bake.Emission);
+                Fields.Set(PhysicalMaterial.Multiplier, bake.Emission);
             })).Bracket() >> Contents.Refresh(this) >> IO.lift(() => Optional(DocumentOwner).Iter(static doc => doc.Views.Redraw(deferred: true)))).As().OnMainThread;
 
     internal IO<Unit> Outdated
@@ -267,7 +266,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
         return from links in IO.lift(static () => Atom(Seq<(Guid Design, string Path)>()))
                from stamps in IO.lift(static () => Ref(HashMap<string, Option<FileStamp>>()))
                from listed in (Contents.Changes.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, unit))
-                   + new HostEvent<Unit>(nameof(Linked), static deliver => IO.lift(() => deliver(unit)))).PerTurn().Within(_ =>
+                   + new HostEvent<Unit>(nameof(Linked), static deliver => IO.lift(() => deliver(unit)))).Signal(perTurn: true).Within(_ =>
                        IO.lift(() => Contents.Listed<DesignMaterial>(doc).Bind(material => material.Finish.ToOption().ToSeq().Bind(finish =>
                            (finish.Design.Images + finish.Design.Whole().Images).Filter(static image => image.Picture.IsNone && image.Path.Length > 0)
                                .Map(image => (Design: material.Id, image.Path)))).Distinct().Strict()).OnMainThread.Bind(rows => links.SwapIO(_ => rows)).Map(unit))

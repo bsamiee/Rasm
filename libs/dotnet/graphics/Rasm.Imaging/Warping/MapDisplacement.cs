@@ -66,7 +66,7 @@ public sealed record MapDisplacement(
             clip.At(context, held).Match(Some: shown => Followed(held, shown.Index, (float)shown.Pace), None: static () => Warp.Unmoved)));
 
         Fin<Warp> Delayed() {
-            double rate = context.Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
+            double rate = context.Rate;
             NodaTime.Duration now = context.Time.IfNone(NodaTime.Duration.Zero);
             int count = int.Max(1, int.CreateSaturating(double.Round(Span.TotalSeconds * rate, MidpointRounding.ToEven)));
             return from earlier in toSeq(Range(1, count)).Traverse(back => Before(NodaTime.Duration.Max(now - NodaTime.Duration.FromSeconds(back / rate), NodaTime.Duration.Zero))).As()

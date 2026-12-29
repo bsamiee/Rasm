@@ -101,16 +101,7 @@ internal sealed class Paintings {
                 };
                 return view.Interactive
                     ? image with { Input = raster.Input, FocusKey = part.StableTarget.Map(key => new Key.Ordinal((uint)index).Under(key)) }
-                    : image with {
-                        Input = new PartInput.Passive(),
-                        FocusKey = None,
-                        Secondary = None,
-                        Click = None,
-                        Step = None,
-                        Scroll = None,
-                        Tooltip = None,
-                        IsMenu = false,
-                    };
+                    : image.Passive;
             }
         }
     }

@@ -63,7 +63,7 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.Nes
             || (owner is { TypeKind: TypeKind.Class, IsAbstract: true, InstanceConstructors.IsEmpty: false }
                 && owner.InstanceConstructors.All(constructor => constructor.DeclaredAccessibility is Accessibility.Private
                     || (constructor is { IsImplicitlyDeclared: true, Parameters: [{ Type: INamedTypeSymbol copied }] } && IsSame(copied, owner))))))
-        || (generated.AdHoc is { } adHoc && generated.Closed(owner)?.AttributeClass is { } attribute && InheritsFrom(attribute, adHoc) && IsOneOf(nested, generated.Cases(owner))));
+        || (InheritsFrom(generated.PrimaryAttribute(owner)?.AttributeClass, generated.AdHoc) && IsOneOf(nested, generated.Cases(owner))));
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -84,7 +84,7 @@ public sealed class GeneratedStaticSuppressor() : RuleSuppressor(Descriptors.Gen
     private protected override bool IsSuppressed(Diagnostic diagnostic, CompilationStart host, CancellationToken token)
         => DeclaredSymbol(diagnostic, host, token) is { IsStatic: true, ContainingType: { } owner } member
         && host.Table(static start => new ThinktectureSymbols(start)) is var generated
-        && ((generated.IsGenerated(member) && (generated.Closed(owner) ?? generated.ValueObject(owner)) is not null)
+        && ((generated.IsGenerated(member) && generated.PrimaryAttribute(owner) is not null)
             || (member is IMethodSymbol method && generated.ValidationError is { } error
                 && owner.AllInterfaces.Where(contract => IsSame(contract, error) && SymbolEqualityComparer.Default.Equals(contract.TypeArguments[0], owner))
                     .SelectMany(static contract => contract.GetMembers()).Any(factory => factory is { IsAbstract: true, IsStatic: true } && IsOrImplements(method, factory))));

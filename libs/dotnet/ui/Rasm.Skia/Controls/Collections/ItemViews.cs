@@ -64,13 +64,10 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
             var actions => Some<View>(new View.Layers(Toolbar<T>.Horizontal(actions, Held)) { Style = StyleRole.Actions }),
         };
 
-    internal HashSet<StyleState> Marks
-        => (Face.Omitted, Face.Progress.Exists(static progress => progress is Progress.Failed)) switch {
-            (true, true) => [StyleState.Muted, StyleState.Refused],
-            (true, false) => [StyleState.Muted],
-            (false, true) => [StyleState.Refused],
-            (false, false) => [],
-        };
+    internal HashSet<StyleState> Marks => [
+        .. Face.Omitted ? Seq(StyleState.Muted) : [],
+        .. Face.Progress.Exists(static progress => progress is Progress.Failed) ? Seq(StyleState.Refused) : [],
+    ];
 
     private static Option<View> Caption(Option<string> text, TypeRole role)
         => text.Map<View>(value => new View.Text(value) { Role = role, MaxLines = 1, Style = StyleRole.Caption });

@@ -139,24 +139,20 @@ internal static class TextRuns {
 
     internal static float Width(Seq<GlyphRun> runs) => runs.Sum(static run => run.Kind is RunKind.TrailingWhitespace ? 0f : run.Width);
 
-    internal static float Alignment(TextAlignment alignment, TextDirection direction)
-        => (alignment, direction) switch {
-            (TextAlignment.Center, _) => 0.5f,
-            (TextAlignment.Right, _) or (TextAlignment.End, TextDirection.LeftToRight)
-                or (TextAlignment.Auto or TextAlignment.Justified or TextAlignment.JustifiedAll, TextDirection.RightToLeft) => 1f,
-            _ => 0f,
-        };
-
     // --- [SHAPING]
 
     internal static GlyphRun Shaped(FontCatalog fonts, string context, int contextOffset, int start, int length, ResolvedStyle style,
         SKTypeface typeface, byte bidiLevel, CultureInfo culture, RunKind kind = RunKind.Normal) {
-        using FontCatalog.Scope scope = fonts.Borrow();
         Font font = fonts.HarfBuzzFont(typeface);
         bool rtl = Bidi.Direction(bidiLevel) is TextDirection.RightToLeft;
         bool masked = style.Mask.IsSome;
         float tracking = style.Stated.LetterSpacing.IfNone(0f);
-        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Stated.Variant.Filter(_ => !masked).Bind(Variant);
+        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant =
+            (masked ? FontVariant.Normal : style.Stated.Variant.IfNone(FontVariant.Normal)) switch {
+                FontVariant.Superscript => (new Feature(Tag.Parse("sups")), OpenTypeMetricsTag.SuperScriptEmYSize, OpenTypeMetricsTag.SuperScriptEmYOffset, 1f),
+                FontVariant.Subscript => (new Feature(Tag.Parse("subs")), OpenTypeMetricsTag.SubScriptEmYSize, OpenTypeMetricsTag.SubScriptEmYOffset, -1f),
+                FontVariant.Normal => None,
+            };
         int[] graphemes = [.. TextBoundaries.Graphemes(context.AsSpan(contextOffset, length)).Map(offset => offset + start)];
         float spacing = tracking is 0f || (!masked && Holds(context.AsSpan(contextOffset, length), static rune => UnicodeProperties.GetJoiningType(rune.Value)
             is UnicodeJoiningType.DualJoining or UnicodeJoiningType.LeftJoining or UnicodeJoiningType.RightJoining)) ? 0f : tracking;
@@ -277,13 +273,6 @@ internal static class TextRuns {
             return result;
         }
     }
-
-    internal static Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> Variant(FontVariant variant)
-        => variant switch {
-            FontVariant.Superscript => (new Feature(Tag.Parse("sups")), OpenTypeMetricsTag.SuperScriptEmYSize, OpenTypeMetricsTag.SuperScriptEmYOffset, 1f),
-            FontVariant.Subscript => (new Feature(Tag.Parse("subs")), OpenTypeMetricsTag.SubScriptEmYSize, OpenTypeMetricsTag.SubScriptEmYOffset, -1f),
-            FontVariant.Normal => None,
-        };
 
     private static Option<int> Position(Font font, OpenTypeMetricsTag tag) => font.OpenTypeMetrics.TryGetPosition(tag, out int units) ? Some(units) : None;
 

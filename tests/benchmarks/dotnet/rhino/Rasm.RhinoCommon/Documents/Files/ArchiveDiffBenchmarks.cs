@@ -23,7 +23,7 @@ public class ArchiveDiffBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         using File3dm archive = new();
-        Building building = ArchiveFixtures.Populate(archive, Objects);
+        Building building = Building.Populate(archive, Objects);
         _before = RhinoBenchHost.Run(ArchiveGraph.Of(archive), CancellationToken.None);
         _removed = toHashSet(archive.Objects.Where(static item => !item.Attributes.IsInstanceDefinitionObject).Take(Replacements).Select(static item => item.Id));
         DigestValidator.RequireEqual(nameof(Replacements), Replacements, archive.Objects.Delete(_removed));

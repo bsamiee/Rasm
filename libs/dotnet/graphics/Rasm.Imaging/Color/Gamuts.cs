@@ -41,7 +41,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
     public Configuration Configuration { get; }
     public Matrix4x4 ToXyz { get; }
-    internal Matrix4x4 FromXyz { get; }
+    public Matrix4x4 FromXyz { get; }
     public Vector3 Luminance { get; }
 
     internal Seq<double> Coordinates
@@ -80,7 +80,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
         Chromaticity Moved(Chromaticity primary, double share, double turn) {
             (double sin, double cos) = double.SinCos(double.Atan2(primary.Y - white.Y, primary.X - white.X) + turn);
-            (double red, double green, double blue) = new Unicolour(_native, ColourSpace.Xyz, cos, sin, -cos - sin).RgbLinear.Tuple;
+            (double red, double green, double blue) = new Unicolour(_native, ColourSpace.Xyz, cos, sin, -cos - sin).RgbLinear;
             double reach = (share - 1d) * white.Y / double.Min(red, double.Min(green, blue));
             return new(white.X + reach * cos, white.Y + reach * sin);
         }
@@ -177,7 +177,7 @@ public sealed partial record Gamut : IConvertible<string> {
         => Matrix4x4.Create(image(Vector3.UnitX).AsVector4(), image(Vector3.UnitY).AsVector4(), image(Vector3.UnitZ).AsVector4(), Vector4.UnitW);
 
     internal static Matrix4x4 Columns(Configuration source, ColourSpace from, Configuration target, ColourSpace to)
-        => Columns(basis => Vector(new Unicolour(source, from, basis.X, basis.Y, basis.Z).ConvertToConfiguration(target).GetRepresentation(to)));
+        => Columns(basis => Vector(new Unicolour(source, from, basis.X, basis.Y, basis.Z).ConvertToConfiguration(target).GetTriplet(to)));
 
     internal static Matrix4x4 Homogeneous(ReadOnlySpan<float> values, int columns)
         => Matrix4x4.Transpose(Matrix4x4.Create(
@@ -186,10 +186,7 @@ public sealed partial record Gamut : IConvertible<string> {
             new Vector4(new Vector3(values[(2 * columns)..]), columns is 4 ? values[11] : 0f),
             Vector4.UnitW));
 
-    internal static Vector3 Vector(ColourRepresentation value) {
-        (double first, double second, double third) = value.Tuple;
-        return new((float)first, (float)second, (float)third);
-    }
+    internal static Vector3 Vector(ColourTriplet value) => new((float)value.First, (float)value.Second, (float)value.Third);
 }
 
 [ComplexValueObject]

@@ -51,21 +51,19 @@ public sealed unsafe class RowReceiver<T> : IDisposable {
     private rhino_status Receive(void* rows, nuint count, nint* geometry) {
         Fin<T> received = _received.IsSome ? Fault.Of(RhinoReason.Mismatched, _subject) : Try.lift(() => {
             int length = checked((int)count);
-            _acquired = new GeometryBase?[geometry is null ? 0 : length];
-            return _read(rows, length, index => Adopted(geometry, index));
+            _acquired = geometry is null ? [] : new GeometryBase?[length];
+            return _read(rows, length, index => {
+                nint address = geometry[index];
+                geometry[index] = 0;
+                GeometryBase? adopted = Native.AdoptedGeometry(address);
+                _acquired[index] = adopted;
+                return Fault.Unless(address is 0 || adopted is not null, RhinoReason.Mismatched, _subject, index).Map(_ => Optional(adopted));
+            });
         }).Run();
         _received = Some(received);
         return received.Match(
             Succ: static _ => rhino_status.done,
             Fail: static error => error.HasException<OutOfMemoryException>() ? rhino_status.out_of_memory : rhino_status.failed);
-    }
-
-    private Fin<Option<GeometryBase>> Adopted(nint* geometry, int index) {
-        nint address = geometry[index];
-        geometry[index] = 0;
-        GeometryBase? adopted = Native.AdoptedGeometry(address);
-        _acquired[index] = adopted;
-        return Fault.Unless(address is 0 || adopted is not null, RhinoReason.Mismatched, _subject, index).Map(_ => Optional(adopted));
     }
 
     public void Dispose() {
@@ -141,11 +139,9 @@ public static unsafe class Native {
     }
 
     public static T Cancelable<T>(Func<rhino_cancellation, T> call, CancellationToken cancellation) {
-        int cancelled = cancellation.IsCancellationRequested ? 1 : 0;
+        int cancelled = 0;
         int* flag = &cancelled;
-        using CancellationTokenRegistration registration = cancellation.CanBeCanceled && cancelled is 0
-            ? cancellation.UnsafeRegister(static state => Volatile.Write(ref *(int*)(nint)state!, 1), (nint)flag)
-            : default;
+        using CancellationTokenRegistration registration = cancellation.UnsafeRegister(static state => Volatile.Write(ref *(int*)(nint)state!, 1), (nint)flag);
         return call(new() { context = flag, requested = &Requested });
     }
 
@@ -269,7 +265,12 @@ public static unsafe class Native {
 
     public static IO<rhino_handle> Acquire(object subject, SessionEntry<rhino_handle> add)
         => IO.lift(static () => Session.Native).Bind(session => Scopes.Acquired(
-            IO.lift(() => session.Invoke<rhino_handle>(subject, (native, handle) => Added(native, handle, add))).OnMainThread,
+            IO.lift(() => session.Invoke<rhino_handle>(subject, (native, handle) => {
+                Fin<rhino_status> added = Try.lift(() => add(native, handle)).Run();
+                Conversions.Present(handle->pool is not 0 && !added.Exists(static status => status is rhino_status.done), *handle)
+                    .Iter(refused => NativeMethods.rhino_session_release(native, refused));
+                return added.ThrowIfFail();
+            })).OnMainThread,
             handle => IO.lift(() => session.Invoke<byte>(subject, (native, _) => NativeMethods.rhino_session_release(native, handle))).Map(unit).OnMainThread
                 | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(unit))));
 
@@ -282,13 +283,6 @@ public static unsafe class Native {
                 Conversions.Present(handle->pool is 0, held).Iter(static unused => Freed(unused));
             }
         });
-
-    private static rhino_status Added(rhino_session* session, rhino_handle* handle, SessionEntry<rhino_handle> add) {
-        Fin<rhino_status> added = Try.lift(() => add(session, handle)).Run();
-        Conversions.Present(handle->pool is not 0 && !added.Exists(static status => status is rhino_status.done), *handle)
-            .Iter(refused => NativeMethods.rhino_session_release(session, refused));
-        return added.ThrowIfFail();
-    }
 
     // --- [CALLBACKS]
 

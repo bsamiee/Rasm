@@ -4,6 +4,7 @@ using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using QuikGraph;
 using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Traversals;
@@ -99,12 +100,12 @@ internal static class Flows {
 
     // --- [CHORD]
 
-    internal static Fin<Marks> Chord(PlotPlane plane, Seq<Flow> flows, Option<Seq<Key>> groups, float gap, float inner) {
+    internal static Fin<Marks> Chord(PlotFrame frame, Seq<Flow> flows, Option<Seq<Key>> groups, Option<Fraction> gap, Fraction inner) {
         Seq<Key> keys = groups.IfNone(() => flows.Bind(static flow => Seq(flow.Source, flow.Target)).Distinct()).Strict();
-        HashMap<Key, int> places = toHashMap(keys.Map(static (key, at) => (Key: key, At: at)).DistinctBy(static held => held.Key));
+        HashMap<Key, int> places = toHashMap(keys.Map(static (key, at) => (key, at)));
         return keys.IsEmpty
             ? (Marks)Seq<Observation>()
-            : from unique in Fault.Unless(!keys.HasDuplicates(), ChartReason.Repeated, keys)
+            : from unique in Fault.Unless(places.Count == keys.Count, ChartReason.Repeated, keys)
               from edges in flows.Traverse(flow => (places.Find(flow.Source), places.Find(flow.Target))
                   .Apply((row, column) => (Row: row, Column: column, flow.Weight)).As().ToFin(Fault.Of(ChartReason.Missing, flow.Key.Identifier))).As()
               let rows = edges.Filter(static edge => edge.Weight > 0f)
@@ -113,12 +114,17 @@ internal static class Flows {
                   .ToLookup(static cells => cells.Key.Row, static cells => (cells.Key.Column, Weight: cells.Sum(static cell => (double)cell.Weight)))
               let totals = keys.Map((_, row) => rows[row].Sum(static cell => cell.Weight)).Strict()
               let total = totals.Sum(static row => row)
-              let space = 1d - keys.Count * (double)gap
+              let thickness = (float)inner.Complement
+              let spacing = gap.Map(static stated => (double)(float)stated).IfNone(thickness / (double.Tau + keys.Count * thickness))
+              let space = 1d - keys.Count * spacing
               from spaced in Fault.Unless(space > 0d && total is > 0d and <= float.MaxValue, ChartReason.Range, (keys.Count, gap, total))
-              select (Marks)Ringed(plane, keys, rows, totals, space / total, gap, inner);
+              select (Marks)Ringed(frame, keys, rows, totals, space / total, spacing, (float)inner);
     }
 
-    private static Seq<Observation> Ringed(PlotPlane plane, Seq<Key> groups, ILookup<int, (int Column, double Weight)> rows, Seq<double> totals, double share, float gap, float radius) {
+    private static Seq<Observation> Ringed(PlotFrame frame, Seq<Key> groups, ILookup<int, (int Column, double Weight)> rows, Seq<double> totals, double share, double gap, float radius) {
+        PlotPlane plane = frame.Plane;
+        SKRect box = frame.Box;
+        float diameter = float.Max(box.Width, box.Height);
         (float inside, float rim) = (plane.Value(PhysicalAxis.Vertical, radius), plane.Value(PhysicalAxis.Vertical, 1f));
         Seq<(double Start, double End, double Weight)> arcs = totals.Offsets(0d, (at, row) => at + row * share + gap, (row, at) => (at, at + row * share, row)).Strict();
         HashMap<(int Row, int Column), (float Low, float High, double Weight)> slices = toHashMap(arcs.Map((arc, row) =>
@@ -129,9 +135,9 @@ internal static class Flows {
             (float low, float high, double weight) = cell.Value;
             (float oppositeLow, float oppositeHigh, double oppositeWeight) = slices[(cell.Key.Column, cell.Key.Row)];
             Seq<Vector2> outline = plane.Valued(from == to
-                ? [new(low, radius), new(high, radius), .. Bend(high, low, radius)]
-                : [new(low, radius), new(high, radius), .. Bend(high, oppositeLow, radius),
-                    new(oppositeLow, radius), new(oppositeHigh, radius), .. Bend(oppositeHigh, low, radius)]);
+                ? [new(low, radius), new(high, radius), .. Bend(high, low)]
+                : [new(low, radius), new(high, radius), .. Bend(high, oppositeLow),
+                    new(oppositeLow, radius), new(oppositeHigh, radius), .. Bend(oppositeHigh, low)]);
             return new Observation(Key.Composed(from, to), new Figure.Path(outline) { Closed = true }) {
                 At = outline[0], Value = weight + (from == to ? 0d : oppositeWeight), Joins = (from, to),
             };
@@ -140,15 +146,15 @@ internal static class Flows {
             return Figure.Region.Spanning(new SKRect(plane.Value(PhysicalAxis.Horizontal, (float)start), inside, plane.Value(PhysicalAxis.Horizontal, (float)end), rim))
                 .Map(region => new Observation(key, region) { At = new Vector2(plane.Value(PhysicalAxis.Horizontal, (float)((start + end) / 2d)), rim), Value = weight });
         });
-    }
 
-    private static Vector2[] Bend(float from, float to, float radius) {
-        Vector2 At(float turn) => Vector2.Transform(new Vector2(radius, 0f), Matrix3x2.CreateRotation(turn * MathF.Tau));
-        (Vector2 start, Vector2 end) = (At(from), At(to));
-        int steps = int.Max(2, int.CreateSaturating(MathF.Ceiling(float.RadiansToDegrees(Vector2.Distance(start, end)))));
-        return [.. Enumerable.Range(1, steps - 1)
-            .Select(step => step / (float)steps)
-            .Select(along => (1f - along) * (1f - along) * start + along * along * end)
-            .Select(static at => new Vector2(Euclid.Modulus(MathF.Atan2(at.Y, at.X) / MathF.Tau, 1f), at.Length()))];
+        IEnumerable<Vector2> Bend(float from, float to) {
+            Vector2 At(float turn) => Vector2.Transform(new Vector2(radius, 0f), Matrix3x2.CreateRotation(turn * MathF.Tau));
+            (Vector2 start, Vector2 end) = (At(from), At(to));
+            int steps = int.Max(2, int.CreateSaturating(float.Ceiling(float.Sqrt((start + end).Length() * diameter) * 0.5f)));
+            return Enumerable.Range(1, steps - 1)
+                .Select(step => step / (float)steps)
+                .Select(along => (1f - along) * (1f - along) * start + along * along * end)
+                .Select(static at => new Vector2(Euclid.Modulus(MathF.Atan2(at.Y, at.X) / MathF.Tau, 1f), at.Length()));
+        }
     }
 }

@@ -8,6 +8,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -83,7 +84,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
                 .Filter(static line => !line.Sources.IsEmpty)
                 .Traverse(line => line.Style.Stroke.Along(line.Sources, input, context).Map(drawn => drawn with {
                     Alignment = new VaryingNumber(line.Style.Alignment),
-                    Taper = Taper.Map(static held => held.Shares).IfNone([]),
+                    Taper = Taper.Map(static held => held.Shares),
                 })).As()
             select lines.IsEmpty && Paper.IsNone ? None : Some(new Outlines(lines) {
                 Depth = depth, Lens = lens, Paper = Paper.Map(context.Working.Linear).IfNone(Vector4.Zero), Window = context.Window,
@@ -131,17 +132,19 @@ public sealed record ContourStroke {
            };
 }
 
-public sealed record OutlineTaper(UnitsNet.Length Near) {
-    private const int Halvings = 10;
-    private const int Steps = 4;
-
+public sealed record OutlineTaper([property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] UnitsNet.Length Near) {
     public static OutlineTaper Default { get; } = new(UnitsNet.Length.FromMeters(5));
 
     public ResponseCurve Profile { get; init; } = ResponseCurve.Identity;
 
-    internal Seq<(UnitsNet.Length Depth, float Share)> Shares
-        => toSeq(Range(0, Halvings * Steps + 1)).Map(step => double.Exp2((double)step / Steps))
-            .Map(times => (UnitsNet.Length.FromMeters(Near.Meters.ToDouble() * times), (float)Profile.At(Fraction.Clamped((float)(1d / times))))).Strict();
+    internal (Field Field, float Maximum) Shares {
+        get {
+            float near = (float)Near.Meters;
+            Field depth = Field.Of(new field_ramp { past = field_repeat.continued, end = Vector3.UnitZ });
+            Response<float> profile = new(Profile.Knots.Map(static knot => new Knot<float>(knot.X, knot.Y))) { Blend = Profile.Blend };
+            return ((near / Field.Max(depth, near)).Through(profile), profile.Knots.Map(static knot => knot.Value).Max(0f));
+        }
+    }
 }
 
 [SmartEnum<string>]

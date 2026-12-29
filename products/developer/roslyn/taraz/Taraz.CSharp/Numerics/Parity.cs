@@ -11,7 +11,7 @@ namespace Taraz.CSharp.Numerics;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class IntegralParityRule() : CompilationStartAnalyzer(Descriptors.IntegralParity) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        INamedTypeSymbol? wide = host.Table(static start => new NumericTypes(start)).Int128;
+        INamedTypeSymbol? wide = NumericTypes.For(host).Int128;
         return [
             new AnalyzerAction.Operation([OperationKind.Binary], (operation, analysis)
                 => operation is IBinaryOperation {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using LinqToDB.Data;
 using NodaTime;
 using Npgsql;
@@ -17,7 +18,8 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
         IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>> read) {
     private sealed record MaintenanceCommand(string Subject, long Count, string Statement);
 
-    private const long MinimumBytes = 1 << 20;
+    private readonly string _minimumBytes = sources.Address.Limits.MinimumMaintenanceBytes.ToString(CultureInfo.InvariantCulture);
+    private readonly string _maximumWaste = sources.Address.Limits.MaximumWastePercent.ToString(CultureInfo.InvariantCulture);
 
     internal static Fin<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>> Run(PostgresSources sources, Maintenance policy, bool inspect,
         Func<SqlAccess, Func<DataConnection, IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>>,
@@ -117,8 +119,8 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
                 + " AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index WHERE index_relid = pg_index.indexrelid)"
                 + " AND ((NOT indisvalid AND relname !~ '_cc(new|old)[0-9]*$')"
                 + (features.StatTuple
-                    ? $" OR CASE WHEN indisvalid AND amname = 'btree' AND pg_relation_size(indexrelid) > {MinimumBytes}"
-                        + " THEN (pgstatindex(indexrelid)).avg_leaf_density < 50 ELSE false END)"
+                    ? $" OR CASE WHEN indisvalid AND amname = 'btree' AND pg_relation_size(indexrelid) > {_minimumBytes}"
+                        + $" THEN 100 - (pgstatindex(indexrelid)).avg_leaf_density > {_maximumWaste} ELSE false END)"
                     : ")"),
                 .. features.TextSearch
                     ? Seq("SELECT indexrelid::regclass::text, 1::bigint, format('SELECT bm25_compact(%L::regclass)', indexrelid::regclass)"
@@ -196,10 +198,10 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
                     ("max_slot_wal_keep_size", "-1", "one silent subscriber keeps WAL until the disk is full", "64GB"),
                     ("idle_replication_slot_timeout", "0", "an abandoned subscriber is kept forever", "30d")),
                 features.StatTuple
-                    ? $"WITH heaps AS MATERIALIZED (SELECT oid FROM pg_class WHERE oid IN ({kept}) AND relkind = 'r' AND pg_relation_size(oid) > {MinimumBytes})"
+                    ? $"WITH heaps AS MATERIALIZED (SELECT oid FROM pg_class WHERE oid IN ({kept}) AND relkind = 'r' AND pg_relation_size(oid) > {_minimumBytes})"
                         + " SELECT oid::regclass::text, format('%s%% dead or free space in %s', round(dead_tuple_percent + approx_free_percent),"
                         + " pg_size_pretty(pg_relation_size(oid))), format('REPACK (CONCURRENTLY, ANALYZE) %s', oid::regclass)"
-                        + " FROM heaps, LATERAL pgstattuple_approx(oid) WHERE dead_tuple_percent + approx_free_percent > 50"
+                        + $" FROM heaps, LATERAL pgstattuple_approx(oid) WHERE dead_tuple_percent + approx_free_percent > {_maximumWaste}"
                     : "SELECT 'pgstattuple', 'pgstattuple is absent or inaccessible, so heap and b-tree bloat cannot be measured',"
                         + " 'CREATE EXTENSION pgstattuple; GRANT pg_stat_scan_tables TO ' || quote_ident(current_user)",
                 .. usesTextSearch && !features.TextSearch
@@ -215,7 +217,7 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
                 + " JOIN pg_class ON oid = tree.root"
                 + $" WHERE indrelid IN ({kept}) AND NOT indisunique AND indisvalid"
                 + " AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE contype = 'f' AND conrelid = indrelid AND conkey[1] = indkey[0])"
-                + $" GROUP BY root, relkind HAVING sum(idx_scan) = 0 AND sum(pg_relation_size(indexrelid)) > {MinimumBytes}",
+                + $" GROUP BY root, relkind HAVING sum(idx_scan) = 0 AND sum(pg_relation_size(indexrelid)) > {_minimumBytes}",
             ], sources.Replicated),
             ([SqlAccess.Write], [
                 "SELECT current_user::text, 'no limit ends an idle or endless transaction of this role, which then holds its locks and stops vacuum',"

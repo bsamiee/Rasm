@@ -12,12 +12,14 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
+using UnitsNet;
 
 namespace Rasm.Imaging.Effects;
 
@@ -159,15 +161,10 @@ public sealed class EffectCatalog {
         Registered("color-decision-list", EffectStage.SceneLight, EffectFamily.Grading,
             ["cdl", "asc cdl", "slope offset power"], static (ColorDecisionList state) => state.Correction.Saturation),
         Registered<GradingPrimary>("primary-grade", EffectStage.SceneLight, EffectFamily.Grading,
-            ["contrast", "punch", "saturation", "vibrance", "levels", "black point", "white point", "clipping"]) with {
-            Preset = "Contrast and Saturation",
-            State = new GradingPrimary.Linear(),
-            Main = Graded(static light => light.Contrast.Master),
-            Controls = [
-                Graded(static light => light.Contrast.Master), Graded(static light => light.Pivot), Graded(static light => light.Saturation), Graded(static light => light.Vibrance),
-                Graded(static light => light.Offset.Master), Graded(static light => light.Lift.Master),
-            ],
-        },
+            ["contrast", "punch", "saturation", "vibrance", "levels", "black point", "white point", "clipping"],
+            Controls<GradingPrimary, GradingPrimary.Linear, float>(static light => light.Contrast.Master, static light => light.Pivot, static light => light.Saturation,
+                static light => light.Vibrance, static light => light.Offset.Master, static light => light.Lift.Master))
+            with { Preset = "Contrast and Saturation", State = new GradingPrimary.Linear() },
         Registered("grading-primary", EffectStage.SceneLight, EffectFamily.Grading,
             ["lift gamma gain", "offset", "printer points", "opencolorio", "primaries"], static (GradingPrimary state) => state.Saturation) with { Preset = "Lift, Gamma and Gain" },
         Registered("tone-zones", EffectStage.SceneLight, EffectFamily.Grading,
@@ -210,16 +207,14 @@ public sealed class EffectCatalog {
             Controls = [Effect.Setting(static (NoiseRemoval state) => state.Luminance), Effect.Setting(static (NoiseRemoval state) => state.Chroma)],
         },
         Registered<Healing>("healing", EffectStage.SceneLight, EffectFamily.Detail,
-            ["dust", "scratches", "spots", "hair", "restore", "remove object", "retouch", "clone stamp", "content-aware fill", "spot healing", "inpaint", "wire removal"]) with {
-            Fine = true,
-            Main = Dusted(static dust => dust.Threshold),
-            Controls = [Dusted(static dust => dust.Threshold), Dusted(static dust => dust.Radius), Effect.Setting(static (Healing state) => state.Holes)],
-        },
-        Registered<Deblurring>("deblurring", EffectStage.SceneLight, EffectFamily.Detail, ["deconvolution", "refocus", "shake", "camera shake", "out of focus", "sharpen"]) with {
-            Fine = true,
-            Main = Lens(static focus => focus.Radius),
-            Controls = [Lens(static focus => focus.Radius), Shaken(static shake => shake.Length), Shaken(static shake => shake.Direction), Effect.Setting(static (Deblurring state) => state.Overshoot)],
-        },
+            ["dust", "scratches", "spots", "hair", "restore", "remove object", "retouch", "clone stamp", "content-aware fill", "spot healing", "inpaint", "wire removal"],
+            [Dusted(static dust => dust.Threshold), Dusted(static dust => dust.Radius), Effect.Setting(static (Healing state) => state.Holes)]) with { Fine = true },
+        Registered<Deblurring>("deblurring", EffectStage.SceneLight, EffectFamily.Detail, ["deconvolution", "refocus", "shake", "camera shake", "out of focus", "sharpen"], [
+            .. Controls<Deblurring, Deblurring.Focus, ShortSideLength>(static focus => focus.Radius),
+            .. Controls<Deblurring, Deblurring.Shake, ShortSideLength>(static shake => shake.Length),
+            .. Controls<Deblurring, Deblurring.Shake, Angle>(static shake => shake.Direction),
+            Effect.Setting(static (Deblurring state) => state.Overshoot),
+        ]) with { Fine = true },
         Registered("screen-key", EffectStage.SceneLight, EffectFamily.Detail, ["chroma key", "green screen", "blue screen", "spill"], static (ScreenKey state) => state.Balance),
         Registered("brightness-key", EffectStage.SceneLight, EffectFamily.Detail, ["luma key", "threshold", "edge matte"], static (BrightnessKey state) => state.Threshold),
         Registered<Cutout>("cutout", EffectStage.SceneLight, EffectFamily.Detail, ["hair", "matte", "replace background", "replace sky", "decontaminate", "spill", "edge color", "backdrop", "relight subject"]) with { Exposure = 0f },
@@ -342,7 +337,7 @@ public sealed class EffectCatalog {
 
     public Option<EffectKind> Find(string key) => _byKey.TryGetValue(key, out EffectKind? kind) ? Some(kind) : None;
 
-    internal Option<EffectKind<T>> Find<T>() where T : class, IEffect<T>
+    public Option<EffectKind<T>> Find<T>() where T : class, IEffect<T>
         => _firstByType.TryGetValue(typeof(T), out EffectKind? kind) && kind is EffectKind<T> typed ? Some(typed) : None;
 
     private static Property<Effect> Dusted<T>(Expression<Func<CoverageSource.Dust, T>> setting) where T : notnull
@@ -350,21 +345,17 @@ public sealed class EffectCatalog {
             static healing => healing.Holes.Layers.Choose(static layer => layer.Source is CoverageSource.Dust dust ? Some(dust) : None).Head,
             static (healing, dust) => healing with { Holes = healing.Holes.Edited(dust, layer => layer.Map(held => held with { Source = dust })) }));
 
-    private static Property<Effect> Graded<T>(Expression<Func<GradingPrimary.Linear, T>> setting) where T : notnull
-        => Effect.Setting(Property.Of(setting).Under<GradingPrimary>(static grade => grade is GradingPrimary.Linear light ? Some(light) : None, static (_, light) => light));
-
-    private static Property<Effect> Lens<T>(Expression<Func<Deblurring.Focus, T>> setting) where T : notnull
-        => Effect.Setting(Property.Of(setting).Under<Deblurring>(static held => held is Deblurring.Focus focus ? Some(focus) : None, static (_, focus) => focus));
-
-    private static Property<Effect> Shaken<T>(Expression<Func<Deblurring.Shake, T>> setting) where T : notnull
-        => Effect.Setting(Property.Of(setting).Under<Deblurring>(static held => held is Deblurring.Shake shake ? Some(shake) : None, static (_, shake) => shake));
-
     private static Seq<Property<Effect>> Spreading
         => [Effect.Setting(static (GlareScene state) => state.Strength), Effect.Setting(static (GlareScene state) => state.Size), Effect.Setting(static (GlareScene state) => state.Glare.Threshold)];
 
-    private static EffectKind<T> Registered<T>(string key, EffectStage stage, EffectFamily family, Seq<string> synonyms)
+    private static Seq<Property<Effect>> Controls<T, TCase, TValue>(params Seq<Expression<Func<TCase, TValue>>> settings)
+        where T : class, IEffect<T> where TCase : T where TValue : notnull
+        => settings.Map<Property<Effect>>(static setting => Effect.Setting(Property.Of(setting).Under<T>(
+            static held => held is TCase choice ? Some(choice) : None, static (_, choice) => choice))).Strict();
+
+    private static EffectKind<T> Registered<T>(string key, EffectStage stage, EffectFamily family, Seq<string> synonyms, Seq<Property<Effect>> controls = default)
         where T : class, IEffect<T>
-        => EffectKind.Of<T>(key, stage, family) with { Synonyms = synonyms };
+        => EffectKind.Of<T>(key, stage, family, controls.Head) with { Synonyms = synonyms, Controls = controls };
 
     private static EffectKind<T> Registered<T, TValue>(string key, EffectStage stage, EffectFamily family, Seq<string> synonyms, Expression<Func<T, TValue>> main)
         where T : class, IEffect<T> where TValue : notnull

@@ -165,13 +165,10 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     // --- [GEOMETRY]
 
-    internal ImmutableArray<ISymbol> Sweeps { get; } = host.Members(
-        "O:Rhino.Geometry.SweepOneRail.PerformSweep", "O:Rhino.Geometry.SweepOneRail.PerformSweepRefit", "O:Rhino.Geometry.SweepOneRail.PerformSweepRebuild",
-        "O:Rhino.Geometry.SweepTwoRail.PerformSweep", "O:Rhino.Geometry.SweepTwoRail.PerformSweepRefit", "O:Rhino.Geometry.SweepTwoRail.PerformSweepRebuild");
-
-    internal ImmutableArray<ISymbol> SweepTolerances { get; } = host.Members(
-        "P:Rhino.Geometry.SweepOneRail.SweepTolerance", "P:Rhino.Geometry.SweepOneRail.AngleToleranceRadians",
-        "P:Rhino.Geometry.SweepTwoRail.SweepTolerance", "P:Rhino.Geometry.SweepTwoRail.AngleToleranceRadians");
+    internal ImmutableArray<ISymbol> Sweeps { get; } = [
+        .. host.Members("T:Rhino.Geometry.SweepOneRail", "T:Rhino.Geometry.SweepTwoRail").OfType<INamedTypeSymbol>()
+            .SelectMany(static type => GetMethods(type, "PerformSweep", "PerformSweepRefit", "PerformSweepRebuild")),
+    ];
 
     // --- [QUERIES]
 
@@ -202,16 +199,9 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             _ => null,
         };
 
-    internal static ImmutableArray<IOperation> InitializedElements(IOperation collection)
-        => collection switch {
-            ICollectionExpressionOperation { Elements: var elements } => elements,
-            IArrayCreationOperation { Initializer.ElementValues: var elements } => elements,
-            _ => [],
-        };
-
     internal static bool? NullPatternPolarity(IPatternOperation pattern)
         => pattern switch {
-            INegatedPatternOperation negated => NullPatternPolarity(negated.Pattern) is { } inner ? !inner : null,
+            INegatedPatternOperation negated => !NullPatternPolarity(negated.Pattern),
             IConstantPatternOperation { Value: var constant } when IsNullConstant(constant) => true,
             IDeclarationPatternOperation or ITypePatternOperation or IRecursivePatternOperation {
                 PropertySubpatterns.IsEmpty: true, DeconstructionSubpatterns.IsEmpty: true,
@@ -219,10 +209,6 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             _ => null,
         };
 
-    internal static bool IsCaught(IOperation operation)
-        => FirstAncestor<ITryOperation>(operation, attempt => !attempt.Catches.IsEmpty && attempt.Body.Syntax.Span.Contains(operation.Syntax.Span)) is not null;
-
     internal static bool HasOverride(ITypeSymbol? type, ImmutableArray<ISymbol> members)
-        => members.Any(baseMember => BaseTypesAndSelf(type).SelectMany(ancestor => ancestor.GetMembers(baseMember.Name))
-            .Any(member => member.IsOverride && OverriddenMembersAndSelf(member).Any(overridden => IsSame(overridden, baseMember))));
+        => type is INamedTypeSymbol receiver && members.OfType<IMethodSymbol>().Any(method => MemberDispatch.Implementation(receiver, method) is { IsOverride: true });
 }

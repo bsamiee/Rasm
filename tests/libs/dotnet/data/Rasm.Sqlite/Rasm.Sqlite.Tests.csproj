@@ -27,6 +27,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Storage Contracts">
-        <Compile Include="../Rasm.Storage/Contracts/*.cs" Link="Contracts/%(Filename)%(Extension)" />
+        <Compile Include="../Rasm.Storage/Contracts/*.cs" LinkBase="Contracts" />
     </ItemGroup>
 </Project>

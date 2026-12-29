@@ -33,6 +33,7 @@
         <PackageReference Include="Pgvector" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="StackExchange.Redis" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="Weasel.Core" />
         <PackageReference Include="Weasel.Postgresql" />
         <PackageReference Include="ZiggyCreatures.FusionCache" />

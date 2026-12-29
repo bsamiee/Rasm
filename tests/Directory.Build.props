@@ -6,12 +6,13 @@
     <PropertyGroup Label="Test Applications">
         <IsTestApplication>$(MSBuildProjectName.EndsWith('.Tests'))</IsTestApplication>
         <IsTestProject>$(IsTestApplication)</IsTestProject>
-        <OutputType Condition="'$(IsTestApplication)' == 'true' or $(MSBuildProjectName.EndsWith('.Benchmarks'))">Exe</OutputType>
+        <_IsBenchmark>$(MSBuildProjectName.EndsWith('.Benchmarks'))</_IsBenchmark>
+        <OutputType Condition="'$(IsTestApplication)' == 'true' or '$(_IsBenchmark)' == 'true'">Exe</OutputType>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Folders" Condition="$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))).Equals('rhino'))">
         <TestHost Condition="'$(IsTestApplication)' == 'true'">rhino</TestHost>
-        <BenchHost Condition="'$(IsTestApplication)' != 'true'">rhino</BenchHost>
+        <BenchHost Condition="'$(_IsBenchmark)' == 'true'">rhino</BenchHost>
         <RhinoRuntimeAssetsOnly Condition="$(MSBuildProjectName.EndsWith('.Pure.Tests'))">true</RhinoRuntimeAssetsOnly>
     </PropertyGroup>
 

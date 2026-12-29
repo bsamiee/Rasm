@@ -76,7 +76,7 @@ file sealed class KeyRead(
         => origins is [var origin]
         && ((origin is IPropertyReferenceOperation { Instance: { } operand, Property: var property } && IsOneOf(property, sdk.MemberNames)
                 && flow.ReachingDefinitions(operand) is [ITypeOfOperation { TypeOperand: var named }] && SymbolEqualityComparer.Default.Equals(named, type))
-            || (type.TypeKind is TypeKind.Enum && origin.ConstantValue is { HasValue: true, Value: string constant } && string.Equals(constant, type.MetadataName, StringComparison.Ordinal)));
+            || (type.TypeKind is TypeKind.Enum && origin.ConstantValue.Value is string constant && string.Equals(constant, type.MetadataName, StringComparison.Ordinal)));
 
     private bool IsSameKey(IOperation other)
         => (enumType, _keys) switch {
@@ -94,10 +94,10 @@ file sealed class KeyRead(
     private bool IsListed()
         => ((key is not null && Variable(SkipConversions(key)) is ILocalSymbol { IsForEach: true, RefKind: RefKind.None } iterator ? iterator
             : _keys is [var origin] ? Variable(origin) : null) is { } variable && Iterate(read.Parent, static child => child.Parent)
-            .TakeWhile(static ancestor => ancestor is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+            .TakeWhile(InSameFunction)
             .OfType<IForEachLoopOperation>().Any(loop => loop.Locals.Any(local => IsSame(local, variable)) && IsKeyList(loop.Collection)))
         || (_keys is [IParameterReferenceOperation { Parameter: { Ordinal: 0, ContainingSymbol: var function } }]
-            && FirstAncestor<IAnonymousFunctionOperation>(read, static _ => true) is {
+            && FirstAncestor<IAnonymousFunctionOperation>(read) is {
                 Symbol: var selector, Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation projection } },
             }
             && IsSame(function, selector) && IsOneOf(projection.TargetMethod, sdk.Projections) && Receiver(projection) is { } source && IsKeyList(source));
@@ -138,17 +138,12 @@ public sealed class UncheckedKeyReadRule() : CompilationStartAnalyzer(Descriptor
                 _ => default,
             };
 
-        bool IsCaught(IOperation read)
-            => Iterate(read.Parent, static child => child.Parent).TakeWhile(static ancestor => ancestor is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
-                .Any(ancestor => ancestor.Parent is ITryOperation attempt && ancestor == attempt.Body
-                    && attempt.Catches.Any(handler => handler.ExceptionType is INamedTypeSymbol caught && InheritsFrom(missingKey, caught)
-                        && SingleOperation(handler.Handler) is not IThrowOperation
-                        && handler.Filter is null or { ConstantValue: { HasValue: true, Value: true } }));
-
         return [
             new AnalyzerAction.MemberReference([.. sdk.Contracts.Keys], (read, analysis)
                 => TargetSymbol(read) is { } member && sdk.Contracts.TryGetValue(member, out KeyContract? contract)
-                    && Read(read) is ({ } owner, var key, var fallback, var enumType) && !IsCapturedAsSyntax(read, host) && !IsCaught(read)
+                    && Read(read) is ({ } owner, var key, var fallback, var enumType) && !IsCapturedAsSyntax(read, host)
+                    && !Catching(read).Any(handler => handler.ExceptionType is INamedTypeSymbol caught && InheritsFrom(missingKey, caught)
+                        && SingleOperation(handler.Handler) is not IThrowOperation && handler.Filter is null or { ConstantValue.Value: true })
                     && new KeyRead(read, owner, key, fallback, enumType, contract, sdk, host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken)).IsUnchecked
                     ? [Diagnostic.Create(Descriptors.UncheckedKeyRead, read.Syntax.GetLocation(), read.Syntax, DisplayName(contract.Attempt))]
                     : []),

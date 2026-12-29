@@ -78,7 +78,7 @@ public sealed record PhysicalMaterial : MaterialAppearance {
 
     private sealed record Parameter(TextureType Role, string Name, Func<PhysicalMaterial, object> Read, Func<PhysicalMaterial, object, PhysicalMaterial> Write);
 
-    private const string Multiplier = "emission-multiplier";
+    internal const string Multiplier = "emission-multiplier";
     private const string BaseAlpha = "pbr-use-base-color-texture-alpha";
     private const double Reflectance = 0.08d;
 

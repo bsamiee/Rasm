@@ -1,3 +1,4 @@
+T:System.ComponentModel.DescriptionAttribute;Describe the value through its type and member names. Supply display text through the caller's localization resources.
 P:System.DateTime.Now;Ambient clock read, read `GetLocalNow()` from a `TimeProvider` argument
 P:System.DateTime.UtcNow;Ambient clock read, read `GetUtcNow()` from a `TimeProvider` argument
 P:System.DateTime.Today;Ambient clock read, read `GetLocalNow().Date` from a `TimeProvider` argument

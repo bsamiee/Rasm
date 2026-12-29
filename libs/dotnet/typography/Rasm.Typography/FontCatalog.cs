@@ -12,7 +12,7 @@ namespace Rasm.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManager? manager = null) : IDisposable {
+public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManager? manager = null, int familyCapacity = 512, int fallbackCapacity = 4096) : IDisposable {
     private sealed class Instanced : IDisposable {
         private readonly bool _ownsFace;
         private readonly Lazy<Face> _face;
@@ -80,7 +80,7 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
     private readonly Lock _cloneGate = new();
     private readonly ICache<(string? Family, SKFontStyleWeight Weight, SKFontStyleWidth Width, SKFontStyleSlant Slant), Option<SKTypeface>> _mapped =
         new ConcurrentLruBuilder<(string?, SKFontStyleWeight, SKFontStyleWidth, SKFontStyleSlant), Option<SKTypeface>>()
-            .WithCapacity(512).WithAtomicGetOrAdd().Build();
+            .WithCapacity(familyCapacity).WithAtomicGetOrAdd().Build();
     private readonly ConditionalWeakTable<SKTypeface, Instanced> _instances = [];
     private readonly WeakValueDictionary<(Instanced Origin, Seq<SKFontVariationPositionCoordinate> Position, int Palette, HashMap<ushort, SKColor> Colors), SKTypeface> _clones =
         [];
@@ -88,7 +88,7 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
     private readonly ThreadLocal<ShapeBuffer> _buffers = new(static () => new ShapeBuffer(), trackAllValues: true);
     private readonly ICache<(string Family, SKFontStyleWeight Weight, SKFontStyleWidth Width, SKFontStyleSlant Slant, string Tag, int Point), Option<SKTypeface>> _fallbacks =
         new ConcurrentLruBuilder<(string, SKFontStyleWeight, SKFontStyleWidth, SKFontStyleSlant, string, int), Option<SKTypeface>>()
-            .WithCapacity(4096).WithAtomicGetOrAdd().Build();
+            .WithCapacity(fallbackCapacity).WithAtomicGetOrAdd().Build();
     private readonly ConcurrentDictionary<string, Lazy<Language>> _languages = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
@@ -110,7 +110,7 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
 
     public SKFont Font(TextStyle textStyle) {
         using Scope scope = Borrow();
-        ResolvedStyle style = ResolvedStyle.Of(this, textStyle);
+        ResolvedStyle style = new(textStyle);
         return TextRuns.FontAt(Instance(Typeface(style), style), style.FontSize);
     }
 
@@ -145,7 +145,6 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
     private Instanced Held(SKTypeface typeface) => _instances.GetOrAdd(typeface, static face => new Instanced(face, None));
 
     internal SKTypeface Instance(SKTypeface based, ResolvedStyle style) {
-        using Scope scope = Borrow();
         Instanced origin = Held(based);
         Seq<SKFontVariationPositionCoordinate> position = origin.Axes.Map(axis => {
             Tag tag = (uint)axis.Tag;

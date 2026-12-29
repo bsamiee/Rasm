@@ -121,7 +121,10 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
 
     // --- [EDITS]
 
-    internal Option<QueuedRender> Equivalent(QueuedRender entry) => Entries.Find(held => held.Id == entry.Id || (held.RenderIdentity() with { Id = entry.Id, Active = entry.Active }) == entry.RenderIdentity());
+    internal Option<QueuedRender> Equivalent(QueuedRender entry) {
+        QueuedRender requested = entry.RenderIdentity();
+        return Entries.Find(held => held.Id == requested.Id || (held.RenderIdentity() with { Id = requested.Id, Active = requested.Active }) == requested);
+    }
 
     public ViewList Added(params Seq<QueuedRender> entries)
         => entries.Fold(this, static (queue, entry) => queue.Equivalent(entry).IsSome ? queue : queue with { Entries = queue.Entries.Add(entry) });
@@ -163,9 +166,10 @@ internal sealed record ViewSet(Seq<QueuedRender> Entries, OutputCapture Output) 
 }
 
 internal sealed record ViewWork(Guid Run, QueuedRender Entry, Option<EncodedBytes> Grade, OutputCapture Output) {
-    private static readonly StoreCodec<EffectChain> s_effects = EffectCatalog.Standard.Info;
     private static readonly StoreCodec<ViewWork> s_codec = RhinoJson.Info<ViewWork>();
     private static readonly StoreCodec<DocumentStamp> s_stamp = RhinoJson.Info<DocumentStamp>();
+
+    internal static StoreCodec<EffectChain> Effects { get; } = EffectCatalog.Standard.Info;
 
     public Option<FilePath> Document { get; init; }
     public Option<LocalDate> Date { get; init; }
@@ -179,13 +183,11 @@ internal sealed record ViewWork(Guid Run, QueuedRender Entry, Option<EncodedByte
                ContentKeys.Bytes(hash, work.Bytes.Span);
                return ContentKeys.Bytes(hash, model.Bytes.Span);
            }).Id.ToString("N");
-
-    internal static Fin<EncodedBytes> Encoded(EffectChain grade) => s_effects.Encode(grade);
-
-    internal static Fin<EffectChain> Decoded(EncodedBytes grade) => s_effects.Decode(grade);
 }
 
 internal sealed record ViewFrames(HashMap<int, KeptGeneration> Frames) {
+    internal static ViewFrames Empty { get; } = new([]);
+
     public Option<EncodedBytes> Grade { get; init; }
 
     public HashMap<int, Seq<string>> Omissions { get; init; }

@@ -63,15 +63,15 @@ internal static class Films {
         (WornFilm film, FilmRun run) = (worn.Film, worn.Run);
         imaging_film_frame placed = Placed(film.Gauge, run, film.Stop, film.First, film.Negative ? imaging_film_stage_kind.camera : imaging_film_stage_kind.print);
         return new() {
-            frame = placed, stock = pins.Of<imaging_film_stock>(new[] { film.Stock.Parameters() }), leaks = Leaked(pins, film.Leaks, worn.Working), leak_count = (nuint)film.Leaks.Count,
+            frame = placed, stock = pins.Of<imaging_film_stock>(film.Stock.Parameters()), leaks = Leaked(pins, film.Leaks, worn.Working), leak_count = (nuint)film.Leaks.Count,
             damage = Damaged(pins, film.Wear), wear = MarkRows.Of(film.Wear).Pinned(pins),
             gate = pins.Of(film.Wear.Gate.Map(gate => gate.Parameters(placed, 0u, 0u, stood: 0)).Map(running => film.Stop
-                .Map(stop => FilmTypes.imaging_film_gate_stopped(running, stop.Parameters(), placed.gauge.rate, run.Time.TotalSeconds)).IfNone(running))),
+                .Map(stop => FilmTypes.imaging_film_gate_stopped(running, stop.Parameters(), placed.gauge.rate, run.Time.TotalSeconds)).IfNone(running)).ToNullable()),
         };
     }
 
     private static unsafe imaging_film_damage* Damaged(PinnedMemory pins, FilmWear wear)
-        => pins.Of(Some(wear.Damage).Filter(_ => wear.Wears).Map(static held => held.Parameters(default, 0u, 0u, Vector3.Zero, pictured: 0u)));
+        => wear.Wears ? pins.Of<imaging_film_damage>(wear.Damage.Parameters(default, 0u, 0u, Vector3.Zero, pictured: 0u)) : null;
 
     private static unsafe imaging_light_leak* Leaked(PinnedMemory pins, Seq<LightLeak> leaks, Gamut working)
         => pins.Of<imaging_light_leak>(leaks.Map(leak => leak.Parameters(default, working)).ToArray());
@@ -118,7 +118,7 @@ internal static class Films {
             exposure = exposure with { flicker = film.Flicker * FilmTypes.imaging_film_drift(negative, stream: 1u, float.Abs(negative.gauge.rate)) },
             seconds = run.Time.TotalSeconds, first = film.First, starting = film.Starting, settling = film.Settling, length = (uint)film.Length, ending = film.Ending, slowing = film.Slowing,
             origin = run.Origin.Parameters(), whole = new shading_kernel_origin { x = (uint)run.Extent.Width, y = (uint)run.Extent.Height },
-            stop = pins.Of(film.Sticks.Map(static held => held.Parameters())), burn = pins.Of(film.Burn.Map(static held => held.Parameters())),
+            stop = pins.Of(film.Sticks.Map(static held => held.Parameters()).ToNullable()), burn = pins.Of(film.Burn.Map(static held => held.Parameters()).ToNullable()),
             finish = new imaging_film_finish { color = film.Color }, straight = pass.Straight.Flag, camera = camera, print = print, taking = taking, showing = showing,
             leaks = Leaked(pins, film.Leaks, pass.Working), leak_count = (nuint)film.Leaks.Count,
         };
@@ -131,7 +131,7 @@ internal static class Films {
                 grain = grain, reel = reel, wear = rows,
                 damage = Damaged(pins, wear),
             },
-            new imaging_film_passage { wear = rows, gate = pins.Of(wear.Gate.Map(static held => held.Parameters(default, 0u, 0u, stood: 0))) });
+            new imaging_film_passage { wear = rows, gate = pins.Of(wear.Gate.Map(static held => held.Parameters(default, 0u, 0u, stood: 0)).ToNullable()) });
     }
 
     // --- [BURNS]

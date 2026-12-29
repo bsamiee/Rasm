@@ -2,7 +2,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Runtime">
+    <ItemGroup>
         <FrameworkReference Update="Microsoft.NETCore.App" TargetingPackVersion="$(DotNetRuntimeVersion)" RuntimeFrameworkVersion="%(TargetingPackVersion)" />
     </ItemGroup>
 

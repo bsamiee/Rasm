@@ -107,6 +107,7 @@
         <Publicize Include="RhinoCommon:Rhino.Display.DrawEventArgs..ctor" />
         <Publicize Include="RhinoCommon:Rhino.Display.InitFrameBufferEventArgs.m_pDisplayPipeline" />
         <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.ClassIdAttribute.GetGuid" />
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.SharedUserDictionary" />
         <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.UserData.RegisterType" />
         <Publicize Include="RhinoCommon:Rhino.DocObjects.Font.ConstPointer" />
         <Publicize Include="RhinoCommon:Rhino.DocObjects.ReplayHistoryData.m_pObjectPairArray" />

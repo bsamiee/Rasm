@@ -71,7 +71,7 @@ public static class UndoRecords {
                         from scope in IO.env
                         from journal in Scopes.Acquired(IO.lift(() => new ReplayJournal(doc, scope)), static held => held.Ended)
                         from entered in Scopes.Acquired(IO.lift(() => { doc.RuntimeData[key] = journal; }), _ => IO.lift(() => ignore(doc.RuntimeData.Remove(key))))
-                        from released in DocumentEvents.UndoRedone.PerTurn(unit, static (_, _) => unit).Within(_ => journal.Release)
+                        from released in DocumentEvents.UndoRedone.Signal(perTurn: true).Within(_ => journal.Release)
                         select journal)
                     .Map(static life => life.Value);
                 return owner.Match(Some: session => followed.Scoped(Some(session.Scope)), None: () => followed.Scoped(Some(EnvIO.New(token: CancellationToken.None))));

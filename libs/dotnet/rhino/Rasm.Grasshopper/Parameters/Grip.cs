@@ -25,6 +25,8 @@ namespace Rasm.Grasshopper.Parameters;
 internal interface IGripDrag {
     public bool Current { get; }
 
+    public void Highlight(DisplayPipeline pipeline);
+
     public IO<bool> Edit(RhinoDoc model, Guid viewport);
 }
 
@@ -34,6 +36,8 @@ public sealed record GripPoint<TPart>(TPart Part, Point3d Point) where TPart : n
 
 public abstract record Grip<T> where T : notnull {
     public Option<Func<T, DragRay, Option<Point3d>>> Body { get; init; }
+
+    public Action<DisplayPipeline, DragHit> Highlight { get; init; } = GripTool.Draw;
 
     public Option<Func<T, Seq<Curve>>> Guides { get; init; }
 
@@ -54,7 +58,7 @@ public abstract record Grip<T> where T : notnull {
         return GripMatch<T>.Closest(visible, row => Hit(row.Value, ray, transforms)).Filter(_ => ReferenceEquals(tree, parameter.PersistentData)).Bind(found =>
             Try.lift(() => ray.CreateHitAt(parameter, found.Match.Point, found.Source.Site, found.Match.Kind)).Run()
                 .Match(Succ: created => Optional(created).Filter(hit => ReferenceEquals(hit.Tree, tree)).Map(hit => {
-                    hit.Tag = found.Match.Edit.Map(edit => new GripDrag<T>(parameter, tree, hit.Site, hit.PointOnShape, edit)).ValueUnsafe();
+                    hit.Tag = found.Match.Edit.Map(edit => new GripDrag<T>(parameter, tree, hit, edit, Highlight)).ValueUnsafe();
                     Seq<Point3d> hints = ray.PickMode is DragPickingMode.AllObjects
                         ? visible.Bind(row => Handles(row.Value)).Filter(point => !point.Equals(found.Match.Point))
                         : found.Match.Hints;
@@ -117,9 +121,8 @@ internal readonly record struct GripMatch<T>(Point3d Point, double Depth, double
     internal Option<GripChange<T>> Edit { get; init; }
 
     internal static Option<(TSource Source, GripMatch<T> Match)> Closest<TSource>(Seq<TSource> choices, Func<TSource, Option<GripMatch<T>>> hit)
-        => choices.Choose(source => hit(source).Map(match => (Source: source, Match: match)))
-            .Fold(Option<(TSource Source, GripMatch<T> Match)>.None, static (held, next) => held.Exists(prior =>
-                prior.Match.Pixels < next.Match.Pixels || (prior.Match.Pixels == next.Match.Pixels && prior.Match.Depth <= next.Match.Depth)) ? held : Some(next));
+        => choices.Choose(source => hit(source).Map(match => (Hit: Some((Source: source, Match: match)), match.Pixels, match.Depth)))
+            .DefaultIfEmpty().MinBy(static row => (row.Pixels, row.Depth)).Hit;
 
     internal static Option<GripMatch<T>> At(DragRay ray, Point3d point, double radius, PointKind kind)
         => from valid in Conversions.Present(point).Filter(_ => ray.Ray.IsValid)
@@ -131,7 +134,7 @@ internal readonly record struct GripMatch<T>(Point3d Point, double Depth, double
 }
 
 internal sealed class GripDrag<T>(
-    Parameter<T> owner, Tree<T> pressed, Site site, Point3d anchor, GripChange<T> edit) : IGripDrag where T : notnull {
+    Parameter<T> owner, Tree<T> pressed, DragHit hit, GripChange<T> edit, Action<DisplayPipeline, DragHit> draw) : IGripDrag where T : notnull {
     private readonly Document? _document = owner.Document;
     private readonly Tree<T> _pressed = pressed;
     private Tree<T> _latest = pressed;
@@ -139,8 +142,10 @@ internal sealed class GripDrag<T>(
     public bool Current => ReferenceEquals(_document, owner.Document) && _document is { State: not (DocumentState.Closing or DocumentState.Closed) }
         && owner is IDeclaredParameter { CanDrag: true } && ReferenceEquals(_latest, owner.PersistentData);
 
+    public void Highlight(DisplayPipeline pipeline) => draw(pipeline, hit);
+
     internal bool Move(Vector3d motion)
-        => Current && motion.IsValid && Try.lift(() => Proposed(_latest, anchor + motion)).Run().Match(
+        => Current && motion.IsValid && Try.lift(() => Proposed(_latest, hit.PointOnShape + motion)).Run().Match(
             Succ: next => Current && !ReferenceEquals(next, _latest) && fun(() => {
                 owner.PersistentData = next;
                 _latest = next;
@@ -149,20 +154,20 @@ internal sealed class GripDrag<T>(
             Fail: error => (!error.IsExpected && !error.IsCancellation ? Session.Failed(error) : unit).Return(anything: false));
 
     private Fin<T> ValueAt(Point3d at)
-        => Conversions.Required(Optional(_pressed.Pears[site]), subject: site)
-            .Bind(original => at.Equals(anchor) ? original.Item : edit.Move(at));
+        => Conversions.Required(Optional(_pressed.Pears[hit.Site]), subject: hit.Site)
+            .Bind(original => at.Equals(hit.PointOnShape) ? original.Item : edit.Move(at));
 
     private Fin<Tree<T>> Proposed(Tree<T> current, Point3d at)
         => from valid in Fault.Unless(at.IsValid, RhinoReason.Invalid, at)
-           from existing in Conversions.Required(Optional(current.Pears[site]), subject: site)
+           from existing in Conversions.Required(Optional(current.Pears[hit.Site]), subject: hit.Site)
            from value in ValueAt(at)
-           select EqualityComparer<T>.Default.Equals(value, existing.Item) ? current : current.WithSite(site, existing.WithItem(value));
+           select EqualityComparer<T>.Default.Equals(value, existing.Item) ? current : current.WithSite(hit.Site, existing.WithItem(value));
 
     public IO<bool> Edit(RhinoDoc model, Guid viewport)
-        => IO.lift(edit.Request).Bind(request => GripTool.Move(model, viewport, anchor, request,
+        => IO.lift(edit.Request).Bind(request => GripTool.Move(model, viewport, hit.PointOnShape, request,
             edit.Preview.Map<Func<PointPick, Widget>>(draw => pick => Current ? ValueAt(pick.Point).Match(Succ: draw, Fail: static _ => Widget.Empty) : Widget.Empty),
             at => owner.Edit(current => ReferenceEquals(current, _pressed) && Current
-                ? Proposed(current, at) : Fault.Of(RhinoReason.Declined, (owner.InstanceId, site)), new VerbNoun("Move", owner.Nomen.Name))));
+                ? Proposed(current, at) : Fault.Of(RhinoReason.Declined, (owner.InstanceId, hit.Site)), new VerbNoun("Move", owner.Nomen.Name))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -179,14 +184,13 @@ public static class GripTool {
 
     private static IO<(Guid Viewport, IGripDrag Drag)> Select(RhinoDoc model, Document document, AbstractParameter parameter)
         => from scope in IO.env
-           from hovered in atomIO(Option<(Guid Viewport, uint Projection, DragHit Hit)>.None)
+           from hovered in atomIO(Option<(Guid Viewport, uint Projection, IGripDrag Drag)>.None)
            let window = new PointRequest { Guide = new Guide { Permits = GuidePermits.None } }
                .OnMouseMove(args => IO.lift(() => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
                    .Map(hit => (args.Viewport.Id, args.Viewport.ChangeCounter, hit))).Bind(hit => hovered.SwapIO(_ => hit)).Map(unit))
                .OnDynamicDraw(args => IO.lift(() => hovered.Value
-                   .Filter(held => held.Viewport == args.Viewport.Id && held.Projection == args.Viewport.ChangeCounter
-                       && held.Hit.Tag is IGripDrag { Current: true })
-                   .Iter(held => Draw(args.Display, held.Hit))))
+                   .Filter(held => held.Viewport == args.Viewport.Id && held.Projection == args.Viewport.ChangeCounter && held.Drag.Current)
+                   .Iter(held => held.Drag.Highlight(args.Display))))
                .InWindow
            from picked in Monad.recur(unit, _ =>
                from ready in IO.lift(() => Fault.Unless(Visible(document, parameter) && Active(model), RhinoReason.Unavailable, parameter.InstanceId))
@@ -201,13 +205,13 @@ public static class GripTool {
         RhinoDoc model, Document document, AbstractParameter parameter, System.Drawing.Point at, Option<ViewFrame> view, CancellationToken token)
         => view.Match(
             Some: frame => Viewports.With(model, frame.Viewport, row => IO.lift(() => Hit(row.Viewport, at, document, parameter, token)
-                .Bind(hit => Optional(hit.Tag as IGripDrag)).Map(drag => (Viewport: row.Viewport.Id, Drag: drag)))),
+                .Map(drag => (Viewport: row.Viewport.Id, Drag: drag)))),
             None: static () => IO.pure(Option<(Guid Viewport, IGripDrag Drag)>.None));
 
-    private static Option<DragHit> Hit(RhinoViewport viewport, System.Drawing.Point point, Document document, AbstractParameter owner, CancellationToken token)
+    private static Option<IGripDrag> Hit(RhinoViewport viewport, System.Drawing.Point point, Document document, AbstractParameter owner, CancellationToken token)
         => viewport.GetFrustumLine(point.X, point.Y, out Line line)
             && document.Objects.ShootRay(new DragRay(viewport, line, DragPickingMode.SubObject), token, out DragHit? hit)
-            && hit is { Tag: IGripDrag { Current: true } } && ReferenceEquals(hit.Object, owner) ? Some(hit) : None;
+            && hit is { Tag: IGripDrag { Current: true } drag } && ReferenceEquals(hit.Object, owner) ? Some(drag) : None;
 
     internal static IO<bool> Move(RhinoDoc model, Guid viewport, Point3d anchor, PointRequest request, Option<Func<PointPick, Widget>> preview, Func<Point3d, IO<bool>> accept) {
         PointRequest asked = request with { Base = Some(anchor) };
@@ -227,7 +231,7 @@ public static class GripTool {
                         || owner.FoundingObject is not ModularComponent modular
                         || modular.ModularInputs.IsVisible(modular.Parameters.IndexOfInput(owner)))));
 
-    private static Unit Draw(DisplayPipeline pipeline, DragHit hit) {
+    internal static void Draw(DisplayPipeline pipeline, DragHit hit) {
         System.Drawing.Color feedback = AppearanceSettings.FeedbackColor;
         System.Drawing.Color active = AppearanceSettings.SelectedObjectColor;
         DisplayPen guide = new() { Color = feedback, Thickness = 2f, PatternLengthInWorldUnits = false };
@@ -238,7 +242,6 @@ public static class GripTool {
             _ = Optional(hit.ActiveCurves).Iter(curves => toSeq(curves).Iter(curve => pipeline.DrawCurve(curve, active, 4)));
             _ = Optional(hit.SmallPoints).Iter(points => pipeline.DrawPoints(points, PointStyle.RoundControlPoint, 3f, feedback));
             _ = Optional(hit.LargePoints).Iter(points => pipeline.DrawPoints(points, PointStyle.RoundActivePoint, 5f, active));
-            return unit;
         } finally {
             pipeline.PopDepthTesting();
         }

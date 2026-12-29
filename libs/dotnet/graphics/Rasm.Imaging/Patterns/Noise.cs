@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
 using MathNet.Numerics.Distributions;
@@ -39,7 +38,9 @@ public sealed partial record Voronoi : NoiseBasis {
     public bool Draw { get; init; }
 }
 
-public sealed partial record Gabor : NoiseBasis;
+public sealed partial record Gabor : NoiseBasis {
+    [Range(1, 8)] public int Impulses { get; init; } = 8;
+}
 
 public sealed partial record Magic : NoiseBasis;
 
@@ -76,13 +77,25 @@ public sealed record NoiseSource(
 
     public float Swing {
         get {
-            float detail = float.Min(Octaves.Roughness is 0f ? 0f : Octaves.Detail, (float)(Basis is Shard ? shading_octaves_limit.cells : shading_octaves_limit.count) - 1f);
-            float[] heights = [.. toSeq(Range(0, (int)float.Ceiling(detail) + 1)).Map(octave => float.Pow(Octaves.Roughness, octave) * float.Min(1f, detail - octave + 1f))];
             return 0.14f * Basis switch {
-                Perlin or Shard => TensorPrimitives.Norm(heights) / TensorPrimitives.Sum(heights),
+                Perlin => Deviation(shading_octaves_limit.count),
+                Shard => Deviation(shading_octaves_limit.cells),
                 Gabor => 1f,
                 Voronoi or Magic or WaveNoise or White => 0f,
             };
+
+            float Deviation(shading_octaves_limit limit) {
+                double ratio = Octaves.Roughness;
+                double detail = double.Min(Octaves.Detail, (double)limit - 1d);
+                double count = double.Floor(detail) + 1d;
+                double last = detail - (count - 1d);
+                return (float)(double.Sqrt(Sum(ratio * ratio, last * last)) / Sum(ratio, last));
+
+                double Sum(double step, double tail) {
+                    double power = double.Pow(step, count);
+                    return (step is 1d ? count : (1d - power) / (1d - step)) + tail * power;
+                }
+            }
         }
     }
 
@@ -107,7 +120,10 @@ public sealed record NoiseSource(
                     Feature = (VoronoiFeature)stated.voronoi.feature, Exponent = stated.voronoi.exponent, Randomness = stated.voronoi.randomness, Smoothness = stated.voronoi.smoothness,
                     Sizes = stated.voronoi.sizes, Wall = stated.voronoi.wall, WallSpread = stated.voronoi.wall_spread, Corner = stated.voronoi.corner,
                 },
-                shading_noise_basis.gabor => new Gabor { Frequency = stated.gabor.frequency, Anisotropy = stated.gabor.anisotropy, Orientation = Angle.FromRadians(stated.gabor.orientation) },
+                shading_noise_basis.gabor => new Gabor {
+                    Frequency = stated.gabor.frequency, Anisotropy = stated.gabor.anisotropy, Orientation = Angle.FromRadians(stated.gabor.orientation),
+                    Impulses = stated.impulses is 0u ? Gabor.Default.Impulses : (int)stated.impulses,
+                },
                 shading_noise_basis.magic => new Magic { Depth = (int)stated.magic.depth },
                 shading_noise_basis.wave => new WaveNoise {
                     Type = (WaveType)stated.wave.type, Profile = (WaveProfile)stated.wave.profile, Phase = Angle.FromRadians(stated.wave.phase), DetailScale = stated.wave.detail_scale,
@@ -129,7 +145,8 @@ public sealed record NoiseSource(
     public field_noise Parameters() {
         field_noise shared = new() {
             period = (float)Period.TotalSeconds,
-            wavelength = new Vector3(ScaleX, ScaleY, ScaleZ), drift = new Vector3(DriftX, DriftY, 0f), evolution = Evolution, seed = unchecked((uint)Seed), distortion = Distortion, stages = (uint)Stages, impulses = 8u,
+            wavelength = new Vector3(ScaleX, ScaleY, ScaleZ), drift = new Vector3(DriftX, DriftY, 0f), evolution = Evolution, seed = unchecked((uint)Seed), distortion = Distortion, stages = (uint)Stages,
+            impulses = (uint)(Basis is Gabor gabor ? gabor.Impulses : Gabor.Default.Impulses),
             octaves = new shading_octaves {
                 detail = Octaves.Detail, roughness = Octaves.Roughness, lacunarity = Octaves.Lacunarity, damping = Octaves.Damping, advection = Octaves.Advection, turn = (float)Octaves.Turn.Radians,
             },
@@ -180,7 +197,7 @@ public sealed record NoiseSource(
         }
     }
 
-    private static double Travel(double seconds, double period) => double.SinPi(2d * (seconds % period) / period) * period / double.Tau;
+    private static double Travel(double phase, double period) => double.SinPi(2d * phase) * period / double.Tau;
 
     public Field Share(HashSeed seed, FieldPlacement placement, PixelExtent extent) {
         Field level = Drawn(seed, placement, extent);
@@ -189,7 +206,7 @@ public sealed record NoiseSource(
 
     public field_noise At(double seconds, HashSeed seed) {
         field_noise noise = Field(1f, seed);
-        double travel = noise.period > 0f ? Travel(seconds, noise.period) : seconds;
+        double travel = noise.period > 0f ? Travel(seconds % noise.period / noise.period, noise.period) : seconds;
         double turns = Basis switch {
             WaveNoise => Evolution * seconds % 1d,
             Magic => Evolution * seconds % double.Tau,

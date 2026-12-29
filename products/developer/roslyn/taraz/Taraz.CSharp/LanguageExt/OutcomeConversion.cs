@@ -16,7 +16,7 @@ public sealed class ResultLiftRule() : CompilationStartAnalyzer(Descriptors.Resu
     private readonly record struct Lift(SyntaxNode Site, SemanticModel Model, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope);
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Prelude is null) return [];
 
         ImmutableHashSet<ISymbol> targets = [with(DeclarationComparer.s_shared), .. new[] { package.Fin, package.Either, package.Validation, package.Try }.OfType<INamedTypeSymbol>()];
@@ -117,7 +117,7 @@ public sealed class ResultLiftRule() : CompilationStartAnalyzer(Descriptors.Resu
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ValidationRoundTripRule() : CompilationStartAnalyzer(Descriptors.ValidationRoundTrip) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package is { Fin: null } or { Validation: null } or { Kind: null }) return [];
 
         ImmutableArray<ISymbol> applies = host.Members("O:LanguageExt.ApplicativeExtensions.Apply");
@@ -176,7 +176,7 @@ public sealed class ValidationRoundTripRule() : CompilationStartAnalyzer(Descrip
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RedundantNarrowingRule() : CompilationStartAnalyzer(Descriptors.RedundantNarrowing) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         return package.Kind is null ? [] : [
             new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.Unary, OperationKind.Binary], (operation, analysis) =>
                 package.NarrowedOperand(operation) is IConversionOperation { IsImplicit: true, Type: var target, Operand: { Type: { } type } operand }
@@ -195,7 +195,7 @@ public sealed class RedundantNarrowingRule() : CompilationStartAnalyzer(Descript
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class MapFlattenRule() : CompilationStartAnalyzer(Descriptors.MapFlatten) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         return package.Prelude is null ? [] : [
             new AnalyzerAction.Operation([OperationKind.Invocation], (operation, analysis) =>
                 operation is IInvocationOperation { TargetMethod.Name: "Flatten", SemanticModel: { } model } flatten && InAssemblyOf(flatten.TargetMethod, package.Prelude)

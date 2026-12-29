@@ -562,7 +562,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
             drawn.Canvas.Translate(-preview.Bounds.Left, -preview.Bounds.Top);
             return Renderer(new PaintDevice.Raster(), preview.Extended).Render(drawn.Canvas, preview, PaneBackdrop.Empty).RunSafe().Bind(lease => {
                 using (lease)
-                    return AppKitPixels.Read(drawn, preview.Extended, image => new NSImage(image, new CGSize(Math.Max(1d, preview.Bounds.Width), Math.Max(1d, preview.Bounds.Height))));
+                    return AppKitPixels.Read(drawn, image => new NSImage(image, new CGSize(Math.Max(1d, preview.Bounds.Width), Math.Max(1d, preview.Bounds.Height))));
             });
         });
     }

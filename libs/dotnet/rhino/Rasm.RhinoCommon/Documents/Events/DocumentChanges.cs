@@ -72,16 +72,16 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
     // --- [CAPTURE]
 
     internal static DocumentStamp Captured(RhinoDoc doc) {
-        Func<RhinoObject, (uint Crc, BoundingBox Bounds)> read = Fingerprints(doc);
+        Func<RhinoObject, ObjectFingerprint> read = Fingerprints(doc);
         return new(toHashMap(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
             NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
-        }).Where(Visible).Select(item => (item.Id, Fingerprint(item, read)))), SceneOf(doc));
+        }).Where(Visible).Select(item => (item.Id, read(item)))), SceneOf(doc));
     }
 
     internal static DocumentStamp Revised(RhinoDoc doc, DocumentStamp current, SceneRefresh batch) {
-        Func<RhinoObject, (uint Crc, BoundingBox Bounds)> read = Fingerprints(doc);
+        Func<RhinoObject, ObjectFingerprint> read = Fingerprints(doc);
         DocumentStamp placed = batch.Objects.Fold(current, (stamp, id) => {
-            Option<ObjectFingerprint> next = Optional(doc.Objects.FindId(id)).Filter(Visible).Map(item => Fingerprint(item, read));
+            Option<ObjectFingerprint> next = Optional(doc.Objects.FindId(id)).Filter(Visible).Map(read);
             return next == stamp.Objects.Find(id) ? stamp : stamp with {
                 Objects = next.Match(Some: changed => stamp.Objects.AddOrUpdate(id, changed), None: () => stamp.Objects.Remove(id)),
             };
@@ -106,14 +106,12 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
 
     private static bool Visible(RhinoObject item) => item is { IsDeleted: false, Visible: true, IsInstanceDefinitionGeometry: false } and not LightObject;
 
-    private static ObjectFingerprint Fingerprint(RhinoObject item, Func<RhinoObject, (uint Crc, BoundingBox Bounds)> read) {
-        (uint crc, BoundingBox bounds) = read(item);
-        return new(crc, Conversions.Present(item.Name), bounds);
-    }
-
-    private static Func<RhinoObject, (uint Crc, BoundingBox Bounds)> Fingerprints(RhinoDoc doc) {
+    private static Func<RhinoObject, ObjectFingerprint> Fingerprints(RhinoDoc doc) {
         System.Collections.Generic.Dictionary<Guid, (uint Crc, BoundingBox Bounds)> definitions = [];
-        return item => Placed(item, []);
+        return item => {
+            (uint crc, BoundingBox bounds) = Placed(item, []);
+            return new(crc, Conversions.Present(item.Name), bounds);
+        };
 
         (uint Crc, BoundingBox Bounds) Placed(RhinoObject item, HashSet<Guid> ancestors) {
             GeometryBase geometry = item.Geometry;
@@ -152,10 +150,8 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
         }
     }
 
-    private static uint AttributesCrc(ObjectAttributes attributes, uint seed = 0u) {
-        UInt128 digest = ComponentContent.Hash(attributes);
-        return RhinoMath.CRC32(RhinoMath.CRC32(seed, unchecked((int)(ulong)(digest >> 64))), unchecked((int)(ulong)digest));
-    }
+    private static uint AttributesCrc(ObjectAttributes attributes, uint seed = 0u)
+        => RhinoMath.CRC32(seed, BitConverter.GetBytes(ComponentContent.Hash(attributes)));
 
     private static HashMap<SceneInvalidation, uint> SceneOf(RhinoDoc doc) {
         using RenderSettings settings = doc.RenderSettings;
@@ -166,28 +162,26 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
         using Dithering dithering = settings.Dithering;
         using SafeFrame safe = settings.SafeFrame;
         uint lighting = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Light), hash => hash
-            .Integer(settings.AmbientLight.ToArgb()).Integer(Convert.ToInt32(settings.UseHiddenLights))
+            .Integer(settings.AmbientLight.ToArgb()).Flag(settings.UseHiddenLights)
             .Rows(toSeq(Conversions.Rows(doc.Lights).Filter(static item => !item.IsDeleted).OrderBy(static item => item.Id)),
-                (held, item) => held.Id(item.Id).Integer(Convert.ToInt32(item.Visible))
+                (held, item) => held.Id(item.Id).Flag(item.Visible)
                     .Integer(item.Attributes.DrawColor(doc).ToArgb()).Integer(AttributesCrc(item.Attributes))
                     .Integer(Lights.AppearanceKey(item.LightGeometry)))));
         uint environment = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Environment), hash => hash
             .Integer((int)settings.BackgroundStyle).Integer(settings.BackgroundColorTop.ToArgb()).Integer(settings.BackgroundColorBottom.ToArgb())
-            .Integer(Convert.ToInt32(settings.TransparentBackground)).Integer(Convert.ToInt32(settings.ScaleBackgroundToFit))
+            .Flag(settings.TransparentBackground).Flag(settings.ScaleBackgroundToFit)
             .Rows(toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>()), (held, usage) => held.Integer((int)usage)
-                .Integer(Convert.ToInt32(settings.RenderEnvironmentOverride(usage)))
+                .Flag(settings.RenderEnvironmentOverride(usage))
                 .Id(settings.RenderEnvironmentId(usage, RenderSettings.EnvironmentPurpose.ForRendering))
                 .Integer(Optional(settings.RenderEnvironment(usage, RenderSettings.EnvironmentPurpose.ForRendering)).Map(static entry => entry.RenderHash).IfNone(0u)))));
         uint sky = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Skylight), hash => hash
-            .Integer(Convert.ToInt32(skylight.Enabled)).Number(skylight.ShadowIntensity)));
+            .Flag(skylight.Enabled).Number(skylight.ShadowIntensity)));
         uint rendering = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.RenderSettings), hash => hash
-            .Integer((int)doc.ModelUnitSystem).Integer(linear.Hash).Integer((int)dithering.Method).Integer(Convert.ToInt32(dithering.Enabled))
-            .Integer(Convert.ToInt32(settings.DepthCue)).Integer(Convert.ToInt32(settings.FlatShade)).Integer(Convert.ToInt32(settings.RenderBackfaces))
-            .Integer(Convert.ToInt32(settings.RenderPoints)).Integer(Convert.ToInt32(settings.RenderCurves)).Integer(Convert.ToInt32(settings.RenderIsoparams))
-            .Integer(Convert.ToInt32(settings.RenderMeshEdges)).Integer(Convert.ToInt32(settings.RenderAnnotations))
-            .Integer(Convert.ToInt32(safe.Enabled)).Integer(Convert.ToInt32(safe.PerspectiveOnly))
-            .Integer(Convert.ToInt32(safe.LiveFrameOn)).Integer(Convert.ToInt32(safe.FieldsOn)).Integer(Convert.ToInt32(safe.ActionFrameOn))
-            .Number(safe.ActionFrameXScale).Number(safe.ActionFrameYScale).Integer(Convert.ToInt32(safe.TitleFrameOn))
+            .Integer((int)doc.ModelUnitSystem).Integer(linear.Hash).Integer((int)dithering.Method).Flag(dithering.Enabled)
+            .Flag(settings.DepthCue).Flag(settings.FlatShade).Flag(settings.RenderBackfaces).Flag(settings.RenderPoints)
+            .Flag(settings.RenderCurves).Flag(settings.RenderIsoparams).Flag(settings.RenderMeshEdges).Flag(settings.RenderAnnotations)
+            .Flag(safe.Enabled).Flag(safe.PerspectiveOnly).Flag(safe.LiveFrameOn).Flag(safe.FieldsOn).Flag(safe.ActionFrameOn)
+            .Number(safe.ActionFrameXScale).Number(safe.ActionFrameYScale).Flag(safe.TitleFrameOn)
             .Number(safe.TitleFrameXScale).Number(safe.TitleFrameYScale)));
         uint clipping = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Clipping), hash => hash.Rows(
             toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
@@ -205,21 +199,20 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
 
     private static uint Ground(RhinoDoc doc, GroundPlane ground)
         => uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Ground), hash => hash
-            .Integer(Convert.ToInt32(ground.Enabled)).Integer(Convert.ToInt32(ground.AutoAltitude)).Integer(Convert.ToInt32(ground.ShadowOnly))
-            .Integer(Convert.ToInt32(ground.ShowUnderside)).Number(ground.Enabled && ground.AutoAltitude ? doc.Objects.BoundingBoxVisible.Min.Z : ground.Altitude)
+            .Flag(ground.Enabled).Flag(ground.AutoAltitude).Flag(ground.ShadowOnly)
+            .Flag(ground.ShowUnderside).Number(ground.Enabled && ground.AutoAltitude ? doc.Objects.BoundingBoxVisible.Min.Z : ground.Altitude)
             .Id(ground.MaterialInstanceId).Integer(Optional(doc.RenderMaterials.Find(ground.MaterialInstanceId)).Map(static material => material.RenderHash).IfNone(0u))
             .Number(ground.TextureOffset.X).Number(ground.TextureOffset.Y).Number(ground.TextureSize.X).Number(ground.TextureSize.Y).Number(ground.TextureRotation)));
 }
 
-internal sealed record SceneRefresh(HashSet<Guid> Objects, bool Rescan, bool Scene, bool BoundsChanged) {
-    internal static SceneRefresh Empty { get; } = new([], Rescan: false, Scene: false, BoundsChanged: false);
-    internal static SceneRefresh Full { get; } = new([], Rescan: true, Scene: true, BoundsChanged: true);
-    internal static SceneRefresh SceneOnly { get; } = new([], Rescan: false, Scene: true, BoundsChanged: false);
+internal sealed record SceneRefresh(HashSet<Guid> Objects = default, bool Rescan = false, bool Scene = false, bool BoundsChanged = false) {
+    internal static SceneRefresh Full { get; } = new(Rescan: true, Scene: true, BoundsChanged: true);
+    internal static SceneRefresh SceneOnly { get; } = new(Scene: true);
 
     internal SceneRefresh Include(SceneRefresh next)
         => Rescan || next.Rescan
             ? Full
-            : new(Objects.Union(next.Objects), Rescan: false, Scene: Scene || next.Scene, BoundsChanged: BoundsChanged || next.BoundsChanged);
+            : new(Objects.Union(next.Objects), Scene: Scene || next.Scene, BoundsChanged: BoundsChanged || next.BoundsChanged);
 }
 
 public sealed class DocumentMark {
@@ -244,7 +237,7 @@ public sealed class DocumentMark {
     public static IO<DocumentMark> Since(RhinoDoc doc, Option<DocumentStamp> baseline = default)
         => (from opened in DocumentStamp.Of(doc)
             let mark = new DocumentMark(doc, baseline.IfNone(opened), opened)
-            from watched in Touches(doc).PerTurn(SceneRefresh.Empty, static (held, next) => held.Include(next))
+            from watched in Touches(doc).PerTurn(new SceneRefresh(), static (held, next) => held.Include(next))
                 .Within(batch => when(IO.lift(() => doc.IsLive), mark.Apply(batch)).As())
             select mark).OnMainThread;
 
@@ -268,13 +261,13 @@ public sealed class DocumentMark {
 
     internal static HostEvent<SceneRefresh> Touches(RhinoDoc doc) {
         HostEvent<SceneRefresh> objects =
-            (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectUndeleted.In(doc) + DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectPurged.In(doc))
+            (DocumentEvents.ObjectChanges(doc) + DocumentEvents.ObjectPurged.In(doc))
                 .Choose(static args => Touched(args.TheObject, args.ObjectId, boundsChanged: true))
             + DocumentEvents.ObjectReplacing.In(doc).Choose(static args =>
                 Touched(args.OldRhinoObject, args.ObjectId, boundsChanged: true)
                     .Bind(prior => Touched(args.NewRhinoObject, args.ObjectId, boundsChanged: true).Map(prior.Include)))
             + DocumentEvents.ObjectsTransformed.In(doc)
-                .Choose(static args => Some(SceneRefresh.Empty with { Objects = toHashSet((args.Objects + args.GripOwners).Map(static row => row.Id)), BoundsChanged = true }))
+                .Choose(static args => Some(new SceneRefresh(toHashSet((args.Objects + args.GripOwners).Map(static row => row.Id)), BoundsChanged: true)))
             + DocumentEvents.AttributesChanged.In(doc)
                 .Choose(static args => Touched(args.RhinoObject, args.RhinoObject.Id, VisibilityChanged(args.OldAttributes, args.NewAttributes)))
             + (DocumentEvents.ObjectMeshed.In(doc).Choose(static change => Restyled(change.Revision))
@@ -316,6 +309,6 @@ public sealed class DocumentMark {
     private static Option<SceneRefresh> Touched(RhinoObject? item, Guid id, bool boundsChanged) => item switch {
         LightObject => SceneRefresh.SceneOnly,
         { IsInstanceDefinitionGeometry: true } => SceneRefresh.Full,
-        _ => Conversions.Present(id).Map(key => new SceneRefresh(HashSet(key), Rescan: false, Scene: item is ClippingPlaneObject, BoundsChanged: boundsChanged)),
+        _ => Conversions.Present(id).Map(key => new SceneRefresh(HashSet(key), Scene: item is ClippingPlaneObject, BoundsChanged: boundsChanged)),
     };
 }

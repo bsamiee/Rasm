@@ -55,8 +55,8 @@ public sealed record CommandDefinition {
     public static CommandDefinition Of<TSettings>(string englishName, TSettings start, Func<CommandRun, Preference<TSettings>, IO<Unit>> body,
         Seq<Property<TSettings>> options = default, Option<Seq<Property<TSettings>>> remembered = default, Func<TSettings, Fin<Unit>>? ready = null, Seq<Row<TSettings>> rows = default)
         where TSettings : notnull {
-        CommandOptions<TSettings> held = new((options.IsEmpty && rows.IsEmpty ? Property.Derived<TSettings>() : options).Map(static Row<TSettings> (property) => Row.Of(property)) + rows, Some(start), Optional(ready));
-        return new(englishName, run => held.Run(run, start, remembered.IfNone(held.Properties), body)) { Options = held };
+        CommandOptions<TSettings> held = new(CommandOptions.Fields(options.IsEmpty && rows.IsEmpty ? Property.Derived<TSettings>() : options, rows), Some(start), Optional(ready));
+        return new(englishName, run => held.Run(run, start, remembered.IfNone(() => held.Properties), body)) { Options = held };
     }
 
     public static CommandDefinition Selecting(
@@ -69,13 +69,13 @@ public sealed record CommandDefinition {
         ObjectType filter = ObjectType.AnyObject, bool autoHistory = true, bool resetGripsOnCopy = false)
         => new(englishName, owner => Hosted<TransformationHost>(owner, prompt, body, filter, autoHistory, resetGripsOnCopy));
 
-    public CommandDefinition Offering<TState>(params Seq<Property<TState>> properties) where TState : notnull => Offering(properties.Map(static Row<TState> (property) => Row.Of(property)));
+    public CommandDefinition Offering<TState>(params Seq<Property<TState>> properties) where TState : notnull => Offering(CommandOptions.Fields(properties));
 
     public CommandDefinition Offering<TState>(params Seq<Row<TState>> rows) where TState : notnull => this with { Options = new CommandOptions<TState>(rows, None, None) };
 
     private static Command Hosted<THost>(CommandBody body, params Seq<object> bound) where THost : Command
         => (Command)Activator.CreateInstance(HostTypes.Derived<THost>(body.Definition.EnglishName,
-            new CustomAttributeBuilder(typeof(CommandStyleAttribute).GetConstructors()[0], [body.Definition.Style]), [body, .. bound]))!;
+            new CustomAttributeBuilder(typeof(CommandStyleAttribute).GetConstructor([typeof(Style)])!, [body.Definition.Style]), [body, .. bound]))!;
 
     // --- [BUTTONS]
 
@@ -159,7 +159,7 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
         Func<Commit<TState>, IO<Unit>> write) where TState : notnull {
         IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
         IO<Next<TState, Unit>> resume = read.Map(Next.Loop<TState, Unit>);
-        return read.Bind(first => IO.lift(() => new CommandOptions<TState>(properties(first).Map(static Row<TState> (property) => Row.Of(property)) + rows, Some(first), None).Validate())
+        return read.Bind(first => IO.lift(() => new CommandOptions<TState>(CommandOptions.Fields(properties(first), rows), Some(first), None).Validate())
             >> (Prompt.Edit(prompt, first, static _ => unit) with {
                 Properties = properties,
                 Rows = rows,
@@ -171,6 +171,9 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
 
 internal abstract record CommandOptions {
     internal static CommandOptions Empty { get; } = new CommandOptions<Unit>([], None, None);
+
+    internal static Seq<Row<TState>> Fields<TState>(Seq<Property<TState>> properties, Seq<Row<TState>> rows = default) where TState : notnull
+        => properties.Map<Row<TState>>(Row.Of) + rows;
 
     internal abstract Fin<Unit> Validate();
 
@@ -219,7 +222,12 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
 
     private Seq<Row<TState>> Listed => Rows.Bind(static row => row.Preorder());
 
-    private Seq<Fin<Entry>> Entries => Listed.Choose(row => row is Field<TState> shown ? shown.Read(new Reader(Start)) : None).Strict();
+    private Seq<Fin<Entry>> Entries {
+        get {
+            Reader reader = new(Start);
+            return toSeq(Listed.OfType<Field<TState>>()).Choose(row => row.Read(reader)).Strict();
+        }
+    }
 
     internal override Fin<Unit> Validate()
         => (Entries.Traverse(static entry => entry).As(), Listed.Choose(static row => row is Command<TState> ? row.Name : None).Traverse(static name => ScriptWord.OptionName(name)).As()).Apply(static (own, added) => (Own: own, Words: own.Map(static entry => entry.Word) + added)).As()

@@ -39,11 +39,10 @@ internal sealed class Body(string path, AssemblyLoadContext host, HashSet<string
         Assembly shell = typeof(Body).Assembly;
         string file = shell.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key is nameof(Body)).Value!;
         string path = Path.GetFullPath(file, Path.GetDirectoryName(shell.Location)!);
-        HashSet<string> shared = new(StringComparer.OrdinalIgnoreCase);
-        foreach (Assembly assembly in shell.GetExportedTypes().Select(type => type.BaseType!.Assembly).Append(typeof(Rhino.PlugIns.PlugIn).Assembly).Append(typeof(object).Assembly).Distinct()) {
-            shared.Add(assembly.GetName().Name!);
-            foreach (AssemblyName reference in assembly.GetReferencedAssemblies()) shared.Add(reference.Name!);
-        }
+        HashSet<string> shared = shell.GetExportedTypes().Select(static type => type.BaseType!.Assembly)
+            .Append(typeof(Rhino.PlugIns.PlugIn).Assembly).Append(typeof(object).Assembly).Distinct()
+            .SelectMany(static assembly => assembly.GetReferencedAssemblies().Prepend(assembly.GetName()))
+            .Select(static reference => reference.Name!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Body context = new(path, GetLoadContext(shell) ?? Default, shared);
         if (OperatingSystem.IsMacOS()) context.ShareRegistrations();
         return context.LoadFromAssemblyPath(path);

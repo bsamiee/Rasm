@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Reflection;
 using Grasshopper2.Doc;
 using Grasshopper2.Doc.Migration;
@@ -33,13 +32,10 @@ public abstract record ObjectDefinition(Guid Id) {
         => new(this, typeof(THost), static () => new THost());
 
     internal Nomen Named(Type marker)
-        => Nomen.IfNone(() => new Nomen(
-            StateShape.Worded(marker.Name),
-            marker.GetCustomAttribute<DescriptionAttribute>()?.Description,
-            section: marker.Namespace?.Split('.')[^1])) switch {
+        => Nomen.IfNone(() => new Nomen(StateShape.Worded(marker.Name), info: null, section: marker.Namespace?.Split('.')[^1])) switch {
                 { Chapter.Length: > 0 } named => named,
-                var named => marker.Assembly.GetCustomAttribute<AssemblyTitleAttribute>() is { Title: var title } ? named.WithChapter(title) : named,
-            };
+            var named => marker.Assembly.GetCustomAttribute<AssemblyTitleAttribute>() is { Title: var title } ? named.WithChapter(title) : named,
+        };
 
     internal Unit Renamed(IDocumentObject owner, Type marker) {
         Nomen named = Named(marker);

@@ -28,7 +28,7 @@ public class MorphBenchmarks {
     public void Prepare()
         => _scope = RhinoBenchHost.OpenSession(
             from guide in use(static () => new LineCurve(Point3d.Origin, new Point3d(Length, 0d, 0d)))
-            from rail in use(static () => DeterministicFixtures.CreateNurbsCurve(span: Length))
+            from rail in use(static () => SceneSpec.CreateNurbsCurve(span: Length))
             select (Guide: guide, Rail: rail), (path, cancellation) => {
                 Random random = new(325);
                 Seq<Point3d> points = toSeq(Enumerable.Range(0, Points)).Map(index => new Point3d(Length * (index + 0.5d) / Points, Offset(index), Offset(index))).Strict();

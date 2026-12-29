@@ -1,6 +1,7 @@
 using LanguageExt.Traits.Domain;
 using NodaTime;
 using Rasm.Storage.Serialization;
+using Rasm.Storage.Watching;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
@@ -18,7 +19,6 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
     internal const string Lock = ".lock";
     internal const string Complete = ".published";
 
-    private static readonly NodaTime.Duration s_look = NodaTime.Duration.FromSeconds(2);
     private static readonly FrozenSet<string> s_hidden = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, Meta, Manifest, Lock, FileStage.Temporary.To());
     private static readonly FrozenDictionary<string, (CodecKind Kind, int Order)> s_formats
         = CodecKind.Items.Index().ToFrozenDictionary(static row => $"{FileExtension.Mark}{row.Item.Key}",
@@ -26,7 +26,13 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
 
     public Option<NodaTime.Duration> Polling { get; init; }
 
-    internal Option<NodaTime.Duration> Looks => Polling || Some(s_look).Filter(_ => NativeFiles.Shared(Root));
+    public int WatchCapacity { get; init; } = WatchSubscription.DefaultCapacity;
+
+    public Schedule LockRetry { get; init; } = Schedule.exponential(TimeSpan.FromMilliseconds(5)) | Schedule.maxDelay(TimeSpan.FromMilliseconds(50));
+
+    public Schedule StageRetry { get; init; } = Schedule.spaced(TimeSpan.FromMilliseconds(250)) | Schedule.recurs(40);
+
+    internal Option<NodaTime.Duration> Looks => Polling || Some(NodaTime.Duration.FromSeconds(2)).Filter(_ => NativeFiles.Shared(Root));
 
     public IO<Instant> Clock
         => NativeFiles.Answered(Root, NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(Root))).Bind(_ => FileStage.Reserved(Root)

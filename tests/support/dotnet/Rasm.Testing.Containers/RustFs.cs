@@ -1,3 +1,4 @@
+using Amazon;
 using Amazon.Runtime;
 using Amazon.S3;
 using DotNet.Testcontainers.Builders;
@@ -16,7 +17,7 @@ public sealed class RustFs : ContainerFixture<ContainerBuilder, IContainer> {
     public RustFs(IMessageSink sink) : base(sink)
         => _client = new(() => new AmazonS3Client(Credentials, new AmazonS3Config {
             ServiceURL = new UriBuilder(Uri.UriSchemeHttp, Container.Hostname, Container.GetMappedPublicPort(Port)).Uri.AbsoluteUri,
-            AuthenticationRegion = "us-east-1",
+            AuthenticationRegion = RegionEndpoint.USEast1.SystemName,
             ForcePathStyle = true,
             RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
             ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,

@@ -23,7 +23,7 @@ public sealed class RasterSurface : IDisposable {
     public Fin<Unit> Drawn(Graphics graphics, RectangleF destination, Option<RectangleF> source = default)
         => _held.ToFin(Fault.Of(SkiaReason.Missing, destination)).Bind(frame => Try.lift(() => {
             using IDisposable transform = graphics.SaveTransformState();
-            _ = Optional(frame.Flipped ? destination.Top + destination.Bottom : (float?)null).Iter(offset => {
+            _ = Conversions.Present(frame.Flipped, destination.Top + destination.Bottom).Iter(offset => {
                 graphics.TranslateTransform(0f, offset);
                 graphics.ScaleTransform(1f, -1f);
             });
@@ -70,10 +70,11 @@ public sealed class RasterSurface : IDisposable {
             held.Canvas.SetMatrix(data.Flipped ? SKMatrix.CreateScaleTranslation(1f, -1f, 0f, target.Height) : SKMatrix.Identity);
             held.Canvas.ClipRect(stale);
             held.Canvas.Scale(scale);
-            return IO.lift(() => {
+            return Try.lift(() => {
                 held.Canvas.Clear(SKColors.Transparent);
                 paint(held.Canvas);
-            }).RunSafe();
+                return unit;
+            }).Run();
         });
     }
 

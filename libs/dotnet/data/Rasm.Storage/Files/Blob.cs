@@ -63,6 +63,12 @@ public closed record BlobSource {
 
     public sealed record PathWriter(Func<FilePath, IO<Unit>> Write, Option<FileExtension> Suffix = default) : BlobSource {
         public PathOutput Output { get; init; }
+
+        public IO<T> Use<T>(Func<FilePath, IO<T>> consume, Option<string> key = default)
+            => from supported in IO.lift(SingleFile)
+               from path in IO.lift(() => FilePath.From(Path.Join(Path.GetTempPath(), key.Map(static name => Path.GetFileName(name)).IfNone(Path.GetRandomFileName))))
+               from result in FileStage.Use(this, stage => stage.Write(path, this).Bind(consume))
+               select result;
     }
 
     public static BlobSource Reading(Func<IO<Stream>> open) => new Writer(Copy(open));
@@ -104,8 +110,8 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
         });
 
     public static IO<Seq<FileReceipt>> Standing(Store store, Seq<FileReceipt> receipts)
-        => receipts.Distinct().MapM(receipt => store.Run(receipt.Confirm()).Map(found => found ? Some(receipt) : None))
-            .Map(static rows => toSeq(rows.Somes().DistinctBy(static receipt => receipt.Key, StringComparer.Ordinal)).Strict());
+        => receipts.Distinct().FilterM(receipt => store.Run(receipt.Confirm()))
+            .Map(static rows => toSeq(rows.DistinctBy(static receipt => receipt.Key, StringComparer.Ordinal)).Strict());
 
     internal IO<bool> VerifyBytes(Stream content)
         => ContentDigest.Compute(Digest.Kind, content, ByteCount).Map(actual => actual == Digest)
@@ -143,11 +149,10 @@ public static class Blob {
     internal static Fin<Execution<WriteOutcome<FileReceipt>>> PlanWrite(StoreInterpreter store, Option<Scope> scope, BlobTarget target,
         BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => Streaming(store, scope, Some(source)).Bind(_ => source.SingleFile).Bind(_ => store.WriteBlob(target,
-            source is BlobSource.PathWriter native ? new BlobSource.Writer(destination => CopyNative(target, native, destination)) : source, headers, when));
-
-    private static IO<Unit> CopyNative(BlobTarget target, BlobSource.PathWriter native, Stream destination)
-        => IO.lift(() => FilePath.From(Path.Join(Path.GetTempPath(), target is BlobTarget.Named named ? Path.GetFileName(named.Key) : Path.GetRandomFileName())))
-            .Bind(path => FileStage.Use(target, stage => stage.Write(path, native).Bind(staged => BlobSource.Copy(() => IO.lift(staged.OpenRead))(destination))));
+            source is BlobSource.PathWriter native
+                ? new BlobSource.Writer(destination => native.Use(staged => BlobSource.Copy(() => IO.lift(staged.OpenRead))(destination),
+                    target is BlobTarget.Named named ? Some(named.Key) : None))
+                : source, headers, when));
 
     public static Operation<long> Scan(Page page, Func<BlobMeta, IO<bool>> continueAfter)
         => new(Replay.Once, (target, scope, _) =>

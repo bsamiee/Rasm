@@ -481,10 +481,10 @@ internal static class MaterialGallery {
         return from place in Place.Read
                from restored in StudioState.Bring(doc, current => current with { Gallery = place })
                from first in listed >> looked
-               from relisted in HostEvent.Of(saved.Changed).PerTurn().Within(_ => listed >> StudioState.Read(doc).Bind(state => Cataloged(state, worded: false)), Rasm.RhinoCommon.Events.Delivery.Started)
-               from measured in MaterialLooks.Changed.PerTurn().Within(_ => looked)
+               from relisted in HostEvent.Of(saved.Changed).Signal(perTurn: true).Within(_ => listed >> StudioState.Read(doc).Bind(state => Cataloged(state, worded: false)), Rasm.RhinoCommon.Events.Delivery.Started)
+               from measured in MaterialLooks.Changed.Signal(perTurn: true).Within(_ => looked)
                from released in Scopes.Released(Opened(contents, None))
-               from settled in moved.PerTurn().Within(_ => settle, Rasm.RhinoCommon.Events.Delivery.Started)
+               from settled in moved.Signal(perTurn: true).Within(_ => settle, Rasm.RhinoCommon.Events.Delivery.Started)
                from opened in Scopes.Forked(settle)
                select unit;
     }

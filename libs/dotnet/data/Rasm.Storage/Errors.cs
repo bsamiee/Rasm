@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net.Http.Headers;
+using NodaTime;
 using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage;
@@ -73,6 +75,13 @@ public sealed partial class StorageReason : IFaultReason {
 
     public Fault<StorageReason> WithRetryAfter(object? subject, NodaTime.Duration delay, Option<Error> inner = default)
         => Fault.Of(this, delay > NodaTime.Duration.Zero ? new RetryAfter(subject, delay) : subject, inner: inner);
+
+    public IO<Error> WithRetryAfter(object? subject, RetryConditionHeaderValue? retry, IO<Instant> now, Option<Error> inner = default)
+        => (retry switch {
+            { Delta: { } delta } => IO.pure(NodaTime.Duration.FromTimeSpan(delta)),
+            { Date: { } date } => now.Map(at => Instant.FromDateTimeOffset(date) - at),
+            _ => IO.pure(NodaTime.Duration.Zero),
+        }).Map<Error>(delay => WithRetryAfter(subject, delay, inner));
 
     public static Option<NodaTime.Duration> RetryDelay(Error error)
         => Optional(Causes(error).Choose(static leaf => leaf.Fault.Bind(static fault => fault.SubjectAs<RetryAfter>()).Map(static retry => retry.Delay))

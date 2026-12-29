@@ -49,7 +49,7 @@ public sealed partial class ResponseBlend {
             : Fault.Of(EditingReason.Unfit, numbers));
 
         Seq<double> Read(Unicolour color) {
-            (double first, double second, double third) = (color.Configuration == shared ? color : color.ConvertToConfiguration(shared)).GetRepresentation(_space);
+            (double first, double second, double third) = (color.Configuration == shared ? color : color.ConvertToConfiguration(shared)).GetTriplet(_space);
             return [_medium.Mixed(first), _medium.Mixed(second), _medium.Mixed(third), color.Alpha.A];
         }
     }

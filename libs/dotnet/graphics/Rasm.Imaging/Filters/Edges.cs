@@ -46,7 +46,7 @@ public sealed record ContourLine(
 
     public Seq<VaryingNumber> Shares { get; init; }
 
-    public Seq<(UnitsNet.Length Depth, float Share)> Taper { get; init; }
+    public Option<(Field Field, float Maximum)> Taper { get; init; }
 
     public Option<(NoiseSource Noise, HashSeed Seed, float Share)> Unevenness { get; init; }
 
@@ -286,7 +286,7 @@ public sealed record EdgeAntialias(
            select smoothed | place.IfNone(new EffectReach(0));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Protection.Traverse(coverage => coverage.Plane(input, context)).As().Map(protection => Some(context.Replacement(Smoothed(input, protection.Flatten(), context))));
+        => Protection.Traverse(coverage => coverage.Plane(input, context)).As().Map(protection => Some<EffectResult>(context.Generated(Smoothed(input, protection.Flatten(), context))));
 
     private Antialiasing Smoothed(Picture input, Option<Picture> kept, EffectContext context)
         => new(input, kept, context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search);

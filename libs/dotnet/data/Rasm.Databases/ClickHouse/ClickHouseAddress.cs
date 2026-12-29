@@ -34,13 +34,15 @@ public enum ClickHouseMutationMode {
     WaitReplicas = 2,
 }
 
-public closed record ClickHouseMutationOutcome {
-    public sealed record LightweightDeleted(string QueryId) : ClickHouseMutationOutcome;
+public closed record ClickHouseMutationOutcome(string QueryId) {
+    public sealed record LightweightDeleted(string QueryId) : ClickHouseMutationOutcome(QueryId);
 
-    public sealed record Submitted(string QueryId) : ClickHouseMutationOutcome;
+    public sealed record Submitted(string QueryId) : ClickHouseMutationOutcome(QueryId);
 
-    public sealed record Completed(string QueryId, ClickHouseMutationMode Mode) : ClickHouseMutationOutcome;
+    public sealed record Completed(string QueryId, ClickHouseMutationMode Mode) : ClickHouseMutationOutcome(QueryId);
 }
+
+public readonly union ClickHouseSource(string, ClickHouseClientSettings, ClickHouseDataSource);
 
 public sealed class ClickHouseTables {
     private readonly IDataContext _context;
@@ -57,20 +59,16 @@ public sealed class ClickHouseTables {
         };
 }
 
-public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Schema = default) : StoreAddress, IHostedStoreAddress {
+public sealed record ClickHouseAddress(ClickHouseSource Source, Option<StoreSchema> Schema = default) : StoreAddress, IHostedStoreAddress {
     public const string ExperimentalTcpDiagnosticId = "DATACHTCP01";
 
     private HashMap<Type, Func<EntityDescriptor, Fin<TableLayout>>> Layouts { get; init; }
 
     internal Option<ILoggerFactory> Loggers { get; init; }
 
-    public Option<ClickHouseDataSource> DataSource { get; init; }
-
     public int KeyBatchSize { get; init; } = 1_000;
 
     public int InsertBatchSize { get; init; } = 10_000;
-
-    public ClickHouseAddress(ClickHouseDataSource dataSource, Option<StoreSchema> schema = default) : this("", schema) => DataSource = Optional(dataSource);
 
     TelemetryPlan IHostedStoreAddress.Telemetry => new(TraceSources: [ClickHouseDiagnosticsOptions.ActivitySourceName]);
 
@@ -113,26 +111,25 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
         ClickHouseParameterCollection? parameters = null, QueryOptions? options = null)
         => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.QuerySql(sql, parameters, options, consume, scope));
 
-    public static Operation<long> AppendUpsert<T>(Seq<T> rows) where T : class
-        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, scope) => engine.AppendVersioned(rows, scope, tombstones: false));
-
-    public static Operation<long> AppendTombstones<T>(Seq<T> rows) where T : class
-        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, scope) => engine.AppendVersioned(rows, scope, tombstones: true));
+    public static Operation<long> AppendVersioned<T>(Seq<T> rows, bool tombstones = false) where T : class
+        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, scope) => engine.AppendVersioned(rows, scope, tombstones));
 
     public static Operation<ClickHouseMutationOutcome> LightweightDelete<T>(Filter<T> where, Option<string> queryId = default) where T : class
         => Operation.For<ClickHouseInterpreter, ClickHouseMutationOutcome>(Replay.Idempotent, (engine, scope) => engine.LightweightDelete(where, queryId, scope));
 
     public static Operation<ClickHouseMutationOutcome> MutateUpdate<T>(Filter<T> where, Seq<FieldUpdate<T>> updates,
         ClickHouseMutationMode mode = ClickHouseMutationMode.WaitReplicas, Option<string> queryId = default) where T : class
-        => Operation.For<ClickHouseInterpreter, ClickHouseMutationOutcome>(
-            mode is ClickHouseMutationMode.SubmitAsync ? Replay.Once : Replay.Idempotent,
-            (engine, scope) => engine.MutateUpdate(where, updates, mode, queryId, scope));
+        => Mutate(where, Some(updates), mode, queryId);
 
     public static Operation<ClickHouseMutationOutcome> MutateDelete<T>(Filter<T> where,
         ClickHouseMutationMode mode = ClickHouseMutationMode.WaitReplicas, Option<string> queryId = default) where T : class
+        => Mutate(where, None, mode, queryId);
+
+    private static Operation<ClickHouseMutationOutcome> Mutate<T>(Filter<T> where, Option<Seq<FieldUpdate<T>>> updates, ClickHouseMutationMode mode,
+        Option<string> queryId) where T : class
         => Operation.For<ClickHouseInterpreter, ClickHouseMutationOutcome>(
             mode is ClickHouseMutationMode.SubmitAsync ? Replay.Once : Replay.Idempotent,
-            (engine, scope) => engine.MutateDelete(where, mode, queryId, scope));
+            (engine, scope) => engine.Mutate(where, updates, mode, queryId, scope));
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) {
         static IO<object?> ProbeReadOnly(ClickHouseDataSource source)
@@ -146,29 +143,32 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
                 .Traverse(table => table.Value(mapping.GetEntityDescriptor(table.Key))
                     .Map(layout => (table.Key, Value: layout))).As().Map(static layouts => toHashMap(layouts));
 
-        IO<ClickHouseClientSettings> Settings()
-            => (from nonEmpty in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(Connection), StorageReason.Invalid, typeof(ClickHouseAddress)))
-                from parsed in IO.lift(() => new ClickHouseClientSettings(Connection) { LoggerFactory = Loggers.ValueUnsafe() })
-                from validated in IO.lift(parsed.Validate)
-                select parsed).MapFail(static error => Fault.Of(StorageReason.Invalid, typeof(ClickHouseAddress), inner: error));
+        IO<(ClickHouseDataSource Source, bool Owned, bool Writable)> Open()
+            => Source switch {
+                ClickHouseDataSource borrowed => ClickHouseAccess.Borrow(borrowed, ProbeReadOnly, IsReadOnlyError),
+                ClickHouseClientSettings settings => Owned(() => new ClickHouseClientSettings(settings) { LoggerFactory = settings.LoggerFactory ?? Loggers.ValueUnsafe() }),
+                string connection when !string.IsNullOrWhiteSpace(connection) => Owned(() => new ClickHouseClientSettings(connection) { LoggerFactory = Loggers.ValueUnsafe() }),
+                string or null => IO.fail<(ClickHouseDataSource, bool, bool)>(Fault.Of(StorageReason.Invalid, typeof(ClickHouseAddress))),
+            };
 
-        static IO<(ClickHouseDataSource Source, bool Owned, bool Writable)> OpenOwned(ClickHouseClientSettings settings)
-            => ClickHouseAccess.Open(
-                IO.lift(() => new ClickHouseDataSource(settings)),
-                Some(IO.lift(() => new ClickHouseDataSource(new ClickHouseClientSettings(settings) {
-                    JsonReadMode = JsonReadMode.None,
-                    JsonWriteMode = JsonWriteMode.None,
-                }))),
-                ProbeReadOnly,
-                IsReadOnlyError);
+        static IO<(ClickHouseDataSource Source, bool Owned, bool Writable)> Owned(Func<ClickHouseClientSettings> create)
+            => (from settings in IO.lift(create)
+                from validated in IO.lift(settings.Validate)
+                select settings).MapFail(static error => Fault.Of(StorageReason.Invalid, typeof(ClickHouseAddress), inner: error))
+                .Bind(static settings => ClickHouseAccess.Open(
+                    IO.lift(() => new ClickHouseDataSource(settings)),
+                    Some(IO.lift(() => new ClickHouseDataSource(new ClickHouseClientSettings(settings) {
+                        JsonReadMode = JsonReadMode.None,
+                        JsonWriteMode = JsonWriteMode.None,
+                    }))),
+                    ProbeReadOnly,
+                    IsReadOnlyError));
 
         return from valid in IO.lift(Fault.Unless(KeyBatchSize > 0 && InsertBatchSize > 0, StorageReason.Invalid, (Address: typeof(ClickHouseAddress), KeyBatchSize, InsertBatchSize)))
                let schema = Schema.IfNone(StoreSchema.Empty)
                let mapping = ClickHouseSchema.Mapped(schema)
                from layouts in IO.lift(ResolveLayouts(mapping))
-               from opened in DataSource.Match(
-                   Some: static source => ClickHouseAccess.Borrow(source, ProbeReadOnly, IsReadOnlyError),
-                   None: () => Settings().Bind(OpenOwned)).MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))
+               from opened in Open().MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))
                from interpreter in IO.lift(() => new ClickHouseDatabase(opened.Source, opened.Owned, mapping, schema, layouts, KeyBatchSize, InsertBatchSize, opened.Writable))
                    .Transferring(database => IO.lift<StoreInterpreter>(() => new ClickHouseInterpreter(now, database, None)))
                select interpreter;

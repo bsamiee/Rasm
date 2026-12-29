@@ -1,4 +1,5 @@
 using System.Drawing;
+using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
 using NodaTime;
 using NodaTime.Text;
@@ -139,35 +140,37 @@ public sealed record SunSite {
 
     // --- [DAYS]
 
-    private const double SlopeStep = 1e-3d;
+    public Fin<SunDay> Day(LocalDate date, Option<Angle> twilight = default, Option<Angle> horizon = default)
+        => Fault.Unless(Supported.Contains(date), RhinoReason.OutOfRange, date).Bind(_ => Try.lift(() => {
+            DateTime day = date.ToDateTimeUnspecified();
+            Instant start = InstantOf(date.AtMidnight());
+            double latitude = Place.Latitude.Degrees.ToDouble();
+            double longitude = Place.Longitude.Degrees.ToDouble();
+            const double DayHours = NodaConstants.HoursPerDay;
+            double meridian = Euclid.Modulus(LocalTime.Noon.Hour + Wall.Seconds / (double)NodaConstants.SecondsPerHour
+                - Place.Longitude.Radians.ToDouble() / double.Tau * DayHours, DayHours);
+            Func<double, double> slope = Differentiate.FirstDerivativeFunc(Altitude);
+            (double lower, double upper) = (meridian - DayHours / 4d, meridian + DayHours / 4d) switch {
+                ( < 0d and var before, _) when slope(0d) < 0d => (DayHours + before, DayHours),
+                (_, var after) when after > DayHours && slope(DayHours) > 0d => (0d, after - DayHours),
+                (var before, var after) => (double.Max(before, 0d), double.Min(after, DayHours)),
+            };
+            double noon = Brent.FindRoot(slope, lower, upper);
+            double peak = Altitude(noon);
+            return new SunDay(At(noon), Lit(horizon.Map(static angle => angle.Degrees.ToDouble()).IfNone(-0.833d)),
+                Lit(twilight.Map(static angle => angle.Degrees.ToDouble()).IfNone(-6d)));
 
-    public Fin<SunDay> Day(LocalDate date, Option<Angle> twilight = default)
-        => from dated in Fault.Unless(Supported.Contains(date), RhinoReason.OutOfRange, date)
-           let site = (Latitude: Place.Latitude.Degrees.ToDouble(), Longitude: Place.Longitude.Degrees.ToDouble(), Hours, Minutes, Day: date.ToDateTimeUnspecified())
-           let altitude = fun((double hour) => Sun.AltitudeFromValues(site.Latitude, site.Longitude, site.Hours, site.Minutes, site.Day, hour, fast: false))
-           let riseAltitude = -0.833d
-           let civilTwilight = -6d
-           let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)
-           from noon in Root(hour => (altitude(hour + SlopeStep) - altitude(hour - SlopeStep)) / (2d * SlopeStep),
-               Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
-           from daylight in Lit(altitude, noon, riseAltitude)
-           from dusk in Lit(altitude, noon, twilight.Map(static angle => angle.Degrees.ToDouble()).IfNone(civilTwilight))
-           select new SunDay(At(date, noon), new NodaTime.Interval(At(date, daylight.Rise), At(date, daylight.Set)),
-               new NodaTime.Interval(At(date, dusk.Rise), At(date, dusk.Set)));
+            double Altitude(double hour) => Sun.AltitudeFromValues(latitude, longitude, Hours, Minutes, day, hour);
 
-    private Instant At(LocalDate date, double hour) => date.AtMidnight().WithOffset(Wall).ToInstant() + NodaTime.Duration.FromHours(hour);
+            Instant At(double hour) => start + NodaTime.Duration.FromHours(hour);
 
-    private static Fin<(double Rise, double Set)> Lit(Func<double, double> altitude, double noon, double threshold)
-        => altitude(noon) <= threshold ? (noon, noon)
-            : (Edge(altitude, threshold, 0d, noon), Edge(altitude, threshold, NodaConstants.HoursPerDay, noon)).Apply(static (rise, set) => (rise, set)).As();
+            NodaTime.Interval Lit(double threshold) {
+                return peak <= threshold ? new(At(noon), At(noon)) : new(Edge(0d), Edge(DayHours));
 
-    private static Fin<double> Edge(Func<double, double> altitude, double threshold, double outer, double noon)
-        => altitude(outer) >= threshold ? outer : Root(hour => altitude(hour) - threshold, Math.Min(outer, noon), Math.Max(outer, noon));
-
-    private static Fin<double> Root(Func<double, double> function, double start, double end)
-        => Brent.TryFindRoot(function, start, end, accuracy: 1e-6d, maxIterations: 100, out double root)
-            ? root
-            : Fault.Of(RhinoReason.Missing, (start, end));
+                Instant Edge(double outer) => At(Altitude(outer) >= threshold ? outer
+                    : Brent.FindRoot(hour => Altitude(hour) - threshold, double.Min(outer, noon), double.Max(outer, noon)));
+            }
+        }).Run().MapFail(error => error.HasException<NonConvergenceException>() ? Fault.Of(RhinoReason.Missing, date, inner: error) : error));
 }
 
 public sealed record SunSample(Vector3d Direction, Angle Azimuth, Angle Altitude, Color Color, double JulianDay);

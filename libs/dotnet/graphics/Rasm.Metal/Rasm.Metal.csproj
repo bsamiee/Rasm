@@ -111,7 +111,7 @@
         <InterfaceHeader Include="$(NativeSources)simulation/**/*.h" MethodClassName="SimulationNative" />
         <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h;$(NativeSources)simulation/particles/state.h" Namespace="$(MetalResource)" MethodClassName="ParticleTypes" ImportLibrary="$(MetalLibrary)" Access="Public" Plans="exclude" />
         <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h" Namespace="$(MetalResource)" MethodClassName="SimulationPlans" ImportLibrary="$(MetalLibrary)" Plans="include" Using="$(RootNamespace).Commands" />
-        <BindingHeader Include="@(InterfaceHeader->WithMetadataValue('MethodClassName', 'SimulationNative'));$(NativeSources)shading/fields/lowering.h" Exclude="@(BindingHeader->WithMetadataValue('MethodClassName', 'ParticleTypes'))" Namespace="$(MetalResource)" MethodClassName="SimulationNative" LibraryPath="$(MetalLibrary)"
+        <BindingHeader Include="@(InterfaceHeader->WithMetadataValue('MethodClassName', 'SimulationNative'))" Exclude="@(BindingHeader->WithMetadataValue('MethodClassName', 'ParticleTypes'))" Namespace="$(MetalResource)" MethodClassName="SimulationNative" LibraryPath="$(MetalLibrary)"
             Using="Rasm.Imaging;Rasm.Imaging.Shading;Rasm.Imaging.Skies;$(RootNamespace).Commands;$(RootNamespace).Pipelines" Presets="false" />
         <BindingHeader Update="$(NativeSources)simulation/growth/branching.h" Presets="true" />
     </ItemGroup>

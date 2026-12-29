@@ -21,7 +21,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         private readonly ImmutableArray<ISymbol> _cells = [
             .. new[] { typeof(Lazy<>), typeof(ThreadLocal<>), typeof(AsyncLocal<>), typeof(StrongBox<>) }.Select(host.Type).OfType<ISymbol>(),
             .. host.Members("T:System.Threading.Channels.Channel`1", "T:System.Threading.Channels.Channel`2"),
-            .. host.Table(static start => new LanguageExtSymbols(start)).Atoms,
+            .. LanguageExtSymbols.For(host).Atoms,
         ];
 
         private readonly ImmutableArray<ISymbol> _sets = [
@@ -405,7 +405,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         MemberFolding folding = new(host, host.Compilation.GetEntryPoint(token));
         return [
             new AnalyzerAction.NamedType(folding.Open),
-            new AnalyzerAction.CompilationEnd(() => new MemberReferences<CompilationAnalysisContext>(folding.IsCandidate, folding.Find, SymbolKind.Property)),
+            new AnalyzerAction.CompilationEnd(new MemberReferences<CompilationAnalysisContext>(folding.IsCandidate, folding.Find, SymbolKind.Property)),
         ];
     }
 

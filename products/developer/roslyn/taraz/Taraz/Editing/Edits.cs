@@ -19,14 +19,13 @@ internal static class Edits {
 
     internal static ImmutableArray<Edit> Fold(SyntaxNode site, IOperation read, SyntaxNode body, SemanticModel model, CancellationToken token) {
         ISymbol? member = TargetSymbol(read);
-        ImmutableArray<IArgumentOperation> arguments = CallGraph.Arguments(read);
         IOperation? receiver = CallGraph.Instance(read) is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } and { } instance ? instance : null;
         Edit? Substitute(SyntaxNode node)
             => (node, model.GetSymbolInfo(node, token).Symbol) switch {
                 (ThisExpressionSyntax, _) when receiver is { } target => Replace(node, $"{target}"),
                 (IdentifierNameSyntax, IParameterSymbol parameter) when IsSame(parameter.ContainingSymbol, member) => read is IMethodReferenceOperation
                     ? Replace(node, $"{parameter}")
-                    : arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == parameter.Ordinal) is { Value: var value } ? Replace(node, $"{value}") : null,
+                    : Argument(read, parameter.Ordinal) is { } value ? Replace(node, $"{value}") : null,
                 (IdentifierNameSyntax, ITypeParameterSymbol type) when member is IMethodSymbol method && IsSame(type.ContainingSymbol, method)
                     => Replace(node, $"{method.TypeArguments[type.Ordinal]}"),
                 (SimpleNameSyntax name, { IsStatic: false, Kind: SymbolKind.Field or SymbolKind.Property or SymbolKind.Method or SymbolKind.Event, ContainingType: { } owner })

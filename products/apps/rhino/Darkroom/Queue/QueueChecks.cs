@@ -215,7 +215,7 @@ internal static class QueueInspection {
                 cache.SwapIO(current => current.Invalidated with { Visible = Demanded(state) }).Map(unit) >> Signal(doc)).As());
 
         return HostEvent.Of(panel.Session.Changed).Distinct(static _ => unit, Demanded).Within(Update)
-            >> HostEvent.Of(LookLibrary.Of(doc).Changed).PerTurn().Within(_ => cache.ValueIO.Bind(state => state.Visible ? Refresh(doc) : unitIO))
+            >> HostEvent.Of(LookLibrary.Of(doc).Changed).Signal(perTurn: true).Within(_ => cache.ValueIO.Bind(state => state.Visible ? Refresh(doc) : unitIO))
             >> panel.Session.Shown.Bind(Update);
     }
 

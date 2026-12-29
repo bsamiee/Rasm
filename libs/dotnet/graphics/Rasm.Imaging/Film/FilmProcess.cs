@@ -180,7 +180,7 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
 
     private Fin<FilmFilter> Film(EffectContext context, int standing, Seq<string> drawings)
         => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), drawings, None)
-           from heat in Burns(run.Time).Traverse(_ => FilmBurn.Heat(context, standing, run, small => new FilmFilter(this, small, context.Working) { Wanted = FilmRole.Heat })).As()
+           from heat in Burns(run.Time).Traverse(burn => burn.Heat(context, standing, run, small => new FilmFilter(this, small, context.Working) { Wanted = FilmRole.Heat })).As()
            select new FilmFilter(this, run, context.Working) { Held = [.. heat.Flatten().ToSeq().Map(static held => (FilmRole.Heat, held))] };
 
     private NodaTime.Duration Seen(EffectContext context) => Burn.Filter(_ => context.Time.IsNone).Map(static burn => burn.Stop.Start + burn.Still).IfNone(() => Clock.At(context).Held);

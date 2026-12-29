@@ -44,7 +44,7 @@ public abstract class CompilationStartAnalyzer(params DiagnosticDescriptor[] rul
                 foreach (Diagnostic diagnostic in block.Find(analysis)) analysis.ReportDiagnostic(diagnostic);
             });
         foreach (AnalyzerAction.NamedType type in actions.OfType<AnalyzerAction.NamedType>()) Register(start, type);
-        foreach (AnalyzerAction.CompilationEnd end in actions.OfType<AnalyzerAction.CompilationEnd>()) Register(start, end.Open());
+        foreach (AnalyzerAction.CompilationEnd end in actions.OfType<AnalyzerAction.CompilationEnd>()) Register(start, end.Scope);
     }
 
     private static void Register(CompilationStartAnalysisContext start, AnalyzerAction.NamedType action) {

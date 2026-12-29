@@ -70,7 +70,7 @@ public sealed partial record FieldText {
         return from text in IO.lift(Of(() => $"{TextFields.DocumentText(key)}"))
                from followed in (changed.IfNone(() => DocumentEvents.ModelChanged(doc))
                        + DocumentEvents.UserTextChanged.In(doc).Choose(args => Conversions.Present(key.Equals(args.Key, StringComparison.OrdinalIgnoreCase), unit)))
-                   .PerTurn().Within(_ => write)
+                   .Signal(perTurn: true).Within(_ => write)
                from saved in DocumentEvents.Saving.In(doc).Within(_ => write)
                from written in write
                select text;

@@ -33,7 +33,7 @@ public sealed class ModifiedKeyRule() : CompilationStartAnalyzer(Descriptors.Mod
 
     private static bool HasModifier(IOperation value, DataFlow flow, int mask, ImmutableHashSet<IOperation> visited)
         => SkipConversions(value) switch {
-            { ConstantValue: { HasValue: true, Value: int bits } } => (bits & ~mask) is not 0,
+            { ConstantValue.Value: int bits } => (bits & ~mask) is not 0,
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Or, OperatorMethod: null, LeftOperand: var left, RightOperand: var right }
                 => HasModifier(left, flow, mask, visited) || HasModifier(right, flow, mask, visited),
             var source when !visited.Contains(source) && flow.ReachingDefinitions(source) is { IsEmpty: false } origins && visited.Add(source) is var next

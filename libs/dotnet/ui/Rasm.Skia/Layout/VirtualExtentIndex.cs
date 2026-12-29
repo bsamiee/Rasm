@@ -28,7 +28,7 @@ internal sealed class VirtualExtentIndex {
     private readonly Dictionary<Key, int> _positions;
     private readonly (float Expected, float Extent)[] _items;
     private readonly float[] _grouped;
-    private readonly double[] _starts;
+    private readonly ImmutableArray<double> _starts;
 
     internal int PerLine { get; }
 
@@ -80,7 +80,7 @@ internal sealed class VirtualExtentIndex {
 
     private float Extent(int line) => PerLine is 1 ? _items[line].Extent : _grouped[line];
 
-    internal int LineCount => PerLine is 1 ? _items.Length : _grouped.Length;
+    internal int LineCount => _starts.Length - 1;
 
     internal float Total => LineCount is 0 ? 0f : (float)(_starts[^2] + Extent(LineCount - 1));
 
@@ -90,13 +90,7 @@ internal sealed class VirtualExtentIndex {
     internal Option<(int Track, float Start, float Extent)> SlotOf(Key key)
         => Position(key).Map(index => int.DivRem(index, PerLine)).Map(slot => (slot.Remainder, (float)_starts[slot.Quotient], Extent(slot.Quotient)));
 
-    private int LineAt(float offset)
-        => LineCount <= 1 || float.IsNaN(offset) || offset <= 0f ? 0
-            : offset >= Total ? LineCount - 1
-            : System.Array.BinarySearch(_starts, 0, LineCount, (double)offset) switch {
-                >= 0 and var found => found,
-                var missing => int.Clamp(~missing - 1, 0, LineCount - 1),
-            };
+    private int LineAt(float offset) => LineCount <= 1 || offset <= 0f ? 0 : int.Clamp(_starts.AsSpan().UpperBound(offset) - 1, 0, LineCount - 1);
 
     internal (int First, int Last) VisibleLines(float low, float high) {
         int first = LineAt(low);

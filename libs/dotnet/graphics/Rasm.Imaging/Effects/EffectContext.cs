@@ -49,6 +49,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Point Origin => Window.Map(static held => held.Origin).IfNone(Point.Empty);
 
+    internal Option<(PixelExtent Extent, Rectangle Part)> Region
+        => Window.Map(held => (held.Extent, new Rectangle(held.Origin, new Size(Extent.Width, Extent.Height))));
+
     public Option<OutputDepth> Depth { get; init; }
     public double Exposure { get; init; }
 
@@ -133,7 +136,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal Fin<ViewSurface> Surface
         => (View, Required(PlaneRole.Depth)).Apply((camera, depth) => new ViewSurface(camera, depth) {
             Normals = Guide(PlaneRole.Normal), Albedo = Guide(PlaneRole.Albedo), Working = Working, Window = Window, PrintWidth = PrintWidth, Stream = Stream,
-            Before = PreviousCamera.Map(previous => (previous, NodaTime.Duration.FromSeconds(1d / Shot.Map(static shot => shot.Rate).IfNone(24d)))),
+            Before = PreviousCamera.Map(previous => (previous, NodaTime.Duration.FromSeconds(1d / Rate))),
             Frame = PreviousCamera.Map(_ => uint.CreateTruncating(Number)).IfNone(0u),
         }).As();
 
@@ -150,6 +153,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     private Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, (source, stated) => source.Converted(stated, ColorEncoding.Linear(Working)));
 
     public int Number => Time.Map(Numbered).IfNone(0);
+
+    internal double Rate => Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
 
     internal int Numbered(NodaTime.Duration time) => Shot.Map(shot => PictureSequence.At(time, shot.Rate)).IfNone(0);
 
@@ -206,11 +211,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     // --- [WHOLE_PICTURE]
 
-    public static Fin<PixelExtent> OverviewOf(PixelExtent whole) {
-        const int Longest = 1 << 11;
-        int halvings = int.Max(1, 32 - BitOperations.LeadingZeroCount((uint)(int.Max(whole.Width, whole.Height) - 1) / Longest));
-        return PixelExtent.Validated(int.Max(whole.Width >> halvings, 1), int.Max(whole.Height >> halvings, 1));
-    }
+    public static Fin<PixelExtent> OverviewOf(PixelExtent whole, int longest = 1 << 11)
+        => from valid in Fault.Unless(longest > 0, ImagingReason.Range, longest)
+           let halvings = 1 + BitOperations.Log2((uint)((int.Max(whole.Width, whole.Height) - 1) / longest))
+           from size in PixelExtent.Validated(int.Max(whole.Width >> halvings, 1), int.Max(whole.Height >> halvings, 1))
+           select size;
 
     internal static int Halvings(PixelExtent whole, PixelExtent size) => (int)double.Round(double.Log2((double)int.Max(whole.Width, whole.Height) / int.Max(size.Width, size.Height)), MidpointRounding.ToEven);
 
@@ -224,16 +229,19 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal Option<Seq<Picture>> Gathered(EffectSweep sweep) => Swept(Key(Number), sweep);
 
     internal Fin<(Option<Picture> Light, Option<Picture> Depth)> Mirrored(ColorEncoding light) {
-        int times = 1 << Enumerable.Range(1, 31).First(halvings => (long)(Canvas.Width >> halvings) * (Canvas.Height >> halvings) <= WindowedPicture.DrawnPixels
-            && int.Max(Canvas.Width, Canvas.Height) >> halvings <= ShadingTypes.shading_grid_longest_side);
+        int times = Enumerable.InfiniteSequence(1, 1).Select(static halves => 1 << halves).First(scale => {
+            PixelExtent size = Canvas.Reduced(scale);
+            return (long)size.Width * size.Height <= WindowedPicture.DrawnPixels && int.Max(size.Width, size.Height) <= ShadingTypes.shading_grid_longest_side;
+        });
         return Window.Bind(_ => Gathered(new EffectSweep(times, Guide(PlaneRole.Depth).IsSome ? 2 : 1, new EffectReach(2 * times, times), Reduced))).Match(
             Some: static drawn => Fin.Succ((drawn.Head, drawn.At(1))),
             None: () => Surveyed().Map(whole => (whole.Map(held => held.Input.Converted(held.Context.Encoding, light)), whole.Bind(static held => held.Context.Guide(PlaneRole.Depth)))));
 
-        Fin<Seq<Picture>> Reduced(Picture picture, EffectContext found)
-            => PixelExtent.Validated((found.Extent.Width + times - 1) / times, (found.Extent.Height + times - 1) / times).Map(size =>
-                Seq<Picture>(new Picture.Filtered(picture.Converted(found.Encoding, light), new ImageFilter.Scale(size, Resampling.Linear)))
-                    + found.Guide(PlaneRole.Depth).Map(Picture (depth) => new Picture.Filtered(depth, new ImageFilter.Scale(size, Resampling.Nearest))).ToSeq());
+        Fin<Seq<Picture>> Reduced(Picture picture, EffectContext found) {
+            PixelExtent size = found.Extent.Reduced(times);
+            return Seq<Picture>(new Picture.Filtered(picture.Converted(found.Encoding, light), new ImageFilter.Scale(size, Resampling.Linear)))
+                + found.Guide(PlaneRole.Depth).Map(Picture (depth) => new Picture.Filtered(depth, new ImageFilter.Scale(size, Resampling.Nearest))).ToSeq();
+        }
     }
 
     // --- [VARIATION]
@@ -245,7 +253,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Fin<VaryingNumber> Varied(Picture input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Canvas)));
 
-    internal VaryingNumber Placed(VaryingNumber number) => Window.Fold(number, (held, window) => held.Within(window.Extent, new Rectangle(window.Origin, new Size(Extent.Width, Extent.Height))));
+    internal VaryingNumber Placed(VaryingNumber number) => Region.Fold(number, static (held, window) => held.Within(window.Extent, window.Part));
 
     public Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, uint draw = 0u)
         => Scattered(input, scatter, time, Seeded(scatter.Seed).Use(1u, draw));
@@ -261,7 +269,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
            from sites in places.Relaxation.Traverse(rounds => PixelExtent.Validated(rounds.Tile, rounds.Tile)
                .Map(Picture (tile) => new Picture.Generated(tile, new ScatterSites((uint)places.Seed, rounds)))).As()
            select new PointScatter(places, Placed(density), Placed(size), Placed(gain), time.TotalSeconds, seed) {
-               Attractor = Placed(attractor), Stream = stream, StreamArea = stream.Bind(_ => Window.Map(_ => Whole.Part)), Sites = sites,
+               Attractor = Placed(attractor), Stream = stream, StreamArea = stream.Bind(_ => Area), Sites = sites,
                Travel = places.Anchor.Map(at => DistanceField.Point(Canvas, at) - new Vector2(places.Spacing / 2f)).IfNone(Vector2.Zero),
            };
 
@@ -273,17 +281,14 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     // --- [FIELDS]
 
-    private (PixelExtent Extent, UnitRect Part) Whole
-        => Window.Map(held => (held.Extent, new UnitRect(
-            UnitPoint.Clamped(new Vector2(held.Origin.X, held.Origin.Y) / held.Extent.Point(Vector2.One)),
-            UnitPoint.Clamped((new Vector2(held.Origin.X, held.Origin.Y) + Extent.Point(Vector2.One)) / held.Extent.Point(Vector2.One))))).IfNone((Extent, UnitRect.Unit));
+    private Option<UnitRect> Area => Region.Map(static window => window.Extent.Area(window.Part));
 
     internal Picture Drawn(Field numbers, double seconds = 0d, Option<PixelExtent> extent = default)
-        => new Picture.Pattern(extent.IfNone(Extent), numbers) { Whole = Some(Whole), Seconds = seconds, Stated = new PixelContent.Values() };
+        => new Picture.Pattern(extent.IfNone(Extent), numbers) { Whole = Some((Canvas, Area.IfNone(UnitRect.Unit))), Seconds = seconds, Stated = new PixelContent.Values() };
 
     public Picture Painted(Field colors, double seconds = 0d, double softness = 0d) {
         const int Longest = ShadingTypes.shading_grid_longest_side;
-        (PixelExtent canvas, UnitRect part) = Whole;
+        (PixelExtent canvas, UnitRect part) = (Canvas, Area.IfNone(UnitRect.Unit));
         return new Picture.Pattern(Extent, softness > 1d ? Softened() : colors) { Whole = Some((canvas, part)), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
 
         Field Softened() {
@@ -297,12 +302,14 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         }
     }
 
-    internal Fin<Picture> Smaller(Picture input, int times, Func<Func<Picture, Picture>, Picture> step)
-        => times is 1 ? step(static picture => picture)
-            : PixelExtent.Validated((Extent.Width + times - 1) / times, (Extent.Height + times - 1) / times).Map(Picture (size) => {
-                Func<Picture, Picture> scaled = picture => new Picture.Filtered(picture, new ImageFilter.Scale(size, Resampling.Linear));
-                return new Picture.Filtered(input, new ImageFilter.Residual(scaled(input), step(scaled)));
-            });
+    internal Picture Smaller(Picture input, int times, Func<Picture, Func<Picture, Picture>, Picture> step) {
+        PixelExtent size = Extent.Reduced(times);
+        Picture reduced = Scaled(input);
+        Picture output = step(reduced, Scaled);
+        return times is 1 ? output : new Picture.Filtered(input, new ImageFilter.Residual(reduced, output));
+
+        Picture Scaled(Picture picture) => times is 1 ? picture : new Picture.Filtered(picture, new ImageFilter.Scale(size, Resampling.Linear));
+    }
 
     // --- [LAYERS]
 
@@ -313,20 +320,15 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         return (layer.Additivity is 1f ? drawn.Opaque : drawn).Converted(ColorEncoding.Linear(Working), Encoding);
     }
 
-    internal EffectResult Replacement(PictureGenerator generator) => Generated(generator);
-
-    internal EffectResult Light(PictureGenerator generator) => new EffectResult.Layer(Generated(generator)) { AddsLight = true };
-
-    internal EffectResult Layer(PictureGenerator generator, Func<Picture, Picture>? finish = null)
-        => new EffectResult.Layer(finish is null ? Generated(generator) : finish(Generated(generator)));
+    private ImageFilter.Gaussian Diffusion(ShortSideLength radius) => new(radius.Pixels(Canvas) / 3d, WrapMode.Clamp);
 
     public Picture Diffused(Picture layer, Picture input, Option<ShortSideLength> radius)
-        => radius.Fold(layer, (held, reach) => held.Times(new Picture.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp))));
+        => radius.Fold(layer, (held, reach) => held.Times(new Picture.Filtered(input.Straight, Diffusion(reach))));
 
     internal Option<EffectReach> Reach(PictureStep step) => Reads.Bind(reads => reads(step).ToOption());
 
     internal Option<EffectReach> Diffusing(Option<ShortSideLength> radius)
-        => radius.Match(Some: reach => Reach(new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp)), None: static () => new EffectReach(0));
+        => radius.Match(Some: reach => Reach(Diffusion(reach)), None: static () => new EffectReach(0));
 
     // --- [COLORS]
 

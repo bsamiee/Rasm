@@ -227,6 +227,8 @@ public static unsafe class DocumentEvents {
 
     public static DocumentEvent<ObjectTableChange> ObjectPurged { get; } = Objects(static (watcher, h) => watcher.PurgeRhinoObject += h, static (watcher, h) => watcher.PurgeRhinoObject -= h);
 
+    internal static HostEvent<ObjectTableChange> ObjectChanges(RhinoDoc doc) => ObjectAdded.In(doc) + ObjectDeleted.In(doc) + ObjectUndeleted.In(doc);
+
     public static DocumentEvent<ObjectReplacement> ObjectReplacing { get; } = Watched(
         static watcher => HostEvent.Of(h => watcher.ReplaceRhinoObject += h, h => watcher.ReplaceRhinoObject -= h,
             Lending<RhinoReplaceObjectEventArgs, ObjectReplacement>(static (args, lent) => new(

@@ -90,7 +90,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
             => pointers[name].Where(row => InheritsFrom(receiver, row.Receiver)
                     && (row.Options, inputs) is (false, []) or (true, [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean }]))
                 .Take(2).ToImmutableArray() is [var pointer]
-                ? (pointer.Public, pointer.Options ? static call => Argument(call, 1)?.ConstantValue is { HasValue: true, Value: true } : null)
+                ? (pointer.Public, pointer.Options ? static call => Argument(call, 1)?.ConstantValue.Value is true : null)
                 : null;
 
         (string Name, ISymbol? Public, Func<IInvocationOperation, bool>? When) Target(IMethodSymbol method)
@@ -127,7 +127,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
 
         ISymbol? ReflectedMember(IInvocationOperation read, IInvocationOperation lookup, INamedTypeSymbol type, string name, SymbolKind kind, DataFlow flow)
             => lookup.Arguments.FirstOrDefault(argument => IsSame(argument.Parameter?.Type, flags))?.Value is { } options
-                && flow.ReachingDefinitions(options) is [{ ConstantValue: { HasValue: true, Value: int bits } }]
+                && flow.ReachingDefinitions(options) is [{ ConstantValue.Value: int bits }]
                 && (BindingFlags)bits is var binding && binding.HasFlag(BindingFlags.NonPublic | BindingFlags.Instance)
                 && Argument(read, 0) is { } instance && InheritsFrom(SkipConversions(instance).Type, type) && IsRhinoType(type)
                 && host.WithPrivateMembers(type) is { } declaring
@@ -151,7 +151,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                 null => true,
                 { } types when flow.ReachingDefinitions(types) is [var source] => source switch {
                     _ when IsOneOf(TargetSymbol(source), noTypes) => method.Parameters.IsEmpty,
-                    ICollectionExpressionOperation or IArrayCreationOperation { Initializer: not null } => RhinoCommonSymbols.InitializedElements(source)
+                    ICollectionExpressionOperation or IArrayCreationOperation { Initializer: not null } => InitializedElements(source)
                         is var supplied && supplied.Length == method.Parameters.Length && supplied.Zip(method.Parameters, (value, parameter)
                             => flow.ReachingDefinitions(value) is [ITypeOfOperation { TypeOperand: { } type }] && IsSameReference(type, parameter.Type)).All(static same => same),
                     _ => false,
@@ -167,7 +167,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                 [ITypeOfOperation { TypeOperand: INamedTypeSymbol type }] => type,
                 [IInvocationOperation lookup] when IsOneOf(lookup.TargetMethod, typeLookups) && UsesDefaultResolution(lookup)
                     && enclosing is IMethodSymbol context
-                    && Argument(lookup, 0)?.ConstantValue is { HasValue: true, Value: string name }
+                    && Argument(lookup, 0)?.ConstantValue.Value is string name
                     && TypeName.TryParse(name.AsSpan(), out TypeName? parsed) && host.Resolve(parsed, context) is INamedTypeSymbol resolved
                     && (parsed.AssemblyName is not null || IsSame(resolved.ContainingAssembly, context.ContainingAssembly)
                         || IsSame(resolved.ContainingAssembly, systemType?.ContainingAssembly)) => resolved,
@@ -211,7 +211,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                     ? [Finding(call.Syntax.GetLocation(), name, counterpart)]
                     : []),
             new AnalyzerAction.MemberReference(typeLookups, (operation, _)
-                => operation is IInvocationOperation call && Argument(call, 0) is { ConstantValue: { HasValue: true, Value: string name } } argument
+                => operation is IInvocationOperation call && Argument(call, 0) is { ConstantValue.Value: string name } argument
                     && UsesDefaultResolution(call)
                     && !IsCapturedAsSyntax(call, host) && SelectionTable(name) is { } counterpart
                     ? [Finding(argument.Syntax.GetLocation(), name, counterpart)]
@@ -222,7 +222,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                     && flow.ReachingDefinitions(member) is [IInvocationOperation { Instance: { } owner } lookup]
                     && lookups.TryGetValue(OriginalDeclaration(lookup.TargetMethod), out SymbolKind kind)
                     && ReflectedType(owner, analysis.ContainingSymbol, flow) is { } type
-                    && Argument(lookup, 0) is { ConstantValue: { HasValue: true, Value: string name } } argument
+                    && Argument(lookup, 0) is { ConstantValue.Value: string name } argument
                     && ReflectedMember(read, lookup, type, name, kind, flow) is { } counterpart
                     ? [Finding(argument.Syntax.GetLocation(), name, counterpart)]
                     : []),

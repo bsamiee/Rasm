@@ -71,7 +71,13 @@ public sealed class TexturePool : IDisposable {
         }
     }
 
-    public unsafe (nint Function, nint Context) NativeRoom => ((nint)(delegate* unmanaged[Cdecl]<void*, ulong, ulong>)&Asked, GCHandle<TexturePool>.ToIntPtr(_native));
+    public (nint Function, nint Context) NativeRoom {
+        get {
+            unsafe {
+                return ((nint)(delegate* unmanaged[Cdecl]<nint, ulong, ulong>)&Asked, GCHandle<TexturePool>.ToIntPtr(_native));
+            }
+        }
+    }
 
     internal TextureCache Contents { get; }
 
@@ -94,7 +100,7 @@ public sealed class TexturePool : IDisposable {
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static ulong Asked(void* context, ulong bytes) => (ulong)GCHandle<TexturePool>.FromIntPtr((nint)context).Target.Room(long.CreateSaturating(bytes));
+    private static ulong Asked(nint context, ulong bytes) => (ulong)GCHandle<TexturePool>.FromIntPtr(context).Target.Room(long.CreateSaturating(bytes));
 
     // --- [TEXTURES]
 
@@ -121,9 +127,14 @@ public sealed class TexturePool : IDisposable {
         Fin<TextureLease> lease = TexelBytes(shape.Format)
             .Bind(texel => Fault.Unless((height, bytes) == (shape.Extent.Height, (long)shape.Extent.Width * texel), ImagingReason.Range, (height, bytes, shape.Extent, shape.Format)))
             .Bind(_ => Mapped(shape));
-        if (lease is Fin<TextureLease>.Succ(var filled))
-            for (int y = 0; y < height; y++)
-                rows.GetRowSpan(bottomUp ? height - 1 - y : y).CopyTo(filled.Texels<T>().GetRowSpan(y));
+        if (lease is Fin<TextureLease>.Succ(var filled)) {
+            Span2D<T> target = filled.Texels<T>();
+            if (bottomUp)
+                for (int y = 0; y < height; y++)
+                    rows.GetRowSpan(height - 1 - y).CopyTo(target.GetRowSpan(y));
+            else
+                rows.CopyTo(target);
+        }
 
         return lease;
     }
@@ -167,14 +178,12 @@ public sealed class TexturePool : IDisposable {
             .Map(hold => new BufferLease(hold, length));
     }
 
-    public Fin<BufferLease> Leased<T>(ReadOnlySpan<T> contents) where T : unmanaged {
-        Fin<BufferLease> lease = Leased((nuint)contents.Length * (nuint)Unsafe.SizeOf<T>(), MTLResourceOptions.HazardTrackingModeTracked);
+    public unsafe Fin<BufferLease> Leased<T>(ReadOnlySpan<T> contents) where T : unmanaged {
+        Fin<BufferLease> lease = Leased((nuint)contents.Length * (nuint)sizeof(T), MTLResourceOptions.HazardTrackingModeTracked);
         if (lease is Fin<BufferLease>.Succ({ Buffer: var buffer }))
-            contents.CopyTo(Values<T>(buffer, contents.Length));
+            contents.CopyTo(new Span<T>((void*)buffer.Contents, contents.Length));
         return lease;
     }
-
-    private static unsafe Span<T> Values<T>(IMTLBuffer buffer, int length) where T : unmanaged => new((void*)buffer.Contents, length);
 
     // --- [ALLOCATION]
 
@@ -315,12 +324,13 @@ public sealed class TexturePool : IDisposable {
 
     private static IMTLTexture Replaced(IMTLTexture texture, int top, ReadOnlySpan<Vector4> rows) {
         nuint stride = texture.Width * (nuint)Unsafe.SizeOf<Vector4>();
-        fixed (Vector4* start = rows)
-            texture.ReplaceRegion(MTLRegion.Create2D(0, top, (nint)texture.Width, rows.Length / (nint)texture.Width), 0, (nint)start, stride);
+        unsafe {
+            fixed (Vector4* start = rows)
+                texture.ReplaceRegion(MTLRegion.Create2D(0, top, (nint)texture.Width, rows.Length / (nint)texture.Width), 0, (nint)start, stride);
+        }
+
         return texture;
     }
-
-    // --- [DIGESTS]
 
     // --- [CLEANUP]
 

@@ -59,7 +59,7 @@ public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingP
            }
            from refreshed in refresh >> CanvasOperations.Follow(canvas, refresh)
                >> (item.Changed + HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler,
-                   handler => canvas.ProjectionChanged -= handler).Signal()).PerTurn().Within(_ => refresh)
+                   handler => canvas.ProjectionChanged -= handler).Signal()).Signal(perTurn: true).Within(_ => refresh)
            select unit;
 
     private static IO<Unit> Numeric(Canvas canvas, FloatingCommand item, FloatingButton button, CanvasAction.Number number) {

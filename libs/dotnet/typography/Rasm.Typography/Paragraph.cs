@@ -22,8 +22,12 @@ public enum TextAlignment {
 
 public sealed record ParagraphStyle {
     public TextAlignment Alignment { get; init; }
+    public Option<UnicodeLineBreakStrictness> LineBreakStrictness { get; init; }
+    public UnicodeWordBreakBehavior WordBreak { get; init; } = UnicodeWordBreakBehavior.Normal;
 
     public Option<float> KashidaShare { get; init => field = value.Map(static share => float.MinNumber(1f, float.MaxNumber(0f, share))); }
+    public float SpaceStretch { get; init => field = float.MaxNumber(0f, value); } = 0.5f;
+    public float MinimumKashidaEm { get; init => field = float.MaxNumber(0f, value); } = 0.25f;
     public Option<int> MaxLines { get; init; }
     public Option<float> MaxHeight { get; init; }
 
@@ -33,7 +37,8 @@ public sealed record ParagraphStyle {
 internal sealed class Paragraph {
     private sealed record Chunk(int Start, int End, Seq<GlyphRun> Runs, (float Baseline, float Height) FallbackMetrics, bool HardBreak = false) {
         internal float Width { get; } = TextRuns.Width(Runs);
-        internal (float Baseline, float Height) Metrics { get; } = GlyphRun.Extent(Runs, FallbackMetrics);
+        internal (float Baseline, float Height) Metrics { get; } = Runs.Fold(FallbackMetrics,
+            static (size, run) => GlyphRun.Extent(run.Metrics, run.Style.LineHeight, run.Rise, size));
     }
 
     private readonly CasedText _text;
@@ -66,7 +71,6 @@ internal sealed class Paragraph {
 
     internal Paragraph(FontCatalog fonts, Seq<TextRun> runs, TextStyle textStyle, CultureInfo culture, ParagraphStyle style) {
         (Fonts, Runs, TextStyle, Culture, Style) = (fonts, runs, textStyle, culture, style);
-        using FontCatalog.Scope scope = fonts.Borrow();
         _style = ResolvedStyle.Of(fonts, textStyle);
         Seq<(string Text, ResolvedStyle Style)> written = runs.Map((run, index) => (run.Text,
             Style: run.TextStyle.Map(stated => ResolvedStyle.Of(fonts, stated)).IfNone(_style) with { Language = run.Language, Group = run.Group, Source = index }))
@@ -82,7 +86,11 @@ internal sealed class Paragraph {
         _words = new(() => TextBoundaries.Words(Text));
         _graphemes = new(() => TextBoundaries.Graphemes(Text));
         _shownGraphemes = new(() => [.. GraphemeBoundaries.Map(_text.ToShown).AsEnumerable().Distinct()]);
-        (EmptyLineMetrics, CapHeight) = PrimaryMetrics(fonts, _style);
+        using SKFont font = fonts.Font(textStyle);
+        SKFontMetrics metrics = font.Metrics;
+        (float baseline, float height) = GlyphRun.Extent(metrics, _style.LineHeight);
+        EmptyLineMetrics = (baseline, float.Max(_style.FontSize, height));
+        CapHeight = metrics.CapHeight;
         _runs = [.. Shaped(TextRuns.Itemize(fonts, DisplayText, shown, _bidi, culture))];
         _ends = System.Array.ConvertAll(_runs, static run => run.End);
         _reach = new(() => {
@@ -111,8 +119,13 @@ internal sealed class Paragraph {
     internal ReadOnlySpan<int> DisplayBoundaries => _shownGraphemes.Value;
 
     internal float MinContentWidth => Fonts.Read(_minContent);
-    internal float Lean => LeanAt(0);
-    internal float LeanAt(int offset) => TextRuns.Alignment(Style.Alignment, DirectionAt(offset));
+    internal float LeanAt(int offset)
+        => (Style.Alignment, DirectionAt(offset)) switch {
+            (TextAlignment.Center, _) => 0.5f,
+            (TextAlignment.Right, _) or (TextAlignment.End, TextDirection.LeftToRight)
+                or (TextAlignment.Auto or TextAlignment.Justified or TextAlignment.JustifiedAll, TextDirection.RightToLeft) => 1f,
+            _ => 0f,
+        };
     internal TextDirection DirectionAt(int offset) => _bidi.ParagraphDirection(offset);
     private bool SingleLine => Style.MaxLines.Exists(static max => max is 1);
 
@@ -122,16 +135,6 @@ internal sealed class Paragraph {
     internal int ToDisplay(int sourceOffset) => _text.ToShown(sourceOffset);
 
     internal int ToSource(int displayOffset) => _text.ToWritten(displayOffset);
-
-    private static ((float Baseline, float Height) Size, float CapHeight) PrimaryMetrics(FontCatalog fonts, ResolvedStyle style) {
-        SKTypeface face = fonts.Instance(fonts.Typeface(style), style);
-        using SKFont font = TextRuns.FontAt(face, style.FontSize);
-        SKFontMetrics metrics = font.Metrics;
-        float leading = ((metrics.Descent - metrics.Ascent) * (style.LineHeight - 1f) + metrics.Leading) / 2f;
-        float baseline = float.Max(0f, leading - metrics.Ascent);
-        float descent = float.Max(0f, leading + metrics.Descent);
-        return ((baseline, float.Max(style.FontSize, baseline + descent)), metrics.CapHeight);
-    }
 
     // --- [RUNS]
 
@@ -233,7 +236,7 @@ internal sealed class Paragraph {
         bool filled = Style.Alignment is TextAlignment.JustifiedAll
             || (Style.Alignment is TextAlignment.Justified && !broken.HardBreak && broken.End < DisplayText.Length);
         Chunk plan = filled && broken.Width < box && !broken.Runs.Exists(static run => run.Kind is RunKind.Ellipsis)
-            ? new Chunk(broken.Start, broken.End, Justification.Widened(broken.Runs, DisplayText, box - broken.Width, Style.KashidaShare), broken.Metrics, broken.HardBreak)
+            ? new Chunk(broken.Start, broken.End, Justification.Widened(broken.Runs, DisplayText, box - broken.Width, Style), broken.Metrics, broken.HardBreak)
             : broken;
         bool rtl = DirectionAt(plan.Start) is TextDirection.RightToLeft;
         Seq<(int Order, GlyphRun Run)> indexed = plan.Runs.Map(static (run, order) => (order, run));
@@ -262,7 +265,7 @@ internal sealed class Paragraph {
     // --- [BREAKS]
 
     private (int[] Ends, int[] Measures, int[] Limits, float[] Reaches) Breaks() {
-        int[] ends = [.. TextBoundaries.Lines(DisplayText, Culture).Skip(1)
+        int[] ends = [.. TextBoundaries.Lines(DisplayText, Culture, Style.LineBreakStrictness, Style.WordBreak).Skip(1)
             .Filter(end => DisplayBoundaries.BinarySearch(end) >= 0).AsEnumerable().Union(HardStops().Append(DisplayText.Length)).Order()];
         int[] measures = [.. ends.Prepend(0).Zip(ends, (floor, end) => Measured(end, floor))];
         return (ends, measures,
@@ -311,7 +314,6 @@ internal sealed class Paragraph {
     // --- [ELISION]
 
     private GlyphRun Mark(TextDirection direction) {
-        using FontCatalog.Scope scope = Fonts.Borrow();
         ResolvedStyle plain = _style with { Stated = TextStyle with { Variant = None, Replacement = None, Case = None } };
         (_, _, ResolvedStyle style, SKTypeface typeface, byte level) = TextRuns.Itemize(Fonts, Ellipsis, [(0, Ellipsis.Length, plain)], new Bidi(Ellipsis, Culture, direction), Culture)[0];
         return TextRuns.Shaped(Fonts, Ellipsis, 0, 0, Ellipsis.Length, style, typeface, level, Culture, RunKind.Ellipsis);

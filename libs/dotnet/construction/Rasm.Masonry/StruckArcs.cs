@@ -11,10 +11,12 @@ internal static class StruckArcs {
 
     // --- [POINTS]
 
-    public static Complex Apex(Complex center, double radius) {
+    private static Complex Apex(Complex center, double radius) {
         double offset = double.Abs(center.Real);
         return new(0d, center.Imaginary + double.Sqrt(radius - offset) * double.Sqrt(radius + offset));
     }
+
+    public static ArcTurn.To Crown(Complex center, Complex start) => new(center, Apex(center, Complex.Abs(start - center)));
 
     private static Complex Beyond(Complex center, Complex through, double radius) => center + (center - through) * (radius / Complex.Abs(center - through));
 
@@ -38,7 +40,7 @@ internal static class StruckArcs {
 
     public static Seq<ArcTurn> Haunched(Complex haunch, Complex crown) {
         Complex turn = Beyond(haunch, crown, Complex.Abs(Foot - haunch));
-        return [new ArcTurn.To(haunch, turn), new ArcTurn.To(crown, Apex(crown, Complex.Abs(turn - crown)))];
+        return [new ArcTurn.To(haunch, turn), Crown(crown, turn)];
     }
 
     public static Seq<ArcTurn> ThreeCentered(double rise) {
@@ -86,7 +88,7 @@ internal static class StruckArcs {
     public static Seq<ArcTurn> SixCentered() {
         (Complex shoulder, Complex seat) = Coving;
         Complex far = shoulder + 2d * (shoulder - seat);
-        return Coved().Add(new ArcTurn.To(far, Apex(far, Complex.Abs(seat - far))));
+        return Coved().Add(Crown(far, seat));
     }
 
     public static Seq<ArcTurn> FiveCentered(double rise) {
@@ -153,15 +155,13 @@ internal static class StruckArcs {
         Complex far = new(0.5, -0.5);
         Complex shoulder = Beyond(foot, far, Haunch);
         Complex seat = Beyond(foot, far, Haunch + Kluk);
-        Complex apex = Apex(far, Complex.Abs(seat - far));
-        return Of([new ArcTurn.To(foot, shoulder), ArcTurn.Line(seat), new ArcTurn.To(far, apex)]) with {
-            Enclosing = FourCentered(apex.Imaginary, Haunch, plumb: far.Real).Line,
+        ArcTurn.To crown = Crown(far, seat);
+        return Of([new ArcTurn.To(foot, shoulder), ArcTurn.Line(seat), crown]) with {
+            Enclosing = FourCentered(crown.End.Imaginary, Haunch, plumb: far.Real).Line,
         };
     }
 
     // --- [STRAIGHT]
-
-    public static Seq<ArcTurn> Triangular(double rise) => [ArcTurn.Line(new(0d, rise))];
 
     public static ArchProfile Shouldered(double rise)
         => Of([new ArcTurn.To(Foot / 2d, new(-0.25, 0.25)), ArcTurn.Line(new(-0.25, rise)), ArcTurn.Line(new(0d, rise))], Centered(0d, 0.5));
@@ -170,9 +170,8 @@ internal static class StruckArcs {
 
     public static ArchProfile QuarterFoils(ArchCrown crown) {
         Complex turn = new(-0.25, 0.25);
-        Complex center = new(crown.Center / 2d, 0.25);
-        Complex apex = Apex(center, Complex.Abs(turn - center));
-        return Of([new ArcTurn.To(Foot / 2d, turn), new ArcTurn.To(center, apex)], Gothic(apex.Imaginary));
+        ArcTurn.To top = Crown(new(crown.Center / 2d, turn.Imaginary), turn);
+        return Of([new ArcTurn.To(Foot / 2d, turn), top], Gothic(top.End.Imaginary));
     }
 
     public static ArchProfile Foils(ArchCrown crown, int lobes, double lift = 0d) {
@@ -181,20 +180,19 @@ internal static class StruckArcs {
         double step = (crown.Sweep + below) / divisions;
         double chord = 2d * double.Sin(step / 2d);
         double enclosing = 0.5 * double.Hypot(1d, lift);
-        PlanarCircle centers = new(new(crown.Center * enclosing / (1d - crown.Center + chord), 0.5 * lift), enclosing / (1d - crown.Center + chord));
-        Complex Center(int lobe) => centers.Center + Complex.FromPolarCoordinates(centers.Radius, double.Pi + below - step * lobe);
+        double radius = enclosing / (1d - crown.Center + chord);
+        PlanarCircle centers = new(new(crown.Center * radius, 0.5 * lift), radius);
+        Complex Center(int lobe) => centers.At(double.Pi + below - step * lobe);
         double reach = chord * centers.Radius;
-        Seq<ArcTurn> line = toSeq(Range(0, lobes / 2)).Map(static pair => 2 * pair)
+        Seq<ArcTurn> line = toSeq(Range(0, lobes / 2, 2))
             .Map(ArcTurn (at) => {
                 Complex center = Center(at);
                 return new ArcTurn.To(center, at + 1 == divisions ? Apex(center, reach) : Center(at + 1)) { Direction = SweepDirection.Clockwise };
             });
         Complex lastCusp = Center(divisions - 1);
         return Of(
-            int.IsEvenInteger(lobes) ? line : line.Add(CrownLobe(crown == ArchCrown.Pointed ? -Complex.Conjugate(lastCusp) : Center(divisions), lastCusp)),
+            int.IsEvenInteger(lobes) ? line : line.Add(Crown(crown == ArchCrown.Pointed ? -Complex.Conjugate(lastCusp) : Center(divisions), lastCusp)),
             crown == ArchCrown.Pointed ? Gothic(double.Sqrt(0.25 + centers.Center.Real)) : Centered(0d, centers.Center.Imaginary + enclosing),
             Some(centers));
     }
-
-    private static ArcTurn.To CrownLobe(Complex center, Complex start) => new(center, Apex(center, Complex.Abs(start - center)));
 }

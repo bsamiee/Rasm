@@ -17,7 +17,7 @@ public static class GraphSearch {
     extension<TVertex, TEdge>(IVertexListGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
         public (Seq<Seq<TVertex>> All, Seq<Seq<TVertex>> Cyclic) Components {
             get {
-                Seq<Seq<TVertex>> groups = graph.Decompose(static search => search.Compute()).Groups;
+                Seq<Seq<TVertex>> groups = graph.Decompose(CancellationToken.None).Groups;
                 return (groups, groups.Filter(component => component.Count > 1 || component.Head.Exists(vertex => graph.ContainsEdge(vertex, vertex))).Strict());
             }
         }
@@ -37,7 +37,7 @@ public static class GraphSearch {
 
         public Seq<Seq<TEdge>> CycleWitnesses(CancellationToken cancellationToken = default) {
             cancellationToken.ThrowIfCancellationRequested();
-            (Seq<Seq<TVertex>> groups, Dictionary<TVertex, int> labels) = graph.Decompose(search => Compute(search, search.Compute, cancellationToken));
+            (Seq<Seq<TVertex>> groups, Dictionary<TVertex, int> labels) = graph.Decompose(cancellationToken);
             Seq<Seq<TEdge>> witnesses = groups.Choose(component => {
                 cancellationToken.ThrowIfCancellationRequested();
                 TVertex origin = component[0];
@@ -69,7 +69,10 @@ public static class GraphSearch {
 
         public Option<Seq<TEdge>> ShortestPath(TVertex source, TVertex target, Func<TEdge, bool>? edgeFilter = null, CancellationToken cancellationToken = default)
             => WithinEndpoints(graph, source, target, Seq<TEdge>(), () => {
-                BreadthFirstSearchAlgorithm<TVertex, TEdge> search = StopAt(graph.BreadthFirst(edgeFilter), target, static (run, stop) => run.DiscoverVertex += stop);
+                BreadthFirstSearchAlgorithm<TVertex, TEdge> search = edgeFilter is null
+                    ? new(graph)
+                    : new(host: null, graph, new QuikGraph.Collections.Queue<TVertex>(), new Dictionary<TVertex, GraphColor>(graph.VertexCount), edges => edges.Where(edgeFilter));
+                _ = StopAt(search, target, static (run, stop) => run.DiscoverVertex += stop);
                 VertexPredecessorRecorderObserver<TVertex, TEdge> predecessors = new();
                 return RunPath<TVertex, TEdge>(search, () => search.Compute(source), predecessors.Attach(search), target, predecessors.TryGetPath, cancellationToken);
             }, cancellationToken);
@@ -96,19 +99,15 @@ public static class GraphSearch {
             return toSeq(graph.Vertices).Filter(reached.Contains).Strict();
         }
 
-        private BreadthFirstSearchAlgorithm<TVertex, TEdge> BreadthFirst(Func<TEdge, bool>? edgeFilter = null)
-            => new(host: null, graph, new QuikGraph.Collections.Queue<TVertex>(), new Dictionary<TVertex, GraphColor>(graph.VertexCount),
-                edgeFilter is null ? static edges => edges : edges => edges.Where(edgeFilter));
-
-        private (Seq<Seq<TVertex>> Groups, Dictionary<TVertex, int> Labels) Decompose(Action<StronglyConnectedComponentsAlgorithm<TVertex, TEdge>> compute) {
+        private (Seq<Seq<TVertex>> Groups, Dictionary<TVertex, int> Labels) Decompose(CancellationToken cancellationToken) {
             Dictionary<TVertex, int> labels = [with(graph.VertexCount)];
             StronglyConnectedComponentsAlgorithm<TVertex, TEdge> search = new(graph, labels);
-            compute(search);
+            Compute(search, search.Compute, cancellationToken);
             return (Partitioned(graph.Vertices, vertex => search.ComponentCount - 1 - labels[vertex]), labels);
         }
 
         private Option<Seq<TEdge>> CycleFrom(TVertex origin, CancellationToken cancellationToken) {
-            BreadthFirstSearchAlgorithm<TVertex, TEdge> search = graph.BreadthFirst();
+            BreadthFirstSearchAlgorithm<TVertex, TEdge> search = new(graph);
             VertexPredecessorRecorderObserver<TVertex, TEdge> predecessors = new();
             using IDisposable observation = predecessors.Attach(search);
             Option<TEdge> closing = None;
@@ -136,8 +135,7 @@ public static class GraphSearch {
 
         public Option<Seq<TEdge>> ShortestPath(TVertex source, TVertex target, CancellationToken cancellationToken = default)
             => WithinEndpoints(graph, source, target, Seq<TEdge>(), () => {
-                UndirectedBreadthFirstSearchAlgorithm<TVertex, TEdge> search = StopAt(new UndirectedBreadthFirstSearchAlgorithm<TVertex, TEdge>(
-                    graph, new QuikGraph.Collections.Queue<TVertex>(), new Dictionary<TVertex, GraphColor>(graph.VertexCount)),
+                UndirectedBreadthFirstSearchAlgorithm<TVertex, TEdge> search = StopAt(new UndirectedBreadthFirstSearchAlgorithm<TVertex, TEdge>(graph),
                     target, static (run, stop) => run.DiscoverVertex += stop);
                 UndirectedVertexPredecessorRecorderObserver<TVertex, TEdge> predecessors = new();
                 return RunPath<TVertex, TEdge>(search, () => search.Compute(source), predecessors.Attach(search), target, predecessors.TryGetPath, cancellationToken);

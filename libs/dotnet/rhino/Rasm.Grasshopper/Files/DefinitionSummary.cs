@@ -121,9 +121,9 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
 
     private static IEnumerable<string> Typed(Node parameter)
         => parameter.FindItem(nameof(TextParameter.Flavour))?.RawData is (int)TextFlavour.OpenFile
-            && parameter.FindNode(nameof(IParameter.Inputs))?.FindItem("Ids")?.GetGuidArray is null or []
+            && parameter.FindNode(nameof(IParameter.Inputs))?.FindItem("Ids")?.RawData is null or Guid[] { Length: 0 }
             && parameter.FindNode(nameof(IParameter<>.PersistentData)) is { } stored
-                ? Grasshopper2.Data.Garden.ReadITree(stored).NonNullItems.OfType<string>().Where(static text => !string.IsNullOrWhiteSpace(text))
+                ? Grasshopper2.Data.Garden.ReadTree<string>(stored).NonNullItems.Where(static text => !string.IsNullOrWhiteSpace(text))
                 : [];
 
     private static Option<string> CustomText(Node content, string key)

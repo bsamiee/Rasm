@@ -1,5 +1,6 @@
 using MathNet.Numerics;
 using Rasm.Editing.Values;
+using Rasm.Traversals;
 using UnitsNet;
 using UnitsNet.Units;
 
@@ -258,13 +259,17 @@ public sealed record Scale(Notation Notation) {
             };
             double left = double.Max(0d, value - double.Max(double.MinValue, low));
             double right = double.Max(0d, double.Min(double.MaxValue, high) - value);
-            double PitchAt(int slot) => double.Min(spacing, double.Min(slot is 0 ? spacing : left / slot, slot == intervals ? spacing : right / (intervals - slot)));
-
-            int first = Turn.IsSome ? intervals / 2 : Enumerable.Range(0, count).MaxBy(slot => (PitchAt(slot), -int.Abs(slot - intervals / 2)));
-            double step = Turn.Map(period => double.Min(spacing, period / count)).IfNone(() => PitchAt(first));
+            int center = intervals / 2;
+            int first = Turn.IsSome ? center : Sequences.LowerBound(0, intervals, slot => {
+                double next = Pitch(left, slot + 1);
+                double current = Pitch(right, intervals - slot);
+                return slot < center ? next < current : next <= current;
+            });
+            double step = Turn.Map(period => double.Min(spacing, period / count)).IfNone(() => double.Min(Pitch(left, first), Pitch(right, intervals - first)));
             return toSeq(Range(0, count)).Map(index => index == first ? value : Sample(double.FusedMultiplyAdd(index - first, step, value)))
                 .Filter(at => double.IsFinite(at) && Passed(at).IsNone).Distinct();
 
+            double Pitch(double room, int slots) => slots is 0 ? spacing : double.Min(spacing, room / slots);
             double Sample(double at) => Turn.IsSome ? Bounded(at) : double.Clamp(at, low, high);
         }
     }

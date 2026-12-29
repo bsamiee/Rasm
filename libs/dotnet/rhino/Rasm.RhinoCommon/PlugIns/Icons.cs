@@ -31,12 +31,8 @@ public closed partial record IconResource {
     [GeneratedRegex(@"^(?:icons/)?(?<stem>.*?)(?:\.dark|_darkmode)?(?:\.svg)?$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture)]
     private static partial Regex Named { get; }
 
-    public static Option<IconResource> PlugIn(Assembly plugIn) {
-        string bare = $"{Mark}.svg";
-        string nested = $"icons/{Mark}.svg";
-        return Optional(plugIn.GetManifestResourceInfo(bare)).Map<IconResource>(_ => new Embedded(plugIn, bare))
-            || Optional(plugIn.GetManifestResourceInfo(nested)).Map<IconResource>(_ => new Embedded(plugIn, nested));
-    }
+    public static Option<IconResource> PlugIn(Assembly plugIn)
+        => Seq($"{Mark}.svg", $"icons/{Mark}.svg").Find(id => plugIn.GetManifestResourceInfo(id) is not null).Map<IconResource>(id => new Embedded(plugIn, id));
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]

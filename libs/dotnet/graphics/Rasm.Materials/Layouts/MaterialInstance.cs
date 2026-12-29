@@ -29,15 +29,15 @@ public sealed record LayoutShare(LayoutEntry Lot, double Share, Option<LayoutEnt
             .Choose(held => step.Record<material_units>(held.Path))).Bind(Mix).DistinctBy(static lot => (lot.kind, lot.name))).Strict());
 
     private static unsafe Seq<material_lot> Mix(material_units units) {
-        Seq<material_unit_kind> kinds = toSeq(new ReadOnlySpan<material_unit_kind>(units.bond.kinds.first, (int)units.bond.kinds.count).ToArray()).Filter(static kind => kind.lots.count > 0u).Strict();
-        Seq<material_zone> zones = toSeq(new ReadOnlySpan<material_zone>(units.zones.first, (int)units.zones.count).ToArray());
+        Seq<material_unit_kind> kinds = Seq(new ReadOnlySpan<material_unit_kind>(units.bond.kinds.first, (int)units.bond.kinds.count)).Filter(static kind => kind.lots.count > 0u).Strict();
+        Seq<material_zone> zones = Seq(new ReadOnlySpan<material_zone>(units.zones.first, (int)units.zones.count));
         return zones.Bind(static zone => Lots(zone.lots)) + Lots(units.lots).Filter(lot => kinds.ForAll(kind => kind.name != lot.kind)) + kinds.Bind(static kind => {
             Seq<material_lot> own = Lots(kind.lots);
             uint served = own.Exists(lot => lot.kind == kind.name) ? kind.name : 0u;
             return own.Filter(lot => lot.kind == served).Map(lot => lot with { kind = kind.name });
         });
 
-        static Seq<material_lot> Lots(material_lot_rows rows) => toSeq(new ReadOnlySpan<material_lot>(rows.first, (int)rows.count).ToArray());
+        static Seq<material_lot> Lots(material_lot_rows rows) => Seq(new ReadOnlySpan<material_lot>(rows.first, (int)rows.count));
     }
 }
 
@@ -91,15 +91,13 @@ public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
                                              from stroke in field.Record<field_stroke>()
                                              select Painted(field.Place, stroke, points)),
         ];
-        return pins.Of<material_instance>(new[] {
-            new material_instance {
-                given = pins.Of<material_node>(given), given_count = (nuint)given.Length, @object = Identity.Object, instance = Identity.Instance, face = Identity.Face,
-            },
+        return pins.Of<material_instance>(new material_instance {
+            given = pins.Of<material_node>(given), given_count = (nuint)given.Length, @object = Identity.Object, instance = Identity.Instance, face = Identity.Face,
         });
 
         material_node Painted(string place, field_stroke stroke, Seq<field_waypoint> points) => new() {
             place = pins.Text(place), stage = pins.Text(nameof(field_stroke)), size = (nuint)sizeof(field_stroke),
-            record = pins.Of<field_stroke>(new[] { stroke with { waypoints = new() { first = pins.Of<field_waypoint>(points.ToArray()), count = (uint)points.Count } } }),
+            record = pins.Of<field_stroke>(stroke with { waypoints = new() { first = pins.Of<field_waypoint>(points.ToArray()), count = (uint)points.Count } }),
         };
     }
 }

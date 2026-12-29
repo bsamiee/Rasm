@@ -25,7 +25,9 @@ public sealed record ModeKey(Option<string> Section, string Entry) {
 }
 
 internal readonly union ModeValue(bool, int, float, Color, Guid, string, ModeValue.Bits, ModeValue.Packaged) {
-    internal sealed record Bits(int Set, int Mask);
+    internal sealed record Bits(int Set, int Mask) {
+        internal int Apply(int value) => (value & ~Mask) | Set;
+    }
 
     internal sealed record Packaged(string Path);
 
@@ -70,17 +72,13 @@ internal readonly union ModeValue(bool, int, float, Color, Guid, string, ModeVal
             Packaged => string.Equals(host, formatted, StringComparison.Ordinal),
         };
 
-    internal ModeValue Over(Option<ModeValue> earlier)
-        => this is Bits later
-            ? earlier.Map(held => held switch {
-                Bits prior => new Bits((prior.Set & ~later.Mask) | later.Set, prior.Mask | later.Mask),
-                int whole => (ModeValue)((whole & ~later.Mask) | later.Set),
-                bool or float or Color or Guid or string or Packaged or null => later,
-            }).IfNone(this)
-            : this;
-
     internal static HashMap<ModeKey, ModeValue> Overlaid(HashMap<ModeKey, ModeValue> earlier, HashMap<ModeKey, ModeValue> later)
-        => later.AsIterable().Fold(earlier, static (rows, row) => rows.AddOrUpdate(row.Key, row.Value.Over(rows.Find(row.Key))));
+        => later.AsIterable().Fold(earlier, static (rows, row) => rows.AddOrUpdate(row.Key, row.Value is Bits bits
+            ? rows.Find(row.Key).Map<ModeValue>(held => held switch {
+                Bits prior => new Bits(bits.Apply(prior.Set), prior.Mask | bits.Mask),
+                int whole => bits.Apply(whole),
+                bool or float or Color or Guid or string or Packaged or null => bits,
+            }).IfNone(row.Value) : row.Value));
 
     internal static HashMap<ModeKey, ModeValue> Stated(HashMap<ModeKey, string> rows) => rows.Map(static text => (ModeValue)text);
 
@@ -119,12 +117,13 @@ internal sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     internal static (Option<Guid> Mode, ModeTable Rows) Parse(string text) {
         IniData data = new IniDataParser(s_configuration).Parse(text);
+        Seq<(string[] Path, KeyDataCollection Keys)> sections = toSeq(data.Sections).Map(static section => (section.SectionName.Split('\\', 3), section.Keys)).Strict();
         return (
-            toSeq(data.Sections).Choose(static section => section.SectionName.Split('\\', 3) is [_, var id, ..] ? parseGuid(id) : None).Head,
+            sections.Choose(static section => section.Path is [_, var id, ..] ? parseGuid(id) : None).Head,
             new(HashMap<ModeKey, string>().AddOrUpdateRange(
                 data.Global.Select(static row => (new ModeKey(None, row.KeyName), row.Value))
-                    .Concat(from section in data.Sections
-                            let relative = section.SectionName.Split('\\', 3) is [_, _, var name] ? Some(name) : Option<string>.None
+                    .Concat(from section in sections.AsEnumerable()
+                            let relative = section.Path is [_, _, var name] ? Some(name) : Option<string>.None
                             from row in section.Keys
                             select (new ModeKey(relative, row.KeyName), row.Value)))));
     }
@@ -178,8 +177,8 @@ internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Ke
         => new(Table.Unregistered, Keys.Filter(static (key, _) => !key.IsRegistration));
 
     internal static Fin<ModePatch> Of(HashMap<ModeKey, ModeValue> keys, Option<ModeTable> current = default, Option<FolderPath> package = default) {
-        HashMap<ModeKey, ModeValue> stated = keys.Map((key, value) => value.Over((ModeValue)
-            current.Bind(held => held.Rows.Find(key)).Bind(ModeValue.Number<int>).IfNone(0)));
+        HashMap<ModeKey, ModeValue> stated = keys.Map((key, value) => value is ModeValue.Bits bits
+            ? bits.Apply(current.Bind(held => held.Rows.Find(key)).Bind(ModeValue.Number<int>).IfNone(0)) : value);
         return toSeq<(ModeKey Key, ModeValue Value)>(stated).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
             .Map(rows => new ModePatch(new ModeTable(toHashMap(rows)), stated));
     }

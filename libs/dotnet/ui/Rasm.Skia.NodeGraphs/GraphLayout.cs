@@ -42,7 +42,7 @@ public sealed record GraphLayout {
 
     public Option<float> NodeGap { get; init; }
 
-    public int CrossingRestarts { get; init; }
+    public Option<Sugiyama.LayoutOptions> Layering { get; init; }
 
     public bool RemoveOverlaps { get; init; } = true;
     public RouteMode Routing { get; init; } = RouteMode.Cubic;
@@ -138,8 +138,11 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
     private readonly float _heading = layout.Heading is LayoutDirection.RightToLeft or LayoutDirection.BottomToTop ? -1f : 1f;
 
     private PhysicalAxis Axis { get; } = layout.Heading is LayoutDirection.LeftToRight or LayoutDirection.RightToLeft ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
-    private float LayerGap => layout.LayerGap.Filter(static gap => gap is >= 0f and < float.PositiveInfinity).IfNone(Axis.Of(layout.Cell));
-    private float NodeGap => layout.NodeGap.Filter(static gap => gap is >= 0f and < float.PositiveInfinity).IfNone(Axis.Cross.Of(layout.Cell));
+    private Option<Sugiyama.LayoutOptions> Layering { get; } = layout.Kind == GraphLayoutKind.Layered || layout.Kind == GraphLayoutKind.Compound ? layout.Layering : None;
+    private float LayerGap => (layout.LayerGap || Layering.Map(static options => (float)options.LayerSpacing))
+        .Filter(static gap => gap is >= 0f and < float.PositiveInfinity).IfNone(Axis.Of(layout.Cell));
+    private float NodeGap => (layout.NodeGap || Layering.Map(static options => (float)options.NodeSpacing))
+        .Filter(static gap => gap is >= 0f and < float.PositiveInfinity).IfNone(Axis.Cross.Of(layout.Cell));
     private Vector2 Gap => Axis.With(new Vector2(NodeGap), LayerGap);
 
     // --- [POSITIONS]
@@ -154,15 +157,12 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
             graph.Nodes.Map(node => (node.Key, SizeOf(node.Key), node.Rank)).Strict(),
             toSeq(graph.Topology.Edges).Map(static edge => (edge.Source, edge.Target)).Strict(),
             layout.Kind == GraphLayoutKind.Compound ? graph.Frames.Map(static frame => frame.Nodes).Strict() : [], layout, facing);
-        HashMap<Key, Vector2> positions = s_solved.TryGet(structure, out HashMap<Key, Vector2> solved) ? solved : Kept();
-        return placed.IsEmpty ? positions : Around(positions, placed);
-
-        HashMap<Key, Vector2> Kept() {
-            HashMap<Key, Vector2> made = Solved(facing);
+        HashMap<Key, Vector2> positions = s_solved.GetOrAdd(structure, key => {
+            HashMap<Key, Vector2> made = Solved(key.Facing);
             token.ThrowIfCancellationRequested();
-            s_solved.AddOrUpdate(structure, made);
             return made;
-        }
+        });
+        return placed.IsEmpty ? positions : Around(positions, placed);
     }
 
     private HashMap<Key, Vector2> Around(HashMap<Key, Vector2> solved, HashMap<Key, Vector2> placed) {
@@ -185,8 +185,7 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
 
     private HashMap<Key, Vector2> Solved(Vector2 facing) {
         IBidirectionalGraph<Key, SEquatableEdge<Key>> topology = graph.Topology;
-        HashMap<Key, int> ranks = graph.Nodes.Choose(static node => node.Rank.Map(rank => (node.Key, Rank: rank)))
-            .Fold(HashMap<Key, int>(), static (map, item) => map.TryAdd(item.Key, item.Rank));
+        HashMap<Key, int> ranks = toHashMap(graph.Nodes.Choose(static node => node.Rank.Map(rank => (node.Key, rank))));
         bool layered = layout.Kind == GraphLayoutKind.Layered;
         (Seq<Seq<Key>> coupled, Seq<Seq<Key>> free) = (layout.Kind == GraphLayoutKind.Circular || layout.Kind == GraphLayoutKind.Compound
             ? [toSeq(topology.Vertices).Strict()] : graph.Islands).Partition(island => island.Exists(ranks.ContainsKey));
@@ -220,7 +219,8 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
                 from at in held.Find(key)
                 from band in BandOf(key)
                 select (key, Axis.With(at, _heading * band.Center - Axis.Of(SizeOf(key)) * 0.5f))));
-            Vector2 shift = toSeq(rows.AsIterable()).Fold(Vector2.Zero, (sum, row) => sum + held[row.Key] - row.Value) / int.Max(1, rows.Count);
+            if (rows.IsEmpty) return held;
+            Vector2 shift = toSeq(rows.AsIterable()).Fold(Vector2.Zero, (sum, row) => sum + held[row.Key] - row.Value) / rows.Count;
             return held.Map((key, at) => rows.Find(key).Map(row => row + shift).IfNone(at));
         }
 
@@ -256,17 +256,13 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
     }
 
     private HashMap<Key, Vector2> Layered(Seq<Key> nodes, Func<Key, Option<int>> layer) {
-        const float PackageCell = 32f;
-        float unit = PackageCell / float.Min(layout.Cell.X, layout.Cell.Y);
         bool compound = layout.Kind == GraphLayoutKind.Compound;
         HashMap<Key, string> names = toHashMap(nodes.Map(static (key, index) => (key, index.ToString(CultureInfo.InvariantCulture))));
-        HashMap<Key, int> owners = compound ? graph.Frames.Map(static (frame, index) => (frame.Nodes, Index: index))
-            .Bind(static frame => frame.Nodes.Map(member => (Member: member, frame.Index)))
-            .Fold(HashMap<Key, int>(), static (map, pair) => map.TryAdd(pair.Member, pair.Index)) : [];
+        HashMap<Key, int> owners = compound ? toHashMap(graph.Frames.Map(static (frame, index) => frame.Nodes.Map(member => (member, index))).Flatten()) : [];
         Sugiyama.LayoutGraph drawing = new(
             Axis.Map(horizontal: _heading > 0f ? Sugiyama.LayoutDirection.LR : Sugiyama.LayoutDirection.RL,
                 vertical: _heading > 0f ? Sugiyama.LayoutDirection.TD : Sugiyama.LayoutDirection.BT),
-            [.. nodes.Map(key => new Sugiyama.LayoutNode(names[key], SizeOf(key).X * unit, SizeOf(key).Y * unit))],
+            [.. nodes.Map(key => new Sugiyama.LayoutNode(names[key], SizeOf(key).X, SizeOf(key).Y))],
             [.. from edge in nodes.Bind(key => toSeq(graph.Topology.OutEdges(key)))
                 let span = (from tail in layer(edge.Source) from head in layer(edge.Target) select head - tail).IfNone(1)
                 where edge.Source != edge.Target && span is not 0
@@ -275,21 +271,17 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
                     : new Sugiyama.LayoutEdge(names[edge.Target], names[edge.Source], MinLength: -span)],
             [.. nodes.Choose(key => owners.Find(key).Map(owner => (Owner: owner, Name: names[key]))).GroupBy(static item => item.Owner, static item => item.Name)
                 .Select(static frame => new Sugiyama.LayoutSubgraph(frame.Key.ToString(CultureInfo.InvariantCulture), "", [.. frame], []))]);
-        Sugiyama.LayoutOptions options = new() {
+        Sugiyama.LayoutOptions options = Layering.IfNone(() => new Sugiyama.LayoutOptions {
             Padding = 0d,
-            NodeSpacing = NodeGap * unit,
-            LayerSpacing = LayerGap * unit,
-            ComponentSpacing = NodeGap * unit,
+            ComponentSpacing = NodeGap,
             SeparateComponents = false,
             BalancedPlacement = true,
             UseModelOrderForRealNodes = true,
-            CrossingRestarts = int.Max(0, layout.CrossingRestarts),
-            GroupPadding = layout.Cell.Y * unit,
+            GroupPadding = layout.Cell.Y,
             GroupHeaderHeight = 0d,
-            CancellationToken = token,
-        };
+        }) with { NodeSpacing = NodeGap, LayerSpacing = LayerGap, CancellationToken = token };
         return toHashMap(toSeq((compound ? Sugiyama.HierarchicalLayout.Compute(drawing, options) : Sugiyama.SugiyamaLayout.Compute(drawing, options)).Nodes).Map(node => (
-            nodes[int.Parse(node.Id, CultureInfo.InvariantCulture)], new Vector2((float)(node.X / unit), (float)(node.Y / unit)))));
+            nodes[int.Parse(node.Id, CultureInfo.InvariantCulture)], new Vector2((float)node.X, (float)node.Y))));
     }
 
     // --- [SHAPES]

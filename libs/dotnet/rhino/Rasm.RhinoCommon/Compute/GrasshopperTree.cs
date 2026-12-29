@@ -33,7 +33,7 @@ public sealed record GrasshopperTree {
 
     // --- [WIRE]
 
-    internal int Release => _branches.Bind(static branch => branch.Items.Somes()).Fold(0, static (release, value) => int.Max(release, ComputeJson.Release(value)));
+    internal int Release => ComputeJson.Release(_branches.Bind(static branch => branch.Items.Somes()));
 
     internal Fin<TreeWire> Wire(string name, int rhinoVersion, Func<GrasshopperItem, Fin<Unit>> admitted)
         => Calls.Each(_branches, (branch, _) => (

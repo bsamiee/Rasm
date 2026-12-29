@@ -8,12 +8,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Packages">
+    <ItemGroup>
         <PackageReference Include="Grasshopper2" />
-    </ItemGroup>
-
-    <ItemGroup Label="Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
     </ItemGroup>
 </Project>

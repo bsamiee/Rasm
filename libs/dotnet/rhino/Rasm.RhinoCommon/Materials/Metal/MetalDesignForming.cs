@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
@@ -35,12 +34,14 @@ namespace Rasm.RhinoCommon.Materials.Metal;
 public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
     public NodaTime.Duration Response { get; init; } = NodaTime.Duration.FromMilliseconds(50);
 
+    public int CoarsestSpacing { get; init => field = int.Clamp(value, 1, TexturePool.MaximumExtent); } = 4;
+
     public override IO<MaterialLibrary> Library(MaterialDesign design) => MetalMaterials.For(design).Map<MaterialLibrary>(static library => library);
 
     public override IO<MaterialLibrary> Open(Seq<string> shaderLibraries)
         => MetalMaterials.Default.Bind(standard => MetalMaterials.Open(standard.Device, shaderLibraries: shaderLibraries)).Map<MaterialLibrary>(static library => library);
 
-    public override Option<IO<ISurfacePainter>> Painter(RhinoDoc document) => Some(MaterialPainter.Open(document, clock, Response));
+    public override Option<IO<ISurfacePainter>> Painter(RhinoDoc document) => Some(MaterialPainter.Open(document, clock, this));
 
     public override Option<IO<IRenderer>> Renderer => Some(MetalRenderer.Default.Map<IRenderer>(static renderer => renderer));
 
@@ -83,27 +84,25 @@ internal sealed class MaterialPainter : ISurfacePainter {
 
     private sealed record Former(TexturePool Textures, MaterialDomain.Tile Domain, MaterialSampler Sampler);
 
-    private sealed record Sample(Rectangle Pixels, PixelExtent Extent, int Spacing, MaterialPoints Points);
+    private sealed record Sample(System.Drawing.Point First, int Spacing, MaterialPoints Points);
 
     private sealed record Look(ShadingSnapshot Snapshot, Option<Sample> Seen);
 
     private sealed record Shown(ulong Generation, Subject Subject, int Spacing);
 
-    private const int Lanes = 4;
-    private const int MostMaps = 12;
-
-    private static readonly Seq<int> s_spacings = [1, 2, 4];
+    private const int Lanes = sizeof(uint);
 
     private static readonly Seq<TextureLane> s_lit = (Seq(MaterialProperty.CoatHeight, MaterialProperty.Sky, MaterialProperty.Visibility)
         + material_texel.Properties.Filter(static property => (int)property * sizeof(float) < Unsafe.SizeOf<shading_surface_properties>()
             || property is MaterialProperty.Height or MaterialProperty.Slope or MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance
                 or MaterialProperty.CoatSlope or MaterialProperty.CoatSlopeVariance or MaterialProperty.CoatSlopeCovariance or MaterialProperty.SpreadSlope
                 or MaterialProperty.GlintDensity or MaterialProperty.GlintRoughness))
-        .Distinct().Bind(MaterialPlane.Every).Strict();
+        .Distinct().Bind(TextureLane.Every).Strict();
 
     private readonly RhinoDoc _document;
     private readonly TimeProvider _clock;
     private readonly NodaTime.Duration _response;
+    private readonly Seq<int> _spacings;
     private readonly SurfaceShading _shading;
     private readonly Atom<Wanted> _wanted;
     private readonly Atom<HashMap<Guid, Shown>> _shown = Atom(HashMap<Guid, Shown>());
@@ -114,15 +113,17 @@ internal sealed class MaterialPainter : ISurfacePainter {
     private readonly Ref<HashMap<Guid, Owned<Look>>> _looks = Ref(HashMap<Guid, Owned<Look>>());
     private readonly Ref<Option<Owned<ForkIO<Unit>>>> _finer = Ref(Option<Owned<ForkIO<Unit>>>.None);
 
-    private MaterialPainter(RhinoDoc document, TimeProvider clock, NodaTime.Duration response, SurfaceShading shading, Atom<Wanted> wanted)
-        => (_document, _clock, _response, _shading, _wanted) = (document, clock, response, shading, wanted);
+    private MaterialPainter(RhinoDoc document, TimeProvider clock, MetalDesignForming forming, SurfaceShading shading, Atom<Wanted> wanted) {
+        (_document, _clock, _response, _shading, _wanted) = (document, clock, forming.Response, shading, wanted);
+        _spacings = toSeq(Range(0, int.Log2(forming.CoarsestSpacing) + 1)).Map(level => forming.CoarsestSpacing >> level).Rev().Strict();
+    }
 
-    internal static IO<ISurfacePainter> Open(RhinoDoc document, TimeProvider clock, NodaTime.Duration response)
+    internal static IO<ISurfacePainter> Open(RhinoDoc document, TimeProvider clock, MetalDesignForming forming)
         => from wanted in atomIO(new Wanted(None, HashMap<Guid, ulong>()))
            from shading in SurfaceShading.Open(document, change => wanted.SwapIO(held => held with {
                Views = change.kind is rhino_shading_event_kind.closed ? held.Views.Remove(change.viewport) : held.Views.AddOrUpdate(change.viewport, change.generation),
            }).Map(static _ => unit))
-           let painter = new MaterialPainter(document, clock, response, shading, wanted)
+           let painter = new MaterialPainter(document, clock, forming, shading, wanted)
            from asked in HostEvent.Of(wanted).OpenFeed(new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest })
            from working in Scopes.Forked(asked.ReduceIO(unit, (_, next) => painter.Followed(next).Map(static _ => Reduced.Continue(unit))))
            select (ISurfacePainter)painter;
@@ -198,7 +199,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
            select unit;
 
     private IO<Unit> Refined(Former former, Subject subject, Seq<Guid> views)
-        => Seq(2, 1, 1).IterM(spacing => views.Filter(view => _shown.Value.Find(view).Exists(held => held.Subject == subject && held.Spacing > spacing)).Strict()
+        => _spacings.Rev().Tail.IterM(spacing => views.Filter(view => _shown.Value.Find(view).Exists(held => held.Subject == subject && held.Spacing > spacing)).Strict()
             .IterM(view => Present(Looked(former, view, Some(spacing)).Bind(look => Passed(former, subject, look)).Bracket())));
 
     private static IO<Unit> Present(IO<Unit> work) => work | @catch(static error => error.Only(RhinoReason.Missing), static _ => unitIO);
@@ -261,25 +262,25 @@ internal sealed class MaterialPainter : ISurfacePainter {
     private IO<Look> Looked(Former former, Guid view, Option<int> asked)
         => from snapshot in _shading.Snapshot(view)
            from seen in snapshot.Read()
-           from sample in seen.Bind(pixels => Spacing(former.Textures, pixels, asked).Map(spacing => (Pixels: pixels, Spacing: spacing)))
-               .Traverse(found => Sampled(former.Textures, snapshot, found.Pixels, found.Spacing)).As()
+           from window in IO.lift(seen.Traverse(static pixels => PixelExtent.Validated(pixels.Width, pixels.Height).Map(extent => (pixels.Location, Extent: extent))).As())
+           from sample in window.Bind(area => Level(former.Textures, area.Extent, asked).Map(level => (area.Location, level.Spacing, level.Extent)))
+               .Traverse(level =>
+                   from places in Leased(former.Textures, level.Extent, MTLPixelFormat.RGBA32Float)
+                   from steps in Leased(former.Textures, level.Extent, MTLPixelFormat.RGBA16Float)
+                   from read in snapshot.Read((level.Location, level.Spacing, places.Texture, steps.Texture))
+                   select new Sample(level.Location, level.Spacing, new MaterialPoints(new MetalTexture(places), new MetalTexture(steps)) { Spacing = level.Spacing, Contents = snapshot.Generation })).As()
            select new Look(snapshot, sample);
 
-    private Option<int> Spacing(TexturePool textures, Rectangle pixels, Option<int> asked) {
-        double points = (double)pixels.Width * pixels.Height;
-        double bytes = points * (3 + (_varying.Value.Count + Lanes - 1) / Lanes) * Lanes * Unsafe.SizeOf<Half>();
-        int least = s_spacings.Find(spacing => bytes / ((double)spacing * spacing) <= textures.Available / 4d).IfNone(s_spacings[^1]);
-        return asked.Match(
-            Some: spacing => Conversions.Present(spacing >= least, spacing),
-            None: () => Some(int.Max(least, _secondsPerPoint.Value.Bind(rate => s_spacings.Find(spacing => rate * points / ((double)spacing * spacing) <= _response.TotalSeconds)).IfNone(s_spacings[^1]))));
+    private Option<(int Spacing, PixelExtent Extent)> Level(TexturePool textures, PixelExtent pixels, Option<int> asked) {
+        int planes = (_varying.Value.Count + Lanes - 1) / Lanes;
+        int bytes = Lanes * (sizeof(float) + (1 + planes) * Unsafe.SizeOf<Half>());
+        long room = textures.Available / int.Max(1, _wanted.Value.Views.Count) / bytes;
+        double budget = asked.IsSome ? room : _secondsPerPoint.Value.Map(rate => double.Min(room, _response.TotalSeconds / rate)).IfNone(0d);
+        int limit = textures.LargestSide;
+        return (asked.IsSome ? asked.ToSeq() : _spacings).Map(spacing => (Spacing: spacing, Extent: pixels.Reduced(spacing)))
+            .Find(level => level.Spacing == _spacings[^1]
+                || (int.Max(level.Extent.Width, level.Extent.Height) <= limit && (double)level.Extent.Width * level.Extent.Height <= budget));
     }
-
-    private static IO<Sample> Sampled(TexturePool textures, ShadingSnapshot snapshot, Rectangle pixels, int spacing)
-        => from extent in IO.lift(PixelExtent.Validated((pixels.Width + spacing - 1) / spacing, (pixels.Height + spacing - 1) / spacing))
-           from places in Leased(textures, extent, MTLPixelFormat.RGBA32Float)
-           from steps in Leased(textures, extent, MTLPixelFormat.RGBA16Float)
-           from read in snapshot.Read((pixels.Location, spacing, places.Texture, steps.Texture))
-           select new Sample(pixels, extent, spacing, new MaterialPoints(new MetalTexture(places), new MetalTexture(steps)) { Spacing = spacing, Contents = (snapshot.Generation << 3) | (uint)spacing });
 
     private static IO<TextureLease> Leased(TexturePool textures, PixelExtent extent, MTLPixelFormat format)
         => use(IO.lift(() => textures.Leased(new TextureShape(extent, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite))));
@@ -287,26 +288,29 @@ internal sealed class MaterialPainter : ISurfacePainter {
     // --- [PASSES]
 
     private IO<Unit> Passed(Former former, Subject subject, Look look)
-        => look.Seen.Match(Some: sample => Finished(former, subject, look, sample).Bracket(), None: () => IO.pure(s_spacings[0]))
+        => look.Seen.Match(Some: sample => {
+            IO<bool> draw = Finished(former, subject, look.Snapshot, sample).Bracket();
+            return draw.Bind(complete => complete || sample.Spacing > 1 ? IO.pure(sample.Spacing) : draw.Map(_ => sample.Spacing));
+        }, None: static () => IO.pure(1))
             .Bind(spacing => _shown.SwapIO(held => held.AddOrUpdate(look.Snapshot.Viewport, new Shown(look.Snapshot.Generation, subject, spacing)))).Map(static _ => unit);
 
-    private IO<int> Finished(Former former, Subject subject, Look look, Sample sample)
+    private IO<bool> Finished(Former former, Subject subject, ShadingSnapshot snapshot, Sample sample)
         => from lanes in _varying.ValueIO
-           from targets in toSeq(lanes.Chunk(Lanes)).Strict().MapM(four => Leased(former.Textures, sample.Extent, MTLPixelFormat.RGBA16Float).Map(lease => (Lanes: toSeq(four).Strict(), Lease: lease)))
+           let extent = sample.Points.Places.Extent
+           from targets in toSeq(lanes.Chunk(Lanes)).Strict().MapM(chunk => Leased(former.Textures, extent, MTLPixelFormat.RGBA16Float).Map(lease => (Lanes: toSeq(chunk).Strict(), Lease: lease)))
            from started in IO.lift(_clock.GetTimestamp)
            from view in former.Sampler.Write(sample.Points with { Planes = targets.Map(static target => new MaterialPlane(new MetalTexture(target.Lease), target.Lanes)).Strict() })
-           from rated in _secondsPerPoint.SwapIO(_ => Some(_clock.GetElapsedTime(started).TotalSeconds / ((double)sample.Extent.Width * sample.Extent.Height)))
-           let varying = s_lit.Filter(lane => Varies(view.Measure, lane)).Take(MostMaps * Lanes).ToFrozenSet()
-           from maps in IO.lift(() => targets.Filter(target => target.Lanes.Exists(varying.Contains)).Take(MostMaps)
+           from elapsed in IO.lift(() => _clock.GetElapsedTime(started))
+           from rated in _secondsPerPoint.SwapIO(_ => Some(elapsed.TotalSeconds / ((double)extent.Width * extent.Height)))
+           let varying = s_lit.Filter(lane => view.Measure.Range(lane.Property).Exists(range => range.Varies(lane.Index))).Take(NativeMethods.rhino_shading_most_maps * Lanes).ToFrozenSet()
+           let active = targets.Filter(target => target.Lanes.Exists(varying.Contains)).Strict()
+           from maps in IO.lift(() => active.Take(NativeMethods.rhino_shading_most_maps)
                .Map(static target => (target.Lease.Detached(), Floats: target.Lanes.Map(static lane => (int)lane.Property + lane.Index).Strict())).Strict())
            let heights = view.Measure.Range(MaterialProperty.CoatHeight).Map(static range => new Vector2(range.Least.X, range.Most.X)).IfNone(Vector2.Zero)
-           from shown in look.Snapshot.Show(view.Mean, sample.Pixels.Location, sample.Spacing, maps, heights, subject.Depth)
+           from shown in snapshot.Show(view.Mean, sample.First, sample.Spacing, maps, heights, subject.Depth)
            from kept in _varying.SwapIO(_ => s_lit.Filter(varying.Contains).Strict())
            let translucent = view.Measure.Range(MaterialProperty.Transmission).Exists(static range => range.Most.W > 0f) || view.Measure.Range(MaterialProperty.GeometryOpacity).Exists(static range => range.Least.X < 1f)
            from sorted in unless(translucent == subject.Laid.Translucent,
                Stated(prior => prior.Map(held => held.Laid == subject.Laid ? held with { Laid = held.Laid with { Translucent = translucent } } : held))).As()
-           select varying.IsSubsetOf(lanes) ? sample.Spacing : 2 * sample.Spacing;
-
-    private static bool Varies(MaterialMeasure measure, TextureLane lane)
-        => measure.Range(lane.Property).Exists(range => range.Varies(lane.Index));
+           select active.Count <= NativeMethods.rhino_shading_most_maps && varying.IsSubsetOf(lanes);
 }

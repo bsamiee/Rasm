@@ -53,11 +53,11 @@ public sealed class UnsharedGateRule() : CompilationStartAnalyzer(Descriptors.Un
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.ReadThenSwap) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Prelude is null) return [];
 
         INamedTypeSymbol? reference = host.Type("T:LanguageExt.Ref`1");
-        Mutations mutations = host.Table(static start => new Mutations(start));
+        Mutations mutations = Mutations.For(host);
         Disposal runtime = host.Table(static start => new Disposal(start));
         ImmutableArray<ISymbol> referenceEquals = host.Members($"M:{typeof(object).FullName}.{nameof(ReferenceEquals)}(System.Object,System.Object)");
         ImmutableArray<IMethodSymbol> optionEquals = GetMethods(package.Option, WellKnownMemberNames.EqualityOperatorName);

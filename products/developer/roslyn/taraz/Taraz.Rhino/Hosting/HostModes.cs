@@ -42,7 +42,7 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.Unatte
         bool IsHostTest(IOperation operation) => IsOneOf(TargetSymbol(operation), runningInRhino);
 
         ILookup<bool, IPropertyReferenceOperation> Inspect(IOperation body)
-            => body.Descendants(static child => child is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).OfType<IPropertyReferenceOperation>()
+            => body.Descendants(InSameFunction).OfType<IPropertyReferenceOperation>()
                 .Where(step => IsHostTest(step) || IsOneOf(step.Property, partlyUnattended)).ToLookup(IsHostTest);
 
         bool RunsWithoutHost(IOperation read)
@@ -148,14 +148,14 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.Unatte
         bool ExcludesHeadless(IEventReferenceOperation source, DataFlow flow)
             => source.Event.IsStatic || (source.Instance is { } watcher
                 && flow.ReachingDefinitions(watcher) is { IsEmpty: false } origins
-                && origins.All(origin => origin is IObjectCreationOperation { Type: { } type, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: false } }] }
+                && origins.All(origin => origin is IObjectCreationOperation { Type: { } type, Arguments: [{ Value.ConstantValue.Value: false }] }
                     && IsSame(type, source.Event.ContainingType)));
 
         return new([.. watchedEvents, .. sdk.Watchers], (reference, analysis)
             => reference is IEventReferenceOperation { Parent: IEventAssignmentOperation { Adds: true, HandlerValue: var handler } operation } source
                 && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && ExcludesHeadless(source, flow)
                 ? (from callback in Callbacks(handler, flow)
-                   let steps = callback.Body.Descendants(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).ToImmutableArray()
+                   let steps = callback.Body.Descendants(InSameFunction).ToImmutableArray()
                    from creation in steps.Select(step => ComparedDocument(step, callback.Method, flow)).OfType<IInvocationOperation>().Distinct()
                    where steps.Any(work => work is IInvocationOperation or IAssignmentOperation or IIncrementOrDecrementOperation
                        && flow.Guarded(work, (condition, outcome) => DataFlow.Compared(condition, sdk.Equalities) is (_, _, var equal)

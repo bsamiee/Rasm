@@ -54,11 +54,11 @@ public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unico
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        Field across = Field.Of(new field_ramp { basis = field_basis.frame, end = Vector3.UnitX });
-        Field down = Field.Of(new field_ramp { basis = field_basis.frame, end = Vector3.UnitY });
-        return Some<EffectResult>(new EffectResult.Layer(context.Painted(Field.Lerp(Between(TopLeft, TopRight), Between(BottomLeft, BottomRight), down.Through(Eased)))));
+        Field across = Field.Of(new field_ramp { basis = field_basis.frame, end = Vector3.UnitX }).Through(Eased);
+        Field down = Field.Of(new field_ramp { basis = field_basis.frame, end = Vector3.UnitY }).Through(Eased);
+        return Some<EffectResult>(new EffectResult.Layer(context.Painted(Field.Lerp(Between(TopLeft, TopRight), Between(BottomLeft, BottomRight), down))));
 
-        Field Between(Unicolour left, Unicolour right) => across.Through(Eased) * (Field.Light(right) - Field.Light(left)) + Field.Light(left);
+        Field Between(Unicolour left, Unicolour right) => across * (Field.Light(right) - Field.Light(left)) + Field.Light(left);
 
         float Eased(float share) => float.Lerp(share, share * share * share * (10f + share * (6f * share - 15f)), (float)Ease);
     }
@@ -96,9 +96,9 @@ public sealed record ColorField(Seq<ColorPoint> Points,
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from stated in Fault.Unless(!Points.IsEmpty, ImagingReason.Range, nameof(Points))
            let time = Clock.At(context).Held.TotalSeconds
-           select Some(context.Layer(
-               new ColorFieldLayer(Points.Map(point => (point.At(time), Gamut.StandardRgb.Linear(point.Color))).Strict(), Falloff, Grain, context.Seeded(Seed)) { Window = context.Window, Streak = Streak, Time = (float)time },
-               layer => layer.Converted(ColorEncoding.LinearSrgb, context.Encoding)));
+           let points = Points.Map(point => (point.At(time), Gamut.StandardRgb.Linear(point.Color))).Strict()
+           let layer = new ColorFieldLayer(points, Falloff, Grain, context.Seeded(Seed)) { Window = context.Window, Streak = Streak, Time = (float)time }
+           select Some<EffectResult>(new EffectResult.Layer(context.Generated(layer).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 }
 
 public sealed record ColorFieldLayer(Seq<(Vector2 At, Vector4 Light)> Points, float Falloff, float Grain, HashSeed Seed) : PictureGenerator {

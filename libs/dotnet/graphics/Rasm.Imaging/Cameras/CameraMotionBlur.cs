@@ -5,6 +5,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
@@ -22,7 +23,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
 
     public Shutter Shutter { get; init; } = Shutter.Cine;
 
-    public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(1d / 24d);
+    public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(1d / Clip.PicturesPerSecond);
 
     public ShortSideLength MaximumRadius { get; init; } = ShortSideLength.Create(0.06f);
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
@@ -45,7 +46,8 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
         => Exposed(new Picture.Frame(), context).ToOption().Bind(blurred => blurred.Match(
             Some: blur => context.Reach(blur), None: static () => Some(new EffectReach(0))));
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Exposed(input, context).Map(blurred => blurred.Map(context.Replacement));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Exposed(input, context).Map(blurred => blurred.Map(EffectResult (blur) => context.Generated(blur)));
 
     private Fin<Option<MotionBlur>> Exposed(Picture input, EffectContext context)
         => !Moving

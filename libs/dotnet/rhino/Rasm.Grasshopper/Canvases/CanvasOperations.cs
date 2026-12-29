@@ -229,7 +229,7 @@ public static class CanvasOperations {
         => HostEvent.Of(handler => canvas.DocumentChanged += handler, handler => canvas.DocumentChanged -= handler);
 
     internal static IO<Unit> Follow(Canvas canvas, IO<Unit> refresh)
-        => DocumentChanged(canvas).Within(_ => refresh) >> canvas.InDocument(document => ModelChanged(canvas, document).PerTurn().Within(_ => refresh));
+        => DocumentChanged(canvas).Within(_ => refresh) >> canvas.InDocument(document => ModelChanged(canvas, document).Signal(perTurn: true).Within(_ => refresh));
 
     internal static HostEvent<Unit> ModelChanged(Canvas canvas, Document document)
         => document.Undo.Changed
@@ -246,7 +246,7 @@ public static class CanvasOperations {
     // --- [REDRAWING]
 
     private static IO<Unit> Redrawn(Canvas canvas, Option<HostEvent<Unit>> changed)
-        => changed.Traverse(source => source.PerTurn().Within(_ => IO.lift(canvas.ScheduleRedraw))).As().Map(unit);
+        => changed.Traverse(source => source.Signal(perTurn: true).Within(_ => IO.lift(canvas.ScheduleRedraw))).As().Map(unit);
 
     // --- [WIRES]
 

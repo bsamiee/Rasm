@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
@@ -89,7 +88,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     internal static Func<MaterialDesign, Seq<Blend>> Of { get; } = memo<MaterialDesign, Seq<Blend>>(static design =>
         design.Controls<material_units>()
             .Map(units => new Blend(units, Fired(design, units.Step), units.Rows(static (ref held) => ref held.lots).In<material_lot>(design).Map(static (lot, index) => lot.Name.Map(static name => (name, LocalText.Culture.TextInfo.ToTitleCase(name)))
-                .IfNone(() => (string.Create(CultureInfo.InvariantCulture, $"[{index}]"), LocalText.Write("Lot {number, number}", ("number", index + 1))))).Strict()))
+                .IfNone(() => (MaterialRows.Entry(None, index), LocalText.Write("Lot {number, number}", ("number", index + 1))))).Strict()))
             .Filter(static blend => !blend.Names.IsEmpty).Strict());
 
     internal static Func<MaterialDesign, Option<Seq<LayoutShare>>> Mixed { get; } = memo<MaterialDesign, Option<Seq<LayoutShare>>>(static design =>

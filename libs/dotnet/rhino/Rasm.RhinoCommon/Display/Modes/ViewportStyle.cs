@@ -740,9 +740,9 @@ internal static class StyleColors {
         internal Color Unnamed() => color.IsEmpty ? color : Color.FromArgb(color.ToArgb());
 
         internal Color Shifted(Unicolour from, Unicolour to) {
-            (double light, double a, double b) = RhinoTheme.ToUnicolour(color).GetRepresentation(ColourSpace.Oklab);
-            (double oldLight, double oldA, double oldB) = from.GetRepresentation(ColourSpace.Oklab);
-            (double newLight, double newA, double newB) = to.GetRepresentation(ColourSpace.Oklab);
+            (double light, double a, double b) = RhinoTheme.ToUnicolour(color).Oklab;
+            (double oldLight, double oldA, double oldB) = from.Oklab;
+            (double newLight, double newA, double newB) = to.Oklab;
             return from.Equals(to) ? color : RhinoTheme.ToColor(new Unicolour(ColourSpace.Oklab, light + newLight - oldLight, a + newA - oldA, b + newB - oldB));
         }
     }

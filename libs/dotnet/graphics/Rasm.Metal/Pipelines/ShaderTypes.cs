@@ -19,12 +19,6 @@ using UnitsNet;
 
 namespace Rasm.Metal.Pipelines;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal enum ShaderFunction {
-    ImagingPresentFragment, ImagingPresentPlacedVertex, ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentVertex,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target, PropertyNameMappingStrategy = PropertyNameMappingStrategy.SnakeCase)]
@@ -229,16 +223,15 @@ public static partial class ShaderTypes {
     }
 
     private static imaging_glitch_settings Parameters(this DamagedSignal source) {
-        return source.Settings switch {
-            var stated => new() {
-                blocks = source.Blocks.Parameters(static _ => default), shift = new Vector2(stated.BlockShift.Share, stated.BlockLift.Share), freeze = stated.Freeze,
-                heading = Turned(Vector2.UnitX, stated.Heading), split = Turned(new Vector2(-(float)stated.Split, 0f), -stated.SplitDirection), lean = new Vector3(stated.RedSplit, 0f, -stated.BlueSplit), follow = Vector3.One,
-                light = new imaging_light_weights { rgb = stated.Matrix.Luminance }, aspect = (float)stated.Aspect, snap = stated.Snap.Share, band = (float)stated.TearPeriod, tear = stated.Tear.Share, drift = stated.Drift.Share,
-                torn = stated.Torn, ragged = (float)stated.Ragged, strip = (float)stated.Strip, evenness = stated.Evenness, joint = stated.Joint.Share, jitter = stated.SplitJitter, smear = stated.Slide,
-                luma = stated.LumaCorruption, chroma = stated.ChromaCorruption, stops = stated.CorruptionStops, wraps = stated.Wraps, fall = stated.Fall, grain = stated.Grain,
-                layout = stated.Divided.IsSome ? imaging_glitch_layout.nested : imaging_glitch_layout.scattered, divided = stated.Divided.IfNone(0f), speeds = new Vector2(0.1f, 1f) * stated.Waking.Share,
-                motion = source.Motion.Map(static motion => motion.Field).IfNone(default(shading_motion_field)), carried = (float)stated.Carried.TotalSeconds * source.Motion.Map(static motion => motion.Pace).IfNone(0f), wrap = stated.Wrap,
-            },
+        Glitch stated = source.Settings;
+        return new() {
+            blocks = source.Blocks.Parameters(static _ => default), shift = new Vector2(stated.BlockShift.Share, stated.BlockLift.Share), freeze = stated.Freeze,
+            heading = Turned(Vector2.UnitX, stated.Heading), split = Turned(new Vector2(-(float)stated.Split, 0f), -stated.SplitDirection), lean = new Vector3(stated.RedSplit, 0f, -stated.BlueSplit), follow = Vector3.One,
+            light = new imaging_light_weights { rgb = stated.Matrix.Luminance }, aspect = (float)stated.Aspect, snap = stated.Snap.Share, band = (float)stated.TearPeriod, tear = stated.Tear.Share, drift = stated.Drift.Share,
+            torn = stated.Torn, ragged = (float)stated.Ragged, strip = (float)stated.Strip, evenness = stated.Evenness, joint = stated.Joint.Share, jitter = stated.SplitJitter, smear = stated.Slide,
+            luma = stated.LumaCorruption, chroma = stated.ChromaCorruption, stops = stated.CorruptionStops, wraps = stated.Wraps, fall = stated.Fall, grain = stated.Grain,
+            layout = stated.Divided.IsSome ? imaging_glitch_layout.nested : imaging_glitch_layout.scattered, divided = stated.Divided.IfNone(0f), speeds = new Vector2(0.1f, 1f) * stated.Waking.Share,
+            motion = source.Motion.Map(static motion => motion.Field).IfNone(default(shading_motion_field)), carried = (float)stated.Carried.TotalSeconds * source.Motion.Map(static motion => motion.Pace).IfNone(0f), wrap = stated.Wrap,
         };
 
         static Vector2 Turned(Vector2 way, Angle turn) => Vector2.TransformNormal(way, Matrix3x2.CreateRotation((float)turn.Radians));
@@ -253,7 +246,7 @@ public static partial class ShaderTypes {
     // --- [FILM]
 
     internal static shading_color_gamut Parameters(this Gamut gamut)
-        => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = Matrix4x4.Invert(gamut.ToXyz, out Matrix4x4 back) ? back.Packed() : default };
+        => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = gamut.FromXyz.Packed() };
 
     internal static shading_kernel_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
 }

@@ -140,30 +140,35 @@ public class Field {
     public Field Through(params Seq<(float At, float Value)> points)
         => Through(new Response<float>(points.Map(static point => new Knot<float>(point.At, point.Value))) { Blend = ResponseBlend.Linear });
 
-    public Field Through(Func<float, float> level, float length = 1f) {
-        const int Steps = 64;
-        return Through(toSeq(Range(0, Steps + 1)).Map(step => (float)step / Steps).Map(share => (length * share, level(share))).Strict());
-    }
+    public Field Through(Func<float, float> level, float length = 1f, int samples = 65)
+        => Through(Fraction.Partition(samples).Map(share => (length * share, level(share))));
 
     public Field Through(Response<float> numbers) => Answered(Worked, Vectors(numbers, static number => new Vector4(number)));
 
     public Field Through(Response<Vector4> vectors) => Answered(Worked.Single, vectors);
 
     public Field Through(Response<Unicolour> colors) {
-        const int Steps = 32;
         Response<Vector4> stated = Vectors(colors, Light);
         bool uneven = stated.Knots.Exists(knot => knot.Value.W != stated.Knots[0].Value.W);
         bool clear = stated.Knots.Exists(static knot => knot.Value.W < 1f);
         return Through((stated.Blend == ResponseBlend.Perceptual && uneven) || (stated.Blend == ResponseBlend.Pigment && clear)
-            ? stated with { Blend = ResponseBlend.Linear, Knots = (colors.Knots.Zip(colors.Knots.Tail).Bind(span => Mixed(span.First, span.Second)) + stated.Knots.Last.ToSeq()).Strict() }
+            ? stated with { Blend = ResponseBlend.Linear, Knots = Interpolated(stated.Knots, (_, _, at) => colors.At(at).Map(Light)) }
             : stated);
+    }
 
-        Seq<Knot<Vector4>> Mixed(Knot<Unicolour> low, Knot<Unicolour> high)
-            => new Knot<Vector4>(low.At, Light(low.Value)).Cons(
-                from step in toSeq(Range(1, high.At > low.At ? Steps - 1 : 0))
-                let place = double.Lerp(low.At, high.At, (double)step / Steps)
-                from color in colors.At(place).ToSeq()
-                select new Knot<Vector4>(place, Light(color)));
+    internal static Seq<Knot<Vector4>> Interpolated(Seq<Knot<Vector4>> knots, Func<Knot<Vector4>, Knot<Vector4>, double, Option<Vector4>> sample) {
+        return knots.Take(1) + knots.Zip(knots.Tail).Bind(span => Between(span.First, span.Second));
+
+        Seq<Knot<Vector4>> Between(Knot<Vector4> low, Knot<Vector4> high) {
+            return high.At <= low.At ? Seq(high)
+                : Fraction.Sampled(at => (float)at switch {
+                    0f => Some(low.Value),
+                    1f => Some(high.Value),
+                    _ => sample(low, high, Position(at)),
+                }, Near).Map(points => points.Tail.Map(point => new Knot<Vector4>(Position(point.At), point.Value))).IfNone(Seq(high));
+
+            double Position(Fraction at) => double.Lerp(low.At, high.At, at);
+        }
     }
 
     public Fin<Field> Through(ColorRamp ramp) => Ramped(ramp).Map(colors => Through(colors));

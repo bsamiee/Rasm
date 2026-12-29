@@ -74,17 +74,7 @@ internal static class ArchPlacement {
     private static readonly Property<PlacementSession, ArchPlane> s_plane = Property.Of(static (PlacementSession placing) => placing.Plane);
     private static readonly Property<PlacementSession, bool> s_opening = Property.Of(static (PlacementSession placing) => placing.Opening);
 
-    private static readonly HashSet<Key> s_picked = HashSet(ArchParameters.Rise.Key, ArchParameters.Span.Key, ArchParameters.Heading.Key, ArchParameters.Pier.Key, ArchParameters.Thrust.Key,
-        ArchParameters.Type.Key, ArchParameters.Name.Key, ArchParameters.Crown.Key, ArchParameters.Lobes.Key);
-
-    private static readonly Seq<Dimension> s_dimensions = toSeq(ArchParts.All.Filter(static handle => !s_picked.Contains(handle.Value.Key)).Map(static handle => new Dimension(handle))
-        .OrderBy(static setting => setting.Handle.Value switch {
-            Property<ArchState, bool> value when value.Key == ArchParameters.OneSpringer.Key || value.Key == ArchParameters.JambsFollow.Key => 2,
-            Property<ArchState, bool> => 0,
-            _ => 1,
-        })).Strict();
-
-    private static readonly Seq<(Property<PlacementSession> Value, Func<PlacementSession, bool> Offered)> s_options = [
+    private static readonly Seq<(Property<PlacementSession> Value, Func<PlacementSession, bool> Offered)> s_placement = [
         (s_family, static _ => true),
         (Type, static _ => true),
         (Shaped(ArchParameters.Name, static (placing, named) => placing.Taking(named.Type, Some(named.Rise))), static _ => true),
@@ -95,6 +85,20 @@ internal static class ArchPlacement {
         (s_plane, static placing => placing.AtSpan.IsNone),
         (Property.Of(static (PlacementSession placing) => placing.Flip), static placing => placing.Site.IsSome),
         (s_stones, static _ => true),
+    ];
+
+    private static readonly HashSet<Key> s_picked = toHashSet(s_placement.Map(static option => option.Value.Key)
+        + Seq(ArchParameters.Span.Key, ArchParameters.Heading.Key, ArchParameters.Pier.Key, ArchParameters.Thrust.Key));
+
+    private static readonly Seq<Dimension> s_dimensions = toSeq(ArchParts.All.Filter(static handle => !s_picked.Contains(handle.Value.Key))
+        .OrderBy(static handle => handle.Value switch {
+            Property<ArchState, bool> value when value.Key == ArchParameters.OneSpringer.Key || value.Key == ArchParameters.JambsFollow.Key => 2,
+            Property<ArchState, bool> => 0,
+            _ => 1,
+        })).Map(static handle => new Dimension(handle)).Strict();
+
+    private static readonly Seq<(Property<PlacementSession> Value, Func<PlacementSession, bool> Offered)> s_options = [
+        .. s_placement,
         .. s_dimensions.Map<(Property<PlacementSession>, Func<PlacementSession, bool>)>(static setting => (setting.Handle.Value.Open(setting), setting.Offered)),
         (s_opening, static placing => placing.Site.IsNone || placing.Wall.IsSome),
     ];
@@ -102,8 +106,6 @@ internal static class ArchPlacement {
     internal static Seq<Key> DimensionOrder { get; } = s_dimensions.Map(static setting => setting.Handle.Value.Key).Strict();
 
     private static readonly Property<PlacementSession, ArchRing> s_ring = Property.Of(static (PlacementSession placing) => placing.Ring.Share);
-    private static readonly HashSet<Key> s_derivedDimensions = HashSet(
-        Property.Of(static (ArchRing ring) => ring.Foot).Key, Property.Of(static (ArchRing ring) => ring.KeyProjection).Key, Property.Of(static (ArchRing ring) => ring.KeyDrop).Key);
 
     // --- [PROMPTS]
 
@@ -265,7 +267,7 @@ internal static class ArchPlacement {
             Property.Of(static (PlacementSession placing) => placing.Row.SharesSpringers),
             Property.Of(static (PlacementSession placing) => placing.Shape.Slope), Property.Of(static (PlacementSession placing) => placing.StiltRatio), Property.Of(static (PlacementSession placing) => placing.Reach),
             Property.Of(static (PlacementSession placing) => placing.Ring.Deepest))
-            + Property.Derived<ArchRing>().Filter(static property => !s_derivedDimensions.Contains(property.Key))
+            + Property.Derived<ArchRing>().Filter(static property => property.Settable)
                 .Map(static property => property.Under(s_ring.Read, s_ring.Written) with { Key = property.Key.Under(s_ring.Key) }))) with {
         Presentation = new(nameof(Arch)) { Help = "Draw an arch by its traditional construction, in a wall or free, or edit arches already drawn", Icon = ArchesPlugIn.Icon(nameof(ArchType.Semicircular)) },
     };

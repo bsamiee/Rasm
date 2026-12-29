@@ -108,9 +108,9 @@ public sealed record Load(Complex At, Complex Force) {
                 (one.Start - other.Start, one.End - other.End) is ( < 0d and var below, > 0d and var above) ? Some(below / (below - above)) : None)).Add(0d).Add(1d).Distinct().Order()).Strict();
             return cuts.Zip(cuts.Tail).Choose(part => {
                 double middle = (part.First + part.Second) / 2d;
-                return toSeq(under.OrderByDescending(row => double.Lerp(row.Start, row.End, middle))).Head
+                return under.Head.Map(_ => under.MaxBy(row => double.Lerp(row.Start, row.End, middle)))
                     .Filter(row => double.Lerp(row.Start, row.End, middle) < double.Lerp(top.Start, top.End, middle))
-                    .Map(row => Seq(0, 1).Fold((row.Block, Volume: 0d, Moment: Complex.Zero), (sum, node) => {
+                    .Map(row => Range(0, s_columns.Order).Fold((row.Block, Volume: 0d, Moment: Complex.Zero), (sum, node) => {
                         double at = double.Lerp(part.First, part.Second, s_columns.GetAbscissa(node));
                         (double above, double below) = (double.Lerp(top.Start, top.End, at), double.Lerp(row.Start, row.End, at));
                         double volume = s_columns.GetWeight(node) * (part.Second - part.First) * (to - from) * (above - below) * double.Lerp(startDepth, endDepth, at);

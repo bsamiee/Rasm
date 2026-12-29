@@ -11,6 +11,8 @@ using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Metal.Commands;
+using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
@@ -48,7 +50,7 @@ internal readonly record struct FollowedRow(nint List, int Row, Seq<FieldPart.Fo
 
 internal sealed record FollowingRecord(uint Type, Seq<FieldPart.Following> Follows, Func<BoundFields, PinnedMemory, nint> Record) {
     internal static unsafe FollowingRecord Of<T>(uint type, Seq<FieldPart.Following> follows, Func<BoundFields, T> record) where T : unmanaged
-        => new(type, follows, (fields, pins) => (nint)pins.Of<T>(new[] { record(fields) }));
+        => new(type, follows, (fields, pins) => (nint)pins.Of<T>(record(fields)));
 
     internal static FollowingRecord Of<T>(uint type, (T Record, Seq<FieldPart.Following> Follows) stated) where T : unmanaged => Of(type, stated.Follows, _ => stated.Record);
 }
@@ -121,27 +123,19 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
 
     // --- [NODES]
 
-    internal uint Number(Field field) => (uint)Fields.TakeWhile(held => !ReferenceEquals(held, field.Source)).Count + 1u;
+    internal Func<Field, uint> Number { get; } = Fields.Numbered();
 
     internal unsafe simulation_fields Stated(PinnedMemory pins) {
         field_node[] nodes = Nodes(pins);
-        field_control[] controls = [.. Rows.Bind(row => row.Numbers.Map(number => Control(number, pins) with { rows = (uint)row.List, row = (uint)row.Row }))];
+        field_control[] controls = [.. Rows.Bind(row => row.Numbers.Map(part => pins.Control(part, Number) with { rows = (uint)row.List, row = (uint)row.Row }))];
         return new simulation_fields {
             fields = pins.Of<field_node>(nodes), field_count = (nuint)nodes.Length, controls = pins.Of<field_control>(controls), control_count = (nuint)controls.Length,
         };
     }
 
-    internal unsafe field_node[] Nodes(PinnedMemory pins)
-        => [.. Fields.Map(field => Node(field.Kind, (nint)pins.Of<byte>(field.Written(
-            Number, shown => Bound.Find(held => ReferenceEquals(held.Shown, shown)).Map(static held => (nint)held.Texture.Handle).IfNone(0), rows => (nint)pins.Of(rows))), field.Follows, pins))];
+    internal field_node[] Nodes(PinnedMemory pins)
+        => pins.Nodes(Fields, Number, shown => Bound.Find(held => ReferenceEquals(held.Shown, shown)).Map(static held => (nint)held.Texture.Handle).IfNone(0));
 
-    internal field_node[] Nodes(Seq<FollowingRecord> records, PinnedMemory pins) => [.. records.Map(record => Node(record.Type, record.Record(this, pins), record.Follows, pins))];
-
-    private unsafe field_node Node(uint type, nint record, Seq<FieldPart.Following> follows, PinnedMemory pins)
-        => new() { type = type, record = (void*)record, controls = pins.Of<field_control>(follows.Map(number => Control(number, pins)).ToArray()), control_count = (uint)follows.Count };
-
-    private unsafe field_control Control(FieldPart.Following number, PinnedMemory pins) {
-        (field_control stated, field_knot[] knots) = number.Control();
-        return stated with { field = Number(number.Field), response = stated.response with { knots = stated.response.knots with { first = pins.Of<field_knot>(knots) } } };
-    }
+    internal field_node[] Nodes(Seq<FollowingRecord> records, PinnedMemory pins)
+        => [.. records.Map(record => pins.Node(record.Type, record.Record(this, pins), record.Follows, Number))];
 }

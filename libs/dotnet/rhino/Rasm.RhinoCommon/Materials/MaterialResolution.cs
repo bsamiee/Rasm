@@ -89,8 +89,9 @@ public sealed record MaterialResolution(Guid Material, string Name, Size Held) {
 
     // --- [OPERATIONS]
 
-    public static IO<Seq<MaterialResolution>> Read(RhinoDoc doc, Seq<SceneView> views, double pixels = 1d, double share = 0d)
-        => views.MapM(view => ShownScene.Of(doc, view).Bind(static scene => scene.Read()).Bracket()).Map(read =>
+    public static IO<Seq<MaterialResolution>> Read(RhinoDoc doc, Seq<SceneView> views, double pixels = 1d, double share = 0d,
+        int samples = 1 << 20, int stepsPerOctave = 16, double maximumStretch = 256d)
+        => views.MapM(view => ShownScene.Of(doc, view).Bind(scene => scene.Read(samples, stepsPerOctave, maximumStretch)).Bracket()).Map(read =>
             toSeq(read.Flatten().GroupBy(static row => (row.Material, row.Held, row.Pictures))
                 .Select(alike => alike.Aggregate(static (held, next) => held with { Views = held.Views + next.Views }) with { Pixels = pixels, Share = share })
                 .OrderByDescending(static row => row.Widest)).Strict());
@@ -221,10 +222,9 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
     internal static IO<Option<ShownSurface>> Ground(RhinoDoc doc, ViewportInfo projection) {
         return RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, Level)
                .Bind(found => found.Traverse(level => {
-                   double reach = 10d * (projection.FrustumFar + projection.FrustumWidth);
-                   Interval side = new(-reach, reach);
-                   Plane plane = new(projection.CameraLocation with { Z = level.Height }, Vector3d.ZAxis);
-                   return Scopes.Acquired(Calls.Of(() => Mesh.CreateFromPlane(plane, side, side, 1, 1))).Map(mesh => {
+                   BoundingBox bounds = new(projection.GetNearPlaneCorners().Concat(projection.GetFarPlaneCorners()));
+                   Plane plane = Plane.WorldXY with { Origin = new Point3d(0d, 0d, level.Height) };
+                   return Scopes.Acquired(Calls.Of(() => Mesh.CreateFromPlane(plane, new Interval(bounds.Min.X, bounds.Max.X), new Interval(bounds.Min.Y, bounds.Max.Y), 1, 1))).Map(mesh => {
                        _ = mesh.Faces.ConvertQuadsToTriangles();
                        return new ShownSurface(mesh, level.Material, level.Material, _ => (_, place) => level.Frame * place);
                    });
@@ -243,11 +243,6 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
 file sealed record PictureLayer(ReadOnlyMemory2D<double> Depths, ReadOnlyMemory2D<uint> Ids, ReadOnlyMemory2D<uint> Triangles);
 
 file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meters, Seq<Plane> Cuts, Seq<(uint Number, ShownSurface Surface)> Surfaces, FrozenDictionary<Guid, WornMaterial> Worn) {
-    private const int Samples = 1 << 20;
-    private const int Steps = 16;
-    private const double Nearest = 1e-4;
-    private const double Stretched = 256d;
-
     internal static IO<ShownScene> Of(RhinoDoc doc, SceneView view)
         => (from projection in Scopes.Acquired(IO.lift(() => view.Camera.In(doc.ModelUnits).Projection()))
             from placed in Instances.Placed(SceneMember.Placed(doc).Filter(static item => item.Attributes.Space is ActiveSpace.ModelSpace).Strict(), piece =>
@@ -259,7 +254,7 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
                 double back = found && projection.IsParallelProjection ? projection.FrustumWidth + deepest - 2d * nearest : 0d;
                 double far = 2d * (found ? deepest + back : projection.FrustumFar);
                 _ = projection.SetCameraLocation(projection.CameraLocation + back * projection.CameraZ);
-                return Fault.Unless(projection.SetFrustumNearFar(Nearest * far, far), RhinoReason.Declined, far);
+                return Fault.Unless(projection.SetFrustumNearFar(projection.PerspectiveMinNearOverFar * far, far), RhinoReason.Declined, far);
             })
             from shown in placed.MapM(static piece => ShownSurface.Of(piece))
             from ground in ShownSurface.Ground(doc, projection)
@@ -272,8 +267,8 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
                 .Map(static side => new Plane(side.Origin, side.YAxis, side.XAxis)).Strict())
             select new ShownScene(projection, view.Camera.Pixels, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters), cuts, surfaces, worn.ToFrozenDictionary(static row => row.Id))).OnMainThread;
 
-    internal IO<Seq<MaterialResolution>> Read() {
-        double spacing = double.Max(1d, double.Sqrt((double)Pixels.Width * Pixels.Height / Samples));
+    internal IO<Seq<MaterialResolution>> Read(int samples, int stepsPerOctave, double maximumStretch) {
+        double spacing = double.Max(1d, double.Sqrt((double)Pixels.Width * Pixels.Height / int.Max(1, samples)));
         Size grid = new(int.CreateChecked(double.Ceiling(Pixels.Width / spacing)), int.CreateChecked(double.Ceiling(Pixels.Height / spacing)));
         Transform screen = Projection.GetXform(CoordinateSystem.World, CoordinateSystem.Screen);
         (bool parallel, Point3d eye, Vector3d back) = (Projection.IsParallelProjection, Projection.CameraLocation, Projection.CameraZ);
@@ -311,7 +306,7 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
                     return KeyValuePair.Create((laid.Map, Step(across), Step(up)), new ShownRepeat(across, up, laid.Meters, 1d / ((double)grid.Width * grid.Height)));
                 })));
 
-        static int Step(double pixels) => int.CreateSaturating(double.Round(Steps * double.Log2(pixels), MidpointRounding.ToEven));
+        int Step(double pixels) => int.CreateSaturating(double.Round(stepsPerOctave * double.Log2(pixels), MidpointRounding.ToEven));
 
         Seq<(WornMap Map, Vector3d Across, Vector3d Up, double Meters)> Laid(ShownSurface surface, int index) {
             MeshFace face = surface.Shape.Faces[index];
@@ -323,7 +318,7 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
                 (Vector3d along, Vector3d beside) = (sheet.B - sheet.A, sheet.C - sheet.A);
                 double turn = along.X * beside.Y - beside.X * along.Y;
                 (Vector3d across, Vector3d up) = ((first * beside.Y - second * along.Y) / turn, (second * along.X - first * beside.X) / turn);
-                return Conversions.Present(double.Max(across.SquareLength, up.SquareLength) <= Stretched * Vector3d.CrossProduct(across, up).Length,
+                return Conversions.Present(double.Max(across.SquareLength, up.SquareLength) <= maximumStretch * Vector3d.CrossProduct(across, up).Length,
                     (Map: map, Across: Moved(across), Up: Moved(up), Meters: across.Length * Meters));
             }).Strict();
         }

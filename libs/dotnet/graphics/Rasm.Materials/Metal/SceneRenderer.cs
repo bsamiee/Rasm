@@ -27,7 +27,7 @@ namespace Rasm.Materials.Metal;
 
 // --- [PICTURES]
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed record ScenePicture(IMTLTexture Radiance) {
     public static Seq<PlaneRole> Drawn { get; } = [
         PlaneRole.Normal, PlaneRole.DiffuseAlbedo, PlaneRole.SpecularAlbedo, PlaneRole.Roughness, PlaneRole.Depth, PlaneRole.Motion, PlaneRole.SpecularHitDistance, PlaneRole.Reactive, PlaneRole.ObjectId,
@@ -64,10 +64,10 @@ public sealed record ScenePicture(IMTLTexture Radiance) {
     }
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public readonly union SceneTarget(PixelExtent, ScenePicture);
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed class SceneFrame : IDisposable {
     private readonly MetalRenderer _renderer;
 
@@ -95,20 +95,20 @@ public sealed class SceneFrame : IDisposable {
 
 // --- [RENDERING]
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 public sealed class SceneRenderer : IDisposable {
     private const int LeastKept = 3;
-    private const int Lightings = 4;
 
     private readonly IScopedCache<object, SceneStream> _streams;
-    private readonly IScopedCache<SceneLighting, NativeLighting> _lightings = new ConcurrentLruBuilder<SceneLighting, NativeLighting>().WithCapacity(Lightings).AsScopedCache().WithAtomicGetOrAdd().Build();
+    private readonly IScopedCache<SceneLighting, NativeLighting> _lightings;
     private readonly Func<MaterialImage, IO<PixelFrame>> _opened;
     private volatile bool _closed;
 
     public MetalMaterials Library { get; }
 
-    public SceneRenderer(MetalMaterials library, int subjects = 8, Func<MaterialImage, IO<PixelFrame>>? opened = null) {
+    public SceneRenderer(MetalMaterials library, int subjects = 8, Func<MaterialImage, IO<PixelFrame>>? opened = null, int lightings = 4) {
         (Library, _opened) = (library, opened ?? (static image => image.Open()));
+        _lightings = new ConcurrentLruBuilder<SceneLighting, NativeLighting>().WithCapacity(int.Max(lightings, LeastKept)).AsScopedCache().WithAtomicGetOrAdd().Build();
         _streams = new ConcurrentLruBuilder<object, SceneStream>().WithCapacity(int.Max(subjects, LeastKept)).AsScopedCache().WithAtomicGetOrAdd().Build();
     }
 
@@ -154,7 +154,7 @@ public sealed class SceneRenderer : IDisposable {
     }
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 internal sealed record SceneRequest(MetalRenderer Renderer, MaterialScene Scene, SceneTarget Target, SceneSampling Sampling, WorkPace Pace) {
     internal Option<NativeLighting> Lighting { get; init; }
 
@@ -163,7 +163,7 @@ internal sealed record SceneRequest(MetalRenderer Renderer, MaterialScene Scene,
     internal int Steps { get; init; } = int.MaxValue;
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO<PixelFrame>> opened) : IDisposable {
     private sealed record Standing(NativeScene Native, MaterialScene Scene, HashMap<SceneShape.Contents, ulong> Contents, Seq<MaterialProgram> Used,
         HashMap<MaterialDesign, MaterialProgram> Programs, HashMap<MeshBody, PinnedMesh> Meshes, HashMap<SceneForm.Positions, TextureLease> Sheets) {
@@ -340,7 +340,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
     }
 }
 
-[SupportedOSPlatform("macos26.0")]
+[SupportedOSPlatform("macos27.0")]
 internal sealed unsafe class NativeScene : IDisposable {
     private readonly MaterialLibrary _library;
     private readonly NativeResource _native;

@@ -448,7 +448,10 @@ internal static class ModeSettings {
     private static ModeSetting Pairs<T, THost>(Expression<Func<ViewportStyle, Option<T>>> field, Func<DisplayPipelineAttributes, THost> read, Action<DisplayPipelineAttributes, THost> write,
         Seq<(T Value, THost Host)> pairs) where T : notnull
         => Limited(field, pairs.Map(static pair => pair.Value).Distinct().Strict(), held => Host(held,
-            attributes => pairs.Find(pair => EqualityComparer<THost>.Default.Equals(pair.Host, read(attributes))).Map(static pair => pair.Value),
+            attributes => {
+                THost current = read(attributes);
+                return pairs.Find(pair => EqualityComparer<THost>.Default.Equals(pair.Host, current)).Map(static pair => pair.Value);
+            },
             (attributes, value) => pairs.Find(pair => EqualityComparer<T>.Default.Equals(pair.Value, value)).Iter(pair => write(attributes, pair.Host))));
 
     private static ModeSetting Pairs<T, THost>(Expression<Func<ViewportStyle, Option<T>>> field, Expression<Func<DisplayPipelineAttributes, THost>> member,

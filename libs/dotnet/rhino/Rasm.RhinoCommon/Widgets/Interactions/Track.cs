@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.PlugIns.Input;
+using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets.Drawing;
 
 namespace Rasm.RhinoCommon.Widgets.Interactions;
@@ -68,7 +69,13 @@ public sealed record Track {
 
     public Track(Curve curve, Scalar from, Scalar to) : this(new TrackShape.Geometry(curve), from, to) { }
 
-    public Track(Primitive.Path path, Scalar from, Scalar to) : this(new TrackShape.Path(path), from, to) { }
+    public Track(Primitive.Path path, Scalar from, Scalar to)
+        : this(new TrackShape.Path(path.Sampled.Map(sample => path with {
+            Through = sample.Values.Map((value, index) => new ScalarPoint(
+                sample.Across.From + (sample.Across.To - sample.Across.From) * (index / (sample.Values.Count - 1d)),
+                sample.Along.From + (sample.Along.To - sample.Along.From) * value, 0d)).Strict(),
+            Sampled = None,
+        }).IfNone(path)), from, to) { }
 
     private Track(TrackShape shape, Scalar from, Scalar to) => (Shape, From, To) = (shape, from, to);
 
@@ -119,18 +126,16 @@ public sealed record Track {
     };
 
     internal Fin<T> OnCurve<T>(ScalarScope scope, Func<Curve, Fin<T>> read) {
-        using Curve? curve = Shape is TrackShape.Path { Value: var path } ? Traced(path, scope) : null;
+        using Curve? curve = Shape is TrackShape.Path { Value: var path } ? path.CurveAt(scope) : null;
         return Shape is TrackShape.Path drawn
             ? Optional(curve).ToFin(Fault.Of(RhinoReason.Missing, drawn.Value)).Bind(read)
             : Shaped().Bind(read);
     }
 
-    private static Curve? Traced(Primitive.Path path, ScalarScope scope) => path.CurveThrough(path.Through.Map(place => place.Value(scope)).Strict());
-
     internal IO<Track> Captured(ScalarScope scope)
         => from shape in Shape switch {
             TrackShape.Geometry => Owned(IO.lift(() => Shaped().Map(static curve => curve.DuplicateCurve()))),
-            TrackShape.Path { Value: var path } => Owned(IO.lift(() => Conversions.Required(Traced(path, scope), subject: path))),
+            TrackShape.Path { Value: var path } => Owned(IO.lift(() => Conversions.Required(path.CurveAt(scope), subject: path))),
             TrackShape.Circular or TrackShape.Stationed => IO.pure(Shape),
         }
            let track = this with {
@@ -178,12 +183,32 @@ public sealed record Track {
 
     private Fin<double> Parameter(ScalarScope scope, Curve curve, double value) => Parameters(scope, curve, Seq(value)).Map(static found => found[0]);
 
-    private Fin<Seq<double>> Parameters(ScalarScope scope, Curve curve, Seq<double> values) {
+    private Fin<Seq<double>> Parameters(ScalarScope scope, Curve curve, Seq<double> values)
+        => values.TraverseM(value => Share(scope, value)).As().Bind(shares => Parameters(curve, shares));
+
+    private Fin<Seq<double>> Parameters(Curve curve, Seq<double> positions) {
         bool closed = curve.IsClosed;
-        return values.TraverseM(value => Share(scope, value).Map(share => closed ? share - double.Floor(share) : double.Clamp(share, 0d, 1d))).As()
-            .Bind(shares => ByLength
-                ? CurveMeasure.NormalizedLength.Parameters(curve, shares).MapFail(error => Fault.Contextualize(error, RhinoReason.Declined, shares))
-                : shares.Map(curve.Domain.ParameterAt).Strict());
+        Seq<double> shares = positions.Map(share => closed ? share - double.Floor(share) : double.Clamp(share, 0d, 1d));
+        return ByLength ? CurveMeasure.NormalizedLength.Parameters(curve, shares).MapFail(error => Fault.Contextualize(error, RhinoReason.Declined, shares))
+            : shares.Map(curve.Domain.ParameterAt).Strict();
+    }
+
+    internal Fin<Seq<Point3d>> Rail(ScalarScope scope, Curve curve, Interval values, Tolerances tolerances) {
+        return from first in Share(scope, values.T0)
+               from last in Share(scope, values.T1)
+               let span = new Interval(first, last)
+               from points in span.IncludesInterval(Interval.ZeroToOne) || (curve.IsClosed && double.Abs(span.Length) >= 1d)
+                   ? Traced(curve) : Parameters(curve, [span.Min, span.Max]).Bind(Trimmed)
+               select span.IsDecreasing ? points.Rev() : points;
+
+        Fin<Seq<Point3d>> Trimmed(Seq<double> ends) {
+            using Curve? trimmed = ends[0] == ends[1] ? null : curve.Trim(ends[0], ends[1]);
+            return ends[0] == ends[1] ? ends.Map(curve.PointAt).Strict()
+                : Optional(trimmed).ToFin(Fault.Of(RhinoReason.Declined, ends)).Bind(Traced);
+        }
+
+        Fin<Seq<Point3d>> Traced(Curve path) => Primitive.Traced(path, tolerances.Absolute, tolerances.Angle)
+            .Map(static line => toSeq(line).Strict()).ToFin(Fault.Of(RhinoReason.Declined, path));
     }
 
     private static Fin<Plane> Frame(Curve curve, double parameter) {

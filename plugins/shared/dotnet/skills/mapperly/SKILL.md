@@ -154,7 +154,7 @@ internal enum ExternalState { Active, Completed, Cancelled, Draft }
 
 - `FallbackValue` of `[MapEnum]` replaces the throw for an unmapped value under `ByName` and `ByValueCheckDefined`
 - `[MapEnumValue]` pairs take a string literal on either side, outside the naming strategy
-- `EnumNamingStrategy` reads `DescriptionAttribute` or `EnumMemberAttribute` text, and falls back to the member name
+- `EnumNamingStrategy` can read `EnumMemberAttribute` text and fall back to the member name
 
 ## [05]-[OWNERSHIP]
 

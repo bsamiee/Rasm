@@ -12,7 +12,7 @@ namespace Taraz.CSharp.LanguageExt;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class QuadraticTraversalRule() : CompilationStartAnalyzer(Descriptors.QuadraticTraversal) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         if (package.Prelude is null) return [];
 
         INamedTypeSymbol? trampoline = host.Type("T:LanguageExt.Trampoline`1");
@@ -54,7 +54,7 @@ public sealed class QuadraticTraversalRule() : CompilationStartAnalyzer(Descript
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SeqSpreadRule() : CompilationStartAnalyzer(Descriptors.SeqSpread) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        LanguageExtSymbols package = LanguageExtSymbols.For(host);
         IMethodSymbol? add = package.Seq is null ? null : host.Members("M:LanguageExt.Seq`1.Add(`0)").OfType<IMethodSymbol>().FirstOrDefault();
         IMethodSymbol? cons = package.Seq is null ? null : host.Members("M:LanguageExt.Prelude.Cons``1(``0,LanguageExt.Seq{``0})").OfType<IMethodSymbol>().FirstOrDefault();
         ImmutableArray<INamedTypeSymbol> sequences = [

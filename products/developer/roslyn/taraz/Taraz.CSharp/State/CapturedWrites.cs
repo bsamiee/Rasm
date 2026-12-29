@@ -22,7 +22,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
             "Match",
         ];
 
-        private readonly Mutations _mutations = host.Table(static start => new Mutations(start));
+        private readonly Mutations _mutations = Mutations.For(host);
 
         private readonly ThinktectureSymbols _generated = host.Table(static start => new ThinktectureSymbols(start));
 
@@ -303,9 +303,9 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
     }
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Callbacks callbacks = new(host, host.Table(static start => new LanguageExtSymbols(start)));
+        Callbacks callbacks = new(host, LanguageExtSymbols.For(host));
         return [
-            new AnalyzerAction.CompilationEnd(() => callbacks),
+            new AnalyzerAction.CompilationEnd(callbacks),
             new AnalyzerAction.Operation([OperationKind.TranslatedQuery], callbacks.RangeVariableWrites),
             new AnalyzerAction.MemberReference(callbacks.ParallelLoops, callbacks.ParallelWrites),
         ];

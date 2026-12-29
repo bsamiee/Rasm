@@ -140,7 +140,7 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
         ThinktectureSymbols generated = host.Table(static start => new ThinktectureSymbols(start));
         if (generated.Items.IsEmpty) return [];
 
-        KeyScans scans = new(host, generated, host.Table(static start => new LanguageExtSymbols(start)));
+        KeyScans scans = new(host, generated, LanguageExtSymbols.For(host));
         return [
             new AnalyzerAction.MemberReference([.. scans.Required, .. scans.Membership, .. scans.Optional], (operation, analysis)
                 => operation is IInvocationOperation { SemanticModel: { } model } call && !IsCapturedAsSyntax(call, host) && scans.Search(call) is (var source, var predicate)

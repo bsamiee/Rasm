@@ -10,4 +10,25 @@
         <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
         <SupportedPlatforms>macOS</SupportedPlatforms>
     </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="UnitsNet" />
+        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
+    </ItemGroup>
 </Project>
