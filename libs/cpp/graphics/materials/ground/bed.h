@@ -91,7 +91,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
     const Particle_bed spread = ground.formed(held, {.diameter = stones.aggregate.packing.grading.diameter(), .standing = dry});
     const Surface_state level = spread.state.with<&Surface_state::constituent>(0U).raised(rise);
     const Surface_state paved = stones.settled(with<&Particle_bed::state>(spread, level), max(stones.exposure.recess - max(held.surroundings.worn, 0.0F), 0.0F), stones.exposure.hold);
-    return paved.with<&Surface_state::surroundings>(paved.surroundings.settled(loose * dry, spread.host));
+    return paved.with<&Surface_state::stock, &Surface_state::surroundings>(held.stock, paved.surroundings.settled(loose * dry, spread.host));
 }
 
 #endif
