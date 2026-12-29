@@ -82,6 +82,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_photovoltaic {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
@@ -132,12 +133,13 @@ inline auto material_wafer::etched(const Surface_location& at, const uint cell) 
 inline auto material_wafer::reflected(const float coating, const float etching, const float ambient) const -> float3 {
     constexpr float2 pyramid_cosines(0.57735F, 0.96225F);
     const shading_thin_film layer{.thickness = coating, .index = film_ior};
-    return observed(shading_spectrum_samples(shading_spectrum_samples_visible), shading_spectrum_daylight_d65, [&](const Wavelengths at) {
+    const auto reflection = observed(shading_spectrum_samples_visible, shading_spectrum_daylight_d65, [&](const Wavelengths at) {
         const Phasor substrate(absorber.index(at), absorber.extinction(at));
         const auto facet = [&](const float cosine) { return film_light(cosine, at, layer, substrate, ambient).reflected; };
         const float4 once = facet(1.0F);
         return etching > 0.0F ? metal::mix(once, facet(pyramid_cosines.x) * facet(pyramid_cosines.y), etching) : once;
-    }).reflectance();
+    });
+    return gamut_mapped(reflection.reflectance(), shading_color_gamut_rec709, shading_color_gamut_rec709, 1.1F);
 }
 
 // --- [MODULE_ASSEMBLY]

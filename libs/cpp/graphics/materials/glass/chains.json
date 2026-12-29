@@ -1,5 +1,10 @@
 {
     "chains": {
+        "drawn_cobalt_glass": [
+            { "stage": "material_glass", "base": "float" },
+            { "stage": "material_zoning", "base": "streaks" },
+            { "stage": "material_inclusions", "base": "drawn_seeds" }
+        ],
         "glass_block": [
             { "stage": "material_units", "base": "glass_blocks" },
             { "stage": "material_glass", "base": "block_wall" },

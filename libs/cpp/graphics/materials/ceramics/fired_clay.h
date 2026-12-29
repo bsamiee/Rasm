@@ -426,8 +426,8 @@ template <typename Entry, typename Rows>
                 const Dual<2> cover = shape_coverage(mark.edge) * kept;
                 const auto drafted = [&] { return crowned(metal::max(figure.fullness, 1.0F), true)(mark.edge * (1.0F / figure.draft) + 1.0F) * kept; };
                 const Dual<2> height = figure.rise * (figure.draft > 0.0F ? drafted() : cover);
+                const float thickness = figure.depth + metal::max(figure.rise, 0.0F);
                 const auto filled = [&] {
-                    const float thickness = figure.depth + metal::max(figure.rise, 0.0F);
                     const Dual<2> left = 1.0F - body.deeper(0.9F * thickness, thickness);
                     const Dual<2> share = cover * left;
                     const Dual<2> under = before.share * (1.0F - share);
@@ -439,7 +439,7 @@ template <typename Entry, typename Rows>
                 };
                 const auto emptied = [&] { return Clay_drawing{before.clay, before.share * (1.0F - cover), before.rise - cover * figure.depth}; };
                 const bool fallen = unit_draws(int4(as_type<int>(shaped.element), 0, 0, 5), figure.motif.seed).x < figure.fallen;
-                return figure.clay == 0U ? Clay_drawing{before.clay, before.share, before.rise + height} : fallen ? emptied() : filled();
+                return figure.clay == 0U || thickness == 0.0F ? Clay_drawing{before.clay, before.share, before.rise + height} : fallen ? emptied() : filled();
             };
             return figure.motif.pieces.holds(shaped.unit, figure.motif.seed) ? pressed() : before;
         });

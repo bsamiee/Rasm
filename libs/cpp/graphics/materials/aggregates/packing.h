@@ -115,14 +115,14 @@ typedef struct material_grading {
         }
     };
 
-    auto coarsest() const -> float { return sieves.count > 0U ? sieves.first[0].opening : 0.0F; }
+    auto coarsest() const -> float { return sieves.count > 0U && sieves.first[0].passing > 0.0F ? sieves.first[0].opening : 0.0F; }
 
     auto halvings() const -> float {
         const auto spanned = [&] {
             const material_sieve last = sieves.first[sieves.count - 1U];
             return metal::log2(safe_div(coarsest(), last.opening, 1.0F)) + float(last.passing > 0.0F);
         };
-        return sieves.count > 0U ? spanned() : 0.0F;
+        return coarsest() > 0.0F ? spanned() : 0.0F;
     }
 
     auto halvings(const uint index) const -> float { return halvings() * float(index) / float(metal::max(steps().count, 1U)); }
@@ -457,9 +457,10 @@ typedef struct material_aggregate {
     }
 
     auto mineral(const uint element, const float halvings = 0.0F) const -> uint {
+        const float peak = greatest_fining();
         const auto sooner = [&](const uint index, const float2 held) {
             const uint name = parts.first[index].name;
-            const float wait = -metal::log(unit_draws(element, packing.seed, 4U, name != 0U ? name : index + 1U).x) / weight(index, halvings);
+            const float wait = -metal::log(unit_draws(element, packing.seed, 4U, name != 0U ? name : index + 1U).x) / weight(index, halvings, peak);
             return wait < held.x ? float2(wait, float(index)) : held;
         };
         return uint(fold(kinds(), float2(INFINITY, 0.0F), sooner).y);
@@ -468,10 +469,16 @@ typedef struct material_aggregate {
 private:
     auto kinds() const -> Steps<material_particle_kinds> { return Steps<material_particle_kinds>(parts.count); }
 
-    auto weight(const uint index, const float halvings) const -> float { return parts.first[index].share * metal::exp(parts.first[index].fining * halvings); }
+    auto greatest_fining() const -> float {
+        return fold(kinds(), -INFINITY, [&](const uint index, const float peak) {
+            const auto& part = parts.first[index];
+            return part.share > 0.0F ? metal::max(peak, part.fining) : peak;
+        });
+    }
 
-    auto weight(const float halvings) const -> float {
-        return fold(kinds(), 0.0F, [&](const uint index, const float sum) { return sum + weight(index, halvings); });
+    auto weight(const uint index, const float halvings, const float peak) const -> float {
+        const auto& part = parts.first[index];
+        return part.share > 0.0F ? part.share * metal::exp((part.fining - peak) * halvings) : 0.0F;
     }
 
     template <typename State, typename Step>
@@ -479,10 +486,14 @@ private:
         return by_reference([&]() __attribute__((always_inline)) -> State {
             const auto sizes = packing.grading.steps();
             const float apart = packing.grading.halvings(1U);
-            const Packed::Fines even =
-                fold(sizes, Packed::Fines{}, [&](const uint size, const Packed::Fines held) { return held.holding(size, areas.shares[size].field() * safe_div(1.0F, weight(apart * float(size)))); });
+            const float peak = greatest_fining();
+            const auto totals = fold(sizes, metal::array<float, material_packing_grades>{}, [&](const uint size, auto sums) {
+                sums[size] = fold(kinds(), 0.0F, [&](const uint index, const float sum) { return sum + weight(index, apart * float(size), peak); });
+                return sums;
+            });
             return fold(kinds(), start, [&](const uint index, const thread State& held) __attribute__((always_inline)) {
-                const Dual<2> area = fold(sizes, Dual<2>(), [&](const uint size, const Dual<2> sum) { return sum + even.shares[size].field() * weight(index, apart * float(size)); });
+                const Dual<2> area =
+                    fold(sizes, Dual<2>(), [&](const uint size, const Dual<2> sum) { return sum + areas.shares[size].field() * safe_div(weight(index, apart * float(size), peak), totals[size]); });
                 const material_particle_kind kind = parts.first[index].kind;
                 return step(held, kind, area);
             });
@@ -1610,7 +1621,7 @@ template <typename Finish, typename... Around>
             with<&material_exposure::cut>(exposure.settings, exposure.settings.cut + worn.value),
             open > 0.0F ? exposure.depth + pockets() : exposure.depth,
             exposure.level + (worn.value - worn).without_unresolved_variance());
-        const material_packing poured = with<&material_packing::volume>(packing, weight(0.0F) > 0.0F ? packing.volume : 0.0F);
+        const material_packing poured = with<&material_packing::volume>(packing, metal::isfinite(greatest_fining()) ? packing.volume : 0.0F);
         const Surface_location section = faced.settings.section(binder.stock.moved(binder.stock.normal(), worn));
         const Dual<2> losing = faced.losing(section);
         const float left = exposure.settings.residue * metal::saturate(1.0F - worn.value / finest_relief);

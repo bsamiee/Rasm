@@ -1,5 +1,9 @@
 {
     "chains": {
+        "hot_billet": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_glow", "base": "forging" }
+        ],
         "satin_finish": {
             "synonyms": ["No. 4 finish", "2J finish", "brushed finish", "satin", "brushed", "belt-ground", "brushed stainless", "No. 4 stainless", "belt-ground billet", "blade before the etch", "satin steel", "ground steel"],
             "source": "BSSA, 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.5",

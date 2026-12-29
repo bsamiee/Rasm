@@ -911,8 +911,10 @@ inline auto material_fibers::sample_mottle(const Surface_location& at, const uin
     const material_years years = stem.years;
     const float vigor = metal::exp2(years.vigor * triangular_quantile(unit_draws(int4(0, 1, 0, 0), field).x));
     const float rate = 1.0F / (wood.ring * vigor);
-    const Dual<3> young = years.youth * years.youth_reach > 0.0F ? exp((point.growth + cut.pith) * (-1.0F / years.youth_reach)) * years.youth : Dual<3>(0.0F);
-    const Dual<3> age = point.growth + (log(1.0F + young) - metal::log(1.0F + years.youth)) * years.youth_reach;
+    const Dual<3> radial = point.growth + cut.pith;
+    const float reach = metal::copysign(years.youth_reach, radial.value);
+    const Dual<3> young = years.youth * years.youth_reach > 0.0F ? exp(radial * (-1.0F / reach)) * years.youth : Dual<3>(0.0F);
+    const Dual<3> age = point.growth + (log(1.0F + young) - metal::log(1.0F + years.youth)) * reach;
     const float broader = vigor * (1.0F + young.value);
     const Surface_location at = cut.location();
     const Layer year = layer(years.rhythm,

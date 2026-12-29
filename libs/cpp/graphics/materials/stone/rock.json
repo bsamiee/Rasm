@@ -1775,6 +1775,10 @@
         }
     },
     "chains": {
+        "folded_carrara": [
+            { "stage": "material_flow", "base": "folded_marble" },
+            { "stage": "material_rock", "base": "carrara" }
+        ],
         "cobble_pitching": {
             "width": 2,
             "source": "studies/evidence/masonry/ground.md [03]. Sandstone cobbles on end, their faces worn by foot traffic. Iron staining, lot shares, wear and joint depth estimated.",

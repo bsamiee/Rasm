@@ -1,5 +1,10 @@
 {
     "chains": {
+        "missing_slates": [
+            { "stage": "material_units", "base": "slates" },
+            { "stage": "material_rock", "base": "slate" },
+            { "stage": "material_lost_units", "base": "fallen" }
+        ],
         "carved_gypsum": {
             "width": 1,
             "source": "Carved gypsum. Octagons and squares after Kaplan, Islamic Star Patterns from Polygons in Contact (2005). Beaded interlace, a pair of facing scrolls in each shield and a rosette in each star. Repeat, profiles and carving depth estimated.",

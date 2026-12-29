@@ -22,7 +22,12 @@ struct Stacked_light {
         return {layer.over(reflected), transmitted * passed / (Band_spectrum(1.0F) - layer.over(0.0F) * reflected)};
     }
 
-    auto sheet() const -> Sheet { return {metal::saturate(reflected.color()), metal::saturate(transmitted.color())}; }
+    auto sheet() const -> Sheet {
+        const float3 returned = metal::max(reflected.color(), 0.0F);
+        const float3 passed = metal::max(transmitted.color(), 0.0F);
+        const float3 energy = metal::max(returned + passed, 1.0F);
+        return {returned / energy, passed / energy};
+    }
 };
 
 struct Soaked_face {
@@ -155,8 +160,8 @@ template <typename Change>
             const Pigment beneath = changed(surface.subsurface.rgb, surface.metamerism);
             const float crossed = safe_div(Band_spectrum(1.0F).total(), beneath.scattering.total(), 1.0F);
             return with<&shading_surface_properties::base, &shading_surface_properties::subsurface, &shading_surface_properties::subsurface_radius, &shading_surface_properties::metamerism>(surface,
-                float4(face.color(), surface.base.a),
-                float4(beneath.opaque().color(), surface.subsurface.a),
+                float4(metal::saturate(face.color()), surface.base.a),
+                float4(metal::saturate(beneath.opaque().color()), surface.subsurface.a),
                 float4(surface.subsurface_radius.xyz * crossed, surface.subsurface_radius.w),
                 face.metamerism());
         };
@@ -179,7 +184,7 @@ template <typename Change>
         const auto lit = metal::any(light.transmitted > 0.0F) ? sheet() : body();
         const bool deep = surface.transmission.a * surface.transmission_depth > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
         return with<&shading_surface_properties::fuzz, &shading_surface_properties::fluorescence>(deep ? clouded(lit) : lit,
-            surface.fuzz.a > 0.0F ? float4(changed(surface.fuzz.rgb, 0.0F).opaque().color(), surface.fuzz.a) : surface.fuzz,
+            surface.fuzz.a > 0.0F ? float4(metal::saturate(changed(surface.fuzz.rgb, 0.0F).opaque().color()), surface.fuzz.a) : surface.fuzz,
             surface.fluorescence * float4(float3(1.0F), quenched));
     });
 }

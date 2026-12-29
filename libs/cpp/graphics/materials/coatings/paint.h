@@ -508,7 +508,7 @@ template <typename Body, typename Top>
             Surface_state sealed MEANING("Ground with every coat so far whole on it");
             Surface_state seen MEANING("What shows where a coat so far let go");
             Dual<2> failed MEANING("Share lost with the whole paint");
-            Dual<2> opened MEANING("Share lost in all");
+            Dual<2> opened MEANING("Share lost among the paint that did not come off through every coat");
             float depth MEANING("Dry thickness laid so far");
             shading_surface_properties reverse;
         };
@@ -522,7 +522,7 @@ template <typename Body, typename Top>
         const uint field = branch(loss.seed, coats.first[last].seed);
         const Sheet_roll flap = roll.turned(bare, laying.place, caliper, years_open, loss.fronts.sites.raggedness, field, loss.active() ? &top.inside : nullptr);
         const Dual<2> removed = metal::isfinite(flap.outside.value) ? shape_coverage(flap.outside) : Dual<2>();
-        const Painted all = fold(laid, Painted{bare, bare, through, through, 0.0F, bare.surface}, [&](const uint index, const Painted below) __attribute__((always_inline)) -> Painted {
+        const Painted all = fold(laid, Painted{bare, bare, through, {}, 0.0F, bare.surface}, [&](const uint index, const Painted below) __attribute__((always_inline)) -> Painted {
             const material_coating stated = coats.first[index];
             const auto coat = with<&material_coating::seed>(stated, branch(stated.seed, index));
             const auto coated = [&]() __attribute__((always_inline)) -> Painted {
@@ -537,14 +537,15 @@ template <typename Body, typename Top>
                     [](const Surface_state& painted, const Dual<2>) __attribute__((always_inline)) { return painted; },
                     gone);
                 const Dual<2> failed = max(below.failed, gone.share);
-                const Dual<2> opened = 1.0F - (1.0F - below.opened) * (1.0F - own.opened) * safe_div(1.0F - failed, 1.0F - below.failed, 1.0F);
-                const Dual<2> bared = opened - below.opened;
-                const Surface_state seen = bared.value > 0.0F ? covered(below.seen, own.bared, saturate(bared / (opened - through))) : below.seen;
+                const Dual<2> spread = failed.value > below.failed.value ? (failed - below.failed) / (1.0F - below.failed) : Dual<2>();
+                const Dual<2> bared = (1.0F - below.opened) * mix(own.opened, 1.0F, spread);
+                const Dual<2> opened = below.opened + bared;
+                const Surface_state seen = bared.value <= 0.0F ? below.seen : below.opened.value <= 0.0F ? own.bared : covered(below.seen, own.bared, saturate(bared / opened));
                 return {own.sealed, seen, failed, opened, depth, index == back ? own.sealed.surface : below.reverse};
             };
             return coat.film.thickness > 0.0F && spared < 1.0F ? coated() : below;
         });
-        const Surface_state ground = all.opened.value > through.value ? covered(all.seen, all.sealed, saturate((1.0F - all.opened) / (1.0F - through))) : all.sealed;
+        const Surface_state ground = all.opened.value > 0.0F ? covered(all.seen, all.sealed, saturate(1.0F - all.opened)) : all.sealed;
         return flap.over(ground, all.reverse, caliper, 1.0F - through);
     });
 }

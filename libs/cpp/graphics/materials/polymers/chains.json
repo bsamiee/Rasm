@@ -50,6 +50,17 @@
         }
     },
     "chains": {
+        "embossed_vinyl": [
+            { "stage": "material_compound", "base": "vinyl" },
+            {
+                "stage": "material_pressing",
+                "base": "even",
+                "with": [
+                    { "stage": "material_register", "base": "off_press" },
+                    { "stage": "material_hide", "base": "haircell" }
+                ]
+            }
+        ],
         "linoleum_sheet": {
             "width": 2,
             "source": "Brown linoleum on plain woven jute. Two meter roll and fine surface texture are finish choices.",

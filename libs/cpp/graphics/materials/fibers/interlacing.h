@@ -314,7 +314,7 @@ struct Strand_crossings {
 struct Interlacing_sample {
     Dual<2> height MEANING("Mean height over the plane the strands rest on, 0 in the openings");
     Dual<2> area MEANING("Share of the pixel under strands");
-    Dual<2> edge MEANING("Meters beyond the nearest strand, negative on one") = INFINITY;
+    Dual<2> edge MEANING("Meters beyond the nearest strand, negative on one, the largest distance when there are no strands") = FLT_MAX;
     float2 heading MEANING("Cosine and sine of twice the direction of the strands in view, 0 where they cancel");
     float contact MEANING("Meters through the air from the strand in view to the one that crosses it") = INFINITY;
     float visibility MEANING("Share of the sky the strand that passes over leaves the one in view") = 1.0F;
@@ -524,7 +524,8 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
         return with<&Interlacing_sample::heading>(canopy, safe_div(canopy.heading, float2(canopy.area.value)));
     };
 
-    const auto resolved = [&]() __attribute__((always_inline)) -> Interlacing_sample {
+    const auto interlaced = [&]() __attribute__((always_inline)) -> Interlacing_sample {
+        const float seen = frequency_clamp(2.0F * at.footprint() / finest);
         const auto first = [&](const uint way) {
             const Strand_way own = weave.way_of(way);
             return own.near(metal::dot(site, own.turn()[1]), 0.0F).x;
@@ -533,28 +534,27 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
         const auto visited = [&](const Reached before, const Crossing_strand& laid) -> Reached {
             const Interlacing_sample own = drawn(laid);
             const uint visit = beside * laid.way + uint(laid.number - first(laid.way));
-            return {own.area.value > 0.0F ? before.strands.met(-own.height.value, visit) : before.strands, min(before.edge, own.edge)};
+            return {seen > 0.0F && own.area.value > 0.0F ? before.strands.met(-own.height.value, visit) : before.strands, min(before.edge, own.edge)};
         };
-        const Reached reached = weave.walked<beside>(Reached{{}, INFINITY}, site, pixel, [](const uint) { return 0.0F; }, visited);
-        const Stacked woven = stacked(reached.strands, 0.0F, [&](const uint visit) __attribute__((always_inline)) { return drawn(ranked(visit)); });
-        const auto fronted = [&]() __attribute__((always_inline)) -> Interlacing_sample {
-            const Crossing_strand seen = ranked(woven.front);
-            const Interlacing_sample own = drawn(seen);
-            const Strand_lap lap = weave.lap(seen.way);
-            const metal::float2x2 tile(float2(lap.round, 0.0F), float2(0.0F));
-            return with<&Interlacing_sample::run>(own, Strand_guide{own.run.along + lap.homed(seen.number).y, own.run.across, false, period.stretch, tile});
+        const Reached reached = weave.walked<beside>(Reached{{}, FLT_MAX}, site, pixel, [](const uint) { return 0.0F; }, visited);
+        const auto resolved = [&]() __attribute__((always_inline)) -> Interlacing_sample {
+            const Stacked woven = stacked(reached.strands, 0.0F, [&](const uint visit) __attribute__((always_inline)) { return drawn(ranked(visit)); });
+            const auto fronted = [&]() __attribute__((always_inline)) -> Interlacing_sample {
+                const Crossing_strand front = ranked(woven.front);
+                const Interlacing_sample own = drawn(front);
+                const Strand_lap lap = weave.lap(front.way);
+                const metal::float2x2 tile(float2(lap.round, 0.0F), float2(0.0F));
+                return with<&Interlacing_sample::run>(own, Strand_guide{own.run.along + lap.homed(front.number).y, own.run.across, false, period.stretch, tile});
+            };
+            return with<&Interlacing_sample::height, &Interlacing_sample::area>(woven.largest > 0.0F ? fronted() : Interlacing_sample{}, woven.height, woven.area);
         };
-        return with<&Interlacing_sample::height, &Interlacing_sample::area, &Interlacing_sample::edge>(woven.largest > 0.0F ? fronted() : Interlacing_sample{}, woven.height, woven.area, reached.edge);
-    };
-    const auto interlaced = [&]() __attribute__((always_inline)) -> Interlacing_sample {
-        const float seen = frequency_clamp(2.0F * at.footprint() / finest);
         const Interlacing_sample far = seen < 1.0F ? distant() : Interlacing_sample{};
         const Interlacing_sample close = seen > 0.0F ? resolved() : Interlacing_sample{};
         const auto blended = [&]() __attribute__((always_inline)) -> Interlacing_sample {
             return with<&Interlacing_sample::height, &Interlacing_sample::area, &Interlacing_sample::heading, &Interlacing_sample::visibility>(
                 close, mix(far.height, close.height, Dual<2>(seen)), mix(far.area, close.area, Dual<2>(seen)), metal::mix(far.heading, close.heading, seen), metal::mix(1.0F, close.visibility, seen));
         };
-        return seen <= 0.0F ? far : seen < 1.0F ? blended() : close;
+        return with<&Interlacing_sample::edge>(seen <= 0.0F ? far : seen < 1.0F ? blended() : close, reached.edge);
     };
     return finest < INFINITY ? interlaced() : Interlacing_sample{};
 }

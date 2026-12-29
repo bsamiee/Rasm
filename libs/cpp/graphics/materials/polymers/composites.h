@@ -130,7 +130,10 @@ struct Tow_lay {
         const auto along = [&](const int axis) __attribute__((always_inline)) {
             const Dual<2> turns = in_plane(at)[axis] / pitch[axis];
             const float width = metal::length(turns.slope);
-            return 1.0F + cospi(2.0F * turns) * (4.0F / 3.0F * frequency_clamp(width)) + cospi(4.0F * turns) * (1.0F / 3.0F * frequency_clamp(2.0F * width));
+            const float broad = frequency_clamp(width);
+            const float fine = frequency_clamp(2.0F * width);
+            const Dual<2> gap = 1.0F + cospi(2.0F * turns);
+            return (1.0F - broad) + gap * ((broad - fine) + (2.0F / 3.0F * fine) * gap);
         };
         return along(0) * along(1);
     }
