@@ -447,16 +447,16 @@ private:
         };
         return traverse(std::views::enumerate(std::array<id<MTLTexture> _Nullable, 3>{request.albedo, request.normal, request.image}), placed)
             .transform([&](std::vector<std::optional<Placed>> pictures) {
-                std::ranges::for_each(std::views::zip(stages_, pictures), [](const auto& entry) static {
-                    const auto& [held, picture] = entry;
-                    held = picture && picture->cleaned.buffer == held ? held : nil;
+                std::ranges::for_each(std::views::indices(stages_.size()), [&](std::size_t at) {
+                    const auto& picture = pictures[at];
+                    stages_[at] = picture && picture->cleaned.buffer == stages_[at] ? stages_[at] : nil;
                 });
                 const auto staged = std::ranges::fold_left(stages_, std::uint64_t{}, [](std::uint64_t sum, id<MTLBuffer> _Nullable held) static { return sum + held.length; });
                 return Layout{.pictures = std::move(pictures), .direct = direct, .narrow = narrow, .staged = staged};
             });
     }
 
-    static auto stage(id<MTLBuffer> _Nullable& held, id<MTLTexture> texture, MTLPixelFormat format) -> std::expected<Plane, Failure> {
+    static auto stage(__strong id<MTLBuffer> _Nullable& held, id<MTLTexture> texture, MTLPixelFormat format) -> std::expected<Plane, Failure> {
         const auto row = graphics::scheduling::aligned(texture.width * pixel_bytes(format), [texture.device minimumLinearTextureAlignmentForPixelFormat:format]);
         const auto length = row * texture.height;
         const bool fits = held.length / 2U <= length && length <= held.length;

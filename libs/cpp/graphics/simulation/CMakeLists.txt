@@ -3,6 +3,7 @@ project(rasm-simulation VERSION 0.1.0 DESCRIPTION "Solve and draw fluids, fire, 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 include(metallib)
+find_package(blosc CONFIG REQUIRED GLOBAL)
 find_package(OpenVDB CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
@@ -13,7 +14,7 @@ target_interface(${PROJECT_NAME})
 target_limits(${PROJECT_NAME})
 target_link_libraries(
     ${PROJECT_NAME}
-    PRIVATE OpenVDB::openvdb rasm-effects rasm-imaging rasm-outcomes rasm-parameters rasm-scheduling rasm-shading
+    PRIVATE OpenVDB::openvdb blosc_static rasm-effects rasm-imaging rasm-outcomes rasm-parameters rasm-scheduling rasm-shading
 )
 target_exports(${PROJECT_NAME} simulation_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
