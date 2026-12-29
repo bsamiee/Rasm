@@ -263,7 +263,9 @@ struct Property_change {
         };
         const float4 next = supplied ? shifted() : other;
         const auto combined = [&] { return Sample_meeting{Field_sample(own), Field_sample(next), Field_sample(float4(1.0F))}.combined(site, rule.operation).value; };
-        return metal::select(own, replaces() ? next : combined(), rule.lanes());
+        const float4 result = replaces() ? next : combined();
+        const bool diffuse = rule.property == material_property_base || rule.property == material_property_subsurface;
+        return metal::select(own, diffuse ? metal::saturate(result) : result, rule.lanes());
     }
 
     [[gnu::noinline]] auto coating(const Dual<2>& coat, const Dual<2>& height, const Dual<2>& raised, const Dual<2>& next) const -> Dual<2> {

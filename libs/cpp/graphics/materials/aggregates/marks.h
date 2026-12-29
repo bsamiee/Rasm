@@ -16,6 +16,7 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -266,12 +267,9 @@ struct Impression {
     }
 
     [[gnu::always_inline]] auto joined(const Impression& next, const float ridge = 0.0F) const -> Impression {
-        const Dual<2> first = rise * next.pressed;
-        const Dual<2> second = next.rise * pressed;
-        const float width = ridge * pressed.value * next.pressed.value;
-        const float side = first.value > 0.0F && second.value > 0.0F ? 1.0F : -1.0F;
-        const Dual<2> farther = resolved_maximum(side * first, side * second, width, 0.0F) * side;
-        return with<&Impression::rise>(shown(next.pressed, next.tone), rise * (1.0F - next.pressed) + next.rise * (1.0F - pressed) + farther).bounded(next.wall, next.depth, next.name);
+        const float side = rise.value < 0.0F || next.rise.value < 0.0F ? -1.0F : 1.0F;
+        const Dual<2> deeper = resolved_maximum(side * rise, side * next.rise, ridge, 0.0F) * side;
+        return with<&Impression::rise>(shown(next.pressed, next.tone), deeper).bounded(next.wall, next.depth, next.name);
     }
 
     [[gnu::always_inline]] auto marked(const Surface_state& held) const -> Surface_state {
@@ -442,10 +440,16 @@ template <typename Rich>
                     const Dual<2> lost = earlier + slanted * metal::sqrt(4.0F * varied * further.w / (deep.x + deep.y));
                     const Impression far = before.shown(followed(1.0F - any.none, any.rate), 0.5F * (1.0F - any.none));
                     const float unseen = 1.0F - level.seen;
-                    const Dual<2> draw = grain_deviation(place, level.size * typical, level.seen, evenness, branch(seed, as_type<uint>(level.size)));
-                    const Dual<2> fluctuation = draw * metal::sqrt(metal::fdim(scatter, before.rise.variance));
+                    const float grain = level.size * typical;
+                    const float population = grain_population(place, grain);
+                    const float variance = metal::fdim(scatter, before.rise.variance) * level.hidden() * (1.0F - evenness) / population;
+                    const Dual<2> mean_depth = near.rise * level.seen + known * unseen;
+                    const auto varied_depth = [&] {
+                        const Dual<2> draw = grain_deviation(place, grain, 0.0F, 0.0F, branch(seed, as_type<uint>(level.size))) * metal::sqrt(population);
+                        return mean_depth * uneven(draw, lognormal_deviation(safe_div(metal::sqrt(variance), mean_depth.value)));
+                    };
                     return with<&Impression::rise, &Impression::pressed, &Impression::tone>(near,
-                        max(near.rise * level.seen + known * unseen + fluctuation, 0.0F) + lost * metal::sqrt(level.hidden()),
+                        (variance > 0.0F ? varied_depth() : mean_depth) + lost * metal::sqrt(level.hidden()),
                         near.pressed * level.seen + far.pressed * unseen,
                         metal::mix(far.tone, near.tone, level.seen));
                 };

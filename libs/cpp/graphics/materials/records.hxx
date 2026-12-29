@@ -284,7 +284,7 @@ auto name_in(const material_node& node) -> std::string;
 
 auto preset_graph(const Catalog& catalog, const Definition& definition, const glz::generic& row) -> std::expected<Listed_preset, scheduling::Failure>;
 
-auto preset_record(const Catalog& catalog, const Definition& definition, std::string_view name) -> std::optional<Record>;
+auto preset_record(const Catalog& catalog, const Definition& definition [[clang::lifetimebound]], std::string_view name) -> std::optional<const Record&>;
 
 auto updated(const Catalog& catalog, const Record& record) -> Record;
 

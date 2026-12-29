@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/bake.h"
@@ -114,7 +115,7 @@ auto controls_of(const material_stage& record, std::span<const std::byte> held, 
                        | std::views::join
                        | std::ranges::to<std::vector>();
             };
-            return parameter.part != nullptr ? nested(stage_named(parameter.part)) : std::vector<Control>{};
+            return data::outcomes::borrowed(parameter.part).transform([&](const char& first) { return nested(stage_named(&first)); }).value_or(std::vector<Control>{});
         };
         const auto count = std::size_t{std::max(parameter.count, 1U)};
         const bool counted = parameter.count > 0U;
@@ -158,6 +159,7 @@ auto settings(const material_parameter& parameter) -> std::vector<double> {
     auto values =
         parameter.case_count > 0U ? choices | std::ranges::to<std::vector>() : numbers | std::views::filter([](double value) static { return std::isfinite(value); }) | std::ranges::to<std::vector>();
     std::ranges::sort(values);
+    values.erase(std::ranges::unique(values).begin(), values.end());
     return values;
 }
 
@@ -279,7 +281,7 @@ auto limits::expect_bounded_at_limits(std::string_view stage) -> void {
         std::ranges::for_each(std::views::enumerate(subject.controls), [&](const auto& entry) {
             const auto& [index, control] = entry;
             const auto values = settings(*control.parameter);
-            const auto ends = values.empty() ? std::vector<double>{} : std::vector{values.front(), values.back()};
+            const auto ends = values.size() < 2U ? values : std::vector{values.front(), values.back()};
             std::ranges::for_each(ends, [&](double value) {
                 const auto changed = with(subject, control, value);
                 CAPTURE(control.path, value, changed.answer.message);
@@ -321,18 +323,26 @@ auto limits::expect_controls_shown(std::string_view stage) -> void {
     const std::array views{Site{.at = {}, .texel = record.width / float{side}}, sites[1], sites[0]};
     std::map<std::string, bool> shown;
     const auto look = [&](const Subject& subject) {
-        const auto seen_in = [&](const material_design& design) {
+        decltype(compiled(*subject.design)) original;
+        std::array<std::optional<decltype(measured(*original, views.front(), side))>, views.size()> baseline{};
+        const auto differs = [&](const material_design& design) {
             const auto program = compiled(design);
-            return views | std::views::transform([&](const Site& site) { return measured(*program, site, side); }) | std::ranges::to<std::vector>();
+            return std::ranges::any_of(std::views::indices(views.size()), [&](std::size_t index) {
+                auto& still = baseline[index];
+                const auto before = [&] {
+                    auto& held = original ? original : (original = compiled(*subject.design));
+                    return still.emplace(measured(*held, views[index], side));
+                };
+                return measured(*program, views[index], side) != (still ? *still : before());
+            });
         };
-        const auto still = seen_in(*subject.design);
         std::ranges::for_each(subject.controls, [&](const Control& control) {
             auto path = control.path;
             std::erase_if(path, [](char letter) static { return letter >= '0' && letter <= '9'; });
             bool& seen = shown[path];
             const auto changes = [&](double value) {
                 const auto changed = with(subject, control, value);
-                return changed.design != nullptr && seen_in(*changed.design) != still;
+                return changed.design != nullptr && differs(*changed.design);
             };
             seen = seen || std::ranges::any_of(settings(*control.parameter), changes);
         });

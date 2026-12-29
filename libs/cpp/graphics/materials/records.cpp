@@ -20,6 +20,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <optional>
 #include <ranges>
@@ -677,10 +678,9 @@ auto spelled(const Definition& part, const glz::generic& value, const std::strin
                                                                            : std::nullopt;
 }
 
-auto standing_on(const Catalog& catalog, const Record& record, std::optional<const Record&> inherited) -> std::optional<Record> {
+auto standing_on(const Catalog& catalog, const Record& record, std::optional<const Record&> inherited) -> std::optional<const Record&> {
     const bool own = !record.base.empty() && !(inherited && inherited->base == record.base);
-    auto preset = own ? preset_record(catalog, *record.definition, record.base) : std::nullopt;
-    return std::move(preset).or_else([&] { return inherited.transform([](const Record& held) static { return held; }); });
+    return own ? preset_record(catalog, *record.definition, record.base).or_else([&] { return inherited; }) : inherited;
 }
 
 struct Record_decoder {
@@ -1443,7 +1443,7 @@ auto Decoder::step(Step& held, const glz::generic& value, const std::string& pla
         const auto lay = [&] {
             const bool alone = std::ranges::all_of(*object, [](const auto& row) static { return row.first == "stage" || row.first == "name" || row.first == "on" || row.first == "with"; });
             const auto usual = alone && !definition->presets.empty() ? preset_record(catalog, *definition, definition->presets.front().name) : std::nullopt;
-            held = {.record = usual.value_or(blank(*definition))};
+            held = {.record = usual ? *usual : blank(*definition)};
             return accepted();
         };
         return definition && usable(*definition) ? lay()
@@ -1692,17 +1692,21 @@ auto preset_graph(const Catalog& catalog, const Definition& definition, const gl
     });
 }
 
-auto preset_record(const Catalog& catalog, const Definition& definition, std::string_view name) -> std::optional<Record> {
+auto preset_record(const Catalog& catalog, const Definition& definition [[clang::lifetimebound]], std::string_view name) -> std::optional<const Record&> {
     return definition.preset(name).and_then([&](const material_preset& preset) {
-        const Importer reader{.catalog = catalog, .fields = borrowed(preset.fields, preset.field_count)};
-        return reader.step(*preset.node, std::string{name})
-            .transform([&](Step made) {
-                made.record.name.clear();
-                made.record.base = name;
-                made.record.source.clear();
-                return std::optional{std::move(made.record)};
-            })
-            .value_or(std::nullopt);
+        const auto& look = definition.looks[static_cast<std::size_t>(&preset - definition.presets.data())];
+        std::call_once(look.decoded, [&] {
+            const Importer reader{.catalog = catalog, .fields = borrowed(preset.fields, preset.field_count)};
+            look.basis = reader.step(*preset.node, look.name)
+                             .transform([&](Step step) {
+                                 step.record.name.clear();
+                                 step.record.base = look.name;
+                                 step.record.source.clear();
+                                 return std::make_shared<const Record>(std::move(step.record));
+                             })
+                             .value_or(nullptr);
+        });
+        return borrowed(look.basis.get());
     });
 }
 

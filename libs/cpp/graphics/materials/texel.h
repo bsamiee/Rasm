@@ -281,7 +281,7 @@ static inline material_highlight material_highlight_resolved(const material_high
     const packed_float2 leaning = {power * own.moment.x + slope_covariance.x, power * own.moment.y + slope_covariance.y};
     const float length = __builtin_sqrtf(leaning.x * leaning.x + leaning.y * leaning.y);
     const float most = whole > length ? whole : length;
-    const float share = most > 0.0F ? 1.0F / most : 0.0F;
+    const float share = most >= __FLT_MIN__ ? 1.0F / most : 0.0F;
     const material_highlight resolved = {__builtin_sqrtf(__builtin_sqrtf(whole < 1.0F ? whole : 1.0F)), {leaning.x * share, leaning.y * share}};
     return resolved;
 }
@@ -290,7 +290,7 @@ static inline material_highlight material_highlight_joined(const material_highli
     const float own = (1.0F - second_share) * first.roughness * first.roughness * (first.roughness * first.roughness);
     const float other = second_share * second.roughness * second.roughness * (second.roughness * second.roughness);
     const float power = own + other;
-    const float share = power > 0.0F ? 1.0F / power : 0.0F;
+    const float share = power >= __FLT_MIN__ ? 1.0F / power : 0.0F;
     const material_highlight joined = {__builtin_sqrtf(__builtin_sqrtf(power)), {(own * first.moment.x + other * second.moment.x) * share, (own * first.moment.y + other * second.moment.y) * share}};
     return joined;
 }

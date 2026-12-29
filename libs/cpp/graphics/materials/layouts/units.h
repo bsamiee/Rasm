@@ -920,8 +920,15 @@ public:
 
     [[gnu::always_inline]] auto courses(const Set_out_wall& set, const Dual<2> trim) const -> Laid_units {
         const auto seen = [&](const float3 held) { return float2(held[lanes.x], held[lanes.y]); };
-        const auto met = [&](const Laid_units& held, const Unit_place& unit) __attribute__((always_inline)) {
+        const auto met = [&](const Laid_units& held, const Unit_place& found) __attribute__((always_inline)) {
             return by_reference([&]() __attribute__((always_inline)) {
+                const float3 reach = metal::abs(solid.point) + margin + float3(grid.pitch, grid.pitch.x);
+                const auto supported = [&](const Unit_box box) {
+                    const float3 low(box.low);
+                    const float3 high(box.high);
+                    return Unit_box{metal::select(-reach, low, metal::isfinite(low)), metal::select(reach, high, metal::isfinite(high))};
+                };
+                const Unit_place unit = with<&Unit_place::whole, &Unit_place::piece, &Unit_place::nominal>(found, supported(found.whole), supported(found.piece), supported(found.nominal));
                 const auto opened = [&] {
                     const float2 low = seen(2.0F * float3(unit.nominal.low) - float3(unit.piece.low));
                     const float2 high = seen(2.0F * float3(unit.nominal.high) - float3(unit.piece.high));
@@ -1320,7 +1327,8 @@ MEANING("The wall itself under 0, or the zone counted from 1 whose courses are l
             const Unit_place unit = module.at(float3(0.0F, 0.0F, low.z), rows, corners, part.first);
             const float3 middle = 0.5F * (float3(unit.whole.low) + float3(unit.whole.high));
             const bool3 centered(along == material_landing_middle, up == material_landing_middle, false);
-            return metal::select(float3(0.0F), metal::select(float3(unit.nominal.low), middle, centered), sawn);
+            const float3 anchor = metal::select(float3(unit.nominal.low), middle, centered);
+            return metal::select(float3(0.0F), anchor, sawn && metal::isfinite(anchor));
         };
         const float3 shift = metal::any(sawn) ? landed() : float3(0.0F);
         const Bond_lines lines{wall.lines, wall.edges, first.xy - shift.xy, origin};

@@ -131,6 +131,8 @@ struct Graph {
 
 // --- [LISTING]
 
+struct Record;
+
 struct Preset {
     Preset(std::string called, std::string evidence, std::vector<Node> record, std::vector<Node> fields)
         : name{std::move(called)}, source{std::move(evidence)}, graph{std::move(record), std::move(fields), 0U} {}
@@ -138,6 +140,8 @@ struct Preset {
     std::string name;
     std::string source;
     Graph graph;
+    mutable std::once_flag decoded{};
+    mutable std::shared_ptr<const Record> basis{};
 };
 
 struct Span_in_record {
