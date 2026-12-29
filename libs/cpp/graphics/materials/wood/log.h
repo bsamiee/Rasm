@@ -439,15 +439,15 @@ struct Wood_sample {
 };
 
 struct Cut_wood {
-    uint kind;
-    Wood_sample cells;
     float3 tint MEANING("Color of the walls between the open cells");
     float3 floor MEANING("Color the open ones show");
-    float mouth MEANING("Share of the light in them their mouths let out");
+    Wood_sample cells;
     Dual<2> relief;
+    uint kind;
+    float mouth MEANING("Share of the light in them their mouths let out");
     float flash MEANING("Light the whole face flashes back over what the mean wood does");
-    Dual<2> furrows MEANING("Single fibers it was cut through, as steep as 1 in the mean, and nothing where they are finer than the pixel") = 0.0F;
     float resolved = 0.0F;
+    Dual<2> furrows MEANING("Single fibers it was cut through, as steep as 1 in the mean, and nothing where they are finer than the pixel") = 0.0F;
     packed_float3 ray MEANING("Way the cells of a ray run"){0.0F, 0.0F, 0.0F};
     float radiating MEANING("Share of the face those cells take") = 0.0F;
 };
@@ -1181,15 +1181,15 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
         const Surface_state faced = fibers.faced(held.with<&Surface_state::stock, &Surface_state::element>(at, held.unit.own.element != 0U ? held.unit.own.element : cut.log),
             at,
             heading,
-            {uint(point.knot.value > 0.5F ? material_wood_knot : material_wood_grain),
-                {solid, pore},
-                sawn,
+            {sawn,
                 safe_div(floors, float3(porous.value + eaten.value + parted.value), cell_floor),
-                mouth,
+                {solid, pore},
                 cleft + swollen,
+                uint(point.knot.value > 0.5F ? material_wood_knot : material_wood_grain),
+                mouth,
                 wood.chatoyance * metal::exp2(board.z) * (1.0F - fibrous.value) / (1.0F - usual / wall_density) * (1.0F - core.value),
-                furrows,
                 resolved,
+                furrows,
                 packed_float3(outward),
                 radiating.value});
         const auto ended = [&]() __attribute__((always_inline)) {

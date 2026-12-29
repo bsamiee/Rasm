@@ -152,30 +152,33 @@ typedef struct SUBJECT(pattern) material_loss_sizes {
     }
 
     template <uint Visits, typename State, typename Paint, typename Merge>
-    auto scattered(const Surface_state& held, const Surface_location& at, const float spacing, const float stray, const uint seed, const State empty, const Paint paint, const Merge merged) const
+    [[gnu::always_inline]] auto scattered(
+        const Surface_state& held, const Surface_location& at, const float spacing, const float stray, const uint seed, const thread State& empty, const Paint& paint, const Merge& merged) const
         -> State {
-        const auto clusters = distribution();
-        const float density = clusters.ceiling();
-        const Boolean_model law{
-            .size = 2.0F * most,
-            .least = metal::max(0.5F, safe_div(least, most) * metal::exp2(float(count() - 1U))),
-            .falloff = metal::exp2(exponent),
-            .levels = count(),
-            .spacing = spacing * metal::rsqrt(density),
-            .stray = stray
-        };
-        const auto placed = [&](const State& before, const Boolean_element<2>& body) __attribute__((always_inline)) {
-            const float2 offset = float2(body.local[0].value, body.local[1].value) * body.radius;
-            const Surface_location middle = at.shifted(float3(-offset, 0.0F)).widened(0.0F);
-            const float open = bare > 0.0F ? patches(weakness(middle, held), 1.0F - bare, 0.5F).value : 1.0F;
-            const float accepted = clusters.accepted(middle, 2.0F * body.radius, branch(origin(held), 3U)) * open;
-            return body.draw.x < accepted ? paint(before, with<&Boolean_element<2>::draw>(body, float4(body.draw.x / accepted, body.draw.yzw))) : before;
-        };
-        const auto combined = [&](const State& before, const State& after, const Boolean_level level) __attribute__((always_inline)) {
-            const float share = level.seen < 1.0F ? level.share * rate(held).value / density : level.share;
-            return merged(before, after, with<&Boolean_level::share>(level, share));
-        };
-        return boolean_fold<2, Visits>(law, at, seed, empty, placed, combined);
+        return by_reference([&]() __attribute__((always_inline)) -> State {
+            const auto clusters = distribution();
+            const float density = clusters.ceiling();
+            const Boolean_model law{
+                .size = 2.0F * most,
+                .least = metal::max(0.5F, safe_div(least, most) * metal::exp2(float(count() - 1U))),
+                .falloff = metal::exp2(exponent),
+                .levels = count(),
+                .spacing = spacing * metal::rsqrt(density),
+                .stray = stray
+            };
+            const auto placed = [&](const State& before, const Boolean_element<2>& body) __attribute__((always_inline)) {
+                const float2 offset = float2(body.local[0].value, body.local[1].value) * body.radius;
+                const Surface_location middle = at.shifted(float3(-offset, 0.0F)).widened(0.0F);
+                const float open = bare > 0.0F ? patches(weakness(middle, held), 1.0F - bare, 0.5F).value : 1.0F;
+                const float accepted = clusters.accepted(middle, 2.0F * body.radius, branch(origin(held), 3U)) * open;
+                return body.draw.x < accepted ? paint(before, with<&Boolean_element<2>::draw>(body, float4(body.draw.x / accepted, body.draw.yzw))) : before;
+            };
+            const auto combined = [&](const State& before, const State& after, const Boolean_level level) __attribute__((always_inline)) {
+                const float share = level.seen < 1.0F ? level.share * rate(held).value / density : level.share;
+                return merged(before, after, with<&Boolean_level::share>(level, share));
+            };
+            return boolean_fold<2, Visits>(law, at, seed, empty, placed, combined);
+        });
     }
 #endif
 } material_loss_sizes;

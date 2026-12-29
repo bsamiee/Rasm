@@ -266,9 +266,9 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
     const auto reach_of = [&](const uint kind) { return chosen(kind, [&](const device auto& matter) { return matter.reach(beyond); }); };
     const float lit = daylight * ground.surroundings.visibility.value * ground.local_visibility;
     const auto grown = [&](const uint kind) { return kind < species ? metal::saturate(safe_div(lit, leaves.first[kind].light, 1.0F)) : 1.0F; };
-    const auto section = [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) {
+    const auto section = [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) __attribute__((always_inline)) {
         const float2 chance = piece.drawn(3U).xy;
-        const auto present = [&] {
+        const auto present = [&]() __attribute__((always_inline)) {
             const Heaped_section shape =
                 piece.kind < species ? leaves.first[piece.kind].rested(piece, along, across, dryness).lying : debris.first[piece.kind - species].piece.section(piece, along, across);
             const auto broken = [&] {
@@ -278,7 +278,7 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
             const float margin = piece.kind < species ? leaves.first[piece.kind].leaf.form.tooth : broken();
             return with<&Heaped_section::lies>(shape, (piece.kind >= species || chance.x >= blown) && shape.edge.value < 0.5F * ground.stock.footprint() + piece.size * margin);
         };
-        return chance.y < grown(piece.kind) ? present() : Heaped_section{.edge = INFINITY, .lies = false};
+        return chance.y < grown(piece.kind) ? by_reference(present) : Heaped_section{.edge = INFINITY, .lies = false};
     };
     const auto left = [&](const uint kind, const float lost) { return heap_of(kind).unseen(ground.stock, reach_of(kind), grown(kind) * (kind < species ? 1.0F - lost : 1.0F)); };
     const Heap heap = fold(kinds, Heap{}, [&](const uint kind, const Heap& held) __attribute__((always_inline)) { return heap_of(kind).laid(held, ground.stock, reach_of(kind), kind, section); });
