@@ -1,6 +1,5 @@
 #pragma once
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -23,7 +22,6 @@ public:
     static auto held() -> std::uint64_t;
 
 private:
-    static inline constinit std::atomic<std::uint64_t> held_bytes{0U};
     std::unique_ptr<std::byte[]> first_;
     std::size_t size_;
 };
