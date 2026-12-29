@@ -103,6 +103,7 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
         View view;
         view.stage.size = {.width = wide, .height = wide};
         view.history.rounds = 4U;
+        view.history.settled = static_cast<float>(frames * wide * wide);
         const auto reflected = [](std::uint32_t x, std::uint32_t y) static { return (x / 4U + y / 4U) % 2U == 0U ? 0.1F : 0.8F; };
         const auto noise = [](std::uint32_t x, std::uint32_t y, std::size_t draw) static {
             const auto hashed = ((std::size_t{y} * wide + x) * 2'654'435'761U ^ draw * 40'503U) * 2'246'822'519U;
