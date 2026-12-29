@@ -28,7 +28,8 @@ struct Flat_scene {
         const Steps<most_tiles> tiles(metal::is_null_texture(occupied) ? 0U : (occupied.get_num_mip_levels() + tile_halvings - 1U) / tile_halvings);
         const auto widest = [&](const uint index, const int) {
             const uint halvings = (tiles.count - index) * tile_halvings;
-            const float4 greatest = occupied.read(edge_texels, cell >> int(halvings), int2(0), halvings - tile_halvings);
+            const uint mip = halvings - tile_halvings;
+            const float4 greatest = occupied.read(metal::min(uint2(cell) >> halvings, texture_extent(occupied, mip) - 1U), mip);
             return metal::any(greatest > 0.0F) ? 0 : int((1U << halvings) - 1U);
         };
         return fold(tiles, 0, widest, [](const int found) { return found == 0; });
