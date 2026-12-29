@@ -11,7 +11,7 @@ internal import Testing
 struct ParticleSystemTests {
     private static let birth = simulation_particle_birth(life: 3...3, radius: 0.001...0.001)
 
-    private static func system(_ emissions: simulation_particle_emission...) -> ParticleSystem { ParticleSystem(sources: emissions.map { emission in .burst(emission, of: birth) }) }
+    private static func system(_ emissions: simulation_particle_emission...) -> ParticleSystem { ParticleSystem(sources: emissions.map { emission in .burst(.box, emission, of: birth) }) }
 
     @Test func aSystemThatEndsSaysWhen() {
         let frame = EffectFrame(size: .zero, budget: .full)
@@ -26,7 +26,7 @@ struct ParticleSystemTests {
     @Test func aStoreHoldsTheBurstsThatLiveAtOnce() { #expect(Self.system(.init(burst: 50, start: 1), .init(burst: 50, start: 2)).most() >= 100) }
 
     @Test func aLifeOfLessThanNothingLeavesABurstUndrawn() {
-        let system = ParticleSystem(sources: [.burst(.init(burst: 1), of: .init(life: -2 ... -1, radius: 0.001...0.001))])
+        let system = ParticleSystem(sources: [.burst(.box, .init(burst: 1), of: .init(life: -2 ... -1, radius: 0.001...0.001))])
         expectNoDifference(system.passes(context: .idle, budget: .full).count, 0)
     }
 

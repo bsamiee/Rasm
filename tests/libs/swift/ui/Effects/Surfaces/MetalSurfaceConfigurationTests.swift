@@ -1,6 +1,7 @@
 internal import CustomDump
 internal import Interface
 @unsafe @preconcurrency internal import QuartzCore
+internal import Rendering
 internal import Testing
 
 @testable internal import Effects

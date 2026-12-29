@@ -29,7 +29,7 @@ extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer
     @Test func aTurningBorderHasTheColorsOfItsShader() throws {
         let (edge, middle) = (SIMD3(1.0, 0, 0), SIMD3(0, 0, 1.0))
         let host = RegionLineLayer()
-        host.show(try #require(Self.drawing(.rotating, colors: ColorGradient(colors: [edge, middle].map { color in PerceptualColor(gamut: .displayP3, linear: color) }, interpolation: .linear))))
+        host.show(Self.drawing(.rotating, colors: ColorGradient(colors: [edge, middle].map { color in PerceptualColor(gamut: .displayP3, linear: color) }, interpolation: .linear)))
         let tones = try #require(host.layer.cone).map { color in PerceptualColor(cgColor: color)?.linear(.displayP3) ?? .zero }
         #expect(tones.count > 2)
         #expect(simd_distance(tones[0], edge) < 1e-5)

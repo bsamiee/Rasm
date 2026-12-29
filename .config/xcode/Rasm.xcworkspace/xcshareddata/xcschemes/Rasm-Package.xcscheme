@@ -120,9 +120,6 @@
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Viewport" BuildableName="Viewport" BlueprintName="Viewport" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ParametersLayout" BuildableName="ParametersLayout" BlueprintName="ParametersLayout" ReferencedContainer="container:../.."></BuildableReference>
-            </BuildActionEntry>
-            <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ChartsLayout" BuildableName="ChartsLayout" BlueprintName="ChartsLayout" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">

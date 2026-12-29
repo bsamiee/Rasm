@@ -23,7 +23,9 @@ struct VectorDrawingTests {
             .fill(triangle(size: 12), with: VectorPaint())
         ]
         let rows = nodes.reduce(into: VectorRows()) { rows, node in rows.append(node) }
-        #expect([rows.nodes.count, rows.paths.count, rows.points.count] == [4, 2, 8])
+        #expect(rows.nodes.count == 4)
+        #expect(rows.paths.count == 2)
+        #expect(rows.points.count == 8)
     }
 
     @Test(

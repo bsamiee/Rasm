@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import EffectsLayout
+internal import Rendering
 internal import Testing
 
 @testable internal import Effects

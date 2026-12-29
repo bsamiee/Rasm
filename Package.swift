@@ -160,11 +160,11 @@ func layouts() throws -> [Target] {
             case .some(let module): String(module.output.1)
             case nil: fatalError("Missing module in \(map)")
             }
+        let members = files.filter { $0.hasPrefix("\(folder)/") }.map { String($0.dropFirst(folder.count + 1)) }
         switch name {
-        case "Denoising", "MaterialsLayout", "Meshes": return .systemLibrary(name: name, path: path)
+        case "Denoising", "MaterialsLayout", "Meshes", _ where !members.contains { $0.contains(/\.(?:c|cpp|m|mm)$/) }: return .systemLibrary(name: name, path: path)
         default:
             let dependencies = declarations.matches(of: /\buse\s+(\w+)/).map { Target.Dependency.target(name: String($0.output.1)) }
-            let members = files.filter { $0.hasPrefix("\(folder)/") }.map { String($0.dropFirst(folder.count + 1)) }
             let linksFrameworks = declarations.contains(/\blink\s+framework\b/)
             let excluded = members.filter { $0.hasPrefix("processor/") || $0.contains(/\.(?:cmake|in|jq|json|metal|sh|txt)$/) || ($0.hasSuffix(".mm") && !linksFrameworks) }
             let settings = members.contains { $0.contains(/\.[cm]$/) } ? cSettings + [.unsafeFlags([nativeInclude])] : nil
