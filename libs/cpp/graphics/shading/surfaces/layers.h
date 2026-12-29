@@ -157,6 +157,18 @@ struct Interface {
     }
 
     auto entered(const Visible_facets at) const -> float3 { return 1.0F - (1.0F - at.lost) * (*this)(at.cosine); }
+
+    auto mean_entry(const Visible_facets around) const -> float3 {
+        const auto across_critical_angle = [&] {
+            const float ratio = film.layer.index / ambient;
+            const float cone = ratio * ratio;
+            const float cosine = around.cosine;
+            const float outside = cosine * metal::sqrt(1.0F - cone);
+            const float inside = metal::sqrt(1.0F - cone * (1.0F - cosine * cosine));
+            return metal::mix(entered({around.lost, outside}), entered({around.lost, inside}), cone);
+        };
+        return film.weight > 0.0F && film.layer.thickness > 0.0F && film.layer.index < ambient ? across_critical_angle() : entered(around);
+    }
 };
 
 // --- [LAYERS]
@@ -181,7 +193,7 @@ struct Lacquer {
 
     auto index() const -> float { return interface.beneath / interface.ambient; }
 
-    auto entered() const -> float3 { return index() < 1.0F ? float3(1.0F - mean_dielectric_fresnel(index())) : interface.entered(facets.visible()); }
+    auto entered() const -> float3 { return index() < 1.0F ? float3(1.0F - mean_dielectric_fresnel(index())) : interface.mean_entry(facets.visible()); }
 
     auto entered(const float3 direction) const -> float3 { return refraction_cosine(direction.z, index()) > 0.0F ? interface.entered(facets.visible(direction)) : float3(0.0F); }
 
@@ -491,7 +503,7 @@ struct Base {
             .flash = seen,
             .remaining = held.flash * safe_div(1.0F - seen.share, 1.0F - held.flashing().share),
             .glints = context.glints,
-            .body = safe_div(crossing, held.interface.entered(around)),
+            .body = safe_div(crossing, held.interface.mean_entry(around)),
             .repeated = held.repeated() * safe_div(at.lost, around.lost),
             .strayed = {safe_div(glass.upward, usual.upward), glass.downward},
             .softened = context.softened,
