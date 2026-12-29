@@ -130,7 +130,6 @@ Family toolchains:
 - Set `CMAKE_LINKER_TYPE` to choose another installed linker
 - Linux targets build with PIC and `-glldb`
 - Linux libraries need glibc 2.34 and load libc, libm, libdl and libpthread alone, read from a release `rasm-meshes`
-- Lint and fix presets pass `-p .` to clang-tidy, which reads each file's compiler and libc++ headers from the compilation database
 - The `win-arm64` and `win-x64` presets inherit `release` and build the libraries without their suites. In `flakenv exec --dev-shell windows -- nx build rasm-materials -c win-arm64`, the host compiler runs the generators and the cross-compiler writes the Windows DLLs
 - The MinGW triplet builds Embree with its internal task system. On ARM64 the toolchain reads the Windows declarations before switching Embree's intrinsics to Clang vector indexing. Meshes use oneTBB directly
 - With `BUILD_TESTING=OFF`, CMake removes the suite and benchmark features from the manifest defaults. Unreal also omits the single-architecture Apple libraries and the picture encoder
@@ -353,7 +352,7 @@ Clang tooling:
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
 - VS Code uses the workspace CMake and leaves configuration to setup and Nx. clangd indexes the original headers, skips CMake’s generated header verification units and runs background indexing at low priority. Nx reuses up to `parallel` single-worker clangd processes with background indexing off. Both keep preambles in memory
 - Standalone sources take their language and dialect from the `compile_flags.txt` beside them. `.clangd` supplies it for SwiftPM headers
-- Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read. Background indexing skips `.hxx`
+- Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read
 - The shading suites and kernels share their input layouts in `probes.h` and `fields/noise_inputs.h`. CMake verifies both headers as C2y and publishes their compilation commands to clangd
 - It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `libs/cpp/graphics/emulation`, `products/cli/mahak` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
@@ -483,7 +482,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Shaders search source folders alone, as a generated folder in the flags would compile them again for each preset. Pass `OPTIONS -I<folder>` to read `presets.h`
 - The materials project supplies its stage declarations and public headers in `INTERFACE`. Their contents pair the shader library with its listing
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
-- `EMBED` links the Metal library into `__TEXT,__metallib`. For object libraries, `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`
+- `EMBED` links the Metal library into `__TEXT,__metallib`. Object linting needs the compiled shader only for the sources that `EMBEDDED_IN` names, which use `#embed "<target>.metallib"`
 - Release builds move the sources and line tables of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture, and compress its functions. An archive finds its pipelines by the hash of a function, which neither changes
 - Call `target_metal_archive` before `target_metallib` so the build keeps the linked library. Extracting the script’s functions after stripping changes their hashes and breaks archive lookup
 - With `FROM <recipe.jq> TIMINGS <table.tsv> SOURCES <files>…`, the archive target reads cold compiler times and the declarations in those sources. Materials keeps the seconds per kernel in `compilation.tsv`. `nx archive rasm-materials -c release` prints the selected counts by family, translation times and bytes shipped in the archive
