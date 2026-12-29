@@ -488,7 +488,7 @@ const plugin = Plugin({
                     const distinctRows = Array.dedupeWith(rows, (left, right) => left.product === right.product);
                     const sanitizer = variant?.sanitized === true ? variant.name : undefined;
                     return {
-                        commands: distinctRows.map((row) => invokeIn(joinDefined(derivedData, sanitizer, row.codeCoverage ? 'coverage' : undefined), 'build-for-testing', row.scheme, ...testArguments(row, variant), ...(variant?.flags ?? []))),
+                        commands: distinctRows.map((row) => invokeIn(joinDefined(derivedData, sanitizer, row.codeCoverage ? 'coverage' : undefined), 'build-for-testing', row.scheme, 'DISABLE_STALE_FILE_REMOVAL=YES', ...testArguments(row, variant), ...(variant?.flags ?? []))),
                         ...(sanitizer === undefined && distinctRows.every(({ codeCoverage }) => !codeCoverage) && logOptions(variant?.name ?? configurationOf('test'))),
                     };
                 };

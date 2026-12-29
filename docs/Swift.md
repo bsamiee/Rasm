@@ -253,6 +253,7 @@ Inference rules:
 - Nx retains compiler records even when compilation fails. Missing inputs prompt incremental analysis, then a rebuild in `DerivedData-analysis` if records are still missing
 - Module checks share the recovered log under a lock. A missing compiler invocation after recovery fails the check
 - `test` builds and runs its test products in one cached task, and `build-for-testing` builds them once for the suites with a host
+- Each test build stages a new bundle. Its plan covers only part of the workspace, so `DISABLE_STALE_FILE_REMOVAL=YES` keeps Xcode from deleting other schemes' frameworks and Clang analysis reports. Ordinary builds and analysis still remove stale files
 - Build tool plugins count as dependencies of the targets using them, with each file their sources name by a path in the package
 - Targets holding `.metal` sources hash the version of `metal`
 - Paths in script phases, build rules, and their file lists count as inputs of the app
