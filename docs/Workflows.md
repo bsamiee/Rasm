@@ -61,7 +61,8 @@ GitHub environment `release` accepts `main`. Configure each publisher for the re
 - Chrome takes a Google access token. Use `nx deploy <project>` to create a store listing and commit its item ID before release
 - A Rhino plug-in lists the native libraries it ships through its project references in `packs`. For a plug-in that supports both systems, Windows builds the DLLs for each processor before the Mac packs both Yak archives
 - Blender Extensions and Yak read tokens from Doppler through GitHub
-- Runners on macOS import Apple Development and Developer ID certificates, notarize releases and publish configured Sparkle feeds
+- A fresh signed delivery selects the newest Xcode, installs its Metal toolchain if missing and imports Apple Development and Developer ID certificates. A retry with a saved archive skips those steps
+- macOS runners notarize apps and publish their configured Sparkle feeds
 - Unreal plug-ins need an installed engine and a host project. Nx packs a Fab archive per engine on that host
 
 ### [02.2]-[INSTALLATION]
@@ -87,4 +88,4 @@ node products/developer/nx/workspace/follow-lock.ts .github/workflows/*.yml
 gh-actions-lock --no-narrow --no-interactive
 ```
 
-After a move, compare `LanguageExt.Core` in `Directory.Packages.props` with the version under `.cache/nuget-local/languageext.core`. Restores fail when the catalog names a version the new feed lacks.
+Keep the Rust overlay revision that supplies the nightly in `rust-toolchain.toml` when a platform update selects an older overlay. Compare `LanguageExt.Core` in `Directory.Packages.props` with the version under `.cache/nuget-local/languageext.core`. Restores fail when the catalog names a version the new feed lacks.

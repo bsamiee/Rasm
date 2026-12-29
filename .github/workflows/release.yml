@@ -48,7 +48,7 @@ jobs:
                   ref: ${{ github.ref }}
             - &nix
               name: Set up Nix
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@059d5ee15101029620eadb5b6f16f1dd45472183 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@19ba3c2d8a520f3fd911c227b984d53ad257b7dd # main
             - &install
               name: Install workspace dependencies
               run: dev-setup pnpm
@@ -355,9 +355,20 @@ jobs:
               run: |-
                   playwright install --no-shell chromium
                   [[ "${RUNNER_OS}" != Linux ]] || playwright-nix-ld
+            - name: Select the newest Xcode and install its Metal toolchain
+              if: &sign ${{ matrix.signed && steps.delivery.outputs.restored != 'true' }}
+              shell: bash
+              run: |-
+                  DEVELOPER_DIR="$(for app in /Applications/Xcode*.app; do
+                      build="$(plutil -extract CFBundleVersion raw "${app}/Contents/Info.plist")"
+                      printf '%s\t%s\n' "${build}" "${app}/Contents/Developer"
+                  done | sort -V | tail -n 1 | cut -f 2)"
+                  export DEVELOPER_DIR
+                  printf 'DEVELOPER_DIR=%s\n' "${DEVELOPER_DIR}" >> "${GITHUB_ENV}"
+                  xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
             - id: development
               name: Import Apple Development certificate
-              if: &sign ${{ matrix.signed && steps.delivery.outputs.restored != 'true' }}
+              if: *sign
               uses: &certificates apple-actions/import-codesign-certs@v7.2.0
               with:
                   p12-file-base64: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
