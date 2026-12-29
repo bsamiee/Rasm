@@ -200,19 +200,17 @@ auto launch_of(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipeline
     const bool fixed = simd_all(stated > 0U);
     const simd_ulong3 one{1U, 1U, 1U};
     const auto grid = grid_dimensions(pass.grid);
-    const auto flexible = [&]() -> simd_ulong3 {
+    const auto flexible = [&] {
         const auto width = std::min({lanes, bounds.width, most});
         const auto rows = most / width;
         const auto height = std::clamp(pass.grid.height, 1UZ, std::min(bounds.height, rows));
-        return {width, height, std::clamp(pass.grid.depth, 1UZ, std::min(bounds.depth, rows / height))};
+        return simd_ulong3{width, height, std::clamp(pass.grid.depth, 1UZ, std::min(bounds.depth, rows / height))};
     };
-    const auto chosen = [&]() -> simd_ulong3 {
-        return pass.unit == scheduling_unit_simdgroups ? simd_ulong3{lanes, 1U, 1U}
-               : pass.group                            ? grid_dimensions(*pass.group)
-               : counts_groups(pass)                   ? simd_ulong3{std::min(most, bounds.width), 1U, 1U}
-                                                       : flexible();
-    };
-    const auto wanted = fixed ? stated : chosen();
+    const auto wanted = fixed                                     ? stated
+                        : pass.unit == scheduling_unit_simdgroups ? simd_ulong3{lanes, 1U, 1U}
+                        : pass.group                              ? grid_dimensions(*pass.group)
+                        : counts_groups(pass)                     ? simd_ulong3{std::min(most, bounds.width), 1U, 1U}
+                                                                  : flexible();
     const bool allowed = simd_all(wanted > 0U) && simd_all(wanted <= grid_dimensions(bounds)) && wanted.x <= most / wanted.y / wanted.z
                          && (!fixed || !pass.group || counts_groups(pass) || simd_equal(wanted, grid_dimensions(*pass.group)))
                          && (pass.unit != scheduling_unit_simdgroups || wanted.x * wanted.y * wanted.z == lanes);

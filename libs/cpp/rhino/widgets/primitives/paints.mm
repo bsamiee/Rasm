@@ -426,7 +426,7 @@ auto draw_windows(id<MTLRenderCommandEncoder> encoder, std::span<const rhino_wid
 }
 
 auto path_of(Stroke& stroke, id<MTLDevice> device, const ON_3dPoint& origin) -> std::shared_ptr<Path_vertices> {
-    const auto prepare = [&]() -> std::shared_ptr<Path_vertices> {
+    const auto prepare = [&] {
         const std::span<const ON_Line> lines{stroke.segments};
         const auto continuous = [](const ON_Line& left, const ON_Line& right) static { return left.to == right.from; };
         const auto upload = [&] {

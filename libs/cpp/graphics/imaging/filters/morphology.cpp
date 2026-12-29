@@ -63,27 +63,15 @@ auto shaped(Plan& plan, Resource picture, const imaging_extremum& extremum, cons
         imaging_extremum_line{.radius = slant, .across = 1, .down = 1},
         imaging_extremum_line{.radius = slant, .across = -1, .down = 1}
     };
-    const auto axes = std::span{lines};
-    const auto used = [&]() -> std::span<const imaging_extremum_line> {
-        switch (extremum.shape) {
-        case imaging_extremum_shape_row:
-            return axes.first<1>();
-        case imaging_extremum_shape_column:
-            return axes.subspan<1, 1>();
-        case imaging_extremum_shape_square:
-        case imaging_extremum_shape_octagon:
-            return axes.first(side == 0.0F ? 1UZ : slant == 0.0F ? 2UZ : axes.size());
-        case imaging_extremum_shape_table:
-            return {};
-        }
-        __builtin_verbose_trap("imaging", "An extremum has one of five shapes");
-    };
+    const bool column = extremum.shape == imaging_extremum_shape_column;
+    const auto count = column || extremum.shape == imaging_extremum_shape_row || side == 0.0F ? 1UZ : slant == 0.0F ? 2UZ : lines.size();
+    const auto used = std::span{lines}.subspan(column ? 1UZ : 0UZ, count);
     const auto margin = 2U * static_cast<std::uint32_t>(std::abs(slant));
     auto content = plan.picture(scheduling_format_rgba32_float);
     const auto extent = [margin](std::uint32_t length) { return std::min<std::uint32_t>(length + margin, imaging_extremum_longest_side); };
     content.extent[0] = extent(content.extent[0]);
     content.extent[1] = extent(content.extent[1]);
-    return swept(plan, picture, content, used(), output);
+    return swept(plan, picture, content, used, output);
 }
 
 auto planned(const imaging_extremum& extremum, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

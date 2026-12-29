@@ -171,7 +171,7 @@ auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder) -> s
         const bool cached = std::ranges::all_of(tables, [&](const Supplied& table) { return read_image(file(table), *table.image); });
         return cached ? std::expected<void, std::string>{} : run(plan, images).and_then([&] { return each(tables, [&](const Supplied& table) { return write_image(file(table), *table.image); }); });
     };
-    const auto render_strokes = [&]() -> std::expected<void, std::string> {
+    const auto render_strokes = [&] {
         const scheduling_request request{.width = proof.columns, .height = proof.rows, .wanted = role_mask(std::array{imaging_warp_strokes_role_offsets})};
         return with_plan(drawing, request, imaging_warp_strokes_plan, refusal_message, [&](const scheduling_plan& plan) {
             const auto& plane = pictures.allocate(imaging_print_role_strokes, {.lanes = 2U, .width = proof.columns, .height = proof.rows});

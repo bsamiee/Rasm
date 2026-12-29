@@ -153,7 +153,7 @@ auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& ra
 
 extern "C" auto material_atlas_create(
     const material_library* library, const mesh_body* mesh, const mesh_raster* raster, material_atlas* _Nullable* _Nonnull atlas, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&]() -> std::expected<void, Failure> {
+    return answered(data::outcomes::borrowed(error), contain([&] {
         return on_device(*library).and_then([&](const Library& held) { return opened(held, *mesh, *raster); }).transform([&](std::unique_ptr<material_atlas> made) { *atlas = made.release(); });
     }));
 }
