@@ -968,6 +968,7 @@ auto Command_slot::order(std::span<const Storage> accesses) -> void {
         const auto heap = Mapping::pages_of(storage.root);
         std::ranges::for_each(filled(heap), [&](id<MTLHeap> pages) { retain(pages); });
         [resident addAllocation:storage.allocation];
+        storage.resource != storage.root ? [resident addAllocation:storage.resource] : void();
         [resources addObject:storage.resource];
         own.add(storage);
         in_flight.add(storage);
