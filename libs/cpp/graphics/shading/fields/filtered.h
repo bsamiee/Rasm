@@ -334,8 +334,7 @@ struct Section_moments {
     }
 
     MEANING("Of the same section with its heights drawn out") auto stretched(const float factor) const -> Section_moments {
-        const float squared_factor = factor * factor;
-        return {height * factor, square * squared_factor, power * squared_factor, slope * factor, leaning * squared_factor, bend * factor};
+        return {height * factor, square * factor * factor, power * factor * factor, slope * factor, leaning * factor * factor, bend * factor};
     }
 
     auto response(const float2 blur_rate = 0.0F) const -> Response<float> {

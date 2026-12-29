@@ -1065,7 +1065,11 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
                 const float made = tool.share * reach.plane.reached * (1.0F - kept * kept) * -expm1(-safe_div(depth, scratched, INFINITY));
                 const float spread = phase * finer_relief * metal::sqrt(scratched);
                 const float scattering = gritty ? -expm1(-spread * spread) : 1.0F;
-                const float matte = metal::mix(before.scattered, scattering, made);
+                const float remaining_light = before.scattered * (1.0F - made);
+                const float scattered = scattering * made;
+                const float matte = remaining_light + scattered;
+                const float previous = roughness_variance(before.roughness);
+                const float variance = safe_div(remaining_light * previous + scattered * roughness_variance(pass.roughness), matte, previous);
 
                 const float remaining = metal::max(before.scratch - gone.value * tool.share, 0.0F);
                 const bool deepest = scratched * made >= remaining;
@@ -1078,7 +1082,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
                     .renewed = metal::mix(before.renewed, 1.0F, made),
                     .scattered = matte,
                     .crushed = metal::mix(before.crushed, safe_div(gritty ? scratched : tool.ridge(), pass.whitening), made),
-                    .roughness = mixed_roughness(before.roughness, pass.roughness, safe_div(scattering * made, matte)),
+                    .roughness = variance_roughness(variance),
                     .scratch = deepest ? scratched * made : remaining,
                     .scratcher = deepest ? index : before.scratcher,
                     .splinter = tearing.y > 0.0F && tearing.x >= torn.x ? tearing : torn

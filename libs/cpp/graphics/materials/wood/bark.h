@@ -255,7 +255,7 @@ struct Bark_furrow {
                 const Dual<2> at = crack.edge + crack.opening - radius;
                 const Dual<2> distance = at * safe_div(1.0F, at.value < 0.0F ? radius : shoulder, 1.0F / FLT_EPSILON);
                 const Dual<2> rounded = smoothstep(-1.0F, 1.0F, distance) * 2.0F - 1.0F;
-                return bark.furrow(rounded, 1.0F) * sound * -parting.depth * crack.presence;
+                return saturate(-bark.furrow(rounded, 1.0F)) * sound * parting.depth * crack.presence;
             };
             const Dual<2> gap = split ? crack.within(crack.opening) * sound * crack.presence : Dual<2>();
             return {
