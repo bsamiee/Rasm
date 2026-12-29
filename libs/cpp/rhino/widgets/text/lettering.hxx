@@ -65,7 +65,7 @@ struct Placed_glyph {
     ON_2dPoint at;
     double angle;
 
-    auto operator==(const Placed_glyph&) const -> bool = default;
+    auto operator==(const Placed_glyph& other) const -> bool { return at == other.at && std::is_eq(angle <=> other.angle); }
 };
 
 struct Raster_key {
@@ -75,7 +75,7 @@ struct Raster_key {
     ON_4iRect region;
     std::vector<Placed_glyph> glyphs;
 
-    auto operator==(const Raster_key&) const -> bool = default;
+    auto operator==(const Raster_key& other) const -> bool { return ink == other.ink && accent == other.accent && std::is_eq(angle <=> other.angle) && region == other.region && glyphs == other.glyphs; }
 };
 
 struct Raster {

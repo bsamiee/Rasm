@@ -264,6 +264,8 @@ auto snap_tracks_of(const Reader& reader, const ON_Xform& motions) -> std::vecto
 
 auto aid(const Guide& guide [[clang::lifetime_capture_by(getter)]], CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error>;
 
+auto apply(const Guide& guide [[clang::lifetime_capture_by(getter)]], CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error>;
+
 template <typename Step>
     requires std::invocable<Step&>
 auto first_answer(Step step) -> std::invoke_result_t<Step&>::value_type {

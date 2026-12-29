@@ -129,7 +129,7 @@ struct Attribute {
             [&](const Transparency& transparency) { attrs.SetDitherTransparencyEffect(transparency.amount); },
             [&](const Tint& tint) { attrs.m_ObjectColor = tint.color.WindowsRGB(); },
             [&](const Fade& fade) { attrs.SetColorFadeEffect(fade.color, fade.amount); },
-            [&](const rhino_diagonal_hatch& hatch) { attrs.SetDiagonalHatchEffect(hatch.strength, static_cast<float>(hatch.width * pixel_scale)); },
+            [&](const rhino_diagonal_hatch& hatch) { attrs.SetDiagonalHatchEffect(hatch.strength, static_cast<float>(static_cast<double>(hatch.width) * pixel_scale)); },
             [&](const Edge& edge) { attrs.m_nTEColor = edge.color.WindowsRGB(); },
             [&](const Outline& outline) { attrs.m_nTSiColor = outline.color.WindowsRGB(); },
             [&](const rhino_wireframe& wireframe) {
@@ -422,9 +422,8 @@ private:
                               const ON_UUID& id) { return document.and_then([&id](const CRhinoDoc& source) { return borrowed(source.LookupObject(id)); }); };
         const auto ids = std::ranges::fold_left(scopes, std::optional{ON_SimpleArray<ON_UUID>{}}, [&held](std::optional<ON_SimpleArray<ON_UUID>> objects, const Scope& scope) {
             return scope.objects.Count() == 0 ? std::nullopt : std::move(objects).transform([&](ON_SimpleArray<ON_UUID> listed) {
-                const std::span<const ON_UUID> stated{scope.objects.Array(), static_cast<std::size_t>(scope.objects.Count())};
                 listed.Append(scope.objects.Count(), scope.objects.Array());
-                std::ranges::for_each(stated | std::views::transform(held) | std::views::join, [&listed](const CRhinoObject& object) { append_members(object, listed); });
+                std::ranges::for_each(scope.objects | std::views::transform(held) | std::views::join, [&listed](const CRhinoObject& object) { append_members(object, listed); });
                 return listed;
             });
         });

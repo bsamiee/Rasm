@@ -506,7 +506,7 @@ public:
             const std::optional<List_access> shown = align ? access() : std::nullopt;
             const rhino_range frame = shown ? shown->list->rows->frame : rhino_range{};
             return borrowed(frame.count == plane_components ? shown->list.get() : nullptr)
-                .transform([&](List& list) {
+                .transform([&](rhino::widgets::List& list) {
                     const std::span<const Value> values = slice(list.values, frame);
                     const ON_Plane plane = plane_at([values](std::size_t index) { return values[index].current; });
                     ON_BoundingBox local = bounds_of(list, std::nullopt, now);

@@ -108,7 +108,7 @@ auto Pass_pipelines::compiled(const Pass::Format& format, const Stage& stage) co
     return {
         .vertex = stage.vertex,
         .fragment = stage.fragment,
-        .state = graphics::scheduling::required<id<MTLRenderPipelineState>>(state, error, stage.fragment.name.UTF8String).transform_error(refusal_of).value_or(nil),
+        .state = graphics::scheduling::required<id<MTLRenderPipelineState>>(state, error, graphics::scheduling::text(stage.fragment.name)).transform_error(refusal_of).value_or(nil),
         .destination = stage.destination,
         .topology = stage.topology,
         .format = format

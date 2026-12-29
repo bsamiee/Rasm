@@ -111,8 +111,8 @@ auto Triangulation::add(const ON_Mesh& mesh, const ON_Xform& to_object, bool by_
     const auto base = static_cast<std::uint32_t>(positions.size());
     const auto count = mesh.VertexCount();
     const bool stated = mesh.HasVertexNormals();
-    const auto turned = filled(ON_Xform{ON_Xform::IdentityTransformation}, values::Rhino_error::invalid, [&to_object](ON_Xform& normals) {
-        return to_object.GetSurfaceNormalXform(normals) != 0.0;
+    const auto turned = filled(ON_Xform{ON_Xform::IdentityTransformation}, values::Rhino_error::invalid, [&to_object](ON_Xform& turn) {
+        return to_object.GetSurfaceNormalXform(turn) != 0.0;
     }).value_or(ON_Xform::IdentityTransformation);
     positions.append_range(std::views::indices(count) | std::views::transform([&](int index) { return to_object * mesh.Vertex(index); }));
     normals.append_range(std::views::indices(count) | std::views::transform([&](int index) { return stated ? ON_3fVector{turned * ON_3dVector{mesh.m_N[index]}} : ON_3fVector::ZeroVector; }));
@@ -647,8 +647,8 @@ auto Layout::of(const CRhinoDoc& document, const CRhinoDisplayPipeline& pipeline
         });
     };
     std::ranges::for_each(*surfaces, [&](const Surface& surface) { layout.slots.try_emplace(surface.slot); });
-    std::ranges::for_each(std::views::enumerate(layout.slots | std::views::values), [](const auto& row) static {
-        const auto& [area, slot] = row;
+    std::ranges::for_each(std::views::enumerate(layout.slots | std::views::values), [](auto&& row) static {
+        auto& [area, slot] = row;
         slot.area = static_cast<std::uint32_t>(area);
     });
     std::vector<std::expected<Met, values::Rhino_error>> met;

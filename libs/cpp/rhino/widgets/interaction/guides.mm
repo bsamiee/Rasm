@@ -337,11 +337,6 @@ auto permits(const Guide& guide, CRhinoGetPoint& getter) -> void {
     getter.EnableCurveSnapArrow(curve_marks);
 }
 
-auto apply(const Guide& guide, CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error> {
-    std::ranges::for_each(guide.base, [&](const ON_3dPoint& base) { getter.SetBasePoint(base, true); });
-    return aid(guide, getter).transform([&] { permits(guide, getter); });
-}
-
 auto add_previews(const Guide& guide, CRhinoXformObjectList& previews) -> void {
     const auto whole = [](const CRhinoObjRef& preview) static { return preview.GeometryComponentIndex() == ON_COMPONENT_INDEX::UnsetComponentIndex; };
     std::ranges::for_each(guide.previews | std::views::filter(whole), [&](const CRhinoObjRef& preview) { previews.AddObject(preview, true); });
@@ -351,6 +346,11 @@ auto add_previews(const Guide& guide, CRhinoXformObjectList& previews) -> void {
 
 auto aid(const Guide& guide, CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error> {
     return apply_constraint(guide, getter).transform([&] { point_aids(guide, getter); });
+}
+
+auto apply(const Guide& guide, CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error> {
+    std::ranges::for_each(guide.base, [&](const ON_3dPoint& base) { getter.SetBasePoint(base, true); });
+    return aid(guide, getter).transform([&] { permits(guide, getter); });
 }
 
 Defined_drag::Defined_drag(Subject& subject)

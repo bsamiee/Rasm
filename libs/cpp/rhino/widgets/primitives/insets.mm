@@ -233,7 +233,7 @@ auto Shot_key::of(const Exposure& exposure, const Frame& frame, std::uint64_t de
     const ON_3dmView& view = source.View();
     const auto& styles = document.SectionStyleTable();
     const auto section_style = [&styles](std::uint64_t digest, int index) { return mixed(digest, borrowed(styles[index]).transform(&ON_SectionStyle::ContentVersionNumber).value_or(0U)); };
-    const auto clipping = view.m_clipping_planes
+    auto clipping = view.m_clipping_planes
                           | std::views::transform([serial = document.RuntimeSerialNumber()](const ON_ClippingPlaneInfo& plane) { return borrowed(CRhinoObject::FromId(serial, plane.m_plane_id)); })
                           | std::views::join;
     ON_Xform model;
@@ -620,11 +620,11 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
 }
 
 auto Capture::Renderer::render(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& parent, id<MTLDevice> device) -> std::optional<Inset_image> {
-    const std::uint64_t defined = reader.list().defined;
-    const auto& authored = current(subjects, defined, [&](std::uint64_t) { return subjects_of(reader.rows(), inset.data.model); }).stated;
+    const std::uint64_t revision = reader.list().defined;
+    const auto& authored = current(subjects, revision, [&](std::uint64_t) { return subjects_of(reader.rows(), inset.data.model); }).stated;
     shots.erase(shots.lower_bound(reader.placement().copies), shots.end());
     return authored.and_then([&](const Subjects& stated) { return exposure_of(reader, inset, candidate, parent, stated); }).and_then([&](const Exposure& exposure) {
-        auto key = Shot_key::of(exposure, *reader.evaluation().frame, defined, *changes);
+        auto key = Shot_key::of(exposure, *reader.evaluation().frame, revision, *changes);
         const auto slot = shots.find(candidate.run);
         const auto exposed = [&](const Shot& held) { return std::optional{Inset_image{.texture = held.texture, .scale = exposure.scale, .bottom_up = held.bottom_up}}; };
         const auto draw = [&] {
