@@ -10,7 +10,9 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/limits.hxx"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/numerics/iteration.h"
 #include "paths.h"
@@ -32,13 +34,13 @@ struct Distance_map {
         const auto column = [&](double x, std::size_t count) { return std::clamp(x, 0.0, static_cast<double>(count - 1UZ)); };
         const auto x = column(cell.x, width);
         const auto y = column(cell.y, pixels.size() / width);
-        const auto i = static_cast<std::size_t>(x);
-        const auto j = static_cast<std::size_t>(y);
+        const auto left = static_cast<std::size_t>(x);
+        const auto top = static_cast<std::size_t>(y);
         const auto row = [&](std::size_t index) {
             const auto line = pixels.subspan(index * width, width);
-            return std::lerp(double{line[i].x}, double{line[std::min(i + 1UZ, width - 1UZ)].x}, x - static_cast<double>(i));
+            return std::lerp(double{line[left].x}, double{line[std::min(left + 1UZ, width - 1UZ)].x}, x - static_cast<double>(left));
         };
-        return std::lerp(row(j), row(std::min(j + 1UZ, pixels.size() / width - 1UZ)), y - static_cast<double>(j)) >= gap;
+        return std::lerp(row(top), row(std::min(top + 1UZ, pixels.size() / width - 1UZ)), y - static_cast<double>(top)) >= gap;
     }
 
     auto cut(Path_record& made, const Measured_contour& line) const -> void {
@@ -51,8 +53,10 @@ struct Distance_map {
         std::ranges::merge(line.distances, std::views::iota(1UZ, count) | std::views::transform(distance), std::back_inserter(samples));
         const auto sides = samples | std::views::transform(clear) | std::ranges::to<std::vector<std::uint8_t>>();
         const bool starts = sides.front() != 0U;
-        auto ends = std::views::iota(1UZ, samples.size()) | std::views::filter([&](std::size_t i) { return sides[i - 1UZ] != sides[i]; }) | std::views::transform([&](std::size_t i) {
-            return shading::bisected<16>(shading::Bisection{samples[i - 1UZ], samples[i]}, [&](double middle) { return clear(middle) == (sides[i - 1UZ] != 0U); }).middle();
+        auto ends = std::views::iota(1UZ, samples.size()) | std::views::filter([&](std::size_t index) { return sides[index - 1UZ] != sides[index]; }) | std::views::transform([&](std::size_t index) {
+            return shading::bisected<16>(shading::Bisection{.before = samples[index - 1UZ], .after = samples[index]}, [&](double middle) {
+                return clear(middle) == (sides[index - 1UZ] != 0U);
+            }).middle();
         }) | std::ranges::to<std::vector>();
         const bool closed = line.closed && ends.empty();
         const bool joined = starts && line.closed && !ends.empty();
@@ -101,24 +105,24 @@ struct Paired {
     bool closed;
 
     auto draw(Path_record& made, double share) const -> void {
-        const auto points = std::views::zip_transform([&](simd_double2 a, simd_double2 b) { return packed(a + (b - a) * share); }, from, to) | std::ranges::to<std::vector>();
+        const auto points = std::views::zip_transform([&](simd_double2 start, simd_double2 end) { return packed(start + (end - start) * share); }, from, to) | std::ranges::to<std::vector>();
         made.polyline(points, closed);
     }
 };
 
-auto matched(const Course& a, const Course& b, float spacing) -> Paired {
-    const auto length = std::max(a.length(), b.length());
-    const auto closed = a.line.closed && b.line.closed;
+auto matched(const Course& first, const Course& last, float spacing) -> Paired {
+    const auto length = std::max(first.length(), last.length());
+    const auto closed = first.line.closed && last.line.closed;
     const auto count = static_cast<std::size_t>(std::clamp(std::ceil(length / double{spacing}), 1.0, double{vector_curve_limit}));
     auto shares = std::views::indices(count + (closed ? 0UZ : 1UZ))
                   | std::views::transform([&](std::size_t at) { return static_cast<double>(at) / static_cast<double>(count); })
                   | std::ranges::to<std::vector>();
-    shares.append_range(a.knots());
-    shares.append_range(b.knots());
+    shares.append_range(first.knots());
+    shares.append_range(last.knots());
     std::ranges::sort(shares);
     shares.erase(std::ranges::unique(shares, [](double x, double y) static { return y - x <= 0x1p-30; }).begin(), shares.end());
     const auto sample = [&](const Course& course) { return shares | std::views::transform([&](double share) { return course.point(share); }) | std::ranges::to<std::vector>(); };
-    return {.from = sample(a), .to = sample(b), .closed = closed};
+    return {.from = sample(first), .to = sample(last), .closed = closed};
 }
 
 auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend blend) -> std::expected<Path_record, scheduling_refusal> {

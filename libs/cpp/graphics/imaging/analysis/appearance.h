@@ -218,14 +218,14 @@ MEANING("Up to 8 colors that stand for a list of them, by falling share of the w
 
 // --- [OCTAVES]
 
-static inline int32_t imaging_appearance_mirrored(const int32_t at, const int32_t count) { return at < 0 ? -at : at >= count ? 2 * count - 2 - at : at; }
+static inline ptrdiff_t imaging_appearance_mirrored(const ptrdiff_t at, const ptrdiff_t count) { return at < 0 ? -at : at >= count ? 2 * count - 2 - at : at; }
 
-static inline void imaging_appearance_smoothed(const float* _Nonnull const source, float* _Nonnull const target, const int32_t columns, const int32_t rows, const int32_t upright) {
-    const int32_t stride = upright != 0 ? columns : 1;
-    const int32_t length = upright != 0 ? rows : columns;
-    for (int32_t row = 0; row < rows; row++) {
-        for (int32_t column = 0; column < columns; column++) {
-            const int32_t place = upright != 0 ? row : column;
+static inline void imaging_appearance_smoothed(const float* _Nonnull const source, float* _Nonnull const target, const ptrdiff_t columns, const ptrdiff_t rows, const ptrdiff_t upright) {
+    const ptrdiff_t stride = upright != 0 ? columns : 1;
+    const ptrdiff_t length = upright != 0 ? rows : columns;
+    for (ptrdiff_t row = 0; row < rows; row++) {
+        for (ptrdiff_t column = 0; column < columns; column++) {
+            const ptrdiff_t place = upright != 0 ? row : column;
             const float* const held = source + row * columns + column;
             const float near = held[(imaging_appearance_mirrored(place - 1, length) - place) * stride] + held[(imaging_appearance_mirrored(place + 1, length) - place) * stride];
             const float far = held[(imaging_appearance_mirrored(place - 2, length) - place) * stride] + held[(imaging_appearance_mirrored(place + 2, length) - place) * stride];
@@ -266,7 +266,7 @@ static inline imaging_appearance_octave imaging_appearance_formed(const float* _
     float energy = 0.0F;
     packed_float2 direction = {0.0F, 0.0F};
     packed_float2 crossing = {0.0F, 0.0F};
-    for (int32_t row = 0; row < rows - 1; row++) {
+    for (ptrdiff_t row = 0; row < rows - 1; row++) {
         const float* const line = band + row * columns;
         const float* const next = line + columns;
         float sizes = 0.0F;
@@ -304,9 +304,9 @@ static inline float imaging_appearance_persistence(const float* _Nonnull const f
     float squares = 0.0F;
     float other_squares = 0.0F;
     float products = 0.0F;
-    for (int32_t row = 0; row < rows; row++) {
+    for (ptrdiff_t row = 0; row < rows; row++) {
         const float* const line = fine + 2 * row * stride;
-        for (int32_t at = 0; at < columns; at++) {
+        for (ptrdiff_t at = 0; at < columns; at++) {
             const float* const cell = line + 2 * at;
             const float one = 0.25F * (__builtin_fabsf(cell[0]) + __builtin_fabsf(cell[1]) + __builtin_fabsf(cell[stride]) + __builtin_fabsf(cell[stride + 1]));
             const float other = __builtin_fabsf(coarse[row * columns + at]);
@@ -360,7 +360,7 @@ static inline void imaging_appearance_transform(float* _Nonnull const waves, flo
 }
 
 static inline float imaging_appearance_regularity(const float* _Nonnull const band, const int32_t columns, const int32_t rows, float* _Nonnull const waves) {
-    const int32_t near = 6;
+    const ptrdiff_t near = 6;
     ptrdiff_t side = imaging_appearance_echo_side;
     while (side > columns || side > rows) {
         side = side / 2;

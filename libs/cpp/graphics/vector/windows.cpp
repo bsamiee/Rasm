@@ -515,14 +515,12 @@ private:
 
     auto scratch(const scheduling_resource& content) -> Slice { return {.resource = plan_.get().scratch(content)}; }
 
-    template <std::size_t Size>
-    static auto over(const char (&function)[Size], std::uint32_t width, std::uint32_t height = 1U) -> scheduling_pass {
-        return {.function = function, .grid = {width, height, 1U}, .cut = scheduling_axis_flags_all};
+    static auto over(const auto& function, std::uint32_t width, std::uint32_t height = 1U) -> scheduling_pass {
+        return {.function = std::data(function), .grid = {width, height, 1U}, .cut = scheduling_axis_flags_all};
     }
 
-    template <std::size_t Size>
-    static auto in_groups(const char (&function)[Size], std::uint32_t width, std::uint32_t height = 1U) -> scheduling_pass {
-        return {.function = function, .grid = {width, height, 1U}, .unit = scheduling_unit_groups, .group = {simd_group, 1U, 1U}, .cut = scheduling_axis_flags_all};
+    static auto in_groups(const auto& function, std::uint32_t width, std::uint32_t height = 1U) -> scheduling_pass {
+        return {.function = std::data(function), .grid = {width, height, 1U}, .unit = scheduling_unit_groups, .group = {simd_group, 1U, 1U}, .cut = scheduling_axis_flags_all};
     }
 
     static auto bound(std::span<const Slice> slices, std::span<const std::uint32_t> slots = {}) -> std::vector<scheduling_argument> {

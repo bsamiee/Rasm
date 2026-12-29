@@ -14,12 +14,14 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "control.h"
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "evaluation.h"
 #include "field.h"
@@ -171,7 +173,7 @@ constexpr std::array stroke_members{field_member{.kind = field_member_kind_made,
 auto farthest(packed_float2 extent) -> float { return extent.x > 0.0F && extent.y > 0.0F ? std::hypot(extent.x, extent.y) : std::numeric_limits<float>::infinity(); }
 
 auto kinds() -> std::span<const field_type> {
-    static const std::array listed{
+    [[clang::no_destroy]] static const std::array listed{
         kind_of<field_value>("field_value", {.constant = [](const void* record, const packed_float4*, std::size_t, packed_float4* value) -> std::uint32_t {
             *value = loaded<field_value>(record).value;
             return 1U;
@@ -259,9 +261,9 @@ auto kinds() -> std::span<const field_type> {
 auto stirred(packed_float4 from, packed_float4 to, float share, field_blend blend) -> packed_float4 {
     const auto even = [&] {
         const auto entered = [](packed_float4 value) static { return shading_rgb_to_oklab({.x = value.x, .y = value.y, .z = value.z}); };
-        const auto a = entered(from);
-        const auto b = entered(to);
-        return shading_oklab_to_rgb({.x = std::lerp(a.x, b.x, share), .y = std::lerp(a.y, b.y, share), .z = std::lerp(a.z, b.z, share)});
+        const auto start = entered(from);
+        const auto end = entered(to);
+        return shading_oklab_to_rgb({.x = std::lerp(start.x, end.x, share), .y = std::lerp(start.y, end.y, share), .z = std::lerp(start.z, end.z, share)});
     };
     const auto pigment = [&] {
         const auto band = [&](std::size_t index) {
@@ -271,9 +273,9 @@ auto stirred(packed_float4 from, packed_float4 to, float share, field_blend blen
                 const float held = std::clamp(light, 1.0e-3F, 1.0F);
                 return std::pair{(1.0F - held) * (1.0F - held) / (2.0F * held), light - held};
             };
-            const auto [a, low] = reflected(from);
-            const auto [b, high] = reflected(to);
-            const float ratio = std::lerp(a, b, share);
+            const auto [start, low] = reflected(from);
+            const auto [end, high] = reflected(to);
+            const float ratio = std::lerp(start, end, share);
             return 1.0F / (ratio + 1.0F + std::sqrt(ratio * (ratio + 2.0F))) + std::lerp(low, high, share);
         };
         const auto weights = std::span{shading_band_weights};
@@ -761,8 +763,8 @@ auto store_answers(const field_storage& storage, const std::vector<Followed>& ev
         [&](const Followed& found) { store(room(found), found.control, answer(found, *plans[found.control.field - 1UZ].constant)); });
 }
 
-auto lowered(const field_graph& graph, const field_storage* _Nullable stated) -> field_lowered {
-    const field_storage storage = stated != nullptr ? *stated : field_storage{};
+auto lowered(const field_graph& graph, std::optional<const field_storage&> stated) -> field_lowered {
+    const field_storage storage = stated.value_or(field_storage{});
     const auto results = borrowed(graph.results, graph.result_count) | std::views::transform([](std::uint32_t number) { return number - 1UZ; });
     std::vector<Planned> plans;
     std::ranges::for_each(std::views::indices(graph.field_count), [&](std::size_t index) { plans.push_back(planned(graph, plans, index)); });
@@ -811,7 +813,7 @@ auto lowered(const field_graph& graph, const field_storage* _Nullable stated) ->
     const auto fault = broken ? broken : earliest(varying | std::views::transform(fault_of));
     const auto crowded = order.size() > field_steps_limit ? std::optional{Refused{.cause = field_refusal_steps, .field = readings.field(order.back()) + 1UZ}} : places.refused;
     const auto stopped = fault ? fault : crowded;
-    const auto chained = [&] { return stated != nullptr ? Lowering{.graph = graph, .readings = readings, .roots = varying, .places = places.of}.chained(order) : Chain{}; };
+    const auto chained = [&] { return stated ? Lowering{.graph = graph, .readings = readings, .roots = varying, .places = places.of}.chained(order) : Chain{}; };
     const auto laid = [&](const Chain& chain) { return chain.refused ? refusal(*chain.refused) : written(chain); };
     return stopped ? refusal(*stopped) : laid(chained());
 }
@@ -839,7 +841,7 @@ auto field_graph_lower(const field_graph* const graph, const field_storage* _Nul
     return contained([] { return refusal({.cause = field_refusal_memory, .field = 0UZ}); },
         [&] {
             const auto fault = refused(*graph);
-            return fault ? refusal(*fault) : lowered(*graph, storage);
+            return fault ? refusal(*fault) : lowered(*graph, borrowed(storage));
         });
 }
 

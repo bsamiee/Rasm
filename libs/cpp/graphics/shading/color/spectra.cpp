@@ -14,6 +14,8 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
+#include "spaces.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -69,16 +71,16 @@ auto primaries(float wavelength) -> simd_float3 {
 }
 
 auto visible(const shading_lamp& lamp) -> float {
-    const auto& samples = shading_spectrum_samples_visible;
-    const float step = (samples.longest - samples.shortest) / static_cast<float>(samples.count);
-    return std::ranges::fold_left(std::views::indices(samples.count), 0.0F, [&lamp, step, shortest = samples.shortest, offset = samples.offset](float sum, std::uint32_t index) {
-        const auto& observer = shading_spectrum_observer_cie_1931;
-        const float wavelength = shortest + step * (static_cast<float>(index) + offset);
-        const auto curves = std::span{observer.matching};
-        const float place = shading_table_place(wavelength, observer.shortest, observer.interval, static_cast<float>(curves.size() - 1UZ));
-        const auto row = std::min(static_cast<std::size_t>(place), curves.size() - 2UZ);
-        return sum + step * shading_between(curves[row], curves[row + 1UZ], place - static_cast<float>(row)).y * shading_lamp_power(lamp, wavelength);
-    });
+    const float step = (shading_spectrum_samples_visible.longest - shading_spectrum_samples_visible.shortest) / static_cast<float>(shading_spectrum_samples_visible.count);
+    return std::ranges::fold_left(std::views::indices(shading_spectrum_samples_visible.count),
+        0.0F,
+        [&lamp, step, shortest = shading_spectrum_samples_visible.shortest, offset = shading_spectrum_samples_visible.offset](float sum, std::uint32_t index) {
+            const float wavelength = shortest + step * (static_cast<float>(index) + offset);
+            const auto curves = std::span{shading_spectrum_observer_cie_1931.matching};
+            const float place = shading_table_place(wavelength, shading_spectrum_observer_cie_1931.shortest, shading_spectrum_observer_cie_1931.interval, static_cast<float>(curves.size() - 1UZ));
+            const auto row = std::min(static_cast<std::size_t>(place), curves.size() - 2UZ);
+            return sum + step * shading_between(curves[row], curves[row + 1UZ], place - static_cast<float>(row)).y * shading_lamp_power(lamp, wavelength);
+        });
 }
 
 }
@@ -102,7 +104,7 @@ auto shading_lamp_response(float temperature, std::size_t count, const float* _N
     const auto output = borrowed(gains, count * 3UZ);
     std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
         const auto row = source.subspan(index * 6UZ, 6UZ);
-        const shading_fluorescence body{.color = {row[0], row[1], row[2]}, .yield = row[3], .center = row[4], .width = row[5] / std::sqrt(8.0F * std::numbers::ln2_v<float>)};
+        const shading_fluorescence body{.color = {.x = row[0], .y = row[1], .z = row[2]}, .yield = row[3], .center = row[4], .width = row[5] / std::sqrt(8.0F * std::numbers::ln2_v<float>)};
         const auto gain = body.yield > 0.0F ? shading_fluorescence_gain<simd_float4>(body, spectrum) : simd_float3{};
         std::ranges::copy(std::array{gain.x, gain.y, gain.z}, output.subspan(index * 3UZ, 3UZ).begin());
     });

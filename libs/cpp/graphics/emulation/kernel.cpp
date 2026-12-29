@@ -138,7 +138,7 @@ auto kernels_in(const std::filesystem::path& library) -> std::expected<std::refe
 }
 
 auto kernel_named(std::string_view name, std::optional<const Kernel&> first) -> std::optional<const Kernel&> {
-    const auto found =
+    const auto* const found =
         data::outcomes::iterate(first ? &*first : nullptr, [name](const Kernel* _Nullable item) { return item != nullptr && item->name != name ? std::optional{item->next} : std::nullopt; });
     return data::outcomes::borrowed(found);
 }

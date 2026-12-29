@@ -12,7 +12,7 @@ enum {
     material_page_border = 8,
     material_page_slot = material_page_side + 2 * material_page_border,
     material_page_levels = 20,
-    material_page_keys = 1 << 13,
+    material_page_keys = 1U << 13U,
     material_page_probes = 32,
     material_points_together = 256
 };

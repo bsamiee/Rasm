@@ -9,6 +9,7 @@
 #include <numbers>
 #include <ranges>
 
+#include "data/parameters/vectors.h"
 #include "weather.h"
 
 namespace {
@@ -41,7 +42,11 @@ struct Sums {
         constexpr auto reflected = 0.2;
         const auto held = [](double value) static { return static_cast<float>(value); };
         return {
-            .beam = held(beam), .toward = {held(turned * north), held(up)}, .across = {held(north_north), held(turned * north_up), held(up_up)}, .sky = held(sky), .ground = held(reflected * level)
+            .beam = held(beam),
+            .toward = {held(turned * north), held(up)},
+            .across = {.x = held(north_north), .y = held(turned * north_up), .z = held(up_up)},
+            .sky = held(sky),
+            .ground = held(reflected * level)
         };
     }
 
@@ -49,7 +54,7 @@ struct Sums {
 
 private:
     auto upright_light() const -> double {
-        constexpr std::array around{packed_float3{1.0F, 0.0F, 0.0F}, packed_float3{0.0F, 0.0F, 1.0F}, packed_float3{-1.0F, 0.0F, 0.0F}, packed_float3{0.0F, 0.0F, -1.0F}};
+        constexpr std::array around{packed_float3{.x = 1.0F}, packed_float3{.z = 1.0F}, packed_float3{.x = -1.0F}, packed_float3{.z = -1.0F}};
         const auto lit = light(1.0);
         const auto sum = std::ranges::fold_left(around, 0.0, [&](double total, const packed_float3& normal) { return total + double{shading_climate_light_on(lit, normal)}; });
         return level > 0.0 ? sum / (static_cast<double>(around.size()) * level) : 0.0;
@@ -132,7 +137,7 @@ auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
     const auto held = humidity * vapor(temperature);
     const auto deficit = 0.5 * (vapor(temperature + range) + vapor(temperature - range)) - held;
     const auto pressure = shading_climate_pressure(climate.elevation);
-    const shading_weather_wind wind{.velocity = {climate.wind, 0.0F, 0.0F}, .roughness = climate.roughness};
+    const shading_weather_wind wind{.velocity = {.x = climate.wind}, .roughness = climate.roughness};
     const auto passing = shading_weather_wind_at(wind, 2.0F).x;
     const auto dried = [&](double missing, double absorbed) {
         return month_days * day_seconds * double{shading_climate_evaporation(static_cast<float>(temperature), static_cast<float>(missing), pressure, passing, static_cast<float>(absorbed))};
@@ -183,7 +188,7 @@ auto shading_climate_year_of(const shading_climate* const climate) noexcept -> s
         .swing =
             {.beam = over(high.beam, low.beam),
                 .toward = {over(high.toward.x, low.toward.x), over(high.toward.y, low.toward.y)},
-                .across = {over(high.across.x, low.across.x), over(high.across.y, low.across.y), over(high.across.z, low.across.z)},
+                .across = {.x = over(high.across.x, low.across.x), .y = over(high.across.y, low.across.y), .z = over(high.across.z, low.across.z)},
                 .sky = over(high.sky, low.sky),
                 .ground = over(high.ground, low.ground)},
         .drying = held(sum.drying),
@@ -213,7 +218,7 @@ auto shading_climate_storm_of(const shading_climate* const climate, float season
                 .seed = seed},
         .fall = {.rate = climate->rain_rate, .frozen = 1.0F / (1.0F + std::exp(1.7F * (air - melting) / climate->temperature_spread)), .temperature = 258.0F, .seed = seed},
         .seconds = climate->rain_rate > 0.0F ? depth * 3.6e6F / climate->rain_rate : 0.0F,
-        .drying = shading_climate_drying_on(year, {0.0F, 1.0F, 0.0F}) * (1.0F + season * year.drying_season) * 1000.0F / hours,
+        .drying = shading_climate_drying_on(year, {.y = 1.0F}) * (1.0F + season * year.drying_season) * 1000.0F / hours,
         .air = air
     };
 }

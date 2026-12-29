@@ -55,8 +55,8 @@ namespace graphics::imaging {
 class Multigrid {
 public:
     struct Level {
-        std::array<std::uint32_t, 3> cells;
-        scheduling_resource_kind kind;
+        std::array<std::uint32_t, 3> cells{};
+        scheduling_resource_kind kind{};
         scheduling::Resource faces{};
         scheduling::Resource drains{};
         scheduling_format format{scheduling_format_r32_float};

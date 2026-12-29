@@ -159,7 +159,8 @@ struct Exposure {
         const auto last = std::ranges::fold_left(std::views::iota(1, probes), Run{.from = 0, .side = side(edge, place(0))}, [&](const Run& open, int probe) {
             const auto next = side(edge, place(probe));
             const auto turned = [&] {
-                const auto at = bisected<halvings>(graphics::shading::Bisection{place(probe - 1), place(probe)}, [&](double middle) { return side(edge, middle) == open.side; }).middle();
+                const auto at =
+                    bisected<halvings>(graphics::shading::Bisection{.before = place(probe - 1), .after = place(probe)}, [&](double middle) { return side(edge, middle) == open.side; }).middle();
                 close(open, at);
                 return Run{.from = at, .side = next};
             };
@@ -318,10 +319,10 @@ auto inside(std::span<const Quadratic> outline, const Ruled_line& line, vector_f
 struct Hatcher {
     vector_hatch hatch;
     std::span<const Quadratic> outline;
+    Draws draws{.seed = hatch.seed};
     vector_fill_rule rule;
     simd_double2 heading{std::cos(double{hatch.family.angle}), std::sin(double{hatch.family.angle})};
     Ruled_line base{.origin = simd_double(simd_float2(hatch.family.origin)) + simd_double2{hatch.start[0], hatch.start[1]}, .heading = heading};
-    Draws draws{.seed = hatch.seed};
     double spacing{static_cast<double>(hatch.family.spacing)};
 
     shading::Hatch_pattern pattern{hatch.family};

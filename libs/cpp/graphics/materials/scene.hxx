@@ -11,6 +11,10 @@
 #include "scene.h"
 #include "texel.h"
 
+#ifndef __METAL_VERSION__
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_path_side = 8, material_path_steps = 16, material_stored_paths = 1U << 19U, material_shaded_lamps = 3, material_sky_sectors = 8, material_sky_rows = 512, material_sun_rings = 96 };
@@ -213,3 +217,7 @@ struct material_path_view {
 static_assert(sizeof(material_part) == sizeof(material_texel) + 112U && alignof(material_part) == 16U && sizeof(material_shape_instance) == 120U && sizeof(material_triangles) == 64U);
 static_assert(sizeof(material_vertex) == 36U && sizeof(material_rim) == 28U && __builtin_offsetof(material_rim, flags) == 24U);
 static_assert(sizeof(material_path) == 136U && sizeof(material_path_view) == 552U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 144U);
+
+#ifndef __METAL_VERSION__
+}
+#endif

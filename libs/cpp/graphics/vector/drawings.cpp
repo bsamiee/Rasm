@@ -119,14 +119,14 @@ struct Branch {
 };
 
 struct Surroundings {
-    Projective space{};
     simd_float4 tint{1, 1, 1, 1};
-    std::uint32_t level{vector_none};
     Box clip{Box::endless()};
+    std::uint64_t look{};
+    Projective space{};
+    std::uint32_t level{vector_none};
+    std::uint32_t depth{};
     bool knocks{};
     bool copied{};
-    std::uint32_t depth{};
-    std::uint64_t look{};
 };
 
 struct Drawing_rows {
@@ -250,7 +250,7 @@ auto checked(const vector_node& node, const Drawing_rows& rows) -> std::expected
 }
 
 auto same_plate_geometry(const vector_paint& first, const vector_paint& next, const Drawing_rows& rows) -> bool {
-    const auto alike = [](const auto& a, const auto& b) static { return std::ranges::equal(std::as_bytes(std::span{&a, 1UZ}), std::as_bytes(std::span{&b, 1UZ})); };
+    const auto alike = [](const auto& left, const auto& right) static { return std::ranges::equal(std::as_bytes(std::span{&left, 1UZ}), std::as_bytes(std::span{&right, 1UZ})); };
     const auto shape = [](auto point) static {
         point.color = packed_float4{0.0F, 0.0F, 0.0F, point.color.w};
         return point;
@@ -532,7 +532,15 @@ private:
 
     auto position() const -> Position {
         const auto count = [](const auto& rows) static { return static_cast<std::uint32_t>(rows.size()); };
-        return {count(items_), count(levels_), count(batches_), count(placements_), count(measured_), count(uneven_), count(looks_)};
+        return {
+            .items = count(items_),
+            .levels = count(levels_),
+            .batches = count(batches_),
+            .placements = count(placements_),
+            .measured = count(measured_),
+            .uneven = count(uneven_),
+            .looks = count(looks_)
+        };
     }
 
     auto reuse(std::size_t row, std::size_t count, const Branch& held) -> std::expected<void, scheduling_refusal> {
@@ -825,7 +833,7 @@ private:
         return !around.copied ? batched() : endless ? within("instances.column", std::hypot(stated.column.x, stated.column.y), 0.0, 0.0, node.item + 1U) : expanded();
     }
 
-    auto open_batch(vector_batch&& batch) -> void {
+    auto open_batch(vector_batch batch) -> void {
         batch.first_item = static_cast<std::uint32_t>(items_.size());
         batch.first_level = static_cast<std::uint32_t>(levels_.size());
         batches_.push_back(batch);

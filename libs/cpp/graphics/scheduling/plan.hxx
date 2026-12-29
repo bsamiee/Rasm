@@ -832,10 +832,10 @@ inline constexpr auto chain_of = [](const void* _Nullable fields) static {
         field_step step{};
         std::ranges::copy(held.rest.first(std::min(held.rest.size(), sizeof(step))), std::as_writable_bytes(std::span{&step, 1UZ}).begin());
         const auto kind = step.type > 0U && step.type <= std::numeric_limits<std::uint32_t>::digits ? field_kind_bit(step.type) : 0U;
-        return Steps{held.rest.subspan(std::min<std::size_t>(held.rest.size(), step.stride)), held.kinds | kind};
+        return Steps{.rest = held.rest.subspan(std::min<std::size_t>(held.rest.size(), step.stride)), .kinds = held.kinds | kind};
     };
     const auto records = std::span{bytes}.subspan(sizeof(header));
-    const auto kinds = std::ranges::fold_left(std::views::indices(std::min(header.steps, std::uint32_t{field_steps_limit})), Steps{records}, advance).kinds;
+    const auto kinds = std::ranges::fold_left(std::views::indices(std::min(header.steps, std::uint32_t{field_steps_limit})), Steps{.rest = records}, advance).kinds;
     return Field_chain{.bytes = std::move(bytes), .pictures = header.pictures, .form = constant(field_form_constant, form), .kinds = constant(field_kinds_constant, kinds)};
 };
 

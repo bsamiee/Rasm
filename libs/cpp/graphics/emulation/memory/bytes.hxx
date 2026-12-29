@@ -2,8 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <span>
+#include <vector>
 
 namespace graphics::emulation {
 
@@ -22,7 +22,7 @@ public:
     static auto held() -> std::uint64_t;
 
 private:
-    std::unique_ptr<std::byte[]> first_;
+    mutable std::vector<std::byte> bytes_;
     std::size_t size_;
 };
 

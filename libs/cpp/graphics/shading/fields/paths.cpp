@@ -42,7 +42,9 @@ struct Quadratic {
     Vector3 control;
     Vector3 end;
 
-    static auto approaching(Vector3 start, Vector3 leaving, Vector3 arriving, Vector3 end) -> Quadratic { return {start, 0.25 * (3.0 * (leaving + arriving) - start - end), end}; }
+    static auto approaching(Vector3 start, Vector3 leaving, Vector3 arriving, Vector3 end) -> Quadratic {
+        return {.start = start, .control = 0.25 * (3.0 * (leaving + arriving) - start - end), .end = end};
+    }
 
     auto length() const -> double {
         constexpr std::array gauss{std::pair{0.0, 0.5688888888888889}, std::pair{0.5384693101056831, 0.4786286704993665}, std::pair{0.9061798459386640, 0.2369268850561891}};
