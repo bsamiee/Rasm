@@ -1097,7 +1097,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
             const Dual<2> field = strewn ? undulation(held.stock, run * width, branch(seed, passes.count)) + normal_quantile(splintered) : Dual<2>(1.0F);
             const Dual<2> opening = strewn ? ramp_form().averaged(field) : field;
             const Dual<2> depth = opening.value <= 0.0F ? Dual<2>()
-                                  : met.distinct        ? crowned(1.0F)(met.edge / (opening * width)) * opening
+                                  : met.distinct        ? crowned(1.0F)(met.edge / (opening.value * width)) * opening
                                                         : Profile<Splintered>{{0.5F * met.breadth / width}}.averaged(field);
             return with<&Abraded::relief, &Abraded::loss, &Abraded::renewed, &Abraded::scattered>(cut,
                 with<&Worked_relief::height>(cut.relief, cut.relief.height - depth * width),
