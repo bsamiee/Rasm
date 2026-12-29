@@ -261,8 +261,9 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
         layout.View.Behavior.Link.Iter(link => canvas.DrawUrlAnnotation(local, link.AbsoluteUri).Dispose());
         _ = Backdrops.Drawn(canvas, pass, layout, context, local);
         bool geometric = layout.HasBackground && pass.Outlined(layout, local, 0f).Exists(shape => Background(canvas, pass, layout, context, local, shape));
-        _ = layout.View.Style.Role.Filter(_ => !geometric && !style.Shadows.IsEmpty)
-            .Iter(_ => Elevated(canvas, pass, layout, local, style.Cast(style.Shadows), layer: layerHint));
+        if (!geometric && layout.View.Style.Role.IsSome && !style.Shadows.IsEmpty)
+            Elevated(canvas, pass, layout, local, style, layer: layerHint);
+
         _ = layout switch {
             LayoutNode.Text text => TextInk.Draw(canvas, pass, text, context),
             LayoutNode.Box => layout.View switch {
@@ -319,14 +320,13 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
 
     // --- [ELEVATION]
 
-    private static void Elevated(SKCanvas canvas, PaintPass pass, LayoutNode layout, SKRect frame, Seq<(Shadow Shadow, SKColorF Color)> stack,
-        Action? paint = null, Option<SKRect> layer = default) {
+    private static void Elevated(SKCanvas canvas, PaintPass pass, LayoutNode layout, SKRect frame, RoleStyle style, Action? paint = null, Option<SKRect> layer = default) {
+        Seq<(Shadow Shadow, SKColorF Color)> stack = style.Cast(style.Shadows);
         Option<Outline> clip = stack.Head.Bind(_ => pass.Outlined(layout, frame, 0f));
         (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> outside) = stack.Partition(held => clip.IsSome && held.Shadow.Inside);
         if (layer.IsNone)
             Cast(outside, SKClipOperation.Difference, static shape => shape.Path);
-        using (new CanvasScope(canvas, save: paint is not null))
-            paint?.Invoke();
+        paint?.Invoke();
         Cast(inside, SKClipOperation.Intersect, static shape => shape.Inverted);
         layer.Iter(hint => pass.Cache.Cast(pass.Resources, outside).Iter(filter => pass.Cache.Enter(canvas, hint, filter, filtered: true)));
 
@@ -348,7 +348,9 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
             pass.Cache.Group(canvas, SKRect.Inflate(ring.Frame, style.Overhang, style.Overhang), weight * style.Opacity);
             canvas.Translate(ring.Frame.Location);
             SKRect frame = SKRect.Create(ring.Frame.Size);
-            Elevated(canvas, pass, ring.Layout, frame, style.Cast(style.Shadows));
+            if (!style.Shadows.IsEmpty)
+                Elevated(canvas, pass, ring.Layout, frame, style);
+
             return Rimmed(canvas, new FillContext(pass, ring.Layout, new PaintContext(canvas.TotalMatrix), frame, 0) { Apart = style }, style, None);
         });
 
@@ -404,15 +406,22 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
             Fills.Painted(new FillContext(pass, layout, context, frame, index), source)
                 .Map(paint => (Source: source, Paint: paint))).Somes().Strict();
         bool geometricShadow = !fills.IsEmpty || (!style.Strokes.IsEmpty && layout.Children.IsEmpty && layout.View is not (View.Text or View.Glyph or View.Image or View.Mark or View.Canvas));
-        Elevated(canvas, pass, layout, frame, geometricShadow ? style.Cast(style.Shadows) : [], () => {
+        if (geometricShadow && !style.Shadows.IsEmpty)
+            Elevated(canvas, pass, layout, frame, style, Fill);
+        else
+            Fill();
+
+        _ = Rimmed(canvas, new FillContext(pass, layout, context, frame, 0), style, Some(s_mark).Filter(_ => !style.Strokes.IsEmpty && layout.View.Behavior.Interaction.IsSome
+            && style.Solid.Bind(value => context.Color(value, layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.ColorScheme.Contrast.Mark)));
+        return geometricShadow;
+
+        void Fill() {
+            using CanvasScope restore = new(canvas);
             if (pass.Backdrop.IsNone && pass.Painting.Backed.ContainsKey(layout.Path))
                 canvas.DrawPath(shape.Path, s_clearPaint);
 
             fills.Iter(fill => Fills.Draw(canvas, shape, frame, fill.Source, fill.Paint));
-        });
-        _ = Rimmed(canvas, new FillContext(pass, layout, context, frame, 0), style, Some(s_mark).Filter(_ => !style.Strokes.IsEmpty && layout.View.Behavior.Interaction.IsSome
-            && style.Solid.Bind(value => context.Color(value, layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.ColorScheme.Contrast.Mark)));
-        return geometricShadow;
+        }
     }
 
     // --- [CLEANUP]
