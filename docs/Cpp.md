@@ -310,7 +310,7 @@ Presets:
 - Debug native code with `xcode-asan` on macOS and `default` elsewhere. Mac sanitizer presets use `-O0`
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
 - Both lint presets build in `.cache/.build/cmake/lint`, and both fix presets in `.cache/.build/cmake/fix`, as one host runs one family
-- `tidy` uses the shell's `CLANG_TIDY_LAUNCHER`. ctcache replays results for matching preprocessed source, configuration and arguments across checkouts, including cached diagnostics
+- `tidy` uses the shell's `CLANG_TIDY_LAUNCHER`. CMake passes each compilation’s flags to clang-tidy. ctcache replays results for matching preprocessed source, configuration and arguments across checkouts, including cached diagnostics
 - `tidy-fix` disables ctcache so every unit exports fixes and treats findings as warnings
 - CMake resolves `fixes` relative to each target’s binary directory
 
@@ -351,7 +351,7 @@ Clang tooling:
 - `database_headers` writes a compile command for each `.h` and `.hxx` in the lint tree. The command carries the owner’s include paths, definitions, dialect and header language. Objective-C and Objective-C++ commands include ARC
 - `.clangd` reads files owned by Swift targets with `/usr/bin/clang` and their headers as Objective-C, as Swift's importer does. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
-- VS Code uses clangd’s default worker count and lowers the priority of background indexing. Nx reuses up to `parallel` single-worker clangd processes with background indexing off. Both keep preambles in memory
+- VS Code uses the workspace CMake and leaves configuration to setup and Nx. clangd indexes the original headers, skips CMake’s generated header verification units and runs background indexing at low priority. Nx reuses up to `parallel` single-worker clangd processes with background indexing off. Both keep preambles in memory
 - Standalone sources take their language and dialect from the `compile_flags.txt` beside them. `.clangd` supplies it for SwiftPM headers
 - Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read. Background indexing skips `.hxx`
 - The shading suites and kernels share their input layouts in `probes.h` and `fields/noise_inputs.h`. CMake verifies both headers as C2y and publishes their compilation commands to clangd

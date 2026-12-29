@@ -53,5 +53,5 @@ If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/client\.(c|mm)'] }
 Diagnostics: { Suppress: '*' }
 Index: { Background: Skip }
 ---
-If: { PathMatch: .*\.hxx }
+If: { PathMatch: '.*_verify_(interface|private)_header_sets/.*' }
 Index: { Background: Skip }
