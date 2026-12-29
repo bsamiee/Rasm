@@ -184,14 +184,14 @@ struct Layer_passage {
 };
 
 template <typename Content>
-[[gnu::always_inline]] static inline auto seen_behind(const thread shading_surface_properties& material,
+static inline auto seen_behind(const thread shading_surface_properties& material,
     const effect_layer_backing backing,
-    const Layer_form form,
+    const thread Layer_form& form,
     const Shape_contour wall,
     const float2 point,
     const float pixel,
     const bool spreads,
-    const Content content) -> Layer_passage {
+    const Content& content) -> Layer_passage {
     constexpr float widest = 0.9F;
     const Layer_crossing path{form, backing.distance, metal::max(material.ior, 1.0F), wall};
     const auto straight = path(path.index);
@@ -215,8 +215,8 @@ template <typename Content>
 // --- [LEGIBILITY]
 
 template <typename Content>
-[[gnu::always_inline]] static inline auto lettered(const effect_layer_backing backing, const float2 point, const float pixel, const Content content) -> float {
-    const auto step = [&](const float2 offset) __attribute__((always_inline)) {
+static inline auto lettered(const effect_layer_backing backing, const float2 point, const float pixel, const Content& content) -> float {
+    const auto step = [&](const float2 offset) {
         const float4 first = content(point + offset);
         const float4 last = content(point - offset);
         return metal::length(unpremultiply(first).rgb - unpremultiply(last).rgb) + metal::abs(first.a - last.a);
@@ -232,16 +232,16 @@ static inline auto flattened(const Dual<2> height, const float share) -> Dual<2>
 // --- [LIGHT]
 
 template <typename Content>
-[[gnu::always_inline]] static inline auto lit_body(const thread effect_layer_body& body,
+static inline auto lit_body(const thread effect_layer_body& body,
     const thread shading_surface_properties& worn,
     const device shading_light* const lamps,
-    const Layer_form form,
+    const thread Layer_form& form,
     const Shape_contour wall,
     const float plain,
     const float2 point,
     const float pixel,
     const float4 own,
-    const Content content) -> Lit_layer {
+    const Content& content) -> Lit_layer {
     constexpr float faint = 0x1p-5F;
     const float3 toward(0.0F, 0.0F, 1.0F);
     const graphics::shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
@@ -341,8 +341,8 @@ struct Unfinished {
 };
 
 template <bool Bodied, typename Layer, typename Finish = Unfinished>
-[[gnu::always_inline]] static inline auto laid_out(const thread effect_layer_body& body, const Layer_site<Layer> at, const Finish finish = {}) -> Lit_layer {
-    const Site site = at.site;
+static inline auto laid_out(const thread effect_layer_body& body, const thread Layer_site<Layer>& at, const Finish& finish = {}) -> Lit_layer {
+    const thread Site& site = at.site;
     const float2 origin = site.bounds.xy;
     const float2 point = site.local();
     const auto laid_down = [&] {
@@ -359,7 +359,7 @@ template <bool Bodied, typename Layer, typename Finish = Unfinished>
     const Layer_outline outline = body.outline.over(rows.regions, body.regions, site.extent());
     const auto tap = at.clamped_linear();
     const auto sharp = [&](const float2 place) { return tap(origin + place); };
-    const auto content = [&](const float2 place, const metal::float2x2 spread, const float lanes) __attribute__((always_inline)) {
+    const auto content = [&](const float2 place, const metal::float2x2 spread, const float lanes) __attribute__((noinline)) {
         const Site shared = with<&Site::reads>(site, uint(metal::max(float(site.reads) / lanes, 1.0F)));
         const float4 seen = Layer_site<Layer>{shared, at.layer}.soft(origin + place, spread);
         return seen / metal::max(own ? under.a : 1.0F, seen.a);
@@ -396,7 +396,7 @@ template <bool Bodied, typename Layer, typename Finish = Unfinished>
         };
         const Lit_layer seen = (Bodied && share > 0.0F) || (finish.shows() && cover > 0.0F) ? made() : Lit_layer{beneath, float3(0.0F)};
         const Layer_stack start{own ? float4(0.0F) : under, seen.matter, cover, seen.light};
-        const auto adorned = [&]() __attribute__((always_inline)) {
+        const auto adorned = [&]() {
             return styled(rows, body.styles, Styled_shape{at, outline}, Style_lamps{rows.lamps, body.light.lamps, body.light.placed(point, 0.0F), body.light.room}, cover, start).finished();
         };
         return body.styles > 0U ? adorned() : start.finished();

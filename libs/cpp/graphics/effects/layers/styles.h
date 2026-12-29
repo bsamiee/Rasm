@@ -184,6 +184,10 @@ struct Styled_shape {
         return {-deviation * normal_quantile(covered), safe_normalize(-sum.yz)};
     }
 
+    [[gnu::noinline]] auto contour_at(const float2 offset, const float deviation) const -> Shape_contour {
+        return outline.measured() ? outline.stretched(outline.contour(moved(offset))) : traced(offset, deviation);
+    }
+
     [[gnu::always_inline]] auto run(const float2 offset, const float deviation) const -> Outline_run {
         const Site place = moved(offset);
         const effect_layer_region region = outline.around(place);
@@ -194,7 +198,7 @@ struct Styled_shape {
 
     auto covered(const float2 offset, const float deviation, const float spread) const -> float {
         const auto filled = [&] {
-            const Shape_contour copy = run(offset, deviation).contour.grown(spread);
+            const Shape_contour copy = contour_at(offset, deviation).grown(spread);
             const float far_side = copy.distance + metal::min(copy.width, 8.0F * deviation);
             const auto blurred = [&] { return normal_survival(copy.distance / deviation) - normal_survival(far_side / deviation); };
             return copy.width <= 0.0F || copy.distance >= INFINITY ? 0.0F : deviation > 0.0F ? metal::saturate(blurred()) : copy.area(float2(at.site.pixel));
@@ -212,7 +216,7 @@ struct Styled_shape {
 
     auto faded(const float2 offset, const float deviation, const float spread, const bool inner) const -> float {
         const auto distant = [&] {
-            const float distance = run(offset, deviation).contour.distance;
+            const float distance = contour_at(offset, deviation).distance;
             const float away = metal::max((inner ? -distance : distance) - spread, 0.0F) / metal::max(deviation, 0.5F * at.site.pixel);
             return metal::exp(-0.5F * away * away);
         };
@@ -233,7 +237,7 @@ struct Styled_shape {
         const Steps<effect_most_reads> steps(metal::max(at.site.reads, 1U));
         const float depth = metal::max(metal::length(offset), FLT_MIN);
         const float least = metal::max(at.site.pixel, depth / float(steps.count));
-        const auto away = [&](const float2 carried) { return outline.measured() ? run(carried, 0.0F).contour.distance - spread : at.site.pixel * (0.5F - opacity(carried, 0.0F)); };
+        const auto away = [&](const float2 carried) { return outline.measured() ? contour_at(carried, 0.0F).distance - spread : at.site.pixel * (0.5F - opacity(carried, 0.0F)); };
         const March found = fold(
             steps,
             March{0.0F, INFINITY, 0.0F},
@@ -244,7 +248,7 @@ struct Styled_shape {
             },
             [&](const March held) { return held.travel <= depth && held.nearest > -0.5F * at.site.pixel; });
         const float way = found.reached / depth;
-        return {found.nearest, outline.measured() ? safe_normalize(run(way * offset, 0.0F).contour.slope) : float2(0.0F), way};
+        return {found.nearest, outline.measured() ? safe_normalize(contour_at(way * offset, 0.0F).slope) : float2(0.0F), way};
     }
 
     auto inked(const thread effect_layer_style& style) const -> float4 {
@@ -275,7 +279,7 @@ struct Styled_shape {
             const float2 step = metal::max(radius, at.site.pixel) * heading;
             return opacity(offset + step, 0.0F) - opacity(offset - step, 0.0F);
         };
-        return metal::saturate(outline.measured() ? metal::dot(safe_normalize(run(offset, radius).contour.slope), heading) : stepped());
+        return metal::saturate(outline.measured() ? metal::dot(safe_normalize(contour_at(offset, radius).slope), heading) : stepped());
     }
 
     // --- [SHARES]
@@ -327,7 +331,7 @@ struct Style_lamps {
     }
 
     template <typename Shape>
-    [[gnu::always_inline]] auto shadowed(const device effect_layer_style* const styles, const uint cast, const Shape shape, const device field_knot* const knots) const -> Light_layer {
+    auto shadowed(const device effect_layer_style* const styles, const uint cast, const Shape& shape, const device field_knot* const knots) const -> Light_layer {
         struct Hidden {
             float share;
             uint style;
@@ -373,7 +377,7 @@ struct Style_lamps {
 // --- [STACKING]
 
 template <typename Shape>
-[[gnu::always_inline]] static inline auto styled(const Layer_rows rows, const uint count, const Shape shape, const Style_lamps lamps, const float inside, const Layer_stack start) -> Layer_stack {
+static inline auto styled(const Layer_rows rows, const uint count, const Shape& shape, const thread Style_lamps& lamps, const float inside, const Layer_stack start) -> Layer_stack {
     struct Ink {
         Light_layer matter;
         float3 light;

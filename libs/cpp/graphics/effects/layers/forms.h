@@ -213,7 +213,7 @@ static inline auto raised(const effect_layer_brushing brushing, const Place<2, 2
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto raised(const effect_layer_relief relief, const Place<2, 2, true>& at, const Read read) -> Dual<2> {
+static inline auto raised(const effect_layer_relief relief, const Place<2, 2, true>& at, const Read& read) -> Dual<2> {
     const auto embossed = [&]() {
         const auto height = [&](const float2 place) { return read(relief.source, place); };
         const float2 point = at.at.value();
@@ -267,7 +267,7 @@ static inline auto beaded(const effect_layer_beading beading, const Place<2, 2, 
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto raised(const effect_layer_face face, const Place<2, 2, true>& at, const Read read, const device uchar* const rows) -> Dual<2> {
+[[gnu::noinline]] static inline auto raised(const thread effect_layer_face& face, const Place<2, 2, true>& at, const Read& read, const device uchar* const rows) -> Dual<2> {
     return raised(face.pressing, at, rows) + raised(face.swell, at) + raised(face.brushing, at) + raised(face.relief, at, read);
 }
 
@@ -303,15 +303,15 @@ static inline auto domed(const effect_layer_outline outline, const Layer_plate p
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto formed(const effect_layer_outline outline,
-    const effect_layer_face front,
-    const effect_layer_face back,
+static inline auto formed(const thread effect_layer_outline& outline,
+    const thread effect_layer_face& front,
+    const thread effect_layer_face& back,
     const float thickness,
     const Shape_contour contour,
     const float corner,
     const Layer_plate plate,
     const Place<2, 2, true>& at,
-    const Read read,
+    const Read& read,
     const device uchar* const rows) -> Layer_form {
     const Layer_drops drops = beaded(front.beading, at);
     return {
