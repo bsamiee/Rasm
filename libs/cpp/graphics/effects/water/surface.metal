@@ -52,7 +52,7 @@ struct Water_room {
         return metal::is_null_texture(around.radiance) ? Studio{shading_light_studio_photographic}.radiance(heading.xzy, seen) : Environment{around}.radiance(heading, seen);
     }
 
-    auto arriving(const Mirror_lobe lobe) const -> float3 {
+    [[gnu::noinline]] auto arriving(const Mirror_lobe lobe) const -> float3 {
         const float3 heading = metal::normalize(float3(lobe.axis.x, metal::max(lobe.axis.y, 0.0F), lobe.axis.z));
         const bool pictured = !metal::is_null_texture(picture.light) && !lobe.diffuse;
         return pictured ? reflected(picture, water->surroundings, point, heading, 2.0F * lobe.slope(), pixel, footprint, water->steps) : radiance(heading, lobe.diffuse ? 1.0F : lobe.slope());
@@ -316,7 +316,7 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
         const Water_depths depths = Water_depths::under(water, surface, gathered, beam.lamp, shining, point, sky);
         const float bed = metal::isfinite(standing) ? water.level - sight.origin.y - standing * sight.direction.y : look.depth;
 
-        const auto below = [&](const float3 heading) {
+        const auto below = [&](const float3 heading) __attribute__((noinline)) {
             const bool falls = heading.y < 0.0F;
             const float length = falls ? metal::max(point.y - water.level + bed, 0.0F) / metal::max(-heading.y, grazing) : INFINITY;
             const float width = metal::fma(spread.y, length, footprint);
@@ -359,18 +359,19 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
             };
             return fresh > 0.0F ? whitened() : bare;
         };
+        const auto bottom = [&] {
+            const float3 ground = sight.origin + standing * sight.direction;
+            const float width = metal::fma(spread.y, standing, spread.x);
+            return own.a > 0.0F ? depths.standing(own.rgb, ground, bed, width) : depths.floored(ground, bed, width);
+        };
+        const float3 seen = meeting.met ? surfaced() : bottom();
         const auto over = [&] {
             const float fade = metal::smoothstep(0.0F, metal::max(look.horizon, 0.5F * spread.y), (above + surface.tallest()) / distance);
-            return fade < 1.0F ? metal::mix(behind(), surfaced(), fade) : surfaced();
+            return fade < 1.0F ? metal::mix(behind(), seen, fade) : seen;
         };
         const auto within = [&] {
             const float length = metal::min(meeting.met ? meeting.at : INFINITY, standing);
-            const float3 ground = sight.origin + standing * sight.direction;
-            const float width = metal::fma(spread.y, standing, spread.x);
-            return depths.along(sight.origin, sight.direction, length, float2(0.0F), spread)
-                .over(meeting.met    ? surfaced()
-                      : own.a > 0.0F ? depths.standing(own.rgb, ground, bed, width)
-                                     : depths.floored(ground, bed, width));
+            return depths.along(sight.origin, sight.direction, length, float2(0.0F), spread).over(seen);
         };
         return sunken ? within() : over();
     };
