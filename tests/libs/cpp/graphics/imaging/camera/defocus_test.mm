@@ -51,8 +51,8 @@ auto round_lens() -> imaging_defocus {
 }
 
 auto thin_lens_radius(double distance) -> double {
-    const double focal{portrait.focal_length};
-    const double sharp{portrait.distance};
+    const auto focal = double{portrait.focal_length};
+    const auto sharp = double{portrait.distance};
     const auto across = focal * focal / (double{portrait.f_number} * (sharp - focal)) * std::abs(distance - sharp) / distance;
     return 0.5 * across / double{portrait.sensor_height} * double{frame};
 }
