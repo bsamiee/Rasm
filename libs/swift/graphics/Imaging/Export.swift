@@ -116,7 +116,13 @@ extension RasterRevision {
         try await stride(from: 0, to: height, by: stripRows).async.forEach { stripStart async throws(RenderingError) in
             let rowCount = min(stripRows, height - stripStart)
             let strip = CGRect(x: extent.minX, y: extent.maxY - CGFloat(stripStart + rowCount), width: CGFloat(width), height: CGFloat(rowCount))
-            let samples = try await renderContext.samples(UInt8.self, perPixel: layout.bytesPerPixel, of: image(in: strip), in: strip, format: layout.ciFormat) { destination in
+            let picture = image(in: strip)
+            let shown =
+                switch (encoding.range, picture.contentHeadroom) {
+                case (.sdr, let headroom) where headroom > 1: try PixelContract.sdr.mapHighlights(picture, using: .compress(sourceHeadroom: headroom))
+                default: picture
+                }
+            let samples = try await renderContext.samples(UInt8.self, perPixel: layout.bytesPerPixel, of: shown, in: strip, format: layout.ciFormat) { destination in
                 destination.colorSpace = space
                 destination.alphaMode = layout.isGray && layout.isOpaque ? .none : .premultiplied
                 destination.isFlipped = true

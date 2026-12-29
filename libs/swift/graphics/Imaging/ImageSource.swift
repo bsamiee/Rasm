@@ -29,6 +29,16 @@ public struct ImageProperties: Equatable, Sendable {
     public let frameCount: Int
 }
 
+extension Data {
+    fileprivate var endsPhoto: Bool {
+        func last(_ marker: UInt8) -> Index? { range(of: Data([0xFF, marker]), options: .backwards)?.lowerBound }
+        return switch (end: last(0xD9), scan: last(0xDA)) {
+        case (let end?, let scan?): end > scan
+        default: false
+        }
+    }
+}
+
 public enum ImageSource: Hashable, Sendable {
     public enum Frames: Sendable {
         case primary
@@ -92,6 +102,14 @@ public enum ImageSource: Hashable, Sendable {
         }
     }
 
+    private func endsWhole(_ source: CGImageSource) -> Bool {
+        switch (CGImageSourceGetType(source) as String?, self) {
+        case (UTType.jpeg.identifier, .file(let url)): (try? Data(contentsOf: url, options: .alwaysMapped))?.endsPhoto ?? false
+        case (UTType.jpeg.identifier, .data(let data)): data.endsPhoto
+        default: true
+        }
+    }
+
     // --- [METADATA]
 
     public func properties(at index: Int? = nil, assuming zone: TimeZone = .current) throws(RenderingError) -> ImageProperties {
@@ -104,7 +122,7 @@ public enum ImageSource: Hashable, Sendable {
         return ImageProperties(
             type: (CGImageSourceGetType(source) as String?).flatMap { identifier in UTType(identifier) }, pixelWidth: frame.properties[kCGImagePropertyPixelWidth] as? Int ?? 0,
             pixelHeight: frame.properties[kCGImagePropertyPixelHeight] as? Int ?? 0, orientation: frame.orientation, bitsPerComponent: frame.bits, isFloating: frame.isFloating,
-            hasAlpha: frame.properties[kCGImagePropertyHasAlpha] as? Bool ?? false, isComplete: CGImageSourceGetStatusAtIndex(source, frame.index) == .statusComplete,
+            hasAlpha: frame.properties[kCGImagePropertyHasAlpha] as? Bool ?? false, isComplete: CGImageSourceGetStatusAtIndex(source, frame.index) == .statusComplete && endsWhole(source),
             colorProfileName: frame.properties[kCGImagePropertyProfileName] as? String, captured: taken.flatMap { text in try? Date(text, strategy: .exif(in: stated ?? zone)) },
             camera: (tiff[kCGImagePropertyTIFFModel] ?? tiff[kCGImagePropertyTIFFMake]) as? String, lens: exif[kCGImagePropertyExifLensModel] as? String, auxiliaryKinds: frame.auxiliaryKinds,
             frameIndex: frame.index, frameCount: CGImageSourceGetCount(source))

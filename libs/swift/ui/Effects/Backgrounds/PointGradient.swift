@@ -29,7 +29,7 @@ public import SwiftUI
     public var authoredColors: [EffectColor] { points.map(\.color) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let drawn = points.prefix(Int(effect_background_most_points))
+        let drawn = points.prefix(min(frame.reads(), Int(effect_background_most_points)))
         let turned = 2 * .pi * frame.context.cycle(turnsPerSecond)
         let placed = drawn.enumerated().map { index, point in
             let phase = turned + Double(index)
