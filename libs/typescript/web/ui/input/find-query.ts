@@ -33,8 +33,8 @@ class FindQuery extends Schema.Class<FindQuery, { readonly brand: unique symbol 
     static readonly Result = FindResult;
     static readonly empty = new FindQuery({ pattern: '', replacement: '', options: ['wrapAround'], anchor: null });
 
-    update(changes: Partial<Pick<FindQuery, 'pattern' | 'replacement' | 'options' | 'anchor'>>): FindQuery {
-        return new FindQuery({ ...Struct.pick(this, ['pattern', 'replacement', 'options', 'anchor']), ...changes });
+    update(changes: Partial<Pick<FindQuery, keyof typeof FindQuery.fields>>): FindQuery {
+        return new FindQuery({ ...Struct.pick(this, Struct.keys(FindQuery.fields)), ...changes });
     }
 
     has(option: typeof SearchOption.Type): boolean {
@@ -139,19 +139,10 @@ const applyEdits = (text: string, edits: Array.NonEmptyReadonlyArray<Edit>) => {
     return [...Array.zipWith(edits, starts, (edit, start) => text.slice(start, edit.span.start) + edit.text), text.slice(starts.at(-1))].join('');
 };
 
-const resolveReference = (match: RegExpExecArray, { groups: { dollar, whole, name, index } = {} }: RegExpExecArray): string => {
-    const group = name === undefined ? match[globalThis.Number(index)] : match.groups?.[name];
-    return dollar ?? (whole === undefined ? (group ?? '') : match[0]);
-};
-
 const expandTemplate = (match: RegExpExecArray, template: string): string =>
-    Array.match(Array.fromIterable(template.matchAll(templateReference)), {
-        onEmpty: () => template,
-        onNonEmpty: (references) =>
-            applyEdits(
-                template,
-                Array.map(references, (reference): Edit => ({ span: spanOf(reference), text: resolveReference(match, reference) })),
-            ),
+    template.replaceAll(templateReference, (_, dollar: string | undefined, whole: string | undefined, name: string | undefined, index: string | undefined) => {
+        const capture = name === undefined ? match[globalThis.Number(index)] : match.groups?.[name];
+        return dollar ?? (whole === undefined ? (capture ?? '') : match[0]);
     });
 
 const createOffsetMap =

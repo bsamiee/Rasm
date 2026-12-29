@@ -1,6 +1,7 @@
 import { Array, Duration, Effect, FiberSet, flow, identity, MutableHashMap, MutableRef, Number, Option, Random, Record, Schedule, Schema, Stream } from 'effect';
 import { Mount } from 'effect/ui';
 import { HtmlMount } from 'effect/ui/html';
+import { millisecondsToSeconds } from 'motion-utils';
 import { MotionToken } from '#/token';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -50,7 +51,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                         Array.takeRight(limit),
                     ),
                 );
-                const numbers = presses.flatMap(({ position, startTime, endTime, strength }) => [...position, startTime / 1000, endTime === Infinity ? -1 : endTime / 1000, strength]);
+                const numbers = presses.flatMap(({ position, startTime, endTime, strength }) => [...position, millisecondsToSeconds(startTime), endTime === Infinity ? -1 : millisecondsToSeconds(endTime), strength]);
                 node.style.setProperty('--presses', numbers.join(' ') || REST['--presses']);
                 Object.assign(node.dataset, { pressHeld: presses.some(({ endTime }) => endTime === Infinity) });
                 schedule(

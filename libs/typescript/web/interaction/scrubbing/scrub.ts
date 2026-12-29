@@ -1,5 +1,6 @@
 import { Array, Data, Duration, Option, Record, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+import { arrowDirection } from '#/keyboard/arrow-direction';
 import { Move } from '#/pointer/move';
 import { Wheel } from '#/scroll/wheel';
 import { NumericScale } from '#/scrubbing/numeric-scale';
@@ -10,10 +11,7 @@ import { withLatest } from '#/with-latest';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const keys: Record.ReadonlyRecord<string, { readonly axis: typeof Wheel.Axis.Type; readonly sign: number; readonly to?: 'page' | 'end' }> = {
-    ArrowRight: { axis: 'inline', sign: 1 },
-    ArrowLeft: { axis: 'inline', sign: -1 },
-    ArrowUp: { axis: 'block', sign: 1 },
-    ArrowDown: { axis: 'block', sign: -1 },
+    ...Record.map(arrowDirection, ({ x, y }): { readonly axis: typeof Wheel.Axis.Type; readonly sign: number } => ({ axis: x === 0 ? 'block' : 'inline', sign: x - y })),
     PageUp: { axis: 'block', sign: 1, to: 'page' },
     PageDown: { axis: 'block', sign: -1, to: 'page' },
     End: { axis: 'inline', sign: 1, to: 'end' },

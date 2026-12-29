@@ -3,7 +3,7 @@ import type { Path } from '@rasm/vector/path';
 import type { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Array, Effect, Match, Number, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Number, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Ink } from '#/rendering/ink';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -45,14 +45,9 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
         const move = ({ x, y }: Point): Point => Point.of(warp.x(x), warp.y(y));
         return Ink.make({
             ...ink,
-            layers: ink
-                .mapStrokes((stroke) => Stroke.make({ ...stroke, width: this.#stem(stroke.width) / this.scale }))
-                .layers.map((layer) =>
-                    Match.value(layer).pipe(
-                        Match.tag('Stroke', (strokeLayer) => ({ ...strokeLayer, path: strokeLayer.path.map(move) })),
-                        Match.orElse((surface) => ({ ...surface, region: Region.of(surface.region.path.map(move), surface.region.fillRule) })),
-                    ),
-                ),
+            layers: ink.layers.map((layer) =>
+                Ink.Layer.matchOrElse(layer, { Stroke: (pen) => ({ ...pen, path: pen.path.map(move), stroke: Stroke.make({ ...pen.stroke, width: this.#stem(pen.stroke.width) / this.scale }) }) }, (surface) => ({ ...surface, region: Region.of(surface.region.path.map(move), surface.region.fillRule) })),
+            ),
         });
     }
 
@@ -111,7 +106,7 @@ const mean = (samples: readonly (readonly [weight: number, value: number])[]): n
     return total > 0 ? Number.sumAll(samples.map(([weight, value]) => weight * value)) / total : undefined;
 };
 
-const surfaceOf = (ink: Ink): Region => Ink.make({ ...ink, layers: ink.layers.filter(Ink.Layer.isAnyOf(['Fill', 'Text'])) }).outline();
+const surfaceOf = (ink: Ink): Region => Region.unionAll(ink.layers.filter(Ink.Layer.isAnyOf(['Fill', 'Text'])).map(Struct.get('region')));
 
 const linesOf = (path: Path, roundoff: number): readonly Line[] =>
     Array.zip(path.contours, path.toBeziers()).flatMap(([{ closed }, curves]) =>

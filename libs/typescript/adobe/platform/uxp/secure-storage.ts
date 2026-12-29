@@ -1,4 +1,4 @@
-import { Array, Effect, Layer, Option } from 'effect';
+import { Effect, Layer, UndefinedOr } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 import { UxpHost } from '#/host';
 
@@ -9,15 +9,19 @@ const SecureStorage = {
         const { secureStorage } = uxp.storage;
         const decoder = new TextDecoder();
         const call = <A>(method: string, run: () => Promise<A>, key?: string) => Effect.tryPromise({ try: run, catch: (cause) => new KeyValueStore.KeyValueStoreError({ method, message: `secure storage: ${method} refused`, cause, ...(key !== undefined && { key }) }) });
-        const read = (key: string) =>
+        const getUint8Array = (key: string) =>
             Effect.map(
                 call('get', () => secureStorage.getItem(key), key),
-                Option.fromNullishOr,
+                (bytes: Uint8Array | null) => bytes ?? undefined,
             );
-        const keys = Effect.sync(() => Array.unfold(0, (index) => (index < secureStorage.length ? Option.some([secureStorage.key(index), index + 1]) : Option.none())));
+        const keys = Effect.sync(() => Array.from({ length: secureStorage.length }, (_, index) => secureStorage.key(index)));
         return KeyValueStore.make({
-            get: (key) => Effect.map(read(key), (stored) => Option.getOrUndefined(Option.map(stored, (bytes) => decoder.decode(bytes)))),
-            getUint8Array: (key) => Effect.map(read(key), Option.getOrUndefined),
+            get: (key) =>
+                Effect.map(
+                    getUint8Array(key),
+                    UndefinedOr.map((bytes) => decoder.decode(bytes)),
+                ),
+            getUint8Array,
             set: (key, value) => call('set', () => secureStorage.setItem(key, value), key),
             remove: (key) => Effect.flatMap(keys, (stored) => (stored.includes(key) ? call('remove', () => secureStorage.removeItem(key), key) : Effect.void)),
             clear: Effect.suspend(() => (secureStorage.length === 0 ? Effect.void : call('clear', () => secureStorage.clear()))),

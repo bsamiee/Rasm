@@ -4,6 +4,7 @@ import { Array, Cause, Context, Effect, FileSystem, flow, Layer, Option, Path, R
 // --- [VALUES] --------------------------------------------------------------------------
 
 const INDEX = 'MEMORY.md';
+const isMarkdown = (name: string) => name.endsWith('.md') && !name.startsWith('.');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,7 +39,7 @@ class MemoryFolder extends Context.Service<MemoryFolder>()('@rasm/dreamweave/hoo
         const files = Effect.fnUntraced(function* (folder: string) {
             const entries = yield* Effect.catchReason(engine.fs.list(folder), 'PlatformError', 'NotFound', () => Effect.succeed([]));
             const targets = yield* Effect.forEach(
-                entries.filter(({ name, kind }) => name.endsWith('.md') && !name.startsWith('.') && kind !== 'dir'),
+                entries.filter(({ name, kind }) => kind !== 'dir' && isMarkdown(name)),
                 ({ name, isLink, kind, size, mtimeMs }) => {
                     const fullPath = path.join(folder, name);
                     const target = Effect.map(engine.fs.stat(fullPath, { resolve: true }), (stat) => [{ name, fullPath, kind: stat.kind, size: stat.size, mtimeMs: stat.mtimeMs, target: stat.realPath ?? '' }]);
@@ -58,18 +59,13 @@ class MemoryFolder extends Context.Service<MemoryFolder>()('@rasm/dreamweave/hoo
             within: <A, E, R>(use: (folder: string) => Effect.Effect<A, E, R>) => Effect.flatMap(current, (folder) => folder.pipe(Option.map(use), Effect.transposeOption)),
             entry: Effect.fnUntraced(function* (file: string) {
                 const [folder, parent, target] = yield* Effect.all([current, realPath(path.dirname(file)), realPath(file)]);
-                const { name, ext, base } = path.parse(file);
-                return ext === '.md' && !base.startsWith('.') && Option.contains(folder, parent) ? Option.some({ folder: parent, stem: name, isIndex: base === INDEX || target === path.join(parent, INDEX), isLink: target !== path.join(parent, base) }) : Option.none();
+                const { name, base } = path.parse(file);
+                return isMarkdown(base) && Option.contains(folder, parent) ? Option.some({ folder: parent, stem: name, isIndex: base === INDEX || target === path.join(parent, INDEX), isLink: target !== path.join(parent, base) }) : Option.none();
             }),
-            topics: flow(files, Effect.map(Array.flatMap(({ name, fullPath, kind, size, mtimeMs }) => (kind === 'file' && name !== INDEX ? [{ name, fullPath, size, mtimeMs, stem: name.slice(0, -3) }] : [])))),
+            topics: flow(files, Effect.map(Array.flatMap(({ name, fullPath, kind, size, mtimeMs }) => (kind === 'file' && name !== INDEX ? [{ name, fullPath, size, mtimeMs, stem: path.parse(name).name }] : [])))),
             stamps: flow(
                 files,
-                Effect.map(
-                    flow(
-                        Array.map(({ name, target, size, mtimeMs }) => [name, [target, size, mtimeMs].join(':')] as const),
-                        Record.fromEntries,
-                    ),
-                ),
+                Effect.map((entries) => Record.fromIterableWith(entries, ({ name, target, size, mtimeMs }) => [name, [target, size, mtimeMs].join(':')])),
             ),
         };
     }),

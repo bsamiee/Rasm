@@ -15,11 +15,11 @@ import { nodeServer } from '#/vite/node-server.node';
 
 const WORKER_ENTRY = 'virtual:@rasm/web-hosting/worker';
 const RESOLVED_ENTRY = `\0${WORKER_ENTRY}`;
+const cluster = Struct.Record(['Queue', 'Workflow', 'DurableObject'], () => Option.none());
 const addedFlags = [
     { flag: 'enable_request_signal', builtInFrom: '2026-11-17', disabledBy: 'disable_request_signal' },
     { flag: 'nodejs_compat', builtInFrom: '2026-08-04', disabledBy: 'no_nodejs_compat' },
 ] as const;
-const clusteredTags: ReadonlySet<App['env'][string]['_tag']> = new Set(['Queue', 'Workflow', 'DurableObject'] as const);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,20 +38,16 @@ const workerBinding = (app: App, variable: string, dev: HyperdriveBindingOptions
         Postgres: () => Option.some(bindings.hyperdrive({ id: name, ...local })),
         Bucket: () => Option.some(bindings.r2({ name, dev: dev?.remote === true ? { remote: true } : { ...dev, experimentalS3Credentials: { accessKeyId: account, secretAccessKey: account } } })),
         Kv: () => Option.some(bindings.kv(local)),
-        Secret: () => Option.some(bindings.secret()),
-        Webhook: () => Option.some(bindings.secret()),
+        ...Struct.Record(['Secret', 'Webhook'], () => Option.some(bindings.secret())),
         Text: ({ value }) => Option.some(bindings.text(value)),
         Json: ({ value }) => Option.some(bindings.json(value)),
-        Queue: () => Option.none(),
-        Workflow: () => Option.none(),
-        DurableObject: () => Option.none(),
+        ...cluster,
         Images: () => Option.some(bindings.images(local)),
         RateLimit: (simple) => Option.some(bindings.rateLimit({ namespace: `${Math.abs(Hash.string(name))}`, simple: Struct.pick(simple, ['limit', 'period']) })),
     });
 };
 
 const isAssets = ({ type }: WorkerEnv[string]) => type === 'assets';
-const isClustered = ({ _tag }: App['env'][string]) => clusteredTags.has(_tag);
 
 const workerConfig = <const E extends App['env']>(app: App<E>, { devBindings, env = {}, compatibilityFlags, ...worker }: Omit<WorkerOptions<E>, 'vite'>): Omit<WorkerConfig, 'entrypoint'> =>
     Result.gen(function* () {
@@ -70,7 +66,6 @@ const workerConfig = <const E extends App['env']>(app: App<E>, { devBindings, en
             observability: { enabled: true, traces: { enabled: true } },
             ...(Record.some(Struct.pick(app.cache, ['document', 'api']), ({ isShared }) => isShared) && { cache: { enabled: true } }),
             ...worker,
-            ...(Record.some(app.env, isClustered) && { exports: { ...Record.fromIterableWith(Record.values(ReservedNames.clusterObjects), (className) => [className, exports.durableObject({ storage: 'sqlite' })]), ...worker.exports } }),
             ...(Array.isReadonlyArrayNonEmpty(app.domains) && { domains: [...app.domains] }),
             ...(!Record.isEmptyRecord(app.schedules) && { triggers: [...(worker.triggers ?? []), ...Record.keys(app.cronTriggers).map((schedule) => triggers.scheduled({ schedule }))] }),
             ...((compatibilityFlags !== undefined || missingFlags.length > 0) && { compatibilityFlags: Array.dedupe([...flags, ...missingFlags]) }),
@@ -93,9 +88,9 @@ const workerConfig = <const E extends App['env']>(app: App<E>, { devBindings, en
 const headersFile = ({ cache, responses }: App, { base, build: { assetsDir } }: Pick<ResolvedConfig, 'base' | 'build'>) =>
     [`${base}*`, ...Record.collect({ ...(responses !== false && responses.headers('https')), 'Cache-Control': cache.publicAsset.header }, (name, value) => `  ${name}: ${value}`), `${base}${assetsDir}/*`, '  ! Cache-Control', `  Cache-Control: ${cache.hashedAsset.header}`, ''].join('\n');
 
-const workerServer = <const E extends App['env'], const A extends App['access'], const S extends App['schedules']>(app: App<E, A, S>, server: string, { vite, ...worker }: WorkerOptions<E>): PluginOption => {
+const workerServer = <const E extends App['env']>(app: App<E>, server: string, { vite, ...worker }: WorkerOptions<E>): PluginOption => {
     const state = { development: false, page: false };
-    const objects = Record.some(app.env, isClustered) ? Option.some('@effect/platform-cloudflare/CloudflareDurableObjects') : Option.none();
+    const objects = Record.some(app.env, ({ _tag }) => Object.hasOwn(cluster, _tag)) ? ['@effect/platform-cloudflare/CloudflareDurableObjects'] : [];
     return [
         {
             name: '@rasm/web-hosting/vite/hosted-app.node',
@@ -105,7 +100,7 @@ const workerServer = <const E extends App['env'], const A extends App['access'],
             config: ({ root = '.' }, { command }) => {
                 Object.assign(state, { development: command === 'serve', page: existsSync(resolve(root, 'index.html')) });
             },
-            configEnvironment: (name) => (name === (vite?.viteEnvironment?.name ?? 'ssr') ? { optimizeDeps: { entries: [server], include: Option.toArray(objects) } } : undefined),
+            configEnvironment: (name) => (name === (vite?.viteEnvironment?.name ?? 'ssr') ? { optimizeDeps: { entries: [server], include: objects } } : undefined),
             hotUpdate({ server: development, modules }) {
                 return this.environment.config.consumer === 'server' && modules.length > 0 ? development.restart().then(() => []) : undefined;
             },
@@ -114,7 +109,7 @@ const workerServer = <const E extends App['env'], const A extends App['access'],
                 filter: { id: exactRegex(RESOLVED_ENTRY) },
                 handler() {
                     const entry = Formatter.formatJson(resolve(this.environment.config.root, server));
-                    return [...Option.toArray(objects).map((source) => `export { ${Record.values(ReservedNames.clusterObjects).join(', ')} } from ${Formatter.formatJson(source)};`), `export * from ${entry};`, `export { default } from ${entry};`].join('\n');
+                    return [...objects.map((source) => `export { ${Record.values(ReservedNames.clusterObjects).join(', ')} } from ${Formatter.formatJson(source)};`), `export * from ${entry};`, `export { default } from ${entry};`].join('\n');
                 },
             },
         },
@@ -130,7 +125,11 @@ const workerServer = <const E extends App['env'], const A extends App['access'],
             ...vite,
             types: { generate: false },
             config: () => {
-                const baseConfig = workerConfig(app, { ...(state.page && { assets: { runWorkerFirst: ['/'] } }), ...worker });
+                const baseConfig = workerConfig(app, {
+                    ...(state.page && { assets: { runWorkerFirst: ['/'] } }),
+                    ...worker,
+                    ...(objects.length > 0 && { exports: { ...Record.fromIterableWith(Record.values(ReservedNames.clusterObjects), (className) => [className, exports.durableObject({ storage: 'sqlite' })]), ...worker.exports } }),
+                });
                 return { worker: { ...baseConfig, entrypoint: WORKER_ENTRY, env: { ...baseConfig.env, ...(state.development && { [ReservedNames.variables.development]: { type: 'text', value: 'true' } }) } } };
             },
         }),
@@ -150,7 +149,7 @@ const builtApp: Plugin = {
     },
 };
 
-const hostedApp = <const E extends App['env'], const A extends App['access'], const S extends App['schedules']>(app: App<E, A, S>, { server, worker, node = {} }: { readonly server: string; readonly worker?: WorkerOptions<E>; readonly node?: Omit<Parameters<typeof nodeServer>[0], 'entry'> | false }): PluginOption => [
+const hostedApp = <const E extends App['env']>(app: App<E>, { server, worker, node = {} }: { readonly server: string; readonly worker?: WorkerOptions<E>; readonly node?: Omit<Parameters<typeof nodeServer>[0], 'entry'> | false }): PluginOption => [
     builtApp,
     worker !== undefined && workerServer(app, server, worker),
     node !== false && nodeServer({ ...node, entry: server }),

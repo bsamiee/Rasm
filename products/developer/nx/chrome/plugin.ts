@@ -42,7 +42,8 @@ const plugin = Plugin({
                     const owners = isProject(root) ? [] : Array.takeWhile(NxWorkspace.ancestors(root), (ancestor) => ancestor !== '.');
                     return isManifest(manifest) && !owners.some(isProject)
                         ? Effect.gen(function* () {
-                              const listing = posix.join(root, WebStoreItem.file);
+                              const inputs = [WebStoreItem.file, 'PRIVACY.md'].map((name) => NxWorkspace.fileset(root, name));
+                              const deployment = { executor: context.executor('deploy'), parallelism: false };
                               const packageName = Option.map(readJson(posix.join(root, 'package.json'), PackageJson), Struct.get('name'));
                               const { suites, folders } = Option.isSome(packageName) ? yield* mediaSuites : { suites: [], folders: [] };
                               const matched = suites.filter(({ names }) => Option.exists(packageName, (name) => names.includes(name)));
@@ -51,7 +52,7 @@ const plugin = Plugin({
                               const pack = targetName('pack');
                               const deploy = targetName('deploy');
                               const media = matched.map(({ root: suiteRoot }) => ({ projects: [readProjectName(suiteRoot)], target: pack }));
-                              const versionActionsOptions = Struct.pick(options, ['credential', 'publisher']);
+                              const versionActionsOptions = Struct.pick(options, Struct.keys(StoreCredentials.fields));
                               return {
                                   projects: {
                                       [root]: {
@@ -63,30 +64,15 @@ const plugin = Plugin({
                                               context.install({ dependsOn: [build], metadata: { description: 'Loads the unpacked Chrome extension build into the running Chrome via chrome-devtools', help: Plugin.help('chrome-devtools --help') } }),
                                               {
                                                   verb: 'deploy',
-                                                  target: {
-                                                      executor: context.executor('deploy'),
-                                                      dependsOn: [pack, ...media],
-                                                      inputs: [NxWorkspace.fileset(listing), NxWorkspace.fileset(root, 'PRIVACY.md'), VISIBLE],
-                                                      parallelism: false,
-                                                      metadata: { description: 'Updates the Chrome Web Store Developer Dashboard item from store.json, PRIVACY.md, and store images, then submits for review' },
-                                                  } satisfies TargetConfiguration,
+                                                  target: { ...deployment, dependsOn: [pack, ...media], inputs: [...inputs, VISIBLE], metadata: { description: 'Updates the Chrome Web Store Developer Dashboard item from store.json, PRIVACY.md, and store images, then submits for review' } } satisfies TargetConfiguration,
                                               },
-                                              {
-                                                  verb: 'dry-run',
-                                                  target: {
-                                                      executor: context.executor('deploy'),
-                                                      inputs: [NxWorkspace.fileset(listing), NxWorkspace.fileset(root, 'PRIVACY.md')],
-                                                      parallelism: false,
-                                                      options: { dryRun: true, outputsOf: deploy },
-                                                      metadata: { description: `Prints each change ${deploy} makes over the packages and images on disk without running builds` },
-                                                  } satisfies TargetConfiguration,
-                                              },
+                                              { verb: 'dry-run', target: { ...deployment, inputs, options: { dryRun: true, outputsOf: deploy }, metadata: { description: `Prints each change ${deploy} makes over the packages and images on disk without running builds` } } satisfies TargetConfiguration },
                                               context.publish({
                                                   executor: context.executor('publish'),
                                                   dependsOn: [pack],
                                                   files: ['**/[!.]*.zip'],
                                                   options: versionActionsOptions,
-                                                  credentials: [options.credential, options.publisher],
+                                                  credentials: Object.values(versionActionsOptions),
                                                   description: 'Uploads the Chrome extension archive to the Chrome Web Store API and submits it for review',
                                               }),
                                           ],

@@ -90,12 +90,8 @@ const configuration = Effect.gen(function* () {
         const argv = Array.isArray(value) ? value : [];
         const parts = Predicate.isObject(value) ? Record.values(value) : argv;
         const [binary, first] = argv;
-        const modules = Predicate.isString(first) && !first.startsWith('-') ? [first] : argv;
         return binary === 'node'
-            ? modules
-                  .filter(Predicate.isString)
-                  .filter((word) => SCRIPT.test(word))
-                  .map((word) => NxWorkspace.relativize(workspaceRoot, resolve(cwd, word)))
+            ? (Predicate.isString(first) && !first.startsWith('-') ? [first] : argv).filter((word): word is string => Predicate.isString(word) && SCRIPT.test(word)).map((word) => NxWorkspace.relativize(workspaceRoot, resolve(cwd, word)))
             : parts.flatMap((part) => scriptPaths(part, cwd));
     };
     const scripts = projects.flatMap(({ data }) => Record.values(data.targets ?? {}).flatMap(({ options }) => scriptPaths(options)));

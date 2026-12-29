@@ -4,7 +4,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Console, Effect, FileSystem, Filter, flow, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
+import { Array, Console, Effect, FileSystem, flow, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -38,15 +38,13 @@ const upgradeExecutor = executor(
                     Effect.map(Effect.try({ try: () => parseDockerfileAst(text), catch: NxError.undecodable(file) }), ({ instructions, escapeToken }) => {
                         const literal = new ShellLex(escapeToken, { skipUnsetEnv: false });
                         const starts = Array.scan(text.split(/(?<=\n)/v), 0, (offset, line) => offset + line.length);
-                        return Array.filterMap(
-                            instructions,
-                            Filter.fromPredicateOption(({ name, args, startLine, endLine }) =>
-                                Array.head(name === 'FROM' ? args : []).pipe(
-                                    Option.filter((image) => literal.processWord(image) === image),
-                                    Option.map((value) => ({ value, start: text.indexOf(value, starts[startLine - 1]) })),
-                                    Option.filter(({ start }) => start >= 0 && start < (starts[endLine] ?? text.length)),
-                                    Option.map(({ value, start }) => ({ location: `${startLine}`, value, move: (document: string, to: string) => `${document.slice(0, start)}${to}${document.slice(start + value.length)}` })),
-                                ),
+                        return instructions.flatMap(({ name, args, startLine, endLine }) =>
+                            Array.head(name === 'FROM' ? args : []).pipe(
+                                Option.filter((image) => literal.processWord(image) === image),
+                                Option.map((value) => ({ value, start: text.indexOf(value, starts[startLine - 1]) })),
+                                Option.filter(({ start }) => start >= 0 && start < (starts[endLine] ?? text.length)),
+                                Option.map(({ value, start }) => ({ location: `${startLine}`, value, move: (document: string, to: string) => `${document.slice(0, start)}${to}${document.slice(start + value.length)}` })),
+                                Option.toArray,
                             ),
                         );
                     }),

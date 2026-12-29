@@ -10,7 +10,6 @@ import type { Script } from '#/syntax/script';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MAX_ALTERNATIVES = 16;
 const lists = new Set(['array', 'association']);
 const undecided = Parameter.unknown();
 
@@ -42,13 +41,13 @@ class Variable extends Data.Class<{ readonly values: readonly Parameter[]; reado
         return Option.match(this.readonly, { onNone: () => kept.join(assignment), onSome: (protectedValue) => (protectedValue ? kept : assignment) });
     }
 
-    join(that: Variable, thresholds?: ReadonlySet<string>): Variable {
+    join(that: Variable, bounded?: (items: readonly string[]) => boolean): Variable {
         const values = include(this.values, that.values);
         const readonly = Equal.equals(this.readonly, that.readonly) ? this.readonly : Option.none<boolean>();
         const integer = Equal.equals(this.integer, that.integer) ? this.integer : Option.none<boolean>();
         const exported = this.exported || that.exported;
         const combined = new Variable({ values, exported, readonly, integer });
-        const widened = thresholds !== undefined && values.slice(this.values.length).some(({ items }) => !Option.exists(items, (texts) => texts.length <= MAX_ALTERNATIVES && texts.every((item) => thresholds.has(item))));
+        const widened = bounded !== undefined && values.slice(this.values.length).some(({ items }) => !Option.exists(items, bounded));
         const value = () => {
             const merged = combined.read();
             return Variable.of(widened ? merged.toUnknown({ origins: flatten(merged.origins) }) : merged, exported, readonly, integer);
@@ -59,6 +58,7 @@ class Variable extends Data.Class<{ readonly values: readonly Parameter[]; reado
 }
 
 type State = {
+    readonly limits: { readonly maxAlternatives: number; readonly maxBraceWords: number; readonly maxLoopedCommands: number };
     readonly processor: Processor | undefined;
     readonly dialects: Array.NonEmptyReadonlyArray<Dialect>;
     readonly variables: HashMap.HashMap<string, Variable>;
@@ -83,9 +83,18 @@ class Scope extends Pipeable.Class {
         this.#state = state;
     }
 
-    static start({ dialect, processor, operands = [], pwd = Option.none() }: { readonly dialect: Dialect; readonly processor?: Processor; readonly operands?: readonly string[]; readonly pwd?: Option.Option<string> }): Scope {
+    static start({
+        dialect,
+        processor,
+        operands = [],
+        pwd = Option.none(),
+        maxAlternatives = 16,
+        maxBraceWords = 10_000,
+        maxLoopedCommands = 1024,
+    }: Partial<State['limits']> & { readonly dialect: Dialect; readonly processor?: Processor; readonly operands?: readonly string[]; readonly pwd?: Option.Option<string> }): Scope {
         const initial = dialect.variables.entries().map(([name, { value, attributes }]) => [name, Variable.of(attributes.isDisjointFrom(lists) ? Parameter.from(value) : Parameter.unknown([], true), attributes.has('export'), Option.some(attributes.has('readonly')), Option.some(attributes.has('integer')))] as const);
         return new Scope({
+            limits: { maxAlternatives, maxBraceWords, maxLoopedCommands },
             processor,
             dialects: [dialect],
             variables: HashMap.fromIterable([...initial, ['PWD', Variable.of(Parameter.from(pwd), true)]]),
@@ -117,6 +126,9 @@ class Scope extends Pipeable.Class {
 
     // --- [PARAMETERS]
 
+    get limits() {
+        return this.#state.limits;
+    }
     get dialect() {
         return this.#state.dialects[0];
     }
@@ -364,14 +376,15 @@ class Scope extends Pipeable.Class {
         return new Set(names).values().reduce<readonly Scope[]>(
             (scopes, name) => {
                 const variable = this.#variable(name);
-                return variable.values.length > 1 && scopes.length * variable.values.length <= MAX_ALTERNATIVES ? Array.cartesianWith(scopes, variable.values, (scope, value) => scope.#with({ variables: HashMap.set(scope.#state.variables, name, new Variable({ ...variable, values: [value] })) })) : scopes;
+                return variable.values.length > 1 && scopes.length * variable.values.length <= this.limits.maxAlternatives ? Array.cartesianWith(scopes, variable.values, (scope, value) => scope.#with({ variables: HashMap.set(scope.#state.variables, name, new Variable({ ...variable, values: [value] })) })) : scopes;
             },
             this.#state.dialects.length === 1 ? [this] : this.#state.dialects.map((dialect) => this.#with({ dialects: [dialect] })),
         );
     }
 
     join(that: Scope, thresholds?: ReadonlySet<string>): Scope {
-        const merge = (own: Variable, other: Variable) => (own === other ? own : own.join(other, thresholds));
+        const bounded = thresholds === undefined ? undefined : (texts: readonly string[]) => texts.length <= this.limits.maxAlternatives && texts.every((item) => thresholds.has(item));
+        const merge = (own: Variable, other: Variable) => (own === other ? own : own.join(other, bounded));
         const { frames, variables, functions } = this.#state;
         const combined = frames === that.#state.frames ? frames : Array.zipWith(frames, that.#state.frames, (left, right) => ({ saved: combine(left.saved, right.saved, merge, Variable.unknown), options: Option.zipWith(left.options, right.options, include) }));
         const ended = () => (Option.contains(this.succeeded, false) && Option.contains(that.succeeded, false) ? Scope.failed : undecided);

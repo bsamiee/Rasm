@@ -56,7 +56,7 @@ const fibers = defineRules(import.meta.url, {
                 fork !== undefined &&
                 program.is(fork.callee, { Effect: [...FORKS, 'forkIn'] }) &&
                 program.isOption(options, 'startImmediately', [undefined, false]) &&
-                program.property(options, 'uninterruptible') === null && { node: fork.node, messageId: 'late', data: { name: program.text(fork.callee) }, to: Template.rewrite(program, fork.node, PROTECTED) }
+                program.property(options, 'uninterruptible') === null && { node: fork.node, messageId: 'late', data: { name: program.source.getText(fork.callee) }, to: Template.rewrite(program, fork.node, PROTECTED) }
             );
         },
     },

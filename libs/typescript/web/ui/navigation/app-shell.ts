@@ -111,7 +111,10 @@ const followScroll = (node: HTMLElement) =>
             'scroll',
             ({ target }) => {
                 const scroller = target instanceof Document ? target.scrollingElement : target;
-                (scroller instanceof Element && scroller.contains(node) ? [scroller] : []).forEach(follow);
+                Option.map(
+                    Option.liftPredicate(scroller, (element): element is Element => element instanceof Element && element.contains(node)),
+                    follow,
+                );
             },
             { capture: true, passive: true, signal },
         );
@@ -119,7 +122,6 @@ const followScroll = (node: HTMLElement) =>
 
 const followFocus = (node: HTMLElement) => {
     const lastFocused = new Map<HTMLElement, HTMLElement>();
-    const landmarkOf = (element: Element | null) => landmarksOf(node).find((landmark) => landmark.contains(element));
     const move = (offset: 1 | -1) => {
         const landmarks = landmarksOf(node);
         const current = landmarks.findIndex((landmark) => landmark.contains(node.ownerDocument.activeElement));
@@ -132,9 +134,10 @@ const followFocus = (node: HTMLElement) => {
         node.addEventListener(
             'focusin',
             ({ target }) => {
-                const landmark = target instanceof HTMLElement ? landmarkOf(target) : undefined;
-                (landmark !== undefined && target instanceof HTMLElement ? [[landmark, target] as const] : []).forEach(([region, element]) => {
-                    lastFocused.set(region, element);
+                Option.gen(function* () {
+                    const element = yield* Option.liftPredicate(target, (value) => value instanceof HTMLElement);
+                    const landmark = yield* Array.findFirst(landmarksOf(node), (region) => region.contains(element));
+                    return lastFocused.set(landmark, element);
                 });
             },
             { signal },
@@ -197,14 +200,14 @@ const Follow = Mount.makeStream('AppShellFollow', { args: { loadingDelay: Props.
 
 const forms = Preference.of('AppShell', { schema: Schema.Record(Schema.String, Form), initial: {} });
 
-const formOf = ({ forms: [initial, ...others] }: typeof Sidebar.Type, chosenForm: typeof Form.Type | undefined) => (chosenForm !== undefined && [initial, ...others].includes(chosenForm) ? chosenForm : initial);
+const formOf = (sidebar: typeof Sidebar.Type, chosen: typeof Form.Type | undefined) => sidebar.forms.find((form) => form === chosen) ?? sidebar.forms[0];
 
 const Frame = Part(
     Html.component({ name: 'AppShell', props: Props, model: Schema.Struct({ overlay: Schema.NullOr(Schema.String), loading: Schema.Boolean }), message: Message, reads: { forms }, restore: false }).make({
         init: () => ({ overlay: null, loading: false }),
         onPropsChange: ({ current }, previous) => (current === previous.current ? undefined : Message.ChangedCurrent()),
         update: {
-            ToggledOverlay: ($, { name, open }) => $.evolve({ overlay: (overlay) => (open ? name : Option.getOrNull(Option.filter(Option.fromNullOr(overlay), (current) => current !== name))) }),
+            ToggledOverlay: ($, { name, open }) => $.evolve({ overlay: open ? name : (overlay) => (overlay === name ? null : overlay) }),
             ChangedCurrent: ($) => $.evolve({ overlay: null }),
             ChangedLoading: ($, { loading }) => $.evolve({ loading }),
             ChangedForm: ($, { name }) => {
@@ -270,7 +273,7 @@ const AppShell = <Msg, R = never>(
     }: {
         readonly key?: string;
         readonly current?: string | undefined;
-        readonly path?: 'address' | 'own';
+        readonly path?: typeof Props.Type.path;
         readonly header?: View.Input<Msg, R> | ((shell: { readonly trigger: (name: string) => View.Input<Msg, R> }) => View.Input<Msg, R>);
         readonly pinned?: View.Input<Msg, R>;
         readonly sidebars?: Readonly<Record<string, SidebarOptions<Msg, R>>>;
@@ -283,40 +286,33 @@ const AppShell = <Msg, R = never>(
 ) => {
     const text = texts(h.reads.locale);
     const entries = Record.toEntries(sidebars);
-    const [starts, ends] = (['start', 'end'] as const).map((edge) => entries.filter(([, { side = 'start' }]) => side === edge));
+    const { start = [], end = [] } = Object.groupBy(entries, ([, { side = 'start' }]) => side);
     return Frame<Msg, R>(h, {
         ...(key !== undefined && { key }),
         props: { current, path, minimum, loadingDelay: Duration.fromInputUnsafe(loadingDelay), sidebars: Record.map(sidebars, ({ forms: allowed = ['expanded'] as const, width = '16rem' }) => ({ forms: allowed, width })) },
         view: (shell) => {
             const trigger = (name: string) =>
                 Array.fromNullishOr(sidebars[name]).map(({ label, side, narrow = 'drawer', forms: allowed = [] }) => {
-                    const icon = () =>
-                        Icon(
-                            h,
-                            [
-                                ['rect', { x: 3, y: 3, width: 18, height: 18, rx: 2 }],
-                                ['path', { d: side === 'end' ? 'M15 3v18' : 'M9 3v18' }],
-                            ],
-                            { directional: true },
-                        );
-                    return shell.region(h.div.key(`trigger ${name}`).attr('data-narrow', narrow), name).children(
-                        shell
-                            .opener(Part(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
+                    const control = (part: typeof shell.opener) =>
+                        part(Part(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
                             .attr('aria-label', label)
-                            .children(icon()),
-                        allowed.length > 1
-                            ? shell
-                                  .folder(Part(h.button, 'button', { shape: 'square', variant: 'ghost' }), name)
-                                  .attr('aria-label', label)
-                                  .children(icon())
-                            : undefined,
-                    );
+                            .children(
+                                Icon(
+                                    h,
+                                    [
+                                        ['rect', { x: 3, y: 3, width: 18, height: 18, rx: 2 }],
+                                        ['path', { d: side === 'end' ? 'M15 3v18' : 'M9 3v18' }],
+                                    ],
+                                    { directional: true },
+                                ),
+                            );
+                    return shell.region(h.div.key(`trigger ${name}`).attr('data-narrow', narrow), name).children(control(shell.opener), allowed.length > 1 ? control(shell.folder) : undefined);
                 });
-            const drawSidebars = (group: typeof entries = [], offset = 1) =>
+            const drawSidebars = (group: Readonly<typeof entries>, offset = 1) =>
                 group.map(([name, { label, side, narrow, children }], index) => shell.region(h.div.key(`sidebar ${name}`), name, index + offset).children(shell.sidebar(h.nav.attrs({ 'aria-label': label, 'data-side': side, 'data-narrow': narrow }), name).children(children)));
             const skipLink = (href: string, label: string) => h.a.attrs({ href, 'data-skip-link': '', 'data-visually-hidden': 'focusable' }).children(label);
             const headerContent = typeof header === 'function' ? header({ trigger }) : View.children<Msg>([...entries.map(([name]) => trigger(name)), header]);
-            const mainColumn = (starts?.length ?? 0) + 1;
+            const mainColumn = start.length + 1;
             return shell.root(h.div.attr('data-fills', fills ? '' : undefined)).children(
                 h.div.key('skip').children(
                     skipLink(shell.mainHref, text.skip).key('main'),
@@ -328,8 +324,8 @@ const AppShell = <Msg, R = never>(
                 h.div
                     .key('body')
                     .class('part-AppShell-body')
-                    .style({ gridTemplateColumns: [...Array.map(starts ?? [], () => 'auto'), 'minmax(0, 1fr)'].join(' ') })
-                    .children(drawSidebars(starts), shell.main(h.main.key('main').style({ '--column': `${mainColumn}` })).children(main), drawSidebars(ends, mainColumn + 1)),
+                    .style({ gridTemplateColumns: [...Array.map(start, () => 'auto'), 'minmax(0, 1fr)'].join(' ') })
+                    .children(drawSidebars(start), shell.main(h.main.key('main').style({ '--column': `${mainColumn}` })).children(main), drawSidebars(end, mainColumn + 1)),
                 footer === undefined ? undefined : shell.footer(h.footer.key('footer')).children(footer),
             );
         },

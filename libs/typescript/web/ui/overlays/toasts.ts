@@ -1,5 +1,6 @@
 import { Locale } from '@rasm/intl/locale';
 import { translate } from '@rasm/intl/translate';
+import { Point } from '@rasm/vector/primitives/point';
 import { Drag } from '@rasm/web-motion/gestures/drag';
 import { Snap } from '@rasm/web-motion/gestures/snap';
 import { Presence } from '@rasm/web-motion/presence';
@@ -16,8 +17,6 @@ import { Part } from '#/part';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const READING_TIME = { minimum: Duration.seconds(4), perCharacter: Duration.millis(60) };
-
-const SWIPE_THRESHOLD = 44;
 
 const HISTORY_LIMIT = 100;
 
@@ -37,7 +36,7 @@ interface ToastOptions extends Toast<unknown> {
 
 type ToastContent = Omit<Toast, 'id' | 'actions'>;
 
-const Dismissal = Schema.Union([Schema.Struct({ reason: Schema.Literal('action'), index: Schema.Int }), Schema.Struct({ reason: Schema.Literal('swipe'), direction: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }) }), Schema.Struct({ reason: Schema.Literals(['close', 'escape', 'timeout', 'programmatic']) })]);
+const Dismissal = Schema.Union([Schema.Struct({ reason: Schema.Literal('action'), index: Schema.Int }), Schema.Struct({ reason: Schema.Literal('swipe'), direction: Point }), Schema.Struct({ reason: Schema.Literals(['close', 'escape', 'timeout', 'programmatic']) })]);
 
 interface Entry extends ToastOptions {
     readonly id: string;
@@ -55,7 +54,7 @@ type Change = Data.TaggedEnum<{
 
 const Change = Data.taggedEnum<Change>();
 
-const Props = Schema.Struct({ position: Schema.optionalKey(Schema.Struct({ block: Schema.optionalKey(Schema.Literals(['start', 'end'])), inline: Schema.optionalKey(Schema.Literals(['start', 'center', 'end'])) })), limit: Schema.optionalKey(Schema.Int) });
+const Props = Schema.Struct({ position: Schema.optionalKey(Schema.Struct({ block: Schema.optionalKey(Schema.Literals(['start', 'end'])), inline: Schema.optionalKey(Schema.Literals(['start', 'center', 'end'])) })), limit: Schema.optionalKey(Schema.Int), swipeThreshold: Schema.optionalKey(Schema.Finite) });
 
 const Message = UiSchema.TaggedEnum({ Dismissed: { key: Schema.Int, dismissal: Dismissal }, Dragged: { key: Schema.Int, event: Drag.Event }, ChangedWindowFocus: { isFocused: Schema.Boolean }, ChangedVisibility: { visible: Schema.Boolean } });
 
@@ -250,10 +249,10 @@ const Host = Html.component({ name: 'Toasts', props: Props, model: Schema.Struct
     },
     subscriptions: () => [HtmlSubscription.onWindow('focus', Message.ChangedWindowFocus({ isFocused: true })), HtmlSubscription.onWindow('blur', ({ within }) => Message.ChangedWindowFocus({ isFocused: within === true })), HtmlSubscription.onVisibility((visible) => Message.ChangedVisibility({ visible }))],
     view: (h, { draggedKey, isWindowFocused, isPageVisible }) => {
-        const { position: { block = 'end', inline = 'end' } = {}, limit = 3 } = h.props;
+        const { position: { block = 'end', inline = 'end' } = {}, limit = 3, swipeThreshold = 44 } = h.props;
         const inlineDirection = h.reads.direction?.direction === 'rtl' ? -1 : 1;
         const limits = { positive: { minimum: 0 }, negative: { maximum: 0 } };
-        const origin = Snap.cases.Detents.make({ positions: [0], tolerance: SWIPE_THRESHOLD });
+        const origin = Snap.cases.Detents.make({ positions: [0], tolerance: swipeThreshold });
         const drag = {
             axis: inline === 'center' ? ('y' as const) : ('dominant' as const),
             handle: '.part-Toasts-swipe-area',

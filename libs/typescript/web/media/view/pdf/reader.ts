@@ -29,7 +29,7 @@ const fitScales = ['page-fit', 'page-width'] as const satisfies readonly (typeof
 
 const editorIcons = { Highlight: Highlighter, Text: Type, Drawing: PenLine } as const satisfies Partial<Record<typeof Pdfjs.Editor.Type, IconNode>>;
 
-const pageSteps = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 } as const;
+const FIND_OPTIONS = { caseSensitive: 'caseSensitive', entireWord: 'wholeWord', matchDiacritics: 'matchDiacritics' } as const satisfies Record<keyof typeof Pdfjs.FindOptions.Type, typeof FindQuery.Option.Type>;
 
 const previewOptions = { disableStream: true, disableAutoFetch: true, removePageBorders: true, annotationEditorMode: AnnotationEditorType.DISABLE, annotationMode: AnnotationMode.ENABLE, text: 'Off', scrollMode: ScrollMode.PAGE, spreadMode: SpreadMode.NONE } as const;
 
@@ -69,9 +69,9 @@ const passwordTexts = translate(
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Source = Schema.Struct({ url: Schema.String, enableXfa: Schema.optionalKey(Schema.Boolean) });
-const Mode = Schema.TaggedUnion({ Preview: {}, Full: { gestures: Schema.optionalKey(Pdfjs.Gestures) } });
+const Mode = Schema.TaggedUnion({ Preview: {}, Full: { gestures: Schema.optionalKey(Pdfjs.Gestures), pageStep: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))) } });
 const Saved = Schema.TaggedStruct('Saved', { document: Schema.Uint8Array });
-const SaveFailed = Schema.TaggedStruct('SaveFailed', { reason: WebMediaError.fields.reason, message: Schema.String });
+const SaveFailed = Schema.TaggedStruct('SaveFailed', Struct.pick(Pdfjs.Event.cases.Failed.fields, ['reason', 'message']));
 const Events = Schema.Union([Pdfjs.Event, Saved, SaveFailed]);
 const Engine = Schema.declare((value): value is Effect.Success<ReturnType<typeof Pdfjs.mount>> => Predicate.hasProperty(value, 'dispatch'));
 const Secret = Schema.String.pipe(Schema.Redacted);
@@ -161,25 +161,17 @@ const Save = Command.make('PdfReader.Save', { args: { engine: Engine, url: Schem
 
 const selectPage = HtmlCommand.Select.make({ ref: PageRef }).pipe(Command.asNoop);
 
-const findAction = (query: FindQuery, kind: 'Find' | 'Refine' | 'Again', previous?: boolean) => Pdfjs.Action.cases.Find.make({ query: query.pattern, options: { caseSensitive: query.has('caseSensitive'), entireWord: query.has('wholeWord'), matchDiacritics: query.has('matchDiacritics') }, kind, previous });
+const findAction = (query: FindQuery, kind: typeof Pdfjs.Action.cases.Find.fields.kind.Type, previous?: boolean) => Pdfjs.Action.cases.Find.make({ query: query.pattern, options: Record.map(FIND_OPTIONS, (flag) => query.has(flag)), kind, previous });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PdfReader = Object.assign(
     Html.component({ name: 'PdfReader', props: Schema.Struct({ source: Source, page: Schema.Int, mode: Mode }), model: Model, message: Message, events: Events, slots: ['actions'], reads: Localized.reads, restore: false }).make({
         init: () => createModel(0),
-        onPropsChange: (props, previous) =>
-            Match.value(props).pipe(
-                Match.when(
-                    ({ source, mode }) => source.url !== previous.source.url || mode._tag !== previous.mode._tag,
-                    () => Message.SourceChanged(),
-                ),
-                Match.when(
-                    ({ page }) => page !== previous.page,
-                    ({ page }) => requestAction(Pdfjs.Action.cases.GoToPage.make({ page })),
-                ),
-                Match.orElse(() => undefined),
-            ),
+        onPropsChange: ({ source, mode, page }, previous) => {
+            const pageChange = page === previous.page ? undefined : requestAction(Pdfjs.Action.cases.GoToPage.make({ page }));
+            return source.url === previous.source.url && mode._tag === previous.mode._tag ? pageChange : Message.SourceChanged();
+        },
         update: {
             Started: ($, { engine }) => $.evolve({ engine: Option.some(engine) }),
             Received: ($, { event }) =>
@@ -231,14 +223,11 @@ const PdfReader = Object.assign(
                                   model.state,
                                   {
                                       Showing: ({ pageLabels, snapshot }) => {
+                                          const pageStep = mode.pageStep ?? 10;
                                           const count = pageLabels.length;
                                           const current = snapshot.currentPageNumber;
-                                          const currentLabel = formatPageLabel(
-                                              Option.getOrElse(Array.get(pageLabels, current - 1), () => `${current}`),
-                                              Format.of(h.reads.locale ?? text.locale),
-                                          );
-                                          const pageText = Option.match(model.pageText, { onNone: () => currentLabel, onSome: ({ text: typedText }) => typedText });
-                                          const goToPage = (target: number) => requestAction(Pdfjs.Action.cases.GoToPage.make({ page: target }));
+                                          const currentLabel = formatPageLabel(pageLabels[current - 1] ?? `${current}`, Format.of(h.reads.locale ?? text.locale));
+                                          const pageText = Option.getOrUndefined(model.pageText)?.text ?? currentLabel;
                                           const describeAction = <const Id extends string>(id: Id, icon: IconNode, name: string) => ({ id, label: name, leading: Icon(h, icon), shape: 'square' as const });
                                           return ActionToolbar(h, {
                                               key: 'toolbar',
@@ -287,9 +276,11 @@ const PdfReader = Object.assign(
                                                           .on(
                                                               'keydown',
                                                               HtmlKeyboard.shortcuts([
-                                                                  ...Record.collect(pageSteps, (key, delta) => ({ key, whileTyping: true, message: goToPage(current + delta) })),
-                                                                  { key: 'Home', whileTyping: true, message: goToPage(1) },
-                                                                  { key: 'End', whileTyping: true, message: goToPage(count) },
+                                                                  ...Record.collect({ ArrowUp: current + 1, ArrowDown: current - 1, PageUp: current + pageStep, PageDown: current - pageStep, Home: 1, End: count }, (key, target) => ({
+                                                                      key,
+                                                                      whileTyping: true,
+                                                                      message: requestAction(Pdfjs.Action.cases.GoToPage.make({ page: target })),
+                                                                  })),
                                                                   { key: 'Enter', whileTyping: true, message: Message.PageCommitted() },
                                                                   ...(Option.isSome(model.pageText) ? [{ key: 'Escape', whileTyping: true, message: Message.PageLeft() }] : []),
                                                               ]),
@@ -322,7 +313,7 @@ const PdfReader = Object.assign(
                                           FindBar(h, {
                                               query,
                                               source: { count: matches.total, activeIndex: matches.current > 0 ? matches.current - 1 : null, isSearching: status === 'Pending' },
-                                              options: ['caseSensitive', 'wholeWord', 'matchDiacritics'],
+                                              options: Record.values(FIND_OPTIONS),
                                               onUpdate: (next) => Message.FindChanged({ query: next }),
                                               onStep: (direction) => Message.FindStepped({ previous: direction < 0 }),
                                               onClose: Message.FindToggled({ open: false }),

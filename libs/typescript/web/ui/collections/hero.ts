@@ -7,15 +7,12 @@ import type { Collection } from '#/collection';
 import type { Localized } from '#/localized';
 import { Part } from '#/part';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const initialCapacity = 7;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 const Geometry = Schema.Struct({
+    initialCapacity: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
     width: Schema.Finite.check(Schema.isGreaterThan(0)),
     neighborScale: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1, exclusiveMinimum: true })),
     gap: Schema.Union([Length, Schema.Struct({ hero: Length, neighbors: Length, pair: Schema.optional(Length) })]),
@@ -37,7 +34,7 @@ const texts = translate(
 );
 
 const computeLayout = (
-    { width, neighborScale, gap, align = 'nearest', margin = 1 }: typeof Geometry.Type,
+    { width, neighborScale, gap, initialCapacity = 7, align = 'nearest', margin = 1 }: typeof Geometry.Type,
     { count, activeIndex, availableSize = null, startIndex: previousStart = 0, isPair }: { readonly count: number; readonly activeIndex: number; readonly availableSize?: number | null | undefined; readonly startIndex?: number | undefined; readonly isPair?: ((previous: number, next: number) => boolean) | undefined },
 ) => {
     const gaps = Predicate.isNumber(gap) ? { hero: gap, neighbors: gap } : gap;

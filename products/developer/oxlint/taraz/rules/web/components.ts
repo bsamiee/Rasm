@@ -83,7 +83,7 @@ const tables = (program: Program, options: unknown): readonly { readonly node: E
     });
     return [...program.members({ HtmlKeyboard: ['shortcuts'] }), ...configuredReads].flatMap((callee) => {
         const node = Node.invocation(callee);
-        return node === undefined ? [] : [{ node, name: program.text(callee), table: node.arguments[0] }];
+        return node === undefined ? [] : [{ node, name: program.source.getText(callee), table: node.arguments[0] }];
     });
 };
 
@@ -103,7 +103,7 @@ const components = defineRules(import.meta.url, {
                     .flatMap(({ node }) => program.accesses(node))
                     .filter(({ name }) => FORMATTERS.has(name))
                     .flatMap(({ node, name }) => program.uses(node).flatMap((use) => Node.owner(use, 'NewExpression', 'callee') ?? (CALLABLE.has(name) ? Node.call(use) : undefined) ?? []))
-                    .flatMap((node) => lifecycles.map((lifecycle) => allocates(program, lifecycle, node) && { node, messageId: 'allocated' as const, data: { name: program.text(node.callee), callback: lifecycle.callback } }));
+                    .flatMap((node) => lifecycles.map((lifecycle) => allocates(program, lifecycle, node) && { node, messageId: 'allocated' as const, data: { name: program.source.getText(node.callee), callback: lifecycle.callback } }));
             },
         },
     },
@@ -127,10 +127,10 @@ const components = defineRules(import.meta.url, {
                 const findCallees = (selector: Parameters<Program['members']>[0]) => program.members(selector).filter((member) => Node.call(member) !== undefined);
                 const [browser = [], hosted = []] = lifecycles.length === 0 ? [] : [BROWSER, GLOBALS].map((names) => program.globals(names).filter(({ node }) => isValue(node)));
                 const reads = { global: browser.map(({ node }) => node), ambient: hosted.flatMap((access) => ambientReads(program, access)), definition: [...definitions, ...findCallees(DEFINERS)], run: effectRuns(program) };
-                const callbackReads = (['global', 'ambient', 'definition', 'run'] as const).flatMap((messageId) => reads[messageId].map((node) => lifecycles.map((lifecycle) => lifecycle.evaluates(node) && { node, messageId, data: { name: program.text(node), callback: lifecycle.callback } })));
+                const callbackReads = (['global', 'ambient', 'definition', 'run'] as const).flatMap((messageId) => reads[messageId].map((node) => lifecycles.map((lifecycle) => lifecycle.evaluates(node) && { node, messageId, data: { name: program.source.getText(node), callback: lifecycle.callback } })));
                 const factories = definitions.map((node) => {
                     const closure = lifecycles.some(({ value }) => Node.contains(value, node)) ? undefined : Node.closest(node, Node.isCallable);
-                    return closure !== undefined && (closure.typeParameters ?? null) === null && { node, messageId: 'factory' as const, data: { name: program.text(node) } };
+                    return closure !== undefined && (closure.typeParameters ?? null) === null && { node, messageId: 'factory' as const, data: { name: program.source.getText(node) } };
                 });
                 const tableFindings = tables(program, option).map(
                     ({ node, name, table }) =>

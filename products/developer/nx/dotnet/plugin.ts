@@ -7,11 +7,10 @@ import { Plugin } from '@rasm/nx/plugin';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Function, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { MSBuild } from '#/msbuild';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PROJECT_EXTENSIONS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
-const PROJECTS = `**/*{${PROJECT_EXTENSIONS.join(',')}}`;
 const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
 const SDK_VERSION = { runtime: 'dotnet --version' } as const;
 const COMPILER_CACHE = 'ROSLYN_CACHE_PATH';
@@ -26,24 +25,22 @@ const Options = Schema.Struct(Struct.Record(['benchmarkPath', 'workloads'], Sche
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const literal = (path: string) => escapeGlob(path).replaceAll(',', '[,]');
-const isProject = (file: string) => PROJECT_EXTENSIONS.includes(posix.extname(file).toLowerCase());
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: `**/*{${[...PROJECT_EXTENSIONS, '.slnx', '.sln'].join(',')}}`,
+    glob: MSBuild.manifests,
     options: Options,
     technology: 'dotnet',
     versionActions: true,
     dependencies: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options } = context;
-        const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('#/msbuild'), import('#/msbuild-analyzer')]));
-        const solutions = context.configFiles.filter((file) => !isProject(file));
+        const solutions = context.configFiles.filter((file) => !MSBuild.isProject(file));
         const evaluation = yield* MSBuild.evaluate(context);
-        const { program, stamp } = evaluation;
-        const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
+        const { analyzer, program, stamp } = evaluation;
+        const buildWeight = Option.getOrElse(yield* analyzer.maxCpuCount, () => context.cores);
         const compilerCache = context.env(COMPILER_CACHE).pipe(
             Option.map((folder) => NxWorkspace.relativize(context.workspaceRoot, folder)),
             Option.filter(NxWorkspace.isWorkspacePath),
@@ -60,28 +57,23 @@ const plugin = Plugin({
                 benchmarkPlacements.filter(({ here, systems }) => !node.test && (here || systems.length > 0)),
                 (placement) => (placement.here ? Result.succeed(placement) : Result.fail(placement)),
             ).flatMap((group) => Array.match(group, { onEmpty: () => [], onNonEmpty: (some) => [{ benchmarks: Array.map(some, ({ benchmark }) => benchmark), platforms: some.every(({ systems }) => systems.length > 0) ? Array.dedupe(some.flatMap(({ systems }) => systems)) : [] }] }));
-            return { ...node, benches, root: posix.dirname(node.file), released: node.version !== null && node.packable };
+            return { ...node, benches, released: node.version !== null && node.packable };
         });
         const runnable = nodes.some(({ benches }) => benches.length > 0) ? yield* Effect.promise(() => import('#/executors/bench/executor')).pipe(Effect.map(({ benchExecutor }) => benchExecutor.runnable)) : undefined;
         const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
-        const selected = (node: (typeof nodes)[number], configuration: string) => node.declared.find((buildConfiguration) => buildConfiguration.configuration.toLowerCase() === configuration.toLowerCase());
-        const rootsByName = new Map([...context.configFiles.filter(isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const), ...nodes.map(({ name, root }) => [name, root] as const)]);
+        const rootsByName = new Map([...context.configFiles.filter(MSBuild.isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const), ...nodes.map(({ name, root }) => [name, root] as const)]);
         const projectReferences = nodes.flatMap((node) => node.references.flatMap((reference) => Array.fromNullishOr(roots[reference.root]).map((target) => ({ ...reference, node, target }))));
         const projectReferencesOf = Map.groupBy(projectReferences, Struct.get('node'));
-        const edges = projectReferences.map(({ node, target }) => [node, target] as const);
-        const references = Traversal(nodes, edges);
-        const compiled = Traversal(
-            nodes,
-            projectReferences.filter(Struct.get('linked')).map(({ node, target }) => [node, target] as const),
-        );
-        const copied = Traversal(
-            nodes,
-            projectReferences.filter((reference) => reference.linked && reference.copied).map(({ node, target }) => [node, target] as const),
-        );
-        const unreleased = Traversal(
-            nodes,
-            edges.filter(([, target]) => !target.released),
-        );
+        const graph = (relations: typeof projectReferences) =>
+            Traversal(
+                nodes,
+                relations.map(({ node, target }) => [node, target] as const),
+            );
+        const linkedReferences = projectReferences.filter(Struct.get('linked'));
+        const references = graph(projectReferences);
+        const compiled = graph(linkedReferences);
+        const copied = graph(linkedReferences.filter(Struct.get('copied')));
+        const unreleased = graph(projectReferences.filter(({ target }) => !target.released));
         const released = nodes.filter(Struct.get('released'));
         const binders = Array.groupBy(released.flatMap(Struct.get('boundLibraries')), Function.identity);
         const bindingFiles = Array.dedupe(released.flatMap(({ file, imports }) => [file, ...imports])).map(escapeGlob);
@@ -169,7 +161,7 @@ const plugin = Plugin({
                     const prerequisites = [...(content.length > 0 || node.implicit.some(isConfigured) ? unconfigured.map((name) => ({ target: buildName, projects: [name] })) : [`^${buildName}`]), ...natives];
                     const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                     const hosted = node.testHost !== null;
-                    const guest = platform === 'darwin' && node.testHost === 'rhino' && node.platforms.includes('win32') && selected(node, 'Headless') !== undefined;
+                    const guest = platform === 'darwin' && node.testHost === 'rhino' && node.platforms.includes('win32') && 'headless' in node.configurations;
                     const containers = node.packages.includes('Testcontainers');
                     const runtimeHost = node.testHost ?? node.benchHost;
                     const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (links) => links.every((reference) => !reference.linked && reference.namedOutput))).toSorted();
@@ -199,17 +191,14 @@ const plugin = Plugin({
                         ...runtimeInputs(node.runtime),
                     ];
                     const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [...rows, ...baseInputs, ...Array.dedupe(files).map((input) => posix.join('{workspaceRoot}', input))];
-                    const configure = (settings: (buildConfiguration: (typeof node)['evaluated']) => object) => ({
-                        options: settings(node.evaluated),
-                        configurations: Record.fromIterableWith(node.declared, (buildConfiguration) => [buildConfiguration.configuration.toLowerCase(), settings(buildConfiguration)] as const),
-                    });
+                    const configure = (settings: (buildConfiguration: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.map(node.configurations, settings) });
                     const compile = (hashed: NonNullable<TargetConfiguration['inputs']>, command: (buildConfiguration: (typeof node)['evaluated']) => object): TargetConfiguration => ({
                         executor: context.executor('build'),
                         weight: buildWeight,
                         ...configure((buildConfiguration) => ({
                             project: node.file,
                             buildProjectReferences: false,
-                            solution: Record.fromIterableWith(closure, (each) => [each.file, { configuration: (selected(each, buildConfiguration.configuration) ?? each.evaluated).configuration, platform: each.platform }] as const),
+                            solution: Record.fromIterableWith(closure, (each) => [each.file, { configuration: (each.configurations[buildConfiguration.configuration.toLowerCase()] ?? each.evaluated).configuration, platform: each.platform }] as const),
                             ...command(buildConfiguration),
                         })),
                         cache: true,
@@ -222,7 +211,7 @@ const plugin = Plugin({
                         executor: context.executor('format'),
                         weight: buildWeight,
                         options: { project: node.file, sources, nested, command },
-                        configurations: Record.fromIterableWith(node.declared, ({ configuration }) => [configuration.toLowerCase(), { configuration: { name: configuration, projects: closure.filter((each) => selected(each, configuration) !== undefined).map(Struct.get('file')) } }] as const),
+                        configurations: Record.map(node.configurations, ({ configuration }, key) => ({ configuration: { name: configuration, projects: closure.filter((each) => Object.hasOwn(each.configurations, key)).map(Struct.get('file')) } })),
                     });
                     const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                     const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
@@ -288,7 +277,7 @@ const plugin = Plugin({
                                                       cache: true,
                                                       dependsOn: [buildName],
                                                       inputs: [...formatInputs, ...(node.checks.length > 0 ? ['^default', context.platformInput] : hostInputs)],
-                                                      ...configure(({ configuration }) => ({ commands: node.checks.map(({ target }) => ({ command: ['dotnet', 'msbuild', node.file, '-restore', `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: MsbuildAnalyzer.environment })) })),
+                                                      ...configure(({ configuration }) => ({ commands: node.checks.map(({ target }) => ({ command: ['dotnet', 'msbuild', node.file, '-restore', `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: analyzer.environment })) })),
                                                       metadata: { description: [`Reports ${node.name} build diagnostics`, ...Array.match(node.checks, { onEmpty: () => [], onNonEmpty: (checks) => [`runs ${checks.map(Struct.get('target')).join(', ')}`] })].join(' and ') },
                                                   },
                                               },
@@ -379,7 +368,7 @@ const plugin = Plugin({
                             ...Array.dedupe([...node.implicit.map(Struct.get('name')), ...content.flatMap(Struct.get('projects'))]).map((name): RawProjectGraphDependency => ({ source: node.root, target: rootsByName.get(name) ?? name, type: DependencyType.implicit })),
                         ],
                         ...stamped,
-                        ...(node.boundLibraries.length > 0 && { sources: [...stamped.sources, ...bindingFiles], listings: [...stamped.listings, PROJECTS] }),
+                        ...(node.boundLibraries.length > 0 && { sources: [...stamped.sources, ...bindingFiles], listings: [...stamped.listings, MSBuild.projects] }),
                     };
                 },
             ]),

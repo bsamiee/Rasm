@@ -1,5 +1,7 @@
+import { spaces } from 'colorjs.io/fn';
 import { zdiv } from 'colorjs.io/src/util.js';
-import { Array, Number, Order, Predicate, Schema, Struct } from 'effect';
+import { bisector } from 'd3-array';
+import { Array, Function, Number, Order, Predicate, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { Gradient } from '#/gradient';
 
@@ -7,30 +9,44 @@ import { Gradient } from '#/gradient';
 
 const Stop = Schema.Struct({ color: Color, position: Color.UnitInterval });
 
-const Direction = Schema.Union([Schema.Finite, Schema.Literals(['to right', 'to left', 'to top', 'to bottom'])]);
+const positions = bisector(({ position }: typeof Stop.Type) => position);
 
 class GradientStops extends Schema.Class<GradientStops, { readonly brand: unique symbol }>('GradientStops')({ stops: Schema.NonEmptyArray(Stop), interpolation: Schema.optionalKey(Color.Interpolation) }) {
     static readonly Stop = Stop;
 
+    static readonly #sorted = Function.memoize(({ stops }: GradientStops) => Array.sortWith(stops, Struct.get('position'), Order.Number));
+
+    static readonly #gradient = Function.memoize((gradient: GradientStops) => {
+        const stops = GradientStops.#sorted(gradient);
+        const parts = Array.window(stops, 2).map(([from, into]) => {
+            const interpolate = Color.interpolate(from.color, into.color, gradient.interpolation);
+            return (position: number) => interpolate((position - from.position) / (into.position - from.position));
+        });
+        return new Gradient({
+            pieces: Number.max(parts.length, 1),
+            colorAt: (position) => {
+                const index = positions.right(stops, position);
+                return parts[index - 1]?.(position) ?? (index === 0 ? stops[0] : Array.lastNonEmpty(stops)).color;
+            },
+        });
+    });
+
     colorAt(position: number): Color {
-        const [preceding, following] = Array.span(this.toSorted().stops, (stop) => stop.position <= position);
-        const start = preceding.at(-1) ?? following[0] ?? Array.headNonEmpty(this.stops);
-        const end = following[0] ?? start;
-        return start === end ? start.color : Color.interpolate(start.color, end.color, this.interpolation)((position - start.position) / (end.position - start.position));
+        return this.toGradient().colorAt(position);
     }
 
     toSorted(): GradientStops {
-        return this.withStops(Array.sortWith(this.stops, Struct.get('position'), Order.Number));
+        return this.withStops(GradientStops.#sorted(this));
     }
 
     toGradient(): Gradient {
-        return new Gradient({ colorAt: (position) => this.colorAt(position), pieces: Number.max(this.stops.length - 1, 1) });
+        return GradientStops.#gradient(this);
     }
 
-    toCss(direction: typeof Direction.Type = 'to right'): string {
-        const { space, hue = 'shorter' } = this.interpolation ?? {};
-        const method = space === undefined ? 'in oklab' : `in ${space.cssId}${space.isPolar ? ` ${hue} hue` : ''}`;
-        const colorStops = this.toSorted().stops.map(({ color, position }) => `${color.toCss()} ${position * 100}%`);
+    toCss(direction: number | 'to right' | 'to left' | 'to top' | 'to bottom' = 'to right'): string {
+        const { space = spaces.OKLab, hue = 'shorter' } = this.interpolation ?? {};
+        const method = `in ${space.cssId}${space.isPolar ? ` ${hue} hue` : ''}`;
+        const colorStops = GradientStops.#sorted(this).map(({ color, position }) => `${color.toCss()} ${position * 100}%`);
         return `linear-gradient(${Predicate.isString(direction) ? direction : `${direction}deg`} ${method}, ${[...colorStops, ...(colorStops.length === 1 ? colorStops : [])].join(', ')})`;
     }
 
@@ -49,12 +65,12 @@ class GradientStops extends Schema.Class<GradientStops, { readonly brand: unique
     }
 
     distribute(): GradientStops {
-        const { stops } = this.toSorted();
+        const stops = GradientStops.#sorted(this);
         return this.withStops(stops.map(({ color }, index) => ({ color, position: zdiv(index, stops.length - 1) })));
     }
 
     widestGapCenter(): number {
-        const gaps = Array.window([0, ...this.toSorted().stops.map(Struct.get('position')), 1], 2).map(([start, end]) => ({ width: end - start, center: (start + end) / 2 }));
+        const gaps = Array.window([0, ...GradientStops.#sorted(this).map(Struct.get('position')), 1], 2).map(([start, end]) => ({ width: end - start, center: (start + end) / 2 }));
         return Array.match(gaps, { onEmpty: () => 0.5, onNonEmpty: (candidates) => Array.max(candidates, Order.mapInput(Number.Order, Struct.get('width'))).center });
     }
 }

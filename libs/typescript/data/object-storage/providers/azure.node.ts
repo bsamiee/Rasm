@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { type BlobClient, type BlobGenerateSasUrlOptions, type BlobGetPropertiesResponse, BlobSASPermissions, BlobServiceClient, type ContainerClient, isRestError, StorageOAuthScopes, type StoragePipelineOptions, StorageSharedKeyCredential } from '@azure/storage-blob';
 import { fromReadable } from '@effect/platform-node/NodeStream';
-import { DateTime, Duration, Effect, Predicate, Record, Redacted, Stream, Struct, UndefinedOr } from 'effect';
+import { DateTime, Duration, Effect, Predicate, Record, Redacted, Stream, String, Struct, UndefinedOr } from 'effect';
 import { resolveServedRange } from 'partial-content';
 import { ObjectStorageError } from '#/errors';
 import { ObjectInfo } from '#/object-info';
@@ -10,7 +10,7 @@ import { ObjectStorage } from '#/storage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const uploadNames = { contentType: 'blobContentType', contentEncoding: 'blobContentEncoding', contentLanguage: 'blobContentLanguage', contentDisposition: 'blobContentDisposition', cacheControl: 'blobCacheControl' } as const;
+const uploadNames = Record.map(Struct.omit(ObjectInfo.Attributes.fields, ['metadata']), (_, name) => `blob${String.capitalize(name)}` as const);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -103,7 +103,7 @@ const glow = (uv: d.v2f) => {
     'use gpu';
     const size = ShaderInputs.drawing.size();
     const last = std.floor(std.log2(std.min(size.x, size.y)));
-    const first = std.clamp(std.log2(std.max((layout.$.toneValues.spread * size.x) / ShaderInputs.cssSize().x, 1)), 0, last);
+    const first = std.clamp(std.log2(std.max((layout.$.toneValues.spread * size.x) / ShaderInputs.frame.$.box.x, 1)), 0, last);
     let sum = d.vec4f();
     let octaves = d.f32(0);
     for (let level = d.i32(first); level <= d.i32(last); level += 1) {
@@ -125,7 +125,7 @@ const height = (uv: d.v2f) => {
 const relief = (uv: d.v2f, step: d.v2f) => {
     'use gpu';
     const look = layout.$.toneValues;
-    const extent = ShaderInputs.extent();
+    const extent = ShaderInputs.frame.$.extent;
     const beside = step.div(extent);
     const rise = d.vec2f(height(uv.add(d.vec2f(beside.x, 0))), height(uv.add(d.vec2f(0, beside.y)))).sub(height(uv));
     const facing = std.normalize(d.vec3f(rise.mul(-look.relief * std.min(extent.x, extent.y)).div(step), 1));
@@ -162,8 +162,8 @@ const mapTone = (pixel: d.v2f) => {
     'use gpu';
     const look = layout.$.toneValues;
     const layer = layout.$.layerValues;
-    const extent = ShaderInputs.extent();
-    const density = extent.x / ShaderInputs.cssSize().x;
+    const extent = ShaderInputs.frame.$.extent;
+    const density = extent.x / ShaderInputs.frame.$.box.x;
     const cell = std.max(std.round(d.vec2f(look.size, look.size * look.aspect).mul(density)), d.vec2f(1));
     const grid = ShaderInputs.rotate(pixel, look.angle).div(cell);
     const site = std.floor(grid);

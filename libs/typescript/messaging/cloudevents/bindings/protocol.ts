@@ -72,12 +72,23 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
         this.formats.flatMap((format) => [[format.mediaType, (body: string | Uint8Array) => Result.map(format.decode(body), Array.of<CloudEvent>)] as const, ...(format.batch === undefined ? [] : [[format.batchMediaType, (body: string | Uint8Array) => format.decodeBatch(body)] as const])]),
     );
 
-    contentMode(message: Message): 'Binary' | 'Structured' | 'Batched' | 'Unknown' {
-        return Option.match(Option.fromNullOr(STRUCTURED.exec(essenceOf(contentTypeOf(message)))), { onNone: () => (Iterable.some(this.#attributes(message.headers), ([name]) => name === 'specversion') ? 'Binary' : 'Unknown'), onSome: ({ groups }) => (groups?.['batched'] === undefined ? 'Structured' : 'Batched') });
+    #representation(message: Message) {
+        const contentType = contentTypeOf(message);
+        const essence = MIMEType.parse(contentType ?? '')?.essence ?? '';
+        const mode: 'Binary' | 'Structured' | 'Batched' | 'Unknown' = Option.match(Option.fromNullOr(STRUCTURED.exec(essence)), {
+            onNone: () => (Iterable.some(this.#attributes(message.headers), ([name]) => name === 'specversion') ? 'Binary' : 'Unknown'),
+            onSome: ({ groups }) => (groups?.['batched'] === undefined ? 'Structured' : 'Batched'),
+        });
+        return { mode, contentType, decoder: Record.get(this.#decoders, essence) };
+    }
+
+    contentMode(message: Message) {
+        return this.#representation(message).mode;
     }
 
     accepts(message: Message): boolean {
-        return this.contentMode(message) === 'Binary' || Record.has(this.#decoders, essenceOf(contentTypeOf(message)));
+        const { mode, decoder } = this.#representation(message);
+        return mode === 'Binary' || Option.isSome(decoder);
     }
 
     encode(content: Content, format?: EventFormat): Result.Result<{ readonly headers: Record.ReadonlyRecord<string, Value | string>; readonly contentType: Option.Option<string>; readonly body: Option.Option<Uint8Array>; readonly key: Option.Option<string> }, CloudEventError> {
@@ -94,10 +105,10 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
     }
 
     decode(message: Message): Result.Result<readonly CloudEvent[], CloudEventError> {
-        const contentType = contentTypeOf(message);
-        return this.contentMode(message) === 'Binary'
+        const { mode, contentType, decoder } = this.#representation(message);
+        return mode === 'Binary'
             ? Result.map(this.#decodeBinary(message, contentType), Array.of)
-            : Record.get(this.#decoders, essenceOf(contentType)).pipe(
+            : decoder.pipe(
                   Result.fromOption(() => CloudEventError.of({ _tag: 'UnsupportedMediaType', received: Option.fromUndefinedOr(contentType), expected: Record.keys(this.#decoders) }, 'content-type')),
                   Result.flatMap((decode) => decode(message.body ?? '')),
               );
@@ -124,8 +135,6 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const essenceOf = (contentType = '') => MIMEType.parse(contentType)?.essence ?? '';
 
 const contentTypeOf = ({ headers, contentType }: Message) =>
     contentType ??

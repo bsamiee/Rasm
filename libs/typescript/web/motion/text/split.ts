@@ -17,12 +17,14 @@ const Lines = Mount.makeStream('SplitTextLines', {}, (node: HTMLElement) =>
     HtmlMount.size(blockOf(node)).pipe(
         Stream.tap(() =>
             Effect.sync(() => {
-                const units = Array.fromIterable(node.querySelectorAll<HTMLElement>('.part-SplitText-unit')).map((unit) => ({ unit, top: unit.parentElement?.getBoundingClientRect().top }));
-                const lines = Array.dedupe(units.map(({ top }) => top));
-                units.forEach(({ unit, top }) => {
-                    unit.style.setProperty('--stagger-index', `${lines.indexOf(top)}`);
-                    unit.style.setProperty('--stagger-count', `${lines.length}`);
-                });
+                const units = node.querySelectorAll<HTMLElement>('.part-SplitText-unit');
+                const lines = Map.groupBy(units, (unit) => unit.parentElement?.getBoundingClientRect().top);
+                [...lines.values()].forEach((line, index) =>
+                    line.forEach((unit) => {
+                        unit.style.setProperty('--stagger-index', `${index}`);
+                        unit.style.setProperty('--stagger-count', `${lines.size}`);
+                    }),
+                );
             }),
         ),
         Stream.drain,

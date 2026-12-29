@@ -1,4 +1,4 @@
-import { Array, Effect, type Option, Order, Schema, SchemaIssue, SchemaTransformation } from 'effect';
+import { Array, Effect, Function, type Option, Order, Schema, SchemaIssue, SchemaTransformation } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -53,27 +53,25 @@ class Locale extends Schema.Opaque<Locale>()(
 ) {
     static readonly match = (requested: Iterable<Intl.Locale>, available: readonly Intl.Locale[]): Option.Option<Intl.Locale> => {
         const regionlessFirst = Array.sortWith(available, ({ region }) => region !== undefined, Order.Boolean);
-        return Array.findFirst(requested, (preferred) => Array.findFirst(matchKeys, (matchKey) => Array.findFirst(regionlessFirst, (locale) => matchKey(locale) === matchKey(preferred))));
+        return Array.findFirst(requested, (preferred) => Array.findFirst(matches, (match) => Array.findFirst(regionlessFirst, (locale) => match(preferred, locale))));
     };
 
     static readonly firstDayOf = (locale: Intl.Locale): Intl.WeekInfo['firstDay'] => ('getWeekInfo' in Intl.Locale.prototype ? locale.getWeekInfo().firstDay : 1);
 
     static readonly directionOf = (locale: Intl.Locale): 'ltr' | 'rtl' => {
         const nativeDirection = 'getTextInfo' in Intl.Locale.prototype ? locale.getTextInfo().direction : undefined;
-        return nativeDirection ?? (rightToLeftScripts.has(locale.maximize().script) ? 'rtl' : 'ltr');
+        return nativeDirection ?? (rightToLeftScripts.has(maximize(locale).script) ? 'rtl' : 'ltr');
     };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const matchKeys: readonly ((locale: Intl.Locale) => string)[] = [
-    ({ baseName }) => baseName,
-    (locale) => locale.maximize().baseName,
-    (locale) => {
-        const { language, script } = locale.maximize();
-        return `${language}-${script}`;
-    },
-    ({ language }) => language,
+const maximize = Function.memoize((locale: Intl.Locale) => locale.maximize());
+const matches: readonly ((preferred: Intl.Locale, candidate: Intl.Locale) => boolean)[] = [
+    (preferred, candidate) => preferred.baseName === candidate.baseName,
+    (preferred, candidate) => maximize(preferred).baseName === maximize(candidate).baseName,
+    (preferred, candidate) => maximize(preferred).language === maximize(candidate).language && maximize(preferred).script === maximize(candidate).script,
+    (preferred, candidate) => preferred.language === candidate.language,
 ];
 
 // --- [EXPORTS] -------------------------------------------------------------------------

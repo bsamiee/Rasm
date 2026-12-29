@@ -3,6 +3,7 @@ import { foldedRanges, foldEffect } from '@codemirror/language';
 import { Annotation, type ChangeSpec, EditorSelection, EditorState, type Extension, type RangeSet, type RangeValue, StateEffect, type Text, Transaction } from '@codemirror/state';
 import { type Command, EditorView, keymap } from '@codemirror/view';
 import { Array, Effect, Hash, Iterable, Option, type Scope, TextDiff } from 'effect';
+import { changedRange } from '#/code/changed-range';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,26 +17,14 @@ const editingPane = StateEffect.define<string>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const reverse = (text: string): string => text.split('').toReversed().join('');
-
-const countMatches = (one: string, other: string): number => {
-    const length = Math.min(one.length, other.length);
-    const index = one
-        .slice(0, length)
-        .split('')
-        .findIndex((unit, position) => unit !== other[position]);
-    return index === -1 ? length : index;
-};
-
 const diffChanges = (before: string, after: string): readonly ChangeSpec[] => {
     const runs = Iterable.groupWith(TextDiff.lines(before, after), (one, other) => (one._tag === 'Equal') === (other._tag === 'Equal'));
     return Array.mapAccum(runs, 0, (from, run): readonly [number, ChangeSpec] => {
         const joinWithout = (omittedTag: TextDiff.Edit<string>['_tag']) => run.flatMap(({ _tag, items }) => (_tag === omittedTag ? [] : items)).join('');
         const deletedText = joinWithout('Insert');
-        const insertedText = joinWithout('Delete');
-        const start = countMatches(deletedText, insertedText);
-        const end = countMatches(reverse(deletedText.slice(start)), reverse(insertedText.slice(start)));
-        return [from + deletedText.length, deletedText === insertedText ? [] : { from: from + start, to: from + deletedText.length - end, insert: insertedText.slice(start, insertedText.length - end) }];
+        const insertedText = run[0]._tag === 'Equal' ? deletedText : joinWithout('Delete');
+        const { prefixLength, suffixLength } = changedRange(deletedText, insertedText);
+        return [from + deletedText.length, deletedText === insertedText ? [] : { from: from + prefixLength, to: from + deletedText.length - suffixLength, insert: insertedText.slice(prefixLength, insertedText.length - suffixLength) }];
     })[1];
 };
 

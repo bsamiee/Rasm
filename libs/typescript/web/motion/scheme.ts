@@ -1,4 +1,5 @@
-import { Duration, Effect, Record, Schema, Struct } from 'effect';
+import { Duration, Effect, Function, Record, Schema, Struct } from 'effect';
+import { millisecondsToSeconds } from 'motion-utils';
 import { MotionToken } from '#/token';
 import { Transition } from '#/transition';
 
@@ -9,20 +10,27 @@ class MotionScheme extends Schema.Class<MotionScheme, { readonly brand: unique s
     stagger: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.millis(40)))),
     cycle: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.seconds(4)))),
 }) {
-    static readonly of = ({ visualDuration, ratio, bounce, ...rest }: { readonly visualDuration: Duration.Input; readonly ratio: number; readonly bounce: number; readonly stagger?: Duration.Duration; readonly cycle?: Duration.Duration }): MotionScheme =>
-        MotionScheme.make({ ...rest, transitions: Record.map(MotionToken.scale, ({ hasTravel, step }) => Transition.spring(Duration.times(Duration.fromInputUnsafe(visualDuration), ratio ** step), hasTravel ? bounce : 0)) });
+    static readonly of = (options: ({ readonly transition: Transition } | { readonly visualDuration: Duration.Input; readonly ratio: number; readonly bounce: number }) & Partial<Pick<MotionScheme, 'stagger' | 'cycle'>>): MotionScheme =>
+        MotionScheme.make({
+            ...Struct.pick(options, ['stagger', 'cycle']),
+            transitions:
+                'transition' in options
+                    ? Struct.Record(MotionToken.literals, options.transition)
+                    : Duration.fromInputUnsafe(options.visualDuration).pipe((duration) => Record.map(MotionToken.scale, ({ hasTravel, step }) => Transition.spring(Duration.times(duration, options.ratio ** step), hasTravel ? options.bounce : 0))),
+        });
 
     static get default(): MotionScheme {
         return MotionScheme.of({ visualDuration: '150 millis', ratio: 1.5, bounce: 0.2 });
     }
 
     toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'unregistered' | undefined; readonly layer?: string | null | undefined } = {}): string {
-        const tokens = MotionToken.literals.map((token) => ({ name: `--motion-${token}`, hasTravel: MotionToken.scale[token].hasTravel, ...this.transitions[token].timing() }));
+        const timing = Function.memoize((transition: Transition) => transition.timing());
+        const tokens = MotionToken.literals.map((token) => ({ name: `--motion-${token}`, hasTravel: MotionToken.scale[token].hasTravel, ...timing(this.transitions[token]) }));
         const zeroDurations = (names: typeof tokens) => names.map(({ name }) => [`${name}-duration`, '0s'] as const);
         const still = [...zeroDurations(tokens.filter(({ hasTravel }) => hasTravel)), ['--motion-travel', '0'], ['--motion-stagger', '0s'], ['--motion-ambient', 'paused'], ['--motion-scroll', 'auto']] as const;
         const rules = [
             formatRule(selector, [
-                ...tokens.flatMap(({ name, duration, easing }) => Record.toEntries({ [`${name}-duration`]: `${duration / 1000}s`, [`${name}-easing`]: easing })),
+                ...tokens.flatMap(({ name, duration, easing }) => Record.toEntries({ [`${name}-duration`]: `${millisecondsToSeconds(duration)}s`, [`${name}-easing`]: easing })),
                 ['--motion-travel', '1'],
                 ['--motion-stagger', `${Duration.toSeconds(this.stagger)}s`],
                 ['--motion-cycle', `${Duration.toSeconds(this.cycle)}s`],

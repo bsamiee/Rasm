@@ -36,24 +36,24 @@ class Chromaticity extends Schema.Class<Chromaticity, { readonly brand: unique s
     }
 
     temperature(): { readonly cct: number; readonly duv: number } {
-        const [cct = Number.Number.NaN, duv = Number.Number.NaN] = colorSpace.xyz['cct-duv'](...this.#xyz100());
+        const [cct = Number.Number.NaN, duv = Number.Number.NaN] = colorSpace.xyz['cct-duv'](...this.#xyz());
         return { cct, duv };
     }
 
     wavelength(): number {
-        return colorSpace.xyz.wavelength(...this.#xyz100())[0] ?? Number.Number.NaN;
+        return colorSpace.xyz.wavelength(...this.#xyz())[0] ?? Number.Number.NaN;
     }
 
     isVisible(): boolean {
-        return visible('xyz', this.#xyz100());
+        return visible('xyz', this.#xyz());
     }
 
     toColor(luminance = this.luminance): Color {
-        return Color.of(spaces.XYZ_D65, [(this.x / this.y) * luminance, luminance, ((1 - this.x - this.y) / this.y) * luminance]);
+        return Color.of(spaces.XYZ_D65, this.#xyz(luminance));
     }
 
-    #xyz100(): [number, number, number] {
-        return [(this.x / this.y) * 100, 100, ((1 - this.x - this.y) / this.y) * 100];
+    #xyz(luminance = 100): [number, number, number] {
+        return [(this.x / this.y) * luminance, luminance, ((1 - this.x - this.y) / this.y) * luminance];
     }
 }
 

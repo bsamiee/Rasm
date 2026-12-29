@@ -3,6 +3,7 @@ import { Mount, UiSchema } from 'effect/ui';
 import { HtmlMount } from 'effect/ui/html';
 import { Typeahead } from 'effect/ui/kit';
 import { Box } from '#/box';
+import { arrowDirection } from '#/keyboard/arrow-direction';
 import { scrollContainers } from '#/scroll/containers';
 import { track } from '#/track';
 
@@ -24,10 +25,7 @@ const arrowKeyElements = [
 const vertical: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
 
 const steps: Record.ReadonlyRecord<string, ReturnType<typeof Box.findToward>> = {
-    ArrowLeft: Box.findToward('inline', -1),
-    ArrowRight: Box.findToward('inline', 1),
-    ArrowUp: Box.findToward('block', -1),
-    ArrowDown: Box.findToward('block', 1),
+    ...Record.map(arrowDirection, ({ x, y }) => Box.findToward(x === 0 ? 'block' : 'inline', x + y > 0 ? 1 : -1)),
     PageUp: Box.findPage(-1),
     PageDown: Box.findPage(1),
     Home: Box.findRowEnd('start'),
@@ -42,7 +40,7 @@ const Args = Schema.Struct({
     current: Schema.optional(Schema.String),
     wrap: Schema.optional(Schema.Boolean),
     typeahead: Schema.optional(Schema.Union([Schema.Boolean, Schema.Duration])),
-    order: Schema.optional(Schema.Struct({ groups: Schema.String.pipe(Schema.Array, Schema.Array), lanes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))), axis: Schema.optionalKey(Schema.Literals(['inline', 'block'])) })),
+    order: Schema.optional(Schema.Struct({ groups: Schema.String.pipe(Schema.Array, Schema.Array), lanes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))), axis: Schema.optionalKey(Box.Axis) })),
     focus: Schema.optional(Schema.Struct({ id: Schema.String, request: Schema.Int })),
 });
 

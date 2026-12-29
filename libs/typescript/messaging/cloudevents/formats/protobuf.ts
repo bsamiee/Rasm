@@ -7,6 +7,7 @@ import { EventFormat } from '#/format';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MESSAGE = 'application/protobuf';
+const contextFields = ['id', 'source', 'spec_version', 'type'] as const;
 const DEFAULT_SCHEME = /^https:\/\//iv;
 const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptor.FieldDescriptorProto_Label;
 const { TYPE_BOOL, TYPE_BYTES, TYPE_INT32, TYPE_INT64, TYPE_MESSAGE, TYPE_STRING } = ProtobufDescriptor.FieldDescriptorProto_Type;
@@ -29,7 +30,7 @@ const definition = Result.getOrThrow(
                 message(
                     'CloudEvent',
                     {
-                        ...Struct.Record(['id', 'source', 'spec_version', 'type'], { type: TYPE_STRING }),
+                        ...Struct.Record(contextFields, { type: TYPE_STRING }),
                         attributes: { type: TYPE_MESSAGE, label: LABEL_REPEATED, type_name: '.io.cloudevents.v1.CloudEvent.AttributesEntry' },
                         binary_data: { type: TYPE_BYTES, oneof_index: 0 },
                         text_data: { type: TYPE_STRING, oneof_index: 0 },
@@ -60,20 +61,11 @@ const descriptors = Record.map({ event: 'io.cloudevents.v1.CloudEvent', batch: '
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Timestamp = Schema.Struct({ seconds: Schema.Int.check(Schema.isBetween({ minimum: -62_135_596_800, maximum: 253_402_300_799 })), nanos: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 999_999_999 })) }).pipe(
-    Schema.decodeTo(
-        Schema.DateTimeUtc,
-        SchemaTransformation.transform({
-            decode: ({ seconds, nanos }) => DateTime.makeUnsafe(seconds * 1000 + Math.trunc(nanos / 1_000_000)),
-            encode: (instant) => {
-                const seconds = Math.floor(DateTime.toEpochMillis(instant) / 1000);
-                return { seconds, nanos: (DateTime.toEpochMillis(instant) - seconds * 1000) * 1_000_000 };
-            },
-        }),
-    ),
+    Schema.decodeTo(Schema.DateTimeUtc, SchemaTransformation.transform({ decode: ({ seconds, nanos }) => DateTime.makeUnsafe(seconds * 1000 + Math.trunc(nanos / 1_000_000)), encode: (instant) => ({ seconds: DateTime.toEpochSeconds(instant), nanos: DateTime.getPartUtc(instant, 'millisecond') * 1_000_000 }) })),
 );
 const Attribute = Schema.TaggedUnion({ ce_boolean: { value: Schema.Boolean }, ce_integer: { value: Schema.Int }, ...Struct.Record(['ce_string', 'ce_uri', 'ce_uri_ref'], { value: Schema.String }), ce_bytes: { value: Schema.Uint8Array }, ce_timestamp: { value: Timestamp } });
 const EventData = Schema.TaggedUnion({ binary_data: { value: Schema.Uint8Array }, text_data: { value: Schema.String }, proto_data: { value: Schema.Struct({ type_url: Schema.String, value: Schema.Uint8Array }) } });
-const Event = Schema.Struct({ ...Struct.Record(['id', 'source', 'spec_version', 'type'], Schema.String), attributes: Schema.Record(Schema.String, Schema.Struct({ attr: Attribute })), data: Schema.optionalKey(EventData) });
+const Event = Schema.Struct({ ...Struct.Record(contextFields, Schema.String), attributes: Schema.Record(Schema.String, Schema.Struct({ attr: Attribute })), data: Schema.optionalKey(EventData) });
 const Batch = Schema.Struct({ events: Schema.Array(Schema.Unknown) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

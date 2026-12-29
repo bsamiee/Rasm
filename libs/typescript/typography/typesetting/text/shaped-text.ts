@@ -10,6 +10,7 @@ import { Drawing } from '#/drawing';
 import { TypesettingError } from '#/errors';
 import type { FontInstance } from '#/font/instance';
 import { CharacterStyle } from '#/style/character';
+import { VARIANTS } from '#/style/variants';
 import { BidiLevels } from '#/text/bidi-levels';
 import type { TextDirection } from '#/text/direction';
 import { ScriptRun } from '#/text/script-run';
@@ -130,12 +131,11 @@ const CLUSTERS = Function.memoize(({ glyphs, span, direction, vertical }: Shaped
 });
 const FEATURES = Record.map({ plain: false, tracked: true }, (isTracked) => Function.memoize((style: CharacterStyle) => Record.collect(style.resolveFeatures(isTracked), (tag, value) => new Feature(tag, value))));
 const PLAIN = Function.memoize((style: CharacterStyle) => CharacterStyle.make({ ...style, position: 'normal' }));
-const feature = (setting: string | Setting['features'][number]) => (Predicate.isString(setting) ? Option.getOrThrowWith(Option.fromUndefinedOr(Feature.fromString(setting)), () => TypesettingError.of({ _tag: 'Unsupported' }, `OpenType feature ${setting}`)) : setting);
 const transformed = (font: FontInstance, text: string, options: Options): Omit<Options, 'features'> & Pick<Setting, 'features'> & { readonly font: FontInstance; readonly text: string; readonly span: Span } => {
     const { character } = font;
     const { transform, numberingSystem } = character;
     const { span = Span.of(text), kerns = [] } = options;
-    const features = (options.features ?? []).map(feature);
+    const features = (options.features ?? []).map((setting) => (Predicate.isString(setting) ? Option.getOrThrowWith(Option.fromUndefinedOr(Feature.fromString(setting)), () => TypesettingError.of({ _tag: 'Unsupported' }, `OpenType feature ${setting}`)) : setting));
     const mapped = () => {
         const { text: set, offset } = TextTransform.of(text, [{ span: Span.of(text), style: character }]);
         return {
@@ -152,7 +152,7 @@ const transformed = (font: FontInstance, text: string, options: Options): Omit<O
 const capitals = ({ text, font: { face, character: style }, script }: Pick<ShapedText, 'text' | 'font' | 'script'>, scripts: readonly ScriptRun[]) => {
     const { letters, fallback } = CAPITALS[style.caps];
     const units = scripts.flatMap((owner) => {
-        const supported = [{ caps: style.caps }, ...fallback].find(({ caps }) => Record.keys(CharacterStyle.make({ caps }).resolveFeatures(false)).every((tag) => face.layout.supports(tag, owner.code)));
+        const supported = [{ caps: style.caps }, ...fallback].find(({ caps }) => Struct.keys(VARIANTS.keywords.caps[caps]).every((tag) => face.layout.supports(tag, owner.code)));
         const synthesized = { auto: { caps: 'normal' as const, foldedCase: 'lower' as const, scale: style.smallCapScale }, none: { caps: 'normal' as const, scale: 1 } }[style.synthesis.smallCaps];
         const { caps, foldedCase, scale }: { readonly caps: CharacterStyle['caps']; readonly foldedCase?: Letter; readonly scale: number } = supported === undefined ? synthesized : { ...supported, scale: 1 };
         const caseMapping = foldedCase === undefined ? undefined : TextTransform.of(text, [{ span: owner.span, style: { transform: { ...CharacterStyle.of().transform, case: LETTERS[foldedCase].folding }, language: style.language } }]);
@@ -186,21 +186,24 @@ const position = (
     const classified = face.handle.hasGlyphClasses();
     const marks = classified ? new Set<number>() : holding((point) => GeneralCategory.forChar(point) === GeneralCategory.NonspacingMark && !IGNORABLE.contains(point));
     const unclassified = (cluster: number) => (marks.has(cluster) ? 'MARK' : 'BASE_GLYPH');
+    const bufferFlags = Number.sumAll(Array.dedupe(flags).map((flag) => BufferFlag[flag]));
+    const overrides = features.map(({ tag, value, start, end }) => new Feature(tag, value, start, end));
     const lay = (styled: (segment: CharacterStyle) => CharacterStyle, { size, offset }: Option.Option.Value<FontInstance['metrics']['subscript']>) => {
         const parts = segments.map((segment) => {
             const scale = Point.scale(size, segment.scale);
+            const resolved = styled(segment.style);
             BUFFER.reset();
             BUFFER.addText(text, segment.span.start, segment.points.length === 0 ? segment.span.length : 0);
             segment.points.forEach(({ point, cluster }) => BUFFER.add(point, cluster));
             Array.match(segment.points, { onEmpty: Function.constVoid, onNonEmpty: () => BUFFER.addText(text, segment.span.end, 0) });
             BUFFER.setClusterLevel(ClusterLevel[clusterLevel]);
-            BUFFER.setFlags(Number.sumAll(Array.dedupe(flags).map((flag) => BufferFlag[flag])));
+            BUFFER.setFlags(bufferFlags);
             BUFFER.setLanguage(Option.getOrElse(style.language, () => ''));
             BUFFER.setScript(segment.script);
             BUFFER.setDirection(vertical ? Direction.TTB : Direction[direction]);
             BUFFER.guessSegmentProperties();
             font.font.setPtem(style.size * scale.y);
-            shape(font.font, BUFFER, [...FEATURES.plain(styled(segment.style)), ...spread.flatMap(({ start, end }) => FEATURES.tracked(styled(segment.style)).map(({ tag, value }) => new Feature(tag, value, start, end))), ...features.map(({ tag, value, start, end }) => new Feature(tag, value, start, end))]);
+            shape(font.font, BUFFER, [...FEATURES.plain(resolved), ...spread.flatMap(({ start, end }) => FEATURES.tracked(resolved).map(({ tag, value }) => new Feature(tag, value, start, end))), ...overrides]);
             const positions = BUFFER.getGlyphPositions();
             return BUFFER.getGlyphInfos().map(({ codepoint, cluster, flags: mask }, index): Glyph => {
                 const { xAdvance, yAdvance, xOffset, yOffset } = Array.getUnsafe(positions, index);

@@ -19,7 +19,7 @@ const tones = { pending: undefined, running: 'accent', done: 'success', failed: 
 
 interface Step<Msg, R = never> extends ListItem<Msg, R> {
     readonly id: string;
-    readonly status: 'pending' | 'running' | 'done' | 'failed';
+    readonly status: keyof typeof tones;
     readonly time?: { readonly start: DateTime.DateTime; readonly end?: DateTime.DateTime | undefined } | undefined;
     readonly content?: View.Input<Msg, R>;
     readonly steps?: readonly Step<Msg, R>[] | undefined;
@@ -29,7 +29,7 @@ interface Run<Msg, R> extends Part<'Steps'> {
     readonly key?: string | undefined;
     readonly label: string;
     readonly steps: readonly Step<Msg, R>[];
-    readonly axis?: 'block' | 'inline' | undefined;
+    readonly axis?: Part<'stack'>['axis'];
     readonly onSelect?: ((id: string) => Msg) | undefined;
 }
 

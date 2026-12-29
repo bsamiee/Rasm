@@ -1,12 +1,12 @@
 import type { Format } from '@rasm/intl/format';
-import type { ChartAxisLabelOptions, ChartAxisPresentationOptions, ChartAxisSide, ChartAxisTickLabelThinOptions, ChartAxisTickOptions, ChartGuideLineStyle, ChartPositionScaleOptions, ChartValue, ConfiguredScaleLike } from '@tanstack/charts/types';
+import type { ChartAxisLabelOptions, ChartAxisPresentationOptions, ChartAxisSide, ChartAxisTickLabelThinOptions, ChartAxisTickOptions, ChartGuideLineStyle, ChartPositionScaleOptions, ChartValue } from '@tanstack/charts/types';
+import { pairs, range, tickStep } from 'd3-array';
 import { Array, DateTime, Function, Iterable, Match, Number, Option, Order, Predicate, pipe } from 'effect';
 import { fitText } from '#/scene/fit-text';
+import { mapScale, type Scale } from '#/scene/map-scale';
 import { remember } from '#/scene/remember';
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-const LINES = 3;
 
 const DROP = 0.8;
 
@@ -20,30 +20,24 @@ const DAY = { ...PLAIN, month: 'short', day: 'numeric' } as const;
 
 const YEAR = { ...PLAIN, year: 'numeric' } as const;
 
-const UNITS: Array.NonEmptyReadonlyArray<{ readonly unit: keyof typeof FIRST | 'week'; readonly length: number; readonly steps: Array.NonEmptyReadonlyArray<number>; readonly label: Intl.DateTimeFormatOptions; readonly above: { readonly unit: keyof typeof FIRST; readonly label: Intl.DateTimeFormatOptions } }> = [
-    { unit: 'millisecond', length: 1, steps: [1, 2, 5, 10, 20, 50, 100, 200, 500], label: { ...PLAIN, minute: 'numeric', second: 'numeric', fractionalSecondDigits: 3 }, above: { unit: 'minute', label: CLOCK } },
-    { unit: 'second', length: 1000, steps: [1, 2, 5, 10, 15, 30], label: { ...CLOCK, second: 'numeric' }, above: { unit: 'day', label: DAY } },
-    { unit: 'minute', length: 60_000, steps: [1, 2, 5, 10, 15, 30], label: CLOCK, above: { unit: 'day', label: DAY } },
-    { unit: 'hour', length: 3_600_000, steps: [1, 2, 3, 6, 12], label: CLOCK, above: { unit: 'day', label: DAY } },
-    { unit: 'day', length: 86_400_000, steps: [1, 2], label: DAY, above: { unit: 'day', label: DAY } },
-    { unit: 'week', length: 604_800_000, steps: [1], label: DAY, above: { unit: 'day', label: DAY } },
-    { unit: 'month', length: 2_629_746_000, steps: [1, 2, 3, 6], label: { ...PLAIN, month: 'short' }, above: { unit: 'year', label: YEAR } },
-    { unit: 'year', length: 31_556_952_000, steps: [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000], label: YEAR, above: { unit: 'year', label: YEAR } },
-];
+const DECIMAL = Array.flatten(Array.map(Array.make(1, 10, 100), (scale) => Array.map(Array.make(1, 2, 5), (step) => scale * step)));
 
-const INTERVALS = Array.flatMap(UNITS, ({ steps, length, ...unit }) => Array.map(steps, (step) => ({ ...unit, step, length: length * step })));
+const CLOCK_STEPS = [1, 2, 5, 10, 15, 30] as const;
+
+const UNITS = [
+    { unit: 'millisecond', steps: DECIMAL, label: { ...PLAIN, minute: 'numeric', second: 'numeric', fractionalSecondDigits: 3 }, above: 'minute' },
+    { unit: 'second', steps: CLOCK_STEPS, label: { ...CLOCK, second: 'numeric' }, above: 'day' },
+    { unit: 'minute', steps: CLOCK_STEPS, label: CLOCK, above: 'day' },
+    { unit: 'hour', steps: [1, 2, 3, 6, 12], label: CLOCK, above: 'day' },
+    { unit: 'day', steps: [1, 2], label: DAY, above: 'day' },
+    { unit: 'week', steps: [1], label: DAY, above: 'day' },
+    { unit: 'month', steps: [1, 2, 3, 6], label: { ...PLAIN, month: 'short' }, above: 'year' },
+    { unit: 'year', steps: Array.append(DECIMAL, 1000), label: YEAR, above: 'year' },
+] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Labels = Exclude<ChartAxisPresentationOptions['tickLabels'], false | undefined>;
-
-interface LocalScale extends Omit<ConfiguredScaleLike<ChartValue>, 'copy' | 'domain' | 'range'> {
-    (value: ChartValue): number | undefined;
-    readonly copy: () => LocalScale;
-    readonly domain: { (): readonly ChartValue[]; (values: Iterable<ChartValue>): unknown };
-    readonly range: { (): readonly number[]; (values: Iterable<number>): ConfiguredScaleLike<ChartValue> };
-    readonly nice?: (count?: number) => unknown;
-}
 
 interface Limited {
     readonly limits?: (extent: readonly [ChartValue, ChartValue]) => readonly [ChartValue, ChartValue];
@@ -58,8 +52,10 @@ interface Axis {
     readonly stroke: string;
     readonly fontSize: number;
     readonly leading: number;
+    readonly labelLines: number;
     readonly measure: (line: string, style: { readonly fontSize: number; readonly fontWeight?: number }) => number;
     readonly crossLength: number;
+    readonly overhang: number;
     readonly title: ChartAxisLabelOptions | undefined;
     readonly rightToLeft: boolean;
     readonly empty: boolean;
@@ -80,19 +76,26 @@ const dateOf = Function.flow((millis: number) => DateTime.makeUnsafe(millis), Da
 // --- [TIME]
 
 const floorTo = (date: Temporal.ZonedDateTime, unit: (typeof UNITS)[number]['unit'], step: number, firstDay: number) =>
-    unit === 'week' ? date.startOfDay().subtract({ days: (date.dayOfWeek - firstDay + 7) % 7 }) : date.with({ ...Object.fromEntries(Object.entries(FIRST).slice(Object.keys(FIRST).indexOf(unit))), [unit]: date[unit] - ((date[unit] - FIRST[unit]) % step) });
+    unit === 'week' ? date.startOfDay().subtract({ days: (date.dayOfWeek - firstDay + date.daysInWeek) % date.daysInWeek }) : date.with({ ...Object.fromEntries(Object.entries(FIRST).slice(Object.keys(FIRST).indexOf(unit))), [unit]: date[unit] - ((date[unit] - FIRST[unit]) % step) });
 
 const calendar = ({ format, zone: { timeZone, calendar: system, firstDay } }: Axis, domain: readonly ChartValue[], count: number, shortest: number) => {
     const [first = 0, last = first] = domain.map(globalThis.Number).toSorted(Number.Order);
     const targetLength = Math.max(shortest, (last - first) / count);
-    const { unit, step, label, above } = Array.min(
-        INTERVALS,
-        Order.mapInput(Number.Order, (interval: (typeof INTERVALS)[number]) => Math.abs(Math.log(interval.length / targetLength))),
-    );
     const toZoned = (millis: number) => Temporal.Instant.fromEpochMilliseconds(millis).toZonedDateTimeISO(timeZone).withCalendar(system);
+    const start = toZoned(first);
+    const intervals = Array.flatten(
+        Array.map(UNITS, ({ unit, steps, label, above }) => {
+            const length = Temporal.Duration.from({ [`${unit}s`]: 1 }).total({ unit: 'milliseconds', relativeTo: start });
+            return Array.map(steps, (step) => ({ unit, step, label, above, distance: Math.abs(Math.log((length * step) / targetLength)) }));
+        }),
+    );
+    const { unit, step, label, above } = Array.min(
+        intervals,
+        Order.mapInput(Number.Order, (interval: (typeof intervals)[number]) => interval.distance),
+    );
     const next = (tick: Temporal.ZonedDateTime) => floorTo(unit === 'hour' ? tick.toPlainDateTime().add({ hours: step }).toZonedDateTime(timeZone) : tick.add({ [`${unit}s`]: step }), unit, step, firstDay);
     const ticks = Array.unfold(
-        Option.some(floorTo(toZoned(first), unit, step, firstDay)),
+        Option.some(floorTo(start, unit, step, firstDay)),
         Option.map((tick) => [tick.epochMilliseconds, tick.epochMilliseconds < last ? Option.some(next(tick)) : Option.none<Temporal.ZonedDateTime>()] as const),
     );
     const ends = [ticks[0] ?? first, ticks.at(-1) ?? last];
@@ -101,7 +104,7 @@ const calendar = ({ format, zone: { timeZone, calendar: system, firstDay } }: Ax
         values: ticks.filter(Number.between({ minimum: first, maximum: last })).map(dateOf),
         text: (value: ChartValue) => {
             const tick = toZoned(globalThis.Number(value));
-            return format.date(tick.toInstant(), tick.equals(floorTo(tick, above.unit, 1, firstDay)) ? above.label : label);
+            return format.date(tick.toInstant(), tick.equals(floorTo(tick, above, 1, firstDay)) ? { minute: CLOCK, day: DAY, year: YEAR }[above] : label);
         },
     };
 };
@@ -110,27 +113,16 @@ const calendar = ({ format, zone: { timeZone, calendar: system, firstDay } }: Ax
 
 const digitsOf = (step: number) => Number.clamp(Math.ceil(-Math.log10(step)), { minimum: 0, maximum: 20 });
 
-const multiples = (domain: readonly ChartValue[], step: number) => {
-    const [first = 0, last = first] = domain.map((value) => Number.round(globalThis.Number(value) / step, 9)).toSorted(Number.Order);
-    return Array.makeBy(Math.floor(last) - Math.ceil(first) + 1, (index) => Number.round((Math.ceil(first) + index) * step, digitsOf(step)));
-};
-
-const roundOf = (ratio: number) => {
-    const power = 10 ** Math.max(0, Math.floor(Math.log10(ratio)));
-    return Array.min(
-        Array.map(Array.make(1, 2, 5, 10), (multiple) => multiple * power),
-        Order.mapInput(Number.Order, (rounded: number) => Math.abs(Math.log(rounded / ratio))),
-    );
-};
-
-const amounts = (domain: readonly ChartValue[], native: LocalScale['ticks'], unit: number | undefined, count: number) => {
-    const [first = 0, last = first] = domain.map(globalThis.Number);
-    return unit === undefined ? (native?.(count) ?? []) : multiples(domain, unit * roundOf(Math.abs(last - first) / count / unit));
+const amounts = (domain: readonly ChartValue[], native: Scale['ticks'], unit: number | undefined, count: number) => {
+    const [first = 0, last = first] = domain.map(globalThis.Number).toSorted(Number.Order);
+    const multiple = unit === undefined ? 0 : unit * Math.max(1, tickStep(0, (last - first) / unit, count));
+    const index = (value: number) => Number.round(value / multiple, 9);
+    return multiple === 0 ? (native?.(count) ?? []) : range(Math.ceil(index(first)), Math.floor(index(last)) + 1).map((tick) => Number.round(tick * multiple, digitsOf(multiple)));
 };
 
 const spell = (values: readonly ChartValue[], format: Format) => {
     const numbers = values.map(globalThis.Number);
-    const steps = Array.zipWith(numbers, numbers.slice(1), (one, other) => Math.abs(other - one)).filter((step) => step > 0);
+    const steps = pairs(numbers, (one, other) => Math.abs(other - one)).filter((step) => step > 0);
     const step = steps.length === 0 ? 1 : Number.ReducerMin.combineAll(steps);
     const reach = Math.floor(Math.log10(Number.ReducerMax.combineAll(numbers.map(Math.abs)) || 1));
     const notation = Match.value(reach).pipe(
@@ -147,7 +139,7 @@ const spell = (values: readonly ChartValue[], format: Format) => {
 
 // --- [LABELS]
 
-const arrange = ({ values, text }: { readonly values: readonly ChartValue[]; readonly text: (value: ChartValue) => string }, scale: LocalScale, { side, crossLength, leading, fontSize, cuts = false, measure }: Axis, { thin = {}, rotate = 0, fontSize: size = fontSize, fontWeight }: Labels) => {
+const arrange = ({ values, text }: { readonly values: readonly ChartValue[]; readonly text: (value: ChartValue) => string }, scale: Scale, { side, crossLength, overhang, leading, fontSize, labelLines, cuts = false, measure }: Axis, { thin = {}, rotate = 0, fontSize: size = fontSize, fontWeight }: Labels) => {
     const style = { fontSize: Predicate.isNumber(size) ? size : fontSize, ...(Predicate.isNumber(fontWeight) && { fontWeight }) };
     const { minGap = style.fontSize / 2, priority, keep = [] }: ChartAxisTickLabelThinOptions = Predicate.isBoolean(thin) ? {} : thin;
     const [start = 0, end = start] = scale.range().toSorted(Number.Order);
@@ -160,24 +152,25 @@ const arrange = ({ values, text }: { readonly values: readonly ChartValue[]; rea
     const extent = (label: string) => Math.min((label.split('\n').length * line) / rise, (Number.ReducerMax.combineAll(label.split('\n').map(measureRow)) + minGap) / run);
     const hasNames = values.some(Predicate.isString);
     const entries = values.map((value) => ({ key: keyOf(value), position: (scale(value) ?? Number.Number.NaN) + (scale.bandwidth?.() ?? 0) / 2, text: text(value) })).filter((entry) => entry.text !== '');
-    const step = Number.ReducerMin.combineAll([end - start, ...Array.zipWith(entries, entries.slice(1), (one, other) => Math.abs(other.position - one.position))]);
+    const step = Number.ReducerMin.combineAll([end - start, ...pairs(entries, (one, other) => Math.abs(other.position - one.position))]);
     const fixedKeys = new Set([...keep.map(keyOf), ...(priority === 'ends' ? [entries[0]?.key, entries.at(-1)?.key] : [])]);
     const clears = (one: { readonly position: number; readonly text: string }, other: { readonly position: number; readonly text: string }) => Math.abs(other.position - one.position) >= (extent(one.text) + extent(other.text)) / 2;
-    const attempt = (every: number, fit: (label: string) => { readonly text: string; readonly whole: boolean }) => {
+    const space = (position: number) => (hasNames && rise === 0 ? 2 * (overhang + Math.min(position - start, end - position)) : end - start);
+    const attempt = (every: number, fit: (label: string, position: number) => { readonly text: string; readonly whole: boolean }) => {
         const fitted = entries
             .map((entry, index) => ({ ...entry, stays: fixedKeys.has(entry.key), due: index % every === 0 }))
             .filter(({ stays, due }) => stays || due)
-            .map((entry) => ({ ...entry, ...fit(entry.text) }));
+            .map((entry) => ({ ...entry, ...fit(entry.text, entry.position) }));
         const stays = fitted.filter((entry) => entry.stays);
         const visibleEntries = fitted.filter((entry) => entry.stays || stays.every((other) => clears(entry, other)));
-        return { every, labels: new Map(visibleEntries.map((entry) => [entry.key, entry.text])), clear: Array.zipWith(visibleEntries, visibleEntries.slice(1), clears).every(Boolean) && visibleEntries.every((entry) => extent(entry.text) <= end - start) && (rise > 0 || visibleEntries.every(({ whole }) => whole)) };
+        return { every, labels: new Map(visibleEntries.map((entry) => [entry.key, entry.text])), clear: pairs(visibleEntries, clears).every(Boolean) && visibleEntries.every((entry) => extent(entry.text) <= Math.min(end - start, space(entry.position))) && (rise > 0 || visibleEntries.every(({ whole }) => whole)) };
     };
     const whole = (label: string) => ({ text: label, whole: true });
-    const wrapped = (every: number) => (label: string) =>
-        fitText(label, { width: Option.getOrElse(Number.divide(crossLength - run * line, rise), () => every * step - minGap), lines: turn === 0 ? Number.clamp(Math.floor((level ? crossLength : every * step) / line), { minimum: 1, maximum: LINES }) : 1, measure: measureRow });
+    const wrapped = (every: number) => (label: string, position: number) =>
+        fitText(label, { width: Option.getOrElse(Number.divide(crossLength - run * line, rise), () => Math.min(every * step, space(position)) - minGap), lines: turn === 0 ? Number.clamp(Math.floor((level ? crossLength : every * step) / line), { minimum: 1, maximum: labelLines }) : 1, measure: measureRow });
     const fits = (every: number) => [...(hasNames && rise > 0 ? [] : [whole]), ...(hasNames ? [wrapped(every)] : [])].map((fit) => ({ every, fit }));
     const most = Math.max(1, entries.length);
-    const narrowest = Number.ReducerMin.combineAll(entries.map((entry) => extent(entry.text))) / (hasNames && rise === 0 ? LINES : 1);
+    const narrowest = Number.ReducerMin.combineAll(entries.map((entry) => extent(entry.text))) / (hasNames && rise === 0 ? labelLines : 1);
     const attempts = Iterable.map(Iterable.flatMap(Iterable.range(Number.clamp(Math.ceil(narrowest / step), { minimum: 1, maximum: most }), most), fits), ({ every, fit }) => attempt(every, fit));
     const forced = [...(thin === false ? [whole] : []), ...(cuts ? [wrapped(1)] : [])].map((fit) => attempt(1, fit));
     return (
@@ -206,11 +199,11 @@ const loosen = (ends: readonly ChartValue[], [before, after]: readonly [number, 
 
 const isLimited = (source: unknown): source is Limited => Predicate.hasProperty(source, 'limits');
 
-const present = (source: unknown, axis: Axis, { values: tickValues, format }: Pick<ChartAxisTickOptions<ChartValue>, 'values' | 'format'>, labels: Labels | false, isNiced: boolean): ChartPositionScaleOptions['scale'] => {
+const present = (source: ChartPositionScaleOptions['scale'], axis: Axis, { values: tickValues, format }: Pick<ChartAxisTickOptions<ChartValue>, 'values' | 'format'>, labels: Labels | false, isNiced: boolean): ChartPositionScaleOptions['scale'] => {
     const limited: Limited = isLimited(source) ? source : {};
     const calendars = remember(({ domain, count }: { readonly domain: readonly ChartValue[]; readonly count: number }) => calendar(axis, domain, count, limited.step ?? 0));
     const lifts = axis.side === 'top' && (labels === false || (labels.rotate ?? 0) === 0);
-    const localize = (scale: LocalScale, inferred: boolean): LocalScale => {
+    return mapScale(source, (scale, inferred) => {
         const { bandwidth, copy, domain, nice, ticks } = scale;
         const kind = Match.value({ discrete: bandwidth !== undefined || ticks === undefined, dated: domain().some(Predicate.isDate) }).pipe(
             Match.when({ discrete: true }, () => 'discrete' as const),
@@ -218,15 +211,16 @@ const present = (source: unknown, axis: Axis, { values: tickValues, format }: Pi
             Match.orElse(() => 'numeric' as const),
         );
         const dates = (count: number) => calendars({ domain: domain(), count });
-        const isInDomain = (value: ChartValue) => {
-            const [first = 0, last = first] = domain().map(globalThis.Number).toSorted(Number.Order);
-            return Number.between(globalThis.Number(value), { minimum: first, maximum: last });
+        const selected = () => {
+            const [minimum = 0, maximum = minimum] = domain().map(globalThis.Number).toSorted(Number.Order);
+            const inDomain = Number.between({ minimum, maximum });
+            return tickValues?.filter((value) => inDomain(globalThis.Number(value)));
         };
         const read = {
             discrete: () => ({ values: tickValues?.filter((value) => scale(value) !== undefined) ?? domain(), text: axis.text }),
-            dated: (count: number) => ({ ...dates(count), ...(tickValues !== undefined && { values: tickValues.filter(isInDomain) }) }),
+            dated: (count: number) => ({ ...dates(count), ...(tickValues !== undefined && { values: selected() ?? [] }) }),
             numeric: (count: number) => {
-                const values = tickValues?.filter(isInDomain) ?? amounts(domain(), ticks, limited.step, count);
+                const values = selected() ?? amounts(domain(), ticks, limited.step, count);
                 const native = copy().tickFormat?.(count);
                 const text = spell(values, axis.format);
                 return { values, text: (value: ChartValue) => (native?.(value) === '' ? '' : text(value)) };
@@ -240,8 +234,8 @@ const present = (source: unknown, axis: Axis, { values: tickValues, format }: Pi
                 seeds().filter((value) => Number.Number.isFinite(globalThis.Number(value))),
                 {
                     onEmpty: () => true,
-                    onNonEmpty: (range) => {
-                        domain(range);
+                    onNonEmpty: (initial) => {
+                        domain(initial);
                         return false;
                     },
                 },
@@ -265,14 +259,13 @@ const present = (source: unknown, axis: Axis, { values: tickValues, format }: Pi
             return domainValues === undefined ? domain() : Object.assign(scale, { domain }).domain(kind === 'discrete' || isNiced ? whole : loosen([...whole], axis.room));
         };
         return Object.assign(scale, {
-            copy: () => localize(copy(), inferred),
             ...(inferred && !axis.empty && { domain: settle }),
             ...((ticks !== undefined || bandwidth !== undefined) && { ticks: (count: number) => layout(count).values }),
             tickFormat: (count: number) => {
                 const labelsByKey = layout(count).labels;
                 return (value: ChartValue) => {
                     const lines = (labelsByKey.get(keyOf(value)) ?? '').split('\n');
-                    return `${lifts && lines.join('') !== '' ? '\n'.repeat(LINES - lines.length) : ''}${lines.join('\n')}`;
+                    return `${lifts && lines.join('') !== '' ? '\n'.repeat(Math.max(0, axis.labelLines - lines.length)) : ''}${lines.join('\n')}`;
                 };
             },
             ...(kind !== 'discrete' && {
@@ -282,18 +275,7 @@ const present = (source: unknown, axis: Axis, { values: tickValues, format }: Pi
                 },
             }),
         });
-    };
-    return Match.value(source).pipe(
-        Match.when(
-            (candidate: unknown): candidate is LocalScale => Predicate.isFunction(candidate) && 'copy' in candidate,
-            (configured) => localize(configured.copy(), false),
-        ),
-        Match.when(
-            (candidate: unknown): candidate is () => LocalScale => Predicate.isFunction(candidate),
-            (factory) => () => localize(factory(), true),
-        ),
-        Match.orElseAbsurd,
-    );
+    });
 };
 
 // --- [PRESENTATION]
@@ -318,7 +300,7 @@ const presentScale = ({ scale, grid = false, axis: guide = {}, nice = false, ...
             tickLabels: labels !== false && {
                 opacity: 1,
                 fontSize: axis.fontSize,
-                ...(onTop && { dy: (DROP + (turned ? 0 : (1 - LINES) * axis.leading)) * axis.fontSize }),
+                ...(onTop && { dy: (DROP + (turned ? 0 : (1 - axis.labelLines) * axis.leading)) * axis.fontSize }),
                 ...(onTop && turned && { anchor: (labels.rotate ?? 0) < 0 === axis.rightToLeft ? ('end' as const) : ('start' as const) }),
                 ...labels,
                 thin: false,

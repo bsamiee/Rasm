@@ -24,11 +24,12 @@ const translate = <Table extends Record.ReadonlyRecord<string, Text> & { readonl
     };
     const source = new Intl.Locale(sourceTag);
     const textsByLocale = new Map([[source, table], ...Record.toEntries(translations).map(([tag, texts]) => [new Intl.Locale(tag), texts] as const)]);
+    const available = [...textsByLocale.keys()];
     const sourceTexts = localize(table, source, source);
     const textsFor = Function.memoize((preferredLocales: Intl.Locale | readonly Intl.Locale[]) =>
         Array.findFirst(Array.ensure(preferredLocales), (preferred) =>
             Option.gen(function* () {
-                const locale = yield* Locale.match([preferred], [...textsByLocale.keys()]);
+                const locale = yield* Locale.match([preferred], available);
                 return localize(yield* Option.fromUndefinedOr(textsByLocale.get(locale)), locale, preferred);
             }),
         ).pipe(Option.getOrElse(() => sourceTexts)),

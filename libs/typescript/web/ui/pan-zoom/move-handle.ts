@@ -1,16 +1,14 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
+import { arrowDirection } from '@rasm/web-interaction/keyboard/arrow-direction';
 import { Move } from '@rasm/web-interaction/pointer/move';
-import { Array, Effect, MutableRef, Number, Option, Queue, Record, Schema, Stream, Struct } from 'effect';
+import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
+import { Array, Effect, Filter, MutableRef, Number, Option, Record, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { PanZoomArea } from '#/pan-zoom/area';
 import { Snapping } from '#/pan-zoom/snapping';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const arrowDirections: Record.ReadonlyRecord<string, Point> = { ArrowLeft: Point.of(-1, 0), ArrowRight: Point.of(1, 0), ArrowUp: Point.of(0, -1), ArrowDown: Point.of(0, 1) };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,64 +35,62 @@ const Events = UiSchema.TaggedEnum({ Dragged: { ids: Schema.Array(Schema.String)
 
 const idle = Model.cases.Idle.make({});
 
-const Handle = Mount.makeStream('MoveHandle', { args: { move: Move.Args, autoPan: Options.fields.autoPan, step: Schema.Finite, largeStep: Schema.Finite } }, (node: HTMLElement, initial, changes) => {
+const Handle = Mount.makeStream('MoveHandle', { args: { move: Move.Args, ...Struct.pick(Options.fields, ['autoPan', 'step', 'largeStep']) } }, (node: HTMLElement, initial, changes) => {
     const latest = MutableRef.make(initial);
     const pointer = MutableRef.make(Option.none<Point>());
     const viewport = node.closest('[data-pan-zoom-area]');
     const plane = new CoordinateSpace(node.closest<HTMLElement>('[data-pan-zoom-plane]') ?? node.ownerDocument.body);
-    const toPlane = (client: Point) => {
-        const { x, y } = plane.fromClient().transformPoint(client);
+    const toPlane = (client: DOMPointInit, matrix = plane.fromClient()) => {
+        const { x, y } = matrix.transformPoint(client);
         return Point.of(x, y);
     };
     const autoPanVelocity = ({ x, y }: Point) => {
         const { margin, speed } = MutableRef.get(latest).autoPan;
         const { left, right, top, bottom } = viewport?.getBoundingClientRect() ?? new DOMRect();
         const depth = (distance: number) => Number.clamp((margin - distance) / margin, { minimum: 0, maximum: 1 });
-        return viewport === null ? Point.zero : Point.scale(Point.of(depth(right - x) - depth(x - left), depth(bottom - y) - depth(y - top)), speed);
+        return viewport === null || margin === 0 ? Point.zero : Point.scale(Point.of(depth(right - x) - depth(x - left), depth(bottom - y) - depth(y - top)), speed);
     };
     const readDrag = (client: Point) => {
-        const { a, b } = plane.fromClient();
-        return Message.Dragged({ pointer: toPlane(client), scale: 1 / Math.hypot(a, b), autoPanVelocity: autoPanVelocity(client) });
+        const matrix = plane.fromClient();
+        return Message.Dragged({ pointer: toPlane(client, matrix), scale: 1 / Math.hypot(matrix.a, matrix.b), autoPanVelocity: autoPanVelocity(client) });
     };
-    const read = (event: typeof Move.Event.Type): readonly (typeof Message.Type)[] => {
-        MutableRef.set(pointer, Move.Event.isAnyOf(['Started', 'Moved'])(event) ? Option.some(Point.of(event.x, event.y)) : Option.none());
-        return Move.Event.match(event, { Hovered: () => [], Exited: () => [], Started: ({ x, y }) => [Message.Started({ pointer: toPlane(Point.of(x, y)) })], Moved: ({ x, y }) => [readDrag(Point.of(x, y))], Ended: () => [Message.Ended()], Cancelled: () => [Message.Cancelled()] });
-    };
-    return Stream.callback<typeof Message.Type>(
-        Effect.fnUntraced(function* (queue) {
-            const signal = yield* Effect.abortSignal;
-            const sendEach = <Value>(values: Stream.Stream<Value>, toMessages: (value: Value) => readonly (typeof Message.Type)[]) =>
-                Effect.forkScoped(
-                    Stream.runForEach(values, (value) => Effect.sync(() => Queue.offerAllUnsafe(queue, toMessages(value)))),
-                    { startImmediately: true },
-                );
+    const active = Move.Event.isAnyOf(['Started', 'Moved']);
+    const moves = changes.pipe(
+        Stream.tap((next) => Effect.sync(() => MutableRef.set(latest, next))),
+        Stream.map(Struct.get('move')),
+        Stream.changesWith(Schema.toEquivalence(Move.Args)),
+        (args) => Move.stream(node, initial.move, args),
+        Stream.map((event) => {
+            MutableRef.set(pointer, active(event) ? Option.some(Point.of(event.x, event.y)) : Option.none());
+            return Move.Event.matchOrElse(event, { Started: (client) => Message.Started({ pointer: toPlane(client) }), Moved: readDrag, Ended: () => Message.Ended(), Cancelled: () => Message.Cancelled() }, () => undefined);
+        }),
+        Stream.filter((message) => message !== undefined),
+    );
+    const keys = SynchronousStream.listen<typeof Message.Type>((send) =>
+        Effect.map(Effect.abortSignal, (signal) => {
             node.addEventListener(
                 'keydown',
                 (event) => {
                     const { step, largeStep, move } = MutableRef.get(latest);
-                    Record.get(arrowDirections, event.key).pipe(
+                    Record.get(arrowDirection, event.key).pipe(
                         Option.filter(() => move.disabled !== true && !event.ctrlKey && !event.metaKey && !event.altKey),
                         Option.map((direction) => {
                             event.preventDefault();
-                            const delta = Point.subtract(toPlane(Point.scale(direction, event.shiftKey ? largeStep : step)), toPlane(Point.zero));
-                            return Queue.offerUnsafe(queue, Message.PressedArrow({ direction, delta }));
+                            const delta = toPlane({ ...Point.scale(direction, event.shiftKey ? largeStep : step), w: 0 });
+                            return Message.PressedArrow({ direction, delta });
                         }),
+                        Option.map(send),
                     );
                 },
                 { signal },
             );
-            yield* sendEach(
-                changes.pipe(
-                    Stream.tap((next) => Effect.sync(() => MutableRef.set(latest, next))),
-                    Stream.map(Struct.get('move')),
-                    Stream.changesWith(Schema.toEquivalence(Move.Args)),
-                    (moves) => Move.stream(node, initial.move, moves),
-                ),
-                read,
-            );
-            yield* sendEach(plane.changes, () => pointer.pipe(MutableRef.get, Option.map(readDrag), Option.toArray));
         }),
     );
+    const panning = Stream.filterMap(
+        plane.changes,
+        Filter.fromPredicateOption(() => Option.map(MutableRef.get(pointer), readDrag)),
+    );
+    return SynchronousStream.merge<typeof Message.Type>([SynchronousStream.unwrap(keys), moves, panning]);
 });
 
 const MoveHandle = Object.assign(
@@ -113,16 +109,17 @@ const MoveHandle = Object.assign(
             const isDragging = Model.guards.Dragging(model);
             return Message.match(message, {
                 Started: ({ pointer }) => $.set(Model.cases.Dragging.make({ grabOffset: Point.subtract(pointer, origin), result: { position: origin, targetId: Option.none(), guides: [] } })).send(PanZoomArea.Key, PanZoomArea.Message.Pinned({ ids })),
-                Dragged: ({ pointer, scale, autoPanVelocity }) => {
-                    const { grabOffset, result } = isDragging ? model : { grabOffset: Point.zero, result: { targetId: Option.none<string>() } };
-                    const position = Point.subtract(pointer, grabOffset);
-                    const next = snapping === undefined ? { position, targetId: Option.none<string>(), guides: [] } : Snapping.resolve(snapping, { position, size: box.size, scale, excludedIds: ids, targetId: result.targetId });
-                    return isDragging
-                        ? $.set(Model.cases.Dragging.make({ grabOffset, result: next }))
-                              .emit(Events.Dragged({ ids, delta: Point.subtract(next.position, origin) }))
-                              .send(PanZoomArea.Key, PanZoomArea.Message.AutoPanned({ velocity: autoPanVelocity }))
-                        : $.set(model);
-                },
+                Dragged: ({ pointer, scale, autoPanVelocity }) =>
+                    Model.match(model, {
+                        Idle: () => $.set(model),
+                        Dragging: ({ grabOffset, result }) => {
+                            const position = Point.subtract(pointer, grabOffset);
+                            const next = snapping === undefined ? { position, targetId: Option.none<string>(), guides: [] } : Snapping.resolve(snapping, { position, size: box.size, scale, excludedIds: ids, targetId: result.targetId });
+                            return $.set(Model.cases.Dragging.make({ grabOffset, result: next }))
+                                .emit(Events.Dragged({ ids, delta: Point.subtract(next.position, origin) }))
+                                .send(PanZoomArea.Key, PanZoomArea.Message.AutoPanned({ velocity: autoPanVelocity }));
+                        },
+                    }),
                 Ended: () => {
                     const { position, targetId } = isDragging ? model.result : { position: origin, targetId: Option.none<string>() };
                     const delta = Point.subtract(position, origin);

@@ -11,6 +11,7 @@ import { Array, Context, Duration, Effect, Function, flow, Layer, Option, Predic
 // --- [VALUES] --------------------------------------------------------------------------
 
 const JOB_EVENTS = ['RENDER_QUEUE_STATUS_CHANGED', 'NEXT_JOB_ENCODING_EVENT', 'MEDIA_ITEM_CREATED_EVENT', 'ENCODE_COMPLETE_EVENT'] as const;
+const WORK_AREAS = ['DEFAULT', 'ENTIRE_SEQUENCE', 'IN_TO_OUT_POINTS', 'WORKAREA'] as const;
 const STATUS_ENDS = { STATUS_WAITING: false, STATUS_ENCODING: false, STATUS_PAUSED: false, STATUS_DONE: true, STATUS_DONE_WARNING: true } as const;
 const PRESET_READERS = { id: 'getID', name: 'getDisplayName', type: 'getPresetType', folder: 'getFolderDisplayPath', path: 'getFilePath', summary: 'getSummaryJSON' } as const;
 
@@ -23,7 +24,7 @@ interface Destination {
 }
 interface Rendering {
     readonly projectItem?: string | undefined;
-    readonly workArea?: 'DEFAULT' | 'ENTIRE_SEQUENCE' | 'IN_TO_OUT_POINTS' | 'WORKAREA' | readonly [start: Duration.Input, end: Duration.Input] | undefined;
+    readonly workArea?: (typeof WORK_AREAS)[number] | readonly [start: Duration.Input, end: Duration.Input] | undefined;
     readonly rotation?: number | undefined;
     readonly includeSourceXMP?: boolean | undefined;
     readonly overwriteOutputFile?: boolean | undefined;
@@ -44,7 +45,13 @@ const Module = Schema.Struct({
         Predicate.isFunction,
     ),
     RenderJob: HostObject(Struct.Record(Struct.keys(STATUS_ENDS), Schema.Int), Predicate.isFunction),
-    RenderOptions: HostObject(Struct.Record(['WORKAREATYPE_DEFAULT', 'WORKAREATYPE_ENTIRE_SEQUENCE', 'WORKAREATYPE_IN_TO_OUT_POINTS', 'WORKAREATYPE_WORKAREA'], Schema.Int), (value): value is new () => object => Predicate.isFunction(value)),
+    RenderOptions: HostObject(
+        Struct.Record(
+            WORK_AREAS.map((area) => `WORKAREATYPE_${area}` as const),
+            Schema.Int,
+        ),
+        (value): value is new () => object => Predicate.isFunction(value),
+    ),
     TickTime: HostObject({ createWithSeconds: HostObject.Callable }, Predicate.isFunction),
     WatchFolder: HostObject({ getInstance: HostObject.Callable, WATCH_FOLDER_ENCODER_STATUS_CHANGED: Schema.String }, Predicate.isFunction),
     ProgressCategoryContainer: HostObject({ getContainer: HostObject.Callable }, Predicate.isFunction),
@@ -112,12 +119,10 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
             const { containment, ProgressCategoryContainer, ProgressItem, RenderJob, RenderQueue } = yield* MediaEncoder;
             const job = yield* Effect.flatMap(containment.resolve(target), decodeJob);
             const refusal = ObjectModelError.refused(`encode of ${target.leaf}`);
+            const statuses = new Map(Struct.keys(STATUS_ENDS).map((name) => [RenderJob[name], name] as const));
             const read = Effect.gen(function* () {
                 const { status, percent, message, error } = yield* Effect.try({ try: () => decodeJobState({ status: job.getStatus(), percent: job.getEncodeProgress(), message: job.getEncodeProgressMessage(), error: job.getErrorText() }), catch: refusal });
-                const name = yield* Effect.fromOption(
-                    Array.findFirst(Struct.keys(STATUS_ENDS), (each) => RenderJob[each] === status),
-                    () => refusal(error),
-                );
+                const name = yield* Effect.fromOption(Option.fromUndefinedOr(statuses.get(status)), () => refusal(error));
                 return { status: name, message, completed: percent / 100 };
             });
             const changes = yield* Queue.sliding<NamedEvent>(1);
@@ -151,17 +156,18 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
             ),
             MediaEncoder.listen('WatchFolder', [WatchFolder.WATCH_FOLDER_ENCODER_STATUS_CHANGED]),
         ).pipe(
-            Stream.mapEffect(({ name, event }) => Effect.map(decodePayload(event), ({ jobId, ...detail }) => ({ name, jobId, detail }))),
-            Stream.map(({ name, jobId, detail }) => ({
-                name,
-                target: Option.fromUndefinedOr(jobId).pipe(
-                    Option.flatMap(Option.liftThrowable((id): unknown => RenderQueue.getJob(id))),
-                    Option.filter(Predicate.isObject),
-                    Option.flatMap((job) => containment.reference(job)),
-                    Option.map(Struct.get('specifier')),
-                ),
-                detail: Option.liftPredicate(detail, (fields) => Struct.keys(fields).length > 0),
-            })),
+            Stream.mapEffect(({ name, event }) =>
+                Effect.map(decodePayload(event), ({ jobId, ...detail }) => ({
+                    name,
+                    target: Option.fromUndefinedOr(jobId).pipe(
+                        Option.flatMap(Option.liftThrowable((id): unknown => RenderQueue.getJob(id))),
+                        Option.filter(Predicate.isObject),
+                        Option.flatMap((job) => containment.reference(job)),
+                        Option.map(Struct.get('specifier')),
+                    ),
+                    detail: Option.liftPredicate(detail, (fields) => Struct.keys(fields).length > 0),
+                })),
+            ),
         ),
     ).pipe(Stream.unwrap);
 

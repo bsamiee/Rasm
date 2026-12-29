@@ -39,11 +39,12 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
             const [headers, rows] = Array.partition(
                 yield* Result.all(
                     lines.flatMap((line, index) => {
-                        const [key = '', ...words] = line.split(/\s+/v);
-                        const count = HEADERS[key.toUpperCase()];
-                        const values = (count === undefined ? [key, ...words] : words).map(Number);
-                        const isValid = key.toUpperCase() === 'TITLE' || (values.length === (count ?? 3) && values.every(Number.isFinite));
-                        return line === '' || line.startsWith('#') ? [] : [isValid ? Result.succeed({ key: key.toUpperCase(), line, values }) : Result.fail(ColorError.of({ _tag: 'Codec' }, `line ${index + 1}, ${line}`))];
+                        const [first = '', ...words] = line.split(/\s+/v);
+                        const key = first.toUpperCase();
+                        const count = HEADERS[key];
+                        const values = (count === undefined ? [first, ...words] : words).map(Number);
+                        const isValid = key === 'TITLE' || (values.length === (count ?? 3) && values.every(Number.isFinite));
+                        return line === '' || line.startsWith('#') ? [] : [isValid ? Result.succeed({ key, line, values }) : Result.fail(ColorError.of({ _tag: 'Codec' }, `line ${index + 1}, ${line}`))];
                     }),
                 ),
                 (entry) => (/^[A-Z]/v.test(entry.key) ? Result.succeed([entry.key, entry] as const) : Result.fail(entry.values)),
@@ -82,7 +83,7 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
             const [r = 0, g = 0, b = 0] = apply(this.lattice, Color.convert(plain.coords, plain.space, this.input));
             return { space: this.output, coords: [r, g, b], alpha: plain.alpha };
         };
-        return isBitmap(input) ? input.map(this.output, sample) : Color.fromPlain(sample(input.toPlain()));
+        return Bitmap.is(input) ? input.map(this.output, sample) : Color.fromPlain(sample(input.toPlain()));
     }
 
     toCube({ title = this.title ?? `${this.input.id} to ${this.output.id}` }: { readonly title?: string | undefined } = {}): string {
@@ -108,8 +109,6 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
 const digits = (value: number) => value.toFixed(8);
 
 const rangeOf = (space: ColorSpace) => Record.values(space.coords).map(({ range = [-Infinity, Infinity] }) => range);
-
-const isBitmap = Schema.is(Bitmap);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

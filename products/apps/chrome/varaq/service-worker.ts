@@ -44,20 +44,20 @@ type OpenSwitcher = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const deriveThemeCss = ({ seed, accent }: Record<'seed' | 'accent', string>): string =>
+const deriveThemeCss = ({ seed, accent }: Effect.Success<typeof optionColors.get>): string =>
     Result.gen(function* () {
         const scheme = yield* ColorScheme.derive({ tones: { accent }, variant: { _tag: 'Tonal', source: seed } });
         const { fills, hairline, specular } = yield* material(scheme, { backdrops: BACKDROPS });
         const {
             fills: [veil],
         } = yield* material(scheme, { backdrops: BACKDROPS, mixRatios: [0], legible: ['neutral-text', 'muted'] });
-        const { canvas, 'accent-text': ring, 'neutral-text': text, muted } = scheme.colors;
+        const { canvas, muted } = scheme.colors;
         const colors = {
             ...Struct.pick(scheme.colors, ['accent-tint-pressed', 'muted', 'neutral-text', 'neutral-tint', 'shadow-key', 'surface']),
-            ...Record.map({ 'scrim-background': veil, 'scrim-muted': muted, 'scrim-opaque': canvas, 'scrim-text': text }, Struct.get('dark')),
+            ...Record.map({ 'scrim-background': veil, 'scrim-muted': muted, 'scrim-opaque': canvas, 'scrim-text': scheme.colors['neutral-text'] }, Struct.get('dark')),
             'glass-opaque': canvas,
             hairline,
-            ring,
+            ring: scheme.colors['accent-text'],
             specular,
         };
         const glass = `linear-gradient(in oklab, ${fills.map((fill) => fill.toCss()).join(', ')})`;
@@ -142,8 +142,14 @@ Effect.gen(function* () {
         const { id = browser.tabs.TAB_ID_NONE, windowId } = tab;
         yield* previews.capture(tab);
         const newSwitcher: OpenSwitcher = { key: SecureRandom.uuidV7Unsafe(), hostTabId: id, delta, isHeld, isRevealed: !isHeld, closing: Deferred.makeUnsafe<void>(), toContentScript: Function.constant(Effect.void), toPanel: Function.constant(Effect.void) };
-        const previousSwitcher = yield* Ref.getAndUpdate(currentSwitcher, (current) => Option.some(Option.match(current, { onNone: () => newSwitcher, onSome: (switcher) => (switcher.hostTabId === id ? { ...switcher, delta: switcher.delta + delta } : newSwitcher) })));
-        yield* Option.match(previousSwitcher, { onNone: () => open(newSwitcher, windowId), onSome: (switcher) => (switcher.hostTabId === id ? switcher.toPanel(Message.ToSwitcher.cases.Step.make({ delta })) : Effect.andThen(end(switcher), open(newSwitcher, windowId))) });
+        const start = open(newSwitcher, windowId);
+        yield* Ref.modify(
+            currentSwitcher,
+            Option.match({
+                onNone: () => [start, Option.some(newSwitcher)] as const,
+                onSome: (switcher: OpenSwitcher) => (switcher.hostTabId === id ? ([switcher.toPanel(Message.ToSwitcher.cases.Step.make({ delta })), Option.some({ ...switcher, delta: switcher.delta + delta })] as const) : ([Effect.andThen(end(switcher), start), Option.some(newSwitcher)] as const)),
+            }),
+        ).pipe(Effect.flatten);
     });
 
     // --- [PORTS]

@@ -50,15 +50,17 @@ class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly Workbench
 
     static readonly restore = (previous: WorkbenchLayout, current: WorkbenchLayout): WorkbenchLayout => {
         const [firstPane] = Struct.keys(previous.groups);
+        const owners = new Map(Record.toEntries(previous.groups).flatMap(([owner, group]) => group.tabs.map(({ id }) => [id, owner] as const)));
         const tabs = Record.toEntries(current.groups).flatMap(([pane, group]) => group.tabs.map((tab) => ({ tab, pane, isSelected: group.history.at(-1) === tab.id })));
         const tabOwners = tabs.flatMap(({ tab, pane, isSelected }) => {
             const currentPane = pane in previous.groups ? pane : firstPane;
-            return Array.fromNullishOr(previous.owner(tab.id) ?? currentPane).map((owner) => ({ tab, owner, isSelected }));
+            return Array.fromNullishOr(owners.get(tab.id) ?? currentPane).map((owner) => ({ tab, owner, isSelected }));
         });
         const indicesIn = (owner: string) => new Map(previous.groups[owner]?.tabs.map(({ id }, index) => [id, index]));
+        const byOwner = Map.groupBy(tabOwners, Struct.get('owner'));
         const groups = Record.map(previous.groups, ({ history, forward }, owner) => {
             const indices = indicesIn(owner);
-            const paneTabs = tabOwners.filter((entry) => entry.owner === owner);
+            const paneTabs = byOwner.get(owner) ?? [];
             const previousIndices = paneTabs.flatMap(({ tab }) => Array.fromNullishOr(indices.get(tab.id)));
             const isInOrder = previousIndices.every((index, position) => index > (previousIndices[position - 1] ?? -1));
             const sortedTabs = isInOrder ? paneTabs : Array.sortWith(paneTabs, ({ tab }) => indices.get(tab.id) ?? Infinity, Order.Number);
@@ -73,12 +75,13 @@ class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly Workbench
         const occupiedPanes = tabbedPanes.filter((pane) => (groups[pane]?.tabs.length ?? 0) > 0);
         const openPanes = new Set(occupiedPanes.length === 0 ? tabbedPanes.slice(0, 1) : occupiedPanes);
         const openTree = tree.filter((pane) => !(pane in groups) || openPanes.has(pane));
+        const panes = new Set(openTree.panes);
         const { visible } = openTree;
-        return WorkbenchLayout.make({ tree: openTree, groups: Record.filter(groups, (_, pane) => openPanes.has(pane) && openTree.panes.includes(pane)), active: active !== null && visible.includes(active) ? active : (visible.find((pane) => openPanes.has(pane)) ?? visible[0] ?? null), closedTabs });
+        return WorkbenchLayout.make({ tree: openTree, groups: Record.filter(groups, (_, pane) => openPanes.has(pane) && panes.has(pane)), active: active !== null && visible.includes(active) ? active : (visible.find((pane) => openPanes.has(pane)) ?? visible[0] ?? null), closedTabs });
     }
 
-    #with(change: Partial<Pick<WorkbenchLayout, 'tree' | 'groups' | 'active' | 'closedTabs'>>): WorkbenchLayout {
-        return WorkbenchLayout.make({ tree: this.tree, groups: this.groups, active: this.active, closedTabs: this.closedTabs, ...change });
+    #with(change: Partial<(typeof WorkbenchLayout)['~type.make.in']>): WorkbenchLayout {
+        return WorkbenchLayout.make({ ...this, ...change });
     }
 
     #withGroup(pane: string, group: Group): WorkbenchLayout {
@@ -113,8 +116,8 @@ class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly Workbench
 
     // --- [PANES]
 
-    splitPane(pane: string, { referencePane, side, ratio }: Parameters<SplitTree['insert']>[1]): WorkbenchLayout {
-        const tree = this.tree.insert(pane, { referencePane, side, ...(ratio !== undefined && { ratio }) });
+    splitPane(pane: string, placement: Parameters<SplitTree['insert']>[1]): WorkbenchLayout {
+        const tree = this.tree.insert(pane, placement);
         return tree === this.tree ? this : this.#with({ tree, active: pane });
     }
 

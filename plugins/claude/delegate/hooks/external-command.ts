@@ -11,8 +11,6 @@ const FORMAT = new Format({ locales: 'en' });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Fields = Schema.Record(Schema.String, Schema.Json);
-
 class ExternalCommand extends Data.Class<{ readonly label: string; readonly model: Option.Option<string>; readonly cwd: string; readonly files: readonly string[]; readonly process: ChildProcess.StandardCommand }> {
     static readonly read = Effect.fnUntraced(
         function* (source: string, agentId?: string) {
@@ -58,10 +56,10 @@ class ExternalCommand extends Data.Class<{ readonly label: string; readonly mode
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeFields = Schema.decodeOption(Schema.fromJsonString(Fields));
-const isFields = Schema.is(Fields);
+const decodeFields = Schema.decodeOption(Schema.fromJsonString(Schema.JsonObject));
+const isFields = Schema.is(Schema.JsonObject);
 
-const describe = (fields: typeof Fields.Type, isOuter: boolean): readonly string[] =>
+const describe = (fields: Schema.JsonObject, isOuter: boolean): readonly string[] =>
     Record.toEntries(fields).flatMap(([key, value]) =>
         Match.value(value).pipe(
             Match.when(Match.string, (text) => [`${key} ${ANSWER.token.exec(text)?.groups?.['word'] ?? FORMAT.count(text.length, { one: 'char', other: 'chars' })}`]),
@@ -71,12 +69,13 @@ const describe = (fields: typeof Fields.Type, isOuter: boolean): readonly string
         ),
     );
 
-const summarize = (text: string): readonly string[] => {
-    const lines = Array.countBy(text.split('\n'), (line) => line.trim() !== '');
-    return Option.firstSomeOf([Option.map(decodeFields(text), (fields) => (Record.isEmptyReadonlyRecord(fields) ? [] : [`fields ${FORMAT.list(describe(fields, true))}`])), Option.map(Option.fromUndefinedOr(ANSWER.token.exec(text)?.groups?.['word']), (word) => [`text ${word}`])]).pipe(
-        Option.getOrElse(() => (lines === 0 ? [] : [FORMAT.count(lines, { one: 'line', other: 'lines' })])),
+const summarize = (text: string): readonly string[] =>
+    Option.firstSomeOf([Option.map(decodeFields(text), (fields) => (Record.isEmptyReadonlyRecord(fields) ? [] : [`fields ${FORMAT.list(describe(fields, true))}`])), Option.map(Option.fromUndefinedOr(ANSWER.token.exec(text)?.groups?.['word']), (word) => [`text ${word}`])]).pipe(
+        Option.getOrElse(() => {
+            const lines = Array.countBy(text.split('\n'), (line) => line.trim() !== '');
+            return lines === 0 ? [] : [FORMAT.count(lines, { one: 'line', other: 'lines' })];
+        }),
     );
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

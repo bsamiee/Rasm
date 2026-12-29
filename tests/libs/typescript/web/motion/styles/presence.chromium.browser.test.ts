@@ -2,9 +2,8 @@ import '@rasm/web-motion/styles/motion.css';
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MotionScheme } from '@rasm/web-motion/scheme';
-import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
-import { type Duration, Effect, Record } from 'effect';
+import { type Duration, Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { page, userEvent } from 'vitest/browser';
 import { PresenceStyleCases } from '#/styles/presence.cases';
@@ -18,7 +17,7 @@ it.effect.each([
 ])(
     'fades a $element of the browser out before it hides it',
     Effect.fnUntraced(function* ({ element, state, close }) {
-        const theme = (duration: Duration.Input) => MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier(duration, [0.4, 0, 0.6, 1])) }).toCss();
+        const theme = (duration: Duration.Input) => MotionScheme.of({ transition: Transition.bezier(duration, [0.4, 0, 0.6, 1]) }).toCss();
         const sheet = yield* attachElement('style', { textContent: theme('100 millis') });
         const container = yield* attachElement('main');
         yield* BrowserCase.mount(state, container);

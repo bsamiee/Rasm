@@ -46,7 +46,10 @@ describe('@rasm/vector', () => {
         const unit = Schema.decodeSync(Path.Svg)(plan(1)).signedArea();
         await Workload.measure(
             bench,
-            [50, 500].map((rooms) => [rooms, { rooms, source: plan(rooms), path: Schema.decodeSync(Path.Svg)(plan(rooms)) }] as const),
+            [50, 500].map((rooms) => {
+                const source = plan(rooms);
+                return [rooms, { rooms, source, path: Schema.decodeSync(Path.Svg)(source) }] as const;
+            }),
             (workload) => [
                 workload('Path.Svg rooms', { work: ({ source }) => Schema.decodeSync(Path.Svg)(source), verify: (path, { rooms }) => assert.closeTo(path.signedArea(), unit * rooms, 1e-5), digest: (path) => path.contours }),
                 workload('path.flatten rooms', {
@@ -163,32 +166,20 @@ describe('@rasm/vector', () => {
 
     it('Hilbert packing of the boxes of a drawing', async ({ bench, random }) => {
         const query = Box.make({ x: 400, y: 400, width: 200, height: 200 });
+        const hits = (built: SpatialIndex<readonly [number, Box]>) =>
+            built
+                .search(query)
+                .map(([id]) => id)
+                .toSorted(Number.Order);
         await Workload.measure(
             bench,
             [500, 10_000].map((count) => {
                 const source = random.fork(`boxes ${count}`);
                 const boxes = Array.makeBy(count, () => Box.make({ x: source.float(0, 1000), y: source.float(0, 1000), width: source.float(2, 20), height: source.float(2, 20) }));
-                const selected = boxes.flatMap(({ x, y, width, height }, id) => (Math.max(x, 400) <= Math.min(x + width, 600) && Math.max(y, 400) <= Math.min(y + height, 600) ? [id] : []));
+                const selected = boxes.flatMap(({ x, y, width, height }, id) => (Math.max(x, query.minX) <= Math.min(x + width, query.maxX) && Math.max(y, query.minY) <= Math.min(y + height, query.maxY) ? [id] : []));
                 return [count, { boxes, selected }] as const;
             }),
-            (workload) => [
-                workload('SpatialIndex.of boxes', {
-                    work: ({ boxes }) => SpatialIndex.of([...boxes.entries()], ([, box]) => box),
-                    verify: (built, { selected }) =>
-                        assert.deepStrictEqual(
-                            built
-                                .search(query)
-                                .map(([id]) => id)
-                                .toSorted(Number.Order),
-                            selected,
-                        ),
-                    digest: (built) =>
-                        built
-                            .search(query)
-                            .map(([id]) => id)
-                            .toSorted(Number.Order),
-                }),
-            ],
+            (workload) => [workload('SpatialIndex.of boxes', { work: ({ boxes }) => SpatialIndex.of([...boxes.entries()], ([, box]) => box), verify: (built, { selected }) => assert.deepStrictEqual(hits(built), selected), digest: hits })],
         );
     });
 });

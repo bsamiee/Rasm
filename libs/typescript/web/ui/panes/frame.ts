@@ -1,3 +1,4 @@
+import { translate } from '@rasm/intl/translate';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { LayoutTransition } from '@rasm/web-motion/layout-transition';
@@ -5,9 +6,12 @@ import { Clock, Effect, Option, type Record, Schema, Stream } from 'effect';
 import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
 import { DirectionProvider, ListNavigation } from 'effect/ui/kit';
+import { Localized } from '#/localized';
 import { SplitTree } from '#/panes/split-tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
+
+const text = translate('en', { divider: ({ first, second }: { readonly first: string; readonly second: string }) => `Divider between ${first} and ${second}` }, { ar: { divider: ({ first, second }) => `الفاصل بين ${first} و${second}` }, fa: { divider: ({ first, second }) => `جداکنندهٔ ${first} و ${second}` } });
 
 const defaultSize = { width: 100, height: 100 };
 
@@ -25,7 +29,7 @@ const Changes = Schema.Array(SplitTree.Change);
 
 const Message = UiSchema.TaggedEnum({
     Measured: { width: Schema.Finite, height: Schema.Finite, rtl: Schema.Boolean },
-    Dragged: { divider: Schema.String, axis: Schema.Literals(['inline', 'block']), event: Move.Event },
+    Dragged: { divider: Schema.String, axis: SplitTree.Axis, event: Move.Event },
     Stepped: { divider: Schema.String, fraction: Schema.Finite },
     Toggled: { divider: Schema.String },
     Equalized: { divider: Schema.String },
@@ -80,7 +84,7 @@ const FocusPane = Command.make('PanesFocus', { args: { pane: Schema.String, move
     Renderer.Refs.use((refs) => refs.lookup(Pane.at(pane))).pipe(Effect.map(Option.filter((node) => node instanceof HTMLElement)), Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (node) => Effect.sync(() => focusPane(node, movesFocus)) })), Effect.as(Component.noop)),
 );
 
-const PanesFrame = Html.component({ name: 'Panes', props: Props, model: Model, message: Message, events: Events, reads: { direction: { provider: DirectionProvider, optional: true } } }).make({
+const PanesFrame = Html.component({ name: 'Panes', props: Props, model: Model, message: Message, events: Events, reads: { ...Localized.reads, direction: { provider: DirectionProvider, optional: true } } }).make({
     init: () => ({ size: null, rtl: false, drag: null, localTree: null }),
     onPropsChange: ({ active, selectedTab }, previous) => (active === null || (active === previous.active && selectedTab === previous.selectedTab) ? undefined : Message.ChangedActive({ pane: active, movesFocus: active !== previous.active })),
     update: {
@@ -105,6 +109,7 @@ const PanesFrame = Html.component({ name: 'Panes', props: Props, model: Model, m
     },
     parts: (p, model) => {
         const { props } = p;
+        const messages = text(p.reads.locale);
         const { active, step = 0.05 } = props;
         const { width, height } = model.size ?? defaultSize;
         const rtl = p.reads.direction === undefined ? model.rtl : p.reads.direction.direction === 'rtl';
@@ -125,7 +130,7 @@ const PanesFrame = Html.component({ name: 'Panes', props: Props, model: Model, m
                     .style(frameStyle(frame))
                     .on('focusin', Message.Focused({ pane }));
             }),
-            divider: p.part('div', (b, { divider, axis, frame, collapsed, panes, aria }: (typeof dividers)[number]) => {
+            divider: p.part('div', (b, { divider, axis, frame, collapsed, panes, aria }: (typeof dividers)[number], titles: (ids: readonly string[]) => string) => {
                 const { next, previous } = ListNavigation.arrowKeys(axis === 'inline' ? 'horizontal' : 'vertical', rtl);
                 const steps: Record.ReadonlyRecord<string, number> = { [next]: step, [previous]: -step, Home: -1, End: 1 };
                 const onKeyDown = ({ key, shift, ctrl, alt, meta, composing }: Html.KeyPayload) => {
@@ -137,6 +142,7 @@ const PanesFrame = Html.component({ name: 'Panes', props: Props, model: Model, m
                 return b
                     .attrs({
                         role: 'separator',
+                        'aria-label': messages.divider({ first: titles(panes.first), second: titles(panes.second) }),
                         tabindex: '0',
                         'data-axis': axis,
                         'data-collapsed': collapsed,

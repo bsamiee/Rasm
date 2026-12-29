@@ -16,7 +16,7 @@ const Ridges = program({
         for (let ridge = 0; ridge < d.i32(params.count); ridge += 1) {
             const index = d.f32(ridge);
             const nearness = (index + 1) / params.count;
-            const crest = params.horizon - index * params.spacing + params.amplitude * (Random.fractalNoise(d.vec3f((p.x + ShaderInputs.time() * params.drift * (index + 1)) * params.frequency, index * 9.7, 0), params.octaves, 0.5, 2, params.crease) - 0.5);
+            const crest = params.horizon - index * params.spacing + params.amplitude * (Random.fractalNoise(d.vec3f((p.x + ShaderInputs.frame.$.time * params.drift * (index + 1)) * params.frequency, index * 9.7, 0), params.octaves, 0.5, 2, params.crease) - 0.5);
             const depth = crest - p.y;
             const coverage = std.smoothstep(-edge, edge, depth);
             light = std.mix(light, params.haze * (1 - nearness) + params.rim * std.exp(-std.max(depth, 0) / std.max(params.sheen, 1e-4)), coverage);

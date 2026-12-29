@@ -4,10 +4,6 @@ import { Cause, Effect, Layer, Schedule, type Scope } from 'effect';
 import { ChatEvent, ChatHandler } from 'effect/chat';
 import { PersistedQueue } from 'effect/persistence';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const reconnect = Schedule.min([Schedule.exponential('1 second'), Schedule.spaced('1 minute')]).pipe(Schedule.jittered);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Handle<E, R> = (event: ChatEvent.ChatEvent) => Effect.Effect<unknown, E, R>;
@@ -20,6 +16,7 @@ interface QueuedOptions extends InboxOptions {
     readonly concurrency?: number | undefined;
     readonly maxAttempts?: number | undefined;
     readonly retrySchedule?: Schedule.Schedule<unknown, number> | undefined;
+    readonly reconnectSchedule?: Schedule.Schedule<unknown, PersistedQueue.PersistedQueueError> | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -38,7 +35,10 @@ const measureEvents = <E, R>(handle: Handle<E, R>, { boundaries = { min: '5 mill
 const Inbox = {
     layer: <E, R>(handle: Handle<E, R>, options: InboxOptions = {}) => ChatHandler.layer(measureEvents(handle, options), options),
 
-    layerQueued: <E, R>(handle: Handle<E, R>, { name = 'chat-events', concurrency = 16, maxAttempts, retrySchedule, ...options }: QueuedOptions = {}): Layer.Layer<ChatHandler.ChatHandler, never, PersistedQueue.PersistedQueueFactory | Exclude<R, Scope.Scope>> =>
+    layerQueued: <E, R>(
+        handle: Handle<E, R>,
+        { name = 'chat-events', concurrency = 16, maxAttempts, retrySchedule, reconnectSchedule = Schedule.min([Schedule.exponential('1 second'), Schedule.spaced('1 minute')]).pipe(Schedule.jittered), ...options }: QueuedOptions = {},
+    ): Layer.Layer<ChatHandler.ChatHandler, never, PersistedQueue.PersistedQueueFactory | Exclude<R, Scope.Scope>> =>
         Effect.gen(function* () {
             const queue = yield* PersistedQueue.make({ name, schema: ChatEvent.ChatEvent, maxAttempts, retrySchedule });
             const run = measureEvents(handle, options);
@@ -47,7 +47,7 @@ const Inbox = {
                 .pipe(
                     Effect.catchTag('NotAccepted', () => Effect.void),
                     Effect.tapError((error) => Effect.logError('Chat event queue unavailable', Cause.fail(error))),
-                    Effect.retry(reconnect),
+                    Effect.retry(reconnectSchedule),
                 );
             return Layer.merge(
                 ChatHandler.layer((event) => (event._tag === 'StopRequested' ? run(event) : accept(event, queue.offer(event, { id: ChatEvent.dedupeKey(event) })).pipe(Effect.asVoid)), options),

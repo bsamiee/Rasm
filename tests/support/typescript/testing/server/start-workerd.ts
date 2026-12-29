@@ -2,9 +2,8 @@ import { join } from 'node:path';
 import { BUILD_OUTPUT_ROOT, getWorkerConfigPath } from '@cloudflare/build-output-utils';
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { Cause, Effect, FileSystem, Queue, Record, Schema, Scope } from 'effect';
-import { HttpClient, HttpClientRequest } from 'effect/http';
 import { createLogger, preview } from 'vite';
-import { collectLines } from '#/server/collect-lines';
+import { serverSession } from '#/server/session';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,13 +21,13 @@ const startWorkerd = Effect.fnUntraced(function* ({ root, state, env = {} }: { r
     const file = getWorkerConfigPath(state);
     const config = yield* Effect.flatMap(fs.readFileString(file), decodeConfig);
     yield* Effect.flatMap(encodeConfig({ ...config, env: { ...config.env, ...Record.map(env, (value) => ({ type: 'text', value })) } }), (text) => fs.writeFileString(file, text));
-    const { scope, lines, takeLines, fail } = yield* collectLines(root);
+    const { host, scope, lines, fail, connect } = yield* serverSession(root);
     const collect = (line: string) => {
         Queue.offerUnsafe(lines, line);
     };
     const server = yield* Effect.acquireRelease(
         Effect.tryPromise({
-            try: () => preview({ root: state, configFile: false, logLevel: 'warn', customLogger: { ...createLogger('silent'), warn: collect, error: collect }, preview: { host: '127.0.0.1', port: 0 }, plugins: [cloudflare({ inspectorPort: false, remoteBindings: false, types: { generate: false } })] }),
+            try: () => preview({ root: state, configFile: false, logLevel: 'warn', customLogger: { ...createLogger('silent'), warn: collect, error: collect }, preview: { host, port: 0 }, plugins: [cloudflare({ inspectorPort: false, remoteBindings: false, types: { generate: false } })] }),
             catch: (error) => new Cause.UnknownError(error, 'could not start the preview'),
         }),
         (held) => Effect.promise(() => held.close()),
@@ -37,8 +36,7 @@ const startWorkerd = Effect.fnUntraced(function* ({ root, state, env = {} }: { r
         Effect.catch(({ message, cause }) => fail(message, cause)),
     );
     const { port } = yield* decodeAddress(server.httpServer.address()).pipe(Effect.catch((error) => fail('has no listening address', error)));
-    const origin = `http://127.0.0.1:${port}`;
-    return { origin, client: HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(origin)), takeLines };
+    return connect(port);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

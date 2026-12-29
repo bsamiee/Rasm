@@ -37,7 +37,7 @@ const Reply = Schema.Union([
 const decodeAnthropic = Schema.decodeUnknownOption(Anthropic);
 const checkAnthropic = Schema.decodeUnknownEffect(Schema.NullishOr(Anthropic));
 const decodeJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json));
-const decodeReply = Schema.decodeUnknownOption(Reply);
+const decodeReply = Schema.decodeUnknownResult(Reply);
 const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
 const failure = (reason: AiError.AiErrorReason) => AiError.make({ module: 'ClaudeCode', method: 'model', reason });
@@ -46,7 +46,7 @@ const invalidRequest = (description: string) => failure(new AiError.InvalidReque
 
 // --- [REQUESTS]
 
-const partsOf = (message: Prompt.Message): readonly Part[] => (message.role === 'system' ? [Prompt.textPart({ text: message.content })] : Array.fromIterable<Part>(message.content));
+const partsOf = (message: Prompt.Message): readonly Part[] => (message.role === 'system' ? [Prompt.textPart({ text: message.content })] : message.content);
 
 const optionsOf = ({ options }: Pick<Prompt.Message, 'options'>): Partial<typeof Anthropic.Type> => Option.getOrElse(decodeAnthropic(options['anthropic']), () => ({}));
 
@@ -112,7 +112,6 @@ const checkOptions = (message: Prompt.Message) =>
         { discard: true },
     );
 const isServed = ({ toolChoice }: LanguageModel.ProviderOptions) => toolChoice === 'auto' || (Predicate.hasProperty(toolChoice, 'oneOf') && toolChoice.mode !== 'required');
-const offeredTools = ({ toolChoice, tools }: LanguageModel.ProviderOptions) => (toolChoice === 'none' ? [] : tools);
 
 // --- [ANSWERS]
 
@@ -129,12 +128,12 @@ const toPart = Match.type<typeof Reply.Type>().pipe(
 );
 
 const toContent = ({ responseFormat }: LanguageModel.ProviderOptions, { content, text, isSchemaApplied }: AnsweredResult) => {
-    const blocks = Array.getSomes((content ?? [{ type: 'text', text }]).map((block) => decodeReply(block)));
+    const blocks = Array.filterMap(content ?? [{ type: 'text', text }], (block) => decodeReply(block));
     const answer = { type: 'text' as const, text: isSchemaApplied === true ? text : readJson(text) };
     return (responseFormat.type === 'json' ? [...blocks.filter(({ type }) => type !== 'text'), answer] : blocks).filter((block) => block.type !== 'text' || block.text !== '').map(toPart);
 };
 
-const toEnding = ({ model, usage }: AnsweredResult, parts: readonly { readonly type: string }[], cap: number | undefined): readonly (Response.ResponseMetadataPartEncoded | Response.FinishPartEncoded)[] => [
+const toEnding = ({ model, usage }: AnsweredResult, parts: ReturnType<typeof toContent>, cap: number | undefined): readonly (Response.ResponseMetadataPartEncoded | Response.FinishPartEncoded)[] => [
     ...Array.fromNullishOr(model).map((modelId) => ({ type: 'response-metadata' as const, modelId })),
     {
         type: 'finish',
@@ -151,23 +150,10 @@ const toEnding = ({ model, usage }: AnsweredResult, parts: readonly { readonly t
     },
 ];
 
-const toStreamParts = (part: ReturnType<typeof toPart>, index: number): readonly Response.StreamPartEncoded[] =>
-    Match.value(part).pipe(
-        Match.withReturnType<readonly Response.StreamPartEncoded[]>(),
-        Match.discriminatorsExhaustive('type')({
-            text: ({ text }) => [
-                { type: 'text-start', id: `${index}` },
-                { type: 'text-delta', id: `${index}`, delta: text },
-                { type: 'text-end', id: `${index}` },
-            ],
-            reasoning: ({ text, metadata }) => [
-                { type: 'reasoning-start', id: `${index}`, metadata },
-                { type: 'reasoning-delta', id: `${index}`, delta: text },
-                { type: 'reasoning-end', id: `${index}` },
-            ],
-            'tool-call': (call) => [call],
-        }),
-    );
+const toStreamParts = (part: ReturnType<typeof toPart>, index: number): readonly Response.StreamPartEncoded[] => {
+    const id = String(index);
+    return part.type === 'tool-call' ? [part] : [part.type === 'text' ? { type: 'text-start', id } : { type: 'reasoning-start', id, metadata: part.metadata }, { type: `${part.type}-delta`, id, delta: part.text }, { type: `${part.type}-end`, id }];
+};
 
 const toAnsweredResult = Match.type<ModelForkResult>().pipe(
     Match.withReturnType<Effect.Effect<AnsweredResult, AiError.AiError>>(),
@@ -191,7 +177,7 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
     const mapRefusal = ({ message }: ModError) => (isNamed ? invalidRequest(message) : invalidInput(message));
     const readShape = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions) {
         yield* Effect.forEach(request.prompt.content, checkOptions, { discard: true });
-        const tools = offeredTools(request);
+        const tools = request.toolChoice === 'none' ? [] : request.tools;
         const asksTools = Array.isReadonlyArrayNonEmpty(tools);
         yield* refuse(asksTools && !isNamed, 'a request that continues a conversation takes no tools');
         yield* refuse(asksTools && !isServed(request), 'Claude Code lets a model choose its tools alone');
@@ -204,7 +190,7 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
         const { schema, schemaPrompt, tools } = yield* readShape(request);
         const [conversation, instructions] = Array.partition(request.prompt.content, (message) => (message.role === 'system' ? Result.fail(message) : Result.succeed(message)));
         const system = instructions.map((message) => ({ text: message.content, ...(Predicate.isNotNullish(optionsOf(message).cacheControl) && { cache: true as const }) }));
-        const messages = yield* Effect.forEach(conversation, (message) => toMessage(message));
+        const messages = yield* Effect.forEach(conversation, toMessage);
         return {
             ...modelRequest,
             prompt: [...messages, ...schemaPrompt.map((text) => ({ role: 'user' as const, content: [{ type: 'text', text }] }))],
@@ -218,16 +204,14 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
         const texts = yield* Effect.forEach(request.prompt.content, (message) => Effect.map(Effect.forEach(partsOf(message), toText), Array.flatten));
         return yield* Effect.mapError(engine.model.fork({ prompt: [...texts.flat(), ...schemaPrompt].join('\n\n'), ...(effort !== undefined && { effort }) }), mapRefusal);
     });
-    const complete = (request: LanguageModel.ProviderOptions, modelRequest: NonNullable<typeof target>) => Effect.flatMap(toRequest(request, modelRequest), (payload) => Effect.mapError(engine.model.complete(payload), mapRefusal));
     const toAnswer = (request: LanguageModel.ProviderOptions, result: AnsweredResult) => {
         const content = toContent(request, result);
         return { content, ending: toEnding(result, content, target?.maxTokens) };
     };
-    const generate = (request: LanguageModel.ProviderOptions) =>
-        Effect.map(
-            Effect.flatMap(target === undefined ? fork(request) : complete(request, target), (reply: ModelForkResult) => toAnsweredResult(reply)),
-            (result) => toAnswer(request, result),
-        );
+    const generate = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions) {
+        const reply = yield* target === undefined ? fork(request) : Effect.mapError(engine.model.complete(yield* toRequest(request, target)), mapRefusal);
+        return toAnswer(request, yield* toAnsweredResult(reply));
+    });
     const streamLive = (request: LanguageModel.ProviderOptions, modelRequest: NonNullable<typeof target>) =>
         Stream.unwrap(
             Effect.map(toRequest(request, modelRequest), (payload) =>

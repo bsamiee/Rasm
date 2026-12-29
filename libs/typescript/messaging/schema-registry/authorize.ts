@@ -1,4 +1,4 @@
-import { Cache, type Data, Duration, Effect, Exit, Match, type Redacted, Schema, Struct, UndefinedOr } from 'effect';
+import { type Data, Duration, Effect, Exit, Match, type Redacted, Schema, Struct } from 'effect';
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse, type UrlParams } from 'effect/http';
 import { SchemaRegistryError } from '#/errors';
 
@@ -16,12 +16,8 @@ const AccessToken = Schema.Struct({ access_token: Schema.RedactedFromValue(Schem
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const authorize = Effect.fnUntraced(function* (credentials: Credentials) {
-    const grants = yield* Cache.makeWith(grant, { capacity: 1, timeToLive: Exit.match({ onSuccess: Struct.get('lifetime'), onFailure: () => Duration.zero }), requireServicesAt: 'construction' });
-    return (request: HttpClientRequest.HttpClientRequest) =>
-        grants.pipe(
-            Cache.get(credentials),
-            Effect.map(({ sign }) => sign(request)),
-        );
+    const current = yield* Effect.cachedWithTTL(Effect.provideContext(grant(credentials), yield* Effect.context<HttpClient.HttpClient>()), Exit.match({ onSuccess: Struct.get('lifetime'), onFailure: () => Duration.zero }));
+    return (request: HttpClientRequest.HttpClientRequest) => Effect.map(current, ({ sign }) => sign(request));
 });
 
 const issue = (request: HttpClientRequest.HttpClientRequest) =>
@@ -29,7 +25,7 @@ const issue = (request: HttpClientRequest.HttpClientRequest) =>
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap(HttpClientResponse.schemaBodyJson(AccessToken)),
         Effect.mapBoth({
-            onSuccess: ({ access_token, expires_in }) => ({ sign: HttpClientRequest.bearerToken(access_token), lifetime: UndefinedOr.match(expires_in, { onUndefined: () => Duration.infinity, onDefined: (seconds) => Duration.seconds(seconds * 0.8) }) }),
+            onSuccess: ({ access_token, expires_in }) => ({ sign: HttpClientRequest.bearerToken(access_token), lifetime: expires_in === undefined ? Duration.infinity : Duration.seconds(expires_in * 0.8) }),
             onFailure: (error) => (HttpClientError.isHttpClientError(error) && HttpClient.isTransientError(error) ? error : SchemaRegistryError.of({ _tag: HttpClientError.isHttpClientError(error) && error.reason._tag === 'StatusCodeError' ? 'AccessDenied' : 'Configuration' }, request.url, error)),
         }),
     );

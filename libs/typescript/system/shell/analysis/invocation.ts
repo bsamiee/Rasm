@@ -43,7 +43,7 @@ class Invocation extends Data.Class<{
     }
 
     get subcommands(): readonly string[] {
-        return this.arguments.subcommands.flatMap(({ text }) => Option.toArray(text));
+        return Array.getSomes(this.arguments.subcommands.values().map(Struct.get('text')));
     }
 
     get label(): string {
@@ -65,16 +65,11 @@ class Invocation extends Data.Class<{
     }
 
     get argv(): Option.Option<readonly string[]> {
-        return Option.all(this.words.values().map(({ text }) => text));
+        return Option.all(this.words.values().map(Struct.get('text')));
     }
 
     get args(): Option.Option<readonly string[]> {
-        return Option.all(
-            this.words
-                .values()
-                .drop(1)
-                .map(({ text }) => text),
-        );
+        return Option.all(this.words.values().drop(1).map(Struct.get('text')));
     }
 
     operand(index = 0): Option.Option<string> {

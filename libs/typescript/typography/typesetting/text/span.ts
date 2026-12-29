@@ -47,9 +47,11 @@ class Span extends Data.Class<{ readonly start: number; readonly end: number }> 
     }
     sliceRuns<R extends { readonly text: string }>(runs: readonly R[]): readonly (Omit<R, 'span' | 'text'> & { readonly text: string; readonly span: Span })[] {
         const text = runs.map(Struct.get('text')).join('');
-        return Array.match(Span.tile(runs), { onEmpty: Array.empty, onNonEmpty: Array.groupWith((left, right) => Equal.equals(Struct.omit(left, ['text', 'span']), Struct.omit(right, ['text', 'span']))) }).flatMap((group) =>
-            [Span.hull(Array.map(group, Struct.get('span')))].filter((span) => span.overlaps(this) || Equal.equals(span, this)).map((span) => ({ ...Array.headNonEmpty(group), span: span.clip(this), text: span.clip(this).slice(text) })),
-        );
+        return Array.match(Span.tile(runs), { onEmpty: Array.empty, onNonEmpty: Array.groupWith((left, right) => Equal.equals(Struct.omit(left, ['text', 'span']), Struct.omit(right, ['text', 'span']))) }).flatMap((group) => {
+            const span = Span.hull(Array.map(group, Struct.get('span')));
+            const clipped = span.clip(this);
+            return clipped.length > 0 || Equal.equals(span, this) ? [{ ...Array.headNonEmpty(group), span: clipped, text: clipped.slice(text) }] : [];
+        });
     }
 }
 

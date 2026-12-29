@@ -1,5 +1,6 @@
-import { Array, Effect, Equal, Match, MutableRef, Number, Option, Order, Queue, Schema, Stream } from 'effect';
+import { Array, Effect, Equal, Function, Match, MutableRef, Number, Option, Order, Queue, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+import { lowerBound } from '#/lower-bound';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -21,46 +22,47 @@ type RowSizes = { readonly sizes: readonly number[]; readonly gap: number; reado
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sumSizes = (sizes: readonly number[], gap: number) => Number.sumAll(sizes) + gap * Math.max(0, sizes.length - 1);
-
-const priorities = { first: (count: number) => Array.makeBy(count, (index) => index), last: (count: number) => Array.makeBy(count, (index) => count - 1 - index), both: (count: number) => [0, ...Array.makeBy(Math.max(0, count - 1), (index) => count - 1 - index)] } as const;
-
 const findVisibleIndexes = ({ sizes, gap, availableSize }: RowSizes, menuSize: number, keep: NonNullable<(typeof Row.Type)['keep']>): ReadonlySet<number> => {
-    const priority = priorities[keep](sizes.length).slice(0, sizes.length);
+    const indices = [...sizes.keys()];
+    const fixed = keep === 'both' ? 1 : 0;
+    const priority = keep === 'first' ? indices : [...indices.slice(0, fixed), ...indices.slice(fixed).toReversed()];
     const cumulativeSizes = Array.scan(priority, menuSize === 0 ? -gap : menuSize, (size, index) => size + gap + (sizes[index] ?? 0));
-    return new Set(sumSizes(sizes, gap) <= availableSize ? priority : priority.filter((_, position) => (cumulativeSizes[position + 1] ?? 0) <= availableSize));
+    return new Set(Number.sumAll(sizes) + gap * Math.max(0, sizes.length - 1) <= availableSize ? priority : priority.filter((_, position) => (cumulativeSizes[position + 1] ?? 0) <= availableSize));
 };
 
 const countLines = ({ sizes, gap }: RowSizes, width: number) => Array.reduce(sizes, { lines: 0, remaining: 0 }, ({ lines, remaining }, size) => (lines > 0 && size + gap <= remaining ? { lines, remaining: remaining - size - gap } : { lines: lines + 1, remaining: width - size })).lines;
 
 const findNarrowestWidth = (row: RowSizes) => {
     const lines = countLines(row, row.availableSize);
-    const lineWidths = row.sizes.flatMap((_, start) => row.sizes.slice(start).map((_last, count) => sumSizes(row.sizes.slice(start, start + count + 1), row.gap)));
-    return Array.match(
-        lineWidths.filter((width) => width <= row.availableSize && countLines(row, width) === lines),
-        { onEmpty: () => row.availableSize, onNonEmpty: Array.min(Order.Number) },
+    const lineWidths = row.sizes.flatMap((_, start) =>
+        Array.scan(row.sizes.slice(start), 0, (sum, size) => sum + size)
+            .slice(1)
+            .map((width, gaps) => width + gaps * row.gap),
     );
+    const candidates = Array.sort(new Set(lineWidths.filter((width) => width <= row.availableSize)), Order.Number);
+    return candidates[lowerBound(candidates.length, (index) => countLines(row, candidates[index] ?? row.availableSize) > lines)] ?? row.availableSize;
 };
 
-const widths = new WeakMap<Element, number>();
-
-const measureWidth = (child: Element) => {
-    const width = child.matches('[data-overflow-hidden]') ? (widths.get(child) ?? 0) : child.getBoundingClientRect().width;
-    widths.set(child, width);
-    return width;
+const setHidden = (element: Element, isHidden: boolean): void => {
+    element.toggleAttribute('data-overflow-hidden', isHidden);
 };
 
-const parsePixels = (length: string) => Option.getOrElse(Number.parse(length.replace('px', '')), () => 0);
+const applyOptions = Function.memoize((node: HTMLElement) => {
+    const widths = new WeakMap<Element, number>();
+    const measureWidth = (child: Element) => {
+        const width = child.matches('[data-overflow-hidden]') ? (widths.get(child) ?? 0) : child.getBoundingClientRect().width;
+        widths.set(child, width);
+        return width;
+    };
 
-const measureRow = (node: HTMLElement, children: readonly Element[]): RowSizes => {
-    const { columnGap, paddingInlineStart, paddingInlineEnd } = getComputedStyle(node);
-    return { sizes: children.map(measureWidth), gap: parsePixels(columnGap), availableSize: node.clientWidth - parsePixels(paddingInlineStart) - parsePixels(paddingInlineEnd) };
-};
+    const parsePixels = (length: string) => Option.getOrElse(Number.parse(length.replace('px', '')), () => 0);
 
-const setHidden = (element: Element, isHidden: boolean) => element.toggleAttribute('data-overflow-hidden', isHidden);
+    const measureRow = (children: readonly Element[]): RowSizes => {
+        const { columnGap, paddingInlineStart, paddingInlineEnd } = getComputedStyle(node);
+        return { sizes: children.map(measureWidth), gap: parsePixels(columnGap), availableSize: node.clientWidth - parsePixels(paddingInlineStart) - parsePixels(paddingInlineEnd) };
+    };
 
-const applyOptions = (node: HTMLElement) =>
-    Match.type<typeof Options.Type>().pipe(
+    return Match.type<typeof Options.Type>().pipe(
         Match.when({ layouts: Match.defined }, ({ layouts, axis = 'inline' }) => {
             const isFitting = (layout: string) => {
                 Object.assign(node.dataset, { layout });
@@ -72,23 +74,19 @@ const applyOptions = (node: HTMLElement) =>
         Match.when({ lines: Match.defined }, ({ lines }) => {
             Object.assign(node.dataset, { overflowLines: lines });
             node.style.removeProperty(sizeProperty);
-            const row = measureRow(node, [...node.children]);
+            const row = measureRow([...node.children]);
             node.style.setProperty(sizeProperty, `${Math.ceil(lines === 'equal' ? Array.reduce(row.sizes, 0, Number.max) : findNarrowestWidth(row))}px`);
             return Message.Fitted({ visibleCount: row.sizes.length });
         }),
         Match.orElse(({ keep = 'first' }) => {
-            const menuTriggers = [...node.children].filter((child) => child.matches('[data-overflow-more]'));
-            const children = [...node.children].filter((child) => !menuTriggers.includes(child));
-            const visible = findVisibleIndexes(measureRow(node, children), Number.sumAll(menuTriggers.map(measureWidth)), keep);
-            children.forEach((child, index) => {
-                setHidden(child, !visible.has(index));
-            });
-            menuTriggers.forEach((child) => {
-                setHidden(child, visible.size === children.length);
-            });
+            const { menuTriggers = [], children = [] } = Object.groupBy(node.children, (child) => (child.matches('[data-overflow-more]') ? 'menuTriggers' : 'children'));
+            const visible = findVisibleIndexes(measureRow(children), Number.sumAll(menuTriggers.map(measureWidth)), keep);
+            children.forEach((child, index) => setHidden(child, !visible.has(index)));
+            menuTriggers.forEach((child) => setHidden(child, visible.size === children.length));
             return Message.Fitted({ visibleCount: visible.size });
         }),
     );
+});
 
 const OverflowMount = Mount.makeStream('Overflow', { args: { options: Options } }, (node: HTMLElement, { options }) =>
     Stream.callback<typeof Message.Type>((queue) =>

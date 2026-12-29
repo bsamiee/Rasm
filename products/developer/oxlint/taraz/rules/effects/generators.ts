@@ -65,7 +65,7 @@ const generators = defineRules(import.meta.url, {
             const step = Node.call(call)?.arguments.at(-1);
             const operation = program.construction(step)?.callee;
             const isNamed = typeof program.value(call?.arguments[0])?.value === 'string';
-            return step !== undefined && isNamed && program.is(operation, { Layer: /./v, Stream: /./v }) && !program.is(operation, RETURNS_EFFECT) && { node: step, messageId: 'untraced', data: { step: program.text(step) } };
+            return step !== undefined && isNamed && program.is(operation, { Layer: /./v, Stream: /./v }) && !program.is(operation, RETURNS_EFFECT) && { node: step, messageId: 'untraced', data: { step: program.source.getText(step) } };
         },
     },
 });

@@ -8,10 +8,10 @@ type MenuItem<E, R> = chrome.contextMenus.CreateProperties & { readonly id: stri
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rowsOf = <E, R>(items: readonly MenuItem<E, R>[], parent: Pick<chrome.contextMenus.CreateProperties, 'contexts' | 'parentId'> = {}): readonly (Pick<MenuItem<E, R>, 'id' | 'pick'> & { readonly row: chrome.contextMenus.CreateProperties })[] =>
+const rowsOf = <E, R>(items: readonly MenuItem<E, R>[], parent: Pick<chrome.contextMenus.CreateProperties, 'contexts' | 'parentId'> = {}): readonly { readonly row: chrome.contextMenus.CreateProperties; readonly pick: MenuItem<E, R>['pick'] }[] =>
     items.flatMap(({ children = [], pick, ...item }) => {
         const row = { ...parent, ...item };
-        return [{ id: item.id, ...(pick && { pick }), row }, ...rowsOf(children, { contexts: row.contexts, parentId: item.id })];
+        return [{ row, pick }, ...rowsOf(children, { contexts: row.contexts, parentId: item.id })];
     });
 
 const createRow = (row: chrome.contextMenus.CreateProperties) =>
@@ -24,26 +24,27 @@ const createRow = (row: chrome.contextMenus.CreateProperties) =>
 const fit = <E, R>(items: readonly MenuItem<E, R>[], title: string): readonly MenuItem<E, R>[] => {
     const itemsWithContexts = items.map(({ contexts = ['action'], ...item }) => ({ ...item, contexts }));
     const overflowItems = itemsWithContexts.filter(({ contexts }) => contexts.includes('action') || contexts.includes('all')).slice(browser.contextMenus.ACTION_MENU_TOP_LEVEL_LIMIT - 1);
-    return Array.isReadonlyArrayNonEmpty(overflowItems) && overflowItems.length > 1 ? [...itemsWithContexts.filter((item) => !overflowItems.includes(item)), { id: 'overflow', title, contexts: Array.dedupe(Array.flatMap(overflowItems, ({ contexts }) => contexts)), children: overflowItems }] : itemsWithContexts;
+    const overflow = new Set(overflowItems);
+    return Array.isReadonlyArrayNonEmpty(overflowItems) && overflow.size > 1 ? [...itemsWithContexts.filter((item) => !overflow.has(item)), { id: 'overflow', title, contexts: Array.dedupe(Array.flatMap(overflowItems, ({ contexts }) => contexts)), children: overflowItems }] : itemsWithContexts;
 };
 
 const openMenu = Effect.fn('openMenu')(function* <E = never, R = never>(items: readonly MenuItem<E, R>[], { overflow = '…' }: { readonly overflow?: string } = {}) {
-    const rowsRef = MutableRef.make(rowsOf(items));
+    const initial = rowsOf(fit(items, overflow));
+    const rowsRef = MutableRef.make(initial);
     const turn = yield* Semaphore.make(1);
-    const update = Effect.fnUntraced(function* (nextItems: readonly MenuItem<E, R>[]) {
-        const rows = rowsOf(fit(nextItems, overflow));
-        MutableRef.set(rowsRef, rows);
+    const replace = Effect.fnUntraced(function* (next: () => typeof initial) {
+        const rows = MutableRef.updateAndGet(rowsRef, next);
         yield* ExtensionError.call('menu', () => browser.contextMenus.removeAll());
         yield* Effect.forEach(rows, ({ row }) => createRow(row), { discard: true });
     }, turn.withPermit);
     yield* listen(browser.contextMenus.onClicked, (info, tab) =>
-        Array.findFirst(MutableRef.get(rowsRef), ({ id }) => id === info.menuItemId).pipe(
+        Array.findFirst(MutableRef.get(rowsRef), ({ row }) => row.id === info.menuItemId).pipe(
             Effect.fromOption,
             Effect.flatMap(({ pick }) => pick?.(info, tab) ?? Effect.void),
         ),
     );
-    yield* update(items);
-    return { update };
+    yield* replace(() => initial);
+    return { update: (nextItems: readonly MenuItem<E, R>[]) => replace(() => rowsOf(fit(nextItems, overflow))) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -35,7 +35,8 @@ const hasTab = (tabs: readonly (typeof Tab.Type)[], id: string | undefined): boo
 
 const findNeighbor = (previous: readonly (typeof Tab.Type)[], tabs: readonly (typeof Tab.Type)[], removedId: string): string | undefined => {
     const [before, after] = Array.span(previous, ({ value }) => value !== removedId);
-    return [...after, ...Array.reverse(before)].map(({ value }) => tabs.find((tab) => tab.value === value)).find((tab) => tab !== undefined && isEnabled(tab))?.value ?? tabs.find(isEnabled)?.value;
+    const enabled = new Set(tabs.filter(isEnabled).map(({ value }) => value));
+    return [...after, ...Array.reverse(before)].find(({ value }) => enabled.has(value))?.value ?? enabled.values().next().value;
 };
 
 const TabsState = Part(
@@ -52,7 +53,7 @@ const TabsState = Part(
         },
         parts: (p, model) => {
             const { tabs, current, keepMounted } = p.props;
-            return p.child(Tabs, { props: { value: hasTab(tabs, current) ? (current ?? null) : model.current, tabs, keepMounted }, onEmit: { Selected: ({ value }) => Message.Selected({ value }) }, parts: (parts) => parts });
+            return p.child(Tabs, { props: { value: tabs.find(({ value }) => value === current)?.value ?? model.current, tabs, keepMounted }, onEmit: { Selected: ({ value }) => Message.Selected({ value }) }, parts: (parts) => parts });
         },
     }),
     'Tabs',

@@ -1,10 +1,11 @@
 import { translate } from '@rasm/intl/translate';
-import { Array, Effect, flow, Redacted, Schema } from 'effect';
+import { Effect, flow, Redacted, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Check, Copy, Eye, EyeOff, X } from 'lucide';
 import { Icon } from '#/display/icon';
 import { InputField } from '#/input/field';
+import { parseCode } from '#/input/parse-code';
 import { Localized } from '#/localized';
 import { Part } from '#/part';
 
@@ -25,8 +26,6 @@ const attributesByType = {
 const InputRef = Html.ref('InputTextInput', 'input');
 
 const AreaRef = Html.ref('InputTextArea', 'textarea');
-
-const digits = '[0-9]';
 
 const nextWord = /^\s*\S+/v;
 
@@ -55,7 +54,7 @@ interface Common {
 }
 
 interface PlainText<Msg, R = never> extends InputField<string, Msg, R>, Common {
-    readonly type?: 'text' | 'email' | 'url' | 'tel' | 'search' | undefined;
+    readonly type?: Exclude<keyof typeof attributesByType, Password<Msg, R>['type'] | Code<Msg, R>['type']> | undefined;
     readonly rows?: number | undefined;
     readonly spellcheck?: boolean | undefined;
     readonly autocorrect?: boolean | undefined;
@@ -82,19 +81,6 @@ type InputText<Msg, R = never> = PlainText<Msg, R> | Password<Msg, R> | Code<Msg
 const isSecret = <Msg, R>(field: InputText<Msg, R>): field is Password<Msg, R> | Code<Msg, R> => field.type === 'password' || field.type === 'one-time-code';
 
 const isRightToLeft = (text: string): boolean => /^\P{L}*[\p{Script=Arabic}\p{Script=Hebrew}]/v.test(text);
-
-const toAsciiDigit = (character: string): string => {
-    const code = character.codePointAt(0) ?? 0;
-    return /\p{Nd}/v.test(character) ? `${Array.makeBy(10, (offset) => String.fromCodePoint(code - offset - 1)).findIndex((neighbor) => !/\p{Nd}/v.test(neighbor))}` : character;
-};
-
-const parseCode = (text: string, { length, accept = digits }: Pick<Code<never>, 'length' | 'accept'>): string => {
-    const pattern = new RegExp(`^${accept}$`, 'v');
-    return [...text]
-        .flatMap((character) => Array.fromNullishOr([character, toAsciiDigit(character), character.toUpperCase(), character.toLowerCase()].find((form) => pattern.test(form))))
-        .slice(0, length)
-        .join('');
-};
 
 const CopyText = Command.make('InputText.copy', { args: { text: Text } }, ({ text }) => Effect.tryPromise({ try: () => navigator.clipboard.writeText(Redacted.value(text)), catch: () => false }).pipe(Effect.isSuccess));
 
@@ -195,7 +181,7 @@ const InputText = <Msg, R = never>(h: Localized<Msg>, field: InputText<Msg, R>) 
                 spellcheck: (spellcheck ?? defaultSpellcheck)?.toString(),
                 autocorrect: { true: 'on', false: 'off', undefined }[`${autocorrect ?? defaultAutocorrect}`],
                 autocapitalize: autocapitalize ?? ('autocapitalize' in defaults ? defaults.autocapitalize : undefined),
-                inputmode: code !== undefined && (code.accept ?? digits) === digits ? 'numeric' : undefined,
+                inputmode: code !== undefined && (code.accept ?? parseCode.digits) === parseCode.digits ? 'numeric' : undefined,
             };
             const toolButton = (element: ReturnType<typeof draft.clear<Html.H<Msg>['button']>>, icon: Parameters<typeof Icon>[1], label: string, isVisible = true) =>
                 isVisible ? Part(element, 'button', { size: 'xs', variant: 'ghost' }).attrs({ 'aria-label': label, 'data-shape': 'square' }).children(Icon(h, icon)) : undefined;

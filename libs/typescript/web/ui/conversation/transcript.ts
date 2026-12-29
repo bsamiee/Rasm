@@ -1,7 +1,7 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { Presence } from '@rasm/web-motion/presence';
-import { Array, Context, type DateTime, Function, Match, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Context, type DateTime, Function, Iterable, Match, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Prompt, Response, Tool, type Toolkit } from 'effect/ai';
 import { Base64 } from 'effect/encoding';
 import { Component, Renderer, UiSchema, type View } from 'effect/ui';
@@ -12,13 +12,14 @@ import { DisplayAvatar } from '#/display/avatar';
 import { Icon } from '#/display/icon';
 import { Prose } from '#/display/prose';
 import { Localized } from '#/localized';
+import { lowerBound } from '#/lower-bound';
 import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const ScrollPosition = Schema.Struct({ messageIndex: Schema.Int, offset: Schema.Finite, unreadCount: Schema.Int });
 
-const InitialPosition = Schema.Union([Schema.Literals(['end', 'last-question']), Schema.Struct({ messageIndex: Schema.Int, offset: Schema.Finite })]);
+const InitialPosition = Schema.Union([Schema.Literals(['end', 'last-question']), ScrollPosition.mapFields(Struct.omit(['unreadCount']))]);
 
 const ApprovalResponse = Schema.Struct({ approvalId: Schema.String, approved: Schema.Boolean, reason: Schema.optionalKey(Schema.String), remember: Schema.Boolean });
 
@@ -30,7 +31,7 @@ const Message = UiSchema.TaggedEnum({
     EndRequested: {},
     RememberChanged: { approvalId: Schema.String, remember: Schema.Boolean },
     ReasonChanged: { approvalId: Schema.String, reason: Schema.String },
-    ApprovalSubmitted: { approvalId: Schema.String, approved: Schema.Boolean },
+    ApprovalSubmitted: Struct.pick(ApprovalResponse.fields, ['approvalId', 'approved']),
     RetryPressed: { messageIndex: Schema.Int },
 });
 
@@ -38,7 +39,8 @@ const Events = UiSchema.TaggedEnum({ ApprovalSubmitted: ApprovalResponse.fields,
 
 type ConversationMessage = Prompt.UserMessage | Prompt.AssistantMessage;
 
-interface ToolLabels {
+interface ToolLabels<Msg, R> {
+    readonly children?: () => View.Input<Msg, R>;
     readonly running: string;
     readonly done: string;
     readonly failed?: string;
@@ -57,9 +59,10 @@ interface TranscriptOptions<Msg, R, T extends Record.ReadonlyRecord<string, Tool
     readonly label: string;
     readonly messages: readonly Prompt.Message[];
     readonly firstMessageIndex?: number;
+    readonly itemSize?: number;
     readonly streamParts?: readonly Response.StreamPart<T>[] | null;
     readonly toolkit?: Toolkit.Toolkit<T>;
-    readonly tools?: { readonly [Name in keyof T]?: (params: Tool.ParametersEncoded<T[Name]>, result: Tool.SuccessEncoded<T[Name]> | undefined) => ToolLabels & { readonly children?: () => View.Input<Msg, R> } };
+    readonly tools?: { readonly [Name in keyof T]?: (params: Tool.ParametersEncoded<T[Name]>, result: Tool.SuccessEncoded<T[Name]> | undefined) => ToolLabels<Msg, R> };
     readonly describeMessage?: (message: ConversationMessage, index: number) => MessageDetails<Msg>;
     readonly actions?: (message: ConversationMessage, index: number) => View.Input<Msg, R>;
     readonly renderSeparator?: (previous: Prompt.Message | undefined, next: Prompt.Message) => View.Input<Msg, R>;
@@ -95,14 +98,13 @@ const toMessages = (streamParts: readonly Response.AnyPart[]): readonly Prompt.M
     return Prompt.fromResponseParts([...streamParts, ...endParts.values().flatMap((part) => Array.fromNullishOr(part))]).content;
 };
 
-const groupTurns = (messages: readonly Prompt.Message[], firstMessageIndex: number) =>
-    Array.chop(
-        messages.flatMap((message, offset): readonly { readonly message: Exclude<Prompt.Message, Prompt.SystemMessage>; readonly index: number }[] => (message.role === 'system' ? [] : [{ message, index: firstMessageIndex + offset }])),
-        ([question, ...rest]) => {
-            const [answers, nextTurns] = Array.span(rest, ({ message }) => message.role !== 'user');
-            return [{ key: `${question.index}`, index: question.index, question: question.message, messages: [question, ...answers] }, nextTurns];
-        },
-    );
+const groupTurns = (messages: readonly Prompt.Message[], firstMessageIndex: number) => {
+    const entries = messages.flatMap((message, offset) => (message.role === 'system' ? [] : [{ message, index: firstMessageIndex + offset }]));
+    const turns = Iterable.groupWith(entries, (_, { message }) => message.role !== 'user');
+    return Iterator.from(turns)
+        .map((turn) => ({ key: `${turn[0].index}`, index: turn[0].index, question: turn[0].message, messages: turn }))
+        .toArray();
+};
 
 const parseDocument = Function.memoize((part: Prompt.TextPart | Prompt.ReasoningPart) => MarkdownParser.parseMarkdownLenient(part.text).document);
 
@@ -113,7 +115,7 @@ const toFileUrl = ({ data, mediaType }: Prompt.FilePart): string =>
         Match.orElse(({ href }) => href),
     );
 
-const countAfter = (indexes: readonly number[], index: number): number => indexes.filter((candidate) => candidate > index).length;
+const countAfter = (indexes: readonly number[], index: number): number => indexes.length - lowerBound(indexes.length, (position) => (indexes[position] ?? index) <= index);
 
 // --- [TEXTS]
 
@@ -224,7 +226,16 @@ const ApprovalRef = Renderer.ref<HTMLDivElement>('TranscriptApproval');
 const Thread = Part(
     Html.component({
         name: 'Transcript',
-        props: Schema.Struct({ turns: Schema.Array(Schema.Struct({ key: Schema.String, index: Schema.Int })), messageIndexes: Schema.Array(Schema.Int), firstMessageIndex: Schema.Int, canLoadPrevious: Schema.Boolean, isStreaming: Schema.Boolean, initialPosition: InitialPosition, autoScroll: Schema.Boolean }),
+        props: Schema.Struct({
+            turns: Schema.Array(Schema.Struct({ key: Schema.String, index: Schema.Int })),
+            messageIndexes: Schema.Array(Schema.Int),
+            firstMessageIndex: Schema.Int,
+            itemSize: Schema.Finite,
+            canLoadPrevious: Schema.Boolean,
+            isStreaming: Schema.Boolean,
+            initialPosition: InitialPosition,
+            autoScroll: Schema.Boolean,
+        }),
         model: Schema.Struct({
             initialTurnKey: Schema.UndefinedOr(Schema.String),
             scrollRequest: Schema.Struct({ id: Schema.Int, position: InitialPosition, behavior: Schema.Literals(['instant', 'smooth']) }),
@@ -274,7 +285,7 @@ const Thread = Part(
                 );
                 return needsPrevious ? next.run(HtmlCommand.waitForPaint(() => Message.StartRendered())) : next;
             },
-            StartRendered: ($) => $.evolve({}).emit(Events.StartReached()),
+            StartRendered: ($) => $.emit(Events.StartReached()),
             ContentPressed: ($) => $.evolve({ isAutoScrollPaused: true }),
             EndRequested: ($) => $.evolve({ isAutoScrollPaused: false, scrollRequest: { id: $.model.scrollRequest.id + 1, position: 'end', behavior: 'smooth' } }).run(HtmlCommand.focus(ViewportRef, () => Component.noop, { preventScroll: true })),
             RememberChanged: ($, { approvalId, remember }) => $.evolve({ approvalInputs: { ...$.model.approvalInputs, [approvalId]: { reason: '', ...$.model.approvalInputs[approvalId], remember } } }),
@@ -299,7 +310,7 @@ const Thread = Part(
             const hiddenAtEnd = (isAtEnd ?? true) ? '' : undefined;
             const viewport = p.part('div', (b) => b.ref(ViewportRef).attrs({ 'data-initializing': isAtEnd === null && turns.length > 0 ? '' : undefined }));
             return p.child(VirtualList, {
-                props: { count: turns.length, itemSize: 240, keys: turns.map(({ key }) => key), setSize: firstMessageIndex > 0 ? -1 : turns.length, scrollTo: { target, id: scrollRequest.id, behavior: scrollRequest.behavior }, followEnd: autoScroll && !isAutoScrollPaused && { behavior: 'smooth' } },
+                props: { count: turns.length, itemSize: p.props.itemSize, keys: turns.map(({ key }) => key), setSize: firstMessageIndex > 0 ? -1 : turns.length, scrollTo: { target, id: scrollRequest.id, behavior: scrollRequest.behavior }, followEnd: autoScroll && !isAutoScrollPaused && { behavior: 'smooth' } },
                 onEmit: { Scrolled: ({ first, last, firstOffset, atEnd, scrolling }) => Message.Scrolled({ first, last, firstOffset, atEnd, scrolling }) },
                 parts: (list) => ({
                     items: list.items,
@@ -326,7 +337,7 @@ const Thread = Part(
                             .value(approvalInputs[approvalId]?.reason ?? '')
                             .on('input', ({ value }) => Message.ReasonChanged({ approvalId, reason: value })),
                     ),
-                    approvalButton: p.part('button', (b, response: { readonly approvalId: string; readonly approved: boolean }) => b.attr('type', 'button').on('click', Message.ApprovalSubmitted(response))),
+                    approvalButton: p.part('button', (b, response: Pick<typeof ApprovalResponse.Type, 'approvalId' | 'approved'>) => b.attr('type', 'button').on('click', Message.ApprovalSubmitted(response))),
                 }),
             });
         },
@@ -341,13 +352,13 @@ function Transcript<Msg, R>(
     options: Omit<TranscriptOptions<Msg, R, Record.ReadonlyRecord<string, Tool.Any>>, 'streamParts' | 'toolkit' | 'tools'> & {
         readonly streamParts?: readonly Response.AnyPart[] | null;
         readonly toolkit?: { readonly tools: Record.ReadonlyRecord<string, { readonly annotations: Context.Context<never> }> };
-        readonly tools?: Record.ReadonlyRecord<string, { describe(params: unknown, result: unknown): ToolLabels & { readonly children?: () => View.Input<Msg, R> } }['describe'] | undefined>;
+        readonly tools?: Record.ReadonlyRecord<string, { describe(params: unknown, result: unknown): ToolLabels<Msg, R> }['describe'] | undefined>;
     },
 ): View.Child<Msg, R> {
-    const { key, label, messages, firstMessageIndex = 0, streamParts = null, toolkit, tools = {}, describeMessage = Function.constant({}), actions, renderSeparator, renderCodeBlock, empty, initialPosition = 'end', autoScroll = true, onPositionChange, onLoadPrevious, onApprovalResponse } = options;
+    const { key, label, messages, firstMessageIndex = 0, itemSize = 240, streamParts = null, toolkit, tools = {}, describeMessage = Function.constant({}), actions, renderSeparator, renderCodeBlock, empty, initialPosition = 'end', autoScroll = true, onPositionChange, onLoadPrevious, onApprovalResponse } = options;
     const text = translations(h.reads.locale);
     const isStreaming = streamParts !== null;
-    const allMessages = [...messages, ...toMessages(streamParts ?? [])];
+    const allMessages = streamParts === null ? messages : [...messages, ...toMessages(streamParts)];
     const turns = groupTurns(allMessages, firstMessageIndex);
     const responseParts = allMessages.flatMap(({ role, content }): readonly (Prompt.AssistantMessagePart | Prompt.ToolMessagePart)[] => (role === 'assistant' || role === 'tool' ? content : []));
     const toolResults = new Map(responseParts.flatMap((part) => (part.type === 'tool-result' ? [[part.id, part] as const] : [])));
@@ -425,14 +436,16 @@ function Transcript<Msg, R>(
         return Predicate.isObject(delivery) ? delivery.onRetry : undefined;
     };
 
-    const getApprovalQuestion = ({ toolCallId }: Prompt.ToolApprovalRequestPart): string => text.approvalQuestion(getToolTitle(toolCalls.get(toolCallId)?.name ?? toolCallId));
+    const getToolName = (id: string) => toolCalls.get(id)?.name ?? id;
+    const getApprovalQuestion = ({ toolCallId }: Prompt.ToolApprovalRequestPart): string => text.approvalQuestion(getToolTitle(getToolName(toolCallId)));
 
     return Thread(h, {
         ...(key !== undefined && { key }),
         props: {
-            turns: turns.map((turn) => ({ key: turn.key, index: turn.index })),
+            turns: turns.map((turn) => Struct.pick(turn, ['key', 'index'])),
             messageIndexes: turns.flatMap((turn) => turn.messages.flatMap(({ message, index }) => (message.role === 'tool' ? [] : [index]))),
             firstMessageIndex,
+            itemSize,
             canLoadPrevious: onLoadPrevious !== undefined,
             isStreaming,
             initialPosition,
@@ -450,7 +463,7 @@ function Transcript<Msg, R>(
 
             const renderApproval = (request: Prompt.ToolApprovalRequestPart): View.Children<Msg, R>[number] => {
                 const { approvalId, toolCallId } = request;
-                const toolName = toolCalls.get(toolCallId)?.name ?? toolCallId;
+                const toolName = getToolName(toolCallId);
                 const response = approvalResponses.get(approvalId);
                 const approved = getApproval(approvalId);
                 const canRemember = Option.exists(getTool(toolName), ({ annotations }) => !Context.get(annotations, Tool.Destructive));

@@ -30,14 +30,16 @@ class Memory<const Name extends string> {
     }
 
     words<A>(count: number, use: (pointer: number, view: () => DataView) => A): A {
-        const pointer = this.calls.malloc(count * 4);
-        const result = use(pointer, () => new DataView(this.buffer, pointer, count * 4));
-        this.calls.free(pointer);
-        return result;
+        const bytes = count * Uint32Array.BYTES_PER_ELEMENT;
+        using scope = new DisposableStack();
+        const pointer = scope.adopt(this.calls.malloc(bytes), (address) => {
+            this.calls.free(address);
+        });
+        return use(pointer, () => new DataView(this.buffer, pointer, bytes));
     }
 
     outputs<A>(call: typeof Call.Type, args: readonly number[], count: number, read: (buffer: ArrayBuffer) => A): A | undefined {
-        return this.words(count, (pointer) => (call(...args, ...Array.makeBy(count, (index) => pointer + index * 4)) === 0 ? undefined : read(this.buffer.slice(pointer, pointer + count * 4))));
+        return this.words(count, (pointer) => (call(...args, ...Array.makeBy(count, (index) => pointer + index * Uint32Array.BYTES_PER_ELEMENT)) === 0 ? undefined : read(this.buffer.slice(pointer, pointer + count * Uint32Array.BYTES_PER_ELEMENT))));
     }
 
     rows(call: typeof Call.Type, args: readonly number[], { width = 1, rest = [] }: { readonly width?: number; readonly rest?: readonly number[] } = {}): number[][] {

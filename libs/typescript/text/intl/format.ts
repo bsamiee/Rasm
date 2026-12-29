@@ -5,13 +5,13 @@ import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Function, I
 const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'] as const;
 const DIGIT_LIMITS = ['minimumFractionDigits', 'maximumFractionDigits', 'minimumSignificantDigits', 'maximumSignificantDigits', 'roundingIncrement', 'roundingPriority'] as const;
 const RELATIVE_UNITS: Array.NonEmptyReadonlyArray<{ readonly unit: Intl.RelativeTimeFormatUnit; readonly size: number }> = [
-    { unit: 'year', size: Duration.toMillis('365 days') },
-    { unit: 'month', size: Duration.toMillis('365 days') / 12 },
-    { unit: 'week', size: Duration.toMillis('1 week') },
-    { unit: 'day', size: Duration.toMillis('1 day') },
-    { unit: 'hour', size: Duration.toMillis('1 hour') },
-    { unit: 'minute', size: Duration.toMillis('1 minute') },
-    { unit: 'second', size: Duration.toMillis('1 second') },
+    { unit: 'year', size: Duration.toMillis(Duration.days(365)) },
+    { unit: 'month', size: Duration.toMillis(Duration.days(365)) / 12 },
+    { unit: 'week', size: Duration.toMillis(Duration.weeks(1)) },
+    { unit: 'day', size: Duration.toMillis(Duration.days(1)) },
+    { unit: 'hour', size: Duration.toMillis(Duration.hours(1)) },
+    { unit: 'minute', size: Duration.toMillis(Duration.minutes(1)) },
+    { unit: 'second', size: Duration.toMillis(Duration.seconds(1)) },
 ];
 const DURATION_PRECISION: readonly { readonly below: Duration.Duration; readonly options: Intl.DurationFormatOptions }[] = [
     { below: Duration.nanos(1n), options: { secondsDisplay: 'always' } },
@@ -44,7 +44,7 @@ class Format extends Data.Class<{
     readonly #padded = memoize((minimumIntegerDigits: number | undefined) => new Intl.NumberFormat(this.locales, { useGrouping: false, minimumIntegerDigits }));
     readonly #plurals = memoize((type: Intl.PluralRuleType) => new Intl.PluralRules(this.locales, { ...this.#numbers(undefined).resolvedOptions(), type }));
     readonly #lists = memoize((options?: Intl.ListFormatOptions) => new Intl.ListFormat(this.locales, { ...this.listFormat, ...options }));
-    readonly #durations = memoize((options?: Intl.DurationFormatOptions) => new Intl.DurationFormat(this.locales, { ...this.durationFormat, ...options }));
+    readonly #durations = memoize((options?: Intl.DurationFormatOptions) => new Intl.DurationFormat(this.locales, options));
     readonly #offsets = memoize((options?: Intl.RelativeTimeFormatOptions) => new Intl.RelativeTimeFormat(this.locales, { ...this.relativeTimeFormat, ...options }));
     readonly #dates = memoize((options?: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(this.locales, { ...this.dateTimeFormat, ...options }));
     readonly #names = memoize((type: Intl.DisplayNamesType) => new Intl.DisplayNames(this.locales, { type, fallback: 'none' }));
@@ -91,13 +91,13 @@ class Format extends Data.Class<{
         return Match.value(elapsed).pipe(
             Match.when(
                 (span: Duration.Input | Temporal.Duration): span is Temporal.Duration => Predicate.hasProperty(span, 'blank') && !span.blank,
-                (span) => this.#durations(options).format(span),
+                (span) => this.#durations({ ...this.durationFormat, ...options }).format(span),
             ),
             Match.orElse((input) => {
                 const span = Duration.fromInputUnsafe(input);
                 const { days, hours, minutes, seconds, millis, nanos } = Duration.parts(span);
                 return Array.findFirst(DURATION_PRECISION, ({ below }) => Duration.isLessThan(Duration.abs(span), below)).pipe(
-                    Option.map((precision) => this.#durations({ ...precision.options, ...options }).format({ days, hours, minutes, seconds, milliseconds: millis, microseconds: Math.trunc(nanos / 1000), nanoseconds: nanos % 1000 })),
+                    Option.map((precision) => this.#durations({ ...precision.options, ...this.durationFormat, ...options }).format({ days, hours, minutes, seconds, milliseconds: millis, microseconds: Math.trunc(nanos / 1000), nanoseconds: nanos % 1000 })),
                     Option.getOrElse(() => this.number(Duration.toMillis(span))),
                 );
             }),

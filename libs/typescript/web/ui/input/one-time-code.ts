@@ -1,15 +1,13 @@
-import { Digits } from '@rasm/intl/digits';
 import { matchesKeyboardEvent } from '@tanstack/hotkeys';
 import { Array, Effect, Function, MutableRef, Redacted, Stream } from 'effect';
 import { Mount, Renderer } from 'effect/ui';
 import { DirectionProvider, OTPField } from 'effect/ui/kit';
 import { InputField } from '#/input/field';
+import { parseCode } from '#/input/parse-code';
 import { Localized } from '#/localized';
 import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-const digitPattern = '[0-9]';
 
 const OneTimeCodeField = Part(OTPField);
 
@@ -38,16 +36,6 @@ interface EditingResult {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseCode = (source: string, { pattern }: HTMLInputElement, length: number): string => {
-    const acceptedCharacter = new RegExp(`^${pattern}$`, 'v');
-    const text = [...source].map((character) => [character, Digits.fold(character), character.toUpperCase(), character.toLowerCase()].find((form) => acceptedCharacter.test(form)) ?? character).join('');
-    const candidates = [String.raw`\p{P}*`, String.raw`[^\p{L}\p{N}]*`].flatMap((separator) => text.match(new RegExp(String.raw`(?<!\p{L}|\p{N}\p{P}?)${pattern}(?:${separator}${pattern}){${length - 1}}(?!\p{L}|\p{P}?\p{N})`, 'gv')) ?? []);
-    return [...(candidates.find((candidate) => /\p{N}/v.test(candidate)) ?? candidates[0] ?? text)]
-        .filter((character) => acceptedCharacter.test(character))
-        .slice(0, length)
-        .join('');
-};
-
 const handleKeydown = (event: KeyboardEvent, { state, slot }: EditingContext): EditingResult => {
     const isDeletion = state.isAllSelected && /^(?:Backspace|Delete)$/v.test(event.key);
     const isSelectAll = matchesKeyboardEvent(event, 'Mod+A');
@@ -61,13 +49,13 @@ const handleCopy = ({ type, clipboardData }: ClipboardEvent, { state: { isAllSel
 };
 
 const handlePaste = ({ isTrusted, clipboardData }: ClipboardEvent, { slot, slots }: EditingContext): EditingResult => {
-    const text = parseCode(clipboardData?.getData('text/plain') ?? '', slot, slots.length);
+    const text = parseCode(clipboardData?.getData('text/plain') ?? '', { length: slots.length, accept: slot.pattern, extract: true });
     return { isHandled: isTrusted, insertedText: isTrusted && text !== '' ? text : undefined };
 };
 
 const handleInput = (event: Event, { state: { isAllSelected, characters }, slot, slots }: EditingContext): EditingResult => {
     const { value } = slot;
-    const text = parseCode(value, slot, slots.length);
+    const text = parseCode(value, { length: slots.length, accept: slot.pattern, extract: true });
     const isComposing = event instanceof InputEvent && event.isComposing && !/android/iv.test(navigator.userAgent);
     const isHandled = !isComposing && (isAllSelected || (value !== '' && [...text].length !== 1));
     const isUnchanged = !isAllSelected && text === characters.join('');
@@ -148,7 +136,7 @@ const CodeEditing = Mount.makeStream('InputOneTimeCodeEditing', {}, (root: HTMLE
     ),
 );
 
-const InputOneTimeCode = <Msg, R = never>(h: Localized<Msg>, { value, onUpdate, onCommit, length, groupEvery = length, accept = digitPattern, ...options }: InputField<Redacted.Redacted, Msg, R> & { readonly length: number; readonly groupEvery?: number | undefined; readonly accept?: string | undefined }) => {
+const InputOneTimeCode = <Msg, R = never>(h: Localized<Msg>, { value, onUpdate, onCommit, length, groupEvery = length, accept = parseCode.digits, ...options }: InputField<Redacted.Redacted, Msg, R> & { readonly length: number; readonly groupEvery?: number | undefined; readonly accept?: string | undefined }) => {
     const code = value ?? Redacted.make('');
     const { position } = Localized.text(h.reads.locale);
     const groups = Array.chunksOf(Array.makeBy(length, Function.identity), groupEvery);
@@ -157,7 +145,7 @@ const InputOneTimeCode = <Msg, R = never>(h: Localized<Msg>, { value, onUpdate, 
             props: { direction: 'ltr' },
             view: () =>
                 OneTimeCodeField(h, {
-                    props: { value: code, length, validationType: accept === digitPattern ? 'numeric' : 'none', required: options.required, disabled: field.disabled, readOnly: options.busy },
+                    props: { value: code, length, validationType: accept === parseCode.digits ? 'numeric' : 'none', required: options.required, disabled: field.disabled, readOnly: options.busy },
                     onEmit: { Updated: (event) => onUpdate?.(event.value), Completed: (event) => onCommit?.(event.value), Rejected: () => undefined },
                     view: (parts) =>
                         parts

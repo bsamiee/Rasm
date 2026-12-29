@@ -91,14 +91,14 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         const scale = extent / ink.canvas.width;
         const [width, ...others] = Array.dedupe(Array.filterMap(ink.layers, Filter.tagged('Stroke')).map((layer) => layer.stroke.width));
         yield* others.length > 0 ? IconographyError.of({ _tag: 'Conflict', key: 'stroke-width' }, subject) : Effect.void;
-        const scaledInk = width === undefined ? ink : ink.mapStrokes((original) => Stroke.make({ ...original, width: (original.width * stroke * ink.canvas.width) / width }));
+        const scaledInk = width === undefined ? ink : ink.mapStrokes((original) => Stroke.make({ ...original, width: stroke * ink.canvas.width }));
         const layerPaints = yield* Effect.forEach(scaledInk.layers, (layer) => {
             const role = Ink.Layer.guards.Stroke(layer) ? 'stroke' : 'fill';
             const paintFromTheme = (part?: string) => Effect.succeed({ layer, paint: fills(theme?.colorOf(role, part)) });
             return Ink.Paint.match(layer.paint, { Current: () => paintFromTheme(), Part: ({ name }) => paintFromTheme(name), Fixed: () => Effect.succeed({ layer, paint: {} }), Server: ({ kind }) => IconographyError.of({ _tag: 'Unsupported', format: 'icon', variant: kind }, subject) });
         });
         const runs = Array.isArrayNonEmpty(layerPaints) ? Array.groupWith(layerPaints, (left, right) => Equal.equals(left.paint, right.paint)) : [];
-        const translation = Option.match(scaledInk.outlineStrokes().metrics(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
+        const translation = Option.match(scaledInk.outline().moments(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
         const layers = yield* Effect.forEach(runs, (run, index) => {
             const name = runs.length === 1 ? 'mark' : `mark ${index + 1}`;
             const svg = Ink.make({ ...ink, layers: run.map(Struct.get('layer')) })

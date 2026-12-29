@@ -42,7 +42,7 @@ const decodeToolbar = Schema.decodeEffect(Toolbar);
 
 const PhotoshopProduct = {
     code: UxpManifest.hosts.PS.product,
-    declarations: () => uxpDeclarations({ module: 'photoshop', root: '@types/photoshop' }),
+    typescript: uxpDeclarations({ module: 'photoshop', root: '@types/photoshop' }),
     tools: Effect.fnUntraced(function* (application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'urlSchemes' | 'version' | 'build' | 'channel'>) {
         const [files, { settings, tools }] = yield* Effect.all([FileSystem.FileSystem, AdobeInstallation]);
         const [shortcutFiles, toolbars] = yield* Effect.all([settings(application, 'Keyboard Shortcuts.psp'), settings(application, 'Toolbar Customization.psp')]);

@@ -72,23 +72,20 @@ const indexFile = (file: Topic, raw: string) => {
         .slice(0, LIMITS.description)
         .trimEnd();
     const fields = Record.map({ stem: file.stem, description, body }, (value) => terms(value).flat());
-    const frequencies = FIELDS.reduce(
-        (map, field) =>
-            fields[field]
-                .values()
-                .flatMap(({ whole, parts }) => [whole, ...parts])
-                .reduce(
-                    (counts, term) =>
-                        HashMap.modifyAt(counts, term, (entry) =>
-                            entry.pipe(
-                                Option.getOrElse(() => ZERO_COUNTS),
-                                Record.modify(field, Number.increment),
-                            ),
-                        ),
-                    map,
+    const frequencies = FIELDS.reduce((map, field) => {
+        const values = fields[field].values().flatMap(({ whole, parts }) => [whole, ...parts]);
+        return values.reduce(
+            (counts, term) =>
+                HashMap.modifyAt(counts, term, (entry) =>
+                    Record.modify(
+                        Option.getOrElse(entry, () => ZERO_COUNTS),
+                        field,
+                        Number.increment,
+                    ),
                 ),
-        HashMap.empty<string, typeof ZERO_COUNTS>(),
-    );
+            map,
+        );
+    }, HashMap.empty<string, typeof ZERO_COUNTS>());
     return { file, description, frequencies, lengths: Record.map(fields, Struct.get('length')) };
 };
 
@@ -138,10 +135,11 @@ class MemoryCorpus extends Data.Class<{ readonly files: HashMap.HashMap<string, 
         const curatedAtLeast = this.#total <= BM25.smallCorpus ? 2 : 1;
         const hits = windows.flatMap((unique) => {
             const floor = Math.max(BM25.floor, Math.sqrt(unique.length) / 2);
-            const { twice } = unique.reduce(({ once, twice: earlier }, { hits: stems }) => ({ once: HashSet.union(once, stems), twice: HashSet.union(earlier, HashSet.intersection(once, stems)) }), { once: HashSet.empty<string>(), twice: HashSet.empty<string>() });
-            return Array.fromIterable(twice)
+            const matches = unique.reduce((seen, row) => ({ once: HashSet.union(seen.once, row.hits), twice: HashSet.union(seen.twice, HashSet.intersection(seen.once, row.hits)) }), { once: HashSet.empty<string>(), twice: HashSet.empty<string>() });
+            const groups = unique.map(Struct.get('group'));
+            return Array.fromIterable(matches.twice)
                 .flatMap((key) => this.files.pipe(HashMap.get(key), Option.toArray))
-                .map((doc) => ({ doc, tally: this.#tally(doc, unique.map(Struct.get('group'))) }))
+                .map((doc) => ({ doc, tally: this.#tally(doc, groups) }))
                 .filter(({ tally }) => tally.hasTitleMatch >= curatedAtLeast && tally.score >= floor)
                 .map(({ doc: { file, description }, tally: { score } }) => ({ file, description, score }));
         });
@@ -160,14 +158,11 @@ class MemoryCorpus extends Data.Class<{ readonly files: HashMap.HashMap<string, 
             ),
         );
         const matches = scores.filter(({ value }) => value > 0);
-        return { score: Number.sumAll(matches.map(Struct.get('value'))), hasTitleMatch: matches.filter(({ hasTitleMatch }) => hasTitleMatch).length };
+        return { score: Number.sumAll(matches.map(Struct.get('value'))), hasTitleMatch: Array.countBy(matches, Struct.get('hasTitleMatch')) };
     }
 
     #score(doc: ReturnType<typeof indexFile>, term: string) {
-        const frequency = doc.frequencies.pipe(
-            HashMap.get(term),
-            Option.getOrElse(() => ZERO_COUNTS),
-        );
+        const frequency = Option.getOrElse(HashMap.get(doc.frequencies, term), () => ZERO_COUNTS);
         const spread = this.#postings.pipe(HashMap.get(term), Option.match({ onNone: () => this.#total, onSome: HashSet.size }));
         const rarity = this.#total <= 1 ? 1 : Math.log(this.#total / spread) / Math.log(this.#total);
         const weight = Number.sumAll(FIELDS.map((field) => (BM25.weights[field] * frequency[field]) / (1 - BM25.b + (BM25.b * doc.lengths[field]) / this.#average[field])));

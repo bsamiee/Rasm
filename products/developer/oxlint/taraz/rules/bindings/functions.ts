@@ -94,8 +94,8 @@ const checkConstant = (program: Program, node: ESTree.Node, callee: ESTree.Node)
     const isUnique = (scope: Scope): boolean => name !== undefined && (scope.set.get(name)?.identifiers ?? []).every(({ parent }) => parent === node.parent) && (scope.set.has(name) || scope.through.every(({ identifier, resolved }) => identifier.name !== name || resolved !== null));
     const isDeclared = statement !== undefined && program.references(node).every(({ resolved }) => resolved === null || resolved.identifiers.every((identifier) => identifier.range[0] < statement.range[0] || Node.contains(node, identifier)));
     const isMovable = isDeclared && declaration?.declarations.length === 1 && program.source.scopeManager.scopes.every(isUnique);
-    const to = isMovable ? [Edits.remove(program, declaration), { range: [statement.range[0], statement.range[0]], text: `${program.text(declaration)}\n` } satisfies Fix] : undefined;
-    return callback !== undefined && !isTested && lazy === undefined && !isInitial(program, node) && program.isClosed(node) && { node, messageId: 'rebuilt' as const, data: { name: program.text(callee) }, to };
+    const to = isMovable ? [Edits.remove(program, declaration), { range: [statement.range[0], statement.range[0]], text: `${program.source.getText(declaration)}\n` } satisfies Fix] : undefined;
+    return callback !== undefined && !isTested && lazy === undefined && !isInitial(program, node) && program.isClosed(node) && { node, messageId: 'rebuilt' as const, data: { name: program.source.getText(callee) }, to };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -114,7 +114,7 @@ const functions = defineRules(import.meta.url, {
                         const portable = trees.filter(({ method, nodes }) => nodes.every((child) => child.type !== 'WithStatement' && (method !== undefined || (!Node.is('ThisExpression', 'Super')(child) && (child.type !== 'MetaProperty' || child.meta.name !== 'new')))));
                         return findRepeats(portable, ({ nodes }) => nodes.map(({ type }) => type).join());
                     })
-                    .flatMap(([original, ...copies]) => copies.map(({ node }) => original !== undefined && { node, messageId: 'duplicate' as const, data: { name: program.text(original.node), line: original.node.loc.start.line } }))
+                    .flatMap(([original, ...copies]) => copies.map(({ node }) => original !== undefined && { node, messageId: 'duplicate' as const, data: { name: program.source.getText(original.node), line: original.node.loc.start.line } }))
                     .toArray(),
         },
     },

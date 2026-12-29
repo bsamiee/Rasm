@@ -52,14 +52,16 @@ const program = Effect.fnUntraced(function* ({ scope, hosted, app }) {
         );
     return yield* {
         local: Effect.gen(function* () {
-            const engine = yield* DockerHost.readEngine(localDomain);
+            const engine = yield* DockerHost.readEngine(localDomain, inventory.docker);
             const stack = app === undefined ? DockerHost.createStack(engine) : (yield* load(app.config)).createContainerStack(engine, app.outputs);
             return { ...stack, ...(engine.name === null ? { env: { ...env, ...(yield* localBackend) } } : { organization, env }) };
         }),
         cloud: Effect.gen(function* () {
             const googleProject = `${project}-release`;
             const stack =
-                app === undefined ? { name: project, resources: (yield* Effect.promise(() => import('#/cloud-resources'))).createCloudResources({ description, owner: organization, name, project, googleProject, hosted, localDomain }) } : (yield* load(app.config)).createCloudflareStack(yield* environment, project);
+                app === undefined
+                    ? { name: project, resources: (yield* Effect.promise(() => import('#/cloud-resources'))).createCloudResources(inventory, { description, owner: organization, name, project, googleProject, hosted, localDomain }) }
+                    : (yield* load(app.config)).createCloudflareStack(yield* environment, project);
             return { ...stack, organization, env: { ...env, GOOGLE_PROJECT: googleProject, ...Record.getSomes({ DOPPLER_TOKEN: Record.get(secrets, 'DOPPLER_IAC_TOKEN') }) } };
         }),
     }[scope];

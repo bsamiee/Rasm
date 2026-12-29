@@ -18,9 +18,12 @@ const texts = translate(
     },
 );
 
-const secondsPerDay = Duration.toSeconds('1 day');
+const unitSeconds = { hour: Duration.toSeconds('1 hour'), minute: Duration.toSeconds('1 minute'), second: 1, dayPeriod: Duration.toSeconds('12 hours') };
 
-const unitSeconds = { hour: Duration.toSeconds('1 hour'), minute: Duration.toSeconds('1 minute'), second: 1, dayPeriod: secondsPerDay / 2 } as const;
+const directions = new Map<string, 1 | -1>([
+    ['ArrowUp', 1],
+    ['ArrowDown', -1],
+]);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,8 +55,8 @@ const toSeconds = (time: TimeOfDay): number => {
 };
 
 const fromSeconds = (seconds: number): TimeOfDay => {
-    const time = Duration.seconds(((seconds % secondsPerDay) + secondsPerDay) % secondsPerDay).pipe(Duration.toMillis, DateTime.makeUnsafe, DateTime.formatIso);
-    return TimeOfDay.make(time.slice(11, seconds % unitSeconds.minute === 0 ? 16 : 19));
+    const time = new Temporal.PlainTime().add({ milliseconds: Math.trunc(Duration.toMillis(Duration.seconds(seconds))) });
+    return TimeOfDay.make(time.toString({ smallestUnit: time.second === 0 ? 'minute' : 'second' }));
 };
 
 const isWithinLimits = (time: TimeOfDay, { minimum, maximum }: TimeLimits): boolean => {
@@ -119,7 +122,7 @@ const EditableTime = Html.component({
                     b.ref(TimeInput).on(
                         'keydown',
                         ({ key, alt, ctrl, meta, shift, selectionStart }) => {
-                            const direction = Object.entries({ ArrowUp: 1, ArrowDown: -1 } as const).find(([name]) => name === key)?.[1];
+                            const direction = directions.get(key);
                             const isUnchangeable = isLocked || alt || ctrl || meta || shift || value === null || time.inputValue !== formatTimeOfDay(value, clock);
                             const caretPosition = selectionStart ?? 0;
                             const unit = isUnchangeable ? undefined : locateUnits(value, locale, clock).find(({ start, end }) => Number.between(caretPosition, { minimum: start, maximum: end }));
@@ -139,6 +142,8 @@ const EditableTime = Html.component({
     },
 });
 
+const decodeTime = Schema.decodeOption(TimeOfDay);
+
 const draw = <Msg, R = never>(h: Html.H<Msg>, { minimum, maximum, step, presentation = 'field', value, onUpdate, onCommit, onClear, ...frame }: Options<Msg, R>) => {
     const commit = (time: TimeOfDay | null) => (time === null ? onClear : (onCommit ?? onUpdate)?.(time));
     const stepSeconds = step === undefined ? undefined : Duration.fromInputUnsafe(step);
@@ -148,7 +153,7 @@ const draw = <Msg, R = never>(h: Html.H<Msg>, { minimum, maximum, step, presenta
               field
                   .control(h.input.attrs({ type: 'time', min: minimum, max: maximum, step: stepSeconds === undefined ? undefined : `${Duration.toSeconds(stepSeconds)}` }))
                   .value(value ?? '')
-                  .on('change', ({ value: text }) => commit(Option.getOrNull(Schema.decodeOption(TimeOfDay)(text)))),
+                  .on('change', ({ value: text }) => commit(Option.getOrNull(decodeTime(text)))),
           )
         : EditableTime(h, {
               key: frame.key,

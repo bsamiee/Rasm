@@ -3,6 +3,7 @@ import { Feature } from '@rasm/harfbuzz/feature';
 import { otTagsFromScriptAndLanguage } from '@rasm/harfbuzz/shape';
 import { Array, Data, Option, Record, Struct } from 'effect';
 import type { FontNames } from '#/font/names';
+import { VARIANTS } from '#/style/variants';
 import type { ShapedText } from '#/text/shaped-text';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -11,37 +12,34 @@ const TABLES = ['GSUB', 'GPOS'] as const;
 const DEFAULT_LANGUAGE = 0xff_ff;
 const CHOOSABLE = /^(?:aalt|salt|cv\d{2})$/v;
 const STYLISTIC = /^ss\d{2}$/v;
-const EXCLUSIVE: readonly (readonly (readonly string[])[])[] = [
-    [['lnum'], ['onum']],
-    [['pnum'], ['tnum']],
-    [['frac'], ['afrc']],
-    [['subs'], ['sups']],
-    [['smcp'], ['c2sc', 'smcp'], ['pcap'], ['c2pc', 'pcap'], ['unic'], ['titl']],
-    [['jp78'], ['jp83'], ['jp90'], ['jp04'], ['smpl'], ['trad']],
-    [['fwid'], ['pwid']],
-];
-const MUTUALLY_EXCLUSIVE = new Map(EXCLUSIVE.flatMap((values) => values.flat().map((tag) => [tag, new Set(values.flat()).difference(new Set(values.filter((value) => value.includes(tag)).flat()))] as const)));
+const MUTUALLY_EXCLUSIVE = new Map(
+    Record.values({ ...VARIANTS.keywords, ...VARIANTS.numeric, ...VARIANTS.eastAsian }).flatMap((group: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, number>>) => {
+        const choices = Record.values(group).map(Struct.keys);
+        const tags = new Set(choices.flat());
+        return Array.fromIterable(tags).map((tag) => [tag, tags.difference(new Set(choices.filter((choice) => choice.includes(tag)).flat()))] as const);
+    }),
+);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class FontLayout extends Data.Class<{ readonly handle: Face; readonly names: FontNames }> {
     static readonly justificationAlternates = 'jalt';
 
-    readonly #records = TABLES.flatMap((table) => this.handle.getTableFeatureTags(table).map((tag, index) => ({ table, tag, index })));
+    readonly #records = Map.groupBy(
+        TABLES.flatMap((table) => this.handle.getTableFeatureTags(table).map((tag, index) => ({ table, tag, index }))),
+        Struct.get('tag'),
+    );
     readonly #settings = this.handle.aatFeatures().flatMap((feature) => feature.selectors.flatMap((selector) => selector.featureTags.map((tag) => ({ tag, exclusive: feature.defaultIndex !== undefined, type: feature.type, enable: selector.enable }))));
     readonly #lookups = { GSUB: new Map<string, readonly number[]>(), GPOS: new Map<string, readonly number[]>() };
     readonly #coverage = new Map<string, ReadonlySet<number>>();
-    readonly tags: ReadonlySet<string> = new Set([...this.#records, ...this.#settings].map(Struct.get('tag')));
+    readonly tags: ReadonlySet<string> = new Set([...this.#records.keys(), ...this.#settings.map(Struct.get('tag'))]);
     readonly languageSystems = TABLES.flatMap((table) => this.handle.getTableScriptTags(table).map((script, scriptIndex) => ({ table, script, scriptIndex }))).flatMap(({ table, script, scriptIndex }) =>
         [[Option.none<string>(), DEFAULT_LANGUAGE] as const, ...this.handle.getScriptLanguageTags(table, scriptIndex).map((language, index) => [Option.some(language), index] as const)].map(([language, index]) => ({ table, script, language, features: this.handle.getLanguageFeatureTags(table, scriptIndex, index) })),
     );
 
     features() {
         return Array.fromIterable(this.tags).map((tag) => {
-            const featureNames = Array.findFirst(
-                this.#records.filter((record) => record.tag === tag),
-                (record) => Option.map(Option.fromUndefinedOr(this.handle.getFeatureNameIds(record.table, record.index)), (ids) => ({ ...record, ids })),
-            );
+            const featureNames = Array.findFirst(this.#records.get(tag) ?? [], (record) => Option.map(Option.fromUndefinedOr(this.handle.getFeatureNameIds(record.table, record.index)), (ids) => ({ ...record, ids })));
             return {
                 tag,
                 ...Record.map({ name: 'uiLabelNameId', tooltip: 'uiTooltipTextNameId', sample: 'sampleTextNameId' } as const, (key) => Option.flatMap(featureNames, ({ ids }) => this.names.findById(ids[key]))),
@@ -60,7 +58,7 @@ class FontLayout extends Data.Class<{ readonly handle: Face; readonly names: Fon
         return { ...Record.fromIterableWith(unset, (tag) => [tag, null]), ...features };
     }
     lookups(table: (typeof TABLES)[number], tag: string) {
-        return this.#lookups[table].getOrInsertComputed(tag, () => Array.dedupe(this.#records.filter((record) => record.table === table && record.tag === tag).flatMap(({ index }) => this.handle.getFeatureLookups(table, index))));
+        return this.#lookups[table].getOrInsertComputed(tag, () => Array.dedupe((this.#records.get(tag) ?? []).flatMap((record) => (record.table === table ? this.handle.getFeatureLookups(table, record.index) : []))));
     }
     coverage(tag: string) {
         return this.#coverage.getOrInsertComputed(tag, () => new Set(this.lookups('GSUB', tag).flatMap((lookup) => Array.fromIterable(this.handle.lookupGlyphs('GSUB', lookup).input))));

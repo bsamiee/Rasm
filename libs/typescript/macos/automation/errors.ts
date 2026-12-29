@@ -5,35 +5,9 @@ import { Effect, ErrorReporter, Formatter, type LogLevel, Predicate, Record, Res
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SEVERITY = {
-    absent: 'Info',
-    accessibilityResponse: 'Warn',
-    alreadyRunning: 'Info',
-    atCapacity: 'Warn',
-    cancelled: 'Info',
-    circuitOpen: 'Warn',
-    deadlineExpired: 'Warn',
-    displayAsleep: 'Info',
-    dropRefused: 'Info',
-    ended: 'Error',
-    foregroundRequired: 'Info',
-    foreign: 'Error',
-    hardwareButtonHeld: 'Info',
-    invalidReply: 'Warn',
-    launchTimedOut: 'Warn',
-    noBackingStore: 'Warn',
-    noChangeSeen: 'Info',
-    notOnConsole: 'Info',
-    notOpen: 'Info',
-    outsideWindow: 'Info',
-    pastReplyDeadline: 'Warn',
-    reported: 'Warn',
-    screenLocked: 'Info',
-    startsWindowDrag: 'Info',
-    unanswered: 'Warn',
-    unansweredMayHaveRun: 'Warn',
-    undelivered: 'Warn',
-    unresponsive: 'Warn',
-    unsupportedOpenParameters: 'Info',
+    ...Struct.Record(['absent', 'alreadyRunning', 'cancelled', 'displayAsleep', 'dropRefused', 'foregroundRequired', 'hardwareButtonHeld', 'noChangeSeen', 'notOnConsole', 'notOpen', 'outsideWindow', 'screenLocked', 'startsWindowDrag', 'unsupportedOpenParameters'], 'Info' as const),
+    ...Struct.Record(['accessibilityResponse', 'atCapacity', 'circuitOpen', 'deadlineExpired', 'invalidReply', 'launchTimedOut', 'noBackingStore', 'pastReplyDeadline', 'reported', 'unanswered', 'unansweredMayHaveRun', 'undelivered', 'unresponsive'], 'Warn' as const),
+    ...Struct.Record(['ended', 'foreign'], 'Error' as const),
 } as const satisfies Record<string, LogLevel.Severity>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -45,8 +19,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
     domain: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed('AutomationError'))),
     reason: Reason,
     values: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-    message: Schema.String,
-    recoverySuggestion: Schema.optionalKey(Schema.String),
+    ...Struct.pick(failureFields, ['message', 'recoverySuggestion']),
     cause: Schema.optionalKey(Schema.Defect()),
 }) {
     static readonly of = (reason: AutomationError['reason'], subject: string, { values = [], ...rest }: Partial<Pick<AutomationError, 'values' | 'recoverySuggestion' | 'cause'>> = {}): AutomationError =>
@@ -72,7 +45,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
     static readonly hasReason =
         (...tags: readonly AutomationError['reason']['_tag'][]) =>
         (failure: unknown): failure is AutomationError =>
-            Schema.is(AutomationError)(failure) && tags.includes(failure.reason._tag);
+            isAutomationError(failure) && tags.includes(failure.reason._tag);
 
     // --- [CODECS]
 
@@ -131,6 +104,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
 const codeOf = Reason.matchOrElse({ reported: ({ code }) => code }, ({ _tag }): string => _tag);
 const isNamed = Schema.is(Schema.Literals(Struct.keys(Struct.omit(SEVERITY, ['foreign', 'reported']))));
 const reasonOf = (code: string) => (isNamed(code) ? Reason.cases[code].make({}) : Reason.cases.reported.make({ code }));
+const isAutomationError = Schema.is(AutomationError);
 const isThrown = Schema.is(Schema.Union([AutomationError, SearchError]));
 const textOf = (value: unknown) => (Predicate.isString(value) ? value : Formatter.format(value));
 const Unread = Schema.Json.pipe(Schema.decodeTo(Schema.toType(AutomationError), SchemaTransformation.transform({ decode: (unread) => AutomationError.make({ domain: 'Defect', reason: { _tag: 'foreign' }, message: textOf(unread) }), encode: Struct.get('message') })));

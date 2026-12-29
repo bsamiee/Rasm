@@ -1,17 +1,21 @@
-import { Array, Duration, Effect, Function, MutableRef, Number, Schema, Stream } from 'effect';
+import { Array, Duration, Effect, Function, Number, Schema, Stream } from 'effect';
 import { Mount, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
+import { secondsToMilliseconds } from 'motion-utils';
+import { attach } from '#/attach';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+const Axis = Schema.Literals(['inline', 'block']);
 
 const Props = Schema.Struct({
     speed: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
     pause: Schema.optionalKey(Schema.Duration),
     gap: Schema.optionalKey(Length),
     fade: Schema.optionalKey(Length),
-    axis: Schema.optionalKey(Schema.Literals(['inline', 'block'])),
+    axis: Schema.optionalKey(Axis),
     travel: Schema.optionalKey(Schema.Literals(['wrap', 'bounce'])),
     reverse: Schema.optionalKey(Schema.Boolean),
     trigger: Schema.optionalKey(Schema.Literals(['automatic', 'hover', 'none'])),
@@ -20,7 +24,7 @@ const Props = Schema.Struct({
 
 const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite });
 
-const Round = Schema.Struct({ axis: Schema.Literals(['inline', 'block']), cycle: Schema.Finite, rest: Schema.Finite, crossing: Schema.Finite, distance: Schema.Finite, reverse: Schema.Boolean });
+const Round = Schema.Struct({ axis: Axis, cycle: Schema.Finite, rest: Schema.Finite, crossing: Schema.Finite, distance: Schema.Finite, reverse: Schema.Boolean });
 
 const Message = UiSchema.TaggedEnum({ Framed: { size: Size }, Filled: { size: Size } });
 
@@ -42,36 +46,31 @@ const seek = (track: HTMLElement, item: Element, { axis, rest, crossing, distanc
     const position = Number.clamp(centeredPosition, { minimum: 0, maximum: distance });
     const share = reverse ? 1 - position / distance : position / distance;
     track.getAnimations().forEach((animation) => {
-        Object.assign(animation, isInside ? {} : { currentTime: 1000 * (rest + share * crossing) });
+        Object.assign(animation, isInside ? {} : { currentTime: secondsToMilliseconds(rest + share * crossing) });
     });
 };
 
-const Track = Mount.makeStream('MarqueeTrack', { args: Round.fields }, (node: HTMLElement, args, changes) =>
-    Stream.callback<never>(
-        Effect.fnUntraced(function* () {
+const Track = Mount.makeStream(
+    'MarqueeTrack',
+    { args: Round },
+    attach<typeof Round.Type, never>(
+        Effect.fnUntraced(function* ({ node, latest }) {
             const signal = yield* Effect.abortSignal;
-            const latest = MutableRef.make(args);
             node.addEventListener(
                 'focusin',
                 ({ target }) => {
                     if (target instanceof Element && target.matches(':focus-visible')) {
-                        seek(node, target, MutableRef.get(latest));
+                        seek(node, target, latest());
                     }
                 },
                 { signal },
             );
-            yield* changes.pipe(
-                Stream.runForEach((next) =>
-                    Effect.sync(() => {
-                        const { cycle } = MutableRef.getAndSet(latest, next);
-                        const scale = cycle > 0 && next.cycle > 0 ? next.cycle / cycle : 1;
-                        node.getAnimations().forEach((animation) => {
-                            Object.assign(animation, { currentTime: globalThis.Number(animation.currentTime) * scale });
-                        });
-                    }),
-                ),
-                Effect.forkScoped,
-            );
+            return (next, { cycle }) => {
+                const scale = cycle > 0 && next.cycle > 0 ? next.cycle / cycle : 1;
+                node.getAnimations().forEach((animation) => {
+                    Object.assign(animation, { currentTime: globalThis.Number(animation.currentTime) * scale });
+                });
+            };
         }),
     ),
 );

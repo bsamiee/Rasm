@@ -23,18 +23,20 @@ const histogram = (bitmap: Bitmap): readonly Point[] => {
     const scale = Bitmap.maxSample(data);
     const sums = new Float64Array(4 * LEVELS ** 3);
     const levelOf = (value: number) => (value >= 1 ? LEVELS - 1 : Math.floor(Math.max(value, 0) * LEVELS));
-    new Uint8Array(width * height).forEach((_, pixel) => {
-        const base = 4 * pixel;
-        const red = (data[base] ?? 0) / scale;
-        const green = (data[base + 1] ?? 0) / scale;
-        const blue = (data[base + 2] ?? 0) / scale;
-        const alpha = (data[base + 3] ?? 0) / scale;
-        const cell = 4 * ((levelOf(red) * LEVELS + levelOf(green)) * LEVELS + levelOf(blue));
-        sums[cell] = (sums[cell] ?? 0) + red * alpha;
-        sums[cell + 1] = (sums[cell + 1] ?? 0) + green * alpha;
-        sums[cell + 2] = (sums[cell + 2] ?? 0) + blue * alpha;
-        sums[cell + 3] = (sums[cell + 3] ?? 0) + alpha;
-    });
+    data.keys()
+        .take(width * height)
+        .forEach((pixel) => {
+            const base = 4 * pixel;
+            const red = (data[base] ?? 0) / scale;
+            const green = (data[base + 1] ?? 0) / scale;
+            const blue = (data[base + 2] ?? 0) / scale;
+            const alpha = (data[base + 3] ?? 0) / scale;
+            const cell = 4 * ((levelOf(red) * LEVELS + levelOf(green)) * LEVELS + levelOf(blue));
+            sums[cell] = (sums[cell] ?? 0) + red * alpha;
+            sums[cell + 1] = (sums[cell + 1] ?? 0) + green * alpha;
+            sums[cell + 2] = (sums[cell + 2] ?? 0) + blue * alpha;
+            sums[cell + 3] = (sums[cell + 3] ?? 0) + alpha;
+        });
     return Array.makeBy(LEVELS ** 3, (cell) => cell).flatMap((cell) => {
         const [red = 0, green = 0, blue = 0, weight = 0] = sums.subarray(4 * cell, 4 * cell + 4);
         return weight > 0 ? [{ weight, lab: Color.convert([red / weight, green / weight, blue / weight], space, spaces.OKLab) }] : [];

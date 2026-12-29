@@ -83,10 +83,10 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
     #pieces(text: string, style: CharacterStyle, range: Span) {
         const { fonts, pieces } = this.#settings(style);
         return Span.graphemes(text, range).flatMap(
-            ({ start, ...unit }) =>
+            (unit) =>
                 Array.mapAccum(
-                    pieces.getOrInsertComputed(text.slice(start, unit.end), (grapheme) => resolve(fonts, style.emoji, grapheme)),
-                    start,
+                    pieces.getOrInsertComputed(unit.slice(text), (grapheme) => resolve(fonts, style.emoji, grapheme)),
+                    unit.start,
                     (offset, { length, font }) => [offset + length, { span: Span.between(offset, offset + length), font }] as const,
                 )[1],
         );
@@ -152,7 +152,7 @@ const resolve = (fonts: Array.NonEmptyReadonlyArray<FontInstance>, emoji: Charac
         ];
         return Array.findFirst(tiers, (covers) => Array.findFirst(fonts, ({ face }) => covers(face)));
     };
-    const [, prefixes] = Array.mapAccum(grapheme, '', (text, character) => [text + character, text + character]);
+    const prefixes = Array.tailNonEmpty(Array.scan(grapheme, '', (text, character) => text + character));
     const prefix = Array.findFirst(prefixes.toReversed(), (unit) => Option.map(covering(unit), (font): Piece => ({ length: unit.length, font: Option.some(font) })));
     const covered = Option.match(prefix, { onNone: () => 0, onSome: ({ length }) => length });
     return [...Option.toArray(prefix), ...Array.fromIterable(grapheme.slice(covered)).map((unit) => ({ length: unit.length, font: covering(unit) }))];

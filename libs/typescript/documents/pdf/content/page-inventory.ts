@@ -1,9 +1,10 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Array, Chunk, Data, Effect, Filter, HashSet, Match, MutableRef, Option, Order, Schema, String, Struct } from 'effect';
-import type { BlendMode, ColorSpace, Image, Matrix, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Rect } from 'mupdf';
+import type { BlendMode, ColorSpace, Image, Matrix, PDFDocument, PDFObject, PDFPage, Rect } from 'mupdf';
 import type { Mupdf } from '#/engines/mupdf';
 import { PdfError } from '#/errors';
+import { Annotation } from '#/interactive/annotation';
 import { PdfObject } from '#/object';
 import { Page } from '#/page';
 
@@ -14,36 +15,6 @@ const POINTS_PER_INCH = Length.of(1, 'in').to('pt');
 const MEDIA = { DCTDecode: 'image/jpeg', JPXDecode: 'image/jp2' } as const;
 const PROCESS: ReadonlySet<string> = new Set(['Cyan', 'Magenta', 'Yellow', 'Black', 'All', 'None']);
 const BLENDS = { Normal: true, Multiply: true, Screen: true, Overlay: true, Darken: true, Lighten: true, ColorDodge: true, ColorBurn: true, HardLight: true, SoftLight: true, Difference: true, Exclusion: true, Hue: true, Saturation: true, Color: true, Luminosity: true } as const satisfies Record<BlendMode, true>;
-const ANNOTATIONS = {
-    Text: true,
-    Link: true,
-    FreeText: true,
-    Line: true,
-    Square: true,
-    Circle: true,
-    Polygon: true,
-    PolyLine: true,
-    Highlight: true,
-    Underline: true,
-    Squiggly: true,
-    StrikeOut: true,
-    Caret: true,
-    Stamp: true,
-    Ink: true,
-    Popup: true,
-    FileAttachment: true,
-    Sound: true,
-    Movie: true,
-    Screen: true,
-    Widget: true,
-    PrinterMark: true,
-    TrapNet: true,
-    Watermark: true,
-    '3D': true,
-    Redact: true,
-    Projection: true,
-    RichMedia: true,
-} as const satisfies Record<PDFAnnotationType, true>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -95,7 +66,7 @@ class PageInventory extends Schema.Class<PageInventory, { readonly brand: unique
     declaredBoundaries: Schema.ReadonlySet(Page.Boundary),
     rotation: Page.Rotation,
     label: Schema.String,
-    annotations: Schema.Array(Schema.Struct({ type: Schema.Literals(Struct.keys(ANNOTATIONS)), bounds: Box, contents: Schema.Option(Schema.String), author: Schema.Option(Schema.String) })),
+    annotations: Schema.Array(Schema.Struct({ type: Schema.Literals([...Struct.keys(Annotation.cases), 'Link', 'Widget', 'Popup']), bounds: Box, contents: Schema.Option(Schema.String), author: Schema.Option(Schema.String) })),
     fonts: Schema.Array(Schema.Struct({ resource: Schema.String, baseFont: Schema.Option(Schema.String), subtype: Schema.Option(FontSubtype), embedded: Schema.Boolean, subset: Schema.Boolean, toUnicode: Schema.Boolean })),
     images: Schema.Array(Placement),
     colorSpaces: Schema.Array(ColorSpaceFamily),
@@ -281,7 +252,8 @@ const readResources = (page: PDFPage, pdf: PDFDocument, own: Own) => {
         const fill = PdfObject.present(state.get('op')).pipe(Option.getOrElse(() => stroke));
         return { stroke: stroke.asBoolean(), fill: fill.asBoolean(), mode: Option.flatMap(PdfObject.present(state.get('OPM')), (mode) => decodeOverprintMode(mode.valueOf())) };
     });
-    const images = entries('XObject').filter(([, object]) => object.isStream() && object.get('Subtype').asName() === 'Image');
+    const objects = entries('XObject');
+    const images = objects.filter(([, object]) => object.isStream() && object.get('Subtype').asName() === 'Image');
     return {
         fonts: Array.dedupe(
             entries('Font').map(([resource, font]) => {
@@ -297,7 +269,7 @@ const readResources = (page: PDFPage, pdf: PDFDocument, own: Own) => {
                 };
             }),
         ),
-        spotColorants: new Set([...entries('ColorSpace').map(([, space]) => space), ...[...entries('XObject'), ...entries('Shading')].map(([, owner]) => owner.get('ColorSpace')), ...entries('Pattern').map(([, pattern]) => pattern.get('Shading', 'ColorSpace'))].flatMap(colorants).filter((name) => !PROCESS.has(name))),
+        spotColorants: new Set([...entries('ColorSpace').map(([, space]) => space), ...[...objects, ...entries('Shading')].map(([, owner]) => owner.get('ColorSpace')), ...entries('Pattern').map(([, pattern]) => pattern.get('Shading', 'ColorSpace'))].flatMap(colorants).filter((name) => !PROCESS.has(name))),
         overprint: { fill: states.some(Struct.get('fill')), stroke: states.some(Struct.get('stroke')), modes: new Set(states.flatMap(({ fill, stroke, mode }) => (fill || stroke ? Option.toArray(mode) : []))) },
         sources: new Map(images.map(([resource, object]) => [Number(own(pdf.loadImage(object)).pointer), { object: object.asIndirect(), resource, filters: PdfObject.items(object.get('Filter')).map((filter) => filter.asName()) }])),
     };

@@ -58,9 +58,10 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
         (configure) => Effect.map(Effect.all({ vcpkg: presets.vcpkg(configure), compileJobs: presets.compileJobs(configure) }, UNBOUNDED), (settings) => ({ ...settings, configure, folder: NxWorkspace.relativize(workspaceRoot, presets.binaryDir(configure)), tidy: presets.tidy(configure) })),
         UNBOUNDED,
     );
+    const layouts = new Map(buildTrees.filter(({ folder }) => NxWorkspace.isContained(folder)).map((layout) => [layout.configure, layout] as const));
     const plansOf = (workflows: ReturnType<typeof presets.workflows>) =>
         workflows
-            .flatMap((plan) => buildTrees.filter(({ configure, folder }) => configure === plan.configure && NxWorkspace.isContained(folder)).map((layout) => ({ ...plan, ...layout })))
+            .flatMap((plan) => Array.fromNullishOr(layouts.get(plan.configure)).map((layout) => ({ ...plan, ...layout })))
             .map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [relativeFrom(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(plan.compileJobs ?? parallel, presets.buildJobs(plan.build) ?? parallel) }));
 
     // --- [MEMBERS]
@@ -104,6 +105,10 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
         const visible = workflowsBySystem[system] ?? [];
         const plans = plansOf(visible);
         const compiling = plans.filter(({ tidy }) => tidy.length === 0);
+        const releases = compiling.filter(({ configure }) => presets.cacheVariable(configure, 'CMAKE_BUILD_TYPE') === 'Release');
+        const benchmarkPlans = Array.dedupe([...releases, ...compiling]);
+        const packagePlans = compiling.flatMap((plan) => Array.fromNullishOr(plan.package).map((archive) => ({ ...plan, archive })));
+        const testPlans = compiling.flatMap((plan) => Array.fromNullishOr(plan.test).map((test) => ({ ...plan, test })));
         const applying = plans.filter(({ tidy }) => tidy.some(({ fixes }) => fixes));
         const linting = Array.difference(plans, [...compiling, ...applying]);
         const active = (call: (typeof cmakeLists.calls)[number]) => call.conditions.every((condition) => CMakeLists.supports(system, condition));
@@ -120,6 +125,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                 return { ...call, first, references, root: owner(call.folder) };
             });
         const calls = Array.groupBy(declarations, Struct.get('root'));
+        const suites = new Set(declarations.filter(({ name }) => TEST_COMMANDS.test(name)).map(Struct.get('root')));
         const shaderRoots = new Set(declarations.filter(({ words }) => words.some((word) => word.endsWith('.metal'))).map(Struct.get('root')));
         const included = cmakeLists.projectIncludeCalls.filter(active);
         const versioned = new Set(declarations.filter(({ name, words }) => name === 'project' && words.includes('VERSION')).map(Struct.get('root')));
@@ -183,21 +189,19 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                 const linked = mine.filter(Struct.get('executable')).map((target) => reachable([target]).flatMap(Struct.get('words')));
                 const includesPack = (commands: typeof cmakeLists.calls) => commands.some(({ name: command, words: [module] }) => command === 'include' && module === 'CPack');
                 const reached = Traversal.from([root], (projectRoot) => dependenciesByRoot[projectRoot] ?? []);
-                const hasTests = ownCalls.some(({ name: command }) => TEST_COMMANDS.test(command));
                 const host = hostOf(linked.flat());
                 const benched = linked.some((words) => words.some((word) => CMakeTree.benchmarkTargets.has(word)));
-                const testedMembers = members.filter(({ root: memberRoot, enclosingRoots }) => enclosingRoots.includes(root) && (calls[memberRoot] ?? []).some(({ name: command }) => TEST_COMMANDS.test(command)));
+                const testedMembers = members.filter(({ root: memberRoot, enclosingRoots }) => enclosingRoots.includes(root) && suites.has(memberRoot));
                 const testCalls = [root, ...testedMembers.map(Struct.get('root'))].flatMap((projectRoot) => calls[projectRoot] ?? []);
                 const directory = (folder: string) => posix.join(folder, binaryDir);
-                const releases = compiling.filter(({ configure }) => presets.cacheVariable(configure, 'CMAKE_BUILD_TYPE') === 'Release');
-                const configurations = Array.dedupe([...(benched ? releases : []), ...compiling]);
+                const configurations = benched ? benchmarkPlans : compiling;
                 const external = Array.dedupe([...common, ...reached.flatMap((from) => elsewhere[from] ?? [])]);
                 const shaders = platform === 'darwin' && reached.some((projectRoot) => shaderRoots.has(projectRoot)) ? [{ runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' }, ...Includes.environment.map((env) => ({ env }))] : [];
                 const memberInputs = [...treeInputs, ...external, ...shaders];
                 const scopedInputs = (workflows: readonly (typeof plans)[number][]) => ['default', '^default', ...toolchains(workflows)];
                 const outputAt = (folder: string, fallback: string, part: string) => (options.outputPath === undefined ? posix.join(directory(folder), fallback) : posix.join(context.resolveOutput(options.outputPath, root, name), part));
                 const buildable = ownCalls.some(({ name: command, words: [, kind = ''] }) => command === 'add_executable' || command === 'add_custom_target' || (command === 'add_library' && !['ALIAS', 'IMPORTED', 'INTERFACE'].includes(kind)));
-                const packed = includesPack(ownCalls) || (versioned.has(root) && includesPack(included)) ? compiling.flatMap((plan) => Array.fromNullishOr(plan.package).map((archive) => ({ ...plan, archive }))) : [];
+                const packed = includesPack(ownCalls) || (versioned.has(root) && includesPack(included)) ? packagePlans : [];
                 const libraries = system === 'darwin' ? Array.dedupe((pipelines[root] ?? []).flatMap(({ words }) => words.slice(0, 1))) : [];
                 const packaging = libraries.length > 0 ? packed : [];
                 const captures = libraries.map((library) => `${library}_capture`);
@@ -268,7 +272,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                     ),
                     ...tidy('check', linting, { cache: true, metadata: describe(`Checks ${name} with clang-tidy through CMake lint presets`, 'cmake --build', '--verbose') }),
                     ...tidy('fix', applying, { parallelism: false, metadata: describe(`Applies clang-tidy fixes exported by CMake fix presets to ${name}`, 'clang-apply-replacements --help', '--ignore-insert-conflict') }),
-                    ...when(hasTests ? compiling.flatMap((plan) => Array.fromNullishOr(plan.test).map((test) => ({ ...plan, test }))) : [], (workflows) =>
+                    ...when(suites.has(root) ? testPlans : [], (workflows) =>
                         rowOf(
                             host === undefined ? 'test' : 'test-host',
                             {
@@ -485,7 +489,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: '**/CMakePresets.json',
+    glob: `**/${CMakeLists.presetsFile}`,
     options: Options,
     technology: 'cpp',
     versionActions: true,

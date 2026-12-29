@@ -139,6 +139,14 @@ const NxWorkspace = {
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
     ancestorsOrSelf: (path: string): readonly string[] => [path, ...ancestors(path)],
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
+    outermostFilesets: (paths: Iterable<string>): string[] => {
+        const unique = new Set(paths);
+        return unique
+            .values()
+            .filter((path) => !ancestors(path).some((parent) => unique.has(parent)))
+            .map((path) => NxWorkspace.fileset(path))
+            .toArray();
+    },
     exclusion: (root: string, glob: string): string => {
         const relativeGlob = posix.relative(escapeGlob(root), glob);
         return `!${isContained(relativeGlob) ? posix.join('{projectRoot}', relativeGlob) : posix.join('{workspaceRoot}', glob)}`;

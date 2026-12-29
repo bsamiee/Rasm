@@ -1,5 +1,5 @@
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
-import { Duration, Effect, FiberHandle, Function, MutableRef, Number, Option, Record, Schema } from 'effect';
+import { Effect, FiberHandle, Function, MutableRef, Option, Record, Schema } from 'effect';
 import { Mount } from 'effect/ui';
 import { addPinchListeners, cancelFrame, type FrameData, frame, motionValue, type PanInfo, type PinchInfo, type Process, time } from 'motion-dom';
 import { attach } from '#/attach';
@@ -10,7 +10,7 @@ import { MotionToken } from '#/token';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SCROLL_END_DELAY = Duration.millis(150);
+const FIXED = { minimum: 0, maximum: 0 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ const Args = Schema.Struct({
     pan: Schema.optionalKey(Schema.Boolean),
     scale: Schema.optionalKey(Schema.Boolean),
     rotate: Schema.optionalKey(Schema.Boolean),
-    scroll: Schema.optionalKey(Schema.Struct({ x: RubberBand.Limits, y: RubberBand.Limits })),
+    scroll: Schema.optionalKey(RubberBand.Bounds),
     wheelSpeed: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
     scrollEndDelay: Schema.optionalKey(Schema.Duration),
     momentum: Schema.optionalKey(Momentum.Options),
@@ -38,8 +38,6 @@ const apply = ({ origin, delta, factor, angle }: typeof Change.Type, transform: 
     const offsetY = factor * (transform.y - origin.y);
     return { x: origin.x + delta.x + Math.cos(angle) * offsetX - Math.sin(angle) * offsetY, y: origin.y + delta.y + Math.sin(angle) * offsetX + Math.cos(angle) * offsetY, scale: transform.scale * factor, angle: (transform.angle ?? 0) + angle };
 };
-
-const clampTo = (limits: typeof RubberBand.Limits.Type) => Number.clamp({ minimum: -Infinity, maximum: Infinity, ...limits });
 
 const stream = attach<typeof Args.Type, typeof Event.Type>(
     Effect.fnUntraced(function* ({ node, latest, emit }) {
@@ -68,9 +66,9 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
         const coast = (from: typeof Change.Type, momentum: typeof Momentum.Options.Type) => {
             const { scroll = { x: {}, y: {} } } = latest();
             const startTime = time.now();
-            const momentumByAxis = Record.map({ x: from.delta.x, y: from.delta.y }, (delta, axis) => {
+            const momentumByAxis = Record.map(from.delta, (delta, axis) => {
                 const freeMomentum = Momentum.make({ ...momentum, velocity: from.velocity[axis] });
-                return Momentum.make({ ...freeMomentum, targetDistance: clampTo(scroll[axis])(delta + freeMomentum.distance) - delta });
+                return Momentum.make({ ...freeMomentum, targetDistance: RubberBand.constrain(delta + freeMomentum.distance, scroll[axis]) - delta });
             });
             const glide = ({ timestamp }: FrameData) => {
                 const samples = Record.map(momentumByAxis, (axisMomentum) => axisMomentum.sample(timestamp - startTime));
@@ -146,11 +144,11 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
         const panByWheel = (event: WheelEvent) => {
             Option.map(MutableRef.get(coasting), () => settle());
             const { deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey, metaKey } = event;
-            const { scroll = { x: { minimum: 0, maximum: 0 }, y: { minimum: 0, maximum: 0 } }, disabled = false } = latest();
+            const { scroll = { x: FIXED, y: FIXED }, disabled = false } = latest();
             const unit = deltaMode === WheelEvent.DOM_DELTA_PAGE ? node.clientHeight : 1;
             const delta = Pan.toLocal(space, { x: -deltaX * unit, y: -deltaY * unit, w: 0 });
             const { origin, delta: previousDelta } = Option.getOrElse(MutableRef.get(pending), () => Change.make({ origin: Pan.toLocal(space, { x: clientX, y: clientY }) }));
-            const isScrollable = !disabled && Option.isNone(MutableRef.get(pending)) && (clampTo(scroll.x)(delta.x) !== 0 || clampTo(scroll.y)(delta.y) !== 0);
+            const isScrollable = !disabled && Option.isNone(MutableRef.get(pending)) && (RubberBand.constrain(delta.x, scroll.x) !== 0 || RubberBand.constrain(delta.y, scroll.y) !== 0);
             const isScrolling = !ctrlKey && !metaKey && scrolling.pipe(MutableRef.updateAndGet(Option.orElseSome(() => isScrollable)), Option.contains(true));
             if (isScrolling) {
                 event.preventDefault();
@@ -165,7 +163,7 @@ const stream = attach<typeof Args.Type, typeof Event.Type>(
             }
         });
         const scheduleScrollEnd = () => {
-            schedule(Effect.delay(endScroll, latest().scrollEndDelay ?? SCROLL_END_DELAY));
+            schedule(Effect.delay(endScroll, latest().scrollEndDelay ?? '150 millis'));
         };
         const preventNativePinch = (event: TouchEvent) => {
             if (event.cancelable && event.touches.length > 1 && canPinch() && latest().disabled !== true) {

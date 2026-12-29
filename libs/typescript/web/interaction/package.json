@@ -26,6 +26,7 @@
         "./focus/is-foreground": "./focus/is-foreground.ts",
         "./focus/roving": "./focus/roving.ts",
         "./focus/scope": "./focus/scope.ts",
+        "./keyboard/arrow-direction": "./keyboard/arrow-direction.ts",
         "./keyboard/edit": "./keyboard/edit.ts",
         "./keyboard/reserved": "./keyboard/reserved.ts",
         "./keyboard/scope": "./keyboard/scope.ts",

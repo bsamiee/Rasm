@@ -62,8 +62,12 @@ class StructureElement extends Schema.Opaque<StructureElement>()(
     static readonly elements = Optic.makeOptional<Array.NonEmptyReadonlyArray<StructureElement>, readonly Omit<StructureElement, 'kids'>[]>(
         (roots) => Result.succeed(StructureElement.elementsOf(roots).map(Struct.omit(['kids']))),
         (replaced, roots) => {
-            const { length } = StructureElement.elementsOf(roots);
-            return replaced.length === length ? Result.succeed(Array.mapAccum(roots, replaced, replaceFields)[1]) : Result.fail(new SchemaIssue.InvalidValue({ message: `${length} elements, got ${replaced.length}` }, replaced));
+            const replace = (index: number, node: StructureElement): readonly [number, StructureElement] => {
+                const [next, kids] = Array.mapAccum(node.kids, index + 1, (cursor, kid): readonly [number, StructureNode] => (Node.guards.Element(kid) ? replace(cursor, kid) : [cursor, kid]));
+                return [next, StructureElement.make({ ...(replaced[index] ?? node), kids })];
+            };
+            const [length, forest] = Array.mapAccum(roots, 0, replace);
+            return replaced.length === length ? Result.succeed(forest) : Result.fail(new SchemaIssue.InvalidValue({ message: `${length} elements, got ${replaced.length}` }, replaced));
         },
     ) satisfies Optic.Traversal<Array.NonEmptyReadonlyArray<StructureElement>, Omit<StructureElement, 'kids'>>;
 
@@ -164,11 +168,6 @@ const findRepeated = <A>(items: Iterable<A>, key: (item: A) => string | number):
 
 const withVisited = (object: PDFObject, visited: HashSet.HashSet<number>): HashSet.HashSet<number> => (object.isIndirect() ? HashSet.add(visited, object.asIndirect()) : visited);
 
-const replaceFields = (pending: readonly Omit<StructureElement, 'kids'>[], node: StructureElement): readonly [readonly Omit<StructureElement, 'kids'>[], StructureElement] => {
-    const [left, kids] = Array.mapAccum(node.kids, pending.slice(1), (rest, kid): readonly [readonly Omit<StructureElement, 'kids'>[], StructureNode] => (Node.guards.Element(kid) ? replaceFields(rest, kid) : [rest, kid]));
-    return [left, StructureElement.make({ ...(pending[0] ?? node), kids })];
-};
-
 const relocateNode = (node: StructureNode, place: { readonly page: (index: number) => Option.Option<number>; readonly object: (number: number) => number }): readonly StructureNode[] =>
     Node.match(node, {
         Element: (element) => {
@@ -207,15 +206,16 @@ const readValue = (object: PDFObject, visited: HashSet.HashSet<number>): Structu
 
 const readRoots = (pdf: PDFDocument, indices: readonly number[], structure: PDFObject): readonly Result.Result<StructureElement, PdfError>[] => {
     const parents = new Map(PdfObject.numberTree(structure.get('ParentTree')));
-    const owned = indices.flatMap((index) => {
-        const key = pdf.findPage(index).get('StructParents');
+    const pages = indices.map((index) => ({ index, page: pdf.findPage(index) }));
+    const owned = pages.flatMap(({ index, page }) => {
+        const key = page.get('StructParents');
         const parentElements = key.isInteger() ? parents.get(key.asNumber()) : undefined;
         return parentElements === undefined ? [] : PdfObject.items(parentElements).map((parent, mcid) => ({ element: parent.asIndirect(), mcid, page: index }));
     });
     const tree: Tree = {
         structure,
-        pages: new Map(indices.map((index) => [pdf.findPage(index).asIndirect(), index])),
-        annotations: new Map(indices.flatMap((index) => PdfObject.items(pdf.findPage(index).get('Annots')).map((annotation) => [annotation.asIndirect(), index] as const))),
+        pages: new Map(pages.map(({ index, page }) => [page.asIndirect(), index])),
+        annotations: new Map(pages.flatMap(({ index, page }) => PdfObject.items(page.get('Annots')).map((annotation) => [annotation.asIndirect(), index] as const))),
         marks: Map.groupBy(owned, (mark) => mark.element),
     };
     return PdfObject.items(structure.get('K'))

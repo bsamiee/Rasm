@@ -6,6 +6,7 @@ import type { Component, View } from 'effect/ui';
 import { Tabs } from 'effect/ui/kit';
 import type { Localized } from '#/localized';
 import { PanesFrame } from '#/panes/frame';
+import { SplitTree } from '#/panes/split-tree';
 import { TabDrag } from '#/panes/tab-drag';
 import type { WorkbenchLayout } from '#/panes/workbench-layout';
 import { Part } from '#/part';
@@ -19,15 +20,13 @@ interface Options<Msg, R> {
     readonly onLayout: (layout: WorkbenchLayout, commit?: Commit) => Msg;
     readonly tab: (document: string, id: string) => { readonly title: string; readonly icon?: View.Input<Msg>; readonly dirty?: boolean; readonly busy?: boolean; readonly content: () => View.Input<Msg, R> };
     readonly onClose: (id: string) => Msg;
-    readonly panes?: Readonly<Record<string, { readonly title: string; readonly minimum?: number; readonly maximum?: number; readonly collapsible?: boolean; readonly priority?: number; readonly content: () => View.Input<Msg, R> }>>;
-    readonly canDrop?: (pane: string, side: (typeof sides)[number]) => boolean;
+    readonly panes?: Readonly<Record<string, typeof SplitTree.Limit.Type & { readonly title: string; readonly content: () => View.Input<Msg, R> }>>;
+    readonly canDrop?: (pane: string, side: typeof SplitTree.Side.Type) => boolean;
     readonly accept?: readonly string[];
     readonly defaultLayout?: WorkbenchLayout;
 }
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-const sides = ['start', 'end', 'top', 'bottom'] as const;
 
 const text = translate(
     'en',
@@ -37,7 +36,6 @@ const text = translate(
         unsaved: 'Unsaved changes',
         pinned: 'Pinned',
         closeTab: ({ name }: { readonly name: string }) => `Close ${name}`,
-        divider: ({ first, second }: { readonly first: string; readonly second: string }) => `Divider between ${first} and ${second}`,
         show: ({ name }: { readonly name: string }) => `Show ${name}`,
         hide: ({ name }: { readonly name: string }) => `Hide ${name}`,
         close: 'Close tab',
@@ -77,7 +75,6 @@ const text = translate(
             unsaved: 'تغييرات غير محفوظة',
             pinned: 'مثبتة',
             closeTab: ({ name }) => `إغلاق ${name}`,
-            divider: ({ first, second }) => `الفاصل بين ${first} و${second}`,
             show: ({ name }) => `إظهار ${name}`,
             hide: ({ name }) => `إخفاء ${name}`,
             close: 'إغلاق علامة التبويب',
@@ -116,7 +113,6 @@ const text = translate(
             unsaved: 'تغییرات ذخیره‌نشده',
             pinned: 'سنجاق‌شده',
             closeTab: ({ name }) => `بستن ${name}`,
-            divider: ({ first, second }) => `جداکنندهٔ ${first} و ${second}`,
             show: ({ name }) => `نمایش ${name}`,
             hide: ({ name }) => `پنهان کردن ${name}`,
             close: 'بستن زبانه',
@@ -173,7 +169,8 @@ const dropTabs = (layout: WorkbenchLayout, { ids, isTab, destination }: typeof T
 const listActions = <Msg, R>(h: Localized<Msg>, { layout, onLayout, tab, onClose, panes = {}, canDrop = () => true, defaultLayout }: Options<Msg, R>) => {
     const messages = text(h.reads.locale);
     const { tree, active, groups } = layout;
-    const arrangement = tree.zoom(null).arrange({ width: 1, height: 1 });
+    const unzoomed = tree.zoom(null);
+    const arrangement = unzoomed.arrange({ width: 1, height: 1 });
     const group = active === null ? undefined : groups[active];
     const selected = layout.selected();
     const createAction = (id: string, label: string, message: Msg | undefined) => ({ id, label, group: messages.workbench, disabled: message === undefined, ...(message !== undefined && { message }) });
@@ -181,13 +178,11 @@ const listActions = <Msg, R>(h: Localized<Msg>, { layout, onLayout, tab, onClose
     const replace = (next: WorkbenchLayout | undefined) => (next === undefined || Equal.equals(next, layout) ? undefined : onLayout(next));
     const activate = (pane: string | undefined) => replace(pane === undefined ? undefined : layout.activate(pane));
     const selectAdjacent = (offset: 1 | -1) => {
-        const ids = group?.tabs.map(Struct.get('id')) ?? [];
-        const index = selected === undefined ? -1 : ids.indexOf(selected.id);
-        const next = index === -1 ? undefined : ids[(index + offset + ids.length) % ids.length];
+        const next = position === -1 ? undefined : ids[(position + offset + ids.length) % ids.length];
         return replace(next === undefined ? undefined : layout.selectTab(next));
     };
-    const grow = (side: (typeof sides)[number]) => commit(active === null ? undefined : layout.resize(arrangement.resizeToward(active, side, 0.05).map(({ extent: _, ...change }) => change)));
-    const splitTab = (side: (typeof sides)[number]) => (active === null || selected === undefined || (group?.tabs.length ?? 0) < 2 || !canDrop(active, side) ? undefined : onLayout(layout.moveTab(selected.id, { referencePane: active, side }), {}));
+    const grow = (side: typeof SplitTree.Side.Type) => commit(active === null ? undefined : layout.resize(arrangement.resizeToward(active, side, 0.05).map(({ extent: _, ...change }) => change)));
+    const splitTab = (side: typeof SplitTree.Side.Type) => (active === null || selected === undefined || (group?.tabs.length ?? 0) < 2 || !canDrop(active, side) ? undefined : onLayout(layout.moveTab(selected.id, { referencePane: active, side }), {}));
     const ids = group?.tabs.map(Struct.get('id')) ?? [];
     const position = selected === undefined ? -1 : ids.indexOf(selected.id);
     const tabbedPanes = tree.panes.filter((pane) => pane in groups);
@@ -196,9 +191,9 @@ const listActions = <Msg, R>(h: Localized<Msg>, { layout, onLayout, tab, onClose
     const moveWithin = (before: string | undefined, canMove: boolean) => (active === null ? undefined : move(canMove, { pane: active, ...(before !== undefined && { before }) }));
     const isPinned = selected?.kind === 'pinned';
     const closeMessage = selected === undefined || isPinned || tab(selected.document, selected.id).busy === true ? undefined : onClose(selected.id);
-    const forEachSide = (name: 'focus' | 'split' | 'grow', message: (side: (typeof sides)[number]) => Msg | undefined) => sides.map((side) => createAction(`${name} ${side}`, messages[`${name} ${side}`], message(side)));
+    const forEachSide = (name: 'focus' | 'split' | 'grow', message: (side: typeof SplitTree.Side.Type) => Msg | undefined) => SplitTree.Side.literals.map((side) => createAction(`${name} ${side}`, messages[`${name} ${side}`], message(side)));
     const paneActions = Record.toEntries(panes).map(([pane, { title }]) => {
-        const isVisible = tree.zoom(null).visible.includes(pane);
+        const isVisible = unzoomed.visible.includes(pane);
         const hide = () => Option.getOrElse(tree.collapse(pane), () => layout.removePane(pane).tree);
         const show = () => (tree.panes.includes(pane) ? layout.reveal(pane) : layout.splitPane(pane, { referencePane: tree.panes[0] ?? pane, side: 'start' }));
         return createAction(`pane ${pane}`, isVisible ? messages.hide({ name: title }) : messages.show({ name: title }), commit(isVisible ? layout.withTree(hide()) : show()));
@@ -282,20 +277,17 @@ const Workbench = Object.assign(
         };
         return Drag<Msg, R>(h, {
             ...(key !== undefined && { key }),
-            props: { panes: Record.map(groups, ({ tabs }, pane) => ({ tabs: tabs.map(({ id }) => id), sides: sides.filter((side) => canDrop(pane, side)) })), accept },
+            props: { panes: Record.map(groups, ({ tabs }, pane) => ({ tabs: tabs.map(({ id }) => id), sides: SplitTree.Side.literals.filter((side) => canDrop(pane, side)) })), accept },
             onEmit: { Dropped: (drop) => report(dropTabs(layout, drop), {}) },
             view: (drag) =>
                 Frame<Msg, R>(h, {
-                    props: { tree, active, selectedTab: layout.selected()?.id ?? null, limits: Record.map(panes, ({ minimum, maximum, collapsible, priority }) => Record.filter({ minimum, maximum, collapsible, priority }, (value) => value !== undefined)) },
+                    props: { tree, active, selectedTab: layout.selected()?.id ?? null, limits: Record.map(panes, (pane) => Struct.pick(pane, Struct.keys(SplitTree.Limit.fields))) },
                     onEmit: { Resized: ({ changes, divider, time }) => report(layout.resize(changes), { step: { kind: `resize ${divider}`, time } }), Equalized: ({ divider }) => report(layout.equalize(divider), {}), Activated: ({ pane }) => report(layout.activate(pane)) },
                     view: (frame) =>
                         frame.root(drag.root(h.div.attrs({ role: 'group', 'aria-label': label ?? messages.workbench }))).children(
                             tree.panes.map((pane) => frame.pane(h.section.key(pane).attr('aria-label', getTitle(pane)), pane).children(pane in groups ? renderTabs(drag, pane) : h.div.attrs({ class: 'part-Workbench-body', role: 'group', tabindex: '0', 'aria-label': getTitle(pane) }).children(panes[pane]?.content()))),
                             tree.panes.length === 0 ? h.div.class('part-Workbench-empty').children(empty) : null,
-                            frame.dividers.map((divider) => {
-                                const formatTitles = (ids: readonly string[]) => Array.map(ids, getTitle).join(', ');
-                                return frame.divider(h.div.key(`divider ${divider.divider}`).attr('aria-label', messages.divider({ first: formatTitles(divider.panes.first), second: formatTitles(divider.panes.second) })), divider);
-                            }),
+                            frame.dividers.map((divider) => frame.divider(h.div.key(`divider ${divider.divider}`), divider, (ids) => Array.map(ids, getTitle).join(', '))),
                         ),
                 }),
         });

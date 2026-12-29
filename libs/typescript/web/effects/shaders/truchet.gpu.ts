@@ -22,7 +22,7 @@ const Truchet = program({
         const line = 1 - std.smoothstep(params.width * 0.5 - edge, params.width * 0.5 + edge, distance);
         const parity = std.select(-1, 1, std.fract((cell.x + cell.y) * 0.5) > 0.25);
         const arcPosition = (std.atan(std.abs(from.y) / std.max(std.abs(from.x), 1e-5)) / (Math.PI * 0.5)) * parity;
-        const bead = 0.5 + 0.5 * std.cos(Math.PI * 2 * (arcPosition * params.beads - ShaderInputs.time() * params.flow));
+        const bead = 0.5 + 0.5 * std.cos(Math.PI * 2 * (arcPosition * params.beads - ShaderInputs.frame.$.time * params.flow));
         return d.vec2f(line * std.mix(1, bead, params.contrast), chance.y);
     },
 });

@@ -27,7 +27,7 @@ const ACES = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Triple = readonly [first: number, second: number, third: number];
+type Triple = typeof Channels.Type;
 
 type CompiledStep = { readonly space: ColorSpace; readonly run: (coords: Triple) => Triple };
 
@@ -123,8 +123,6 @@ const mapTriple = ([first, second, third]: Triple, change: (value: number) => nu
 
 const mixTriples = (from: Triple, to: Triple, ratio: number): Triple => (ratio === 1 ? to : zipTriples(from, to, (low, high) => lerp(low, high, ratio)));
 
-const largest = ([first, second, third]: Triple) => Math.max(first, second, third);
-
 const makeMatrixTransform = (rows: readonly (readonly number[])[]): CompiledStep['run'] => {
     const matrix = rows.map((row) => [...row]);
     return (coords) => {
@@ -134,8 +132,8 @@ const makeMatrixTransform = (rows: readonly (readonly number[])[]): CompiledStep
 };
 
 const keepProportions = (from: Triple, to: Triple, hueWeight: number): Triple => {
-    const peak = largest(from);
-    const scale = largest(to) / peak;
+    const peak = Array.max(from, Number.Order);
+    const scale = Array.max(to, Number.Order) / peak;
     return hueWeight === 0 || peak <= 0
         ? to
         : mixTriples(
@@ -173,10 +171,10 @@ const interpolateByHue = (knots: readonly (typeof Knot.Type)[] | undefined, fall
 const neutral =
     ({ compression, desaturation }: (typeof ToneCurve.cases.Neutral)['Type']) =>
     (light: Triple): Triple => {
-        const minimum = Math.min(light[0], light[1], light[2]);
+        const minimum = Array.min(light, Number.Order);
         const offset = minimum < 0.08 ? minimum - 6.25 * minimum ** 2 : 0.04;
         const reduced = mapTriple(light, (value) => value - offset);
-        const peak = largest(reduced);
+        const peak = Array.max(reduced, Number.Order);
         const compressed = 1 - (1 - compression) ** 2 / (peak + 1 - 2 * compression);
         return peak <= compression
             ? reduced
@@ -203,7 +201,8 @@ const reinhard =
 
 const filmic = ({ white, exposure, shoulder, linear, angle, toe: [strength, numerator, denominator] }: (typeof ToneCurve.cases.Filmic)['Type']) => {
     const film = (light: number) => (light * (shoulder * light + angle * linear) + strength * numerator) / (light * (shoulder * light + linear) + strength * denominator) - numerator / denominator;
-    return (light: number) => film(exposure * light) / film(white);
+    const whiteLevel = film(white);
+    return (light: number) => film(exposure * light) / whiteLevel;
 };
 
 const createDisplayCurve = ({ source, peak, black }: (typeof ToneCurve.cases.Display)['Type']) => {
@@ -282,7 +281,7 @@ const compileStep = Step.match({
         return {
             space,
             run: (rgb) => {
-                const peak = largest(rgb);
+                const peak = Array.max(rgb, Number.Order);
                 const size = Math.abs(peak);
                 const distance = mapTriple(rgb, (value) => (peak - value) / size);
                 const overshoot = zipTriples(zipTriples(distance, threshold, Number.subtract), scale, (excess, extent) => excess / extent);

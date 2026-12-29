@@ -30,7 +30,7 @@ interface RegistryOptions {
     readonly retrySchedule?: Schedule.Schedule<unknown, HttpClientResponse.HttpClientResponse | HttpClientError.HttpClientError | SchemaRegistryError> | undefined;
 }
 interface CodecOptions extends Omit<SerializerConfig, 'cacheLatestTtlSecs' | 'ruleConfig' | 'schemaIdSerializer'> {
-    readonly serdeType?: `${SerdeType}` | undefined;
+    readonly serdeType?: keyof typeof SerdeType | undefined;
     readonly wireFormat?: WireFormat | undefined;
     readonly parseOptions?: SchemaAST.ParseOptions | undefined;
     readonly ruleConfig?: Settings | undefined;
@@ -54,7 +54,7 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
             () =>
                 new SchemaRegistryClient({
                     baseURLs: urls.map(({ href }) => href),
-                    ...Record.getSomes({ cacheCapacity: Option.fromUndefinedOr(cacheCapacity), cacheLatestTtlSecs: Option.fromUndefinedOr(latestTimeToLive).pipe(Option.map(Duration.toSeconds)) }),
+                    ...Record.getSomes({ cacheCapacity: Option.fromUndefinedOr(cacheCapacity), cacheLatestTtlSecs: Option.map(Option.fromUndefinedOr(latestTimeToLive), Duration.toSeconds) }),
                     ...(forward !== undefined && { isForward: forward }),
                     maxRetries: 0,
                     createAxiosDefaults: {
@@ -88,11 +88,11 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
 const exposeSecrets = Record.map((value: string | Redacted.Redacted) => (Redacted.isRedacted(value) ? Redacted.value(value) : value));
 
 const resolveRuleAction = (rules: RuleRegistry, name: string, action: RuleAction | undefined): RuleAction =>
-    action === undefined || name === 'ERROR'
+    action === undefined || action instanceof ErrorAction
         ? Object.assign(new ErrorAction(), {
               run: ({ rule, topic }, _message, cause) => {
-                  const [missingRules] = [...(rules.getExecutor(rule.type) === undefined ? [rule.type] : []), ...(action === undefined ? [name] : [])];
-                  const failure = missingRules === undefined ? SchemaRegistryError.of({ _tag: cause instanceof RuleConditionError ? 'ConditionFailed' : 'RuleFailed', rule: rule.name }, topic, cause) : SchemaRegistryError.of({ _tag: 'Configuration' }, missingRules, cause);
+                  const missing = (rules.getExecutor(rule.type) === undefined ? rule.type : undefined) ?? (action === undefined ? name : undefined);
+                  const failure = missing === undefined ? SchemaRegistryError.of({ _tag: cause instanceof RuleConditionError ? 'ConditionFailed' : 'RuleFailed', rule: rule.name }, topic, cause) : SchemaRegistryError.of({ _tag: 'Configuration' }, missing, cause);
                   return Promise.reject(new SerializationError(rule.name, { cause: failure }));
               },
           } satisfies Pick<RuleAction, 'run'>)
@@ -109,7 +109,7 @@ const openRegistry = Effect.fnUntraced(function* (connect: () => Client, address
     return {
         // --- [MESSAGES]
 
-        codec: Effect.fnUntraced(function* <A, RD, RE>(format: SchemaFormat<A, RD, RE>, { serdeType = 'VALUE', wireFormat = new ConfluentWireFormat(), parseOptions, ruleConfig, ...options }: CodecOptions = {}) {
+        codec: Effect.fnUntraced(function* <A, RD, RE>(format: SchemaFormat<A, RD, RE>, { serdeType = SerdeType.VALUE, wireFormat = new ConfluentWireFormat(), parseOptions, ruleConfig, ...options }: CodecOptions = {}) {
             const { info } = format;
             const settings = {
                 useSchemaId: -1,

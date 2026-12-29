@@ -40,7 +40,14 @@ class LoadState extends Schema.Opaque<LoadState>()(Schema.Struct({ attempt: Sche
             form = 'details',
             extent,
             locale,
-        }: { readonly kind: (typeof MediaAsset.Type)['kind']; readonly name?: string | undefined; readonly href: string | undefined; readonly form?: typeof LoadState.Failure.Type | undefined; readonly extent: { readonly width: number; readonly height: number } | undefined; readonly locale: Intl.Locale | undefined },
+        }: {
+            readonly kind: (typeof MediaAsset.Type)['kind'];
+            readonly name?: string | undefined;
+            readonly href: string | undefined;
+            readonly form?: typeof LoadState.Failure.Type | undefined;
+            readonly extent?: Pick<typeof MediaAsset.cases.image.Type, 'width' | 'height'> | undefined;
+            readonly locale: Intl.Locale | undefined;
+        },
     ) => {
         const text = localization(locale);
         const box = h.div.attrs({ class: 'part-failure part-LoadState-failure', 'data-kind': kind }).style({ aspectRatio: extent === undefined ? undefined : `${extent.width} / ${extent.height}` });

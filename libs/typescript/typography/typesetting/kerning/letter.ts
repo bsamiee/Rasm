@@ -1,5 +1,5 @@
 import { Script, ScriptWithExtensions } from '@rasm/icu/icu4x';
-import { Array, Cache, Duration, Effect, Exit, Filter, Function, Number, Option, Order, Record, Result, Struct, UndefinedOr } from 'effect';
+import { Array, Cache, Duration, Effect, Exit, Filter, Function, Iterable, Number, Option, Order, Record, Result, Struct, UndefinedOr } from 'effect';
 import { TypesettingError } from '#/errors';
 import { CharacterSets } from '#/font/character-sets';
 import type { FontFace } from '#/font/face';
@@ -15,8 +15,6 @@ import { Span } from '#/text/span';
 const CASES = { lower: { reference: 'n', round: 'o', ink: 0x78, metric: 'xHeight' }, upper: { reference: 'H', round: 'O', ink: 0x48, metric: 'capHeight' } } as const;
 const STANDARDS = new Set(Record.values(CASES).flatMap(({ reference, round }) => [`${round}${round}`, `${reference}${round}`, `${round}${reference}`]));
 const REFERENCES = Record.values(CASES).flatMap(({ reference, round }) => [reference, round]);
-const GRID = 32;
-const SETTLE_LIMIT = 256;
 const GOLDEN = (Math.sqrt(5) - 1) / 2;
 const LETTER = /\p{L}/v;
 const UPPER = /[\p{Lt}\p{Lu}]/v;
@@ -110,17 +108,19 @@ const analyze = Effect.fnUntraced(function* (font: FontInstance, script: string)
         Struct.get('kind'),
     );
     const kerned = pairs.filter(({ metricsKerning }) => metricsKerning !== 0);
+    const resolution = 1 / face.unitsPerEm;
     const fit = (depth: number) => {
         const sides = Record.map(CASES, (_, kind) => {
             const offsets = (unkerned.get(kind) ?? []).map(({ left, right, offset }) => ({ left, right, offset: offset(depth) }));
             const byLeft = Map.groupBy(offsets, Struct.get('left'));
             const byRight = Map.groupBy(offsets, Struct.get('right'));
-            const settle = (lefts: ReadonlyMap<number, number>, step = 0): readonly [rights: ReadonlyMap<number, number>, lefts: ReadonlyMap<number, number>] => {
+            const estimates = Iterable.unfold(new Map<number, number>(), (lefts) => {
                 const rights = sweep(byLeft, lefts, 'right');
                 const next = sweep(byRight, rights, 'left');
-                return step >= SETTLE_LIMIT || next.entries().every(([side, value]) => Math.abs(value - (lefts.get(side) ?? 0)) < 1 / face.unitsPerEm) ? [rights, next] : settle(next, step + 1);
-            };
-            const [rights, lefts] = settle(new Map());
+                const settled = next.entries().every(([side, value]) => Math.abs(value - (lefts.get(side) ?? 0)) < resolution);
+                return Option.some([{ rights, lefts: next, settled }, next] as const);
+            });
+            const { rights, lefts } = Option.getOrThrow(Iterable.findFirst(estimates, Struct.get('settled')));
             return (left: Unit, right: Unit) => Option.zipWith(bearing(rights, left), bearing(lefts, right), (trailing, leading) => trailing.shift + leading.shift + (LETTER.test(left.text) && LETTER.test(right.text) ? trailing.model + leading.model : 0));
         });
         const interactions = Array.getSomes(rows.map(({ left, right, kind, metricsKerning, offset }) => Option.map(sides[kind](left, right), (sidebearings) => ({ metricsKerning, interaction: sidebearings - offset(depth) }))));
@@ -132,15 +132,16 @@ const analyze = Effect.fnUntraced(function* (font: FontInstance, script: string)
     const refine = (low: number, high: number): number => {
         const inner = high - GOLDEN * (high - low);
         const outer = low + GOLDEN * (high - low);
-        return high - low <= 1 / face.unitsPerEm ? (low + high) / 2 : refine(...(fitAt(inner).error <= fitAt(outer).error ? ([low, outer] as const) : ([inner, high] as const)));
+        return high - low <= resolution ? (low + high) / 2 : refine(...(fitAt(inner).error <= fitAt(outer).error ? ([low, outer] as const) : ([inner, high] as const)));
     };
     const own = Option.map(Array.head(kerned), () => {
-        const depthAt = (index: number) => (index * xHeight) / GRID;
+        const intervals = Math.max(1, Math.ceil(Math.sqrt(xHeight / resolution)));
+        const depthAt = (index: number) => (index * xHeight) / intervals;
         const best = Array.min(
-            Array.range(0, GRID),
+            Array.range(0, intervals),
             Order.mapInput(Order.Number, (index: number) => fitAt(depthAt(index)).error),
         );
-        const depth = refine(depthAt(Math.max(0, best - 1)), depthAt(Math.min(GRID, best + 1)));
+        const depth = refine(depthAt(Math.max(0, best - 1)), depthAt(Math.min(intervals, best + 1)));
         const { scale, error } = fitAt(depth);
         return { depth, scale, residual: Math.sqrt(error) };
     });

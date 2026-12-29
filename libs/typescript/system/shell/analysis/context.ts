@@ -54,7 +54,6 @@ class AnalysisContext extends Data.Class<{
         readonly read: (path: string) => Effect.Effect<Option.Option<string>, Cause.NoSuchElementError>;
         readonly directory: (path: string) => Effect.Effect<boolean>;
         readonly findUsage: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
-        readonly maxLoopedCommands: number;
     };
     readonly scope: Scope;
     readonly files: HashMap.HashMap<string, Option.Option<string>>;
@@ -215,7 +214,7 @@ class AnalysisContext extends Data.Class<{
     // --- [LOOPS]
 
     get loopLimitReached(): Effect.Effect<boolean> {
-        return Effect.map(Ref.get(this.loopedCommands), (count) => count >= this.services.maxLoopedCommands);
+        return Effect.map(Ref.get(this.loopedCommands), (count) => count >= this.scope.limits.maxLoopedCommands);
     }
 
     alternatives(names: readonly string[]): Effect.Effect<readonly AnalysisContext[]> {

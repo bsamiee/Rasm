@@ -41,72 +41,69 @@ const uploadObject = Effect.fnUntraced(function* <E = never, R = never>({
     const { AbortMultipartUpload, CompleteMultipartUpload, CreateMultipartUpload, ListParts, PutObject, UploadPart } = PresignedUrl.Upload.cases;
     const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk, HttpClient.transformResponse(Effect.flatMap(raiseErrorDocument)), HttpClient.filterStatusOk, HttpClient.retryTransient({ schedule: retry }), HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)));
     const send = (request: typeof PresignedUrl.Upload.Type, body: HttpBody.HttpBody = HttpBody.empty) => Effect.flatMap(sign(request), ({ method, url, headers }) => client.execute(HttpClientRequest.make(method)(url).pipe(HttpClientRequest.setBody(body), HttpClientRequest.setHeaders(headers))));
-    const unavailable = ObjectStorageError.from({ _tag: 'Unavailable' }, 'put', { key });
-    const decodeResponse =
-        <A>(root: string, decode: (element: Xml.Element) => Effect.Effect<A, unknown>) =>
-        ({ text }: HttpClientResponse.HttpClientResponse) =>
-            text.pipe(
-                Effect.map(Xml.parse),
-                Effect.flatMap(Effect.fromResult),
-                Effect.filterOrFail(({ name }) => name === root),
-                Effect.flatMap(decode),
-                Effect.mapError(unavailable),
-            );
-
-    // --- [LISTED_PARTS]
-
+    const progress = (uploaded: number, id?: string) => ({ uploaded: ByteSize.bytes(uploaded), uploadId: Option.fromUndefinedOr(id) });
     const chunkSize = PresignedUrl.partSize(file.size, partSize);
-    const isMultipart = file.size > 0 && (uploadId !== undefined || file.size > chunkSize);
-    const partCount = isMultipart ? Math.ceil(file.size / chunkSize) : 1;
-    const slice = (partNumber: number) => (isMultipart ? file.slice((partNumber - 1) * chunkSize, partNumber * chunkSize) : file);
-    const create = Effect.flatMap(
-        send(CreateMultipartUpload.make({ key })),
-        decodeResponse('InitiateMultipartUploadResult', (element) => Xml.child(element, 'UploadId').pipe(Option.map(Xml.text), Option.filter(String.isNonEmpty), Effect.fromOption)),
-    );
-    const acquireUpload = Effect.acquireRelease(uploadId === undefined ? create : Effect.succeed(uploadId), (openUploadId, exit) => (abortOnError && Exit.isFailure(exit) ? Effect.ignore(send(AbortMultipartUpload.make({ key, uploadId: openUploadId }))) : Effect.void));
-    const activeUploadId = yield* isMultipart ? Effect.asSome(acquireUpload) : Effect.succeedNone;
-    const listParts = Effect.fnUntraced(function* (partNumberMarker: number | undefined) {
-        const listing = ListParts.make({ key, uploadId: uploadId ?? '', partNumberMarker });
-        const page = yield* Effect.flatMap(
-            send(listing),
-            decodeResponse('ListPartsResult', (element) => decodeListPartsResult({ ...fields(element), Part: Xml.children(element, 'Part').map(fields) })),
+    const multipart = Effect.gen(function* () {
+        const unavailable = ObjectStorageError.from({ _tag: 'Unavailable' }, 'put', { key });
+        const decodeResponse =
+            <A>(root: string, decode: (element: Xml.Element) => Effect.Effect<A, unknown>) =>
+            ({ text }: HttpClientResponse.HttpClientResponse) =>
+                text.pipe(
+                    Effect.map(Xml.parse),
+                    Effect.flatMap(Effect.fromResult),
+                    Effect.filterOrFail(({ name }) => name === root),
+                    Effect.flatMap(decode),
+                    Effect.mapError(unavailable),
+                );
+
+        // --- [LISTED_PARTS]
+
+        const partCount = Math.ceil(file.size / chunkSize);
+        const slice = (partNumber: number) => file.slice((partNumber - 1) * chunkSize, partNumber * chunkSize);
+        const create = Effect.flatMap(
+            send(CreateMultipartUpload.make({ key })),
+            decodeResponse('InitiateMultipartUploadResult', (element) => Xml.child(element, 'UploadId').pipe(Option.map(Xml.text), Option.filter(String.isNonEmpty), Effect.fromOption)),
         );
-        return [page.Part, page.IsTruncated ? Option.fromUndefinedOr(page.NextPartNumberMarker) : Option.none()] as const;
-    });
-    const listedParts = yield* (isMultipart && uploadId !== undefined ? Stream.paginate(undefined, listParts) : Stream.empty).pipe(
-        Stream.filter((part) => part.PartNumber <= partCount && part.Size === slice(part.PartNumber).size),
-        Stream.runCollect,
-    );
-
-    // --- [MISSING_PARTS]
-
-    const sendPart = Effect.fnUntraced(function* (partNumber: number) {
-        const body = slice(partNumber);
-        const request = Option.match(activeUploadId, { onNone: () => PutObject.make({ key }), onSome: (openUploadId) => UploadPart.make({ key, uploadId: openUploadId, partNumber }) });
-        const { headers } = yield* send(request, HttpBody.raw(body));
-        const etag = Option.isNone(activeUploadId) ? '' : yield* Effect.fromOption(Headers.get(headers, 'etag'), unavailable);
-        return { PartNumber: partNumber, ETag: etag, Size: body.size };
-    });
-    const complete = (parts: readonly (typeof Part.Type)[]) =>
-        Option.match(activeUploadId, {
-            onNone: () => Effect.void,
-            onSome: (openUploadId) =>
-                encodeParts(Array.sortWith(parts, Struct.get('PartNumber'), Number.Order)).pipe(
-                    Effect.orDie,
-                    Effect.flatMap((body) => send(CompleteMultipartUpload.make({ key, uploadId: openUploadId }), HttpBody.text(body, 'application/xml'))),
-                    Effect.flatMap(decodeResponse('CompleteMultipartUploadResult', () => Effect.void)),
-                ),
+        const activeUploadId = yield* Effect.acquireRelease(uploadId === undefined ? create : Effect.succeed(uploadId), (openUploadId, exit) => (abortOnError && Exit.isFailure(exit) ? Effect.ignore(send(AbortMultipartUpload.make({ key, uploadId: openUploadId }))) : Effect.void));
+        const upload = { key, uploadId: activeUploadId };
+        const listParts = Effect.fnUntraced(function* (partNumberMarker: number | undefined) {
+            const page = yield* Effect.flatMap(
+                send(ListParts.make({ ...upload, partNumberMarker })),
+                decodeResponse('ListPartsResult', (element) => decodeListPartsResult({ ...fields(element), Part: Xml.children(element, 'Part').map(fields) })),
+            );
+            return [page.Part, page.IsTruncated ? Option.fromUndefinedOr(page.NextPartNumberMarker) : Option.none()] as const;
         });
-    const listedNumbers = new Set(listedParts.map(Struct.get('PartNumber')));
-    return Stream.fromIterable(Array.range(1, partCount).filter((partNumber) => !listedNumbers.has(partNumber))).pipe(
-        Stream.mapEffect(sendPart, { concurrency, unordered: true }),
-        Stream.scan(
-            () => ({ parts: Chunk.fromIterable(listedParts), uploaded: Number.sumAll(listedParts.map(Struct.get('Size'))) }),
-            ({ parts, uploaded }, part) => ({ parts: Chunk.append(parts, part), uploaded: uploaded + part.Size }),
-        ),
-        Stream.tap(({ parts }) => (Chunk.size(parts) === partCount ? complete(Chunk.toReadonlyArray(parts)) : Effect.void)),
-        Stream.map(({ uploaded }) => ({ uploaded: ByteSize.bytes(uploaded), uploadId: activeUploadId })),
-    );
+        const listedParts = yield* (uploadId === undefined ? Stream.empty : Stream.paginate(undefined, listParts)).pipe(
+            Stream.filter((part) => part.PartNumber <= partCount && part.Size === slice(part.PartNumber).size),
+            Stream.runCollect,
+        );
+
+        // --- [MISSING_PARTS]
+
+        const sendPart = Effect.fnUntraced(function* (partNumber: number) {
+            const body = slice(partNumber);
+            const { headers } = yield* send(UploadPart.make({ ...upload, partNumber }), HttpBody.raw(body));
+            return { PartNumber: partNumber, ETag: yield* Effect.fromOption(Headers.get(headers, 'etag'), unavailable), Size: body.size };
+        });
+        const complete = (parts: readonly (typeof Part.Type)[]) =>
+            encodeParts(Array.sortWith(parts, Struct.get('PartNumber'), Number.Order)).pipe(
+                Effect.orDie,
+                Effect.flatMap((body) => send(CompleteMultipartUpload.make(upload), HttpBody.text(body, 'application/xml'))),
+                Effect.flatMap(decodeResponse('CompleteMultipartUploadResult', () => Effect.void)),
+            );
+        const listedNumbers = new Set(listedParts.map(Struct.get('PartNumber')));
+        return Stream.range(1, partCount).pipe(
+            Stream.filter((partNumber) => !listedNumbers.has(partNumber)),
+            Stream.mapEffect(sendPart, { concurrency, unordered: true }),
+            Stream.scan(
+                () => ({ parts: Chunk.fromIterable(listedParts), uploaded: Number.sumAll(listedParts.map(Struct.get('Size'))) }),
+                ({ parts, uploaded }, part) => ({ parts: Chunk.append(parts, part), uploaded: uploaded + part.Size }),
+            ),
+            Stream.tap(({ parts }) => (Chunk.size(parts) === partCount ? complete(Chunk.toReadonlyArray(parts)) : Effect.void)),
+            Stream.map(({ uploaded }) => progress(uploaded, activeUploadId)),
+        );
+    });
+    return file.size === 0 || (uploadId === undefined && file.size <= chunkSize) ? Stream.concat(Stream.make(progress(0)), Stream.fromEffect(Effect.as(send(PutObject.make({ key }), HttpBody.raw(file)), progress(file.size)))) : yield* multipart;
 }, Stream.unwrap);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

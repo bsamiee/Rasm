@@ -32,7 +32,10 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
         return Palette.make({ name: rule._tag, swatches: turns.map((turn) => Swatch.make({ name: DEGREES.format(turn), value: { _tag: 'Color', color: seed.withOklch({ hue: (hue) => hue + turn }).to(seed.space) } })) });
     };
 
-    static readonly fromScheme = (scheme: ColorScheme): Palette => Palette.make({ groups: Struct.keys(scheme.viewing).map((mode) => ({ name: mode, swatches: Record.collect(scheme.tokens(), (token, pair) => Swatch.make({ name: token, value: { _tag: 'Color', color: pair[mode] }, kind: 'global' })) })) });
+    static readonly fromScheme = (scheme: ColorScheme): Palette => {
+        const tokens = scheme.tokens();
+        return Palette.make({ groups: Struct.keys(scheme.viewing).map((mode) => ({ name: mode, swatches: Record.collect(tokens, (token, pair) => Swatch.make({ name: token, value: { _tag: 'Color', color: pair[mode] }, kind: 'global' })) })) });
+    };
 
     get allSwatches(): readonly (typeof Swatch.Type)[] {
         return [...this.swatches, ...this.groups.flatMap((group) => group.swatches)];

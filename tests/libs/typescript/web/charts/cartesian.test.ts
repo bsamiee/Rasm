@@ -24,7 +24,9 @@ const named = (rows: readonly (typeof Row.Type)[]) => rows.map((row, index) => (
 
 const year = named([12, 48, 31, 20, 55].map((shop, index) => ({ shop, phone: 60 - 11 * index })));
 
-const long = series(year, ['shop', 'phone']);
+const channels = ['shop', 'phone'] as const;
+
+const long = series(year, channels);
 
 const compiled = (definition: StaticChartDefinition) => createChartScene(definition, { width: 480, height: 240 });
 
@@ -89,7 +91,7 @@ it.each([
 
 it.prop('draws any rows inside the plot, whatever is missing, negative or alone', { rows: Schema.Array(Row).check(Schema.isMaxLength(24)) }, ({ rows }) => {
     const months = named(rows);
-    const both = series(months, ['shop', 'phone']);
+    const both = series(months, channels);
     const definitions = [
         cartesian([lineY(both, { x: 'month', y: 'value', color: 'series', points: true })]),
         cartesian([areaY(both, { x: 'start', y: 'value', color: 'series' })]),

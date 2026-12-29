@@ -50,21 +50,28 @@ const verifyFileHash = (session: Session, clone: string, project: string, file: 
         ),
     );
 
-const byName = Order.mapInput(Order.String, ([name]: readonly [string, unknown]) => name);
-
-const findLeaf = ({ nodes, dependencies, files }: Effect.Success<Session['graph']>, ecosystem: keyof typeof SOURCES) => {
-    const used = new Set(Record.values(dependencies).flatMap((edges) => edges.map(({ target }) => target)));
-    const hosted = Record.toEntries(nodes).filter(([project, { data }]) => data.root !== '.' && !used.has(project) && (data.metadata?.platforms ?? [platform]).includes(platform));
-    return Array.findFirst(hosted.toSorted(byName), ([project, { data }]) =>
-        Option.all({
-            project: Option.some(project),
-            file: Array.findFirst((files[project] ?? []).map(Struct.get('file')).toSorted(Order.String), (file) => file.endsWith(`.${SOURCES[ecosystem]}`) && !NON_SOURCE.test(file)),
-            target: Array.findFirst(Record.toEntries(data.targets ?? {}).toSorted(byName), ([name, { cache, executor }]) => cache === true && executor !== 'nx:noop' && /^(?:build|check)(?:--|$)/v.test(name)).pipe(Option.map(([name]) => name)),
-        }),
+const leafProjects = ({ nodes, dependencies, files }: Effect.Success<Session['graph']>, subject: string) => {
+    const used = new Set(
+        Record.values(dependencies)
+            .values()
+            .flatMap((edges) => edges.values().map(Struct.get('target'))),
     );
+    const projects = Record.toEntries(nodes)
+        .flatMap(([project, { data }]) =>
+            data.root !== '.' && !used.has(project) && (data.metadata?.platforms ?? [platform]).includes(platform) && Record.toEntries(data.targets ?? {}).some(([name, { cache, executor }]) => cache === true && executor !== 'nx:noop' && /^(?:build|check)(?:--|$)/v.test(name)) ? [project] : [],
+        )
+        .toSorted(Order.String);
+    const find = (ext: string) =>
+        Array.findFirst(projects, (project) =>
+            Array.head(
+                (files[project] ?? [])
+                    .map(Struct.get('file'))
+                    .filter((file) => file.endsWith(`.${ext}`) && !NON_SOURCE.test(file))
+                    .toSorted(Order.String),
+            ).pipe(Option.map((file) => ({ project, file, ext }))),
+        );
+    return Effect.fromOption(find(SOURCES.typescript), () => NxError.of({ _tag: 'Missing', expected: 'a TypeScript project no other project depends on, with a cacheable build or check' }, subject)).pipe(Effect.map((leaf) => ({ leaf, edits: () => [leaf, ...Option.toArray(find(SOURCES.dotnet))] })));
 };
-
-const requireLeaf = (loaded: Effect.Success<Session['graph']>, subject: string) => Effect.fromOption(findLeaf(loaded, 'typescript'), () => NxError.of({ _tag: 'Missing', expected: 'a TypeScript project no other project depends on, with a cacheable build or check' }, subject));
 
 const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -96,7 +103,7 @@ const suites = {
         const live = yield* openNxSession(context);
         const loaded = yield* live.graph;
         const expected = new Set(Record.keys(loaded.nodes));
-        const leaf = yield* requireLeaf(loaded, 'graph');
+        const { leaf, edits } = yield* leafProjects(loaded, 'graph');
         const verifyProjects = ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
             Schema.decodeEffect(Projects)(output).pipe(
                 Effect.map((projects) => new Set(projects).symmetricDifference(expected)),
@@ -121,7 +128,7 @@ const suites = {
         const session = yield* openNxSession({ ...context, workspace: clone });
         yield* session.run(SHOW);
         const edited = yield* Effect.forEach(
-            Struct.keys(SOURCES).flatMap((ecosystem) => Option.toArray(findLeaf(loaded, ecosystem)).map(({ project, file }) => ({ ext: SOURCES[ecosystem], project, file }))),
+            edits(),
             Effect.fnUntraced(function* ({ ext, file, project }) {
                 const target = join(clone, file);
                 const source = join(context.workspace, file);
@@ -141,14 +148,14 @@ const suites = {
         const fs = yield* FileSystem.FileSystem;
         const clone = yield* cloneWorkspace(context.workspace);
         const session = yield* openNxSession({ ...context, workspace: clone });
-        const tsLeaf = yield* requireLeaf(yield* session.graph, 'affected');
-        const target = join(clone, tsLeaf.file);
+        const { leaf } = yield* leafProjects(yield* session.graph, 'affected');
+        const target = join(clone, leaf.file);
         yield* fs.writeFileString(target, `${yield* fs.readFileString(target)}\n// bench-affected-probe\n`);
         const containsLeaf = ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
             Schema.decodeEffect(Projects)(output).pipe(
                 Effect.filterOrFail(
-                    (projects) => projects.includes(tsLeaf.project),
-                    (projects) => NxError.of({ _tag: 'Mismatch', field: 'affected projects', expected: `includes ${tsLeaf.project}`, actual: projects.join(', ') }, benchmark.name),
+                    (projects) => projects.includes(leaf.project),
+                    (projects) => NxError.of({ _tag: 'Mismatch', field: 'affected projects', expected: `includes ${leaf.project}`, actual: projects.join(', ') }, benchmark.name),
                 ),
             );
         const args = ['show', 'projects', '--affected', '--base=HEAD', '--json'];
@@ -189,9 +196,10 @@ const suites = {
                     ),
                 ),
         });
-        const args = ['run', `${project}:build`];
+        const task = `${project}:build`;
+        const args = ['run', task];
         const { tasks } = (yield* Effect.flatMap(session.run([...args, '--graph=stdout']), ({ stdout }) => Schema.decodeEffect(Plan)(stdout))).tasks;
-        const outputs = (tasks[`${project}:build`]?.outputs ?? []).map((output) => join(context.workspace, output));
+        const outputs = (tasks[task]?.outputs ?? []).map((output) => join(context.workspace, output));
         yield* session.run(args);
         const restored = ({ output }: { readonly output: string }) =>
             Effect.forEach(outputs, (path) => fs.exists(path)).pipe(
@@ -236,9 +244,10 @@ const suites = {
     batch: Effect.fnUntraced(function* (context: Context) {
         const session = yield* openNxSession(context);
         const { nodes } = yield* session.graph;
+        const portable = Record.values(nodes).filter(({ data }) => data.root !== '.' && data.metadata?.host === undefined);
         const candidates = Record.toEntries(BATCH_EXECUTORS).flatMap(([executor, { target, limit }]) => {
-            const projects = Record.values(nodes)
-                .filter(({ data }) => data.root !== '.' && data.targets?.[target]?.executor === executor && data.metadata?.host === undefined)
+            const projects = portable
+                .filter(({ data }) => data.targets?.[target]?.executor === executor)
                 .map(Struct.get('name'))
                 .toSorted(Order.String)
                 .slice(0, limit);
@@ -251,8 +260,7 @@ const suites = {
                 const args = ['run-many', '--batch', `--targets=${target}`, `--projects=${projects.join(',')}`];
                 yield* session.run(args);
                 const { benchmark, reports } = yield* session.measure({ name, args: [...args, '--skip-nx-cache', '--exclude-task-dependencies'] });
-                const batches = reports.map(({ entries }) => entries.filter((entry) => entry.name === 'TaskOrchestrator-run-batch').length);
-                return yield* Array.isReadonlyArrayNonEmpty(batches) && !batches.includes(0) ? Effect.succeed(benchmark) : Effect.fail(NxError.of({ _tag: 'Missing', expected: `batch of ${projects.length} ${target} tasks` }, name));
+                return yield* Array.isReadonlyArrayNonEmpty(reports) && reports.every(({ entries }) => entries.some((entry) => entry.name === 'TaskOrchestrator-run-batch')) ? Effect.succeed(benchmark) : Effect.fail(NxError.of({ _tag: 'Missing', expected: `batch of ${projects.length} ${target} tasks` }, name));
             }),
         );
     }, Effect.scoped),

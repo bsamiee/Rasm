@@ -23,6 +23,17 @@ type CompiledTable = Effect.Success<ReturnType<typeof Reconciliation.compile>>['
 type MatchedTable<L extends ObservedTable> = ReturnType<typeof diffTable<L>>;
 
 class Reconciliation<L extends ObservedTable = ObservedTable> {
+    static readonly dependencies = <T extends { readonly declared: Pick<TableDefinition, 'name'>; readonly foreignKeys: readonly { readonly target: string }[] }>(tables: readonly T[]) => {
+        const positions = new Map(tables.map(({ declared }, index) => [declared.name, index]));
+        const edges = tables.flatMap((table, target) => {
+            const keys: readonly T['foreignKeys'][number][] = table.foreignKeys;
+            return Array.filterMap(keys, (data) => {
+                const source = positions.get(data.target);
+                return source === undefined || source === target ? Result.failVoid : Result.succeed({ source, target, data });
+            });
+        });
+        return { type: 'directed', nodes: tables.map((data, index) => ({ index, data })), edges: edges.map((edge, index) => ({ ...edge, index })) } as const;
+    };
     static readonly #isPopulated = SqlSchema.findOne({ Request: Schema.String, Result: Schema.Struct({ populated: Schema.BooleanFromBit }), execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`) });
     static readonly quoteLiteral = (text: string) => `'${text.replaceAll("'", "''")}'`;
     static readonly digest = (text: string): Effect.Effect<string> => Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text))).pipe(Effect.provide(Digest.layerWebCrypto));
@@ -114,7 +125,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                 const foreignKeysFor = (target: (name: string) => Statement.Fragment) =>
                     declared.references.map(({ key, ...reference }) => {
                         const parts = [...reference.columns, 'fkey'];
-                        return { ...reference, name: identifier([declared.name, ...parts]), parts, text: sql.join(' ', false)(['FOREIGN KEY', sql`(${sql.csv(reference.columns.map(quoted))})`, 'REFERENCES', target(reference.target), sql`(${sql.csv(key.map(quoted))})`, `ON DELETE ${reference.onDelete}`]) };
+                        return { ...reference, to: key, name: identifier([declared.name, ...parts]), parts, text: sql.join(' ', false)(['FOREIGN KEY', sql`(${sql.csv(reference.columns.map(quoted))})`, 'REFERENCES', target(reference.target), sql`(${sql.csv(key.map(quoted))})`, `ON DELETE ${reference.onDelete}`]) };
                     });
                 const fulltext = Option.flatMapNullishOr(declared.fulltext, (fulltextDefinition) => ddl.fulltext?.(sql, declared.name, fulltextDefinition));
                 const definitions = yield* Effect.forEach(
@@ -413,20 +424,14 @@ const diffTable = <L extends ObservedTable>({ table, live, owned, identity, reco
     };
 };
 const orderCreated = (unordered: readonly CompiledTable[]) => {
-    const positions = new Map(unordered.map(({ declared }, index) => [declared.name, index]));
-    const nodes = unordered.map((data, index) => ({ index, data }));
-    const edges = unordered
-        .flatMap((entry, target) =>
-            Array.filterMap(entry.foreignKeys, (data) => {
-                const source = positions.get(data.target);
-                return source === undefined || source === target ? Result.failVoid : Result.succeed({ source, target, data });
-            }),
-        )
-        .map((edge, index) => ({ ...edge, index }));
-    const componentOf = new Map(Graph.stronglyConnectedComponents(Graph.fromSnapshot({ type: 'directed', nodes, edges })).flatMap((component, group) => component.map((node) => [node, group] as const)));
-    const [acyclic, cyclic] = Array.partition(edges, (edge) => (componentOf.get(edge.source) === componentOf.get(edge.target) ? Result.fail(edge) : Result.succeed(edge)));
+    const dependencies = Reconciliation.dependencies(unordered);
+    const componentOf = new Map(Graph.stronglyConnectedComponents(Graph.fromSnapshot(dependencies)).flatMap((component, group) => component.map((node) => [node, group] as const)));
+    const [cyclic, acyclic] = Array.partition(
+        dependencies.edges,
+        Filter.fromPredicate(({ source, target }) => componentOf.get(source) === componentOf.get(target)),
+    );
     const deferredByChild = Map.groupBy(cyclic, Struct.get('target'));
-    return Iterator.from(Graph.entries(Graph.topo(Graph.fromSnapshot({ type: 'directed', nodes, edges: acyclic }))))
+    return Iterator.from(Graph.entries(Graph.topo(Graph.fromSnapshot({ ...dependencies, edges: acyclic }))))
         .map(([index, entry]) => ({ ...entry, deferred: (deferredByChild.get(index) ?? []).map(Struct.get('data')) }))
         .toArray();
 };

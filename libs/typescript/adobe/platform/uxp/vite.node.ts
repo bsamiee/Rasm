@@ -1,23 +1,18 @@
 import { builtinModules } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
+import { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
 import { buildDefaults } from '@rasm/vite/build-defaults';
 import { macros } from '@rasm/vite/macros';
 import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
-import { Array, Cause, Effect, type FileSystem, type Path, Record, String } from 'effect';
+import { Array, Cause, Effect, type FileSystem, type Path, Record, String, Struct } from 'effect';
 import { defaultClientConditions, defaultServerConditions, normalizePath, type Plugin, searchForWorkspaceRoot, type UserConfig } from 'vite';
 import { UxpManifest } from '#/manifest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENCODING_EXPORTS = ['TextDecoder', 'TextDecoderStream', 'TextEncoder', 'TextEncoderStream'] as const satisfies readonly (keyof {
-    readonly TextDecoder: typeof TextDecoder;
-    readonly TextDecoderStream: typeof TextDecoderStream;
-    readonly TextEncoder: typeof TextEncoder;
-    readonly TextEncoderStream: typeof TextEncoderStream;
-})[];
+const ENCODING_EXPORTS = Struct.keys({ TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream });
 const ENCODINGS = { lite: import.meta.resolve('@exodus/bytes/encoding-lite.js'), full: import.meta.resolve('@exodus/bytes/encoding.js') };
 const HOST_MODULE = /^adobe:/v;
 const NODE_BUILTIN = new RegExp(`^(?:node:.+|${builtinModules.map(RegExp.escape).join('|')})$`, 'u');

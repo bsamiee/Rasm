@@ -109,13 +109,13 @@ const buildFailure = (root: string) => (cause: unknown) => {
     return HostingError.of(Array.isReadonlyArrayNonEmpty(unknownFields) ? { _tag: 'Unsupported', fields: Array.map(unknownFields, ({ file, path }) => `${file}:${path}`) } : { _tag: code === 'not-found' ? 'Missing' : 'Invalid' }, root, cause);
 };
 
-const indexByName = <B extends { readonly name?: string | undefined }>(kind: string, bindings: readonly B[], setting: (binding: B) => unknown) =>
+const indexByName = <B extends { readonly type: string; readonly name?: string | undefined }>(bindings: readonly B[], setting: (binding: B) => unknown) =>
     Effect.reduce(bindings, Record.empty<string, B>, (index, binding) =>
         Effect.fromNullishOr(binding.name).pipe(
-            Effect.mapError(() => HostingError.of({ _tag: 'Invalid' }, `${kind}.name`)),
+            Effect.mapError(() => HostingError.of({ _tag: 'Invalid' }, `${binding.type}.name`)),
             Effect.filterOrFail(
                 (name) => !Option.exists(Record.get(index, name), (duplicate) => !Equal.equals(setting(duplicate), setting(binding))),
-                (name) => HostingError.of({ _tag: 'Invalid' }, `${kind}.${name}`),
+                (name) => HostingError.of({ _tag: 'Invalid' }, `${binding.type}.${name}`),
             ),
             Effect.map((name) => Record.set(index, name, binding)),
         ),
@@ -161,11 +161,11 @@ const stageWorker = Effect.fnUntraced(function* ({ config, bundleDir, assetsDir 
 
     const relocateVersion = Effect.fnUntraced(function* ([resource, ...children]: readonly Record.ReadonlyRecord<string, unknown>[]) {
         const version = yield* decodePreviousVersion(resource).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `${workerName}.state`)));
-        const names = Array.dedupe((version.inputs.modules ?? []).flatMap(({ name, contentFile }) => (contentFile === undefined ? [] : [name])));
-        const absentNames = yield* Effect.filter(names, (name) => Effect.map(fs.exists(path.join(modulesDir, name)), (isPresent) => !isPresent)).pipe(Effect.mapError(unavailable));
-        const downloadedModules = (absentNames.length === 0 ? [] : yield* downloadModules(accountId, version)).filter(({ name }) => absentNames.includes(name));
+        const names = new Set((version.inputs.modules ?? []).flatMap(({ name, contentFile }) => (contentFile === undefined ? [] : [name])));
+        const absentNames = new Set(yield* Effect.filter(names, (name) => Effect.map(fs.exists(path.join(modulesDir, name)), (isPresent) => !isPresent)).pipe(Effect.mapError(unavailable)));
+        const downloadedModules = (absentNames.size === 0 ? [] : yield* downloadModules(accountId, version)).filter(({ name }) => absentNames.has(name));
         yield* Effect.forEach(downloadedModules, ({ name, content_base64 }) => writeModule(name, (file) => fs.writeFile(file, content_base64)), { concurrency: 'unbounded', discard: true });
-        const missingModules = new Set(Array.difference(absentNames, downloadedModules.map(Struct.get('name'))));
+        const missingModules = absentNames.difference(new Set(downloadedModules.map(Struct.get('name'))));
         const relocate = <P extends typeof version.outputs>(properties: P) => ({
             ...properties,
             ...UndefinedOr.map(properties.modules, (versionModules) => ({ modules: versionModules.filter(({ name }) => !missingModules.has(name)).map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(modulesDir, module.name) })) })),
@@ -235,9 +235,9 @@ const readPostgres = Effect.fnUntraced(function* (variable: string) {
 const createStores = Effect.fnUntraced(function* (workers: Workers, { app, environment, accountId, options }: Target) {
     const { protect, suffix } = App.environments[environment];
     const protectOptions = mergeOptions(options, { protect });
-    const bindings = Record.values(workers).flatMap((worker) => worker.bindings.map(([, binding]) => binding));
+    const entries = Record.values(workers).flatMap(Struct.get('bindings'));
+    const bindings = entries.map(([, binding]) => binding);
     const buckets = yield* indexByName(
-        'r2',
         bindings.filter((binding) => binding.type === 'r2'),
         Struct.get('jurisdiction'),
     );
@@ -248,12 +248,10 @@ const createStores = Effect.fnUntraced(function* (workers: Workers, { app, envir
     });
     yield* Array.isArrayNonEmpty(unboundBuckets) ? HostingError.of({ _tag: 'Invalid' }, `${app.name} (${unboundBuckets.join(', ')})`) : Effect.void;
     const databases = yield* indexByName(
-        'd1',
         bindings.filter((binding) => binding.type === 'd1').filter(({ id }) => id === undefined),
         Struct.get('jurisdiction'),
     );
     const producers = yield* indexByName(
-        'queue',
         bindings.filter((binding) => binding.type === 'queue'),
         Struct.get('deliveryDelay'),
     );
@@ -268,7 +266,7 @@ const createStores = Effect.fnUntraced(function* (workers: Workers, { app, envir
         const name = `${bucket}${suffix}`;
         return new R2Bucket(name, { accountId, name, jurisdiction, forceDestroy: !protect }, protectOptions);
     });
-    const kv = Record.fromIterableWith(Array.dedupe(Record.values(workers).flatMap((worker) => worker.bindings.flatMap(([variable, binding]) => (binding.type === 'kv' && binding.id === undefined ? [variable] : [])))), (variable) => {
+    const kv = Record.fromIterableWith(Array.dedupe(entries.flatMap(([variable, binding]) => (binding.type === 'kv' && binding.id === undefined ? [variable] : []))), (variable) => {
         const title = app.resourceName(environment, variable);
         return [variable, new WorkersKvNamespace(title, { accountId, title }, protectOptions)];
     });
@@ -457,8 +455,8 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
     const workers = yield* Effect.all(Record.map(build.workers, (worker, directory) => readWorker(worker, path.join(root, path.dirname(BUILD_OUTPUT_ROOT), 'staged', environment, directory), { app, environment, accountId, hasAccess: directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access !== undefined })));
     const target = { app, environment, accountId, options: mergeOptions(options, { provider: options?.provider ?? new Provider(app.resourceName(environment), { apiToken: Redacted.value(apiToken) }) }) };
     const stores = yield* createStores(workers, target);
-    const names = new Set(Record.values(workers).map(({ config }) => config.name));
-    const deployedName = (worker: string) => (names.has(worker) ? `${worker}${suffix}` : worker);
+    const names = new Map(Record.values(workers).map(({ config, name }) => [config.name, name]));
+    const deployedName = (worker: string) => names.get(worker) ?? worker;
     const createdWorkers = Record.map(workers, (worker) => ({
         ...worker,
         script: new Worker(

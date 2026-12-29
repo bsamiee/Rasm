@@ -17,7 +17,6 @@
     "exports": {
         "./actions/button": "./actions/button.ts",
         "./actions/menu": "./actions/menu.ts",
-        "./actions/radial-menu": "./actions/radial-menu.ts",
         "./actions/toolbar": "./actions/toolbar.ts",
         "./announcer": "./announcer.ts",
         "./appearance/preference": "./appearance/preference.ts",

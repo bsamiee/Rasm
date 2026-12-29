@@ -44,10 +44,11 @@ Node V8 globals run only in Node targets (`*.node.ts`, Nx plugins, CLIs, Node se
 |  [01]   | Node                 | Current V8              | Live set above and `node:*` built-ins                                              |
 |  [02]   | Cloudflare `workerd` | Compatibility date      | Lacks `Temporal`; use `effect` `DateTime` and `Duration` in shared and Worker code |
 |  [03]   | Browsers             | Chrome, Safari, Firefox | Safari lacks `Iterator.{zip,zipKeyed}`, use `Array.zip` and `effect`               |
-|  [04]   | Adobe UXP            | `chrome118`             | Selected `es2023`/`es2024` + `dom` (no `promise`); lacks `Temporal`, `Set.union`   |
+|  [04]   | Adobe UXP            | `UxpManifest.engine`    | `host.ts` loads iterator, set and promise polyfills. Use `DateTime` for time       |
 |  [05]   | Adobe ExtendScript   | ES3 + `es5-shim`        | Compiles under `lib: ["es5"]`; zero ES6+ or modern V8 built-ins                    |
 
 Runtime selection rules:
+- The [UXP compiler settings](../../libs/typescript/adobe/platform/uxp/tsconfig.base.json) select built-in declarations for plug-ins
 - Shared, browser, and Worker packages use `effect` `DateTime`, `Duration`, `Array.zip`, and `effect/encoding` `Zip`
 - Programs state a value their own process holds (`process.version`, `os.release()`) in place of starting Node to print it
 - Node plugins and scripts use `Temporal.Instant`, `Map.getOrInsertComputed`, `Iterator.zip`, and `mkdtempDisposableSync`

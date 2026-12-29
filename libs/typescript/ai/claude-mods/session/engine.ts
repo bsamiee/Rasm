@@ -98,16 +98,15 @@ const addHandler =
         });
 
 const registerAll = <Spec extends object>(specs: Record.ReadonlyRecord<string, Spec>, register: (spec: NoInfer<Spec> & { readonly name: string }) => Effect.Effect<string, ModError>) =>
-    Effect.forEach(
-        Record.toEntries(specs),
-        ([key, spec]) =>
-            register({ ...spec, name: key }).pipe(
-                Effect.map((name) => [key, name] as const),
+    Effect.all(
+        Record.map(specs, (spec, name) =>
+            register({ ...spec, name }).pipe(
                 Effect.tapError((error) => Effect.logWarning('registration failed', Cause.fail(error))),
                 Effect.option,
             ),
+        ),
         { concurrency: 'unbounded' },
-    ).pipe(Effect.map(flow(Array.getSomes, Record.fromEntries)));
+    ).pipe(Effect.map(Record.getSomes));
 
 const scopeRegistration = <A extends { readonly dispose: () => Promise<void> }>(registration: Effect.Effect<A, ModError>) => Effect.acquireRelease(registration, ({ dispose }) => Effect.ignoreCause(Effect.promise(dispose), { log: 'Warn', message: 'registration not taken back' }));
 

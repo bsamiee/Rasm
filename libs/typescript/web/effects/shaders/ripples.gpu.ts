@@ -22,8 +22,8 @@ const Ripples = program({
         const to = Domain.seat(params.position).div(Domain.shorter());
         const off = sdLine(p, from, to.add(1e-5)) / params.radius;
         const push = params.force * std.saturate(std.length(to.sub(from)) / params.radius) + std.abs(params.force - before.force);
-        const travel = std.min(params.speed * ShaderInputs.delta() * Domain.shorter(), Math.SQRT1_2);
-        const next = still.x + (still.x - still.y) * std.exp(-params.damping * ShaderInputs.delta()) + (around * 2 - 4 - 4 * still.x) * travel * travel - push * (1 - off * off) * std.exp(-off * off);
+        const travel = std.min(params.speed * ShaderInputs.frame.$.delta * Domain.shorter(), Math.SQRT1_2);
+        const next = still.x + (still.x - still.y) * std.exp(-params.damping * ShaderInputs.frame.$.delta) + (around * 2 - 4 - 4 * still.x) * travel * travel - push * (1 - off * off) * std.exp(-off * off);
         return d.vec2f(std.clamp(next, -1, 1) * 0.5 + 0.5, still.x * 0.5 + 0.5);
     },
 });

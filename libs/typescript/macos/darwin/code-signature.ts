@@ -12,12 +12,7 @@ const INFORMATION = { ...sdk.enumerations.SecCodeCopySigningInformation, ...Stru
 
 type Instance = typeof Processes.Instance.Type;
 
-const SigningNumbers = Schema.Struct({
-    kSecCodeInfoFlags: Schema.OptionFromOptionalKey(Schema.Int),
-    kSecCodeInfoStatus: Schema.OptionFromOptionalKey(Schema.Int),
-    kSecCodeInfoDigestAlgorithm: Schema.OptionFromOptionalKey(Schema.Int),
-    kSecCodeInfoDigestAlgorithms: Schema.Int.pipe(Schema.Array, Schema.OptionFromOptionalKey),
-});
+const SigningNumbers = Schema.Struct({ ...Struct.Record(['kSecCodeInfoFlags', 'kSecCodeInfoStatus', 'kSecCodeInfoDigestAlgorithm'], Schema.OptionFromOptionalKey(Schema.Int)), kSecCodeInfoDigestAlgorithms: Schema.Int.pipe(Schema.Array, Schema.OptionFromOptionalKey) });
 
 class CodeSignature extends Context.Service<CodeSignature>()('@rasm/darwin/code-signature/CodeSignature', {
     make: Effect.gen(function* () {
@@ -62,20 +57,19 @@ class CodeSignature extends Context.Service<CodeSignature>()('@rasm/darwin/code-
                 const information = yield* checkStatus(called, ({ result }) => functions.SecCodeCopySigningInformation(codeObject, Ffi.encodeFlags(INFORMATION, kinds), result)).pipe(Effect.flatMap((dictionary) => readDictionary(dictionary, sdk.strings.SecCodeCopySigningInformation, called)));
                 const numbers = yield* decodeSigningNumbers(information).pipe(Effect.mapError((cause) => Ffi.invalidError(called, cause)));
                 const algorithm = (value: number) => Ffi.decodeEnum(sdk.enumerations.SecCSDigestAlgorithm, value, called);
+                const field = <K extends keyof typeof numbers, A>(key: K, value: Option.Option<A>) => Option.getOrUndefined(Option.bindTo(value, key));
                 return {
                     ...information,
-                    ...numbers.kSecCodeInfoFlags.pipe(
-                        Option.map((bits) => Ffi.decodeFlags(sdk.enumerations.SecCodeSignatureFlags, bits)),
-                        Option.bindTo('kSecCodeInfoFlags'),
-                        Option.getOrUndefined,
+                    ...field(
+                        'kSecCodeInfoFlags',
+                        Option.map(numbers.kSecCodeInfoFlags, (bits) => Ffi.decodeFlags(sdk.enumerations.SecCodeSignatureFlags, bits)),
                     ),
-                    ...numbers.kSecCodeInfoStatus.pipe(
-                        Option.map((bits) => Ffi.decodeFlags(sdk.enumerations.kSecCodeInfoStatus, bits)),
-                        Option.bindTo('kSecCodeInfoStatus'),
-                        Option.getOrUndefined,
+                    ...field(
+                        'kSecCodeInfoStatus',
+                        Option.map(numbers.kSecCodeInfoStatus, (bits) => Ffi.decodeFlags(sdk.enumerations.kSecCodeInfoStatus, bits)),
                     ),
-                    ...(yield* numbers.kSecCodeInfoDigestAlgorithm.pipe(Option.map(algorithm), Effect.transposeOption, Effect.map(Option.bindTo('kSecCodeInfoDigestAlgorithm')), Effect.map(Option.getOrUndefined))),
-                    ...(yield* numbers.kSecCodeInfoDigestAlgorithms.pipe(Option.map(Effect.forEach(algorithm)), Effect.transposeOption, Effect.map(Option.bindTo('kSecCodeInfoDigestAlgorithms')), Effect.map(Option.getOrUndefined))),
+                    ...field('kSecCodeInfoDigestAlgorithm', yield* Effect.transposeOption(Option.map(numbers.kSecCodeInfoDigestAlgorithm, algorithm))),
+                    ...field('kSecCodeInfoDigestAlgorithms', yield* Effect.transposeOption(Option.map(numbers.kSecCodeInfoDigestAlgorithms, Effect.forEach(algorithm)))),
                 };
             }, Effect.scoped),
             validate: Effect.fnUntraced(function* <Target extends string | Instance>(target: Target, checks: readonly (keyof typeof sdk.enumerations.SecCSFlags | (Target extends string ? keyof typeof sdk.enumerations.SecStaticCodeCheckValidity : never))[], requirement?: string) {

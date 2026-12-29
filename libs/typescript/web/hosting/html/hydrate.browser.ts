@@ -1,4 +1,4 @@
-import { Effect, Function, Option, Predicate, Schema } from 'effect';
+import { Effect, Option, Predicate, Schema } from 'effect';
 import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlHydrate } from 'effect/ui/html';
 import { HostingError } from '#/errors';
@@ -12,10 +12,9 @@ const hydrate = Effect.fn('hydrate')(function* <Name extends string, Props, EPro
     { container = '#app', stateId = 'state', props, mount }: { readonly container?: Element | string | undefined; readonly stateId?: string | undefined; readonly props?: Component.PropsInput<Props, EP, RP> | undefined; readonly mount?: Omit<BrowserHost.MountOptions<V, RF, Events>, 'key'> | undefined } = {},
 ) {
     const stateNode = `#${stateId}`;
-    const [root, state] = yield* Effect.all([
-        Predicate.isString(container) ? Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.querySelector(container)), HostingError.from({ _tag: 'Missing' }, container))) : Effect.succeed(container),
-        Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.getElementById(stateId)?.textContent), HostingError.from({ _tag: 'Missing' }, stateNode))).pipe(Effect.flatMap(Function.flow(decodeState, Effect.mapError(HostingError.from({ _tag: 'Invalid' }, stateNode))))),
-    ]);
+    const root = Predicate.isString(container) ? yield* Effect.fromOption(Option.fromNullishOr(document.querySelector(container)), HostingError.from({ _tag: 'Missing' }, container)) : container;
+    const json = yield* Effect.fromOption(Option.fromNullishOr(document.getElementById(stateId)?.textContent), HostingError.from({ _tag: 'Missing' }, stateNode));
+    const state = yield* Effect.mapError(decodeState(json), HostingError.from({ _tag: 'Invalid' }, stateNode));
     const rootProps: Component.PropsInput<Props, EP | Schema.SchemaError, RP> = props ?? HtmlHydrate.decodeProps(component, state);
     return yield* HtmlHydrate.hydrateEffect(component, rootProps, root, state, mount);
 });

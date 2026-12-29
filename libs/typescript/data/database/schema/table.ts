@@ -36,9 +36,7 @@ type Declared<F extends Fields, O, Option extends string> = Option extends keyof
 type KeyRow<F extends Fields, O> = Schema.Struct.Type<Pick<F, keyof F & (O extends { readonly key: Array.NonEmptyReadonlyArray<infer Part> } ? Part : 'id')>>;
 type InsertRow<F extends Fields, O> = Schema.Struct.Type<Omit<F, Declared<F, O, 'generated' | 'defaults'>>> & Partial<Schema.Struct.Type<Pick<F, Declared<F, O, 'defaults'>>>>;
 type Selection<F extends Fields> = {
-    readonly [K in keyof F & string]?:
-        | OneOrMany<F[K]['Type']>
-        | { readonly not?: OneOrMany<F[K]['Type']>; readonly gt?: Exclude<F[K]['Type'], null>; readonly gte?: Exclude<F[K]['Type'], null>; readonly lt?: Exclude<F[K]['Type'], null>; readonly lte?: Exclude<F[K]['Type'], null>; readonly between?: readonly [Exclude<F[K]['Type'], null>, Exclude<F[K]['Type'], null>] };
+    readonly [K in keyof F & string]?: OneOrMany<F[K]['Type']> | (Partial<Record.ReadonlyRecord<keyof typeof TableDefinition.comparisons, Exclude<F[K]['Type'], null>>> & { readonly not?: OneOrMany<F[K]['Type']>; readonly between?: readonly [Exclude<F[K]['Type'], null>, Exclude<F[K]['Type'], null>] });
 };
 type SelectOptions<F extends Fields> = { readonly order?: readonly ((keyof F & string) | { readonly descending: keyof F & string })[] } & ({ readonly limit?: number; readonly offset?: number; readonly per?: never } | { readonly limit: number; readonly offset?: number; readonly per: keyof F & string });
 
@@ -218,11 +216,11 @@ const compileQueries = <F extends Fields>(
 ) => {
     const { name: table, key, columns } = definition;
     const statements = new WeakMap<SqlClient.SqlClient, ReturnType<typeof tableStatements>>();
-    const run = <A, E, R>(use: (queries: ReturnType<typeof tableStatements>) => Effect.Effect<A, E, R>) => Effect.flatMap(Effect.all([SqlDialect, SqlClient.SqlClient]), ([{ rows }, sql]) => use(statements.getOrInsertComputed(sql, () => tableStatements(definition, sql, rows))));
-    const wireOf = ({ kind }: Column) => (kind === 'blob' ? Schema.NullOr(Schema.Uint8ArrayFromHex) : Schema.NullOr(Scalar));
-    const storedCodecs = Record.fromIterableWith(columns, (column) => [column.name, wireOf(column)]);
-    const wires = Record.fromIterableWith(columns, (column) => [column.name, Schema.encodeTo(wireOf(column))(column.schema)]);
-    const writable = columns.filter(({ generated }) => Option.isNone(generated)).map(Struct.get('name'));
+    const writableColumns = columns.filter(({ generated }) => Option.isNone(generated));
+    const run = <A, E, R>(use: (queries: ReturnType<typeof tableStatements>) => Effect.Effect<A, E, R>) => Effect.flatMap(Effect.all([SqlDialect, SqlClient.SqlClient]), ([{ rows }, sql]) => use(statements.getOrInsertComputed(sql, () => tableStatements(definition, writableColumns, sql, rows))));
+    const wires = Record.fromIterableWith(columns, (column) => [column.name, Schema.encodeTo(column.kind === 'blob' ? Schema.NullOr(Schema.Uint8ArrayFromHex) : Schema.NullOr(Scalar))(column.schema)]);
+    const storedCodecs = Record.map(wires, Struct.get('from'));
+    const writable = writableColumns.map(Struct.get('name'));
     const writableWires = Struct.pick(wires, writable);
     const pickKey = Struct.pick<Record.ReadonlyRecord<string, unknown>, readonly string[]>(key);
     const defaultRow = Record.getSomes(Record.map(defaults, (encoded, field) => Option.flatMap(definition.column(field), (column) => Schema.decodeUnknownOption(column.schema)(encoded))));
@@ -234,7 +232,7 @@ const compileQueries = <F extends Fields>(
             const list = wire.pipe(Schema.NonEmptyArray, Schema.fromJsonString);
             const listed = Schema.Union([list, list.pipe(Schema.decodeTo(Schema.toType(wire), { decode: SchemaGetter.transform(Array.headNonEmpty), encode: SchemaGetter.transform(Array.of) }))]);
             const bound = Schema.optionalKey(Schema.encodeTo(Scalar)(wire));
-            const compared = Schema.Struct({ not: Schema.optionalKey(listed), gt: bound, gte: bound, lt: bound, lte: bound, between: Schema.optionalKey(Schema.Tuple([bound.schema, bound.schema])) }).check(Schema.isMinProperties(1));
+            const compared = Schema.Struct({ not: Schema.optionalKey(listed), ...Struct.Record(Struct.keys(TableDefinition.comparisons), bound), between: Schema.optionalKey(Schema.Tuple([bound.schema, bound.schema])) }).check(Schema.isMinProperties(1));
             return Schema.optionalKey(Schema.Union([listed, compared]));
         }),
     );

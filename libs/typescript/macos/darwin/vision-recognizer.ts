@@ -3,7 +3,6 @@ import { PdfError } from '@rasm/pdf/errors';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
-import type { Quad } from '@rasm/vector/primitives/quad';
 import { Array, Effect, Layer, Match, Option, Schema, String, Struct, Tuple, flow } from 'effect';
 import { Vision } from '#/vision';
 
@@ -13,8 +12,8 @@ const ENGINE = { _tag: 'Failed', engine: 'vision' } as const satisfies PdfError[
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Word = { readonly text: string; readonly quad: Quad; readonly confidence: number; readonly isJoined?: boolean };
-type Line = { readonly words: Array.NonEmptyReadonlyArray<Word>; readonly confidence: number };
+type Word = typeof Recognition.Word.Type;
+type Line = typeof Recognition.Line.Type;
 type Block = typeof Recognition.Block.Encoded;
 type PlacedBlock = { readonly block: Block; readonly bounds: Box | undefined; readonly words: readonly Word[] };
 
@@ -32,23 +31,15 @@ const joinWords = (line: string, words: Array.NonEmptyReadonlyArray<Word>): Arra
     })[1];
 
 const toLines = (lines: readonly (typeof Vision.Line.Type)[]): readonly Line[] =>
-    lines.flatMap(({ text, words, quad, confidence }) =>
-        Option.fromUndefinedOr(confidence).pipe(
-            Option.orElse(() => Array.findFirst(words, (word) => Option.fromUndefinedOr(word.confidence))),
-            Option.flatMap((score) =>
-                Option.liftPredicate(
-                    words.flatMap((word) => (word.quad !== undefined && String.hasNonWhitespace(word.text) ? [{ text: word.text, quad: word.quad, confidence: word.confidence ?? score }] : [])),
-                    Array.isArrayNonEmpty,
-                ).pipe(
-                    Option.filter((tokens) => tokens.length === words.length),
-                    Option.map((tokens) => joinWords(text, tokens)),
-                    Option.orElse(() => (String.hasNonWhitespace(text) ? Option.map(Option.fromUndefinedOr(quad), (lineQuad) => Array.of({ text, quad: lineQuad, confidence: score })) : Option.none())),
-                    Option.map((lineWords): Line => ({ words: lineWords, confidence: score })),
-                ),
-            ),
-            Option.toArray,
-        ),
-    );
+    lines.flatMap((line) => {
+        const score = line.confidence ?? line.words.find((word) => word.confidence !== undefined)?.confidence;
+        return Array.fromNullishOr(score).flatMap((value): readonly Line[] => {
+            const token = ({ text, quad, confidence }: (typeof line.words)[number]): readonly Word[] => (quad !== undefined && String.hasNonWhitespace(text) ? [{ text, quad, confidence: confidence ?? value }] : []);
+            const tokens = line.words.flatMap(token);
+            const words = Array.isArrayNonEmpty(tokens) && tokens.length === line.words.length ? joinWords(line.text, tokens) : token(line);
+            return Array.isReadonlyArrayNonEmpty(words) ? [{ words, confidence: value }] : [];
+        });
+    });
 
 const ownersOf = (words: Iterable<Word>): ReadonlyMap<string, readonly Word[]> => Map.groupBy(words, ({ text }) => text.normalize());
 
@@ -61,7 +52,10 @@ const withoutOwned = (lines: readonly Line[], owners: ReadonlyMap<string, readon
     );
 
 const wordsIn = (lines: readonly Line[]): readonly Word[] => lines.flatMap(({ words }) => words);
-const lineBounds = (lines: readonly Line[]): Box | undefined => Option.getOrUndefined(Box.unionAll(wordsIn(lines).map(({ quad }) => quad.bounds)));
+const placed = (block: Extract<typeof Recognition.Block.Type, { readonly _tag: 'Heading' | 'Paragraph' }>, bounds?: Box): PlacedBlock => {
+    const words = wordsIn(block.lines);
+    return { block, bounds: bounds ?? Option.getOrUndefined(Box.unionAll(words.map(({ quad }) => quad.bounds))), words };
+};
 
 const blockLines = (block: Block): readonly (typeof Recognition.Line.Encoded)[] =>
     Match.value(block).pipe(
@@ -71,10 +65,7 @@ const blockLines = (block: Block): readonly (typeof Recognition.Line.Encoded)[] 
     );
 
 const project = ({ text, title, paragraphs, lists, tables }: typeof Vision.Container.Type): readonly PlacedBlock[] => {
-    const headings = Array.fromNullishOr(title).map(({ lines: raw, bounds }): PlacedBlock => {
-        const lines = toLines(raw);
-        return { block: { _tag: 'Heading', level: 1, lines }, bounds: bounds ?? lineBounds(lines), words: wordsIn(lines) };
-    });
+    const headings = Array.fromNullishOr(title).map(({ lines, bounds }) => placed({ _tag: 'Heading', level: 1, lines: toLines(lines) }, bounds));
     const listBlocks = lists.map(({ bounds, items }): PlacedBlock => {
         const contents = items.map(({ content }) => project(content));
         return { block: { _tag: 'List', items: contents.map((item) => item.flatMap(({ block }) => blockLines(block))) }, bounds, words: contents.flatMap((item) => item.flatMap(({ words }) => words)) };
@@ -92,7 +83,7 @@ const project = ({ text, title, paragraphs, lists, tables }: typeof Vision.Conta
     const structured = [...headings, ...listBlocks, ...tableBlocks];
     const owners = ownersOf(structured.flatMap(({ words }) => words));
     const paragraphLines = paragraphs.map(({ lines }) => toLines(lines));
-    const paragraph = (lines: readonly Line[]): readonly PlacedBlock[] => (Array.isReadonlyArrayNonEmpty(lines) ? [{ block: { _tag: 'Paragraph', lines }, bounds: lineBounds(lines), words: wordsIn(lines) }] : []);
+    const paragraph = (lines: readonly Line[]): readonly PlacedBlock[] => (Array.isReadonlyArrayNonEmpty(lines) ? [placed({ _tag: 'Paragraph', lines })] : []);
     const paragraphPerLine = (lines: readonly Line[]) => lines.flatMap((line) => paragraph([line]));
     const paragraphBlocks = paragraphLines.flatMap((lines) => {
         const remainder = withoutOwned(lines, owners);

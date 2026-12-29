@@ -1,3 +1,4 @@
+import { pairs } from 'd3-array';
 import { Array, Duration, Effect, Schema } from 'effect';
 import { Command } from 'effect/ui';
 
@@ -13,8 +14,8 @@ const notesOf = (line: typeof Line.Type, start: number, end: number) => {
     const first = line[0]?.position ?? 0;
     const last = line.at(-1)?.position ?? first;
     const times = line.map(({ position }) => start + ((end - start) * (position - first)) / (last - first || 1));
-    const edges = [start, ...Array.zipWith(times, times.slice(1), (before, after) => (before + after) / 2), end];
-    return Array.zip(Array.zip(line, times), Array.window(edges, 2)).flatMap(([[{ height }, time], [from, until]], index) => (height === null ? [] : [{ height, time, from, until, isFirst: (line[index - 1]?.height ?? null) === null, isLast: (line[index + 1]?.height ?? null) === null }]));
+    const edges = [start, ...pairs(times, (before, after) => (before + after) / 2), end];
+    return Array.zip(Array.zip(line, times), pairs(edges)).flatMap(([[{ height }, time], [from, until]], index) => (height === null ? [] : [{ height, time, from, until, isFirst: (line[index - 1]?.height ?? null) === null, isLast: (line[index + 1]?.height ?? null) === null }]));
 };
 
 const play = (context: AudioContext, line: typeof Line.Type, { duration = Duration.clamp(Duration.millis(50 * line.length), { minimum: Duration.seconds(3), maximum: Duration.seconds(10) }), pitch: { low, high } = { low: 220, high: 880 }, volume = 0.2 }: typeof Voice.Type) =>

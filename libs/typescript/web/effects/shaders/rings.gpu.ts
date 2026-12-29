@@ -12,15 +12,15 @@ const Rings = program({
         'use gpu';
         const distance = std.length(p);
         const bearing = p.div(std.max(distance, 1e-4));
-        const reach = distance * (1 + params.wobble * Random.gradientNoise(d.vec3f(bearing.mul(1.6), ShaderInputs.time() * 0.3)));
-        const growth = std.fract(ShaderInputs.time() * params.speed);
+        const reach = distance * (1 + params.wobble * Random.gradientNoise(d.vec3f(bearing.mul(1.6), ShaderInputs.frame.$.time * 0.3)));
+        const growth = std.fract(ShaderInputs.frame.$.time * params.speed);
         const order = (reach - params.radius) / params.spacing - growth;
         const near = std.clamp(std.round(order), -1, params.count - 1);
         const off = std.abs(order - near) * params.spacing;
         const width = ShaderInputs.hairline(params.width, ShaderInputs.footprint(p));
         const line = (std.exp(-(off * off) / (width.x * width.x)) + params.glow * std.exp(-off / (width.x * 6))) * width.y;
         const age = (near + growth + 1) / (params.count + 1);
-        const lag = std.fract(ShaderInputs.bearing(p) + ShaderInputs.time() * params.spin);
+        const lag = std.fract(ShaderInputs.bearing(p) + ShaderInputs.frame.$.time * params.spin);
         const disc = params.disc * (1 - std.smoothstep(params.radius * 0.97, params.radius * 1.03, reach));
         return d.vec2f(std.max(line * std.mix(1, std.pow(lag, 6), params.sweep) * std.exp(-age * params.falloff), disc), age);
     },

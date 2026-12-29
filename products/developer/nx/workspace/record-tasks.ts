@@ -28,44 +28,46 @@ const levelRequests = Metric.gauge('compiler.cache.level.requests', { attributes
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Counts = Schema.Record(Schema.String, Schema.Finite);
-const Languages = Schema.Struct({ counts: Counts });
 const CompilerCache = Schema.fromJsonString(
     Schema.Struct({
         stats: Schema.Struct({
-            ...Struct.Record(['cache_hits', 'cache_misses', 'cache_errors'], Languages),
+            ...Struct.Record(['cache_hits', 'cache_misses', 'cache_errors'], Schema.Struct({ counts: Counts })),
             ...Struct.Record(['cache_timeouts', 'cache_read_errors', 'cache_write_errors'], Schema.Finite),
             not_cached: Counts,
             multi_level: Schema.Struct({ name: Schema.String, ...Struct.Record(['hits', 'misses', 'writes'], Schema.Finite) }).pipe(Schema.Array, Schema.NullOr),
         }),
     }),
 );
-const LintCache = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ hit_count: Schema.optionalKey(Schema.Finite), miss_count: Schema.optionalKey(Schema.Finite) })));
+const LintCache = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct(Struct.Record(['hit_count', 'miss_count'], Schema.optionalKey(Schema.Finite)))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const nanos = (millis: number) => BigInt(Math.round(millis)) * 1_000_000n;
 
-const classify = ({ status, task }: TaskResult) => ({
-    ...task.target,
-    ...Struct.pick(task, ['id', 'hash']),
-    inputs: Record.fromIterableWith(
-        Map.groupBy(status === 'success' && isCacheableTask(task) ? Record.toEntries(task.hashDetails?.nodes ?? {}) : [], ([input]) => (input.startsWith(`${task.target.project}:`) ? 'project' : (Struct.keys(inputKinds).find((kind) => inputKinds[kind].test(input)) ?? 'dependencies'))),
-        ([kind, parts]) => [`nx.task.input.${kind}`, hashArray(parts.flat())],
-    ),
-    outcome: ({ success: isCacheableTask(task) ? 'miss' : 'uncacheable', failure: 'failure', stopped: 'stopped', skipped: 'skipped', 'local-cache': 'local_hit', 'local-cache-kept-existing': 'local_kept', 'remote-cache': 'remote_hit' } as const)[status],
-    interval: task.continuous === true || task.startTime === undefined || task.endTime === undefined ? undefined : ([task.startTime, Math.max(task.startTime, task.endTime)] as const),
-});
+const classify = ({ status, task }: TaskResult) => {
+    const cacheable = status === 'success' && isCacheableTask(task);
+    return {
+        ...task.target,
+        ...Struct.pick(task, ['id', 'hash']),
+        inputs: Record.fromIterableWith(
+            Map.groupBy(cacheable ? Record.toEntries(task.hashDetails?.nodes ?? {}) : [], ([input]) => (input.startsWith(`${task.target.project}:`) ? 'project' : (Struct.keys(inputKinds).find((kind) => inputKinds[kind].test(input)) ?? 'dependencies'))),
+            ([kind, parts]) => [`nx.task.input.${kind}`, hashArray(parts.flat())],
+        ),
+        outcome: ({ success: cacheable ? 'miss' : 'uncacheable', failure: 'failure', stopped: 'stopped', skipped: 'skipped', 'local-cache': 'local_hit', 'local-cache-kept-existing': 'local_kept', 'remote-cache': 'remote_hit' } as const)[status],
+        interval: task.continuous === true || task.startTime === undefined || task.endTime === undefined ? undefined : ([task.startTime, Math.max(task.startTime, task.endTime)] as const),
+    };
+};
 
 const cpuTime = Effect.sync(() => {
     const { user, system } = cpuUsage();
     return { 'process.cpu.time': (user + system) / 1e6 };
 });
 
-const modifiedDuring = (variable: string, startTime: number, endTime: number) =>
+const modified = (variable: string) =>
     Config.String(variable).pipe(
         Effect.flatMap((path) => FileSystem.FileSystem.use((files) => files.stat(path))),
-        Effect.map(({ mtime }) => Option.exists(mtime, (at) => Number.between(at.getTime(), { minimum: startTime, maximum: endTime }))),
-        Effect.orElseSucceed(() => false),
+        Effect.map(Struct.get('mtime')),
+        Effect.orElseSucceed(Option.none<Date>),
     );
 
 const processModule = Effect.promise(() => import('@rasm/process/run'));
@@ -74,13 +76,7 @@ const compilerRows = Config.String('RUSTC_WRAPPER').pipe(
     Effect.filterOrFail((wrapper) => basename(wrapper) === caches.compiler),
     Effect.flatMap((wrapper) => Effect.flatMap(processModule, ({ runProcess }) => runProcess([wrapper, '--show-stats', '--stats-format', 'json']))),
     Effect.flatMap(({ stdout }) => Schema.decodeEffect(CompilerCache)(stdout)),
-    Effect.zip(
-        Config.String('SCCACHE_SERVER_UDS').pipe(
-            Effect.flatMap((socket) => FileSystem.FileSystem.use((files) => files.stat(socket))),
-            Effect.map(({ mtime }) => Record.getSomes({ [ATTR_PROCESS_CREATION_TIME]: Option.map(mtime, (startTime) => startTime.toISOString()) })),
-            Effect.orElseSucceed(Record.empty<string, string>),
-        ),
-    ),
+    Effect.zip(Effect.map(modified('SCCACHE_SERVER_UDS'), (mtime) => Record.getSomes({ [ATTR_PROCESS_CREATION_TIME]: Option.map(mtime, (startTime) => startTime.toISOString()) }))),
     Effect.map(([{ stats }, server]) =>
         [
             ...Record.toEntries({ hit: stats.cache_hits.counts, miss: stats.cache_misses.counts, error: stats.cache_errors.counts, uncacheable: stats.not_cached }).flatMap(([outcome, counts]) =>
@@ -103,22 +99,28 @@ const lintRows = Effect.flatMap(processModule, ({ runProcess }) => runProcess([c
     Effect.orElseSucceed(() => []),
 );
 
-const recordCacheRequests = (executed: readonly Pick<ReturnType<typeof classify>, 'project' | 'target'>[], startTime: number, endTime: number) =>
+const recordCacheRequests = (executed: readonly Pick<Task['target'], 'project' | 'target'>[], startTime: number, endTime: number) =>
     Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
         Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
         Effect.andThen(
             Effect.gen(function* () {
                 const nodes = yield* Effect.try({ try: () => readCachedProjectGraph().nodes, catch: () => new Cause.NoSuchElementError() }).pipe(Effect.orElseSucceed(Record.empty<string, ProjectGraphProjectNode>));
-                const technologiesOf = ({ project, target }: Pick<ReturnType<typeof classify>, 'project' | 'target'>) => nodes[project]?.data.targets?.[target]?.metadata?.technologies ?? [];
-                const touchedCompiler = executed.some((task) => {
-                    const technologies = technologiesOf(task);
-                    return technologies.length > 0 ? technologies.some((technology) => COMPILER_TECHNOLOGIES.has(technology)) : COMPILER_TARGET.test(task.target);
-                });
-                const touchedLint = executed.some((task) => {
-                    const technologies = technologiesOf(task);
-                    return /^(?:check|fix)/v.test(task.target) && (technologies.length > 0 ? technologies.some((technology) => LINT_TECHNOLOGIES.has(technology)) : LINT_TARGET.test(task.target));
-                });
-                const [readCompiler, readLint] = yield* Effect.all([touchedCompiler ? Effect.succeed(true) : modifiedDuring('SCCACHE_SERVER_UDS', startTime, endTime), touchedLint ? Effect.succeed(true) : modifiedDuring('CTCACHE_DIR', startTime, endTime)]);
+                const touched = (technologies: ReadonlySet<string>, fallback: RegExp, variable: string, eligible = executed) =>
+                    eligible.some(({ project, target }) => {
+                        const declared = nodes[project]?.data.targets?.[target]?.metadata?.technologies ?? [];
+                        return declared.length > 0 ? declared.some((technology) => technologies.has(technology)) : fallback.test(target);
+                    })
+                        ? Effect.succeed(true)
+                        : Effect.map(modified(variable), (mtime) => Option.exists(mtime, (at) => Number.between(at.getTime(), { minimum: startTime, maximum: endTime })));
+                const [readCompiler, readLint] = yield* Effect.all([
+                    touched(COMPILER_TECHNOLOGIES, COMPILER_TARGET, 'SCCACHE_SERVER_UDS'),
+                    touched(
+                        LINT_TECHNOLOGIES,
+                        LINT_TARGET,
+                        'CTCACHE_DIR',
+                        executed.filter(({ target }) => /^(?:check|fix)/v.test(target)),
+                    ),
+                ]);
                 const tools = yield* Effect.all([...(readCompiler ? [compilerRows] : []), ...(readLint ? [lintRows] : [])]);
                 yield* Effect.forEach(tools.flat(), ([requests, attributes, count]) => requests.pipe(Metric.withAttributes(attributes), Metric.update(count)), { discard: true });
             }),
@@ -184,15 +186,7 @@ const handBack = Effect.fnUntraced(function* ({ argv, selection, taskResults, wo
             members.filter(({ project, target }) => !members.some((other) => other.project === project && target.startsWith(`${other.target}--`))),
         );
     const describe = ({ id, platforms }: (typeof rows)[number]) => `${id} (${platforms.join(', ')})`;
-    const byTargets = <A extends Task['target']>(chosen: readonly A[]) =>
-        Record.toEntries(
-            Array.groupBy(Record.values(Array.groupBy(chosen, ({ project }) => project)), (targets) =>
-                targets
-                    .map(({ target }) => target)
-                    .toSorted()
-                    .join(),
-            ),
-        );
+    const byTargets = <A extends Task['target']>(chosen: readonly A[]) => Record.toEntries(Array.groupBy(Record.values(Array.groupBy(chosen, ({ project }) => project)), (targets) => targets.map(Struct.get('target')).toSorted().join()));
     const destinations = requestsByDestination(remote);
     const uncheckedElsewhere = requestsByDestination(none).flat().map(describe);
     const allUnchecked = [...uncheckedElsewhere, ...requestsByDestination(callerRows).flat().map(describe), ...destinations.flat().map(describe)];

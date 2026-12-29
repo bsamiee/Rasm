@@ -2449,9 +2449,6 @@ importers:
       d3-array:
         specifier: 'catalog:'
         version: 3.2.5
-      d3-path:
-        specifier: 'catalog:'
-        version: 3.1.1
       d3-shape:
         specifier: 'catalog:'
         version: 3.2.1
@@ -2486,9 +2483,6 @@ importers:
       '@types/d3-array':
         specifier: 'catalog:'
         version: 3.2.2
-      '@types/d3-path':
-        specifier: 'catalog:'
-        version: 3.1.1
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)

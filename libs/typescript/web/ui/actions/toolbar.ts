@@ -18,7 +18,7 @@ type Field<Msg, R> = Html.VoidElement<Msg, R, Html.EventsOf<'input'>, HTMLInputE
 interface Options<Msg, R> extends Part {
     readonly key?: string | undefined;
     readonly label: string;
-    readonly axis?: 'inline' | 'block' | undefined;
+    readonly axis?: Part<'group'>['axis'];
     readonly actions: readonly Tool<Msg, R>[];
     readonly trailing?: View.Input<Msg, R> | ((field: Field<Msg, R>) => View.Input<Msg, R>);
     readonly grows?: number | undefined;
@@ -53,24 +53,15 @@ const ToolbarState = Part(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const getGroupLabel = <Msg, R>(tool: Tool<Msg, R>) => {
-    const group = Predicate.isFunction(tool) ? '' : (tool.group ?? '');
-    return Predicate.isString(group) ? group : group.label;
-};
-
-const isMenu = <Msg, R>(tool: ActionButton<Msg, R> | ActionMenu<Msg, R>): tool is ActionMenu<Msg, R> => 'actions' in tool;
-
-const listMenuAction = <Msg, R>(tool: Tool<Msg, R>): ActionMenu<Msg, R>['actions'] => (Predicate.isFunction(tool) || tool.collapse !== 'menu' || (!isMenu(tool) && tool.part !== undefined) ? [] : [isMenu(tool) ? tool : { ...tool, part: undefined }]);
-
-const drawAction = <Msg, R>(h: Html.H<Msg>, tool: ActionButton<Msg, R> | ActionMenu<Msg, R>, styles: Part, button: ButtonElement<Msg, R>, link: () => Html.Element<Msg, R, Html.EventsOf<'a'>, HTMLAnchorElement, 'a'>): View.Content<Msg, R | AtomRegistry.AtomRegistry> => {
-    const defaults = { variant: 'ghost', ...styles } as const;
-    const drawButton = (action: ActionButton<Msg, R>) => (action.href === undefined ? ActionButton(h, { ...defaults, ...action, element: button }) : ActionButton(h, { ...defaults, ...action, element: link().attr('data-collapse', action.collapse) }));
-    return isMenu(tool) ? ActionMenu(h, { ...styles, ...tool, trigger: ActionButton(h, { ...defaults, label: tool.label, leading: tool.leading, disabled: tool.disabled, element: button }) }) : drawButton(tool);
-};
+const listMenuAction = <Msg, R>(tool: Tool<Msg, R>): ActionMenu<Msg, R>['actions'] => (Predicate.isFunction(tool) || tool.collapse !== 'menu' || (!('actions' in tool) && tool.part !== undefined) ? [] : ['actions' in tool ? tool : { ...tool, part: undefined }]);
 
 const ActionToolbar = <Msg, R = never>(h: Html.H<Msg>, { key, label, axis = 'inline', actions, trailing, grows, ...styles }: Options<Msg, R>): View.Child<Msg, R | AtomRegistry.AtomRegistry> => {
-    const tools = actions.map((tool, index) => ({ tool, collapse: Predicate.isFunction(tool) ? undefined : tool.collapse, value: Predicate.isFunction(tool) ? `${index}` : (tool.id ?? tool.label), menuActions: listMenuAction(tool) }));
-    const sections = Array.match(tools, { onEmpty: () => [], onNonEmpty: Array.groupWith((left, right) => getGroupLabel(left.tool) === getGroupLabel(right.tool)) });
+    const tools = actions.map((tool, index) => {
+        const action = Predicate.isFunction(tool) ? undefined : tool;
+        const group = action?.group ?? '';
+        return { tool, group: Predicate.isString(group) ? group : group.label, collapse: action?.collapse, value: action?.id ?? action?.label ?? `${index}`, menuActions: listMenuAction(tool) };
+    });
+    const sections = Array.match(tools, { onEmpty: () => [], onNonEmpty: Array.groupWith((left, right) => left.group === right.group) });
     const menuTools = tools.filter(({ menuActions }) => menuActions.length > 0);
     const extraValues = [...(menuTools.length === 0 ? [] : [menuValue]), ...(Predicate.isFunction(trailing) ? [fieldValue] : [])];
     return ToolbarState(h, {
@@ -78,15 +69,18 @@ const ActionToolbar = <Msg, R = never>(h: Html.H<Msg>, { key, label, axis = 'inl
         props: {
             collapsible: tools.some(({ collapse }) => collapse !== undefined),
             menuValues: menuTools.map(({ value }) => value),
-            toolbar: { items: [...tools.map(({ value }) => value), ...extraValues].map((value) => ({ value })), groups: sections.map(([{ tool }]) => ({ value: getGroupLabel(tool) })).filter(({ value }) => value !== ''), orientation: axis === 'block' ? 'vertical' : 'horizontal' },
+            toolbar: { items: [...tools.map(({ value }) => value), ...extraValues].map((value) => ({ value })), groups: sections.map(([{ group }]) => ({ value: group })).filter(({ value }) => value !== ''), orientation: axis === 'block' ? 'vertical' : 'horizontal' },
         },
         view: (toolbar) => {
+            const defaults = { variant: 'ghost', ...styles } as const;
             const drawTool = ({ tool, value, collapse, menuActions }: (typeof tools)[number]) => {
                 const button = toolbar.button({ element: h.button.key(value).attr('data-collapse', collapse === 'menu' && menuActions.length === 0 ? undefined : collapse), value });
-                return Predicate.isFunction(tool) ? tool(button) : drawAction(h, tool, styles, button, () => toolbar.link({ element: h.a.key(value), value }));
+                const drawButton = (action: ActionButton<Msg, R>) => (action.href === undefined ? ActionButton(h, { ...defaults, ...action, element: button }) : ActionButton(h, { ...defaults, ...action, element: toolbar.link({ element: h.a.key(value), value }).attr('data-collapse', action.collapse) }));
+                const drawAction = (action: ActionMenu<Msg, R> | ActionButton<Msg, R>) => ('actions' in action ? ActionMenu(h, { ...styles, ...action, trigger: ActionButton(h, { ...defaults, label: action.label, leading: action.leading, disabled: action.disabled, element: button }) }) : drawButton(action));
+                return Predicate.isFunction(tool) ? tool(button) : drawAction(tool);
             };
             const content = sections.flatMap((section, index) => {
-                const name = getGroupLabel(section[0].tool);
+                const name = section[0].group;
                 const buttons = section.map(drawTool);
                 return [
                     index === 0 ? undefined : toolbar.separator(Part(h.div, 'separator')).key(`separator-${index}`),
@@ -106,7 +100,7 @@ const ActionToolbar = <Msg, R = never>(h: Html.H<Msg>, { key, label, axis = 'inl
                     key: menuValue,
                     label: toolbar.words.actions,
                     actions: menuTools.flatMap(({ menuActions }) => menuActions),
-                    trigger: ActionButton(h, { variant: 'ghost', ...styles, shape: 'square', label: toolbar.words.actions, leading: h.span.attrs({ class: 'part-menuEllipsis', 'aria-hidden': 'true' }), element: toolbar.button({ element: h.button.key(menuValue).attr('data-collapse-menu', ''), value: menuValue }) }),
+                    trigger: ActionButton(h, { ...defaults, shape: 'square', label: toolbar.words.actions, leading: h.span.attrs({ class: 'part-menuEllipsis', 'aria-hidden': 'true' }), element: toolbar.button({ element: h.button.key(menuValue).attr('data-collapse-menu', ''), value: menuValue }) }),
                 });
             return toolbar
                 .root(h.div.attrs({ 'aria-label': label, 'data-grows': grows === undefined ? undefined : '', style: grows === undefined ? undefined : `--grows: ${grows}` }))

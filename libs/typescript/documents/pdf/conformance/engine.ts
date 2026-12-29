@@ -1,4 +1,4 @@
-import { Array, Context, DateTime, Duration, Effect, Exit, Match, Number, Option, Record, Schema, SchemaTransformation, type Scope } from 'effect';
+import { Array, Context, DateTime, Duration, Effect, Exit, Match, Number, Option, Record, Schema, SchemaTransformation, type Scope, Struct } from 'effect';
 import type { KuraOptions } from 'kura-pdf-wasm';
 import { Finding } from '#/conformance/finding';
 import { Standard } from '#/conformance/standard';
@@ -9,7 +9,7 @@ import { PdfObject } from '#/object';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINE = 'kura' as const satisfies Finding['source'];
-const REJECTIONS = new Map<string, 'Malformed' | 'Missing' | 'Unavailable' | 'PasswordRequired' | 'Unsupported' | 'Nonconforming'>(
+const REJECTIONS = new Map(
     Record.collect(
         {
             Malformed: ['PARSE_ERROR', 'NESTING_TOO_DEEP'],
@@ -33,8 +33,8 @@ const REJECTIONS = new Map<string, 'Malformed' | 'Missing' | 'Unavailable' | 'Pa
                 'EMBED_SOURCE_UNSUPPORTED_LEVEL',
                 'NOT_PDFA',
             ],
-        } as const,
-        (tag, codes) => codes.map((code) => [code, tag] as const),
+        } as const satisfies Partial<Record<PdfError['reason']['_tag'], readonly string[]>>,
+        (tag, codes) => codes.map((code): readonly [string, typeof tag] => [code, tag]),
     ).flat(),
 );
 
@@ -52,8 +52,7 @@ type Job = {
 };
 
 const Issues = Schema.Struct({
-    code: Schema.NonEmptyString,
-    detail: Schema.String,
+    ...Struct.pick(Finding.fields, ['code', 'detail']),
     severity: Schema.Literals([1, 2, 3]).transform(Finding.Severity.literals),
     pages: Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: Number.decrement, encode: Number.increment })))),
     fixed: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
@@ -72,10 +71,9 @@ class ConformanceEngine extends Context.Reference<(input: Uint8Array, job: Job) 
         const { password } = document;
         const subject = Option.match(Option.filter(job.level, isStandard), { onNone: () => 'document', onSome: Standard.designation });
         const raw = yield* execute(yield* document.bytes, { ...job, options: { ...options, ...(password !== undefined && { password }) } });
-        return yield* Option.match(decodeRejected(raw), {
-            onNone: () => decodeAccepted(raw).pipe(Effect.mapBoth({ onFailure: PdfError.from({ _tag: 'Failed', engine: ENGINE }, subject), onSuccess: ({ issues, analysis, ...outcome }) => ({ ...outcome, findings: [...issues, ...analysis].map((issue) => Finding.make({ ...issue, source: ENGINE })) }) })),
-            onSome: (rejected) => Effect.fail(PdfError.of(reason(rejected, password), subject, rejected)),
-        });
+        const decoded = yield* decodeOutcome(raw).pipe(Effect.mapError(PdfError.from({ _tag: 'Failed', engine: ENGINE }, subject)));
+        const { issues, analysis, ...outcome } = decoded.ok ? decoded : yield* PdfError.of(reason(decoded, password), subject, decoded);
+        return { ...outcome, findings: [...issues, ...analysis].map((issue) => Finding.make({ ...issue, source: ENGINE })) };
     }, Effect.scoped);
 }
 
@@ -84,8 +82,7 @@ class ConformanceEngine extends Context.Reference<(input: Uint8Array, job: Job) 
 const encodeDate = Schema.encodeSync(PdfObject.Date);
 const isStandard = Schema.is(Standard);
 const decodeStandard = Schema.decodeUnknownOption(Standard);
-const decodeRejected = Schema.decodeUnknownOption(Rejection);
-const decodeAccepted = Schema.decodeUnknownEffect(Accepted);
+const decodeOutcome = Schema.decodeUnknownEffect(Schema.Union([Rejection, Accepted]));
 
 const reason = ({ errorCode, suggestedLevel }: typeof Rejection.Type, password: string | undefined): PdfError['reason'] =>
     Match.value(REJECTIONS.get(errorCode) ?? 'Failed').pipe(

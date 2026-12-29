@@ -145,8 +145,9 @@ const findSpannedHues = (hues: Array.NonEmptyReadonlyArray<number>, corners: rea
     const angles = corners.flatMap((corner) => Array.fromNullishOr(spaces.OKLab.to(spaces.OKLCH, [...corner])[2]));
     const [first = 0] = angles;
     const offsets = angles.map((angle) => constrain(angle - first + 180) - 180);
-    const start = first + Number.ReducerMin.combineAll(offsets);
-    const width = Number.ReducerMax.combineAll(offsets) - Number.ReducerMin.combineAll(offsets);
+    const minimum = Number.ReducerMin.combineAll(offsets);
+    const start = first + minimum;
+    const width = Number.ReducerMax.combineAll(offsets) - minimum;
     const from = bisectLeft(hues, constrain(start));
     return Array.unfold(from, (position) =>
         Option.map(

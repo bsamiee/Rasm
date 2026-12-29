@@ -24,8 +24,6 @@ import { WorkIndex } from '#/site/work-index';
 
 const LARGE_CARD_WIDTH = 1200;
 
-const slots = ['first', 'second'] as const;
-
 const work = SiteRoute.Work();
 const topHref = `${SiteRoute.print(work)}#top`;
 const workHref = `${SiteRoute.print(work)}#work`;
@@ -51,13 +49,14 @@ const PageModel = Schema.Struct({
     pushed: Schema.Boolean,
 });
 
+const position = { current: project, visibleId: project };
 const PageMessage = UiSchema.TaggedEnum({
     Arrived: { route: SiteRoute, landing: Schema.Boolean },
     Navigated: { route: SiteRoute },
     FollowedSection: { route: SiteRoute, section: Schema.String },
     PickedEntry: { href: Schema.String },
-    RestedEntry: { current: project, visibleId: project },
-    LeftEntry: { current: project, visibleId: project },
+    RestedEntry: position,
+    LeftEntry: position,
     SelectedComposition: { project: Portfolio.Entry.fields.id, composition },
     OpenedContactSheet: { project: Portfolio.Entry.fields.id, composition },
     OpenedPicture: { project, composition, slot: Schema.Int },
@@ -88,7 +87,7 @@ const layerOf = (route: typeof SiteRoute.Type) => {
     return { editing: edit !== undefined, overviewed, picture: viewed, open: edit !== undefined || overviewed !== null || viewed !== undefined };
 };
 
-const slotOf = (viewed: (typeof PageModel.Type)['picture']) => Array.findFirstIndex(slots, (slot) => slot === viewed).pipe(Option.getOrUndefined);
+const slotOf = (viewed: (typeof PageModel.Type)['picture']) => Array.findFirstIndex(SiteRoute.slots, (slot) => slot === viewed).pipe(Option.getOrUndefined);
 
 const showLayer = (model: typeof PageModel.Type, route: typeof SiteRoute.Type) => {
     const { editing, overviewed, picture: viewed, open } = layerOf(route);
@@ -135,21 +134,20 @@ const Reach = Command.make('SitePage.Reach', { args: { section: Schema.String, f
     }),
 );
 
-const Rest = Command.make('SitePage.Rest', { args: { current: project, visibleId: project } }, ({ current, visibleId }) =>
+const Rest = Command.make('SitePage.Rest', { args: position }, ({ current, visibleId }) =>
     committed(() => {
-        const title = current === undefined ? undefined : document.getElementById(SiteRoute.heading({ id: current }))?.getBoundingClientRect();
+        const title = current === undefined ? undefined : document.getElementById(SiteRoute.heading(current))?.getBoundingClientRect();
         return title !== undefined && title.bottom > 0 && title.top < innerHeight ? Component.noop : PageMessage.LeftEntry({ current, visibleId });
     }),
 );
 
 const pictured = Match.type<typeof Placement.Type>().pipe(
-    Match.when({ kind: 'image' }, ({ asset }): readonly (typeof Asset.cases.image.Type)[] => [asset]),
-    Match.when({ kind: 'video' }, ({ poster }) => Array.fromNullishOr(poster)),
-    Match.orElse(() => []),
+    Match.when({ kind: 'image' }, ({ asset }) => Option.some(asset)),
+    Match.when({ kind: 'video' }, ({ poster }) => Option.fromUndefinedOr(poster)),
+    Match.orElse(() => Option.none<typeof Asset.cases.image.Type>()),
 );
-
 const card = (placement: typeof Placement.Type) =>
-    pictured(placement).map((image) => {
+    Option.map(pictured(placement), (image) => {
         const sizes = [...(image.renditions ?? []), image].toSorted((a, b) => a.width - b.width);
         const cardSize = sizes.find((size) => size.width >= LARGE_CARD_WIDTH) ?? image;
         const { width } = cardSize;
@@ -166,7 +164,8 @@ const describe = (portfolio: Portfolio, route: typeof SiteRoute.Type, origin: st
             const title = Labels.joinDetails(entry === undefined ? [site, 'Architecture'] : [Portfolio.Entry.label(entry), site]);
             const description = entry?.description ?? introduction;
             const address = new URL(SiteRoute.Work.href({ search: { project: entry?.id } }), origin).href;
-            const [sharedImage] = [...Array.fromNullishOr(entry?.cover), ...(entry?.compositions.flatMap(({ items }) => items) ?? []), ...Array.fromNullishOr(portfolio.hero)].flatMap(card);
+            const images = [Array.fromNullishOr(entry?.cover), (entry?.compositions ?? []).values().flatMap(({ items }) => items), Array.fromNullishOr(portfolio.hero)];
+            const sharedImage = Option.getOrUndefined(Array.findFirst(images, (placements) => Array.findFirst(placements, card)));
             const shared: Record.ReadonlyRecord<string, string> = {
                 'og:type': 'website',
                 'og:site_name': site,
@@ -199,12 +198,12 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
     update: {
         Arrived: ($, { route, landing }) => {
             const { project: entry, edit } = searched(route);
-            return $.evolve(showLayer($.model, route)).run(...(landing && entry !== undefined ? [Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section: SiteRoute.anchor({ id: entry }) })] : []), ...(edit === undefined ? [] : [focusOpener]));
+            return $.evolve(showLayer($.model, route)).run(...(landing && entry !== undefined ? [Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section: SiteRoute.anchor(entry) })] : []), ...(edit === undefined ? [] : [focusOpener]));
         },
         Navigated: ($, { route }) => $.evolve({ route, selections: (selections) => select(selections, route), ...showLayer($.model, route) }),
         FollowedSection: ($, { route, section }) => {
             const { project: entry } = searched(route);
-            return $.run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section, focus: entry !== undefined && section === SiteRoute.anchor({ id: entry }) ? SiteRoute.heading({ id: entry }) : section }));
+            return $.run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section, focus: entry !== undefined && section === SiteRoute.anchor(entry) ? SiteRoute.heading(entry) : section }));
         },
         PickedEntry: ($, { href }) => $.run(Router.Retry.make({ attempt: { _tag: 'Navigate', href, replace: false, scroll: false } }).pipe(Command.asNoop)),
         RestedEntry: ($, entries) => $.run(Rest.make(entries)),
@@ -212,7 +211,7 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
             $.model.pushed || layerOf($.model.route).open || searched($.model.route).project !== current ? $.model : $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: visibleId, composition: UndefinedOr.map(visibleId, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop)),
         SelectedComposition: ($, { project: entry, composition: compositionId }) => $.run(Router.patchSearch(SiteRoute, work, { project: entry, composition: compositionId, overview: undefined }, { history: layerOf($.model.route).overviewed === null ? 'push' : 'replace' }).pipe(Command.asNoop)),
         OpenedContactSheet: ($, { project: entry, composition: compositionId }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { project: entry, composition: compositionId, overview: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
-        OpenedPicture: ($, { slot, ...search }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { ...search, picture: slots[slot] }, { history: 'push' }).pipe(Command.asNoop)),
+        OpenedPicture: ($, { slot, ...search }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { ...search, picture: SiteRoute.slots[slot] }, { history: 'push' }).pipe(Command.asNoop)),
         OpenedHero: ($) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { picture: 'hero' }, { history: 'push' }).pipe(Command.asNoop)),
         OpenedEditor: ($) => $.evolve({ pushed: true }).run(focusOpener, Router.patchSearch(SiteRoute, work, { edit: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
         RetriedEditor: ($) => $.evolve({ editor: { loaded: true, attempt: $.model.editor.attempt + 1 } }),
@@ -296,7 +295,7 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
                                               Button(h, { onPress: PageMessage.OpenedEditor() }).class('button', 'button-outline').children('Continue editing'),
                                               Button(h, { onPress: PageMessage.ReturnedToPublished() }).class('button', 'button-ghost').children('Return to published'),
                                           ),
-                                WorkIndex(h, { entries: portfolio.entries, active, workHref, href: (entry) => SiteRoute.entry(entry, model.selections[entry.id]), onPick: (href) => PageMessage.PickedEntry({ href }), onRest: (visibleId) => PageMessage.RestedEntry({ current: active, visibleId }) }),
+                                WorkIndex(h, { entries: portfolio.entries, active, workHref, href: (entry) => SiteRoute.entry(entry.id, model.selections[entry.id]), onPick: (href) => PageMessage.PickedEntry({ href }), onRest: (visibleId) => PageMessage.RestedEntry({ current: active, visibleId }) }),
                             ),
                             main: h.div.class('site-content').children(
                                 active === undefined || portfolio.entries.some(({ id }) => id === active) ? undefined : h.p.class('missing-project', 'caption').attr('data-surface', 'panel').children('This project is not published'),
@@ -335,11 +334,11 @@ const SitePage = Html.component({ name: 'SitePage', props: PageProps, model: Pag
                                             fallback: () =>
                                                 h.section
                                                     .class('entry-section')
-                                                    .attr('id', SiteRoute.anchor(entry))
+                                                    .attr('id', SiteRoute.anchor(entry.id))
                                                     .children(
                                                         h.h3
                                                             .class('entry-title')
-                                                            .attrs({ id: SiteRoute.heading(entry), tabindex: '-1' })
+                                                            .attrs({ id: SiteRoute.heading(entry.id), tabindex: '-1' })
                                                             .children(Portfolio.Entry.label(entry)),
                                                         h.p.attr('role', 'alert').children('This entry could not be shown'),
                                                     ),

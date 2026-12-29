@@ -8,19 +8,20 @@ type Failure = McpSchema.InternalError | Cause.NoSuchElementError;
 
 const Running = Schema.Struct({ call: Schema.Natural, tool: Schema.String });
 const Notice = Schema.Struct({ sequence: Schema.Natural, event: Schema.Json, key: Schema.OptionFromOptionalKey(Schema.String) });
+const Count = Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)));
 const Stored = Schema.Struct({
     state: Schema.JsonObject.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    dropped: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+    dropped: Count,
     notices: Schema.Array(Notice).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    calls: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
-    used: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+    calls: Count,
+    used: Count,
     running: Schema.Array(Running).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 
 class HandleState extends Data.Class<
-    Pick<typeof Stored.Type, 'dropped' | 'notices' | 'calls' | 'used'> & {
+    Omit<typeof Stored.Type, 'running' | 'state'> & {
         readonly values: Context.Context<never>;
-        readonly undecoded: Record.ReadonlyRecord<string, Schema.Json>;
+        readonly undecoded: (typeof Stored.Type)['state'];
         readonly deferred: readonly ((state: HandleState) => HandleState)[];
         readonly blocks: readonly McpSchema.ContentBlock[];
         readonly inProgress: number;
@@ -30,11 +31,11 @@ class HandleState extends Data.Class<
     static readonly Running = Running;
     static readonly Stored = Stored;
     static readonly empty = new HandleState({ values: Context.empty(), undecoded: {}, dropped: 0, deferred: [], notices: [], blocks: [], calls: 0, used: 0, inProgress: 0, running: [] });
-    static readonly #storedFields = ['values', 'undecoded', 'dropped', 'notices', 'calls', 'used', 'running'] as const;
+    static readonly #storedFields = ['values', 'undecoded', ...Struct.keys(Struct.omit(Stored.fields, ['state']))] as const;
 
     static readonly storesAlike = (before: HandleState, next: HandleState) => HandleState.#storedFields.every((field) => before[field] === next[field]);
 
-    with(change: Partial<Pick<HandleState, 'values' | 'undecoded' | 'dropped' | 'notices' | 'calls' | 'used' | 'deferred' | 'blocks' | 'inProgress' | 'running'>>) {
+    with(change: Partial<ConstructorParameters<typeof HandleState>[0]>) {
         return new HandleState({ ...this, ...change });
     }
 

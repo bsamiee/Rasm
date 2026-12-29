@@ -26,7 +26,7 @@ const WorkIndex = <Msg>(
                 h.a.class('eyebrow', 'hint').attr('href', options.workHref).children('Index'),
                 Array.match(options.entries, {
                     onEmpty: () => h.a.class('quiet-link').attr('href', options.workHref).children('Selected work'),
-                    onNonEmpty: (entries) => NavigationList(h, { label: 'Projects', links: Array.map(entries, (entry) => ({ label: Portfolio.Entry.label(entry), href: options.href(entry) })), onCurrent: (section) => options.onRest(entries.find((entry) => SiteRoute.anchor(entry) === section)?.id) }),
+                    onNonEmpty: (entries) => NavigationList(h, { label: 'Projects', links: Array.map(entries, (entry) => ({ label: Portfolio.Entry.label(entry), href: options.href(entry) })), onCurrent: (section) => options.onRest(entries.find((entry) => SiteRoute.anchor(entry.id) === section)?.id) }),
                 }),
             ),
         Array.isReadonlyArrayNonEmpty(options.entries)

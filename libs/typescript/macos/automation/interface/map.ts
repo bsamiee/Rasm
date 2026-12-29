@@ -80,22 +80,20 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
         return Array.head(this.application.builds);
     }
 
-    get #entries() {
-        return Record.filter(this.containers, ({ container }) => Equal.equals(container.stats.lastBuild, this.#build));
-    }
+    static readonly #entries = Function.memoize((map: InterfaceMap) => {
+        const build = map.#build;
+        return Record.filter(map.containers, ({ container }) => Equal.equals(container.stats.lastBuild, build));
+    });
 
-    get #menus() {
-        return Record.filter(this.#entries, ({ container }) => container.kind === 'menu');
-    }
+    static readonly #menus = Function.memoize((map: InterfaceMap) => Record.filter(InterfaceMap.#entries(map), ({ container }) => container.kind === 'menu'));
 
     get cachedContainers() {
-        const items = Record.values(this.#menus).flatMap(({ controls }) => Record.values(controls));
-        const labels = items.filter(({ retired }) => Option.isNone(retired)).flatMap(({ label }) => Option.toArray(label));
-        return Record.isEmptyRecord(this.containers) ? Option.none() : Option.some({ build: this.#build, containers: Record.keys(this.#entries), labels: Array.dedupe(labels.flatMap(({ text, source }) => (source === 'recognized' ? [] : [text]))) });
+        const labels = Record.values(InterfaceMap.#menus(this)).flatMap(({ controls }) => Record.values(controls).flatMap(({ label, retired }) => (Option.isNone(retired) && Option.isSome(label) && label.value.source !== 'recognized' ? [label.value.text] : [])));
+        return Record.isEmptyRecord(this.containers) ? Option.none() : Option.some({ build: this.#build, containers: Record.keys(InterfaceMap.#entries(this)), labels: Array.dedupe(labels) });
     }
 
     get unopened() {
-        return Record.toEntries(this.#entries).flatMap(([container, { controls }]) =>
+        return Record.toEntries(InterfaceMap.#entries(this)).flatMap(([container, { controls }]) =>
             Record.toEntries(controls).flatMap(([control, { retired, opens, label, kind, options }]) => {
                 const isUnread = (kind === 'choice' && Option.isNone(options)) || Option.match(opens, { onSome: (target) => !Record.has(this.containers, target), onNone: () => Option.exists(label, ({ text }) => text.endsWith('…') || text.endsWith('...')) });
                 return Option.isNone(retired) && isUnread ? [{ container, control }] : [];
@@ -104,7 +102,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
     }
 
     get coverage(): typeof InterfaceMap.Coverage.Type {
-        const entries = Record.values(this.#entries);
+        const entries = Record.values(InterfaceMap.#entries(this));
         const containers = Record.map(
             Array.groupBy(entries, ({ container }): string => container.kind),
             Array.length,
@@ -113,7 +111,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
     }
 
     menu(opener: string) {
-        const opened = Record.toEntries(this.#menus).flatMap(([locator, entry]) => entry.container.openers.flatMap(({ control, stats }) => (control === opener ? [{ locator, entry, at: stats.lastOpened }] : [])));
+        const opened = Record.toEntries(InterfaceMap.#menus(this)).flatMap(([locator, entry]) => entry.container.openers.flatMap(({ control, stats }) => (control === opener ? [{ locator, entry, at: stats.lastOpened }] : [])));
         return Array.match(opened, { onEmpty: Option.none, onNonEmpty: Function.flow(Array.max(Order.mapInput(DateTime.Order, Struct.get('at'))), Option.some) });
     }
 
@@ -286,25 +284,19 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
         const build = this.#build;
         const path = controlAt(address).key('route');
         const attempt = Result.getSuccess(outcome).pipe(
-            Option.map(({ proof, route, tried }) => ({
-                passed: Option.liftPredicate(route?._tag, isStartingRoute).pipe(Option.filter(() => isProven(proof))),
-                failed: tried.filter(({ failure }) => !isUncertain(failure)).map(Struct.get('route')),
-            })),
+            Option.map(({ proof, route, tried }) => ({ passed: Option.liftPredicate(route?._tag, isStartingRoute).pipe(Option.filter(() => isProven(proof))), failed: tried.filter(({ failure }) => !isUncertain(failure)).map(Struct.get('route')) })),
             Option.filter(({ passed, failed }) => Option.isSome(passed) || Array.isReadonlyArrayNonEmpty(failed)),
         );
-        return Option.match(
-            Option.all({ attempt, route: Option.getSuccess(path.getResult(this.containers)) }),
-            {
-                onNone: () => this,
-                onSome: ({ attempt: { passed, failed }, route }) => {
-                    const prior = Option.filter(route, (proven) => Equal.equals(proven.build, build));
-                    const remembered = Option.flatMap(prior, Struct.get('passed')).pipe(Option.filter((previous) => !failed.includes(previous)));
-                    const best = Option.orElse(passed, () => remembered);
-                    const failures = Array.union(Option.match(prior, { onNone: Array.empty, onSome: Struct.get('failed') }), failed);
-                    return new InterfaceMap({ application: this.application, containers: path.replace(Option.some({ build, passed: best, failed: Array.difference(failures, Option.toArray(best)) }), this.containers) });
-                },
+        return Option.match(Option.all({ attempt, route: Option.getSuccess(path.getResult(this.containers)) }), {
+            onNone: () => this,
+            onSome: ({ attempt: { passed, failed }, route }) => {
+                const prior = Option.filter(route, (proven) => Equal.equals(proven.build, build));
+                const remembered = Option.flatMap(prior, Struct.get('passed')).pipe(Option.filter((previous) => !failed.includes(previous)));
+                const best = Option.orElse(passed, () => remembered);
+                const failures = Array.union(Option.match(prior, { onNone: Array.empty, onSome: Struct.get('failed') }), failed);
+                return new InterfaceMap({ application: this.application, containers: path.replace(Option.some({ build, passed: best, failed: Array.difference(failures, Option.toArray(best)) }), this.containers) });
             },
-        );
+        });
     }
 
     observePointer(pointer: typeof InterfaceTree.Pointer.Type | undefined): InterfaceMap {

@@ -1,10 +1,11 @@
+import type { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Array, Data, Option, Record } from 'effect';
 import { find, get, type PaperSize, series } from 'papersizes-guide';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Paper extends Data.Class<{ readonly width: number; readonly height: number }> {
+class Paper extends Data.Class<typeof Box.Size.Type> {
     static readonly byName = (name: string): Option.Option<Paper> => Option.map(Option.fromNullOr(get(name)), inPoints);
 
     static readonly series = (slug: string): Record.ReadonlyRecord<string, Paper> => Record.fromIterableWith(series(slug), (size) => [size.name, inPoints(size)]);

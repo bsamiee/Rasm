@@ -1,6 +1,6 @@
 import { closeSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { Format } from '@rasm/intl/format';
 import { runProcess } from '@rasm/process/run';
@@ -16,24 +16,21 @@ import { sdk } from '#/sdk';
 
 const { CFBundle, launchd } = sdk.strings;
 const InfoPlist = Schema.Struct({ identifier: Schema.String, version: Schema.String }).pipe(Schema.encodeKeys({ identifier: CFBundle.kCFBundleIdentifierKey, version: 'CFBundleShortVersionString' }));
-const Port = Schema.Union([Schema.Int, Schema.FiniteFromString.check(Schema.isInt()), Schema.String]);
-class LaunchdPlist extends Schema.Opaque<LaunchdPlist>()(
-    Schema.Struct({
-        label: Schema.OptionFromOptionalKey(Schema.String),
-        bundleProgram: Schema.OptionFromOptionalKey(Schema.String),
-        program: Schema.OptionFromOptionalKey(Schema.String),
-        programArguments: Schema.String.pipe(Schema.Array, Schema.OptionFromOptionalKey),
-        exitTimeout: Schema.OptionFromOptionalKey(Schema.Int),
-        sockets: Schema.Record(
-            Schema.String,
-            Schema.ArrayEnsure(
-                Schema.Struct({ host: Schema.OptionFromOptionalKey(Schema.String), port: Schema.OptionFromOptionalKey(Port), path: Schema.OptionFromOptionalKey(Schema.String) }).pipe(
-                    Schema.encodeKeys({ host: launchd.LAUNCH_JOBSOCKETKEY_NODENAME, port: launchd.LAUNCH_JOBSOCKETKEY_SERVICENAME, path: launchd.LAUNCH_JOBSOCKETKEY_PATHNAME }),
-                ),
+const IntegerFromString = Schema.FiniteFromString.check(Schema.isInt());
+const Port = Schema.Union([Schema.Int, IntegerFromString, Schema.String]);
+const LaunchdPlist = Schema.Struct({
+    ...Struct.Record(['label', 'bundleProgram', 'program'], Schema.OptionFromOptionalKey(Schema.String)),
+    programArguments: Schema.String.pipe(Schema.Array, Schema.OptionFromOptionalKey),
+    exitTimeout: Schema.OptionFromOptionalKey(Schema.Int),
+    sockets: Schema.Record(
+        Schema.String,
+        Schema.ArrayEnsure(
+            Schema.Struct({ host: Schema.OptionFromOptionalKey(Schema.String), port: Schema.OptionFromOptionalKey(Port), path: Schema.OptionFromOptionalKey(Schema.String) }).pipe(
+                Schema.encodeKeys({ host: launchd.LAUNCH_JOBSOCKETKEY_NODENAME, port: launchd.LAUNCH_JOBSOCKETKEY_SERVICENAME, path: launchd.LAUNCH_JOBSOCKETKEY_PATHNAME }),
             ),
-        ).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    }).pipe(Schema.encodeKeys({ label: launchd.LAUNCH_JOBKEY_LABEL, bundleProgram: launchd.LAUNCH_JOBKEY_BUNDLEPROGRAM, program: launchd.LAUNCH_JOBKEY_PROGRAM, programArguments: launchd.LAUNCH_JOBKEY_PROGRAMARGUMENTS, exitTimeout: launchd.LAUNCH_JOBKEY_EXITTIMEOUT, sockets: launchd.LAUNCH_JOBKEY_SOCKETS })),
-) {}
+        ),
+    ).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+}).pipe(Schema.encodeKeys({ label: launchd.LAUNCH_JOBKEY_LABEL, bundleProgram: launchd.LAUNCH_JOBKEY_BUNDLEPROGRAM, program: launchd.LAUNCH_JOBKEY_PROGRAM, programArguments: launchd.LAUNCH_JOBKEY_PROGRAMARGUMENTS, exitTimeout: launchd.LAUNCH_JOBKEY_EXITTIMEOUT, sockets: launchd.LAUNCH_JOBKEY_SOCKETS }));
 
 class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
     make: Effect.gen(function* () {
@@ -49,12 +46,19 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
             },
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
             (open) => Effect.acquireRelease(open, (owned) => Effect.sync(() => Option.getOrUndefined(owned)?.forEach(closeSync))),
-            Effect.map((descriptors) => Option.map(descriptors, (owned) => owned.values().map((fd) => ({
-                fd,
-                transfer: () => {
-                    owned.delete(fd);
-                },
-            })).toArray())),
+            Effect.map((descriptors) =>
+                Option.map(descriptors, (owned) =>
+                    owned
+                        .values()
+                        .map((fd) => ({
+                            fd,
+                            transfer: () => {
+                                owned.delete(fd);
+                            },
+                        }))
+                        .toArray(),
+                ),
+            ),
         );
         const jobs = Effect.fn('Launchd.jobs')(function* (bundle: string) {
             const plists = yield* files.glob('Contents/Library/Launch{Agents,Daemons}/*.plist', { root: bundle });
@@ -86,13 +90,15 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                 Effect.fromOption(() => Ffi.notFoundError(called, 'no bundle info')),
             );
             const info = yield* toInvalidError(decodeInfoPlist(contents.info));
-            const services = yield* Effect.all(Record.map(sockets, (listeners, name) =>
-                Array.findFirst(listeners, ({ host, port }) => Option.all({ host, port: Option.filter(port, Predicate.isNumber) })).pipe(
-                    Option.map(flow(Host.hostPortFromInput, Effect.fromResult, toInvalidError)),
-                    Effect.transposeOption,
-                    Effect.map((address) => ({ address, paths: Array.getSomes(listeners.map(Struct.get('path'))), activate: activate(name) })),
+            const services = yield* Effect.all(
+                Record.map(sockets, (listeners, name) =>
+                    Array.findFirst(listeners, ({ host, port }) => Option.all({ host, port: Option.filter(port, Predicate.isNumber) })).pipe(
+                        Option.map(flow(Host.hostPortFromInput, Effect.fromResult, toInvalidError)),
+                        Effect.transposeOption,
+                        Effect.map((address) => ({ address, paths: Array.getSomes(listeners.map(Struct.get('path'))), activate: activate(name) })),
+                    ),
                 ),
-            ));
+            );
             const listeners = Record.values(services);
             return {
                 ...info,
@@ -111,11 +117,11 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
         const current = yield* Effect.cached(
             Effect.gen(function* () {
                 const execPath = yield* files.realPath(process.execPath);
-                const folders = execPath
-                    .matchAll(/\//gv)
-                    .map(({ index }) => resolve('/', execPath.slice(0, index)))
-                    .toArray();
-                const job = yield* Effect.findFirstFilter(folders.toReversed(), (bundle) =>
+                const folders = Array.unfold(execPath, (child) => {
+                    const parent = dirname(child);
+                    return parent === child ? Option.none() : Option.some([parent, parent] as const);
+                });
+                const job = yield* Effect.findFirstFilter(folders, (bundle) =>
                     jobs(bundle).pipe(
                         Effect.flatMap(Effect.filter(({ programs }) => Effect.map(Effect.findFirstFilter(programs, flow(files.realPath, Effect.result)), Option.contains(execPath)))),
                         Effect.filterOrFail(
@@ -153,7 +159,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
 
 const decodeLaunchdPlist = Schema.decodeUnknownEffect(LaunchdPlist);
 const decodeInfoPlist = Schema.decodeUnknownEffect(InfoPlist);
-const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt()));
+const decodePid = Schema.decodeEffect(IntegerFromString);
 const { _PATH_STDPATH } = sdk.strings.paths;
 const locate = (program: string) => (program.includes('/') ? [join('/', program)] : _PATH_STDPATH.split(':').map((folder) => join(folder, program)));
 

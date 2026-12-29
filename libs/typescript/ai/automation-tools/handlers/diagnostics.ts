@@ -1,11 +1,10 @@
 import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Handle } from '@rasm/mcp/handle';
 import { LogFile } from '@rasm/telemetry/logs/file';
-import { Array, Effect, Option, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Predicate, Result, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Target } from '#/target';
 import { TargetState } from '#/target-state';
@@ -14,7 +13,6 @@ import { AutomationTools } from '#/tools';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Folders = (typeof AutomationRpcs.Diagnostics.payloadSchema.Type)['folders'];
-const decodeInstance = Schema.decodeOption(Instance.fields.instance);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,7 +25,7 @@ const diagnostics = ({ logFolders = () => Effect.succeed([]), serverLogFolders =
             onDefined: Effect.fnUntraced(function* (address) {
                 const row = yield* findUnclaimed(address);
                 const state = yield* handle.get(TargetState.Current);
-                const exact = Option.orElse(decodeInstance(address), () =>
+                const exact = Option.orElse(TargetState.decodeInstance(address), () =>
                     state.selected.pipe(
                         Option.filter(({ bundle }) => bundle === row.url.href),
                         Option.map(Struct.get('instance')),

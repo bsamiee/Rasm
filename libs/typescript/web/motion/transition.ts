@@ -1,6 +1,6 @@
 import { Duration, Effect, Function, Schema } from 'effect';
 import { calcGeneratorDuration, cubicBezierAsString, generateLinearEasing, getSpringOptions, maxGeneratorDuration, spring, type SpringOptions } from 'motion-dom';
-import { cubicBezier } from 'motion-utils';
+import { cubicBezier, velocityPerSecond } from 'motion-utils';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ class Transition extends Schema.Class<Transition, { readonly brand: unique symbo
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const responseOf = Function.memoize((curve: typeof Curve.Type) => {
-    const makeSpring = (frequency: number, options: SpringOptions) => {
+    const makeSpring = (options: SpringOptions, frequency: number) => {
         const { damping, mass } = getSpringOptions(options);
         const step = spring({ ...options, ...PRECISE, keyframes: [0, 1] });
         const impulse = spring({ ...options, ...PRECISE, keyframes: [0, 0], velocity: 1 });
@@ -70,13 +70,16 @@ const responseOf = Function.memoize((curve: typeof Curve.Type) => {
         return { sample, decay: damping / (2 * mass) };
     };
     return Curve.match(curve, {
-        Spring: ({ visualDuration, bounce }) => makeSpring((2 * Math.PI) / Duration.toSeconds(visualDuration), { visualDuration: Duration.toSeconds(visualDuration), bounce }),
-        Physical: ({ stiffness, damping, mass }) => makeSpring(Math.sqrt(stiffness / mass), { stiffness, damping, mass }),
+        Spring: ({ visualDuration, bounce }) => {
+            const seconds = Duration.toSeconds(visualDuration);
+            return makeSpring({ visualDuration: seconds, bounce }, (2 * Math.PI) / seconds);
+        },
+        Physical: ({ _tag, ...options }) => makeSpring(options, Math.sqrt(options.stiffness / options.mass)),
         Bezier: ({ duration, points }) => {
             const end = Duration.toMillis(duration);
             const ease = cubicBezier(...points);
             const share = (millis: number) => (millis < end ? ease(millis / end) : 1);
-            return { sample: (millis: number, span: number) => ({ distance: span * share(millis), speed: span * (share(millis + 1) - share(millis)) * 1000, settled: millis >= end }), decay: 0 };
+            return { sample: (millis: number, span: number) => ({ distance: span * share(millis), speed: velocityPerSecond(span * (share(millis + 1) - share(millis)), 1), settled: millis >= end }), decay: 0 };
         },
     });
 });

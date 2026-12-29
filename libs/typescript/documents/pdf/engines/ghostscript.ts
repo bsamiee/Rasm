@@ -11,14 +11,11 @@ const ROOT = { input: '/input', output: '/output' } as const;
 
 type Parameter = number | boolean | string | { readonly name: string } | { readonly file: Uint8Array };
 
-const Entry = Schema.Struct({ mode: Schema.Int });
-const Files = Schema.Record(Schema.String, Schema.Uint8Array);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeListing = Schema.decodeUnknownEffect(Schema.Array(Schema.String));
-const decodeEntry = Schema.decodeUnknownEffect(Entry);
-const decodeFiles = Schema.decodeEffect(Files);
+const decodeEntry = Schema.decodeUnknownEffect(Schema.Struct({ mode: Schema.Int }));
+const decodeFiles = Schema.decodeEffect(Schema.Record(Schema.String, Schema.Uint8Array));
 
 const Ghostscript = {
     run: Effect.fn('Ghostscript.run')(function* ({
@@ -42,8 +39,7 @@ const Ghostscript = {
             Match.value(value).pipe(
                 Match.withReturnType<readonly string[]>(),
                 Match.when(Predicate.isString, (text) => [`-s${key}=${text}`]),
-                Match.when(Predicate.isNumber, (number) => [`-d${key}=${number}`]),
-                Match.when(Predicate.isBoolean, (flag) => [`-d${key}=${flag}`]),
+                Match.whenOr(Predicate.isNumber, Predicate.isBoolean, (scalar) => [`-d${key}=${scalar}`]),
                 Match.when(Predicate.hasProperty('name'), ({ name }) => [`-d${key}=/${name}`]),
                 Match.when(Predicate.hasProperty('file'), () => [`--permit-file-read=/${key}`, `-s${key}=/${key}`]),
                 Match.exhaustive,

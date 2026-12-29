@@ -15,13 +15,13 @@ const Contours = program({
                 const texel = ShaderInputs.encoded(ShaderInputs.source(Domain.share(p)));
                 const covered = std.mix(texel.a, ShaderInputs.luminance(texel.rgb), params.luminance) > params.threshold;
                 let near = std.select(d.vec4f(1e4, 0, 0, 0), d.vec4f(0, 0, 1e4, 0), covered);
-                if (ShaderInputs.step() > 0) {
+                if (ShaderInputs.frame.$.step > 0) {
                     near = d.vec4f(1e4, 0, 1e4, 0);
                     for (let neighbor = 0; neighbor < 9; neighbor += 1) {
                         const index = d.f32(neighbor);
-                        const offset = d.vec2f(index - std.floor(index / 3) * 3 - 1, std.floor(index / 3) - 1).mul(ShaderInputs.step());
-                        const neighborPixel = std.clamp(ShaderInputs.position.$.add(offset), d.vec2f(0.5), ShaderInputs.extent().sub(0.5));
-                        const candidate = ShaderInputs.previous.sampleLevel(neighborPixel.div(ShaderInputs.extent())).add(neighborPixel.sub(ShaderInputs.position.$).xyxy);
+                        const offset = d.vec2f(index - std.floor(index / 3) * 3 - 1, std.floor(index / 3) - 1).mul(ShaderInputs.frame.$.step);
+                        const neighborPixel = std.clamp(ShaderInputs.position.$.add(offset), d.vec2f(0.5), ShaderInputs.frame.$.extent.sub(0.5));
+                        const candidate = ShaderInputs.previous.sampleLevel(neighborPixel.div(ShaderInputs.frame.$.extent)).add(neighborPixel.sub(ShaderInputs.position.$).xyxy);
                         near = d.vec4f(std.select(near.xy, candidate.xy, std.dot(candidate.xy, candidate.xy) < std.dot(near.xy, near.xy)), std.select(near.zw, candidate.zw, std.dot(candidate.zw, candidate.zw) < std.dot(near.zw, near.zw)));
                     }
                 }
@@ -35,7 +35,7 @@ const Contours = program({
         const level = std.mix(texel.a, ShaderInputs.luminance(texel.rgb), params.luminance);
         const body = params.body * std.saturate((level - params.threshold) / std.max(std.fwidth(level), 1e-4) + 0.5);
         const near = ShaderInputs.passes[0].sampleLevel(ShaderInputs.uv());
-        const unit = 1 / std.min(ShaderInputs.extent().x, ShaderInputs.extent().y);
+        const unit = 1 / std.min(ShaderInputs.frame.$.extent.x, ShaderInputs.frame.$.extent.y);
         const outsideDistance = std.length(near.xy) * unit;
         const insideDistance = std.length(near.zw) * unit;
         const covered = outsideDistance < insideDistance;

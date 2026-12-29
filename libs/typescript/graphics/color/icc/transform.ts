@@ -8,9 +8,7 @@ import { Bitmap } from '#/image/bitmap';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const { Opaque, Straight, Premultiplied } = Bitmap.Channels.cases;
-
-const CHANNELS = { Opaque: Opaque.make({ order: ['r', 'g', 'b'] }), Straight: Straight.make({ order: ['r', 'g', 'b', 'a'] }), Premultiplied: Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }) } as const;
+const CHANNELS = Record.map(Bitmap.Channels.cases, (schema) => schema.make({}));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -102,7 +100,7 @@ class IccTransform implements Disposable {
     apply(input: Color): Result.Result<Color, ColorError>;
     apply(input: Bitmap, alpha?: Alpha): Result.Result<Bitmap, ColorError>;
     apply(input: Color | Bitmap, alpha?: Alpha): Result.Result<Color | Bitmap, ColorError> {
-        return isBitmap(input) ? this.#applyBitmap(input, alpha) : this.#applyColor(input);
+        return Bitmap.is(input) ? this.#applyBitmap(input, alpha) : this.#applyColor(input);
     }
 
     applyChannels(channels: readonly number[]): Result.Result<readonly number[], ColorError> {
@@ -118,7 +116,7 @@ class IccTransform implements Disposable {
 
     toDevice(input: Bitmap | typeof DeviceBuffer.Type, alpha?: Alpha): Result.Result<typeof DeviceBuffer.Type, ColorError> {
         return Result.gen(this, function* () {
-            const { channels, data } = isBitmap(input) ? yield* this.#samplesOf(input) : input;
+            const { channels, data } = Bitmap.is(input) ? yield* this.#samplesOf(input) : input;
             const extraChannels = yield* Result.liftPredicate(
                 channels - this.inputChannels,
                 (extra) => extra === 0 || extra === 1,
@@ -128,7 +126,7 @@ class IccTransform implements Disposable {
                 onUndefined: () => Result.succeed({ samples: data, inputHasAlpha: extraChannels === 1, outputHasAlpha: extraChannels === 1 }),
                 onDefined: IccTransform.Alpha.$match({
                     Added: () => Result.succeed({ samples: data, inputHasAlpha: extraChannels === 1, outputHasAlpha: true }),
-                    Flattened: ({ background }) => Result.map(extraChannels === 1 ? flattenAlpha(data, background, isBitmap(input) ? Option.some(input.space) : this.#spaces.input) : Result.succeed(data), (opaque) => ({ samples: opaque, inputHasAlpha: false, outputHasAlpha: false })),
+                    Flattened: ({ background }) => Result.map(extraChannels === 1 ? flattenAlpha(data, background, Bitmap.is(input) ? Option.some(input.space) : this.#spaces.input) : Result.succeed(data), (opaque) => ({ samples: opaque, inputHasAlpha: false, outputHasAlpha: false })),
                 }),
             });
             const lut = yield* this.#lut(data instanceof Uint16Array ? 'int16' : 'int8');
@@ -202,8 +200,6 @@ const Portable = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ spa
 const decodePortable = Schema.decodeResult(Portable);
 
 const encodePortable = Schema.encodeSync(Portable);
-
-const isBitmap = Schema.is(Bitmap);
 
 const isIntegerArray = Schema.is(Integer);
 

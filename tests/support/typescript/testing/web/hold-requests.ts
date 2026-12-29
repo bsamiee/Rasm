@@ -9,7 +9,7 @@ const holdRequests = Effect.fnUntraced(function* (origin: string) {
     const send = <Method extends Parameters<CDPSession['send']>[0]>(...call: Parameters<typeof session.send<Method>>) => Effect.asVoid(Effect.promise(() => session.send(...call)));
     const waiting = MutableHashMap.empty<string, string>();
     const asked = MutableRef.make<readonly string[]>([]);
-    const pause = ({ requestId, request: { url } }: { readonly requestId: string; readonly request: { readonly url: string } }) => {
+    const pause: Parameters<typeof session.on<'Fetch.requestPaused'>>[1] = ({ requestId, request: { url } }) => {
         const path = new URL(url).pathname.slice(1);
         MutableRef.update(asked, Array.append(path));
         MutableHashMap.set(waiting, path, requestId);

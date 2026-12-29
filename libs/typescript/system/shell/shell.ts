@@ -25,7 +25,7 @@ type Request = SyntaxOptions & { readonly dialect: Dialect; readonly cwd?: strin
 type Input = { readonly pending: string; readonly state: AnalysisContext['state'] };
 
 class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
-    make: Effect.fnUntraced(function* ({ processor, programs = [], maxLoopedCommands = 1024 }: { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[]; readonly maxLoopedCommands?: number }) {
+    make: Effect.fnUntraced(function* ({ processor, programs = [], ...limits }: Partial<Scope['limits']> & { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[] }) {
         const [fs, spawner, findUsage] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, lookup(programs, timeToLive)]);
 
         // --- [PARSING]
@@ -57,8 +57,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
 
         const services = {
             findUsage,
-            maxLoopedCommands,
-            parse: (source: string, dialect: Dialect) => assemble({ source, redacted: [] }, AnalysisContext.initial(Scope.start({ dialect, processor }))),
+            parse: (source: string, dialect: Dialect) => assemble({ source, redacted: [] }, AnalysisContext.initial(Scope.start({ ...limits, dialect, processor }))),
             probe: (binary: string, environment: Dialect['environment']) => Effect.option(probeDialect({ binary, environment })),
             read: (path: string) =>
                 fs.readFileString(path).pipe(
@@ -114,7 +113,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             const resolve = (path: string | undefined) => Effect.option(Effect.flatMap(Effect.fromNullishOr(path), fs.realPath));
             const logical = dialect.environment['PWD'];
             const [physical, linked] = yield* Effect.all([resolve(cwd), cwd === undefined ? Effect.succeedNone : resolve(logical)], { concurrency: 'unbounded' });
-            return AnalysisContext.initial(Scope.start({ dialect, processor, operands, pwd: Option.isSome(physical) && Equal.equals(physical, linked) ? Option.fromUndefinedOr(logical) : physical }));
+            return AnalysisContext.initial(Scope.start({ ...limits, dialect, processor, operands, pwd: Option.isSome(physical) && Equal.equals(physical, linked) ? Option.fromUndefinedOr(logical) : physical }));
         });
 
         // --- [INTERACTIVE_INPUT]
@@ -170,7 +169,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             parseStream,
             script: (base: Dialect | Script) => {
                 const [dialect, origin] = base instanceof Script ? [base.dialect, Option.some(base)] : [base, Option.none<Script>()];
-                const host = { assemble: (text: Pick<Script, 'source' | 'redacted'>) => assemble(text, AnalysisContext.initial(Scope.start({ dialect, processor }))), findUsage };
+                const host = { assemble: (text: Pick<Script, 'source' | 'redacted'>) => assemble(text, AnalysisContext.initial(Scope.start({ ...limits, dialect, processor }))), findUsage };
                 return Effect.fn('Shell.script')((strings: TemplateStringsArray, ...expressions: Parameters<typeof Editor.interpolate>[3]) => Editor.interpolate(host, origin, strings, expressions));
             },
         } as const;

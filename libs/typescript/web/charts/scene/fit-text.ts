@@ -1,3 +1,4 @@
+import { pairs } from 'd3-array';
 import { Array, Number, Option } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,7 +15,7 @@ const piecesOf = (text: string): readonly string[] =>
     text.split(BREAK).flatMap((piece) => {
         const words = [...WORDS.segment(piece)];
         const cuts = words.filter(({ isWordLike = false }, index) => isWordLike && words[index - 1]?.isWordLike === true).map(({ index }) => index);
-        return Array.zipWith([0, ...cuts], [...cuts, piece.length], (start, end) => piece.slice(start, end));
+        return pairs([0, ...cuts, piece.length], (start, end) => piece.slice(start, end));
     });
 
 const resolveSoftHyphens = (line: string) =>

@@ -1,5 +1,6 @@
 import { Array, Duration, Schema, type Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+import { Box } from '#/box';
 import { scrollContainers } from '#/scroll/containers';
 import { track } from '#/track';
 
@@ -9,7 +10,7 @@ const detent = 120;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Axis = Schema.Literals(['inline', 'block']);
+const { Axis } = Box;
 
 const Side = Schema.Literals(['inline-start', 'inline-end', 'block-start', 'block-end']);
 
@@ -46,20 +47,15 @@ const notches = (event: WheelEvent, axis: typeof Axis.Type) => {
     return event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && !(Number.isInteger(reported) && reported > 0) ? 0 : Math.max(1, reported);
 };
 
-const start = (node: HTMLElement, event: WheelEvent, { towards = Side.literals, focused = false }: typeof Args.Type): Turn => {
-    const axis = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? 'inline' : 'block';
-    const delta = axis === 'block' ? event.deltaY : event.deltaX * (node.matches(':dir(rtl)') ? -1 : 1);
-    const owned = event.cancelable && towards.includes(`${axis}-${delta < 0 ? 'start' : 'end'}`) && (!focused || node.matches(':focus-within')) && !hasRoom(node, event, axis, delta);
-    return { owned, axis, line: lineOf(node), travel: 0, rest: 0 };
-};
-
 const turn = (node: HTMLElement, previous: Turn | undefined, event: WheelEvent, args: typeof Args.Type) => {
-    const { step, gap = Duration.millis(100) } = args;
-    const pixels = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL;
-    const now = previous ?? start(node, event, args);
-    const { owned, axis, line } = now;
+    const { step, gap = Duration.millis(100), towards = Side.literals, focused = false } = args;
+    const axis = previous?.axis ?? (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? 'inline' : 'block');
+    const raw = axis === 'block' ? event.deltaY : event.deltaX * (node.matches(':dir(rtl)') ? -1 : 1);
+    const owned = previous?.owned ?? (event.cancelable && towards.includes(`${axis}-${raw < 0 ? 'start' : 'end'}`) && (!focused || node.matches(':focus-within')) && !hasRoom(node, event, axis, raw));
+    const now = previous ?? { owned, axis, line: lineOf(node), travel: 0, rest: 0 };
+    const { line } = now;
     const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? node.clientHeight : line;
-    const delta = (axis === 'block' ? event.deltaY : event.deltaX * (node.matches(':dir(rtl)') ? -1 : 1)) * (pixels ? 1 : unit);
+    const delta = raw * (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : unit);
     const notched = notches(event, axis);
     const steps = notched === 0 ? delta / (step ?? line) : Math.sign(delta) * notched;
     const total = (Math.sign(now.rest) === -Math.sign(delta) ? 0 : now.rest) + steps;

@@ -1,5 +1,7 @@
 import { Locale } from '@rasm/intl/locale';
 import { translate } from '@rasm/intl/translate';
+import { Point } from '@rasm/vector/primitives/point';
+import { arrowDirection } from '@rasm/web-interaction/keyboard/arrow-direction';
 import { Drag } from '@rasm/web-motion/gestures/drag';
 import { Effect, Function, Number, Option, Predicate, Queue, Record, Schema, Stream, Struct } from 'effect';
 import type { AtomRegistry } from 'effect/reactivity';
@@ -25,13 +27,11 @@ const texts = translate(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Position = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
+const reports = { Moved: { position: Point }, RequestedOpen: { open: Schema.Boolean } };
 
-const directions: Record.ReadonlyRecord<string, (typeof Position)['Type']> = { ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 } };
+const Message = UiSchema.TaggedEnum({ ...reports, PressedArrow: { direction: Point, movesToEdge: Schema.Boolean }, ToggledContent: {}, ToggledWindow: {} });
 
-const Message = UiSchema.TaggedEnum({ Moved: { position: Position }, PressedArrow: { direction: Position, movesToEdge: Schema.Boolean }, ToggledContent: {}, ToggledWindow: {}, RequestedOpen: { open: Schema.Boolean } });
-
-const Events = UiSchema.TaggedEnum({ Moved: { position: Position }, RequestedOpen: { open: Schema.Boolean } });
+const Events = UiSchema.TaggedEnum(reports);
 
 const WindowProps = Schema.Struct({ view: Schema.declare((view): view is () => View.Input<unknown> => Predicate.isFunction(view)), locale: Schema.optional(Locale), title: Schema.String, hostName: Schema.optional(Schema.String) });
 
@@ -45,8 +45,8 @@ interface Options<Msg, R> extends Part<'popup'> {
     readonly onOpen?: ((open: boolean) => Msg) | undefined;
     readonly summary?: View.Input<Msg, R>;
     readonly placement?: `${'top' | 'bottom'}-${'start' | 'center' | 'end'}` | 'start' | 'center' | 'end' | undefined;
-    readonly position?: (typeof Position)['Type'] | undefined;
-    readonly onMove?: ((position: (typeof Position)['Type']) => Msg) | undefined;
+    readonly position?: Point | undefined;
+    readonly onMove?: ((position: Point) => Msg) | undefined;
     readonly detachable?: boolean | undefined;
     readonly children: () => View.Input<Msg, R>;
 }
@@ -57,7 +57,7 @@ const HeaderRef = Html.ref('PanelHeader', 'div');
 
 const StatefulDialog = popup(Dialog, DialogProps.mapFields(Struct.assign(popup.fields)));
 
-const Move = Command.make('PanelMove', { args: { position: Position, direction: Position, movesToEdge: Schema.Boolean } }, ({ position, direction, movesToEdge }) =>
+const Move = Command.make('PanelMove', { args: { position: Point, direction: Point, movesToEdge: Schema.Boolean } }, ({ position, direction, movesToEdge }) =>
     Renderer.Refs.use((refs) => refs.lookup(HeaderRef)).pipe(
         Effect.map((element) => {
             const closest = (part: string) => Option.flatMapNullishOr(element, (header) => header.closest<HTMLElement>(`.part-${part}`));
@@ -143,8 +143,8 @@ const ShowInWindow: <Msg, R>(props: Omit<(typeof WindowProps)['Type'], 'view'> &
     ),
 );
 
-const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schema.optional(Schema.Boolean), position: Schema.optional(Position) }), model: Schema.Struct({ position: Position, isCollapsed: Schema.Boolean, isDetached: Schema.Boolean }), message: Message, events: Events, restore: false }).make({
-    init: ({ props }) => ({ position: props.position ?? { x: 0, y: 0 }, isCollapsed: false, isDetached: false }),
+const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schema.optional(Schema.Boolean), position: Schema.optional(Point) }), model: Schema.Struct({ position: Point, isCollapsed: Schema.Boolean, isDetached: Schema.Boolean }), message: Message, events: Events, restore: false }).make({
+    init: ({ props }) => ({ position: props.position ?? Point.zero, isCollapsed: false, isDetached: false }),
     onPropsChange: ({ position }, previous) => (position === undefined || (position.x === previous.position?.x && position.y === previous.position.y) ? undefined : Message.Moved({ position })),
     update: {
         Moved: ($, { position }) => (position.x === $.model.position.x && position.y === $.model.position.y ? $.model : $.evolve({ position: () => position }).emit(Events.Moved({ position }))),
@@ -167,7 +167,7 @@ const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schem
                         .onMount(Drag({ handle: '.part-Panel-header', offset: position, bounds: { _tag: 'Within', selector: '.part-Panel-viewport' } }).pipe(Mount.map((event) => (event._tag === 'Released' ? Message.Moved({ position: event.target }) : Component.noop)))),
                 ),
                 header: p.part('div', (b) => b.ref(HeaderRef)),
-                move: p.part('button', (b) => b.attr('type', 'button').on('keydown', ({ key, shift }) => Option.getOrUndefined(Option.map(Record.get(directions, key), (direction) => Message.PressedArrow({ direction, movesToEdge: shift }))), { preventDefault: true })),
+                move: p.part('button', (b) => b.attr('type', 'button').on('keydown', ({ key, shift }) => Option.getOrUndefined(Option.map(Record.get(arrowDirection, key), (direction) => Message.PressedArrow({ direction, movesToEdge: shift }))), { preventDefault: true })),
                 collapse: p.part('button', (b) => b.attrs({ type: 'button', 'aria-expanded': `${!isCollapsed}` }).on('click', Message.ToggledContent())),
                 detach: p.part('button', (b) =>
                     b
@@ -196,37 +196,14 @@ const FloatingPanel = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, 
                     const detachButton = panel.detach(drawButton(text.detach));
                     const windowButton = panel.isDetached ? detachButton.onMount(ShowInWindow({ view: children, locale: h.reads.locale, title })) : detachButton;
                     const drawContent = panel.isCollapsed ? () => summary : children;
-                    return h.span
-                        .style({ display: 'contents' })
-                        .children(
-                            trigger === undefined ? undefined : panel.trigger(trigger),
-                            panel
-                                .portal(h.div)
-                                ?.children(
-                                    panel
-                                        .viewport(h.div.attr('data-placement', placement))
-                                        .children(
-                                            panel
-                                                .frame(h.div)
-                                                .children(
-                                                    panel
-                                                        .popup(Part(h.div, 'popup', Struct.pick(options, Part.options)))
-                                                        .children(
-                                                            panel
-                                                                .header(h.div)
-                                                                .children(
-                                                                    panel.title(heading).children(title),
-                                                                    panel.move(drawButton(text.move)),
-                                                                    summary === undefined ? undefined : panel.collapse(drawButton(text.collapse)),
-                                                                    detachable ? windowButton : undefined,
-                                                                    panel.close(drawButton(Localized.text(h.reads.locale).close)),
-                                                                ),
-                                                            h.div.class('part-Panel-content').children(panel.isDetached ? h.p.children(text.detached) : drawContent()),
-                                                        ),
-                                                ),
-                                        ),
-                                ),
-                        );
+                    const content = () => {
+                        const header = panel
+                            .header(h.div)
+                            .children(panel.title(heading).children(title), panel.move(drawButton(text.move)), summary === undefined ? undefined : panel.collapse(drawButton(text.collapse)), detachable ? windowButton : undefined, panel.close(drawButton(Localized.text(h.reads.locale).close)));
+                        const body = h.div.class('part-Panel-content').children(panel.isDetached ? h.p.children(text.detached) : drawContent());
+                        return panel.popup(Part(h.div, 'popup', Struct.pick(options, Part.options))).children(header, body);
+                    };
+                    return h.span.style({ display: 'contents' }).children(trigger === undefined ? undefined : panel.trigger(trigger), panel.portal(h.div)?.children(panel.viewport(h.div.attr('data-placement', placement)).children(panel.frame(h.div).children(content()))));
                 },
             }),
     });

@@ -2,25 +2,12 @@ import { MapToL, OKLCH, convert, gamutMapOKLCH, isRGBInGamut } from '@texel/colo
 import { spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { zdiv } from 'colorjs.io/src/util.js';
-import { Array, Effect, Number, Option, Predicate, Record, Schema, flow } from 'effect';
+import { Array, Effect, Number, Option, Record, Schema, flow } from 'effect';
 import { Color } from '#/color';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const REACH = Record.map(Color.gamuts, ({ space }) =>
-    Number.ReducerMax.combineAll(
-        (
-            [
-                [1, 0, 0],
-                [1, 1, 0],
-                [0, 1, 0],
-                [0, 1, 1],
-                [0, 0, 1],
-                [1, 0, 1],
-            ] as const
-        ).map((corner) => Color.of(space, corner).components(spaces.OKLCH)[1]),
-    ),
-);
+const REACH = Record.map(Color.gamuts, ({ space }) => Number.ReducerMax.combineAll(Array.range(1, 6).map((bits) => Color.convert([bits & 1, (bits >> 1) & 1, (bits >> 2) & 1], space, spaces.OKLCH)[1])));
 
 const CANVASES = { srgb: 'sRGB', 'display-p3': 'P3' } as const;
 
@@ -77,25 +64,20 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
         const { space } = Color.gamuts[canvas].boundary;
         const colorAt = flow(this.#oklch(), mapToGamut[this.gamut]);
         const oklch = canvas === this.gamut ? colorAt : flow(colorAt, mapToGamut[canvas]);
-        const data = Uint8ClampedArray.from(
-            Array.makeBy(width * height, (pixel) => {
+        const data = new Uint8ClampedArray(width * height * 4);
+        data.keys()
+            .take(width * height)
+            .forEach((pixel) => {
                 const [red = 0, green = 0, blue = 0] = convert(oklch({ x: zdiv(pixel % width, width - 1), y: 1 - zdiv(Math.floor(pixel / width), height - 1) }), OKLCH, space);
-                return [red * 255, green * 255, blue * 255, 255];
-            }).flat(),
-        );
+                data.set([red * 255, green * 255, blue * 255, 255], pixel * 4);
+            });
         return { width, height, data, colorSpace };
     }
 
     #shares(color: Color) {
         const [lightness, chroma] = color.components(spaces.OKLCH);
         const [, saturation, value] = color.components(Color.gamuts[this.gamut].okhsv);
-        const hue = Option.getOrElse(
-            Array.findFirst(
-                [color, this.color].map((candidate) => candidate.to(spaces.OKLCH).coords[2]),
-                Predicate.isNotNull,
-            ),
-            () => 0,
-        );
+        const hue = color.to(spaces.OKLCH).coords[2] ?? this.color.to(spaces.OKLCH).coords[2] ?? 0;
         return { lightness, chroma: chroma / this.maxChroma, saturation, value, hue: (Number.between(hue, { minimum: 0, maximum: 360 }) ? hue : constrain(hue)) / 360 };
     }
 

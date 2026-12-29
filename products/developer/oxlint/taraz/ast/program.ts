@@ -20,11 +20,10 @@ const COMPOSES_EFFECT = new Set(['andThen', 'as', 'asVoid', 'catch', 'catchCause
 
 type Member = { readonly module: string; readonly name: string; readonly source: string };
 type Callable = ESTree.Function | ESTree.ArrowFunctionExpression;
-type Import = { readonly declaration: ESTree.ImportDeclaration; readonly module: string; readonly name: string | undefined; readonly source: string; readonly specifier: ESTree.Node; readonly typeOnly: boolean; readonly variable: Variable };
 type Named = { readonly node: ESTree.Node; readonly name: string };
 type Method = ESTree.CallExpression & { readonly callee: ESTree.MemberExpression };
 type Field = { readonly key?: string | undefined; readonly node: ESTree.Node; readonly value?: ESTree.Node; readonly isAccessor: boolean };
-type Static = { readonly value: string | number | bigint | boolean | null | undefined };
+type Static = { readonly value: Exclude<Extract<ESTree.Node, { type: 'Literal' }>['value'], RegExp> | undefined };
 type Step = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly subject?: ESTree.Node | undefined; readonly rest: readonly ESTree.Node[] };
 
 class Program {
@@ -34,15 +33,11 @@ class Program {
     readonly source: SourceCode;
     #references?: ReadonlyMap<ESTree.Node, Reference>;
     #variables?: ReadonlyMap<ESTree.Node, Variable>;
-    #imports?: readonly Import[];
-    #members?: { readonly nodes: ReadonlyMap<ESTree.Node, Member>; readonly modules: ReadonlyMap<string, readonly (readonly [ESTree.Node, Member])[]> };
+    #methods?: ReadonlyMap<string | undefined, readonly Method[]>;
+    #effects?: ReturnType<typeof readEffects>;
 
     constructor(source: SourceCode) {
         this.source = source;
-    }
-
-    text(node: ESTree.Node): string {
-        return this.source.getText(node);
     }
 
     // --- [NAMES]
@@ -104,21 +99,27 @@ class Program {
     }
 
     globals(names: ReadonlySet<string>): readonly Named[] {
-        const resolve = ({ node, name }: Named): readonly Named[] => (names.has(name) || !HOSTS.has(name) ? [{ node, name }].filter(() => names.has(name)) : this.accesses(node).flatMap(resolve));
+        const resolve = (entry: Named): readonly Named[] => (HOSTS.has(entry.name) && !names.has(entry.name) ? this.accesses(entry.node).flatMap(resolve) : [entry]);
         return this.#referenced
             .values()
             .filter(({ resolved }) => (resolved?.defs.length ?? 0) === 0)
             .flatMap(({ identifier }) => resolve({ node: identifier, name: identifier.name }))
+            .filter(({ name }) => names.has(name))
             .toArray();
     }
 
     methods(...names: readonly string[]): readonly Method[] {
-        const isMethod = (call: ESTree.CallExpression | undefined): call is Method => call?.callee.type === 'MemberExpression' && names.includes(this.key(call.callee) ?? '');
-        return this.source.text
-            .matchAll(new RegExp(String.raw`\b(?:${names.join('|')})\b|\](?=\s*\()`, 'gv'))
-            .map(({ index }) => this.source.getNodeByRangeIndex(index))
-            .flatMap((node) => [Node.call(Node.as(node, 'MemberExpression') ?? Node.owner(node, 'MemberExpression', 'property'))].filter(isMethod))
-            .toArray();
+        this.#methods ??= Map.groupBy(
+            new Set(
+                this.source.tokensAndComments
+                    .values()
+                    .filter(({ type, value }) => type === 'Punctuator' && value === '(')
+                    .map(({ range }) => this.source.getNodeByRangeIndex(range[0]))
+                    .filter((call): call is Method => call?.type === 'CallExpression' && call.callee.type === 'MemberExpression'),
+            ),
+            ({ callee }) => this.key(callee),
+        );
+        return names.flatMap((name) => this.#methods?.get(name) ?? []);
     }
 
     references(container: ESTree.Node): readonly Reference[] {
@@ -215,8 +216,7 @@ class Program {
         const other = value === undefined ? undefined : this.value(right);
         const ours = this.source.getTokens(left);
         const theirs = this.source.getTokens(right);
-        const isWrittenAlike = ours.length === theirs.length && ours.every((token, position) => theirs[position]?.type === token.type && theirs[position].value === token.value);
-        return isWrittenAlike || (value !== undefined && other !== undefined && Object.is(value.value, other.value));
+        return (value !== undefined && other !== undefined && Object.is(value.value, other.value)) || (ours.length === theirs.length && ours.every((token, position) => theirs[position]?.type === token.type && theirs[position].value === token.value));
     }
 
     fields(input: Node): readonly (Field | undefined)[] {
@@ -376,45 +376,13 @@ class Program {
 
     // --- [EFFECT_MODULES]
 
-    get imports(): readonly Import[] {
-        this.#imports ??= this.source.ast.body
-            .filter((statement) => statement.type === 'ImportDeclaration')
-            .filter(({ source }) => FAMILY.test(source.value))
-            .flatMap((declaration) => {
-                const source = declaration.source.value;
-                const file = source.slice(source.lastIndexOf('/') + 1);
-                return this.source.getDeclaredVariables(declaration).flatMap((variable) => {
-                    const specifier = variable.defs[0]?.node;
-                    const importSpecifier = Node.as(specifier, 'ImportSpecifier');
-                    return specifier === undefined ? [] : [{ declaration, module: MODULE.test(file) ? file : '', name: importSpecifier && Node.name(importSpecifier.imported), source, specifier, typeOnly: declaration.importKind === 'type' || importSpecifier?.importKind === 'type', variable }];
-                });
-            });
-        return this.#imports;
-    }
-
-    get runsEffect(): boolean {
-        return this.imports.some(({ typeOnly, variable }) => !typeOnly && variable.references.length > 0);
-    }
-
-    get #effectMembers() {
-        const read = (source: string, module: string, node: ESTree.Node): readonly [ESTree.Node, Member] => {
-            const owner = Node.owner(node, 'TSQualifiedName', 'left') ?? Node.owner(node, 'MemberExpression', 'object');
-            const name = Node.key(owner);
-            return owner !== undefined && module === '' && name !== undefined && MODULE.test(name) ? read(source, name, owner) : [name === undefined ? node : (owner ?? node), { module, name: name ?? '', source }];
-        };
-        const nodes = (): ReadonlyMap<ESTree.Node, Member> =>
-            new Map(
-                this.imports.flatMap(({ module, name, source, variable }) =>
-                    variable.references.map(({ identifier }): readonly [ESTree.Node, Member] => (name === undefined || (module === '' && MODULE.test(name)) ? read(source, name ?? module, identifier) : [identifier, { module: source === 'effect' ? 'Function' : module, name, source }])),
-                ),
-            );
-        const memberNodes = this.#members?.nodes ?? nodes();
-        this.#members ??= { nodes: memberNodes, modules: Map.groupBy(memberNodes, ([, { module }]) => module) };
-        return this.#members;
+    get effects() {
+        this.#effects ??= readEffects(this.source);
+        return this.#effects;
     }
 
     member(node: Node): Member | undefined {
-        return node === null || node === undefined ? undefined : this.#effectMembers.nodes.get(node);
+        return node === null || node === undefined ? undefined : this.effects.nodes.get(node);
     }
 
     is(node: Node, selector: Selector): boolean {
@@ -426,7 +394,7 @@ class Program {
 
     members(selector: Selector): readonly ESTree.Node[] {
         return Object.keys(selector)
-            .flatMap((module) => this.#effectMembers.modules.get(module) ?? [])
+            .flatMap((module) => this.effects.modules.get(module) ?? [])
             .flatMap(([node]) => (this.is(node, selector) ? [node] : []));
     }
 
@@ -444,7 +412,7 @@ class Program {
     }
 
     calls(module: string, name: string): readonly ESTree.Node[] {
-        return (this.#effectMembers.modules.get(module) ?? []).flatMap(([node, member]) => (member.name === name ? [this.application(node)?.node ?? node] : []));
+        return (this.effects.modules.get(module) ?? []).flatMap(([node, member]) => (member.name === name ? [this.application(node)?.node ?? node] : []));
     }
 
     #apply(node: ESTree.Node, operation: ESTree.Node, subject?: ESTree.Node, rest: readonly ESTree.Node[] = []): Step {
@@ -521,9 +489,40 @@ class Program {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const readEffects = (sourceCode: SourceCode) => {
+    const rows = sourceCode.ast.body
+        .filter((statement) => statement.type === 'ImportDeclaration')
+        .filter(({ source }) => FAMILY.test(source.value))
+        .flatMap((declaration) => {
+            const source = declaration.source.value;
+            const file = source.slice(source.lastIndexOf('/') + 1);
+            const module = MODULE.test(file) ? file : '';
+            return sourceCode.getDeclaredVariables(declaration).flatMap((variable) => {
+                const specifier = variable.defs[0]?.node;
+                const importSpecifier = Node.as(specifier, 'ImportSpecifier');
+                return specifier === undefined ? [] : [{ declaration, module, name: importSpecifier && Node.name(importSpecifier.imported), source, specifier, typeOnly: declaration.importKind === 'type' || importSpecifier?.importKind === 'type', variable }];
+            });
+        });
+    const read = (source: string, module: string, node: ESTree.Node): readonly [ESTree.Node, Member] => {
+        const owner = Node.owner(node, 'TSQualifiedName', 'left') ?? Node.owner(node, 'MemberExpression', 'object');
+        const name = Node.key(owner);
+        return owner !== undefined && module === '' && name !== undefined && MODULE.test(name) ? read(source, name, owner) : [name === undefined ? node : (owner ?? node), { module, name: name ?? '', source }];
+    };
+    const nodes = new Map(
+        rows.flatMap(({ module, name, source, variable }) =>
+            variable.references.map(({ identifier }): readonly [ESTree.Node, Member] => (name === undefined || (module === '' && MODULE.test(name)) ? read(source, name ?? module, identifier) : [identifier, { module: source === 'effect' ? 'Function' : module, name, source }])),
+        ),
+    );
+    const imports = rows.filter(({ typeOnly }) => !typeOnly);
+    return { imports, used: imports.some(({ variable }) => variable.references.length > 0), nodes, modules: Map.groupBy(nodes, ([, { module }]) => module) };
+};
+
 const UNARY: Partial<Record<ESTree.UnaryOperator, (inner: Static | undefined) => Static | undefined>> = {
     '-': (inner) => (typeof inner?.value === 'number' || typeof inner?.value === 'bigint' ? { value: -inner.value } : undefined),
-    '!': (inner) => inner && { value: [undefined, null, false, '', 0, 0n, Number.NaN].includes(inner.value) },
+    '!': (inner) => {
+        const truth = Boolean(inner?.value);
+        return inner && { value: !truth };
+    },
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

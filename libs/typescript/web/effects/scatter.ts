@@ -21,7 +21,12 @@ const toCss = Match.fn((value: typeof Spread.Type, _name: string) => value).pipe
 class Scatter extends Schema.Opaque<Scatter>()(Schema.Struct({ ...Decoration.fields, count: Schema.Int, ...Parameters })) {
     static view<Msg, Mark extends View.Children<Msg>[number]>(h: Pick<Html.Tags<Msg>, 'span'>, options: (typeof Scatter)['~type.make.in'], mark: (index: number) => Mark) {
         const scatter = Scatter.make(options, { disableChecks: true });
-        const properties = Record.fromEntries(Struct.keys(Parameters).flatMap((key) => Array.fromNullishOr(scatter[key]).map((value) => [`--scatter-${String.kebabCase(key)}`, toCss(value, `--scatter-${String.kebabCase(key)}`)] as const)));
+        const properties = Record.fromEntries(
+            Struct.keys(Parameters).flatMap((key) => {
+                const name = `--scatter-${String.kebabCase(key)}`;
+                return Array.fromNullishOr(scatter[key]).map((value) => [name, toCss(value, name)] as const);
+            }),
+        );
         return Decoration.view(h, 'scatter', scatter, properties, Array.makeBy(scatter.count, mark));
     }
 }

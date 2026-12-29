@@ -69,11 +69,12 @@ class Workspace {
         using resources = new DisposableStack();
         this.root = resources.use(mkdtempDisposableSync(join(TEMP_ROOT, 'w-'))).path;
         this.#temporary = resources.use(mkdtempDisposableSync(join(TEMP_ROOT, 't-'))).path;
+        const cache = join(this.root, '.cache');
         this.#environment = {
             NX_DAEMON: 'false',
             NX_WORKSPACE_ROOT: this.root,
-            CACHE_DIR: join(this.root, '.cache'),
-            ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')),
+            CACHE_DIR: cache,
+            ...NxWorkspace.isolatedDirectories(join(cache, 'nx')),
             NUGET_PACKAGES: join(this.#temporary, 'nuget'),
             UV_CACHE_DIR: join(this.#temporary, 'uv'),
             UV_LINK_MODE: undefined,
@@ -81,10 +82,7 @@ class Workspace {
             SCCACHE_BASEDIRS: [this.root, this.#temporary].join(delimiter),
             BASH_ENV: undefined,
             TERM: 'dumb',
-            XDG_CONFIG_HOME: this.#temporary,
-            TMPDIR: this.#temporary,
-            TMP: this.#temporary,
-            TEMP: this.#temporary,
+            ...Struct.Record(['XDG_CONFIG_HOME', 'TMPDIR', 'TMP', 'TEMP'], this.#temporary),
             ...TOOLS?.variables,
         };
         this.#folders = resources.move();
@@ -185,7 +183,7 @@ class Workspace {
         writeFileSync(plan, Formatter.formatJson({ tasks: createTaskGraph(graph, {}, [project], [target], configuration, {}) }));
         const existing = (process.env['PATH'] ?? '').split(delimiter).filter(String.isNonEmpty);
         const [local, external] = Array.partition(existing, (entry) => (entry === this.root || entry.startsWith(`${this.root}${sep}`) ? Result.succeed(entry) : Result.fail(entry)));
-        this.commands({ npm: answer, npx: answer, pnpm: answer, yarn: answer, bun: answer, bunx: answer }, { folder, path: external.join(delimiter) });
+        this.commands(Struct.Record(['npm', 'npx', 'pnpm', 'yarn', 'bun', 'bunx'], answer), { folder, path: external.join(delimiter) });
         vi.stubEnv('PATH', Array.dedupe([...local, folder, ...external]).join(delimiter));
         return this;
     }
@@ -406,7 +404,11 @@ class Workspace {
 
 const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String), bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])) }));
 
-const packageNodes = (versions: Record.ReadonlyRecord<string, string>): NonNullable<ProjectGraph['externalNodes']> => Record.mapEntries(versions, (version, packageName) => [`npm:${packageName}`, { type: 'npm', name: `npm:${packageName}`, data: { packageName, version } }]);
+const packageNodes = (versions: Record.ReadonlyRecord<string, string>): NonNullable<ProjectGraph['externalNodes']> =>
+    Record.mapEntries(versions, (version, packageName) => {
+        const name = `npm:${packageName}`;
+        return [name, { type: 'npm', name, data: { packageName, version } }];
+    });
 
 const isExit = Schema.is(ProcessError);
 const Failure = Schema.Struct({ message: Schema.String });

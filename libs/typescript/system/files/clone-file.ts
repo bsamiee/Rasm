@@ -5,7 +5,7 @@ import { basename, dirname, format, isAbsolute, join, parse, relative, sep } fro
 import { getBuiltinModule } from 'node:process';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { systemError } from '@rasm/errors/system-error';
-import { Effect, PlatformError, Predicate, UndefinedOr } from 'effect';
+import { Effect, PlatformError, Predicate, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -40,7 +40,17 @@ const cloneFile = Effect.fn('cloneFile')(
                               }),
                           ),
                       );
-            const flags = { ...Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)), force, dereference, filter: clone, verbatimSymlinks: !dereference, mode: constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL };
+            const flags = {
+                ...Struct.omit(
+                    options,
+                    Struct.keys(options).filter((key) => options[key] === undefined),
+                ),
+                force,
+                dereference,
+                filter: clone,
+                verbatimSymlinks: !dereference,
+                mode: constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL,
+            };
             const visit = (path: string, dest: string, target?: BigIntStats) => UndefinedOr.match(target, { onUndefined: () => clone?.(path, dest) ?? true, onDefined: (file) => (file.isDirectory() ? true : replace(path, dest, file, flags)) });
             const entries = (path: string, dest: string) => {
                 const base = relative(from, path);
@@ -84,14 +94,16 @@ const replace = (path: string, dest: string, target: BigIntStats, flags: CopyOpt
     const stage = (folder: DisposableTempDir) => {
         const staged = join(folder.path, basename(dest));
         const copy = Promise.try(() => cp(path, staged, { ...flags, recursive: false }));
-        const finish = ([result]: [PromiseSettledResult<void>]) => {
-            const failed = (error: unknown) => reject(result.status === 'fulfilled' ? error : new SuppressedError(error, result.reason, folder.path));
-            return folder
+        const discard = (cause: unknown) =>
+            folder
                 .remove()
-                .catch(failed)
-                .then(() => (result.status === 'fulfilled' ? false : reject(result.reason)));
-        };
-        return Promise.allSettled([copy.then(() => rename(staged, dest))]).then(finish);
+                .catch((error: unknown) => reject(new SuppressedError(error, cause, folder.path)))
+                .then(() => reject(cause));
+        return copy
+            .then(() => rename(staged, dest))
+            .catch(discard)
+            .then(() => folder.remove())
+            .then(() => false);
     };
     const install = () => mkdtempDisposable(join(dirname(dest), '.clone-')).then(stage);
     const write = (source: BigIntStats) => {

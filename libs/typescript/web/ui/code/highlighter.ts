@@ -3,6 +3,7 @@ import type { StateStack } from '@shikijs/primitive/textmate';
 import { Array, Cache, Context, Duration, Effect, Equal, Exit, Function, Iterable, Layer, MutableRef, Option, Order, Record, Schema, Scope, String, Struct } from 'effect';
 import type { RpcClient, RpcServer } from 'effect/rpc';
 import { Ansi } from '#/code/ansi';
+import { changedRange } from '#/code/changed-range';
 import { CodeLine } from '#/code/line';
 import { UiError } from '#/errors';
 
@@ -101,9 +102,7 @@ class CodeHighlighter extends Context.Service<CodeHighlighter, { readonly highli
             const { highlight } = yield* CodeHighlighter;
             const change = ({ language, previous, code }: { readonly language: string; readonly previous: string; readonly code: string }) =>
                 Effect.zipWith(highlight(language, previous), highlight(language, code), (before, after) => {
-                    const sharedLength = Math.min(before.length, after.length);
-                    const prefixLength = countMatches(sharedLength, (index) => before[index] === after[index]);
-                    const suffixLength = countMatches(sharedLength - prefixLength, (index) => before.at(-1 - index) === after.at(-1 - index));
+                    const { prefixLength, suffixLength } = changedRange(before, after);
                     return { prefixLength, suffixLength, lines: after.slice(prefixLength, after.length - suffixLength) };
                 });
             return server.layer(group).pipe(Layer.provide(group.toLayer(Effect.succeed({ change }))));
@@ -172,12 +171,6 @@ const workerProtocol = Effect.map(
 
 // --- [LINES] ---------------------------------------------------------------------------
 
-const countMatches = (count: number, test: (index: number) => boolean): number =>
-    Option.getOrElse(
-        Array.findFirstIndex(Array.makeBy(count, test), (equal) => !equal),
-        () => count,
-    );
-
 const createLine = (segments: readonly Segment[]): Line => {
     const [, segmentsWithRole] = Array.mapAccum<Segment[1], Segment, Segment>(
         segments.filter(([text]) => text !== ''),
@@ -189,11 +182,13 @@ const createLine = (segments: readonly Segment[]): Line => {
         },
     );
     const runs = Iterable.groupWith(segmentsWithRole, ([, left], [, right]) => left === right && left !== 'bracket');
-    const line = Array.fromIterable(runs).map((segmentRun): Line[number] => {
-        const [[, role]] = segmentRun;
-        const text = segmentRun.map(([segment]) => segment).join('');
-        return role === undefined ? [text] : [text, role];
-    });
+    const line = Iterator.from(runs)
+        .map((segmentRun): Line[number] => {
+            const [[, role]] = segmentRun;
+            const text = segmentRun.map(([segment]) => segment).join('');
+            return role === undefined ? [text] : [text, role];
+        })
+        .toArray();
     return line.length === 0 ? empty : line;
 };
 

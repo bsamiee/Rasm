@@ -128,7 +128,11 @@ const allows = (key: string, { allow, deny = [] }: Filter = {}) => {
     return (allow?.some(hits) ?? true) && !deny.some(hits);
 };
 
-const exposeNamed = <A extends { readonly name: string }>(prefix: string, items: readonly A[], filter: Filter | undefined) => Record.fromEntries(Array.filterMap(items, (item) => (allows(item.name, filter) ? Result.succeed(Tuple.make(`${prefix}${item.name}`, item)) : Result.failVoid)));
+const exposeNamed = <A extends { readonly name: string }>(prefix: string, items: readonly A[], filter: Filter | undefined) =>
+    Record.fromIterableBy(
+        items.filter(({ name }) => allows(name, filter)),
+        ({ name }) => `${prefix}${name}`,
+    );
 
 // --- [SESSIONS]
 
@@ -160,16 +164,7 @@ const list = ({ client, request }: { readonly client: McpClient.McpClient; reado
         resourceTemplates:
             client.capabilities.resources === undefined
                 ? Effect.succeed([])
-                : Stream.runCollect(
-                      Stream.paginate({}, (params: { readonly cursor?: string }) =>
-                          Effect.map(request(McpSchema.ListResourceTemplates, params), ({ resourceTemplates, nextCursor }) =>
-                              Tuple.make(
-                                  resourceTemplates,
-                                  Option.map(Option.fromUndefinedOr(nextCursor), (cursor) => ({ cursor })),
-                              ),
-                          ),
-                      ),
-                  ),
+                : Stream.runCollect(Stream.paginate({}, (params: { readonly cursor?: string }) => Effect.map(request(McpSchema.ListResourceTemplates, params), ({ resourceTemplates, nextCursor }) => Tuple.make(resourceTemplates, Option.bindTo(Option.fromUndefinedOr(nextCursor), 'cursor'))))),
         prompts: client.listPrompts(),
     });
 
@@ -290,7 +285,7 @@ const connect = <Target, E extends Error, R, RT>(
 
 // --- [ROUTING]
 
-const select = <P>(route: Route<P>, offers: Array.NonEmptyReadonlyArray<Upstream<P>>, args: CallArguments) => (Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(offers)) ? route(offers, args) : Effect.succeed(Array.headNonEmpty(offers)));
+const select = <P>(route: Route<P>, offers: Array.NonEmptyReadonlyArray<Upstream<P>>, args: CallArguments) => (offers.length > 1 ? route(offers, args) : Effect.succeed(Array.headNonEmpty(offers)));
 
 const partitionUpstream = <A, P>(sources: readonly Upstream<P>[], items: (source: Upstream<P>) => readonly A[], key: (item: A) => string, { localKeys, reported }: { readonly localKeys: ReadonlySet<string>; readonly reported: Ref.Ref<readonly string[]> }) => {
     const [byKey, conflicts] = pipe(
@@ -298,8 +293,9 @@ const partitionUpstream = <A, P>(sources: readonly Upstream<P>[], items: (source
         Array.groupBy(([, item]) => key(item)),
         Record.partition((rows, id) => (localKeys.has(id) ? Result.fail(rows) : Result.succeed(rows))),
     );
-    return Ref.getAndSet(reported, Record.keys(conflicts)).pipe(
-        Effect.map((before) => Array.difference(Record.keys(conflicts), before)),
+    const ids = Record.keys(conflicts);
+    return Ref.getAndSet(reported, ids).pipe(
+        Effect.map((before) => Array.difference(ids, before)),
         Effect.flatMap(Array.match({ onEmpty: () => Effect.void, onNonEmpty: (fresh) => Effect.annotateLogs(Effect.logError('unregistered, held by this server'), { conflicts: fresh }) })),
         Effect.as(byKey),
     );
@@ -397,7 +393,7 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: readonly
                     yield* equivalentTools(toolRoutes.pipe(MutableRef.getAndSet(nextTools), Record.map(Struct.get('tool'))), Record.map(nextTools, Struct.get('tool'))) ? Effect.void : server.notifications['notifications/tools/list_changed']({});
                     yield* Effect.forEach(reconcilers, Function.apply(current), { discard: true });
                     yield* notifyListChanged;
-                    const now = Record.fromIterableWith(current, (source) => Tuple.make(source.key, source));
+                    const now = Record.fromIterableBy(current, Struct.get('key'));
                     const before = yield* Ref.getAndSet(activeSources, now);
                     yield* Effect.forEach(
                         Record.keys(before).filter((key) => !Record.has(now, key)),

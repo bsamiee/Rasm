@@ -2,7 +2,7 @@ import type { Color } from '@rasm/color/color';
 import type { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Region } from '@rasm/vector/region';
-import { Array, Data, Equal, Number, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Data, Equal, HashMap, Number, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { IconographyError } from '#/errors';
 import { Ink } from '#/rendering/ink';
 import { IconTheme } from '#/rendering/theme';
@@ -33,15 +33,17 @@ const iconFont = (
         const sortedGlyphs = Array.sortWith(Record.toEntries(glyphs), ([name]) => name, Order.String);
         const icons = yield* Result.all(sortedGlyphs.map(([name, ink]) => iconOf(name, ink, codepoints[name])));
         const points = icons.flatMap(({ codepoint }) => Option.toArray(codepoint));
-        const duplicates = points.filter((point, index) => points.indexOf(point) !== index);
-        yield* Array.isArrayNonEmpty(duplicates) ? Result.fail(IconographyError.of({ _tag: 'Conflict', key: `${duplicates[0]}` }, family)) : Result.void;
-        const characters = Array.sort(Array.dedupe(icons.flatMap(({ name }) => codePoints(name))), Order.Number);
+        const duplicate = new Set(points).size === points.length ? undefined : points.find((point, index) => points.indexOf(point) !== index);
+        yield* duplicate === undefined ? Result.void : Result.fail(IconographyError.of({ _tag: 'Conflict', key: `${duplicate}` }, family));
+        const characters = Array.sort(Array.dedupe(icons.flatMap(Struct.get('characters'))), Order.Number);
+        const glyphIndex = HashMap.fromIterable(characters.map((point, index) => [point, index + 1] as const));
         const layerEntries = Array.dedupe(icons.flatMap(({ groups }) => groups.flatMap(({ entry }) => Option.toArray(entry))));
         const entries = [...Array.sort(layerEntries.filter(Entry.$is('Part')), Order.Struct({ name: Order.String, role: Order.String, opacity: Order.Number })), ...layerEntries.filter(Entry.$is('Fixed'))];
+        const paletteIndex = HashMap.fromIterable(entries.map((entry, index) => [entry, index] as const));
         const base = 1 + characters.length;
         const [count, iconGlyphs] = Array.mapAccum(icons, base + icons.length, (next, icon, index) => {
             const layerGroups = Predicate.isTupleOf(icon.groups, 1) ? [] : icon.groups;
-            const layers = icon.groups.map(({ entry }, layer) => ({ glyph: Array.isReadonlyArrayEmpty(layerGroups) ? base + index : next + layer, paletteIndex: Option.match(entry, { onNone: () => 0xff_ff, onSome: (layerEntry) => entries.findIndex((candidate) => Equal.equals(candidate, layerEntry)) }) }));
+            const layers = icon.groups.map(({ entry }, layer) => ({ glyph: Array.isReadonlyArrayEmpty(layerGroups) ? base + index : next + layer, paletteIndex: Option.match(entry, { onNone: () => 0xff_ff, onSome: (layerEntry) => HashMap.getUnsafe(paletteIndex, layerEntry) }) }));
             return [next + layerGroups.length, { ...icon, glyph: base + index, layerGroups, layers }] as const;
         });
         yield* count > MAX_GLYPHS ? Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: 'glyphs', received: count, minimum: 1, maximum: MAX_GLYPHS }, family)) : Result.void;
@@ -78,8 +80,8 @@ const iconFont = (
                     .forEach(({ glyph, layers }) => {
                         font.layers.add(glyph, layers);
                     });
-                Array.sortWith(iconGlyphs, ({ name }) => name.length, Order.flip(Order.Number)).forEach(({ name, glyph }) => {
-                    font.substitution.add('liga', { sub: codePoints(name).map((point) => 1 + characters.indexOf(point)), by: glyph });
+                Array.sortWith(iconGlyphs, (icon) => icon.characters.length, Order.flip(Order.Number)).forEach((icon) => {
+                    font.substitution.add('liga', { sub: icon.characters.map((point) => HashMap.getUnsafe(glyphIndex, point)), by: icon.glyph });
                 });
                 return removeModifiedDate(font.toArrayBuffer());
             },
@@ -91,8 +93,8 @@ const iconFont = (
 const iconOf = (name: string, ink: Ink, point: number | undefined) =>
     Result.gen(function* () {
         yield* Result.mapError(decodeName(name), IconographyError.from({ _tag: 'Attribute', name: 'glyph', value: name }, name));
-        const components = codePoints(name).length;
-        yield* components > MAX_COMPONENTS ? Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: 'ligature components', received: components, minimum: 1, maximum: MAX_COMPONENTS }, name)) : Result.void;
+        const characters = Array.fromIterable(name).flatMap((character) => Array.fromNullishOr(character.codePointAt(0)));
+        yield* characters.length > MAX_COMPONENTS ? Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: 'ligature components', received: characters.length, minimum: 1, maximum: MAX_COMPONENTS }, name)) : Result.void;
         const codepoint = yield* Result.transposeMapOption(Option.fromUndefinedOr(point), (value) => Result.mapError(decodeCodepoint(value), IconographyError.from({ _tag: 'Attribute', name: 'codepoint', value: `${value}` }, name)));
         const failUnsupported = (variant: string) => Result.fail(IconographyError.of({ _tag: 'Unsupported', format: 'otf', variant }, name));
         const layerRegions = yield* Result.all(
@@ -108,10 +110,8 @@ const iconOf = (name: string, ink: Ink, point: number | undefined) =>
             }),
         );
         const groups = Array.isArrayNonEmpty(layerRegions) ? Array.groupWith(layerRegions, (left, right) => Equal.equals(left.entry, right.entry)).map((group) => ({ entry: Array.headNonEmpty(group).entry, region: Region.unionAll(group.map(Struct.get('region'))) })) : [];
-        return { name, ink, codepoint, groups, silhouette: Region.unionAll(groups.map(Struct.get('region'))) };
+        return { name, ink, codepoint, characters, groups, silhouette: Region.unionAll(groups.map(Struct.get('region'))) };
     });
-
-const codePoints = (text: string): readonly number[] => Array.fromIterable(text).flatMap((character) => Array.fromNullishOr(character.codePointAt(0)));
 
 const outline = (canvas: Box, unitsPerEm: number, region: Region): Path => {
     const scale = unitsPerEm / canvas.width;

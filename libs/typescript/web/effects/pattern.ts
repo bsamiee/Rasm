@@ -8,6 +8,12 @@ const Length = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const Count = Schema.Int.check(Schema.isGreaterThan(0));
 
+interface Paint {
+    readonly ink?: string;
+    readonly ground?: string;
+    readonly transform?: string;
+}
+
 const Mark = Schema.TaggedUnion({
     Dot: { radius: Length },
     Star: { points: Schema.Int.check(Schema.isGreaterThan(2)), radius: Length, innerRatio: Length.pipe(Schema.withConstructorDefault(Effect.succeed(1))), rotation: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))) },
@@ -24,24 +30,26 @@ class Pattern extends Schema.Class<Pattern, { readonly brand: unique symbol }>('
     skew: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }).pipe(Schema.withConstructorDefault(Effect.succeed({ x: 0, y: 0 }))),
 }) {
     static tessellate({ sides, radius, gap = 0, ...rest }: { readonly sides: 3 | 4 | 6; readonly radius: number; readonly gap?: number } & Omit<(typeof Pattern)['~type.make.in'], 'cell' | 'mark' | 'sites' | 'period'>): Pattern {
-        const step = radius + gap / (2 * Math.cos(Math.PI / sides));
-        const corner = (index: number, turn: number, [x, y]: readonly [number, number]) => {
-            const bearing = (2 * Math.PI * index) / sides + turn;
-            return `${Number.round(x + radius * Math.sin(bearing), 3)} ${Number.round(y - radius * Math.cos(bearing), 3)}`;
+        const angle = Math.PI / sides;
+        const step = radius + gap / (2 * Math.cos(angle));
+        const square = sides === 4;
+        const triangle = sides === 3;
+        const cell = square ? { width: Math.SQRT2 * step, height: Math.SQRT2 * step } : { width: Math.sqrt(3) * step, height: (3 * step) / 2 };
+        const shared = gap === 0 && rest.stroke !== undefined;
+        const open = shared && !triangle;
+        const polygon = (turn: number, x = 0, y = 0) => {
+            const corners = Array.makeBy(open ? sides / 2 + 1 : sides, (index) => {
+                const bearing = 2 * angle * index + turn;
+                return `${Number.round(x + radius * Math.sin(bearing), 3)} ${Number.round(y - radius * Math.cos(bearing), 3)}`;
+            });
+            return `M${corners.join('L')}${open ? '' : 'z'}`;
         };
-        const hasSharedEdges = gap === 0 && rest.stroke !== undefined;
-        const polygonPath = (turn: number, from: readonly [number, number]) => `M${Array.makeBy(sides, (index) => corner(index, turn, from)).join('L')}z`;
-        const forms = {
-            3: { cell: { width: Math.sqrt(3) * step, height: 1.5 * step }, data: hasSharedEdges ? polygonPath(0, [0, 0]) : `${polygonPath(0, [0, 0])}${polygonPath(Math.PI, [(Math.sqrt(3) * step) / 2, -step / 2])}`, isStaggered: true, markRadius: 2 * step },
-            4: { cell: { width: Math.SQRT2 * step, height: Math.SQRT2 * step }, data: hasSharedEdges ? `M${[0, 1, 2].map((index) => corner(index, -Math.PI / 4, [0, 0])).join('L')}` : polygonPath(-Math.PI / 4, [0, 0]), isStaggered: false, markRadius: radius },
-            6: { cell: { width: Math.sqrt(3) * step, height: 1.5 * step }, data: hasSharedEdges ? `M${[0, 1, 2, 3].map((index) => corner(index, 0, [0, 0])).join('L')}` : polygonPath(0, [0, 0]), isStaggered: true, markRadius: radius },
-        } as const;
-        const { cell, data, isStaggered, markRadius } = forms[sides];
+        const data = polygon(square ? -angle : 0) + (triangle && !shared ? polygon(Math.PI, cell.width / 2, -step / 2) : '');
         return Pattern.make({
             ...rest,
             cell,
-            mark: { _tag: 'Path', data, radius: markRadius },
-            ...(isStaggered && {
+            mark: { _tag: 'Path', data, radius: triangle ? 2 * step : radius },
+            ...(!square && {
                 sites: [
                     [0, 0],
                     [0.5, 1],
@@ -77,7 +85,7 @@ class Pattern extends Schema.Class<Pattern, { readonly brand: unique symbol }>('
         return { ...size, rotation, skew, path, sites, ...(stroke !== undefined && { stroke }) };
     }
 
-    view<Msg>(h: Pick<Html.H<Msg>, 'el'>, id: string, paint: { readonly ink?: string; readonly ground?: string; readonly transform?: string } = {}) {
+    view<Msg>(h: Pick<Html.H<Msg>, 'el'>, id: string, paint: Paint = {}) {
         return SvgNode.element(h, this.#node(id, paint));
     }
 
@@ -85,7 +93,7 @@ class Pattern extends Schema.Class<Pattern, { readonly brand: unique symbol }>('
         return SvgNode.image({}, this.#node('tile'), { name: 'rect', attributes: { width: '100%', height: '100%', fill: 'url(#tile)' } });
     }
 
-    #node(id: string, { ink = '#000', ground, transform = '' }: { readonly ink?: string; readonly ground?: string; readonly transform?: string } = {}): SvgNode {
+    #node(id: string, { ink = '#000', ground, transform = '' }: Paint = {}): SvgNode {
         const { width, height, rotation, skew, path, sites, stroke } = this.tile();
         const strokeAttributes = stroke === undefined ? { fill: ink } : { fill: 'none', stroke: ink, 'stroke-width': stroke.width, 'stroke-dasharray': stroke.dashes?.join(' ') ?? 'none' };
         return {

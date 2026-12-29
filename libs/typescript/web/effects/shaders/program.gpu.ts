@@ -2,6 +2,7 @@ import { UndefinedOr } from 'effect';
 import { d, std, tgpu } from 'typegpu';
 import { Domain } from '#/shaders/domain.gpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
+import { Pass } from '#/shaders/pass.gpu';
 import { Stage } from '#/shaders/stage.gpu';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,15 +11,7 @@ type Values = Parameters<typeof Stage.uniforms>[0];
 
 type Draw<Params extends Values, Result> = (p: d.v2f, params: d.InferGPU<ReturnType<typeof Stage.uniforms<Params>>>, before: d.InferGPU<ReturnType<typeof Stage.uniforms<Params>>>) => Result;
 
-interface Pass<Params extends Values> {
-    readonly draw: Draw<Params, d.v4f>;
-    readonly scale?: number;
-    readonly resolution?: number;
-    readonly steps?: number | 'halving';
-    readonly rate?: number;
-    readonly initial?: readonly [number, number, number, number];
-    readonly hasMipmaps?: boolean;
-}
+type StageOptions<Params extends Values> = Omit<(typeof Pass)['~type.make.in'], 'fragment'> & { readonly draw: Draw<Params, d.v4f> };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,12 +39,12 @@ const program = <const Params extends Values, const Each extends Values = Record
     readonly settles?: number;
     readonly domain?: Partial<{ readonly [Key in keyof typeof Domain.params]: (typeof Domain.params)[Key] extends number ? number : readonly [number, number] }>;
     readonly record?: Each;
-    readonly passes?: readonly Pass<Params>[];
+    readonly passes?: readonly StageOptions<Params>[];
     readonly quality?: number;
 } & (
-    | (Omit<Pass<Params>, 'draw' | 'initial'> & { readonly field: Draw<Params, d.v2f>; readonly color?: never; readonly initial?: readonly [number, number] })
-    | (Omit<Pass<Params>, 'draw'> & { readonly color: Draw<Params, d.v4f>; readonly field?: never })
-    | { readonly passes: readonly Pass<Params>[]; readonly field?: never; readonly color?: never; readonly initial?: never }
+    | (Omit<StageOptions<Params>, 'draw' | 'initial'> & { readonly field: Draw<Params, d.v2f>; readonly color?: never; readonly initial?: readonly [number, number] })
+    | (Omit<StageOptions<Params>, 'draw'> & { readonly color: Draw<Params, d.v4f>; readonly field?: never })
+    | { readonly passes: readonly StageOptions<Params>[]; readonly field?: never; readonly color?: never; readonly initial?: never }
 )) => {
     const struct = Stage.uniforms(params);
     const layout = tgpu.bindGroupLayout({ paramValues: { uniform: struct }, beforeValues: { uniform: struct } });
@@ -69,7 +62,7 @@ const program = <const Params extends Values, const Each extends Values = Record
             return draw(p, values, before).mul(std.saturate(ShaderInputs.light.$ + ShaderInputs.lift.$));
         });
     const place: typeof applyInfluence = finish === undefined ? d.vec2f : applyInfluence;
-    const stages: readonly Pass<Params>[] = finish === undefined ? passes : [...passes, { ...settings, draw: finish, initial: [x, y, z, w] }];
+    const stages: readonly StageOptions<Params>[] = finish === undefined ? passes : [...passes, { ...settings, draw: finish, initial: [x, y, z, w] }];
     return {
         params,
         moves,
@@ -78,18 +71,15 @@ const program = <const Params extends Values, const Each extends Values = Record
         record: { ...record },
         quality,
         colored: field === undefined,
-        passes: stages.map(({ draw, scale = 1, resolution = 0, steps = 1, rate = 0, initial = [0, 0, 0, 0], hasMipmaps = false }) => ({
-            fragment: Stage.fragment((pixel) => {
-                'use gpu';
-                return draw(place(pixel), layout.$.paramValues, layout.$.beforeValues);
+        passes: stages.map(({ draw, ...options }) =>
+            Pass.make({
+                ...options,
+                fragment: Stage.fragment((pixel) => {
+                    'use gpu';
+                    return draw(place(pixel), layout.$.paramValues, layout.$.beforeValues);
+                }),
             }),
-            scale,
-            resolution,
-            steps,
-            rate,
-            initial,
-            hasMipmaps,
-        })),
+        ),
     };
 };
 

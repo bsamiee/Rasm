@@ -45,9 +45,10 @@ const resolveVitestConfig = Effect.fnUntraced(function* ({ entry }: { readonly e
                     seedFlag: Object.hasOwn(vitestConfig.test, 'seed') ? '--seed' : '--sequence.seed',
                     reports: reporters.flatMap((reporter) => {
                         const [name, options] = Array.isArray(reporter) ? reporter : [reporter, {}];
-                        const reporterOptions = decodeReporter(options);
-                        const file = Option.firstSomeOf([Option.flatMapNullishOr(reporterOptions, Struct.get('outputFile')), Option.liftPredicate(outputFile, Predicate.isString), Option.flatMap(Option.liftPredicate(name, Predicate.isString), (key) => Option.filter(Record.get(outputFiles, key), Predicate.isString))]);
-                        return Array.getSomes([file, Option.flatMapNullishOr(reporterOptions, Struct.get('outputDir'))]).map((path) => resolve(root, path));
+                        const reporterOptions = Option.getOrUndefined(decodeReporter(options));
+                        const named = Predicate.isString(name) ? Option.getOrUndefined(Record.get(outputFiles, name)) : undefined;
+                        const fallback = Predicate.isString(outputFile) ? outputFile : named;
+                        return [reporterOptions?.outputFile ?? fallback, reporterOptions?.outputDir].filter(Predicate.isString).map((path) => resolve(root, path));
                     }),
                     triggers: Array.difference(forceRerunTriggers, require('vitest/config').configDefaults.forceRerunTriggers),
                     hasProjects: Predicate.isNotNullish(projects),

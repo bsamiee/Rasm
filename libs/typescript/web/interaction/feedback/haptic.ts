@@ -16,7 +16,7 @@ class Haptic extends Command.Service<Haptic>()('@rasm/web-interaction/feedback/h
                 const pulses = { ...defaults, ...patterns };
                 return Effect.fnUntraced(function* ({ pattern = 'alignment', silent = false }) {
                     const now = yield* Clock.currentTimeMillis;
-                    const admitted = yield* Ref.modify(last, (previous) => (silent || now - previous < Duration.toMillis(Duration.fromInputUnsafe(interval)) ? [false, previous] : [true, now]));
+                    const admitted = yield* Ref.modify(last, (previous) => (silent || now - previous < Duration.toMillis(interval) ? [false, previous] : [true, now]));
                     yield* Effect.sync(() => admitted && 'vibrate' in navigator && navigator.vibrate([...pulses[pattern]]));
                     return Component.noop;
                 });

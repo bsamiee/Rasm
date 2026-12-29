@@ -6,17 +6,13 @@ import { Point } from '#/primitives/point';
 import { Quad } from '#/primitives/quad';
 import { Transform } from '#/primitives/transform';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const BASIS = { x: { x: 1, y: 0, w: 0 }, y: { x: 0, y: 1, w: 0 }, w: { x: 0, y: 0, w: 1 } } as const satisfies Matrix;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Homogeneous = { readonly x: number; readonly y: number; readonly w: number };
 
 type Matrix = Record.ReadonlyRecord<keyof Homogeneous, Homogeneous>;
 
-class Homography extends Schema.Class<Homography, { readonly brand: unique symbol }>('Homography')({ a: Schema.Finite, b: Schema.Finite, c: Schema.Finite, d: Schema.Finite, e: Schema.Finite, f: Schema.Finite, g: Schema.Finite, h: Schema.Finite, i: Schema.Finite }) {
+class Homography extends Schema.Class<Homography, { readonly brand: unique symbol }>('Homography')({ ...Transform.fields, ...Struct.Record(['g', 'h', 'i'], Schema.Finite) }) {
     static readonly between = (from: Quad, to: Quad): Option.Option<Homography> =>
         square(from).pipe(
             Option.flatMap((unit) => unit.inverse()),
@@ -26,7 +22,7 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
 
     inverse(): Option.Option<Homography> {
         const matrix = columns(this);
-        const { x, y, w } = Record.map(BASIS, (_, axis) => Record.map(matrix, Struct.get(axis)));
+        const { x, y, w } = Record.map(matrix, (_, axis) => Record.map(matrix, Struct.get(axis)));
         const adjugate = { x: cross(y, w), y: cross(w, x), w: cross(x, y) };
         const determinant = Number.sumAll(Record.values(Record.map(x, (value, axis) => value * adjugate.x[axis])));
         return decodeHomography(fromColumns(Record.map(adjugate, (column) => Record.map(column, (value) => value / determinant))));
@@ -70,7 +66,7 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
 
 const lift = ({ a, b, c, d, e, f, g, h, i }: Homography, { x, y, w }: Homogeneous): Homogeneous => ({ x: a * x + c * y + e * w, y: b * x + d * y + f * w, w: g * x + h * y + i * w });
 
-const columns = (homography: Homography): Matrix => Record.map(BASIS, (axis) => lift(homography, axis));
+const columns = ({ a, b, c, d, e, f, g, h, i }: Homography): Matrix => ({ x: { x: a, y: b, w: g }, y: { x: c, y: d, w: h }, w: { x: e, y: f, w: i } });
 
 const fromColumns = ({ x, y, w }: Matrix) => ({ a: x.x, b: x.y, c: y.x, d: y.y, e: w.x, f: w.y, g: x.w, h: y.w, i: w.w });
 
@@ -119,8 +115,9 @@ const square = (quad: Quad): Option.Option<Homography> =>
             const sum = Point.subtract(Point.add(p0, p2), Point.add(p1, p3));
             const d1 = Point.subtract(p1, p2);
             const d2 = Point.subtract(p3, p2);
-            const g = Point.cross(sum, d2) / Point.cross(d1, d2);
-            const h = Point.cross(d1, sum) / Point.cross(d1, d2);
+            const determinant = Point.cross(d1, d2);
+            const g = Point.cross(sum, d2) / determinant;
+            const h = Point.cross(d1, sum) / determinant;
             const horizontal = Point.add(Point.subtract(p1, p0), Point.scale(p1, g));
             const vertical = Point.add(Point.subtract(p3, p0), Point.scale(p3, h));
             return decodeHomography({ a: horizontal.x, b: horizontal.y, c: vertical.x, d: vertical.y, e: p0.x, f: p0.y, g, h, i: 1 });

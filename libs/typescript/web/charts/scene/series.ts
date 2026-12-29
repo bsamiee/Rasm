@@ -1,14 +1,14 @@
-import { quantile } from '@tanstack/charts/transform/reduce';
 import type { ChartKey, ChartPoint, ResolvedColorScale, SceneGroup, SceneNode, SceneStyle } from '@tanstack/charts/types';
+import { quantile } from 'd3-array';
 import { Array, Function, Number, Order, Predicate, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LOWER: Readonly<Record<'continuous' | 'quantile' | 'quantize' | 'threshold', (domain: readonly number[], index: number, count: number) => number | undefined>> = {
+const LOWER: Readonly<Record<Exclude<ResolvedColorScale['kind'], 'categorical' | undefined>, (domain: readonly number[], index: number, count: number) => number | undefined>> = {
     continuous: (domain, index, count) => domain[Math.round((index * (domain.length - 1)) / Math.max(1, count - 1))],
     quantize: ([start = 0, end = 0], index, count) => start + (index * (end - start)) / count,
     threshold: (domain, index) => domain[index - 1],
-    quantile: (values, index, count) => quantile(index / count)({ values, data: [], indexes: [], group: {} }),
+    quantile: (values, index, count) => quantile(values, index / count),
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,7 +32,8 @@ class SceneSeries {
         const names = kind === 'categorical' ? domain : [];
         this.#slots = new Map(names.map((name, slot) => [`${name}`, slot]));
         this.#painted = new Map(names.map((name) => [map(name), `${name}`]));
-        this.legend = kind === 'categorical' ? names.map((value) => ({ key: `${value}`, value, color: map(value) })) : range.map((color, index) => ({ key: `${index}`, value: thresholds === undefined ? LOWER[kind](domain.filter(Predicate.isNumber), index, range.length) : thresholds[index - 1], color }));
+        const numbers = domain.filter(Predicate.isNumber);
+        this.legend = kind === 'categorical' ? names.map((value) => ({ key: `${value}`, value, color: map(value) })) : range.map((color, index) => ({ key: `${index}`, value: thresholds === undefined ? LOWER[kind](numbers, index, range.length) : thresholds[index - 1], color }));
     }
 
     static unitsOf(nodes: readonly SceneNode[]): readonly SceneNode[] {

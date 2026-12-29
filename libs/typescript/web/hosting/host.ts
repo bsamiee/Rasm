@@ -43,7 +43,7 @@ type Options<ReadinessErr = never> = {
 type Requirements = RequestServices | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', RequestServices | WebHost>;
 type Access = Identity | RequireSignedIn | RequireAllowed;
 type AccessServices<A> = [A] extends [undefined] ? never : Access;
-type RegisterTask = <B, X, R>(task: Effect.Effect<B, X, R>) => Effect.Effect<void, never, Exclude<R, Scope.Scope>>;
+type RegisterTask = ReturnType<typeof registerTask>;
 
 class WebHostState extends Context.Service<WebHostState>()('@rasm/web-hosting/host/WebHostState', { make: Effect.all({ draining: Ref.make(false), tasks: Ref.make(Record.empty<string, Effect.Effect<void>>()) }) }) {
     static readonly layer = Layer.effect(this, this.make);
@@ -146,15 +146,11 @@ const bindingSchemas = <TImages>() =>
         RateLimit: Schema.declare((value): value is (key: string) => Effect.Effect<void, HostingError> => Predicate.isFunction(value)),
     }) as const satisfies Record<Binding['_tag'], Schema.Top>;
 
-const bindEnvironment = <const E extends App['env'], TImages>(app: App<E, App['access']>, bindings: (variable: string) => BindingReaders<TImages>) => {
+const bindEnvironment = <const E extends App['env'], TImages>(app: App<E>, bindings: (variable: string) => BindingReaders<TImages>) => {
     const schemas = bindingSchemas<TImages>();
-    const decodeEnvironment = Schema.decodeUnknownEffect(
-        Schema.Struct(
-            Struct.map(
-                app.env,
-                Struct.lambda<BindingSchemaLambda<TImages>>((binding) => schemas[binding._tag]),
-            ),
-        ),
+    const fields = Struct.map(
+        app.env,
+        Struct.lambda<BindingSchemaLambda<TImages>>((binding) => schemas[binding._tag]),
     );
     const readers = Record.map(app.env, (binding, variable): Effect.Effect<unknown, Config.ConfigError | Schema.SchemaError | HostingError> =>
         App.Binding.$match(binding, {
@@ -166,7 +162,7 @@ const bindEnvironment = <const E extends App['env'], TImages>(app: App<E, App['a
             ...bindings(variable),
         }),
     );
-    return Effect.flatMap(Effect.all(readers, { concurrency: 'unbounded' }), (values) => decodeEnvironment(values));
+    return Effect.flatMap(Effect.all(readers, { concurrency: 'unbounded' }), Schema.decodeUnknownEffect(Schema.Struct(fields)));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

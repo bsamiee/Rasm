@@ -1,5 +1,5 @@
 import { Data, Effect, identity, UndefinedOr } from 'effect';
-import type { BenchFnOptions, BenchResult, BenchRunOptions } from 'vitest';
+import type { BenchFnOptions, BenchRegistration, BenchResult, BenchRunOptions } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -8,7 +8,7 @@ class Workload<I> extends Data.Class<{ readonly run: (size: number, input: I) =>
     static readonly stableOutput = (fn: object, output: unknown): unknown => UndefinedOr.getOrThrowWith(Workload.#verified.get(fn), () => new Error('Register the benchmark through Workload.measure, which verifies its output')).of(output);
 
     static readonly measure = async <Input>(
-        bench: (name: string, options: BenchFnOptions, fn: () => unknown) => { readonly run: (options?: BenchRunOptions) => Promise<BenchResult> },
+        bench: (name: string, options: BenchFnOptions, fn: () => unknown) => Pick<BenchRegistration<string>, 'run'>,
         inputs: readonly (readonly [size: number, input: Input])[],
         cases: (
             workload: <A>(

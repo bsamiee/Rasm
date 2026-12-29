@@ -46,16 +46,17 @@ const worker = Atom.make(
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-fit', 'page-height', 'page-width']), Schema.TemplateLiteral([Schema.Finite])]);
-const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Struct.keys(EDITORS).map((key) => EDITORS[key]));
+const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Record.values(EDITORS));
 const MatchesCount = Schema.Struct({ current: Schema.Int, total: Schema.Int });
 const FindOptions = Schema.Struct({ caseSensitive: Schema.Boolean, entireWord: Schema.Boolean, matchDiacritics: Schema.Boolean });
 const FindStatus = Schema.Literals(Record.values(FIND_STATUSES));
 const Snapshot = Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor });
 const Gestures = Schema.Struct({ wheelSpeed: Schema.optionalKey(Schema.Finite), bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
+const step = Schema.Literals([-1, 1]);
 const Action = Schema.TaggedUnion({
-    StepScale: { delta: Schema.Literals([-1, 1]) },
+    StepScale: { delta: step },
     SetScale: { value: ScaleValue },
-    StepPage: { delta: Schema.Literals([-1, 1]) },
+    StepPage: { delta: step },
     GoToPage: { page: Schema.Int },
     Rotate: {},
     SetPan: { pan: Schema.Boolean },
@@ -126,13 +127,7 @@ const Pdfjs = {
             Effect.all([Effect.tryPromise({ try: () => document.getPageLabels(), catch: unreadable }), Effect.forEach(Array.range(1, document.numPages), (number) => Effect.tryPromise({ try: () => document.getPage(number), catch: unreadable }), { concurrency })], { concurrency: 'unbounded' }),
             failed,
         );
-        return Array.map(proxies, (page, index) => ({
-            ...Struct.pick(page.getViewport({ scale: 1 }), ['width', 'height']),
-            ...pageLabel(labels, index).pipe(
-                Option.map((label) => ({ label })),
-                Option.getOrUndefined,
-            ),
-        }));
+        return Array.map(proxies, (page, index) => ({ ...Struct.pick(page.getViewport({ scale: 1 }), ['width', 'height']), ...Option.getOrUndefined(Option.map(pageLabel(labels, index), (label) => ({ label }))) }));
     }, Effect.scoped),
     drawPages: (file: File, { size, ladder, concurrency }: { readonly size: number; readonly ladder: Ladder; readonly concurrency?: Types.Concurrency | undefined }) => {
         const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
@@ -203,9 +198,12 @@ const Pdfjs = {
         const viewer = yield* Effect.acquireRelease(
             Effect.sync(() => new components.PDFViewer(settings)),
             (created) =>
-                Effect.suspend(() => Effect.forEach([created.pagesPromise, document.getMetadata(), ...requestedPages], (answer: unknown) => Effect.exit(Effect.promise(() => Promise.resolve(answer))), { concurrency: 'unbounded' })).pipe(
+                Effect.suspend(() => {
+                    const count = requestedPages.size;
+                    return Effect.forEach([created.pagesPromise, document.getMetadata(), ...requestedPages], (answer: unknown) => Effect.exit(Effect.promise(() => Promise.resolve(answer))), { concurrency: 'unbounded', discard: true }).pipe(Effect.as(count));
+                }).pipe(
                     Effect.tap(() => Effect.yieldNow),
-                    Effect.repeat({ until: ({ length }) => length === requestedPages.size + 2 }),
+                    Effect.repeat({ until: (count) => count === requestedPages.size }),
                     Effect.andThen(Effect.sync(() => created.setDocument(null))),
                 ),
         ).pipe(Scope.provide(session));

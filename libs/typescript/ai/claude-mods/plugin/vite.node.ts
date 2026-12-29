@@ -20,7 +20,7 @@ const SHELL_PARSERS = { 'sh-syntax': 'lib/common.js', 'sh-syntax/sync': 'lib/syn
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const HooksManifest = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ modules: Schema.Tuple([Schema.NonEmptyString]) }), [Schema.Record(Schema.String, Schema.Json)]));
+const HooksManifest = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ modules: Schema.Tuple([Schema.NonEmptyString]) }), [Schema.JsonObject]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

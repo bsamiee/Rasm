@@ -59,7 +59,7 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 
     static from({ flags = [], inherited = [], ...rest }: ConstructorParameters<typeof Usage>[0]): Usage {
         const persistent = combine(inherited);
-        return Usage.make({ ...rest, flags: exclude(combine(flags), persistent), inherited: persistent });
+        return Usage.make({ ...rest, flags: exclude(combine(flags), spellingsOf(persistent)), inherited: persistent });
     }
 
     // --- [LOOKUP]
@@ -92,8 +92,9 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
     merge(override: Usage): Usage {
         const [local, persistent] = Array.partition(override.flags, disjoint(this.inherited));
         const replaced = [...override.flags, ...override.inherited];
-        const flags = exclude(this.flags, replaced);
-        const inherited = exclude(this.inherited, replaced);
+        const hidden = spellingsOf(replaced);
+        const flags = exclude(this.flags, hidden);
+        const inherited = exclude(this.inherited, hidden);
         const policies = Struct.pick(override, ['operands', 'input', 'output', 'clears', 'abbreviates', 'undashed', 'interspersed']);
         return Usage.make({
             ...this,
@@ -115,19 +116,18 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const spellingsOf = (flags: Usage['flags']) => new Set(flags.values().flatMap(Struct.get('spellings')));
 const disjoint = (flags: Usage['flags']) => {
-    const used = new Set(flags.flatMap(Struct.get('spellings')));
+    const used = spellingsOf(flags);
     return Filter.fromPredicate(({ spellings }: Usage['flags'][number]) => !spellings.some((name) => used.has(name)));
 };
-const exclude = (flags: Usage['flags'], hidden: Usage['flags']): Usage['flags'] => {
-    const used = new Set(hidden.flatMap(Struct.get('spellings')));
-    return used.size === 0
+const exclude = (flags: Usage['flags'], used: ReadonlySet<string>): Usage['flags'] =>
+    used.size === 0
         ? flags
         : flags.flatMap(({ spellings, arity }) => {
               const visible = spellings.filter((name) => !used.has(name));
               return Array.isArrayNonEmpty(visible) ? [{ arity, spellings: visible }] : [];
           });
-};
 const combine = (flags: Usage['flags']): Usage['flags'] =>
     unique(flags)
         ? flags
@@ -150,7 +150,7 @@ const index = Function.memoize((usage: Usage) => ({
     spellings: Trie.fromIterable([...usage.flags, ...usage.inherited].flatMap((flag) => Array.cartesian(flag.spellings, [flag]))),
     commands: new Map([...usage.commands.flatMap((command) => Array.cartesian(command.aliases, [command])), ...usage.commands.map((command) => [command.name, command] as const)]),
     descend: Function.memoize((child: Usage) => {
-        const visible = exclude(usage.inherited, [...child.flags, ...child.inherited]);
+        const visible = exclude(usage.inherited, spellingsOf([...child.flags, ...child.inherited]));
         return Usage.make({ ...child, inherited: [...visible, ...child.inherited], values: valuesFor(usage, visible, child), abbreviates: Option.orElse(child.abbreviates, () => usage.abbreviates), interspersed: Option.orElse(child.interspersed, () => usage.interspersed) });
     }),
 }));

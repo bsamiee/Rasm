@@ -1,6 +1,7 @@
 import { Data, Duration, Schema, type Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { CoordinateSpace } from '#/coordinate-space';
+import { Point } from '#/point';
 import { Move } from '#/pointer/move';
 import { isVirtualPress } from '#/pointer/virtual-press';
 import { track } from '#/track';
@@ -15,19 +16,16 @@ const suppressedProperties = ['user-select', '-webkit-user-select', '-webkit-tou
 
 declare global {
     interface HTMLElementEventMap {
-        readonly visibilitychange: globalThis.Event;
         readonly webkitmouseforcewillbegin: MouseEvent;
         readonly webkitmouseforcedown: MouseEvent;
     }
 }
 
-const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
-
 const Args = Schema.Struct({ button: Schema.optional(Schema.Int), delay: Schema.optional(Schema.Duration), every: Schema.optional(Schema.Duration), slop: Schema.optional(Schema.Finite), pointerTypes: Schema.String.pipe(Schema.Array, Schema.optional), disabled: Schema.optional(Schema.Boolean) });
 
 const Event = UiSchema.TaggedEnum({ Started: { pointerType: Schema.String, local: Point }, Held: { count: Schema.Int }, Ended: {}, Cancelled: {} });
 
-type Press = Data.TaggedEnum<{ readonly Idle: object; readonly Down: { readonly down: PointerEvent | KeyboardEvent; readonly local: typeof Point.Type; readonly count: number }; readonly Released: { readonly last: PointerEvent } }>;
+type Press = Data.TaggedEnum<{ readonly Idle: object; readonly Down: { readonly down: PointerEvent | KeyboardEvent; readonly local: Point; readonly count: number }; readonly Released: { readonly last: PointerEvent } }>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,16 +35,14 @@ const idle = Press.Idle();
 
 const isDown = Press.$is('Down');
 
-const buttonOf = ({ down }: Extract<Press, { readonly _tag: 'Down' }>) => (down instanceof PointerEvent ? down.button : 0);
+const isSamePointer = (press: Press, { pointerId }: PointerEvent): press is Extract<Press, { readonly _tag: 'Down' }> & { readonly down: PointerEvent } => isDown(press) && press.down instanceof PointerEvent && press.down.pointerId === pointerId;
 
-const isSamePointer = (press: Press, { pointerId }: PointerEvent): press is Extract<Press, { readonly _tag: 'Down' }> => isDown(press) && press.down instanceof PointerEvent && press.down.pointerId === pointerId;
-
-const placeOf = (node: HTMLElement, { clientX, clientY }: PointerEvent): typeof Point.Type => {
+const placeOf = (node: HTMLElement, { clientX, clientY }: PointerEvent): Point => {
     const { x, y } = new CoordinateSpace(node).fromClient().transformPoint({ x: clientX, y: clientY });
     return { x, y };
 };
 
-const begin = (down: PointerEvent | KeyboardEvent, local: typeof Point.Type, { delay = wait }: typeof Args.Type) => ({ state: Press.Down({ down, local, count: 0 }), emit: [Event.Started({ pointerType: down instanceof PointerEvent ? down.pointerType : '', local })], after: delay });
+const begin = (down: PointerEvent | KeyboardEvent, local: Point, { delay = wait }: typeof Args.Type) => ({ state: Press.Down({ down, local, count: 0 }), emit: [Event.Started({ pointerType: down instanceof PointerEvent ? down.pointerType : '', local })], after: delay });
 
 const end = (press: Press) => (isDown(press) ? { state: idle, emit: [Event.Cancelled()] } : undefined);
 
@@ -79,10 +75,10 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                     {
                         pointerdown: (press) => (Press.$is('Released')(press) ? { state: idle } : undefined),
                         pointercancel: cancel,
-                        pointermove: (press, event, { slop = 8 }) => (isSamePointer(press, event) && press.down instanceof PointerEvent && press.count === 0 && Math.hypot(event.clientX - press.down.clientX, event.clientY - press.down.clientY) > slop ? end(press) : undefined),
+                        pointermove: (press, event, { slop = 8 }) => (isSamePointer(press, event) && press.count === 0 && Math.hypot(event.clientX - press.down.clientX, event.clientY - press.down.clientY) > slop ? end(press) : undefined),
                         pointerup: (press, event) => (isSamePointer(press, event) ? { state: press.count > 0 ? Press.Released({ last: event }) : idle, emit: [Event.Ended()] } : undefined),
                         keyup: (press, { key }) => (key === ' ' && isDown(press) && press.down instanceof KeyboardEvent ? { state: idle, emit: [Event.Ended()], consume: press.count > 0 } : undefined),
-                        mousedown: (press, { button }) => (isDown(press) && button !== 0 && buttonOf(press) === button ? { state: press, consume: true } : undefined),
+                        mousedown: (press, { button }) => (isDown(press) && button !== 0 && press.down instanceof PointerEvent && press.down.button === button ? { state: press, consume: true } : undefined),
                         click: follow,
                         auxclick: follow,
                         contextmenu: (press, event) => (isDown(press) ? { state: press, consume: true } : follow(press, event)),

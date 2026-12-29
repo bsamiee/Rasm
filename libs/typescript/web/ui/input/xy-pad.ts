@@ -10,13 +10,6 @@ import type { Localized } from '#/localized';
 
 const texts = translate('en', { start: (axis: string) => `${axis}, start`, end: (axis: string) => `${axis}, end` }, { ar: { start: (axis) => `${axis}، البداية`, end: (axis) => `${axis}، النهاية` }, fa: { start: (axis) => `${axis}، آغاز`, end: (axis) => `${axis}، پایان` } });
 
-const regionCorners = [
-    [0, 0],
-    [1, 0],
-    [0, 1],
-    [1, 1],
-] as const;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Axis {
@@ -40,22 +33,14 @@ type InputXyPad<Msg, R = never> =
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const createReport =
-    <Msg, R>(options: InputXyPad<Msg, R>, event: 'onUpdate' | 'onCommit') =>
-    ({ values: { inline, block } }: { readonly values: { readonly inline: readonly number[]; readonly block: readonly number[] } }): Msg | undefined =>
-        options.region === undefined ? options[event]?.({ x: inline[0] ?? 0, y: block[0] ?? 0 }) : options[event]?.({ x: [inline[0] ?? 0, inline[1] ?? 0], y: [block[0] ?? 0, block[1] ?? 0] });
-
-const getValues = <Msg, R>(options: InputXyPad<Msg, R>, axis: 'x' | 'y'): readonly number[] => {
-    const { lowest, highest } = options[axis].scale;
-    return options.region === undefined ? [options.value?.[axis] ?? (lowest + highest) / 2] : (options.value?.[axis] ?? [lowest, highest]);
-};
-
 const InputXyPad = <Msg, R = never>(h: Localized<Msg>, options: InputXyPad<Msg, R>): View.Content<Msg, R> => {
     const { x, y, region, children, value, key, disabled = false } = options;
     const text = texts(h.reads.locale);
     const createTrack = (axis: 'x' | 'y') => {
         const { scale, reversed = false } = options[axis];
-        return { scale, values: getValues(options, axis), reversed, ...(options.region === true && { minimumDistance: (options.minStepsBetweenValues ?? 1) * scale.increment }) };
+        const { lowest, highest } = scale;
+        const values = options.region === undefined ? [options.value?.[axis] ?? (lowest + highest) / 2] : (options.value?.[axis] ?? [lowest, highest]);
+        return { scale, values, reversed, ...(options.region === true && { minimumDistance: (options.minStepsBetweenValues ?? 1) * scale.increment }) };
     };
     const axes = [
         ['inline', x],
@@ -65,21 +50,20 @@ const InputXyPad = <Msg, R = never>(h: Localized<Msg>, options: InputXyPad<Msg, 
         Handles(h, {
             ...(key !== undefined && { key }),
             props: { tracks: { inline: createTrack('x'), block: createTrack('y') }, disabled: disabled !== false },
-            onEmit: { Updated: createReport(options, 'onUpdate'), Committed: createReport(options, 'onCommit'), Reverted: createReport(options, 'onUpdate'), Focused: () => undefined, Inserted: () => undefined, RemoveRequested: () => undefined },
+            onEmit: (event) => {
+                const report = event._tag === 'Committed' ? 'onCommit' : 'onUpdate';
+                const point = ([left = 0, right = 0]: readonly number[], [bottom = 0, top = 0]: readonly number[]) => (options.region === undefined ? options[report]?.({ x: left, y: bottom }) : options[report]?.({ x: [left, right], y: [bottom, top] }));
+                return 'values' in event ? point(event.values.inline, event.values.block) : undefined;
+            },
             view: ({ root, input, handle, values, fractions: { inline, block } }) => {
                 const inputs = axes.flatMap(([axis, { label, format }]) =>
                     values[axis].map((number, index) => field.member(input(h.input.key(`${axis}-${index}`).attrs({ 'data-visually-hidden': '', 'aria-label': region === undefined ? label : [text.start, text.end][index]?.(label), 'aria-valuetext': format?.(number) }), axis, index))),
                 );
-                const corners = region === undefined ? regionCorners.slice(0, 1) : regionCorners;
+                const corners = block.flatMap((_block, blockIndex) => inline.map((_inline, inlineIndex) => handle(h.span.key(`${inlineIndex}-${blockIndex}`).class('part-InputXyPad-handle'), inlineIndex, blockIndex)));
                 return field.group(h.div.key('group')).children(
                     root(h.div.class('part-InputXyPad-control'))
                         .style({ '--region-left': `${Number.ReducerMin.combineAll(inline)}`, '--region-right': `${1 - Number.ReducerMax.combineAll(inline)}`, '--region-top': `${1 - Number.ReducerMax.combineAll(block)}`, '--region-bottom': `${Number.ReducerMin.combineAll(block)}` })
-                        .children(
-                            h.div.key('content').class('part-InputXyPad-content').children(children),
-                            region === undefined ? undefined : h.div.key('region').attrs({ class: 'part-InputXyPad-region', 'aria-hidden': 'true' }),
-                            corners.map(([inlineIndex, blockIndex]) => handle(h.span.key(`${inlineIndex}-${blockIndex}`).class('part-InputXyPad-handle'), inlineIndex, blockIndex)),
-                            inputs,
-                        ),
+                        .children(h.div.key('content').class('part-InputXyPad-content').children(children), region === undefined ? undefined : h.div.key('region').attrs({ class: 'part-InputXyPad-region', 'aria-hidden': 'true' }), corners, inputs),
                 );
             },
         }),

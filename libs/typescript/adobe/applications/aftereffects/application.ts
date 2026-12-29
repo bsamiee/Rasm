@@ -8,7 +8,7 @@ import { lookup } from '@rasm/search/lookup';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Context, Effect, flow, Layer, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Context, type Duration, Effect, flow, Layer, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,7 +16,7 @@ const HostClass = HostObject({ name: Schema.NonEmptyString }, (value): value is 
 const IdKey = Schema.Struct({ id: Schema.Int });
 const Project = HostObject({ items: HostObject.Collection, itemByID: HostObject.Callable, layerByID: HostObject.Callable, toolType: Schema.mutableKey(Schema.Finite) });
 const Composition = HostObject({ ...IdKey.fields, layers: HostObject.Collection, time: Schema.Finite, resolutionFactor: Schema.Tuple([Schema.Int, Schema.Int]), saveFrameToPng: HostObject.Callable });
-const Application = HostObject({ project: Project, beginSuppressDialogs: HostObject.Callable, endSuppressDialogs: HostObject.Callable, beginUndoGroup: HostObject.Callable, endUndoGroup: HostObject.Callable });
+const Application = HostObject({ project: Project, ...Struct.Record(['beginSuppressDialogs', 'endSuppressDialogs', 'beginUndoGroup', 'endUndoGroup'], HostObject.Callable) });
 const Templated = { templates: Schema.Array(Schema.String), applyTemplate: HostObject.Callable };
 const RenderQueueItem = HostObject({ ...Templated, ...Struct.Record(['skipFrames', 'status', 'timeSpanDuration', 'timeSpanStart'], Schema.Finite), ...Struct.Record(['outputModule', 'remove'], HostObject.Callable), render: Schema.Boolean });
 const RenderQueue = HostObject({ ...Struct.Record(['item', 'queueInAME', 'renderAsync', 'stopRendering'], HostObject.Callable), items: HostObject({ add: HostObject.Callable }), numItems: Schema.Int, rendering: Schema.Boolean, lastError: Schema.String });
@@ -91,8 +91,14 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
                 renderSettings,
                 outputModule,
                 queueInAME,
+                pollInterval = '100 millis',
                 ...frames
-            }: Partial<Pick<typeof RenderQueueItem.Type, 'skipFrames' | 'timeSpanDuration' | 'timeSpanStart'>> & { readonly renderSettings?: string | undefined; readonly outputModule?: string | undefined; readonly queueInAME?: { readonly start: boolean } | undefined } = {},
+            }: Partial<Pick<typeof RenderQueueItem.Type, 'skipFrames' | 'timeSpanDuration' | 'timeSpanStart'>> & {
+                readonly renderSettings?: string | undefined;
+                readonly outputModule?: string | undefined;
+                readonly queueInAME?: { readonly start: boolean } | undefined;
+                readonly pollInterval?: Duration.Input | undefined;
+            } = {},
         ) {
             const composition = yield* AfterEffects.resolveComposition(target);
             const { app, RQItemStatus } = yield* UxpHost.require('aftereffects', RenderModule);
@@ -120,12 +126,16 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
             ];
             yield* Effect.forEach(templates, ({ owner, kind, name }) => (name === undefined ? Effect.void : lookup(owner.templates, { subject: kind, name, names: (template) => [template] }).pipe(Effect.flatMap((template) => call(() => owner.applyTemplate(template))))));
             yield* call(() => [Object.assign(item, frames), Object.assign(output, { file: nativePath })]);
-            const outcomes: Record.ReadonlyRecord<string, Effect.Effect<void, ObjectModelError>> = { [RQItemStatus.DONE]: Effect.void, [RQItemStatus.ERR_STOPPED]: Effect.failSync(() => refusal(renderQueue.lastError)), [RQItemStatus.USER_STOPPED]: Effect.failSync(ObjectModelError.from({ _tag: 'Cancelled' }, subject)) };
-            const awaitStop = Effect.repeat(Effect.sleep('100 millis'), { while: () => renderQueue.rendering });
+            const outcomes = new Map<number, Effect.Effect<void, ObjectModelError>>([
+                [RQItemStatus.DONE, Effect.void],
+                [RQItemStatus.ERR_STOPPED, Effect.failSync(() => refusal(renderQueue.lastError))],
+                [RQItemStatus.USER_STOPPED, Effect.failSync(ObjectModelError.from({ _tag: 'Cancelled' }, subject))],
+            ]);
+            const awaitStop = Effect.repeat(Effect.sleep(pollInterval), { while: () => renderQueue.rendering });
             const awaitEnd = awaitStop.pipe(
-                Effect.map(() => Record.get(outcomes, `${item.status}`)),
-                Effect.repeat({ until: Option.isSome }),
-                Effect.flatMap(Option.getOrElse(() => Effect.void)),
+                Effect.map(() => outcomes.get(item.status)),
+                Effect.repeat({ until: (outcome) => outcome !== undefined }),
+                Effect.flatten,
             );
             const stop = Effect.orDie(call(() => renderQueue.stopRendering())).pipe(Effect.andThen(awaitStop), Effect.when(Effect.sync(() => renderQueue.rendering)));
             yield* queueInAME === undefined

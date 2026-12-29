@@ -2,7 +2,7 @@ import { Collection } from '@rasm/web-ui/collection';
 import { InputChoice } from '@rasm/web-ui/input/choice';
 import { InputText } from '@rasm/web-ui/input/text';
 import type { Localized } from '@rasm/web-ui/localized';
-import { Schema } from 'effect';
+import { Schema, String } from 'effect';
 import type { Renderer } from 'effect/ui';
 import { Button } from 'effect/ui/kit';
 import type { EditorState } from '#/editor/state';
@@ -72,7 +72,7 @@ const Entries = {
         },
     ) => {
         const { entry, detailsOpen, onToggleDetails, onField, onKind, onClearCover } = options;
-        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string) => InputText(h, { key: `entry-${entry.id}-${key}`, label, value: entry[key] ?? '', path: [key], onUpdate: (value) => onField(key, value) });
+        const textField = (key: typeof EditorState.EntryField.Type) => InputText(h, { key: `entry-${entry.id}-${key}`, label: String.capitalize(key), ...(key === 'description' && { rows: 3 }), value: entry[key] ?? '', path: [key], onUpdate: (value) => onField(key, value) });
         return h.details
             .class('entry-fields')
             .attr('open', detailsOpen ? '' : undefined)
@@ -82,14 +82,8 @@ const Entries = {
                 h.div
                     .attr('data-stack', '')
                     .children(
-                        h.div.class('field-pair').children(textField('title', 'Title'), InputChoice(h, { key: `entry-${entry.id}-kind`, label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Portfolio.Entry.fields.kind.literals), onCommit: onKind })),
-                        h.div
-                            .attr('data-stack', '')
-                            .children(
-                                h.div.class('field-pair').children(textField('year', 'Year'), textField('location', 'Location')),
-                                InputText(h, { key: `entry-${entry.id}-description`, label: 'Description', rows: 3, value: entry.description ?? '', path: ['description'], onUpdate: (value) => onField('description', value) }),
-                                h.div.class('field-pair').children(textField('role', 'Role'), textField('credits', 'Credits')),
-                            ),
+                        h.div.class('field-pair').children(textField('title'), InputChoice(h, { key: `entry-${entry.id}-kind`, label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Portfolio.Entry.fields.kind.literals), onCommit: onKind })),
+                        h.div.attr('data-stack', '').children(h.div.class('field-pair').children(textField('year'), textField('location')), textField('description'), h.div.class('field-pair').children(textField('role'), textField('credits'))),
                         entry.cover === undefined ? undefined : h.div.attr('data-row', 'between').children(h.span.class('eyebrow', 'caption').children(Labels.joinDetails(['Cover', entry.cover.asset.name])), Button(h, { onPress: onClearCover }).class('button', 'button-ghost').children('Clear cover')),
                     ),
             );

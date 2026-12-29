@@ -125,7 +125,7 @@ const exports = defineRules(import.meta.url, {
                     isPlainMethod(factory) &&
                     forwardsArguments(program, node.value, [...(call?.arguments ?? []), ...(outer?.arguments ?? [])]) &&
                     hasField(program, owner, factory.value, field) &&
-                    !isCopied(owner, node, key) && { node, messageId: 'forwarded', data: { key, value: program.text(returnValue) } }
+                    !isCopied(owner, node, key) && { node, messageId: 'forwarded', data: { key, value: program.source.getText(returnValue) } }
                 );
             },
             Program: (_, program) =>
@@ -151,7 +151,7 @@ const exports = defineRules(import.meta.url, {
                         ['local', local?.fits === true || isField],
                     ] as const;
                     const [messageId] = kinds.find(([, isFound]) => isFound) ?? [];
-                    return messageId !== undefined && { node, messageId, data: { key: key ?? '', value: program.text(value) }, to: local?.fits === true ? Edits.inline(program, local.declarator, value) : undefined };
+                    return messageId !== undefined && { node, messageId, data: { key: key ?? '', value: program.source.getText(value) }, to: local?.fits === true ? Edits.inline(program, local.declarator, value) : undefined };
                 }),
         },
     },
